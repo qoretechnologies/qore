@@ -31,7 +31,7 @@ public class McpToolResultDataType inherits HashDataType {
         const Fields = {
             "isError": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Error",
+                "display_name": "Is error",
                 "short_desc": "Error indicator",
                 "desc": "Whether the tool call resulted in an error",
                 "default_value": False,
@@ -48,7 +48,7 @@ public class McpToolResultDataType inherits HashDataType {
             },
             "structuredContent": {
                 "type": AutoType,
-                "display_name": "Structured Content",
+                "display_name": "Structured content",
                 "short_desc": "Structured tool output",
                 "desc": "The tool's structured output, validated against its output schema; "
                     "may be any JSON value",

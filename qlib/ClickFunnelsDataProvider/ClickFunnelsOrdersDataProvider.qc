@@ -37,7 +37,7 @@ public class ClickFunnelsOrderLineItemDataType inherits HashDataType {
             },
             "products_price_id": {
                 "type": SoftIntType,
-                "display_name": "Products Price ID",
+                "display_name": "Products price ID",
                 "short_desc": "The product price ID",
                 "desc": "The ID of the product price to use",
                 "required": True,
@@ -84,7 +84,7 @@ public class ClickFunnelsOrdersDataProvider inherits ClickFunnelsDataProviderBas
                 "ref_data": "contacts",
             },
             "after": <DataProviderOptionInfo>{
-                "display_name": "After Cursor",
+                "display_name": "After cursor",
                 "short_desc": "Pagination cursor",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "The cursor value for fetching the next page of results",
@@ -163,13 +163,13 @@ public class ClickFunnelsCreateOrderRequestDataType inherits HashDataType {
                 "desc": "The type of the order to create",
                 "required": True,
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "one-time-order", "display_name": "One-Time Order"},
-                    <AllowedValueInfo>{"value": "subscription-order", "display_name": "Subscription Order"},
+                    <AllowedValueInfo>{"value": "one-time-order", "display_name": "One-time order"},
+                    <AllowedValueInfo>{"value": "subscription-order", "display_name": "Subscription order"},
                 ),
             },
             "live_mode": {
                 "type": SoftBoolType,
-                "display_name": "Live Mode",
+                "display_name": "Live mode",
                 "short_desc": "Whether this is a live order",
                 "desc": "Whether this is a live order (`True`) or a test order (`False`)",
                 "required": True,
@@ -193,13 +193,13 @@ public class ClickFunnelsCreateOrderRequestDataType inherits HashDataType {
             },
             "origination_channel_id": {
                 "type": StringOrNothingType,
-                "display_name": "Origination Channel ID",
+                "display_name": "Origination channel ID",
                 "short_desc": "The origination channel",
                 "desc": "The ID of the origination channel",
             },
             "origination_channel_type": {
                 "type": StringOrNothingType,
-                "display_name": "Origination Channel Type",
+                "display_name": "Origination channel type",
                 "short_desc": "The origination channel type",
                 "desc": "The type of the origination channel",
             },

@@ -36,13 +36,13 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
 
         const ConstructorOptions = {
             "gcp_project_id": <DataProviderOptionInfo>{
-                "display_name": "GCP Project ID",
+                "display_name": "GCP project ID",
                 "short_desc": "GCP project owning the Vertex AI workload",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "GCP project ID (required)",
             },
             "gcp_region": <DataProviderOptionInfo>{
-                "display_name": "GCP Region",
+                "display_name": "GCP region",
                 "short_desc": "Vertex AI region",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Vertex AI region (e.g. `us-central1`, `europe-west4`); "
@@ -51,7 +51,7 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
                 "default_value": DefaultRegion,
             },
             "gcp_sa_json_path": <DataProviderOptionInfo>{
-                "display_name": "Service-Account JSON Location",
+                "display_name": "Service-account JSON location",
                 "short_desc": "Location of a GCP service-account JSON key file",
                 "type": AbstractDataProviderType::get(StringOrNothingType, NOTHING, {
                     DTT_FromLocation: True,
@@ -65,7 +65,7 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
                     "GCE/GKE/Cloud-Run metadata server)",
             },
             "gcp_scopes": <DataProviderOptionInfo>{
-                "display_name": "GCP OAuth2 Scopes",
+                "display_name": "GCP OAuth2 scopes",
                 "short_desc": "OAuth2 scopes to request",
                 "type": AbstractDataProviderType::get(SoftAutoListOrNothingType),
                 "desc": "OAuth2 scopes to request; default is "

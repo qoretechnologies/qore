@@ -364,7 +364,7 @@
           "message": "物流商追蹤號碼（4-100 個字元）"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2x1Zw.display_name": {
-          "source": "Courier Code",
+          "source": "Courier code",
           "message": "物流商代碼"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2x1Zw.short_desc": {
@@ -472,7 +472,7 @@
           "message": "始發國家/地區 ISO Alpha-3 代碼"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX3N0YXRl.display_name": {
-          "source": "Origin State",
+          "source": "Origin state",
           "message": "始發州/省"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX3N0YXRl.short_desc": {
@@ -484,7 +484,7 @@
           "message": "始發州或省"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX2NpdHk.display_name": {
-          "source": "Origin City",
+          "source": "Origin city",
           "message": "始發城市"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX2NpdHk.short_desc": {
@@ -496,7 +496,7 @@
           "message": "始發城市"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX3Bvc3RhbF9jb2Rl.display_name": {
-          "source": "Origin Postal Code",
+          "source": "Origin postal code",
           "message": "始發地郵遞區號"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX3Bvc3RhbF9jb2Rl.short_desc": {
@@ -508,7 +508,7 @@
           "message": "始發地郵遞區號"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY291bnRyeV9yZWdpb24.display_name": {
-          "source": "Destination Country",
+          "source": "Destination country",
           "message": "目的地國家/地區"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY291bnRyeV9yZWdpb24.short_desc": {
@@ -532,7 +532,7 @@
           "message": "目的地州或省"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY2l0eQ.display_name": {
-          "source": "Destination City",
+          "source": "Destination city",
           "message": "目的地城市"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY2l0eQ.short_desc": {
@@ -568,15 +568,15 @@
           "message": "配送方式"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.allowed-value.c3RyaW5nOnBpY2t1cF9hdF9zdG9yZQ.display_name": {
-          "source": "Pickup at Store",
+          "source": "Pickup at store",
           "message": "門市自取"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.allowed-value.c3RyaW5nOmRvb3JfdG9fZG9vcg.display_name": {
-          "source": "Door to Door",
+          "source": "Door to door",
           "message": "門到門"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.allowed-value.c3RyaW5nOnBpY2t1cF9hdF9jb3VyaWVy.display_name": {
-          "source": "Pickup at Courier",
+          "source": "Pickup at courier",
           "message": "物流站點自取"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2hpcG1lbnRfdHlwZQ.display_name": {
@@ -640,7 +640,7 @@
           "message": "下單日期"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JkZXJfcHJvbWlzZWRfZGVsaXZlcnlfZGF0ZQ.display_name": {
-          "source": "Promised Delivery Date",
+          "source": "Promised delivery date",
           "message": "承諾送達日期"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JkZXJfcHJvbWlzZWRfZGVsaXZlcnlfZGF0ZQ.short_desc": {
@@ -652,7 +652,7 @@
           "message": "承諾客戶的預計送達日期"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2x1Z19ncm91cA.display_name": {
-          "source": "Courier Group",
+          "source": "Courier group",
           "message": "物流商群組"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2x1Z19ncm91cA.short_desc": {
@@ -664,7 +664,7 @@
           "message": "用於多物流代碼檢測的物流商群組代碼（例如：`fedex-group`）"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2hpcHBpbmdfbWV0aG9k.display_name": {
-          "source": "Shipping Method",
+          "source": "Shipping method",
           "message": "配送方式"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2hpcHBpbmdfbWV0aG9k.short_desc": {
@@ -700,7 +700,7 @@
           "message": "用於附加追蹤資料的自訂鍵值字串組"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.cGlja3VwX2xvY2F0aW9u.display_name": {
-          "source": "Pickup Location",
+          "source": "Pickup location",
           "message": "取件地點"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.cGlja3VwX2xvY2F0aW9u.short_desc": {
@@ -712,7 +712,7 @@
           "message": "收件人取件的地點詳細資訊"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.cGlja3VwX25vdGU.display_name": {
-          "source": "Pickup Note",
+          "source": "Pickup note",
           "message": "取件備註"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.cGlja3VwX25vdGU.short_desc": {
@@ -736,7 +736,7 @@
           "message": "分配給貨件以進行分類的標籤清單"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.Y291cmllcl9jb25uZWN0aW9uX2lk.display_name": {
-          "source": "Courier Connection ID",
+          "source": "Courier connection ID",
           "message": "物流商連線 ID"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.Y291cmllcl9jb25uZWN0aW9uX2lk.short_desc": {
@@ -796,7 +796,7 @@
           "message": "搜尋關鍵字，可依追蹤號碼、標題、訂單 ID 等篩選物流追蹤"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.c2x1Zw.display_name": {
-          "source": "Courier Code",
+          "source": "Courier code",
           "message": "物流商代碼"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.c2x1Zw.short_desc": {
@@ -808,7 +808,7 @@
           "message": "依快遞代碼篩選物流追蹤（例如 `fedex`、`ups`）"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.display_name": {
-          "source": "Status Tag",
+          "source": "Status tag",
           "message": "狀態標籤"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.short_desc": {
@@ -824,19 +824,19 @@
           "message": "擱置中"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOkluZm9SZWNlaXZlZA.display_name": {
-          "source": "Info Received",
+          "source": "Info received",
           "message": "已收到資訊"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOkluVHJhbnNpdA.display_name": {
-          "source": "In Transit",
+          "source": "In transit",
           "message": "運輸中"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOk91dEZvckRlbGl2ZXJ5.display_name": {
-          "source": "Out for Delivery",
+          "source": "Out for delivery",
           "message": "派送中"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOkF0dGVtcHRGYWls.display_name": {
-          "source": "Attempt Failed",
+          "source": "Attempt failed",
           "message": "嘗試派送失敗"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOkRlbGl2ZXJlZA.display_name": {
@@ -844,7 +844,7 @@
           "message": "已送達"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOkF2YWlsYWJsZUZvclBpY2t1cA.display_name": {
-          "source": "Available for Pickup",
+          "source": "Available for pickup",
           "message": "可供取件"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOkV4Y2VwdGlvbg.display_name": {
@@ -856,7 +856,7 @@
           "message": "已過期"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dHJhY2tpbmdfbnVtYmVycw.display_name": {
-          "source": "Tracking Numbers",
+          "source": "Tracking numbers",
           "message": "追蹤號碼"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dHJhY2tpbmdfbnVtYmVycw.short_desc": {
@@ -880,7 +880,7 @@
           "message": "依訂單 ID 篩選物流追蹤"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.c2hpcG1lbnRfdGFncw.display_name": {
-          "source": "Shipment Tags",
+          "source": "Shipment tags",
           "message": "貨件標籤"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.c2hpcG1lbnRfdGFncw.short_desc": {
@@ -892,7 +892,7 @@
           "message": "以逗號分隔的貨件標籤篩選條件"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.cmV0dXJuX3RvX3NlbmRlcg.display_name": {
-          "source": "Return to Sender",
+          "source": "Return to sender",
           "message": "退回寄件人"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.cmV0dXJuX3RvX3NlbmRlcg.short_desc": {
@@ -904,7 +904,7 @@
           "message": "依退回寄件人狀態篩選物流追蹤。設為 `True` 僅顯示退回寄件人的貨件，設為 `False` 則將其排除"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created After",
+          "source": "Created after",
           "message": "建立日期晚於"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -916,7 +916,7 @@
           "message": "篩選在此日期之後建立的物流追蹤"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "建立日期早於"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -928,7 +928,7 @@
           "message": "篩選在此日期之前建立的物流追蹤"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated After",
+          "source": "Updated after",
           "message": "更新時間晚於"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -940,7 +940,7 @@
           "message": "篩選在此日期之後更新的物流追蹤"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated Before",
+          "source": "Updated before",
           "message": "更新時間早於"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -964,7 +964,7 @@
           "message": "ISO Alpha-3 來源國家/地區代碼，以逗號分隔"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.ZGVzdGluYXRpb24.display_name": {
-          "source": "Destination Country",
+          "source": "Destination country",
           "message": "目的地國家/地區"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.ZGVzdGluYXRpb24.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "用於附加追蹤資料的自訂鍵值字串組"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JkZXJfcHJvbWlzZWRfZGVsaXZlcnlfZGF0ZQ.display_name": {
-          "source": "Promised Delivery Date",
+          "source": "Promised delivery date",
           "message": "承諾送達日期"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JkZXJfcHJvbWlzZWRfZGVsaXZlcnlfZGF0ZQ.short_desc": {
@@ -1132,19 +1132,19 @@
           "message": "配送方式"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.allowed-value.c3RyaW5nOnBpY2t1cF9hdF9zdG9yZQ.display_name": {
-          "source": "Pickup at Store",
+          "source": "Pickup at store",
           "message": "門市自取"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.allowed-value.c3RyaW5nOmRvb3JfdG9fZG9vcg.display_name": {
-          "source": "Door to Door",
+          "source": "Door to door",
           "message": "門到門"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.allowed-value.c3RyaW5nOnBpY2t1cF9hdF9jb3VyaWVy.display_name": {
-          "source": "Pickup at Courier",
+          "source": "Pickup at courier",
           "message": "物流站點自取"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.c2x1Zw.display_name": {
-          "source": "Courier Code",
+          "source": "Courier code",
           "message": "物流商代碼"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.c2x1Zw.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "特定物流商的追蹤憑證"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.cGlja3VwX2xvY2F0aW9u.display_name": {
-          "source": "Pickup Location",
+          "source": "Pickup location",
           "message": "取件地點"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.cGlja3VwX2xvY2F0aW9u.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "收件人取件的地點詳細資訊"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.cGlja3VwX25vdGU.display_name": {
-          "source": "Pickup Note",
+          "source": "Pickup note",
           "message": "取件備註"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.cGlja3VwX25vdGU.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "始發國家/地區 ISO Alpha-3 代碼"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX3N0YXRl.display_name": {
-          "source": "Origin State",
+          "source": "Origin state",
           "message": "始發州/省"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX3N0YXRl.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "始發州或省"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX2NpdHk.display_name": {
-          "source": "Origin City",
+          "source": "Origin city",
           "message": "始發城市"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX2NpdHk.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "始發城市"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX3Bvc3RhbF9jb2Rl.display_name": {
-          "source": "Origin Postal Code",
+          "source": "Origin postal code",
           "message": "始發地郵遞區號"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX3Bvc3RhbF9jb2Rl.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "始發地郵遞區號"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY291bnRyeV9yZWdpb24.display_name": {
-          "source": "Destination Country",
+          "source": "Destination country",
           "message": "目的地國家/地區"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY291bnRyeV9yZWdpb24.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "目的地州或省"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY2l0eQ.display_name": {
-          "source": "Destination City",
+          "source": "Destination city",
           "message": "目的地城市"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY2l0eQ.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "門市位置 ID；自動填入始發地址欄位"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.c2hpcHBpbmdfbWV0aG9k.display_name": {
-          "source": "Shipping Method",
+          "source": "Shipping method",
           "message": "配送方式"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.c2hpcHBpbmdfbWV0aG9k.short_desc": {
@@ -1452,11 +1452,11 @@
           "message": "已失去"
         },
         "app.QWZ0ZXJzaGlw.action.bWFyay1hcy1jb21wbGV0ZWQ.option.cmVhc29u.allowed-value.c3RyaW5nOlJFVFVSTkVEX1RPX1NFTkRFUg.display_name": {
-          "source": "Returned to Sender",
+          "source": "Returned to sender",
           "message": "已退回寄件人"
         },
         "app.QWZ0ZXJzaGlw.action.bWFyay1hcy1jb21wbGV0ZWQ.option.ZXZlbnRfZGF0ZXRpbWU.display_name": {
-          "source": "Event Date/Time",
+          "source": "Event date/time",
           "message": "事件日期/時間"
         },
         "app.QWZ0ZXJzaGlw.action.bWFyay1hcy1jb21wbGV0ZWQ.option.ZXZlbnRfZGF0ZXRpbWU.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "出發國家/地區 ISO Alpha-3 代碼，以提高偵測準確度"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.ZGVzdGluYXRpb25fY291bnRyeV9yZWdpb24.display_name": {
-          "source": "Destination Country",
+          "source": "Destination country",
           "message": "目的地國家/地區"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.ZGVzdGluYXRpb25fY291bnRyeV9yZWdpb24.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "目的地國家/地區 ISO Alpha-3 代碼，以提高偵測準確度"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.c2x1Zw.display_name": {
-          "source": "Courier Slugs",
+          "source": "Courier slugs",
           "message": "物流業者 Slug 代稱"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.c2x1Zw.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "目的地州或省，以提高偵測準確度"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.c2x1Z19ncm91cA.display_name": {
-          "source": "Courier Group",
+          "source": "Courier group",
           "message": "物流商群組"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.c2x1Z19ncm91cA.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "搜尋並列出退貨，可選用狀態、電子郵件、處理結果及日期範圍進行篩選"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.YXBwcm92YWxfc3RhdHVz.display_name": {
-          "source": "Approval Status",
+          "source": "Approval status",
           "message": "核准狀態"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.YXBwcm92YWxfc3RhdHVz.short_desc": {
@@ -1716,11 +1716,11 @@
           "message": "加購升級"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.b3V0Y29tZQ.allowed-value.c3RyaW5nOnN0b3JlX2NyZWRpdA.display_name": {
-          "source": "Store Credit",
+          "source": "Store credit",
           "message": "商店購物金"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.display_name": {
-          "source": "Return Method",
+          "source": "Return method",
           "message": "退貨方式"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.short_desc": {
@@ -1736,35 +1736,35 @@
           "message": "Happy Returns"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOnJldGFpbF9yZXdvcmtz.display_name": {
-          "source": "Retail Reworks",
+          "source": "Retail reworks",
           "message": "Retail Reworks"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOnJldGFpbGVyX2xhYmVs.display_name": {
-          "source": "Retailer Label",
+          "source": "Retailer label",
           "message": "零售商標籤"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOmNhcnJpZXJfcGlja3Vw.display_name": {
-          "source": "Carrier Pickup",
+          "source": "Carrier pickup",
           "message": "承運商上門取件"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOmN1c3RvbWVyX2NvdXJpZXI.display_name": {
-          "source": "Customer Courier",
+          "source": "Customer courier",
           "message": "客戶自行寄件"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOmluX3N0b3Jl.display_name": {
-          "source": "In Store",
+          "source": "In store",
           "message": "門市退貨"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOmdyZWVuX3JldHVybg.display_name": {
-          "source": "Green Return",
+          "source": "Green return",
           "message": "綠色退貨"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOmNhcnJpZXJfZHJvcG9mZg.display_name": {
-          "source": "Carrier Dropoff",
+          "source": "Carrier dropoff",
           "message": "承運商自送站點"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.b3JkZXJfbmFtZQ.display_name": {
-          "source": "Order Name",
+          "source": "Order name",
           "message": "訂單名稱"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.b3JkZXJfbmFtZQ.short_desc": {
@@ -1776,7 +1776,7 @@
           "message": "依訂單名稱篩選（例如 `#1001`）"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created After",
+          "source": "Created after",
           "message": "建立日期晚於"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -1788,7 +1788,7 @@
           "message": "篩選在此日期之後建立的退貨"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "建立日期早於"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -1848,7 +1848,7 @@
           "message": "來自電子商務平台的訂單 ID（在 API 請求中用作 `order.external_id`）"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.display_name": {
-          "source": "Return Items",
+          "source": "Return items",
           "message": "退貨項目"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.short_desc": {
@@ -1872,7 +1872,7 @@
           "message": "電商平台上的項目 ID"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.aW50ZW5kZWRfcmV0dXJuX3F1YW50aXR5.display_name": {
-          "source": "Return Quantity",
+          "source": "Return quantity",
           "message": "回傳數量"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.aW50ZW5kZWRfcmV0dXJuX3F1YW50aXR5.short_desc": {
@@ -1884,7 +1884,7 @@
           "message": "要返回的項目數量（必須大於等於 `1`）"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmVmdW5kX2Rlc3RpbmF0aW9u.display_name": {
-          "source": "Refund Destination",
+          "source": "Refund destination",
           "message": "退款目的地"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmVmdW5kX2Rlc3RpbmF0aW9u.short_desc": {
@@ -1896,11 +1896,11 @@
           "message": "退款發送至"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmVmdW5kX2Rlc3RpbmF0aW9u.allowed-value.c3RyaW5nOm9yaWdpbmFsX3BheW1lbnQ.display_name": {
-          "source": "Original Payment",
+          "source": "Original payment",
           "message": "原始付款"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmVmdW5kX2Rlc3RpbmF0aW9u.allowed-value.c3RyaW5nOnN0b3JlX2NyZWRpdA.display_name": {
-          "source": "Store Credit",
+          "source": "Store credit",
           "message": "商店購物金"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmVzb2x1dGlvbg.display_name": {
@@ -1920,7 +1920,7 @@
           "message": "退款"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX21ldGhvZA.display_name": {
-          "source": "Return Method",
+          "source": "Return method",
           "message": "退貨方式"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX21ldGhvZA.short_desc": {
@@ -1932,7 +1932,7 @@
           "message": "退貨的運送方式"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.display_name": {
-          "source": "Return Method Type",
+          "source": "Return method type",
           "message": "回傳方法類型"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.short_desc": {
@@ -1944,11 +1944,11 @@
           "message": "回傳運送方式類型"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOnJldGFpbGVyX2xhYmVs.display_name": {
-          "source": "Retailer Label",
+          "source": "Retailer label",
           "message": "零售商標籤"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOmN1c3RvbWVyX2NvdXJpZXI.display_name": {
-          "source": "Customer Courier",
+          "source": "Customer courier",
           "message": "客戶自行寄件"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOmhhcHB5X3JldHVybnM.display_name": {
@@ -1956,27 +1956,27 @@
           "message": "Happy Returns"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOmluX3N0b3Jl.display_name": {
-          "source": "In Store",
+          "source": "In store",
           "message": "門市退貨"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOmdyZWVuX3JldHVybg.display_name": {
-          "source": "Green Return",
+          "source": "Green return",
           "message": "綠色退貨"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOnJldGFpbF9yZXdvcmtz.display_name": {
-          "source": "Retail Reworks",
+          "source": "Retail reworks",
           "message": "Retail Reworks"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOmNhcnJpZXJfcGlja3Vw.display_name": {
-          "source": "Carrier Pickup",
+          "source": "Carrier pickup",
           "message": "承運商上門取件"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOmNhcnJpZXJfZHJvcG9mZg.display_name": {
-          "source": "Carrier Dropoff",
+          "source": "Carrier dropoff",
           "message": "承運商自送站點"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX3JlYXNvbg.display_name": {
-          "source": "Return Reason",
+          "source": "Return reason",
           "message": "回傳原因"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX3JlYXNvbg.short_desc": {
@@ -1988,7 +1988,7 @@
           "message": "退回物品的原因"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX3JlYXNvbl9jb21tZW50.display_name": {
-          "source": "Return Reason Comment",
+          "source": "Return reason comment",
           "message": "回傳原因說明"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX3JlYXNvbl9jb21tZW50.short_desc": {
@@ -2000,7 +2000,7 @@
           "message": "關於退貨原因的額外客戶留言"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX3N1YnJlYXNvbg.display_name": {
-          "source": "Return Sub-Reason",
+          "source": "Return sub-reason",
           "message": "回傳次級原因"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX3N1YnJlYXNvbg.short_desc": {
@@ -2156,7 +2156,7 @@
           "message": "退貨貨件的追蹤號碼"
         },
         "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.Y291cmllcl9jb2Rl.display_name": {
-          "source": "Courier Code",
+          "source": "Courier code",
           "message": "物流商代碼"
         },
         "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.Y291cmllcl9jb2Rl.short_desc": {

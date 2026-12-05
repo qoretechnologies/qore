@@ -429,7 +429,7 @@ protected:
     DLLLOCAL static thread_local std::shared_ptr<FinishState> current_manager_state;
 
     //! Guards \a FinishState::waits_for of every pool
-    DLLLOCAL static std::mutex wait_graph_mx;
+    DLLLOCAL static std::mutex& wait_graph_mx;
 
     //! Waits for the pool to stop, and for a pool that had a task cancel or task error callback, unless called by its
     //! own manager thread (a cancel callback), for the end of its work, and releases the callbacks if the manager

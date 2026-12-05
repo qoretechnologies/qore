@@ -198,7 +198,7 @@ public class CohereRestConnection inherits RestClient::RestConnection {
                     "default_value": CohereRestClientBase::DefaultApiVersion,
                     "allowed_values": (
                         <AllowedValueInfo>{"value": "v2", "display_name": "V2"},
-                        <AllowedValueInfo>{"value": "v1", "display_name": "V1 (Legacy)"},
+                        <AllowedValueInfo>{"value": "v1", "display_name": "V1 (legacy)"},
                     ),
                 },
                 "chat-model": <ConnectionOptionInfo>{

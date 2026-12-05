@@ -568,7 +568,7 @@
           "message": "Кількість результатів на сторінці."
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Починається після"
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Кількість записів на одній сторінці. Intercom документує курсорну пагінацію для кожного списку, що повертає об'єкт \"pages\", але декларує цей параметр лише для деяких із них."
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Починається після"
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -1364,7 +1364,7 @@
           "message": "Кількість результатів на сторінці."
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Починається після"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -1768,7 +1768,7 @@
           "message": "Назва події, що сталася. Вона відображається адміністраторам вашої програми під час фільтрування та створення сегментів — вдалою назвою події зазвичай є сполучення дієслова в минулому часі та іменника для покращення читабельності, наприклад `updated-plan`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.Y3JlYXRlZF9hdA.display_name": {
-          "source": "Occurred At",
+          "source": "Occurred at",
           "message": "Час настання"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.Y3JlYXRlZF9hdA.short_desc": {
@@ -1916,7 +1916,7 @@
           "message": "Кількість записів на одній сторінці. Intercom документує курсорну пагінацію для кожного списку, що повертає об'єкт \"pages\", але декларує цей параметр лише для деяких із них."
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Починається після"
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -1952,7 +1952,7 @@
           "message": "Кількість записів на одній сторінці. Intercom документує курсорну пагінацію для кожного списку, що повертає об'єкт \"pages\", але декларує цей параметр лише для деяких із них."
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Починається після"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -2120,7 +2120,7 @@
           "message": "Чи стаття доступна для AI-агенту з продажів."
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlkzSmxZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "ID аудиторій"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlkzSmxZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.short_desc": {
@@ -2760,7 +2760,7 @@
           "message": "Вміст статті у форматі Markdown. Для багатомовних статей це буде тіло вмісту мовою за замовчуванням. Альтернатива `body` — ви можете надати вміст у форматі Markdown замість HTML. Взаємовиключне з `body`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "ID аудиторій"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.short_desc": {
@@ -3512,7 +3512,7 @@
           "message": "Чи стаття доступна для AI-агенту з продажів."
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmRYQmtZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "ID аудиторій"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmRYQmtZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.short_desc": {
@@ -4128,7 +4128,7 @@
           "message": "Зміст статті."
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "ID аудиторій"
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.short_desc": {
@@ -4476,7 +4476,7 @@
           "message": "Текст відповіді у форматі HTML.\n\nIntercom не вимагає його для `quick_reply`, вміст якого натомість передається в `reply_options`."
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.cmVwbHlfb3B0aW9ucw.display_name": {
-          "source": "Reply Options",
+          "source": "Reply options",
           "message": "Параметри відповіді"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.cmVwbHlfb3B0aW9ucw.short_desc": {
@@ -4512,7 +4512,7 @@
           "message": "Час написання відповіді, якщо вона записується заднім числом.\n\nНадсилається до Intercom як кількість секунд від початку епохи Unix; якщо це поле не встановлено, Intercom використовує поточний час."
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.c2tpcF9ub3RpZmljYXRpb25z.display_name": {
-          "source": "Skip Notifications",
+          "source": "Skip notifications",
           "message": "Пропустити сповіщення"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.c2tpcF9ub3RpZmljYXRpb25z.short_desc": {

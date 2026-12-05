@@ -57,7 +57,7 @@ public class MemcachedGetResponseDataType inherits DataProvider::HashDataType {
             },
             "cas": {
                 "type": IntOrNothingType,
-                "display_name": "CAS Token",
+                "display_name": "CAS token",
                 "short_desc": "Compare-and-swap token",
                 "desc": "Unique 64-bit CAS token for this item, used for optimistic locking",
                 "example_value": 12345678901234,
@@ -91,14 +91,14 @@ public class MemcachedMultiGetResponseDataType inherits DataProvider::HashDataTy
             },
             "found": {
                 "type": IntType,
-                "display_name": "Found Count",
+                "display_name": "Found count",
                 "short_desc": "Number of items found",
                 "desc": "Number of keys that were found in the cache",
                 "example_value": 3,
             },
             "missing": {
                 "type": IntType,
-                "display_name": "Missing Count",
+                "display_name": "Missing count",
                 "short_desc": "Number of items not found",
                 "desc": "Number of keys that were not found in the cache",
                 "example_value": 1,

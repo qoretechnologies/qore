@@ -66,7 +66,7 @@ public class CloseAddressEntryDataType inherits HashDataType {
             },
             "zipcode": {
                 "type": StringOrNothingType,
-                "display_name": "Zip Code",
+                "display_name": "Zip code",
                 "short_desc": "The zip or postal code",
                 "desc": "The zip or postal code",
                 "example_value": "94105",

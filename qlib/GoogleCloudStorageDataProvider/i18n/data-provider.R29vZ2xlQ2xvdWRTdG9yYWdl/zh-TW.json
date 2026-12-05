@@ -364,7 +364,7 @@
           "message": "僅列出名稱以此字串開頭的儲存桶"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1idWNrZXRz.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "最大結果數"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1idWNrZXRz.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -460,7 +460,7 @@
           "message": "名稱在 `prefix` 之後包含此字串的物件會從 `objects` 中省略，改為摺疊至 `prefixes`。將其與 `prefix` 一起設定為 `/` 時，儲存桶可逐層瀏覽，就像擁有資料夾一樣（實際上並無資料夾）"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.aW5jbHVkZV90cmFpbGluZ19kZWxpbWl0ZXI.display_name": {
-          "source": "Include Trailing Delimiter",
+          "source": "Include trailing delimiter",
           "message": "包含結尾分隔符號"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.aW5jbHVkZV90cmFpbGluZ19kZWxpbWl0ZXI.short_desc": {
@@ -496,7 +496,7 @@
           "message": "僅列出名稱在字典順序上小於此值的物件"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.dmVyc2lvbnM.display_name": {
-          "source": "Include Versions",
+          "source": "Include versions",
           "message": "包含版本"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.dmVyc2lvbnM.short_desc": {
@@ -508,7 +508,7 @@
           "message": "包含物件的非目前世代（僅存在於已啟用版本控制的儲存桶中）；每個世代都會以獨立項目傳回"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "最大結果數"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -556,7 +556,7 @@
           "message": "存放該物件的儲存桶名稱"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Z2V0LW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "物件名稱"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Z2V0LW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.short_desc": {
@@ -604,7 +604,7 @@
           "message": "存放該物件的儲存桶名稱"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "物件名稱"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.short_desc": {
@@ -628,7 +628,7 @@
           "message": "隨物件內容提供的 MIME 類型"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
+          "source": "Custom metadata",
           "message": "自訂中繼資料"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.bWV0YWRhdGE.short_desc": {
@@ -640,7 +640,7 @@
           "message": "以鍵/值組表示的使用者定義中繼資料。`PATCH` 會將這些內容與現有中繼資料合併；將鍵設為 `null` 即可將其移除"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y2FjaGVfY29udHJvbA.display_name": {
-          "source": "Cache Control",
+          "source": "Cache control",
           "message": "Cache Control"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y2FjaGVfY29udHJvbA.short_desc": {
@@ -652,7 +652,7 @@
           "message": "隨物件內容提供的 `Cache-Control` 標頭"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9kaXNwb3NpdGlvbg.display_name": {
-          "source": "Content Disposition",
+          "source": "Content disposition",
           "message": "Content Disposition"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9kaXNwb3NpdGlvbg.short_desc": {
@@ -664,7 +664,7 @@
           "message": "隨物件內容提供的 `Content-Disposition` 標頭"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9lbmNvZGluZw.display_name": {
-          "source": "Content Encoding",
+          "source": "Content encoding",
           "message": "Content Encoding"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9lbmNvZGluZw.short_desc": {
@@ -676,7 +676,7 @@
           "message": "隨物件內容提供的 `Content-Encoding` 標頭（例如 `gzip`）"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9sYW5ndWFnZQ.display_name": {
-          "source": "Content Language",
+          "source": "Content language",
           "message": "Content Language"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9sYW5ndWFnZQ.short_desc": {
@@ -748,7 +748,7 @@
           "message": "要上傳的內容，包含檔案名稱、內容以及 MIME 類型"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -868,7 +868,7 @@
           "message": "檔案名"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "物件名稱"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.b2JqZWN0.short_desc": {
@@ -892,7 +892,7 @@
           "message": "儲存物件時使用的 MIME 類型。省略時會使用檔案的 MIME 類型；若該值未設定或為 `auto`，則會從物件名稱推導，並退回使用 `application/octet-stream`"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y2FjaGVfY29udHJvbA.display_name": {
-          "source": "Cache Control",
+          "source": "Cache control",
           "message": "Cache Control"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y2FjaGVfY29udHJvbA.short_desc": {
@@ -904,7 +904,7 @@
           "message": "提供物件內容時所使用的 `Cache-Control` 標頭"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9kaXNwb3NpdGlvbg.display_name": {
-          "source": "Content Disposition",
+          "source": "Content disposition",
           "message": "Content Disposition"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9kaXNwb3NpdGlvbg.short_desc": {
@@ -916,7 +916,7 @@
           "message": "提供物件內容時所使用的 `Content-Disposition` 標頭"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9lbmNvZGluZw.display_name": {
-          "source": "Content Encoding",
+          "source": "Content encoding",
           "message": "Content Encoding"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9lbmNvZGluZw.short_desc": {
@@ -928,7 +928,7 @@
           "message": "提供物件內容時所使用的 `Content-Encoding` 標頭（例如 `gzip`）。這會宣告正在上傳的位元組已採用的編碼方式；它不會壓縮這些位元組"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9sYW5ndWFnZQ.display_name": {
-          "source": "Content Language",
+          "source": "Content language",
           "message": "Content Language"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9sYW5ndWFnZQ.short_desc": {
@@ -940,7 +940,7 @@
           "message": "提供物件內容時所使用的 `Content-Language` 標頭"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "儲存類別"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -952,7 +952,7 @@
           "message": "新物件的儲存級別：`STANDARD`、`NEARLINE`、`COLDLINE` 或 `ARCHIVE`。省略時會使用儲存桶的預設值"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
+          "source": "Custom metadata",
           "message": "自訂中繼資料"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.bWV0YWRhdGE.short_desc": {
@@ -976,7 +976,7 @@
           "message": "物件上使用者指定的日期與時間，可用於生命週期規則"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.aWZfZ2VuZXJhdGlvbl9tYXRjaA.display_name": {
-          "source": "If Generation Match",
+          "source": "If generation match",
           "message": "If Generation Match"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.aWZfZ2VuZXJhdGlvbl9tYXRjaA.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "存放該物件的儲存桶名稱"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZG93bmxvYWQtb2JqZWN0.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "物件名稱"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZG93bmxvYWQtb2JqZWN0.option.b2JqZWN0.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "存放該物件的儲存桶名稱"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZGVsZXRlLW9iamVjdA.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "物件名稱"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZGVsZXRlLW9iamVjdA.option.b2JqZWN0.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "完全在 Google Cloud Storage 內將物件複製至另一個名稱或儲存桶，無須透過呼叫端傳輸內容。\n\n處理任何大小的物件，以及在不同位置、儲存體類別或加密金鑰之間的複製。以新的 `destination_storage_class` 將物件複製到自身，即是變更物件儲存體類別的方式。"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.display_name": {
-          "source": "Source Bucket",
+          "source": "Source bucket",
           "message": "來源儲存貯體"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "包含要複製之物件的儲存桶名稱"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX29iamVjdA.display_name": {
-          "source": "Source Object Name",
+          "source": "Source object name",
           "message": "來源物件名稱"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX29iamVjdA.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "要複製的物件名稱，按字面使用"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fYnVja2V0.display_name": {
-          "source": "Destination Bucket",
+          "source": "Destination bucket",
           "message": "目標儲存桶"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fYnVja2V0.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "要將物件複製進去的儲存桶名稱；可與來源儲存桶相同"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fb2JqZWN0.display_name": {
-          "source": "Destination Object Name",
+          "source": "Destination object name",
           "message": "目標物件名稱"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fb2JqZWN0.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "副本應使用的名稱，按字面使用"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2dlbmVyYXRpb24.display_name": {
-          "source": "Source Generation",
+          "source": "Source generation",
           "message": "來源世代"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2dlbmVyYXRpb24.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "要複製的來源內容世代；若省略則複製即時版本"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fc3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Destination Storage Class",
+          "source": "Destination storage class",
           "message": "目標儲存體類別"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fc3RvcmFnZV9jbGFzcw.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "副本應具備的 MIME 類型；若省略則保留來源物件的類型"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
+          "source": "Custom metadata",
           "message": "自訂中繼資料"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.bWV0YWRhdGE.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "儲存桶的名稱；所有來源物件與目標物件必須位於同一個儲存桶中，這是 Google Cloud Storage 對組合操作的限制"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.ZGVzdGluYXRpb25fb2JqZWN0.display_name": {
-          "source": "Destination Object Name",
+          "source": "Destination object name",
           "message": "目標物件名稱"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.ZGVzdGluYXRpb25fb2JqZWN0.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "來源物件組合至其中的物件名稱，按字面使用；它可以是其中一個來源物件，這也是附加內容的方式"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.c291cmNlX29iamVjdHM.display_name": {
-          "source": "Source Object Names",
+          "source": "Source object names",
           "message": "來源物件名稱"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.c291cmNlX29iamVjdHM.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "組合後的物件應具備的 MIME 類型。Google Cloud Storage 不會從來源物件推斷它，因此應明確設定"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
+          "source": "Custom metadata",
           "message": "自訂中繼資料"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.bWV0YWRhdGE.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "簽署網址應定址的儲存桶名稱"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "物件名稱"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.b2JqZWN0.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "簽署網址應定址的物件名稱，按字面使用"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "HTTP 方法"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.bWV0aG9k.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "授予刪除物件的權限"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.ZXhwaXJlc19pbl9zZWNvbmRz.display_name": {
-          "source": "Expires In (Seconds)",
+          "source": "Expires in (seconds)",
           "message": "有效期限（秒）"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.ZXhwaXJlc19pbl9zZWNvbmRz.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "簽署網址的有效時間（以秒為單位）；Google Cloud Storage 的 V4 簽章最多允許 604800 秒（7 天）"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.c2lnbmVyX2VtYWls.display_name": {
-          "source": "Signer Email",
+          "source": "Signer email",
           "message": "簽署者電子郵件"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.c2lnbmVyX2VtYWls.short_desc": {

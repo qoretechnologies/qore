@@ -61,7 +61,7 @@ public class ZohoBooksPaymentDataType inherits HashDataType {
                 "type": SoftFloatType,
             },
             "unused_amount": {
-                "display_name": "Unused Amount",
+                "display_name": "Unused amount",
                 "short_desc": "Unused payment amount",
                 "desc": "The unused portion of the payment",
                 "type": SoftFloatOrNothingType,
@@ -117,7 +117,7 @@ public class ZohoBooksPaymentDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "bank_charges": {
-                "display_name": "Bank Charges",
+                "display_name": "Bank charges",
                 "short_desc": "Bank charges",
                 "desc": "Bank charges associated with the payment",
                 "type": SoftFloatOrNothingType,

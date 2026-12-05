@@ -412,7 +412,7 @@
           "message": "이 리드와 연결하여 생성할 연락처 객체 목록입니다. 각 연락처에는 `name`, `title`, `emails`, `phones` 필드를 포함할 수 있습니다."
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.Y29udGFjdHM.field.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
+          "source": "Email addresses",
           "message": "이메일 주소"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.Y29udGFjdHM.field.ZW1haWxz.short_desc": {
@@ -628,7 +628,7 @@
           "message": "주 또는 성 이름 또는 약어"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.YWRkcmVzc2Vz.field.emlwY29kZQ.display_name": {
-          "source": "Zip Code",
+          "source": "Zip code",
           "message": "우편번호"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.YWRkcmVzc2Vz.field.emlwY29kZQ.short_desc": {
@@ -848,7 +848,7 @@
           "message": "연락처의 직책"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
+          "source": "Email addresses",
           "message": "이메일 주소"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxz.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "연락처의 새 직책"
         },
         "app.Q2xvc2U.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
+          "source": "Email addresses",
           "message": "이메일 주소"
         },
         "app.Q2xvc2U.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxz.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "센트 단위의 기회 금전적 가치(예: 10000 = $100.00)"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfcGVyaW9k.display_name": {
-          "source": "Value Period",
+          "source": "Value period",
           "message": "가치 주기"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfcGVyaW9k.short_desc": {
@@ -1260,7 +1260,7 @@
           "message": "이 기회의 기본 연락처"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfY3VycmVuY3k.display_name": {
-          "source": "Value Currency",
+          "source": "Value currency",
           "message": "가치 통화"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfY3VycmVuY3k.short_desc": {
@@ -1284,7 +1284,7 @@
           "message": "이 기회를 할당할 사용자"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZGF0ZV93b24.display_name": {
-          "source": "Date Won",
+          "source": "Date won",
           "message": "수주 날짜"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZGF0ZV93b24.short_desc": {
@@ -1296,7 +1296,7 @@
           "message": "YYYY-MM-DD 형식의 수주 날짜"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZGF0ZV9sb3N0.display_name": {
-          "source": "Date Lost",
+          "source": "Date lost",
           "message": "실주 날짜"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZGF0ZV9sb3N0.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "새 금액(센트 단위)"
         },
         "app.Q2xvc2U.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfcGVyaW9k.display_name": {
-          "source": "Value Period",
+          "source": "Value period",
           "message": "가치 주기"
         },
         "app.Q2xvc2U.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfcGVyaW9k.short_desc": {
@@ -1452,7 +1452,7 @@
           "message": "속한 리드별로 기회 필터링"
         },
         "app.Q2xvc2U.action.ZmluZC1vcHBvcnR1bml0aWVz.option.c3RhdHVzX3R5cGU.display_name": {
-          "source": "Status Type",
+          "source": "Status type",
           "message": "상태 유형"
         },
         "app.Q2xvc2U.action.ZmluZC1vcHBvcnR1bml0aWVz.option.c3RhdHVzX3R5cGU.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "작업과 연결할 리드"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXRhc2s.option.X3R5cGU.display_name": {
-          "source": "Task Type",
+          "source": "Task type",
           "message": "작업 유형"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXRhc2s.option.X3R5cGU.short_desc": {
@@ -1608,7 +1608,7 @@
           "message": "YYYY-MM-DD 형식의 작업 마감일"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXRhc2s.option.YXNzaWduZWRfdG8.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "담당자"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXRhc2s.option.YXNzaWduZWRfdG8.short_desc": {
@@ -1640,7 +1640,7 @@
           "message": "업데이트할 작업"
         },
         "app.Q2xvc2U.action.dXBkYXRlLXRhc2s.option.YXNzaWduZWRfdG8.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "담당자"
         },
         "app.Q2xvc2U.action.dXBkYXRlLXRhc2s.option.YXNzaWduZWRfdG8.short_desc": {
@@ -1664,7 +1664,7 @@
           "message": "YYYY-MM-DD 형식의 새 마감일"
         },
         "app.Q2xvc2U.action.dXBkYXRlLXRhc2s.option.aXNfY29tcGxldGU.display_name": {
-          "source": "Is Complete",
+          "source": "Is complete",
           "message": "완료 여부"
         },
         "app.Q2xvc2U.action.dXBkYXRlLXRhc2s.option.aXNfY29tcGxldGU.short_desc": {
@@ -1740,7 +1740,7 @@
           "message": "연결된 리드별로 작업 필터링"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.X3R5cGU.display_name": {
-          "source": "Task Type",
+          "source": "Task type",
           "message": "작업 유형"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.X3R5cGU.short_desc": {
@@ -1760,7 +1760,7 @@
           "message": "발신 통화 작업"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.aXNfY29tcGxldGU.display_name": {
-          "source": "Is Complete",
+          "source": "Is complete",
           "message": "완료 여부"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.aXNfY29tcGxldGU.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "완료 상태별로 작업 필터링"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.YXNzaWduZWRfdG8.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "담당자"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.YXNzaWduZWRfdG8.short_desc": {
@@ -1868,7 +1868,7 @@
           "message": "통화 시간(초)"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNhbGw.option.cGhvbmU.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "전화번호"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNhbGw.option.cGhvbmU.short_desc": {
@@ -2160,7 +2160,7 @@
           "message": "이메일 제목"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWVtYWls.option.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "본문 텍스트"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWVtYWls.option.Ym9keV90ZXh0.short_desc": {
@@ -2664,7 +2664,7 @@
           "message": "SMS와 연결할 리드"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXNtcw.option.bG9jYWxfcGhvbmU.display_name": {
-          "source": "Local Phone",
+          "source": "Local phone",
           "message": "발신 전화번호"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXNtcw.option.bG9jYWxfcGhvbmU.short_desc": {
@@ -2676,7 +2676,7 @@
           "message": "SMS를 보낼 발신 전화번호"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXNtcw.option.cmVtb3RlX3Bob25l.display_name": {
-          "source": "Remote Phone",
+          "source": "Remote phone",
           "message": "수신 전화번호"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXNtcw.option.cmVtb3RlX3Bob25l.short_desc": {

@@ -37,7 +37,7 @@ public class BaseLinkerDataProviderBase inherits DataProvider::AbstractDataProvi
         #! Base constructor options shared by all BaseLinker data providers
         const BaseConstructorOptions = {
             "baselinkerrestclient": <DataProviderOptionInfo>{
-                "display_name": "BaseLinker REST Client",
+                "display_name": "BaseLinker REST client",
                 "short_desc": "The BaseLinkerRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo")),
@@ -45,7 +45,7 @@ public class BaseLinkerDataProviderBase inherits DataProvider::AbstractDataProvi
                     "one is built from `baselinkerrestclient_options`.",
             },
             "baselinkerrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "BaseLinker REST Client Options",
+                "display_name": "BaseLinker REST client options",
                 "short_desc": "Fallback options used when no REST client is given",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `BaseLinkerRestClientIo` object when one is not "

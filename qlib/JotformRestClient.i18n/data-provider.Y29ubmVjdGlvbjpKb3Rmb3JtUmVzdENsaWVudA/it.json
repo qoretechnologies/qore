@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di JotForm per la gestione dei moduli e delle sottomissioni.\n\n**Per ottenere la tua chiave API:**\n1. Accedi al tuo account JotForm\n2. Vai a Impostazioni > API\n3. Clicca su 'Crea nuova chiave' o copia la tua chiave esistente\n\n**Selezione del dominio:**\n- **Standard**: Per utenti globali (api.jotform.com)\n- **UE**: Per conformità al GDPR e conservazione dei dati nell'Unione Europea (eu-api.jotform.com)\n- **HIPAA**: Per dati sanitari conformi a HIPAA (hipaa-api.jotform.com)"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "JotForm REST Connection",
+          "source": "JotForm REST connection",
           "message": "Connessione JotForm REST"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "API JotForm standard per utenti globali - api.jotform.com"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmFwaS5qb3Rmb3JtLmNvbQ.display_name": {
-          "source": "Standard (Global)",
+          "source": "Standard (global)",
           "message": "Standard (Globale)"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmFwaS5qb3Rmb3JtLmNvbQ.short_desc": {
@@ -56,7 +56,7 @@
           "message": "API conforme a HIPAA per i dati sanitari - hipaa-api.jotform.com"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmhpcGFhLWFwaS5qb3Rmb3JtLmNvbQ.display_name": {
-          "source": "HIPAA Compliant",
+          "source": "HIPAA compliant",
           "message": "Conforme a HIPAA"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmhpcGFhLWFwaS5qb3Rmb3JtLmNvbQ.short_desc": {

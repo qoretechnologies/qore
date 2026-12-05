@@ -19,7 +19,7 @@ public class BaseLinkerInventoryManufacturerDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "manufacturer_name": {
-                "display_name": "Manufacturer Name",
+                "display_name": "Manufacturer name",
                 "short_desc": "Manufacturer name (duplicate of the name field)",
                 "type": SoftStringOrNothingType,
             },
@@ -49,7 +49,7 @@ public class BaseLinkerInventoryManufacturerDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "manufacturer_state": {
-                "display_name": "State/Province",
+                "display_name": "State/province",
                 "short_desc": "State or province",
                 "type": SoftStringOrNothingType,
             },

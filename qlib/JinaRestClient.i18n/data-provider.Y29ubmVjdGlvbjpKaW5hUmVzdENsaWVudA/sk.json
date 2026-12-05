@@ -8,7 +8,7 @@
           "message": "Pripojenie k REST API služby [Jina AI](https://jina.ai) na tvorbu vektorových reprezentácií (embeddings), zmenu poradia výsledkov, klasifikáciu, extrakciu obsahu a dávkové spracovanie.\n\nVyžaduje kľúč API na autentifikáciu Bearer. Kľúč API získate na [paneli Jina AI](https://jina.ai/?sui=apikey).\n\nModely používané pri výbere tohto pripojenia na tvorbu vektorových reprezentácií a zmenu poradia výsledkov sa nastavujú nezávisle pomocou možností `embedding-model` a `rerank-model`. Test pripojenia overí autentifikáciu načítaním malého zoznamu dávok účtu bez generovania vektorových reprezentácií."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Jina AI REST Connection",
+          "source": "Jina AI REST connection",
           "message": "Spojenie Jina AI REST"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {

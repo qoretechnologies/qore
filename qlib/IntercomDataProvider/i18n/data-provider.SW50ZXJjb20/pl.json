@@ -568,7 +568,7 @@
           "message": "Liczba wyników do pobrania na stronę."
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Rozpoczynające się po"
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Liczba rekordów do zwrócenia na jednej stronie. Intercom dokumentuje stronicowanie kursorowe dla każdego listowania zwracającego obiekt „pages”, ale deklaruje ten parametr tylko dla niektórych z nich."
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Rozpoczynające się po"
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -1364,7 +1364,7 @@
           "message": "Liczba wyników do pobrania na stronę."
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Rozpoczynające się po"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -1768,7 +1768,7 @@
           "message": "Nazwa zdarzenia, które wystąpiło. Jest ona wyświetlana administratorom aplikacji podczas filtrowania i tworzenia segmentów — dobra nazwa zdarzenia to zwykle połączenie „czasownik w czasie przeszłym + rzeczownik” dla poprawy czytelności, na przykład `updated-plan`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.Y3JlYXRlZF9hdA.display_name": {
-          "source": "Occurred At",
+          "source": "Occurred at",
           "message": "Wystąpiło o"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.Y3JlYXRlZF9hdA.short_desc": {
@@ -1916,7 +1916,7 @@
           "message": "Liczba rekordów do zwrócenia na jednej stronie. Intercom dokumentuje stronicowanie kursorowe dla każdego listowania zwracającego obiekt „pages”, ale deklaruje ten parametr tylko dla niektórych z nich."
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Rozpoczynające się po"
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -1952,7 +1952,7 @@
           "message": "Liczba rekordów do zwrócenia na jednej stronie. Intercom dokumentuje stronicowanie kursorowe dla każdego listowania zwracającego obiekt „pages”, ale deklaruje ten parametr tylko dla niektórych z nich."
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Rozpoczynające się po"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -2120,7 +2120,7 @@
           "message": "Czy artykuł jest dostępny dla AI Sales Agent."
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlkzSmxZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "Identyfikatory odbiorców"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlkzSmxZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.short_desc": {
@@ -2760,7 +2760,7 @@
           "message": "Treść artykułu w formacie Markdown. W przypadku artykułów wielojęzycznych będzie to treść dla języka domyślnego. Alternatywa dla `body` — możesz podać treść w formacie Markdown zamiast HTML. Wzajemnie wyklucza się z `body`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "Identyfikatory odbiorców"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.short_desc": {
@@ -3512,7 +3512,7 @@
           "message": "Czy artykuł jest dostępny dla AI Sales Agent."
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmRYQmtZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "Identyfikatory odbiorców"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmRYQmtZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.short_desc": {
@@ -4128,7 +4128,7 @@
           "message": "Zawartość artykułu."
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "Identyfikatory odbiorców"
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.short_desc": {
@@ -4476,7 +4476,7 @@
           "message": "Treść odpowiedzi w formacie HTML.\n\nIntercom nie wymaga jej dla `quick_reply`, który zamiast tego przenosi swoją treść w `reply_options`."
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.cmVwbHlfb3B0aW9ucw.display_name": {
-          "source": "Reply Options",
+          "source": "Reply options",
           "message": "Opcje odpowiedzi"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.cmVwbHlfb3B0aW9ucw.short_desc": {
@@ -4512,7 +4512,7 @@
           "message": "Czas napisania odpowiedzi, jeśli jest rejestrowana po fakcie.\n\nWysyłany do Intercomu jako liczba sekund od początku epoki uniksowej; Intercom używa bieżącego czasu, gdy pole nie jest ustawione."
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.c2tpcF9ub3RpZmljYXRpb25z.display_name": {
-          "source": "Skip Notifications",
+          "source": "Skip notifications",
           "message": "Pomiń powiadomienia"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.c2tpcF9ub3RpZmljYXRpb25z.short_desc": {

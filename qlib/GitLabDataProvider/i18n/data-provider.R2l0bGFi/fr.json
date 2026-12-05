@@ -472,7 +472,7 @@
           "message": "Le projet sur lequel cette action s'exécute, indiqué par son ID numérique ou par son chemin (`group/project`).\n\nIndiquez le chemin tel quel ; le transport l'échappe dans le segment de chemin unique attendu par GitLab. Un chemin échappé manuellement serait échappé une seconde fois et ne pourrait pas être résolu.\n\nToutes les autres options limitées à un projet (branches, tickets, membres, variables) sont listées à partir de ce projet, de sorte que toute modification entraîne leur relecture."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlCcmFuY2hlcw.option.YnJhbmNo.display_name": {
-          "source": "Branch Name",
+          "source": "Branch name",
           "message": "Nom de la branche"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlCcmFuY2hlcw.option.YnJhbmNo.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Le nom de la branche"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlCcmFuY2hlcw.option.cmVm.display_name": {
-          "source": "Start From",
+          "source": "Start from",
           "message": "Partir de"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlCcmFuY2hlcw.option.cmVm.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Le projet sur lequel cette action s'exécute, indiqué par son ID numérique ou par son chemin (`group/project`).\n\nIndiquez le chemin tel quel ; le transport l'échappe dans le segment de chemin unique attendu par GitLab. Un chemin échappé manuellement serait échappé une seconde fois et ne pourrait pas être résolu.\n\nToutes les autres options limitées à un projet (branches, tickets, membres, variables) sont listées à partir de ce projet, de sorte que toute modification entraîne leur relecture."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkUmVwb3NpdG9yeUNvbW1pdHM.option.cmVmX25hbWU.display_name": {
-          "source": "Branch or Tag",
+          "source": "Branch or tag",
           "message": "Branche ou tag"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkUmVwb3NpdG9yeUNvbW1pdHM.option.cmVmX25hbWU.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "Titre de la nouvelle clé de déploiement"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZERlcGxveUtleXM.option.a2V5.display_name": {
-          "source": "Public Key",
+          "source": "Public key",
           "message": "Clé publique"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZERlcGxveUtleXM.option.a2V5.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Le projet sur lequel cette action s'exécute, indiqué par son ID numérique ou par son chemin (`group/project`).\n\nIndiquez le chemin tel quel ; le transport l'échappe dans le segment de chemin unique attendu par GitLab. Un chemin échappé manuellement serait échappé une seconde fois et ne pourrait pas être résolu.\n\nToutes les autres options limitées à un projet (branches, tickets, membres, variables) sont listées à partir de ce projet, de sorte que toute modification entraîne leur relecture."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.display_name": {
-          "source": "Deploy Key",
+          "source": "Deploy key",
           "message": "Clé de déploiement"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "Le projet sur lequel cette action s'exécute, indiqué par son ID numérique ou par son chemin (`group/project`).\n\nIndiquez le chemin tel quel ; le transport l'échappe dans le segment de chemin unique attendu par GitLab. Un chemin échappé manuellement serait échappé une seconde fois et ne pourrait pas être résolu.\n\nToutes les autres options limitées à un projet (branches, tickets, membres, variables) sont listées à partir de ce projet, de sorte que toute modification entraîne leur relecture."
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.display_name": {
-          "source": "Deploy Key",
+          "source": "Deploy key",
           "message": "Clé de déploiement"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "Le projet sur lequel cette action s'exécute, indiqué par son ID numérique ou par son chemin (`group/project`).\n\nIndiquez le chemin tel quel ; le transport l'échappe dans le segment de chemin unique attendu par GitLab. Un chemin échappé manuellement serait échappé une seconde fois et ne pourrait pas être résolu.\n\nToutes les autres options limitées à un projet (branches, tickets, membres, variables) sont listées à partir de ce projet, de sorte que toute modification entraîne leur relecture."
         },
         "app.R2l0bGFi.action.ZGVsZXRlQXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.display_name": {
-          "source": "Deploy Key",
+          "source": "Deploy key",
           "message": "Clé de déploiement"
         },
         "app.R2l0bGFi.action.ZGVsZXRlQXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Le projet sur lequel cette action s'exécute, indiqué par son ID numérique ou par son chemin (`group/project`).\n\nIndiquez le chemin tel quel ; le transport l'échappe dans le segment de chemin unique attendu par GitLab. Un chemin échappé manuellement serait échappé une seconde fois et ne pourrait pas être résolu.\n\nToutes les autres options limitées à un projet (branches, tickets, membres, variables) sont listées à partir de ce projet, de sorte que toute modification entraîne leur relecture."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZERlcGxveUtleXNLZXlJZEVuYWJsZQ.option.a2V5X2lk.display_name": {
-          "source": "Deploy Key",
+          "source": "Deploy key",
           "message": "Clé de déploiement"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZERlcGxveUtleXNLZXlJZEVuYWJsZQ.option.a2V5X2lk.short_desc": {
@@ -1628,7 +1628,7 @@
           "message": "Le chemin du groupe"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBz.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Group",
+          "source": "Parent group",
           "message": "Groupe parent"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBz.option.cGFyZW50X2lk.short_desc": {
@@ -1700,7 +1700,7 @@
           "message": "Image d'avatar pour le groupe"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBz.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBz.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -2884,7 +2884,7 @@
           "message": "Image d'avatar pour le groupe"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRHcm91cHNJZA.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRHcm91cHNJZA.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -4884,7 +4884,7 @@
           "message": "Le tableau d'IID des tickets"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRJc3N1ZXM.option.bm90W2F1dGhvcl9pZF0.display_name": {
-          "source": "Not Authored By",
+          "source": "Not authored by",
           "message": "Non créé par"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRJc3N1ZXM.option.bm90W2F1dGhvcl9pZF0.short_desc": {
@@ -4908,7 +4908,7 @@
           "message": "Renvoie les tickets qui ne sont pas créés par l'utilisateur avec le nom d'utilisateur donné"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRJc3N1ZXM.option.bm90W2Fzc2lnbmVlX2lkXQ.display_name": {
-          "source": "Not Assigned To",
+          "source": "Not assigned to",
           "message": "Non assigné à"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRJc3N1ZXM.option.bm90W2Fzc2lnbmVlX2lkXQ.short_desc": {
@@ -5268,7 +5268,7 @@
           "message": "Renvoie les titres des étiquettes et d'autres détails"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.Y2xvc2VkX2J5X2lk.display_name": {
-          "source": "Closed By",
+          "source": "Closed by",
           "message": "Fermé par"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.Y2xvc2VkX2J5X2lk.short_desc": {
@@ -5552,7 +5552,7 @@
           "message": "Titre du jalon"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W21pbGVzdG9uZV9pZF0.display_name": {
-          "source": "Not In Milestone",
+          "source": "Not in milestone",
           "message": "Pas dans le jalon"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W21pbGVzdG9uZV9pZF0.short_desc": {
@@ -5592,7 +5592,7 @@
           "message": "Le tableau d'IID des tickets"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W2F1dGhvcl9pZF0.display_name": {
-          "source": "Not Authored By",
+          "source": "Not authored by",
           "message": "Non créé par"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W2F1dGhvcl9pZF0.short_desc": {
@@ -5616,7 +5616,7 @@
           "message": "Renvoie les tickets qui ne sont pas créés par l'utilisateur avec le nom d'utilisateur donné"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W2Fzc2lnbmVlX2lkXQ.display_name": {
-          "source": "Not Assigned To",
+          "source": "Not assigned to",
           "message": "Non assigné à"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W2Fzc2lnbmVlX2lkXQ.short_desc": {
@@ -6228,7 +6228,7 @@
           "message": "L'**IID** du ticket : le numéro relatif au projet affiché dans l'interface web et écrit `#42`.\n\nIl ne s'agit pas de l'`id` à l'échelle de l'instance par lequel la liste globale des tickets filtre ; ce sont deux numéros distincts pour le même ticket."
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkSXNzdWVzSXNzdWVJaWQ.option.c3RhdGVfZXZlbnQ.display_name": {
-          "source": "State Change",
+          "source": "State change",
           "message": "Changement d'état"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkSXNzdWVzSXNzdWVJaWQ.option.c3RhdGVfZXZlbnQ.short_desc": {
@@ -7248,7 +7248,7 @@
           "message": "Nombre d'enregistrements à renvoyer dans une seule requête, jusqu'au maximum de GitLab de `100`.\n\nLe total et la page suivante sont indiqués dans les **en-têtes de réponse** `X-Total`, `X-Page` et `X-Next-Page`, et non dans le corps ; la pagination consiste donc à demander la page suivante jusqu'à ce que moins de `per_page` enregistrements soient renvoyés."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVtYmVycw.option.dXNlcl9pZHM.display_name": {
-          "source": "User ids",
+          "source": "User IDs",
           "message": "Identifiants d'utilisateurs"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVtYmVycw.option.dXNlcl9pZHM.short_desc": {
@@ -7340,7 +7340,7 @@
           "message": "Le nom d'utilisateur du nouveau membre ou plusieurs noms d'utilisateur séparés par des virgules."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lbWJlcnM.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "Niveau d'accès"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lbWJlcnM.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -7448,7 +7448,7 @@
           "message": "L'identifiant utilisateur du nouveau membre"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVtYmVyc1VzZXJJZA.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "Niveau d'accès"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVtYmVyc1VzZXJJZA.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -7604,7 +7604,7 @@
           "message": "Nombre d'enregistrements à renvoyer dans une seule requête, jusqu'au maximum de GitLab de `100`.\n\nLe total et la page suivante sont indiqués dans les **en-têtes de réponse** `X-Total`, `X-Page` et `X-Next-Page`, et non dans le corps ; la pagination consiste donc à demander la page suivante jusqu'à ce que moins de `per_page` enregistrements soient renvoyés."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRHcm91cHNJZE1lbWJlcnM.option.dXNlcl9pZHM.display_name": {
-          "source": "User ids",
+          "source": "User IDs",
           "message": "Identifiants d'utilisateurs"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRHcm91cHNJZE1lbWJlcnM.option.dXNlcl9pZHM.short_desc": {
@@ -7696,7 +7696,7 @@
           "message": "Le nom d'utilisateur du nouveau membre ou plusieurs noms d'utilisateur séparés par des virgules."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBzSWRNZW1iZXJz.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "Niveau d'accès"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBzSWRNZW1iZXJz.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -7804,7 +7804,7 @@
           "message": "L'identifiant utilisateur du nouveau membre"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRHcm91cHNJZE1lbWJlcnNVc2VySWQ.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "Niveau d'accès"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRHcm91cHNJZE1lbWJlcnNVc2VySWQ.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -7968,7 +7968,7 @@
           "message": "Recherche les merge requests d'après leur `title` et leur `description`."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.c291cmNlX2JyYW5jaA.display_name": {
-          "source": "Source Branch",
+          "source": "Source branch",
           "message": "Branche source"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.c291cmNlX2JyYW5jaA.short_desc": {
@@ -7980,7 +7980,7 @@
           "message": "Renvoie les demandes de fusion avec la branche source donnée"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.dGFyZ2V0X2JyYW5jaA.display_name": {
-          "source": "Target Branch",
+          "source": "Target branch",
           "message": "Branche cible"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.dGFyZ2V0X2JyYW5jaA.short_desc": {
@@ -8336,7 +8336,7 @@
           "message": "all"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.c291cmNlX3Byb2plY3RfaWQ.display_name": {
-          "source": "Source Project",
+          "source": "Source project",
           "message": "Projet source"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.c291cmNlX3Byb2plY3RfaWQ.short_desc": {
@@ -8404,7 +8404,7 @@
           "message": "Renvoie les merge requests qui ne correspondent pas aux paramètres fournis"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W2F1dGhvcl9pZF0.display_name": {
-          "source": "Not Authored By",
+          "source": "Not authored by",
           "message": "Non créé par"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W2F1dGhvcl9pZF0.short_desc": {
@@ -8428,7 +8428,7 @@
           "message": "`<Negated>` Renvoie les merge requests créées par le `username` indiqué. Mutuellement exclusif avec `author_id`."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W2Fzc2lnbmVlX2lkXQ.display_name": {
-          "source": "Not Assigned To",
+          "source": "Not assigned to",
           "message": "Non assigné à"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W2Fzc2lnbmVlX2lkXQ.short_desc": {
@@ -8500,7 +8500,7 @@
           "message": "`<Negated>` Renvoie les demandes de fusion ayant reçu une réaction de l'utilisateur authentifié avec l'élément `emoji` donné. `None` renvoie les tickets sans réaction. `Any` renvoie les tickets ayant reçu au moins une réaction."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W3Jldmlld2VyX2lkXQ.display_name": {
-          "source": "Not Reviewed By",
+          "source": "Not reviewed by",
           "message": "Non révisé par"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W3Jldmlld2VyX2lkXQ.short_desc": {
@@ -8548,7 +8548,7 @@
           "message": "Renvoie les demandes de fusion déployées dans l'environnement donné"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bWVyZ2VfdXNlcl9pZA.display_name": {
-          "source": "Merged By",
+          "source": "Merged by",
           "message": "Fusionné par"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bWVyZ2VfdXNlcl9pZA.short_desc": {
@@ -8572,7 +8572,7 @@
           "message": "Renvoie les demandes de fusion qui ont été fusionnées par l'utilisateur avec le `username` donné. Mutuellement exclusif avec `merge_user_id`."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.YXBwcm92ZXJfaWRz.display_name": {
-          "source": "Approver ids",
+          "source": "Approver IDs",
           "message": "ID des approbateurs"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.YXBwcm92ZXJfaWRz.short_desc": {
@@ -8584,7 +8584,7 @@
           "message": "Renvoie les demandes de fusion qui ont spécifié les utilisateurs avec les ID donnés en tant qu'approbateur individuel"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.YXBwcm92ZWRfYnlfaWRz.display_name": {
-          "source": "Approved by ids",
+          "source": "Approved by IDs",
           "message": "Approuvé par les ID"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.YXBwcm92ZWRfYnlfaWRz.short_desc": {
@@ -8644,7 +8644,7 @@
           "message": "Le projet sur lequel cette action s'exécute, indiqué par son ID numérique ou par son chemin (`group/project`).\n\nIndiquez le chemin tel quel ; le transport l'échappe dans le segment de chemin unique attendu par GitLab. Un chemin échappé manuellement serait échappé une seconde fois et ne pourrait pas être résolu.\n\nToutes les autres options limitées à un projet (branches, tickets, membres, variables) sont listées à partir de ce projet, de sorte que toute modification entraîne leur relecture."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.c291cmNlX2JyYW5jaA.display_name": {
-          "source": "Source Branch",
+          "source": "Source branch",
           "message": "Branche source"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.c291cmNlX2JyYW5jaA.short_desc": {
@@ -8656,7 +8656,7 @@
           "message": "La branche source."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.dGFyZ2V0X2JyYW5jaA.display_name": {
-          "source": "Target Branch",
+          "source": "Target branch",
           "message": "Branche cible"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.dGFyZ2V0X2JyYW5jaA.short_desc": {
@@ -8764,7 +8764,7 @@
           "message": "Écraser (squash) les commits en un seul commit lors de la fusion."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.dGFyZ2V0X3Byb2plY3RfaWQ.display_name": {
-          "source": "Target Project",
+          "source": "Target project",
           "message": "Projet cible"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.dGFyZ2V0X3Byb2plY3RfaWQ.short_desc": {
@@ -8924,7 +8924,7 @@
           "message": "Le projet sur lequel cette action s'exécute, indiqué par son ID numérique ou par son chemin (`group/project`).\n\nIndiquez le chemin tel quel ; le transport l'échappe dans le segment de chemin unique attendu par GitLab. Un chemin échappé manuellement serait échappé une seconde fois et ne pourrait pas être résolu.\n\nToutes les autres options limitées à un projet (branches, tickets, membres, variables) sont listées à partir de ce projet, de sorte que toute modification entraîne leur relecture."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "Demande de fusion"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -8996,7 +8996,7 @@
           "message": "Le projet sur lequel cette action s'exécute, indiqué par son ID numérique ou par son chemin (`group/project`).\n\nIndiquez le chemin tel quel ; le transport l'échappe dans le segment de chemin unique attendu par GitLab. Un chemin échappé manuellement serait échappé une seconde fois et ne pourrait pas être résolu.\n\nToutes les autres options limitées à un projet (branches, tickets, membres, variables) sont listées à partir de ce projet, de sorte que toute modification entraîne leur relecture."
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "Demande de fusion"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -9008,7 +9008,7 @@
           "message": "L'**IID** de la demande de fusion : le numéro relatif au projet affiché dans l'interface web et écrit `!7`, et non l'`id` à l'échelle de l'instance."
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.c3RhdGVfZXZlbnQ.display_name": {
-          "source": "State Change",
+          "source": "State change",
           "message": "Changement d'état"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.c3RhdGVfZXZlbnQ.short_desc": {
@@ -9052,7 +9052,7 @@
           "message": "Description de la merge request. Limitée à 1 048 576 caractères."
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.dGFyZ2V0X2JyYW5jaA.display_name": {
-          "source": "Target Branch",
+          "source": "Target branch",
           "message": "Branche cible"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.dGFyZ2V0X2JyYW5jaA.short_desc": {
@@ -9296,7 +9296,7 @@
           "message": "Le projet sur lequel cette action s'exécute, indiqué par son ID numérique ou par son chemin (`group/project`).\n\nIndiquez le chemin tel quel ; le transport l'échappe dans le segment de chemin unique attendu par GitLab. Un chemin échappé manuellement serait échappé une seconde fois et ne pourrait pas être résolu.\n\nToutes les autres options limitées à un projet (branches, tickets, membres, variables) sont listées à partir de ce projet, de sorte que toute modification entraîne leur relecture."
         },
         "app.R2l0bGFi.action.ZGVsZXRlQXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "Demande de fusion"
         },
         "app.R2l0bGFi.action.ZGVsZXRlQXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -9332,7 +9332,7 @@
           "message": "Le projet sur lequel cette action s'exécute, indiqué par son ID numérique ou par son chemin (`group/project`).\n\nIndiquez le chemin tel quel ; le transport l'échappe dans le segment de chemin unique attendu par GitLab. Un chemin échappé manuellement serait échappé une seconde fois et ne pourrait pas être résolu.\n\nToutes les autres options limitées à un projet (branches, tickets, membres, variables) sont listées à partir de ce projet, de sorte que toute modification entraîne leur relecture."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRBcHByb3Zl.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "Demande de fusion"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRBcHByb3Zl.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -9344,7 +9344,7 @@
           "message": "L'**IID** de la demande de fusion : le numéro relatif au projet affiché dans l'interface web et écrit `!7`, et non l'`id` à l'échelle de l'instance."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRBcHByb3Zl.option.c2hh.display_name": {
-          "source": "Expected Head SHA",
+          "source": "Expected head SHA",
           "message": "SHA de HEAD attendu"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRBcHByb3Zl.option.c2hh.short_desc": {
@@ -9404,7 +9404,7 @@
           "message": "Le projet sur lequel cette action s'exécute, indiqué par son ID numérique ou par son chemin (`group/project`).\n\nIndiquez le chemin tel quel ; le transport l'échappe dans le segment de chemin unique attendu par GitLab. Un chemin échappé manuellement serait échappé une seconde fois et ne pourrait pas être résolu.\n\nToutes les autres options limitées à un projet (branches, tickets, membres, variables) sont listées à partir de ce projet, de sorte que toute modification entraîne leur relecture."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRVbmFwcHJvdmU.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "Demande de fusion"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRVbmFwcHJvdmU.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -9428,7 +9428,7 @@
           "message": "Liste les projets.\n\nSans filtre, cela renvoie tous les projets visibles par l'identifiant, ce qui, sur GitLab.com, signifie tous les projets publics existants. Définissez `membership`, `owned` ou `min_access_level` pour limiter la liste aux projets sur lesquels l'utilisateur travaille réellement – c'est ce que font les menus déroulants de projets dans cette application.\n\n`simple` renvoie un enregistrement beaucoup plus restreint par projet et mérite d'être défini lorsque seuls l'ID et le nom sont nécessaires."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0cw.option.bWVtYmVyc2hpcA.display_name": {
-          "source": "My Projects Only",
+          "source": "My projects only",
           "message": "Mes projets uniquement"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0cw.option.bWVtYmVyc2hpcA.short_desc": {
@@ -11028,7 +11028,7 @@
           "message": "Image d'avatar pour le projet"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHM.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHM.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -11784,7 +11784,7 @@
           "message": "public"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lk.option.ZGVmYXVsdF9icmFuY2g.display_name": {
-          "source": "Default Branch",
+          "source": "Default branch",
           "message": "Branche par défaut"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lk.option.ZGVmYXVsdF9icmFuY2g.short_desc": {
@@ -12784,7 +12784,7 @@
           "message": "Image d'avatar pour le projet"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lk.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lk.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -15184,7 +15184,7 @@
           "message": "Le nom de la branche sur laquelle commiter.\n\nPour commiter sur une **nouvelle** branche, nommez-la ici et fournissez également `start_branch` ou `start_sha` pour indiquer son point de départ"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.Y29tbWl0X21lc3NhZ2U.display_name": {
-          "source": "Commit Message",
+          "source": "Commit message",
           "message": "Message de commit"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.Y29tbWl0X21lc3NhZ2U.short_desc": {
@@ -15196,7 +15196,7 @@
           "message": "Le message de commit"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YWN0aW9ucw.display_name": {
-          "source": "File Changes",
+          "source": "File changes",
           "message": "Modifications de fichiers"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YWN0aW9ucw.short_desc": {
@@ -15296,7 +15296,7 @@
           "message": "Le chemin complet du fichier, relatif à la racine du dépôt"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YWN0aW9ucw.field.bGFzdF9jb21taXRfaWQ.display_name": {
-          "source": "Last Commit ID",
+          "source": "Last commit ID",
           "message": "ID du dernier commit"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YWN0aW9ucw.field.bGFzdF9jb21taXRfaWQ.short_desc": {
@@ -15320,7 +15320,7 @@
           "message": "Le chemin d'origine du fichier ; requis pour une action `move` et ignoré sinon"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfYnJhbmNo.display_name": {
-          "source": "Start Branch",
+          "source": "Start branch",
           "message": "Branche de départ"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfYnJhbmNo.short_desc": {
@@ -15332,7 +15332,7 @@
           "message": "La branche à partir de laquelle la branche cible est créée, lorsque `branch` n'existe pas encore"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfc2hh.display_name": {
-          "source": "Start Commit",
+          "source": "Start commit",
           "message": "Commit de départ"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfc2hh.short_desc": {
@@ -15344,7 +15344,7 @@
           "message": "Le commit à partir duquel la branche cible est créée, lorsque `branch` n'existe pas encore"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfcHJvamVjdA.display_name": {
-          "source": "Start Project",
+          "source": "Start project",
           "message": "Projet de départ"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfcHJvamVjdA.short_desc": {
@@ -15356,7 +15356,7 @@
           "message": "Le projet auquel fait référence `start_branch` ou `start_sha`, lorsqu'il ne s'agit pas de celui-ci ; utilisé pour commiter dans un fork depuis son amont"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YXV0aG9yX2VtYWls.display_name": {
-          "source": "Author Email",
+          "source": "Author email",
           "message": "E-mail de l'auteur"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YXV0aG9yX2VtYWls.short_desc": {
@@ -15380,7 +15380,7 @@
           "message": "Le nom enregistré en tant qu'auteur du commit ; par défaut, l'utilisateur authentifié"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhdHM.display_name": {
-          "source": "Include Stats",
+          "source": "Include stats",
           "message": "Inclure les statistiques"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhdHM.short_desc": {

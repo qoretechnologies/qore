@@ -1093,11 +1093,41 @@ static QoreValue f_dbg_aot_instanceof_one_set(const QoreListNode* params, Runtim
     return qore_aot_instanceof_one_set.exchange(get_param_value(params, 0).getAsBool(), std::memory_order_relaxed);
 }
 
+//! Adds an entry keyed by the type of the value to a generic cache of the tests, registered weakly as the entries of
+//! the IR guard type profiles are; returns the number of its entries (issue #6419)
+/** An entry can so be made for a mortal derived type after its declaration was retired: the free of the type's group
+    must evict it before the type's memory can be reused
+*/
+static QoreValue f_dbg_generic_cache_test_insert(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    const QoreTypeInfo* ti = get_param_value(params, 0).getFullTypeInfo();
+    if (ti) {
+        qore_dbg_generic_cache_test_insert(ti);
+    }
+    return static_cast<int64>(qore_dbg_generic_cache_test_count());
+#else
+    return -1;
+#endif
+}
+
+//! Returns the number of entries of the generic cache of the tests (see dbg_generic_cache_test_insert()) (issue #6419)
+static QoreValue f_dbg_generic_cache_test_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    return static_cast<int64>(qore_dbg_generic_cache_test_count());
+#else
+    return -1;
+#endif
+}
+
 static QoreValue f_dbg_generic_cache_counts(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
     h->setKeyValue("specializations", qore_live_generic_specializations.load(std::memory_order_relaxed), xsink);
     h->setKeyValue("hashdecls", qore_live_parameterized_hashdecls.load(std::memory_order_relaxed), xsink);
     h->setKeyValue("registered_types", static_cast<int64>(qore_generic_cache_registered_type_count()), xsink);
+    h->setKeyValue("weak_registered_types", static_cast<int64>(qore_generic_cache_weak_registered_type_count()),
+        xsink);
     return h.release();
 }
 
@@ -1175,29 +1205,38 @@ static QoreValue f_dbg_type_retirement_info(const QoreListNode* params, RuntimeC
     h->setKeyValue("pending declarations", static_cast<int64>(info.pending_declarations), xsink);
     h->setKeyValue("pending derived types", static_cast<int64>(info.pending_derived_types), xsink);
     h->setKeyValue("freeable declarations", static_cast<int64>(info.freeable_declarations), xsink);
+    h->setKeyValue("unfreeable declarations", static_cast<int64>(info.unfreeable_declarations), xsink);
     h->setKeyValue("freeable derived types", static_cast<int64>(info.freeable_derived_types), xsink);
     h->setKeyValue("oldest pending epoch", static_cast<int64>(info.oldest_pending_epoch), xsink);
     h->setKeyValue("newest pending epoch", static_cast<int64>(info.newest_pending_epoch), xsink);
     h->setKeyValue("min active epoch", static_cast<int64>(info.min_active_epoch), xsink);
     h->setKeyValue("freed declarations", static_cast<int64>(info.freed_declarations), xsink);
+    h->setKeyValue("freed derived types", static_cast<int64>(info.freed_derived_types), xsink);
+    h->setKeyValue("live mortal derived types", static_cast<int64>(info.live_mortal_derived_types), xsink);
+    h->setKeyValue("derived free epoch", static_cast<int64>(info.derived_free_epoch), xsink);
     h->setKeyValue("tombstone classes", static_cast<int64>(info.tombstone_classes), xsink);
     h->setKeyValue("tombstone hashdecls", static_cast<int64>(info.tombstone_hashdecls), xsink);
     h->setKeyValue("tombstone enums", static_cast<int64>(info.tombstone_enums), xsink);
+#ifdef DEBUG
+    h->setKeyValue("reads after free", static_cast<int64>(qore_dbg_derived_reads_after_free()), xsink);
+#endif
     return h.release();
 }
 
 //! Returns the numbers of the placeholder classes of pending classes that are not freed and of the Program-scoped
 //! pending classes, and of the placeholder classes that the retirements of the classes bound collected (their types
-//! orphaned from the class) and skipped (being freed) (qore#7703): hash with keys \c placeholders, \c scoped,
-//! \c collected and \c skipped
+//! orphaned from the class) and skipped (being freed) (qore#7703), and of the copies of the specs of pending classes
+//! that compound types registered (issue #6419): hash with keys \c placeholders, \c scoped, \c collected, \c skipped
+//! and \c copies
 static QoreValue f_dbg_pending_class_counts(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    int64 placeholders, scoped, collected, skipped;
-    qore_dbg_pending_class_counts(placeholders, scoped, collected, skipped);
+    int64 placeholders, scoped, collected, skipped, copies;
+    qore_dbg_pending_class_counts(placeholders, scoped, collected, skipped, copies);
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
     h->setKeyValue("placeholders", placeholders, xsink);
     h->setKeyValue("scoped", scoped, xsink);
     h->setKeyValue("collected", collected, xsink);
     h->setKeyValue("skipped", skipped, xsink);
+    h->setKeyValue("copies", copies, xsink);
     return h.release();
 }
 
@@ -1266,7 +1305,8 @@ static QoreValue f_dbg_pending_class_wildcards(const QoreListNode* params, Runti
 //! returns the hold point argument of a dbg_pending_placeholder_*() function, or -1 with an exception raised
 static int dbg_pending_placeholder_hold_point_arg(const QoreListNode* params, ExceptionSink* xsink) {
     int64 point = get_param_value(params, 0).getAsBigInt();
-    if (point != QORE_DBG_PENDING_HOLD_FREE && point != QORE_DBG_PENDING_HOLD_RETIRING) {
+    if (point != QORE_DBG_PENDING_HOLD_FREE && point != QORE_DBG_PENDING_HOLD_RETIRING
+            && point != QORE_DBG_PENDING_HOLD_ORPHANING) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid pending placeholder hold point " QLLD, point);
         return -1;
     }
@@ -1277,8 +1317,9 @@ static int dbg_pending_placeholder_hold_point_arg(const QoreListNode* params, Ex
 //! Arms a hold of the next placeholder class of a pending class released at the point given (qore#7703)
 /** Point 0: the thread that frees it (qore_type_retirement_free()) waits after its class object is freed and before
     it is removed from the registry of the pending classes; point 1: the thread that releases its last reference waits
-    after it is marked retired and before its retirement takes its own reference; until
-    dbg_pending_placeholder_release()
+    after it is marked retired and before its retirement takes its own reference; point 2: the thread that retires a
+    declaration that a pending class is bound to waits, quiescent, after it collected the retired derived types that
+    name it and before it enters its epoch to orphan them (issue #6419); until dbg_pending_placeholder_release()
 */
 static QoreValue f_dbg_pending_placeholder_hold(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -1310,6 +1351,31 @@ static QoreValue f_dbg_pending_placeholder_wait_held(const QoreListNode* params,
 #endif
 }
 
+//! Waits until a thread waits in dbg_pending_placeholder_wait_held() for the point, at most \a timeout_ms
+//! milliseconds; returns true if one does (issue #6419)
+/** That thread is quiescent then: a scan of this thread that frees a retired declaration with its derived types, which
+    needs every thread in Qore code to have passed the epoch of its snapshot, is not held back by it.  The calling
+    thread is quiescent while it waits
+*/
+static QoreValue f_dbg_pending_placeholder_wait_waiter(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    int point = dbg_pending_placeholder_hold_point_arg(params, xsink);
+    if (point < 0) {
+        return QoreValue();
+    }
+    int64 timeout_ms = get_param_value(params, 1).getAsBigInt();
+    if (timeout_ms < 0 || timeout_ms > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid timeout " QLLD, timeout_ms);
+        return QoreValue();
+    }
+    QoreTypeQuiescentWaitHelper qwh;
+    return qore_dbg_pending_placeholder_wait_waiter(point, static_cast<int>(timeout_ms));
+#else
+    return false;
+#endif
+}
+
 //! Releases the thread held at the point of dbg_pending_placeholder_hold(), if any, and disarms the hold (qore#7703)
 static QoreValue f_dbg_pending_placeholder_release(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -1334,6 +1400,166 @@ static QoreValue f_dbg_type_retirement_free(const QoreListNode* params, RuntimeC
     }
     return static_cast<int64>(freed + qore_type_retirement_free());
 }
+
+//! Makes the derived type of a value immortal, with the derived types that it is built on (issue #6419)
+/** Tests the stage 1 orphaning of immortal derived types (as when an immortal type is built on a mortal one) with
+    the types of values of a deleted Program; returns True if the type of the value was a mortal derived type
+*/
+static QoreValue f_dbg_make_type_immortal(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreValue v = get_param_value(params, 0);
+    return qore_make_derived_type_immortal_now(v.getFullTypeInfo());
+}
+
+#ifdef DEBUG
+//! Returns the mortality of a type: "name", "mortal" (counted by its holders), "immortal" (a derived type built on
+//! user declarations that is kept until cleanup), and with \a depth > 0 "components" (the derived types that it is
+//! built on) and "cached" (the types that it caches for lock-free reads) (issue #6419)
+static QoreHashNode* dbg_type_mortality(const QoreTypeInfo* ti, int depth, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("name", new QoreStringNode(QoreTypeInfo::getName(ti)), xsink);
+    h->setKeyValue("mortal", QoreTypeInfo::isMortal(ti), xsink);
+    h->setKeyValue("immortal", QoreTypeInfo::hasBaseLinks(ti) && ti->isImmortalDerived(), xsink);
+    if (depth > 0 && ti) {
+        ReferenceHolder<QoreListNode> comps(new QoreListNode(autoTypeInfo), xsink);
+        for (const QoreTypeInfo* c : qore_dbg_derived_type_components(ti)) {
+            if (QoreTypeInfo::hasBaseLinks(c)) {
+                comps->push(dbg_type_mortality(c, depth - 1, xsink), xsink);
+            }
+        }
+        h->setKeyValue("components", comps.release(), xsink);
+        ReferenceHolder<QoreListNode> cached(new QoreListNode(autoTypeInfo), xsink);
+        for (const QoreTypeInfo* c : {ti->getOrNothingListTypeCache(), ti->getComplexReferenceTypeCache()}) {
+            if (c && QoreTypeInfo::hasBaseLinks(c)) {
+                cached->push(dbg_type_mortality(c, depth - 1, xsink), xsink);
+            }
+        }
+        h->setKeyValue("cached", cached.release(), xsink);
+    }
+    return h.release();
+}
+
+//! Returns the name of the or-nothing list type of the complex list type of a value (QoreTypeInfo::
+//! getOrNothingListType(), which caches it in the list type), or NOTHING if the value has no complex list type
+//! (issue #6419)
+static QoreValue f_dbg_or_nothing_list_type(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreTypeInfo* ti = get_param_value(params, 0).getFullTypeInfo();
+    if (!QoreTypeInfo::getComplexListValueType(ti)) {
+        return QoreValue();
+    }
+    return new QoreStringNode(QoreTypeInfo::getName(QoreTypeInfo::getOrNothingListType(ti)));
+}
+
+static QoreValue f_dbg_type_mortality(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return dbg_type_mortality(get_param_value(params, 0).getFullTypeInfo(), 4, xsink);
+}
+
+static QoreValue f_dbg_type_retirement_fail_alloc(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return static_cast<int64>(qore_dbg_fail_derived_group_snapshot(
+        static_cast<int>(get_param_value(params, 0).getAsBigInt())));
+}
+
+static QoreValue f_dbg_hold_derived_deref(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_hold_derived_deref(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
+static QoreValue f_dbg_wait_derived_deref_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    // the wait does not hold the free back
+    QoreTypeQuiescentWaitHelper qwh;
+    return qore_dbg_wait_derived_deref_held(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+}
+
+static QoreValue f_dbg_release_derived_deref(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_release_derived_deref();
+    return QoreValue();
+}
+
+static QoreValue f_dbg_hold_derived_deref_in_code(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_hold_derived_deref_in_code(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
+static QoreValue f_dbg_derived_deref_held_live(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_derived_deref_held_type_live();
+}
+
+static QoreValue f_dbg_hold_type_scan(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_hold_type_scan(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
+static QoreValue f_dbg_wait_type_scan_held(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    // the wait does not hold the free back
+    QoreTypeQuiescentWaitHelper qwh;
+    return qore_dbg_wait_type_scan_held(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+}
+
+static QoreValue f_dbg_type_immortal_fail_alloc(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return static_cast<int64>(qore_dbg_fail_immortal_cascade(
+        static_cast<int>(get_param_value(params, 0).getAsBigInt())));
+}
+
+//! makes the record of the next JIT code unit of the given Program fail as for no memory, after the unit took the
+//! types that its code embeds and referenced the units that it links to (no Program: off); returns True if a failure
+//! armed before had not happened (#6419)
+static QoreValue f_dbg_jit_fail_next_code_unit_record(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    if (!obj) {
+        return QoreJIT::dbgFailNextCodeUnitRecord(nullptr);
+    }
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM,
+        xsink)), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    // the pointer is only compared with the owners of the code units
+    return QoreJIT::dbgFailNextCodeUnitRecord(*pgm);
+}
+
+//! makes the n-th next pass of this thread through a point of the free of retired declarations fail as for no memory
+//! (n 0: off; points: qore_retirement_alloc_point_e); returns the previous countdown (issue #6419)
+static QoreValue f_dbg_type_retirement_fail_alloc_at(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 point = get_param_value(params, 0).getAsBigInt();
+    int64 n = get_param_value(params, 1).getAsBigInt();
+    if (point < QRAP_HANDOFF_START || point >= QRAP_COUNT || n < 0 || n > INT_MAX) {
+        xsink->raiseException("DBG-TYPE-RETIREMENT-FAIL-ALLOC-ERROR", "invalid point %lld or count %lld",
+            static_cast<long long>(point), static_cast<long long>(n));
+        return QoreValue();
+    }
+    return static_cast<int64>(qore_dbg_fail_retirement_alloc(static_cast<int>(point), static_cast<int>(n)));
+}
+
+static QoreValue f_dbg_type_ref_counts_compare(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    bool same_unchanged = false;
+    bool moved_unchanged = false;
+    if (!qore_dbg_type_ref_counts_compare(get_param_value(params, 0).getFullTypeInfo(), same_unchanged,
+            moved_unchanged)) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("same", same_unchanged, xsink);
+    h->setKeyValue("moved", moved_unchanged, xsink);
+    return h.release();
+}
+
+static QoreValue f_dbg_type_scan_held_min_epoch(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return static_cast<int64>(qore_dbg_type_scan_held_min_epoch());
+}
+
+static QoreValue f_dbg_release_type_scan(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_release_type_scan();
+    return QoreValue();
+}
+#endif
 
 #ifdef DEBUG
 namespace {
@@ -6014,7 +6240,9 @@ struct UtDerefWait {
     std::condition_variable cond;
     bool waiting = false;
 };
-UtDerefWait ut_deref_wait;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<UtDerefWait> ut_deref_wait_storage;
+UtDerefWait& ut_deref_wait = ut_deref_wait_storage.value;
 
 void ut_deref_wait_hook(const char* name) {
     std::lock_guard<std::mutex> l(ut_deref_wait.m);
@@ -6586,7 +6814,9 @@ struct UtContendedScan {
     bool pusher_done = false;
 };
 
-UtContendedScan ut_contended_scan;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<UtContendedScan> ut_contended_scan_storage;
+UtContendedScan& ut_contended_scan = ut_contended_scan_storage.value;
 
 //! guards against a hang only: a hold that is not reached fails the test
 constexpr std::chrono::seconds UT_CONTENDED_HANG_GUARD{30};
@@ -6756,7 +6986,9 @@ struct UtFastReleaseHold {
     bool scan_waited = false;
 };
 
-UtFastReleaseHold ut_fast_release_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<UtFastReleaseHold> ut_fast_release_hold_storage;
+UtFastReleaseHold& ut_fast_release_hold = ut_fast_release_hold_storage.value;
 
 //! holds the lock-free release of the object between its decision and its decrement
 void ut_hold_fast_release(RObject* o) {
@@ -12892,8 +13124,10 @@ public:
 #endif
 
     //! Set by the hook of runConcurrentConnectRefused() when the first connection makes its first step
-    static inline std::mutex ccr_m;
-    static inline std::condition_variable ccr_cond;
+    static inline QoreNeverDestroyed<std::mutex> ccr_m_storage{};
+    static inline std::mutex& ccr_m = ccr_m_storage.value;
+    static inline QoreNeverDestroyed<std::condition_variable> ccr_cond_storage{};
+    static inline std::condition_variable& ccr_cond = ccr_cond_storage.value;
     static inline bool ccr_started = false;
 
     //! The hook of the first connection's first step: the connection has the socket
@@ -21444,7 +21678,9 @@ struct UtDsOptConnection {
 //! the number of times that the driver was given an option with no value (\c NOTHING)
 int ut_dsopt_nothing_sets = 0;
 //! the setter that the driver saw when it was last given the option "opt"
-std::shared_ptr<const qore_ds_option_setter> ut_dsopt_seen_setter;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::shared_ptr<const qore_ds_option_setter>> ut_dsopt_seen_setter_storage;
+std::shared_ptr<const qore_ds_option_setter>& ut_dsopt_seen_setter = ut_dsopt_seen_setter_storage.value;
 
 int ut_dsopt_open(Datasource* ds, ExceptionSink* xsink) {
     ds->setPrivateData(new UtDsOptConnection);
@@ -25425,7 +25661,9 @@ struct UtCloseNotifyGate {
     bool done = false;
 };
 
-static UtCloseNotifyGate ut_close_notify_gate;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<UtCloseNotifyGate> ut_close_notify_gate_storage;
+static UtCloseNotifyGate& ut_close_notify_gate = ut_close_notify_gate_storage.value;
 
 static void ut_close_notify_hook(AbstractHttpPollConnectionPriv* conn, bool after) {
     UtCloseNotifyGate& g = ut_close_notify_gate;
@@ -29079,6 +29317,26 @@ static QoreValue f_dbg_force_ssl_error_ssl(const QoreListNode* params, RuntimeCo
     return QoreValue();
 }
 
+//! Debug-only: the next TLS read of a socket fails with SSL_ERROR_SSL and an empty OpenSSL error queue
+/** That is how OpenSSL 4.0 refuses an operation on a TLS connection that an earlier fatal error ended (qore#8477);
+    the read must raise SOCKET-SSL-ERROR and close the socket.  DEBUG builds only.
+*/
+static QoreValue f_dbg_force_ssl_read_refused(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreSocketObject> sock(obj
+        ? reinterpret_cast<QoreSocketObject*>(const_cast<QoreObject*>(obj)->getReferencedPrivateData(CID_SOCKET,
+            xsink))
+        : nullptr, xsink);
+    if (*xsink || !sock) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_force_ssl_read_refused() requires a Socket argument");
+        }
+        return QoreValue();
+    }
+    qore_socket_object_private(sock).dbgForceSslReadRefused();
+    return QoreValue();
+}
+
 //! Debug-only: the next TLS write of a socket finds the socket buffer full, so its ciphertext is staged, and the
 //! drain of the staged ciphertext fails as when the peer reset the connection (errno EPIPE)
 /** The write is reported as a write that the peer's reset made fail without staging is: SOCKET-SSL-ERROR with the
@@ -29138,7 +29396,9 @@ struct DbgHeaderReadOpFailure {
     std::string failed_at;
 };
 
-DbgHeaderReadOpFailure dbg_header_read_op_failure;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DbgHeaderReadOpFailure> dbg_header_read_op_failure_storage;
+DbgHeaderReadOpFailure& dbg_header_read_op_failure = dbg_header_read_op_failure_storage.value;
 }
 
 bool qore_dbg_http1_header_read_op_must_fail(const char* site) {
@@ -29152,12 +29412,16 @@ bool qore_dbg_http1_header_read_op_must_fail(const char* site) {
     return true;
 }
 
-//! Debug-only: a response header read operation of an HTTP/1 client cannot be created (one-shot)
+//! Debug-only: a response header or body read operation of an HTTP/1 client cannot be created (one-shot)
 /** The socket is closed right before the operation is created, so its real construction fails.  Tests clear it with
     dbg_clear_http1_header_read_op_failure() when they end.
 
-    @param site the site where the operation fails (\c "request-sent", \c "streaming-send", \c "full-duplex",
-    \c "interim-response", \c "send-failure-recovery", \c "proxy-connect"); none: the next creation fails
+    @param site the site where the operation fails; header reads: \c "request-sent", \c "streaming-send",
+    \c "full-duplex", \c "interim-response", \c "send-failure-recovery", \c "proxy-connect",
+    \c "proxy-connect-interim"; body reads (qore#8516): \c "content-length-body", \c "chunked-body",
+    \c "chunk-data", \c "chunk-crlf", \c "next-chunk-size", \c "chunked-body-trailer",
+    \c "chunked-body-trailer-line", \c "close-delimited-body", \c "close-delimited-body-more",
+    \c "streaming-close-delimited-body", \c "streaming-body"; none: the next creation fails
 */
 static QoreValue f_dbg_fail_http1_header_read_op(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -29200,7 +29464,9 @@ struct DbgHeaderTextAllocFailure {
     bool failed = false;
 };
 
-DbgHeaderTextAllocFailure dbg_header_text_alloc_failure;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DbgHeaderTextAllocFailure> dbg_header_text_alloc_failure_storage;
+DbgHeaderTextAllocFailure& dbg_header_text_alloc_failure = dbg_header_text_alloc_failure_storage.value;
 }
 
 bool qore_dbg_http_header_text_alloc_must_fail(const char* site) {
@@ -30833,8 +31099,12 @@ static QoreValue f_dbg_socket_check_idle_data(const QoreListNode* params, Runtim
 static std::atomic<const AbstractSmartLock*> dbg_lock_wait_lock{nullptr};
 static int dbg_lock_wait_tid = 0;
 static bool dbg_lock_wait_seen = false;
-static QoreThreadLock dbg_lock_wait_lck;
-static QoreCondition dbg_lock_wait_cond;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> dbg_lock_wait_lck_storage;
+static QoreThreadLock& dbg_lock_wait_lck = dbg_lock_wait_lck_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreCondition> dbg_lock_wait_cond_storage;
+static QoreCondition& dbg_lock_wait_cond = dbg_lock_wait_cond_storage.value;
 
 void qore_dbg_note_lock_wait(const AbstractSmartLock* asl, int tid) {
     // a single atomic load for every other lock wait
@@ -31149,10 +31419,15 @@ static QoreValue f_dbg_async_io_pause_after_step_result(const QoreListNode* para
     full backtrace) on every I/O loop iteration, which is the 100% CPU spin; the controller must instead end the
     operation.  DEBUG builds only.  The fd is closed when the process exits.
 */
-static std::mutex dbg_detached_async_io_sockets_lock;
-static QoreForkStdMutex dbg_detached_async_io_sockets_fork_handler(dbg_detached_async_io_sockets_lock, QFLR_LEAF,
-    "dbg_detached_async_io_sockets");
-static std::vector<AbstractPrivateData*> dbg_detached_async_io_sockets;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_detached_async_io_sockets_lock_storage;
+static std::mutex& dbg_detached_async_io_sockets_lock = dbg_detached_async_io_sockets_lock_storage.value;
+// never destroyed, like the lock that it handles (qore#8458)
+static QoreNeverDestroyed<QoreForkStdMutex> dbg_detached_async_io_sockets_fork_handler(
+    dbg_detached_async_io_sockets_lock, QFLR_LEAF, "dbg_detached_async_io_sockets");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::vector<AbstractPrivateData*>> dbg_detached_async_io_sockets_storage;
+static std::vector<AbstractPrivateData*>& dbg_detached_async_io_sockets = dbg_detached_async_io_sockets_storage.value;
 
 static QoreValue f_dbg_detach_async_io_socket(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -31959,7 +32234,9 @@ struct QoreDbgParseStartGate {
     bool aborted = false;
 };
 
-QoreDbgParseStartGate parse_start_gate;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreDbgParseStartGate> parse_start_gate_storage;
+QoreDbgParseStartGate& parse_start_gate = parse_start_gate_storage.value;
 }
 
 int qore_dbg_parse_start_gate(const QoreProgram* pgm, ExceptionSink* xsink) {
@@ -32135,6 +32412,32 @@ static QoreValue f_dbg_release_data_breakpoint_note_gate(const QoreListNode* par
     return QoreValue();
 }
 
+//! Debug-only: stops the next addition of a data breakpoint by a debugger twice, until released with
+//! dbg_release_data_breakpoint_add_gate(): at stage 1, after the Program has been checked to be a debug target and
+//! before the data breakpoint is added, and at stage 2, after it has been added and before the Program is checked
+//! again (qore#5565); DEBUG builds only
+static QoreValue f_dbg_arm_data_breakpoint_add_gate(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_arm_data_watch_add_gate();
+    return QoreValue();
+}
+
+//! Debug-only: waits up to the given number of milliseconds for the addition of a data breakpoint to stop at the
+//! given stage of the gate armed with dbg_arm_data_breakpoint_add_gate(); returns True if it did; DEBUG builds only
+static QoreValue f_dbg_wait_data_breakpoint_add_gate(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_wait_data_watch_add_gate(static_cast<int>(get_param_value(params, 0).getAsBigInt()),
+        get_param_value(params, 1).getAsBigInt());
+}
+
+//! Debug-only: lets the addition of a data breakpoint stopped at the given stage of the gate armed with
+//! dbg_arm_data_breakpoint_add_gate() go on; stage 2 disarms the gate; DEBUG builds only
+static QoreValue f_dbg_release_data_breakpoint_add_gate(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_release_data_watch_add_gate(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
 //! Debug-only: returns the number of records of the writes of watched values for the other Programs made so far in
 //! the process (qore#5565): each write that another Program's data breakpoints may have to compare makes one record;
 //! DEBUG builds only
@@ -32230,7 +32533,9 @@ struct QoreDbgParseScopeGate {
     bool closed = false;
 };
 
-QoreDbgParseScopeGate parse_scope_gate;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreDbgParseScopeGate> parse_scope_gate_storage;
+QoreDbgParseScopeGate& parse_scope_gate = parse_scope_gate_storage.value;
 }
 
 void qore_dbg_parse_scope_begin(QoreProgram* pgm, const char* kind) {
@@ -33414,7 +33719,9 @@ struct QoreDbgParseCommitGate {
     bool aborted = false;
 };
 
-QoreDbgParseCommitGate parse_commit_gate;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreDbgParseCommitGate> parse_commit_gate_storage;
+QoreDbgParseCommitGate& parse_commit_gate = parse_commit_gate_storage.value;
 }
 
 void qore_dbg_parse_commit_gate(const QoreProgram* pgm, int point) {
@@ -34105,6 +34412,24 @@ DLLLOCAL int64 qore_rt_dbg_aot_native_method_entry_count();
 static QoreValue f_dbg_get_aot_native_method_entry_count(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return qore_rt_dbg_aot_native_method_entry_count();
+}
+
+DLLLOCAL int64 qore_rt_dbg_aot_native_method_continuation_count();
+
+//! Debug-only: returns the number of calls of AOT code that dispatches a method by name that took the native entry of
+//! the method's body in the current thread (#5578 step 5a-5), for the tests that check that they took it
+static QoreValue f_dbg_get_aot_native_method_continuation_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_rt_dbg_aot_native_method_continuation_count();
+}
+
+DLLLOCAL int64 qore_rt_dbg_aot_native_method_admissions_cleared();
+
+//! Debug-only: returns the number of admissions of AOT method dispatch cache entries to the native unary continuation
+//! that calls cleared, in all threads, because the method's body can never take the call (#5578 step 5a-5)
+static QoreValue f_dbg_get_aot_native_method_admissions_cleared(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_rt_dbg_aot_native_method_admissions_cleared();
 }
 
 // defined in JITRuntime.cpp
@@ -36350,10 +36675,16 @@ extern qore_classid_t CID_WEBSOCKETCLIENTPOLLOPERATIONBASE;
 
 namespace {
 // the state of PollStateCloseHook: the operation is compared only
-std::mutex poll_close_hook_mutex;
-std::condition_variable poll_close_hook_cond;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> poll_close_hook_mutex_storage;
+std::mutex& poll_close_hook_mutex = poll_close_hook_mutex_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::condition_variable> poll_close_hook_cond_storage;
+std::condition_variable& poll_close_hook_cond = poll_close_hook_cond_storage.value;
 const void* poll_close_hook_op = nullptr;
-std::string poll_close_hook_site;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::string> poll_close_hook_site_storage;
+std::string& poll_close_hook_site = poll_close_hook_site_storage.value;
 bool poll_close_hook_fired = false;
 bool poll_close_hook_closed = false;
 }
@@ -39464,15 +39795,18 @@ public:
 
 private:
     //! the calls of the callbacks: the tag of the callback and the reason
-    static inline std::vector<std::pair<int, int>> calls;
+    static inline QoreNeverDestroyed<std::vector<std::pair<int, int>>> calls_storage{};
+    static inline std::vector<std::pair<int, int>>& calls = calls_storage.value;
     static inline void* cbs = nullptr;
     static inline int64 self_id = 0;
     static inline int inside_rc = 0;
     static inline int64 inside_add = 0;
     static inline bool inside_run = true;
     static inline bool waiter_seen = false;
-    static inline std::mutex block_m;
-    static inline std::condition_variable block_c;
+    static inline QoreNeverDestroyed<std::mutex> block_m_storage{};
+    static inline std::mutex& block_m = block_m_storage.value;
+    static inline QoreNeverDestroyed<std::condition_variable> block_c_storage{};
+    static inline std::condition_variable& block_c = block_c_storage.value;
     static inline bool block_release = false;
 
     static void record(qore_process_end_e reason, void* arg) {
@@ -39924,7 +40258,9 @@ struct ProgramReleaseHold {
     bool released = false;
 };
 
-ProgramReleaseHold program_release_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<ProgramReleaseHold> program_release_hold_storage;
+ProgramReleaseHold& program_release_hold = program_release_hold_storage.value;
 
 void dbg_hold_program_release(int tid, QoreProgram* pgm) {
     ProgramReleaseHold& h = program_release_hold;
@@ -42276,11 +42612,14 @@ static QoreValue f_dbg_get_module_mask_added(const QoreListNode* params, Runtime
 
 //! returns the number of Program objects that exist (created and not yet destroyed; qore#5822)
 //! the references to objects that dbg_object_external_ref() holds, by ID; protected by its mutex
-static struct {
+struct DbgExternalRefs {
     std::mutex m;
     int64 next = 0;
     std::map<int64, QoreObject*> refs;
-} dbg_external_refs;
+};
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DbgExternalRefs> dbg_external_refs_storage;
+static DbgExternalRefs& dbg_external_refs = dbg_external_refs_storage.value;
 
 //! Debug-only: holds a reference to an object from C++, as the async I/O controller holds a poll operation (#6329)
 /** The reference is not reached by the scans of the recursive references: it is a reference from outside the
@@ -43326,7 +43665,9 @@ struct FastReleaseHold {
     QoreForkStdMutex fork_handler{m, QFLR_LEAF, "dbg_fast_release_hold"};
 };
 
-FastReleaseHold fast_release_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<FastReleaseHold> fast_release_hold_storage;
+FastReleaseHold& fast_release_hold = fast_release_hold_storage.value;
 
 //! runs in a lock-free release between its publication in the thread's hazard slot and its clear; holds the first
 //! release of an object of the armed class, and disarms itself
@@ -43452,11 +43793,17 @@ struct ScanRootHold {
     Counter* release;
 };
 
-std::mutex scan_root_hold_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> scan_root_hold_lock_storage;
+std::mutex& scan_root_hold_lock = scan_root_hold_lock_storage.value;
 //! the holds of dbg_hold_scan(), guarded by scan_root_hold_lock
-std::vector<ScanRootHold> scan_root_holds;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::vector<ScanRootHold>> scan_root_holds_storage;
+std::vector<ScanRootHold>& scan_root_holds = scan_root_holds_storage.value;
 //! the holds of dbg_hold_scan_walked(), guarded by scan_root_hold_lock
-std::vector<ScanRootHold> scan_walked_holds;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::vector<ScanRootHold>> scan_walked_holds_storage;
+std::vector<ScanRootHold>& scan_walked_holds = scan_walked_holds_storage.value;
 
 //! holds the pass if its root matches a hold armed in \a holds; the hold is used once
 void dbg_run_scan_hold(std::vector<ScanRootHold>& holds, RObject& root) {
@@ -43528,9 +43875,13 @@ struct ObjectCleanupHold {
     Counter* release;
 };
 
-std::mutex object_cleanup_hold_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> object_cleanup_hold_lock_storage;
+std::mutex& object_cleanup_hold_lock = object_cleanup_hold_lock_storage.value;
 //! the holds of dbg_hold_object_cleanup(), guarded by object_cleanup_hold_lock
-std::vector<ObjectCleanupHold> object_cleanup_holds;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::vector<ObjectCleanupHold>> object_cleanup_holds_storage;
+std::vector<ObjectCleanupHold>& object_cleanup_holds = object_cleanup_holds_storage.value;
 
 //! runs in the cleanup of a deleted object once its private data is freed; holds it if a hold is armed for the object
 void dbg_object_cleanup_hold_hook(QoreObject& obj) {
@@ -43600,9 +43951,13 @@ struct ProgramTakeOverHold {
     Counter* release;
 };
 
-std::mutex program_take_over_hold_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> program_take_over_hold_lock_storage;
+std::mutex& program_take_over_hold_lock = program_take_over_hold_lock_storage.value;
 //! the holds of dbg_hold_program_take_over(), guarded by program_take_over_hold_lock
-std::vector<ProgramTakeOverHold> program_take_over_holds;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::vector<ProgramTakeOverHold>> program_take_over_holds_storage;
+std::vector<ProgramTakeOverHold>& program_take_over_holds = program_take_over_holds_storage.value;
 
 //! runs at a point of a call that takes over a Program object; holds it if a hold is armed for the point
 void dbg_program_take_over_hold_hook(QoreObject& obj, int phase) {
@@ -43749,8 +44104,12 @@ static QoreValue dbg_rset_scan_intern(const QoreListNode* params, bool shared, E
 namespace {
 //! the lock, condition and generation that dbg_wait_rsection_waiters() and dbg_wait_object_waiters() wait on; a
 //! thread that starts waiting for an rsection or on an object's condition advances the generation
-std::mutex dbg_lock_waiter_lock;
-std::condition_variable dbg_lock_waiter_cond;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_lock_waiter_lock_storage;
+std::mutex& dbg_lock_waiter_lock = dbg_lock_waiter_lock_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::condition_variable> dbg_lock_waiter_cond_storage;
+std::condition_variable& dbg_lock_waiter_cond = dbg_lock_waiter_cond_storage.value;
 uint64_t dbg_lock_waiter_gen = 0;
 
 //! called by a thread that has counted itself as a waiter of an object's lock, with that lock held
@@ -43848,7 +44207,9 @@ struct InvalidationHold {
     Counter* release = nullptr;
 };
 
-InvalidationHold invalidation_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<InvalidationHold> invalidation_hold_storage;
+InvalidationHold& invalidation_hold = invalidation_hold_storage.value;
 
 //! RObject::dbg_invalidation for dbg_hold_invalidation(): runs with no lock held; disarms the hold, so it holds the
 //! thread once
@@ -44240,7 +44601,9 @@ struct ConstantStoreHold {
     Counter* release = nullptr;
 };
 
-ConstantStoreHold constant_store_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<ConstantStoreHold> constant_store_hold_storage;
+ConstantStoreHold& constant_store_hold = constant_store_hold_storage.value;
 
 //! runs in the thread storing the constant's value; disarms itself, so it holds that thread once
 void dbg_hold_constant_store_hook(const char* name) {
@@ -44316,24 +44679,42 @@ struct DerefPointHold {
 };
 
 //! the hold of dbg_hold_deref_decide()
-DerefPointHold deref_decide_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DerefPointHold> deref_decide_hold_storage;
+DerefPointHold& deref_decide_hold = deref_decide_hold_storage.value;
 //! the hold of dbg_hold_deref_marked()
-DerefPointHold deref_marked_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DerefPointHold> deref_marked_hold_storage;
+DerefPointHold& deref_marked_hold = deref_marked_hold_storage.value;
 //! the hold of dbg_hold_deref_rsection()
-DerefPointHold deref_rsection_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DerefPointHold> deref_rsection_hold_storage;
+DerefPointHold& deref_rsection_hold = deref_rsection_hold_storage.value;
 //! the hold of dbg_hold_deref_delete()
-DerefPointHold deref_delete_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DerefPointHold> deref_delete_hold_storage;
+DerefPointHold& deref_delete_hold = deref_delete_hold_storage.value;
 //! the hold of dbg_hold_deref_last()
-DerefPointHold deref_last_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DerefPointHold> deref_last_hold_storage;
+DerefPointHold& deref_last_hold = deref_last_hold_storage.value;
 //! the hold of dbg_hold_closure_var_collect()
-DerefPointHold closure_var_collect_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DerefPointHold> closure_var_collect_hold_storage;
+DerefPointHold& closure_var_collect_hold = closure_var_collect_hold_storage.value;
 //! the hold of dbg_hold_closure_var_collected()
-DerefPointHold closure_var_collected_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DerefPointHold> closure_var_collected_hold_storage;
+DerefPointHold& closure_var_collected_hold = closure_var_collected_hold_storage.value;
 //! the hold of dbg_hold_closure_call()
-DerefPointHold closure_call_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DerefPointHold> closure_call_hold_storage;
+DerefPointHold& closure_call_hold = closure_call_hold_storage.value;
 #ifdef DEBUG
 //! the hold of dbg_hold_container_free(); its class name is the type of the container ("list" or "hash")
-DerefPointHold container_free_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DerefPointHold> container_free_hold_storage;
+DerefPointHold& container_free_hold = container_free_hold_storage.value;
 #endif
 
 //! runs in the dereferencing thread with no lock held; disarms the hook, so it holds that thread once
@@ -44755,7 +45136,9 @@ struct DerefCollectHold {
     Counter* release = nullptr;
 };
 
-DerefCollectHold deref_collect_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DerefCollectHold> deref_collect_hold_storage;
+DerefCollectHold& deref_collect_hold = deref_collect_hold_storage.value;
 
 //! runs in the thread that decided to collect an object; disarms itself, so it holds that thread once
 void dbg_hold_deref_collect_hook(const char* class_name) {
@@ -44830,7 +45213,9 @@ struct DerefWaitNotify {
     Counter* waiting = nullptr;
 };
 
-DerefWaitNotify deref_wait_notify;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DerefWaitNotify> deref_wait_notify_storage;
+DerefWaitNotify& deref_wait_notify = deref_wait_notify_storage.value;
 
 //! runs with the object's rlck held in the thread that starts waiting; disarms itself and does not block
 void dbg_deref_wait_notify_hook(const char* name) {
@@ -44925,7 +45310,9 @@ struct FdWaitNotify {
     }
 };
 
-FdWaitNotify fd_wait_notify;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<FdWaitNotify> fd_wait_notify_storage;
+FdWaitNotify& fd_wait_notify = fd_wait_notify_storage.value;
 
 //! releases a queue and a value taken from the notification
 void dbg_fd_wait_notify_release(Queue* q, QoreValue v) {
@@ -45011,7 +45398,9 @@ struct FileReadReadyHold {
     Counter* release = nullptr;
 };
 
-FileReadReadyHold file_read_ready_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<FileReadReadyHold> file_read_ready_hold_storage;
+FileReadReadyHold& file_read_ready_hold = file_read_ready_hold_storage.value;
 
 //! runs in the reading thread with the File's lock held; disarms itself, so it holds one read
 void dbg_hold_file_read_ready_hook(int fd) {
@@ -45087,8 +45476,12 @@ struct FdWaitHold {
     Counter* release = nullptr;
 };
 
-FdWaitHold fd_wait_hold;
-FdWaitHold file_read_start_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<FdWaitHold> fd_wait_hold_storage;
+FdWaitHold& fd_wait_hold = fd_wait_hold_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<FdWaitHold> file_read_start_hold_storage;
+FdWaitHold& file_read_start_hold = file_read_start_hold_storage.value;
 
 //! holds the calling thread if the hold is armed for the descriptor; disarms it, so it holds one read
 /** Runs in the reading thread, which can hold the File's lock
@@ -45227,7 +45620,9 @@ struct ClosureVarDerefHold {
     Counter* release = nullptr;
 };
 
-ClosureVarDerefHold closure_var_deref_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<ClosureVarDerefHold> closure_var_deref_hold_storage;
+ClosureVarDerefHold& closure_var_deref_hold = closure_var_deref_hold_storage.value;
 
 //! runs in the thread that dereferences the variable, with no lock held; disarms itself, so it holds that thread once
 void dbg_hold_closure_var_deref_hook(const char* name) {
@@ -45264,7 +45659,9 @@ struct RemovedObjectScanHold {
     Counter* release = nullptr;
 };
 
-RemovedObjectScanHold removed_object_scan_hold;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<RemovedObjectScanHold> removed_object_scan_hold_storage;
+RemovedObjectScanHold& removed_object_scan_hold = removed_object_scan_hold_storage.value;
 
 //! runs in the thread that checks a removed object, with no lock of the objects held; disarms itself
 void dbg_hold_removed_object_scan_hook() {
@@ -45300,7 +45697,9 @@ struct ClosureVarCollections {
     int64 count = 0;
 };
 
-ClosureVarCollections closure_var_collections;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<ClosureVarCollections> closure_var_collections_storage;
+ClosureVarCollections& closure_var_collections = closure_var_collections_storage.value;
 
 void dbg_count_closure_var_collections_hook(const char* name) {
     ClosureVarCollections& h = closure_var_collections;
@@ -45419,7 +45818,9 @@ struct Http1DeferClose {
     bool clean = false;
 };
 
-Http1DeferClose http1_defer_close;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<Http1DeferClose> http1_defer_close_storage;
+Http1DeferClose& http1_defer_close = http1_defer_close_storage.value;
 
 //! runs in the I/O thread, which holds a reference to the connection; disarms itself and does not block
 bool dbg_http1_defer_close_hook(AbstractHttpPollConnectionPriv* conn, bool failed) {
@@ -45558,7 +45959,9 @@ struct Http1SendFailure {
     int64 generation = 0;
 };
 
-Http1SendFailure http1_send_failure;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<Http1SendFailure> http1_send_failure_storage;
+Http1SendFailure& http1_send_failure = http1_send_failure_storage.value;
 
 //! decrements a Counter that a hook took over, with no lock held
 void dbg_http1_send_failure_dec(Counter* c) {
@@ -45990,7 +46393,9 @@ static QoreValue f_dbg_hold_http1_send_failure_recovery(const QoreListNode* para
     return QoreValue();
 }
 
-QoreDbgStreamCreditStats qore_dbg_stream_credit_stats;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreDbgStreamCreditStats> qore_dbg_stream_credit_stats_storage;
+QoreDbgStreamCreditStats& qore_dbg_stream_credit_stats = qore_dbg_stream_credit_stats_storage.value;
 std::atomic<int64_t> qore_dbg_h2_connection_window_updates[2] = {{0}, {0}};
 std::atomic<bool> qore_dbg_h2_default_connection_window{false};
 std::atomic<bool> qore_dbg_quic_small_client_stream_window{false};
@@ -46084,8 +46489,12 @@ static QoreValue f_dbg_quic_connect_buffered_bytes(const QoreListNode* params, R
 
 namespace {
 //! wakes the threads waiting in dbg_http_stream_credit_wait_deferred()
-std::mutex dbg_stream_credit_m;
-std::condition_variable dbg_stream_credit_cond;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_stream_credit_m_storage;
+std::mutex& dbg_stream_credit_m = dbg_stream_credit_m_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::condition_variable> dbg_stream_credit_cond_storage;
+std::condition_variable& dbg_stream_credit_cond = dbg_stream_credit_cond_storage.value;
 }
 
 void qore_dbg_stream_credit_deferred(int64_t bytes) {
@@ -46146,8 +46555,12 @@ std::atomic<int> qore_dbg_quic_idle_waiters{0};
 namespace {
 //! the lock and condition of the threads waiting in dbg_quic_wait_idle(), with the count of the wakes, so that a
 //! waiter that checks its predicate before it waits misses no wake (issue #7354)
-std::mutex dbg_quic_idle_m;
-std::condition_variable dbg_quic_idle_cv;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_quic_idle_m_storage;
+std::mutex& dbg_quic_idle_m = dbg_quic_idle_m_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::condition_variable> dbg_quic_idle_cv_storage;
+std::condition_variable& dbg_quic_idle_cv = dbg_quic_idle_cv_storage.value;
 uint64_t dbg_quic_idle_gen = 0;
 }
 
@@ -46161,8 +46574,12 @@ void qore_dbg_quic_notify_idle_waiters() {
 
 namespace {
 //! the QUIC sessions recorded for dbg_quic_wait_idle(), by their ID
-std::mutex dbg_quic_sessions_m;
-std::map<int64_t, std::weak_ptr<QuicSession>> dbg_quic_sessions;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_quic_sessions_m_storage;
+std::mutex& dbg_quic_sessions_m = dbg_quic_sessions_m_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::map<int64_t, std::weak_ptr<QuicSession>>> dbg_quic_sessions_storage;
+std::map<int64_t, std::weak_ptr<QuicSession>>& dbg_quic_sessions = dbg_quic_sessions_storage.value;
 }
 
 void qore_dbg_quic_register_session(const std::shared_ptr<QuicSession>& session) noexcept {
@@ -46499,8 +46916,12 @@ static QoreValue f_dbg_quic_wait_dropped_client_datagrams(const QoreListNode* pa
 }
 
 //! the readers of StreamPipe input streams that wait for data (qore_dbg_stream_pipe_reader_waits(), qore#8159)
-static std::mutex dbg_pipe_readers_m;
-static std::condition_variable dbg_pipe_readers_cv;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_pipe_readers_m_storage;
+static std::mutex& dbg_pipe_readers_m = dbg_pipe_readers_m_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::condition_variable> dbg_pipe_readers_cv_storage;
+static std::condition_variable& dbg_pipe_readers_cv = dbg_pipe_readers_cv_storage.value;
 static int64_t dbg_pipe_readers_waiting = 0;
 
 void qore_dbg_stream_pipe_reader_waits(bool start) {
@@ -46553,9 +46974,15 @@ static QoreValue f_dbg_file_unnamed_mode(const QoreListNode* params, RuntimeConf
 }
 
 //! the link that dbg_fs_swap_on_open() replaces, and its new target; protected by dbg_fs_swap_lock
-static std::mutex dbg_fs_swap_lock;
-static std::string dbg_fs_swap_link;
-static std::string dbg_fs_swap_target;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_fs_swap_lock_storage;
+static std::mutex& dbg_fs_swap_lock = dbg_fs_swap_lock_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::string> dbg_fs_swap_link_storage;
+static std::string& dbg_fs_swap_link = dbg_fs_swap_link_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::string> dbg_fs_swap_target_storage;
+static std::string& dbg_fs_swap_target = dbg_fs_swap_target_storage.value;
 static std::atomic<bool> dbg_fs_swap_armed{false};
 //! the number of matching opens that dbg_fs_swap_on_open() lets pass before the one it acts on
 static int64_t dbg_fs_swap_skip = 0;
@@ -46640,7 +47067,9 @@ static QoreValue f_dbg_http2_session_states(const QoreListNode* params, RuntimeC
 static std::atomic<int64_t> qore_dbg_quic_connect_queue_pending{0};
 static std::atomic<int64_t> qore_dbg_quic_connect_queue_max_pending{0};
 //! the Queue told when the bytes reach the threshold, and the threshold; under qore_dbg_quic_connect_queue_lock
-static std::mutex qore_dbg_quic_connect_queue_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_dbg_quic_connect_queue_lock_storage;
+static std::mutex& qore_dbg_quic_connect_queue_lock = qore_dbg_quic_connect_queue_lock_storage.value;
 static Queue* qore_dbg_quic_connect_queue_notify = nullptr;
 static int64_t qore_dbg_quic_connect_queue_threshold = 0;
 
@@ -46815,8 +47244,12 @@ struct DbgQuicFailSends {
     //! the datagrams that failed
     int64_t failed = 0;
 };
-std::mutex dbg_quic_fail_sends_m;
-DbgQuicFailSends dbg_quic_fail_sends_state;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_quic_fail_sends_m_storage;
+std::mutex& dbg_quic_fail_sends_m = dbg_quic_fail_sends_m_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DbgQuicFailSends> dbg_quic_fail_sends_state_storage;
+DbgQuicFailSends& dbg_quic_fail_sends_state = dbg_quic_fail_sends_state_storage.value;
 }
 
 //! returns the port of a socket or of its peer, or -1 if it has none
@@ -47239,8 +47672,12 @@ struct DbgHttpHold {
     //! the object for which the point is armed (compared only, not referenced), or nullptr for any
     const void* target = nullptr;
 };
-std::mutex dbg_http_hold_m;
-DbgHttpHold dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::Count)];
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_http_hold_m_storage;
+std::mutex& dbg_http_hold_m = dbg_http_hold_m_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DbgHttpHold[static_cast<int>(QoreDbgHttpHoldPoint::Count)]> dbg_http_holds_storage;
+DbgHttpHold (&dbg_http_holds)[static_cast<int>(QoreDbgHttpHoldPoint::Count)] = dbg_http_holds_storage.value;
 }
 
 std::atomic<bool> qore_dbg_continue_poll_hold_armed{false};
@@ -47277,7 +47714,9 @@ bool qore_dbg_http_hold_armed(QoreDbgHttpHoldPoint point) {
 
 namespace {
 //! the hold armed by dbg_hold_child_program_create(): the Counters are referenced
-std::mutex dbg_child_program_hold_m;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_child_program_hold_m_storage;
+std::mutex& dbg_child_program_hold_m = dbg_child_program_hold_m_storage.value;
 Counter* dbg_child_program_reached = nullptr;
 Counter* dbg_child_program_release = nullptr;
 }
@@ -47418,14 +47857,19 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     taken by the first and is about to wait until they are aborted (the waiting thread, without the operation's lock,
     armed for the server operation; qore#8496); \c "server-shutdown-notice": Http3ServerPollOperation::shutdown()
     submitted the shutdown notice of a session and is about to record its outcome (the shutting-down thread, without
-    the operation's lock, armed for the server operation; qore#8496)
+    the operation's lock, armed for the server operation; qore#8496);
+    \c "h1-io-dispatch" and \c "h2-io-dispatch": the I/O thread of an HTTP/1.1 or HTTP/2
+    client poll operation took the action of a request for a delivery that does not end its response (the response
+    header or a part of its body, or for HTTP/1.1 the end of the response of a protocol switch, after which the
+    connection keeps the request) and released its lock, before it delivers it (qore#8552)
     @param reached decremented when a thread reaches the point
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
     \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read" and
     \c "stream-end-dispatched", \c "stream-end-close" and \c "continue-poll" points, and the server poll operation
-    of the \c "server-abort-inner", \c "server-abort-wait" and \c "server-shutdown-notice" points (the object is
-    compared, not referenced)
+    of the \c "server-abort-inner", \c "server-abort-wait" and \c "server-shutdown-notice" points, and the client
+    poll operation of the \c "h1-io-dispatch" and \c "h2-io-dispatch" points (the object is compared, not
+    referenced)
 
     @throw DBG-ARGUMENT-ERROR unknown point, or the point is already armed
 */
@@ -47508,6 +47952,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::ServerAbortWait);
     } else if (!strcmp(name->c_str(), "server-shutdown-notice")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::ServerShutdownNotice);
+    } else if (!strcmp(name->c_str(), "h1-io-dispatch")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http1IoDispatch);
+    } else if (!strcmp(name->c_str(), "h2-io-dispatch")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http2IoDispatch);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -47548,8 +47996,12 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
 
 namespace {
 //! the HTTP client connections whose closeConnection() runs now, with the number of closes of each
-std::mutex dbg_http_closing_m;
-std::unordered_map<const void*, int> dbg_http_closing;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_http_closing_m_storage;
+std::mutex& dbg_http_closing_m = dbg_http_closing_m_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::unordered_map<const void*, int>> dbg_http_closing_storage;
+std::unordered_map<const void*, int>& dbg_http_closing = dbg_http_closing_storage.value;
 //! the number of times a close of a connection started while another close of it ran
 std::atomic<int64_t> dbg_http_concurrent_closes{0};
 }
@@ -47856,7 +48308,9 @@ static QoreValue f_dbg_run_h3_connection_teardown_read_test(const QoreListNode* 
 
 namespace {
 //! the Counter armed by dbg_http_submit_after_close(), with a reference
-std::mutex dbg_submit_after_close_m;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_submit_after_close_m_storage;
+std::mutex& dbg_submit_after_close_m = dbg_submit_after_close_m_storage.value;
 Counter* dbg_submit_after_close = nullptr;
 //! decremented when the submit is reached, before it waits
 Counter* dbg_submit_reached = nullptr;
@@ -48107,13 +48561,16 @@ static QoreValue f_dbg_hold_http1_socket_send(const QoreListNode* params, Runtim
 }
 
 //! the state of dbg_hold_tls_read_until_hangup(); protected by its mutex
-static struct {
+struct DbgTlsReadWant {
     std::mutex m;
     int port = 0;
     //! the longest time the read is held, in milliseconds
     int timeout_ms = 0;
     Counter* reached = nullptr;
-} dbg_tls_read_want;
+};
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DbgTlsReadWant> dbg_tls_read_want_storage;
+static DbgTlsReadWant& dbg_tls_read_want = dbg_tls_read_want_storage.value;
 
 //! holds a TLS read of the socket connected to the armed port until its connection is reset or closed (#6315), or
 //! until the hold's time limit has passed
@@ -48303,7 +48760,9 @@ struct ConnCloseRelease {
     Counter* released = nullptr;
 };
 
-ConnCloseRelease conn_close_release;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<ConnCloseRelease> conn_close_release_storage;
+ConnCloseRelease& conn_close_release = conn_close_release_storage.value;
 
 //! runs in the thread that closes the connection, in setClosed() after the close hook; does not block
 bool dbg_conn_close_release_hook(AbstractHttpPollConnectionPriv* conn) {
@@ -49403,6 +49862,45 @@ static QoreValue f_dbg_local_var_instantiation_failures(const QoreListNode* para
     return h.release();
 }
 
+//! Returns the variables that frames left on the stacks of the current thread above their frame boundary since the
+//! last call, which popping the boundary removed, and resets the counts (qore#8470)
+/** A frame uninstantiates the variables that it instantiated: an entry left there comes from an instantiation or a
+    release that was not unwound
+
+    @return a hash: \c local: the variables left on the local variable stack, \c closure: the variables left on the
+    closure variable stack
+*/
+static QoreValue f_dbg_frame_boundary_leftovers(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 local, closure;
+    qore_dbg_take_frame_boundary_leftovers(local, closure);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("local", local, xsink);
+    h->setKeyValue("closure", closure, xsink);
+    return h.release();
+}
+
+//! Returns the recursion count of the gate of a synchronized user function or closure: 0 if no thread holds it
+//! (qore#8470)
+/** @param code a call reference to a user function or closure with one variant
+
+    @return the count, 0 if no thread holds the gate, -1 if the variant is not synchronized
+
+    @throw DBG-ARGUMENT-ERROR the call reference does not refer to a user function or closure with one variant
+*/
+static QoreValue f_dbg_synchronized_gate_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* code = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    const QoreFunction* qf = code->getFunction();
+    const AbstractQoreFunctionVariant* variant = qf && qf->numVariants() == 1 ? qf->first() : nullptr;
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    if (!uvb) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_synchronized_gate_count() requires a call reference to a "
+            "user function or closure with one variant");
+        return QoreValue();
+    }
+    return (int64)uvb->dbgGateCount();
+}
+
 //! Returns the number of bytes that the character offset functions of UTF-8 strings have walked or scanned in the
 //! current thread
 /** Tests that a character offset in the ASCII text at the start of a UTF-8 string is O(1) (issue #6138)
@@ -50236,6 +50734,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_global_vars", f_dbg_global_vars, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, listTypeInfo);
     qns.addBuiltinVariant("dbg_generic_cache_counts", f_dbg_generic_cache_counts, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo);
+    qns.addBuiltinVariant("dbg_generic_cache_test_insert", f_dbg_generic_cache_test_insert, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
+    qns.addBuiltinVariant("dbg_generic_cache_test_count", f_dbg_generic_cache_test_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_module_program_cache_enabled", f_dbg_module_program_cache_enabled, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_module_path_trust", f_dbg_module_path_trust, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
@@ -50280,6 +50782,43 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_type_retirement_free", f_dbg_type_retirement_free, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_make_type_immortal", f_dbg_make_type_immortal, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
+#ifdef DEBUG
+    qns.addBuiltinVariant("dbg_or_nothing_list_type", f_dbg_or_nothing_list_type, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        stringOrNothingTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
+    qns.addBuiltinVariant("dbg_type_mortality", f_dbg_type_mortality, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
+    qns.addBuiltinVariant("dbg_type_retirement_fail_alloc", f_dbg_type_retirement_fail_alloc, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    qns.addBuiltinVariant("dbg_hold_derived_deref", f_dbg_hold_derived_deref, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_wait_derived_deref_held", f_dbg_wait_derived_deref_held, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_release_derived_deref", f_dbg_release_derived_deref, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_hold_derived_deref_in_code", f_dbg_hold_derived_deref_in_code, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_derived_deref_held_live", f_dbg_derived_deref_held_live, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_hold_type_scan", f_dbg_hold_type_scan, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_wait_type_scan_held", f_dbg_wait_type_scan_held, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_type_immortal_fail_alloc", f_dbg_type_immortal_fail_alloc, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    qns.addBuiltinVariant("dbg_type_ref_counts_compare", f_dbg_type_ref_counts_compare, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashOrNothingTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
+    qns.addBuiltinVariant("dbg_type_retirement_fail_alloc_at", f_dbg_type_retirement_fail_alloc_at,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    qns.addBuiltinVariant("dbg_jit_fail_next_code_unit_record", f_dbg_jit_fail_next_code_unit_record,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolOrNothingTypeInfo, 1, objectOrNothingTypeInfo, QORE_PARAM_NO_ARG, "p");
+    qns.addBuiltinVariant("dbg_type_scan_held_min_epoch", f_dbg_type_scan_held_min_epoch, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_release_type_scan", f_dbg_release_type_scan, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo);
+#endif
     qns.addBuiltinVariant("dbg_pending_class_counts", f_dbg_pending_class_counts, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_pending_class_wildcards", f_dbg_pending_class_wildcards, QCF_NO_FLAGS,
@@ -50288,6 +50827,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point");
     qns.addBuiltinVariant("dbg_pending_placeholder_wait_held", f_dbg_pending_placeholder_wait_held, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point");
+    qns.addBuiltinVariant("dbg_pending_placeholder_wait_waiter", f_dbg_pending_placeholder_wait_waiter,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_pending_placeholder_release", f_dbg_pending_placeholder_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point");
     qns.addBuiltinVariant("dbg_type_unsafe_frames", f_dbg_type_unsafe_frames, QCF_NO_FLAGS,
@@ -50446,6 +50988,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_aot_native_method_entry_count", f_dbg_get_aot_native_method_entry_count,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_get_aot_native_method_continuation_count",
+        f_dbg_get_aot_native_method_continuation_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_get_aot_native_method_admissions_cleared",
+        f_dbg_get_aot_native_method_admissions_cleared, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_missing_method_eval_count", f_dbg_get_missing_method_eval_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_aot_dispatch_reclaim_stress", f_dbg_aot_dispatch_reclaim_stress, QCF_NO_FLAGS,
@@ -50528,6 +51074,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     qns.addBuiltinVariant("dbg_local_var_instantiation_failures", f_dbg_local_var_instantiation_failures,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_frame_boundary_leftovers", f_dbg_frame_boundary_leftovers, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_synchronized_gate_count", f_dbg_synchronized_gate_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_trusted_build_from_flag_only_program", f_dbg_trusted_build_from_flag_only_program,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, codeTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_make_program_flag_only", f_dbg_make_program_flag_only, QCF_NO_FLAGS,
@@ -50933,6 +51483,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_tcp_peer_window", f_dbg_tcp_peer_window, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_force_ssl_error_ssl", f_dbg_force_ssl_error_ssl, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_force_ssl_read_refused", f_dbg_force_ssl_read_refused, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_force_staged_write_failure", f_dbg_force_staged_write_failure, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
@@ -51783,6 +52335,13 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_release_data_breakpoint_note_gate", f_dbg_release_data_breakpoint_note_gate,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_arm_data_breakpoint_add_gate", f_dbg_arm_data_breakpoint_add_gate, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_wait_data_breakpoint_add_gate", f_dbg_wait_data_breakpoint_add_gate, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stage", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_release_data_breakpoint_add_gate", f_dbg_release_data_breakpoint_add_gate,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stage");
     qns.addBuiltinVariant("dbg_data_breakpoint_foreign_records", f_dbg_data_breakpoint_foreign_records,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_arm_parse_start_gate", f_dbg_arm_parse_start_gate, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

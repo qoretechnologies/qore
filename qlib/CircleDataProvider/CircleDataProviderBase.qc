@@ -31,14 +31,14 @@ public class CircleDataProviderBase inherits DataProvider::AbstractDataProvider 
         #! Base constructor options for Circle data providers
         const BaseConstructorOptions = {
             "circlerestclient": <DataProviderOptionInfo>{
-                "display_name": "Circle REST Client",
+                "display_name": "Circle REST client",
                 "short_desc": "The CircleRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo")),
                 "desc": "The RestClientIo object to use for API calls",
             },
             "circlerestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Circle REST Client Options",
+                "display_name": "Circle REST client options",
                 "short_desc": "Options for creating a CircleRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a CircleRestClientIo object if one is not provided "

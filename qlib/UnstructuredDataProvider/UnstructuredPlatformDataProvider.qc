@@ -143,7 +143,7 @@ public class UnstructuredConnectorFieldsRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "connector_type": {
-                "display_name": "Connector Type",
+                "display_name": "Connector type",
                 "short_desc": "The connector type to describe",
                 "desc": "The connector type whose configuration fields to return, as given to "
                     "`create-source` or `create-destination`.",
@@ -216,13 +216,13 @@ public class UnstructuredConnectorFieldsResponseDataType inherits HashDataType {
     private {
         const Fields = {
             "connector_type": {
-                "display_name": "Connector Type",
+                "display_name": "Connector type",
                 "short_desc": "The connector type described",
                 "desc": "The connector type these fields belong to.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "schema": {
-                "display_name": "Schema Name",
+                "display_name": "Schema name",
                 "short_desc": "The vendor schema the fields came from",
                 "desc": "Name of the component schema in Unstructured's own API description that "
                     "declares these fields.\n\n"

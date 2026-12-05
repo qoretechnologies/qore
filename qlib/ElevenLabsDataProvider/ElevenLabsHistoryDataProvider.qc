@@ -100,7 +100,7 @@ public class ElevenLabsHistoryRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "start_after_history_item_id": {
-                "display_name": "Start After History Item ID",
+                "display_name": "Start after history item ID",
                 "short_desc": "Pagination cursor",
                 "desc": "The history item ID to start after for pagination",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -124,13 +124,13 @@ public class ElevenLabsHistoryResponseType inherits HashDataType {
                 "type": new SoftListDataType("HistoryItems", new ElevenLabsHistoryItemDataType(), False),
             },
             "has_more": {
-                "display_name": "Has More",
+                "display_name": "Has more",
                 "short_desc": "Whether more results are available",
                 "desc": "Indicates whether more history items are available",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "last_history_item_id": {
-                "display_name": "Last History Item ID",
+                "display_name": "Last history item ID",
                 "short_desc": "ID of the last history item",
                 "desc": "The ID of the last history item in the current page, used for pagination",
                 "type": AbstractDataProviderTypeMap."*string",

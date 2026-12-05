@@ -60,7 +60,7 @@ public class PdfCoAddTextImagesRequestDataType inherits HashDataType {
             },
             "annotationsString": {
                 "type": StringOrNothingType,
-                "display_name": "Annotations String",
+                "display_name": "Annotations string",
                 "short_desc": "Semicolon-delimited text objects",
                 "desc": "Semicolon-delimited text objects (alternative to `annotations`).\n\n"
                     "**Format**: `x;y;pages;text;size+styles;fontName;color`\n\n"
@@ -69,7 +69,7 @@ public class PdfCoAddTextImagesRequestDataType inherits HashDataType {
             },
             "imagesString": {
                 "type": StringOrNothingType,
-                "display_name": "Images String",
+                "display_name": "Images string",
                 "short_desc": "Pipe-delimited image objects",
                 "desc": "Pipe-delimited image objects (alternative to `images`).\n\n"
                     "**Format**: `x;y;pages;url` — multiple objects separated by `|`\n\n"
@@ -91,7 +91,7 @@ public class PdfCoAddTextImagesRequestDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Output Filename",
+                "display_name": "Output filename",
                 "short_desc": "Output filename",
                 "desc": "Output filename",
             },

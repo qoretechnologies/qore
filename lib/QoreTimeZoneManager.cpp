@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreTimeZoneManager.h"
 #include "qore/intern/qore_date_private.h"
 #include "qore/intern/qore_qf_private.h"
@@ -80,8 +81,13 @@ static int read_zone_fd(int fd, std::string& data, struct stat& sbuf);
 
 #define QB(x) ((x) ? "true" : "false")
 
-std::string AbstractQoreZoneInfo::localtime_path_prefix;
-std::string AbstractQoreZoneInfo::localtime_location;
+// never destroyed: code run at exit can use them (qore#8518)
+static QoreNeverDestroyed<std::string> AbstractQoreZoneInfo_localtime_path_prefix_storage;
+std::string& AbstractQoreZoneInfo::localtime_path_prefix =
+    AbstractQoreZoneInfo_localtime_path_prefix_storage.value;
+static QoreNeverDestroyed<std::string> AbstractQoreZoneInfo_localtime_location_storage;
+std::string& AbstractQoreZoneInfo::localtime_location =
+    AbstractQoreZoneInfo_localtime_location_storage.value;
 
 namespace {
 // the size of a TZif header: magic (4), version (1), unused (15) and six four-octet counts (RFC 9636 section 3.1)
@@ -1425,7 +1431,9 @@ QoreTimeZoneManager::QoreTimeZoneManager() : tzsize(0), our_utcoffset(0), root(Z
 typedef std::map<const char*, const char*, ltstr> tzmap_t;
 
 // maps zoneinfo names to Windows names
-tzmap_t win_tzmap;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<tzmap_t> win_tzmap_storage;
+tzmap_t& win_tzmap = win_tzmap_storage.value;
 
 #ifdef _Q_WINDOWS
 static void win_add_map(const char* win, const char* tzr) {

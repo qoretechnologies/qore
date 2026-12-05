@@ -8,7 +8,7 @@
           "message": "連接至 AWS 雲端 REST API 服務"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "AWS REST Connection",
+          "source": "AWS REST connection",
           "message": "AWS REST 連接"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX2tleWlk.desc": {

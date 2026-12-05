@@ -1626,9 +1626,16 @@ protected:
     LexicalSemanticPolicy initializer_policy;
     bool instance_initializer = false;
 
+public:
+    //! the base declarations of the mortal derived types of the initializer expression, which the declaration names,
+    //! as the expression can run after its Program is deleted (issue #6419)
+    std::vector<QoreTypeOwner*> init_base_owners;
+
+protected:
     DLLLOCAL QoreMemberInfoBase(const QoreMemberInfoBase& old, bool copy_initializer = true) : typeInfo(old.typeInfo),
             initializer_type_info(old.initializer_type_info), initializer_filter(old.initializer_filter),
             initializer_policy(old.initializer_policy), instance_initializer(old.instance_initializer),
+            init_base_owners(copy_initializer ? old.init_base_owners : std::vector<QoreTypeOwner*>()),
             exp(copy_initializer ? old.exp.refSelf() : QoreValue()),
             loc(old.loc), parseTypeInfo(copy_initializer && old.parseTypeInfo
                 ? new QoreParseTypeInfo(*old.parseTypeInfo) : nullptr),
@@ -4031,13 +4038,22 @@ public:
     DLLLOCAL QoreListNode* findArgsImpl(LexicalSemanticPolicy& policy, qore_classid_t classid, bool* aexeced, const AbstractQoreFunctionVariant*& variant, const QoreProgramLocation*& loc);
 };
 
+//! instantiates self for the initializers of the members of an object
 struct SelfInstantiatorHelper {
     LocalVar* selfid;
-    DLLLOCAL SelfInstantiatorHelper(LocalVar* n_selfid, QoreObject* self) : selfid(n_selfid) {
-        selfid->instantiateSelf(self);
+    //! if self cannot be instantiated, MEMORY-ALLOCATION-ERROR is raised in \a xsink, and the helper is false
+    //! (qore#8470)
+    DLLLOCAL SelfInstantiatorHelper(LocalVar* n_selfid, QoreObject* self, ExceptionSink* xsink)
+            : selfid(n_selfid->instantiateSelf(self, xsink) ? nullptr : n_selfid) {
     }
     DLLLOCAL ~SelfInstantiatorHelper() {
-        selfid->uninstantiateSelf();
+        if (selfid) {
+            selfid->uninstantiateSelf();
+        }
+    }
+    //! returns false if self could not be instantiated
+    DLLLOCAL explicit operator bool() const {
+        return selfid;
     }
 };
 
@@ -4194,7 +4210,7 @@ struct alignas(64) QoreClassDataLock {
 constexpr size_t QoreClassDataLockCount = 64;
 
 //! the class data locks, which the classes share by address; leaf locks registered with the fork handlers (qore#6732)
-DLLLOCAL extern QoreClassDataLock qore_class_data_locks[QoreClassDataLockCount];
+DLLLOCAL extern QoreClassDataLock (&qore_class_data_locks)[QoreClassDataLockCount];
 
 //! Returns the class data lock of the private data of a class at the given address
 DLLLOCAL inline std::mutex& qore_class_data_lock(const void* p) {
@@ -4794,6 +4810,14 @@ public:
         was deleted, which would have been taken for it.
     */
     std::atomic<qore_program_id_t> released_spgm_id{0};
+
+    //! true once the teardown of the source Program has closed it, while it waits for the threads in it to leave
+    /** A lookup of a method of the class made by another thread is refused from then on
+        (QoreProgramLookupEntry::enter()); the IR inline method cache, which skips the lookup, leaves the call to it
+        (qore#8466).  Set by QoreClassList::markSourceClosed(), for the classes whose source Program it is; never
+        cleared
+    */
+    std::atomic<bool> source_closed{false};
 
     //! true once a call has found that the source Program has module lifetime (see
     //! qore_program_has_module_lifetime()): it stays allocated while any code can run, so a call from another Program

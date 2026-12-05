@@ -388,8 +388,8 @@
           "message": "Match only files of this MIME type; use `application/vnd.google-apps.folder` to list folders"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.display_name": {
-          "source": "Include Trashed",
-          "message": "Include Trashed"
+          "source": "Include trashed",
+          "message": "Include trashed"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.short_desc": {
           "source": "Include files in the trash",
@@ -424,8 +424,8 @@
           "message": "The sort order for results, as a Drive `orderBy` expression"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive ID",
-          "message": "Shared Drive ID"
+          "source": "Shared drive ID",
+          "message": "Shared drive ID"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.ZHJpdmVfaWQ.short_desc": {
           "source": "List only files held on this shared drive",
@@ -460,8 +460,8 @@
           "message": "Files the user owns or that have been shared with them directly, in their own `My Drive`"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.display_name": {
-          "source": "One Shared Drive",
-          "message": "One Shared Drive"
+          "source": "One shared drive",
+          "message": "One shared drive"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.short_desc": {
           "source": "Files on the shared drive named in drive_id",
@@ -472,8 +472,8 @@
           "message": "Files held on the shared drive named in `drive_id`, which must be set"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.display_name": {
-          "source": "My Drive and All Shared Drives",
-          "message": "My Drive and All Shared Drives"
+          "source": "My Drive and all shared drives",
+          "message": "My Drive and all shared drives"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.short_desc": {
           "source": "Files in My Drive and on every shared drive the user can reach",
@@ -496,8 +496,8 @@
           "message": "Files shared with the user's whole domain; requires a Google Workspace account"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.display_name": {
-          "source": "Include Shared Drives",
-          "message": "Include Shared Drives"
+          "source": "Include shared drives",
+          "message": "Include shared drives"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.short_desc": {
           "source": "Include files held on shared drives in the results",
@@ -604,8 +604,8 @@
           "message": "The Drive identifier of the Google-native document to export"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.display_name": {
-          "source": "Export Format",
-          "message": "Export Format"
+          "source": "Export format",
+          "message": "Export format"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.short_desc": {
           "source": "The format to export the document to",
@@ -628,8 +628,8 @@
           "message": "Portable Document Format; available for Docs, Sheets, and Slides"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC53b3JkcHJvY2Vzc2luZ21sLmRvY3VtZW50.display_name": {
-          "source": "Word Document (docx)",
-          "message": "Word Document (docx)"
+          "source": "Word document (docx)",
+          "message": "Word document (docx)"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC53b3JkcHJvY2Vzc2luZ21sLmRvY3VtZW50.short_desc": {
           "source": "Microsoft Word document",
@@ -640,8 +640,8 @@
           "message": "Microsoft Word `docx` document; available for Docs"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5zcHJlYWRzaGVldG1sLnNoZWV0.display_name": {
-          "source": "Excel Workbook (xlsx)",
-          "message": "Excel Workbook (xlsx)"
+          "source": "Excel workbook (xlsx)",
+          "message": "Excel workbook (xlsx)"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5zcHJlYWRzaGVldG1sLnNoZWV0.short_desc": {
           "source": "Microsoft Excel workbook",
@@ -652,8 +652,8 @@
           "message": "Microsoft Excel `xlsx` workbook; available for Sheets"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5wcmVzZW50YXRpb25tbC5wcmVzZW50YXRpb24.display_name": {
-          "source": "PowerPoint Presentation (pptx)",
-          "message": "PowerPoint Presentation (pptx)"
+          "source": "PowerPoint presentation (pptx)",
+          "message": "PowerPoint presentation (pptx)"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5wcmVzZW50YXRpb25tbC5wcmVzZW50YXRpb24.short_desc": {
           "source": "Microsoft PowerPoint presentation",
@@ -676,8 +676,8 @@
           "message": "Comma-separated values; available for Sheets, and exports the first sheet only"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOnRleHQvcGxhaW4.display_name": {
-          "source": "Plain Text",
-          "message": "Plain Text"
+          "source": "Plain text",
+          "message": "Plain text"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOnRleHQvcGxhaW4.short_desc": {
           "source": "Plain text",
@@ -712,8 +712,8 @@
           "message": "The file to upload, including its name, content, and MIME type"
         },
         "app.R29vZ2xlRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.R29vZ2xlRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -964,8 +964,8 @@
           "message": "The replacement content"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVwbGFjZS1maWxl.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVwbGFjZS1maWxl.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -1108,8 +1108,8 @@
           "message": "The name for the new folder"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2ZvbGRlcl9pZA.display_name": {
-          "source": "Parent Folder ID",
-          "message": "Parent Folder ID"
+          "source": "Parent folder ID",
+          "message": "Parent folder ID"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2ZvbGRlcl9pZA.short_desc": {
           "source": "The folder to create the new folder in",
@@ -1144,8 +1144,8 @@
           "message": "The Drive identifier of the file to copy"
         },
         "app.R29vZ2xlRHJpdmU.action.Y29weS1maWxl.option.bmFtZQ.display_name": {
-          "source": "New Name",
-          "message": "New Name"
+          "source": "New name",
+          "message": "New name"
         },
         "app.R29vZ2xlRHJpdmU.action.Y29weS1maWxl.option.bmFtZQ.short_desc": {
           "source": "The name for the copy",
@@ -1228,8 +1228,8 @@
           "message": "The Drive identifier of the file to rename; the file keeps its ID, its location, and its sharing settings"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVuYW1lLWZpbGU.option.bmFtZQ.display_name": {
-          "source": "New Name",
-          "message": "New Name"
+          "source": "New name",
+          "message": "New name"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVuYW1lLWZpbGU.option.bmFtZQ.short_desc": {
           "source": "The new name for the file",
@@ -1276,8 +1276,8 @@
           "message": "The Drive identifier of the file to delete"
         },
         "app.R29vZ2xlRHJpdmU.action.ZGVsZXRlLWZpbGU.option.cGVybWFuZW50bHlfZGVsZXRl.display_name": {
-          "source": "Permanently Delete",
-          "message": "Permanently Delete"
+          "source": "Permanently delete",
+          "message": "Permanently delete"
         },
         "app.R29vZ2xlRHJpdmU.action.ZGVsZXRlLWZpbGU.option.cGVybWFuZW50bHlfZGVsZXRl.short_desc": {
           "source": "Delete the file outright rather than moving it to the trash",
@@ -1360,8 +1360,8 @@
           "message": "Can view and change the file"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.dHlwZQ.display_name": {
-          "source": "Grantee Type",
-          "message": "Grantee Type"
+          "source": "Grantee type",
+          "message": "Grantee type"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.dHlwZQ.short_desc": {
           "source": "Who the access is granted to",
@@ -1444,8 +1444,8 @@
           "message": "The domain to grant access to; required when `type` is `domain`"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.c2VuZF9ub3RpZmljYXRpb24.display_name": {
-          "source": "Send Notification",
-          "message": "Send Notification"
+          "source": "Send notification",
+          "message": "Send notification"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.c2VuZF9ub3RpZmljYXRpb24.short_desc": {
           "source": "Send a notification email to the grantee",
@@ -1504,8 +1504,8 @@
           "message": "The name for the shortcut; it need not match the name of the file it points at"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXNob3J0Y3V0.option.dGFyZ2V0X2lk.display_name": {
-          "source": "Target File ID",
-          "message": "Target File ID"
+          "source": "Target file ID",
+          "message": "Target file ID"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXNob3J0Y3V0.option.dGFyZ2V0X2lk.short_desc": {
           "source": "The file or folder the shortcut points at",
@@ -1780,8 +1780,8 @@
           "message": "Match only files of this MIME type; use `application/vnd.google-apps.folder` to read folders"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.display_name": {
-          "source": "Include Trashed",
-          "message": "Include Trashed"
+          "source": "Include trashed",
+          "message": "Include trashed"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.short_desc": {
           "source": "Include files that are in the trash",
@@ -1816,8 +1816,8 @@
           "message": "The sort order for results, as a Drive `orderBy` expression"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive",
-          "message": "Shared Drive"
+          "source": "Shared drive",
+          "message": "Shared drive"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.ZHJpdmVfaWQ.short_desc": {
           "source": "Read this shared drive rather than My Drive",
@@ -1852,8 +1852,8 @@
           "message": "Files the user owns or that have been shared with them directly, in their own `My Drive`"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.display_name": {
-          "source": "One Shared Drive",
-          "message": "One Shared Drive"
+          "source": "One shared drive",
+          "message": "One shared drive"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.short_desc": {
           "source": "Files on the shared drive named in drive_id",
@@ -1864,8 +1864,8 @@
           "message": "Files held on the shared drive named in `drive_id`, which must be set"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.display_name": {
-          "source": "My Drive and All Shared Drives",
-          "message": "My Drive and All Shared Drives"
+          "source": "My Drive and all shared drives",
+          "message": "My Drive and all shared drives"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.short_desc": {
           "source": "Files in My Drive and on every shared drive the user can reach",
@@ -1888,8 +1888,8 @@
           "message": "Files shared with the user's whole domain; requires a Google Workspace account"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.display_name": {
-          "source": "Include Shared Drives",
-          "message": "Include Shared Drives"
+          "source": "Include shared drives",
+          "message": "Include shared drives"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.short_desc": {
           "source": "Include files held on shared drives",
@@ -1948,8 +1948,8 @@
           "message": "Report only items held directly in this folder.\n\nDrive's change feed covers the whole drive and cannot be narrowed at the server, so this filters what arrives rather than what is fetched.  Leave it unset to watch everything the connection can see"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive ID",
-          "message": "Shared Drive ID"
+          "source": "Shared drive ID",
+          "message": "Shared drive ID"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.short_desc": {
           "source": "Watch this shared drive instead of My Drive",
@@ -1996,8 +1996,8 @@
           "message": "Report only items held directly in this folder.\n\nDrive's change feed covers the whole drive and cannot be narrowed at the server, so this filters what arrives rather than what is fetched.  Leave it unset to watch everything the connection can see"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive ID",
-          "message": "Shared Drive ID"
+          "source": "Shared drive ID",
+          "message": "Shared drive ID"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.short_desc": {
           "source": "Watch this shared drive instead of My Drive",

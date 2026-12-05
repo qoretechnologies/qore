@@ -46,7 +46,7 @@ public class GroqModelDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "owned_by": {
-                "display_name": "Owned By",
+                "display_name": "Owned by",
                 "desc": "The organization that owns the model.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -56,17 +56,17 @@ public class GroqModelDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "context_window": {
-                "display_name": "Context Window",
+                "display_name": "Context window",
                 "desc": "The model's context window size in tokens.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "max_completion_tokens": {
-                "display_name": "Max Completion Tokens",
+                "display_name": "Max completion tokens",
                 "desc": "The maximum number of completion tokens the model can emit.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "public_apps": {
-                "display_name": "Public Apps",
+                "display_name": "Public apps",
                 "desc": "Public application information for the model, if any.",
                 "type": AbstractDataProviderTypeMap."auto",
             },

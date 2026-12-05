@@ -55,7 +55,7 @@ public class FirecrawlBatchScrapeResponseDataType inherits HashDataType {
                 "type": SoftIntOrNothingType,
             },
             "creditsUsed": {
-                "display_name": "Credits Used",
+                "display_name": "Credits used",
                 "short_desc": "API credits consumed",
                 "desc": "Number of API credits consumed by this batch scrape operation",
                 "type": SoftIntOrNothingType,

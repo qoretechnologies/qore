@@ -352,7 +352,7 @@
           "message": "Crear una nueva hoja de Smartsheet con el nombre y las definiciones de columna especificados"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXNoZWV0.option.bmFtZQ.display_name": {
-          "source": "Sheet Name",
+          "source": "Sheet name",
           "message": "Nombre de la hoja"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXNoZWV0.option.bmFtZQ.short_desc": {
@@ -444,11 +444,11 @@
           "message": "Flechas (5 vías)"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXNoZWV0.option.Y29sdW1ucw.field.c3ltYm9s.allowed-value.c3RyaW5nOkRFQ0lTSU9OX1NIQVBFUw.display_name": {
-          "source": "Decision Shapes",
+          "source": "Decision shapes",
           "message": "Formas de decisión"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXNoZWV0.option.Y29sdW1ucw.field.c3ltYm9s.allowed-value.c3RyaW5nOkRFQ0lTSU9OX1NZTUJPTFM.display_name": {
-          "source": "Decision Symbols",
+          "source": "Decision symbols",
           "message": "Símbolos de decisión"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXNoZWV0.option.Y29sdW1ucw.field.c3ltYm9s.allowed-value.c3RyaW5nOkRJUkVDVElPTlNfM19XQVk.display_name": {
@@ -464,7 +464,7 @@
           "message": "Esfuerzo"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXNoZWV0.option.Y29sdW1ucw.field.c3ltYm9s.allowed-value.c3RyaW5nOkhBUlZFWV9CQUxMUw.display_name": {
-          "source": "Harvey Balls",
+          "source": "Harvey balls",
           "message": "Bolas de Harvey"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXNoZWV0.option.Y29sdW1ucw.field.c3ltYm9s.allowed-value.c3RyaW5nOkhFQVJUUw.display_name": {
@@ -512,7 +512,7 @@
           "message": "Esquí"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXNoZWV0.option.Y29sdW1ucw.field.c3ltYm9s.allowed-value.c3RyaW5nOlNUQVJfUkFUSU5H.display_name": {
-          "source": "Star Rating",
+          "source": "Star rating",
           "message": "Calificación por estrellas"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXNoZWV0.option.Y29sdW1ucw.field.c3ltYm9s.allowed-value.c3RyaW5nOlZDUg.display_name": {
@@ -548,7 +548,7 @@
           "message": "El tipo de columna"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXNoZWV0.option.Y29sdW1ucw.field.dHlwZQ.allowed-value.c3RyaW5nOlRFWFRfTlVNQkVS.display_name": {
-          "source": "Text/Number",
+          "source": "Text/number",
           "message": "Texto/Número"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXNoZWV0.option.Y29sdW1ucw.field.dHlwZQ.allowed-value.c3RyaW5nOkRBVEU.display_name": {
@@ -556,15 +556,15 @@
           "message": "Fecha"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXNoZWV0.option.Y29sdW1ucw.field.dHlwZQ.allowed-value.c3RyaW5nOkRBVEVUSU1F.display_name": {
-          "source": "Date & Time",
+          "source": "Date & time",
           "message": "Fecha y hora"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXNoZWV0.option.Y29sdW1ucw.field.dHlwZQ.allowed-value.c3RyaW5nOkNPTlRBQ1RfTElTVA.display_name": {
-          "source": "Contact List",
+          "source": "Contact list",
           "message": "Lista de contactos"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXNoZWV0.option.Y29sdW1ucw.field.dHlwZQ.allowed-value.c3RyaW5nOk1VTFRJX0NPTlRBQ1RfTElTVA.display_name": {
-          "source": "Multi Contact List",
+          "source": "Multi contact list",
           "message": "Lista de contactos múltiples"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXNoZWV0.option.Y29sdW1ucw.field.dHlwZQ.allowed-value.c3RyaW5nOkNIRUNLQk9Y.display_name": {
@@ -576,7 +576,7 @@
           "message": "Lista desplegable"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXNoZWV0.option.Y29sdW1ucw.field.dHlwZQ.allowed-value.c3RyaW5nOk1VTFRJX1BJQ0tMSVNU.display_name": {
-          "source": "Multi Dropdown",
+          "source": "Multi dropdown",
           "message": "Selector múltiple"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXNoZWV0.option.Y29sdW1ucw.field.dmFsaWRhdGlvbg.display_name": {
@@ -696,7 +696,7 @@
           "message": "Crear un nuevo espacio de trabajo de Smartsheet"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXdvcmtzcGFjZQ.option.bmFtZQ.display_name": {
-          "source": "Workspace Name",
+          "source": "Workspace name",
           "message": "Nombre del espacio de trabajo"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXdvcmtzcGFjZQ.option.bmFtZQ.short_desc": {
@@ -800,7 +800,7 @@
           "message": "Crear una nueva carpeta en la ubicación de inicio"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.display_name": {
-          "source": "Folder Name",
+          "source": "Folder name",
           "message": "Nombre de la carpeta"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.short_desc": {
@@ -948,7 +948,7 @@
           "message": "Indica si el usuario debe ser un administrador del sistema"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXVzZXI.option.bGljZW5zZWRTaGVldENyZWF0b3I.display_name": {
-          "source": "Licensed Sheet Creator",
+          "source": "Licensed sheet creator",
           "message": "Creador de hojas con licencia"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXVzZXI.option.bGljZW5zZWRTaGVldENyZWF0b3I.short_desc": {
@@ -960,7 +960,7 @@
           "message": "Indica si el usuario debe ser un creador de hojas con licencia"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXVzZXI.option.Z3JvdXBBZG1pbg.display_name": {
-          "source": "Group Admin",
+          "source": "Group admin",
           "message": "Administrador de grupo"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXVzZXI.option.Z3JvdXBBZG1pbg.short_desc": {
@@ -972,7 +972,7 @@
           "message": "Indica si el usuario debe ser un administrador de grupo"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXVzZXI.option.cmVzb3VyY2VWaWV3ZXI.display_name": {
-          "source": "Resource Viewer",
+          "source": "Resource viewer",
           "message": "Visor de recursos"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXVzZXI.option.cmVzb3VyY2VWaWV3ZXI.short_desc": {
@@ -1068,7 +1068,7 @@
           "message": "Indica si el usuario debe ser un administrador del sistema"
         },
         "app.U21hcnRzaGVldA.action.dXBkYXRlLXVzZXI.option.bGljZW5zZWRTaGVldENyZWF0b3I.display_name": {
-          "source": "Licensed Sheet Creator",
+          "source": "Licensed sheet creator",
           "message": "Creador de hojas con licencia"
         },
         "app.U21hcnRzaGVldA.action.dXBkYXRlLXVzZXI.option.bGljZW5zZWRTaGVldENyZWF0b3I.short_desc": {
@@ -1080,7 +1080,7 @@
           "message": "Indica si el usuario debe ser un creador de hojas con licencia"
         },
         "app.U21hcnRzaGVldA.action.dXBkYXRlLXVzZXI.option.Z3JvdXBBZG1pbg.display_name": {
-          "source": "Group Admin",
+          "source": "Group admin",
           "message": "Administrador de grupo"
         },
         "app.U21hcnRzaGVldA.action.dXBkYXRlLXVzZXI.option.Z3JvdXBBZG1pbg.short_desc": {
@@ -1092,7 +1092,7 @@
           "message": "Indica si el usuario debe ser un administrador de grupo"
         },
         "app.U21hcnRzaGVldA.action.dXBkYXRlLXVzZXI.option.cmVzb3VyY2VWaWV3ZXI.display_name": {
-          "source": "Resource Viewer",
+          "source": "Resource viewer",
           "message": "Visor de recursos"
         },
         "app.U21hcnRzaGVldA.action.dXBkYXRlLXVzZXI.option.cmVzb3VyY2VWaWV3ZXI.short_desc": {
@@ -1140,7 +1140,7 @@
           "message": "El ID del usuario a quien se transferirá la propiedad de los grupos (y opcionalmente de las hojas). Si se omite, la propiedad de los grupos se transfiere al contacto principal de la organización"
         },
         "app.U21hcnRzaGVldA.action.ZGVsZXRlLXVzZXI.option.dHJhbnNmZXJTaGVldHM.display_name": {
-          "source": "Transfer Sheets",
+          "source": "Transfer sheets",
           "message": "Transferir hojas"
         },
         "app.U21hcnRzaGVldA.action.ZGVsZXRlLXVzZXI.option.dHJhbnNmZXJTaGVldHM.short_desc": {
@@ -1152,7 +1152,7 @@
           "message": "Si es `True`, transfiere la propiedad de todos los activos y grupos del usuario eliminado al usuario especificado en `transferTo`"
         },
         "app.U21hcnRzaGVldA.action.ZGVsZXRlLXVzZXI.option.cmVtb3ZlRnJvbVNoYXJpbmc.display_name": {
-          "source": "Remove From Sharing",
+          "source": "Remove from sharing",
           "message": "Eliminar de elementos compartidos"
         },
         "app.U21hcnRzaGVldA.action.ZGVsZXRlLXVzZXI.option.cmVtb3ZlRnJvbVNoYXJpbmc.short_desc": {

@@ -410,7 +410,9 @@ public:
     };
 
     const QoreClass* theclass;
-    const QoreTypeInfo* instantiated_type = nullptr;
+    //! the parameterized class type that the object was instantiated with (Box<Foo>), if any; holds a reference to a
+    //! mortal derived type, as the object can outlive the Program that made it (issue #6419)
+    QoreTypeRefSlot instantiated_type;
     //! OS_OK, the status of the thread running the destructor (getDestroyingStatus()), or OS_DELETED
     /** Changed under the object's write lock, but read without it where a stale value only defers a decision: by
         the dereference fast paths, and by RSet::canDelete() and the scan for the other objects of a recursive set,
@@ -1164,7 +1166,7 @@ public:
             member_class_ctx = mi->getClassContext(class_ctx);
             // the type of the declaration whose storage the access uses (issue #6670)
             typeInfo = qore_substitute_type_params_if_needed(mi->getStorageTypeInfo(mem, member_class_ctx),
-                instantiated_type ? instantiated_type : theclass->getTypeInfo());
+                instantiated_type ? instantiated_type.get() : theclass->getTypeInfo());
             return 0;
         }
 

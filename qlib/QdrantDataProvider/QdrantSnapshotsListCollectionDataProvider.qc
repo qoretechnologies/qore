@@ -138,7 +138,7 @@ public class QdrantSnapshotElementDataType inherits DataProvider::HashDataType {
             },
             "creation_time": {
                 "type": StringOrNothingType,
-                "display_name": "Creation Time",
+                "display_name": "Creation time",
                 "short_desc": "Snapshot creation time",
                 "desc": "The date/time when the snapshot was created",
                 "example_value": "2026-01-01T00:00:00",

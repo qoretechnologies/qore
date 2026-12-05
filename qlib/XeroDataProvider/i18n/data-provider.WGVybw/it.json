@@ -448,7 +448,7 @@
           "message": "Quanti record restituire in una pagina. Il valore predefinito di Xero è 100 e il massimo è 1000."
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "Modificato a partire da"
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -3624,7 +3624,7 @@
           "message": "Quanti record restituire in una pagina. Il valore predefinito di Xero è 100 e il massimo è 1000."
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "Modificato a partire da"
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -12760,7 +12760,7 @@
           "message": "Crea o aggiorna i modelli di fattura ricorrente.\n\n`Schedule` è ciò che determina la ricorrenza (periodo, unità e successiva data programmata) e `Status` stabilisce se Xero debba inviare ogni occorrenza (`AUTHORISED`) o lasciarla come bozza (`DRAFT`)."
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.display_name": {
-          "source": "Repeating Invoices",
+          "source": "Repeating invoices",
           "message": "Fatture ricorrenti"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.short_desc": {
@@ -17288,7 +17288,7 @@
           "message": "Quanti record restituire in una pagina. Il valore predefinito di Xero è 100 e il massimo è 1000."
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "Modificato a partire da"
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -29188,7 +29188,7 @@
           "message": "Una descrizione opzionale per il pagamento, ad es. Addebito diretto"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.display_name": {
-          "source": "Credit Note",
+          "source": "Credit note",
           "message": "Nota di credito"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.short_desc": {
@@ -29236,7 +29236,7 @@
           "message": "Contatto"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.field.Q3JlZGl0Tm90ZUlE.display_name": {
-          "source": "Credit Note",
+          "source": "Credit note",
           "message": "Nota di credito"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.field.Q3JlZGl0Tm90ZUlE.short_desc": {
@@ -32412,7 +32412,7 @@
           "message": "Quanti record restituire in una pagina. Il valore predefinito di Xero è 100 e il massimo è 1000."
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "Modificato a partire da"
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -32436,7 +32436,7 @@
           "message": "Applica una nota di credito a una o più fatture.\n\n`Allocations` è un **array** anche per una sola allocazione, e ciascuna indica la `Invoice` a cui si applica e l'`Amount` applicato. La nota di credito deve disporre di credito residuo sufficiente e la fattura deve essere `AUTHORISED`."
         },
         "app.WGVybw.action.Y3JlYXRlQ3JlZGl0Tm90ZUFsbG9jYXRpb24.option.Q3JlZGl0Tm90ZUlE.display_name": {
-          "source": "Credit Note",
+          "source": "Credit note",
           "message": "Nota di credito"
         },
         "app.WGVybw.action.Y3JlYXRlQ3JlZGl0Tm90ZUFsbG9jYXRpb24.option.Q3JlZGl0Tm90ZUlE.short_desc": {
@@ -43500,7 +43500,7 @@
           "message": "Quanti record restituire in una pagina. Il valore predefinito di Xero è 100 e il massimo è 1000."
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "Modificato a partire da"
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -43524,7 +43524,7 @@
           "message": "Crea o aggiorna transazioni bancarie.\n\n`BankTransactions` è un **array** anche per una sola voce. Ciascuna richiede `Type` - `SPEND` o `RECEIVE` - un `Contact`, un `BankAccount` e `LineItems`.\n\nIl conto bancario deve essere un conto di tipo `BANK`, ovvero ciò che viene proposto nel relativo menu a discesa; una voce richiede `AccountCode` o `AccountID` per specificare su quale conto viene registrata."
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.display_name": {
-          "source": "Bank Transactions",
+          "source": "Bank transactions",
           "message": "Transazioni bancarie"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.short_desc": {
@@ -43532,11 +43532,11 @@
           "message": "Le transazioni da creare o aggiornare; un array anche per una sola"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.field.QmFua0FjY291bnQ.display_name": {
-          "source": "Bank Account",
+          "source": "Bank account",
           "message": "Conto bancario"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6QWNjb3VudCMzMTIwOTgzZWJhNjdkM2ZkMjE0YmEyYjZhMDMxNjZmMTYzZTNhMWZjN2JkOWQyMmI2NTU4NzkzYjk0OGNhYzg2.field.QWNjb3VudElE.display_name": {
-          "source": "Bank Account",
+          "source": "Bank account",
           "message": "Conto bancario"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6QWNjb3VudCMzMTIwOTgzZWJhNjdkM2ZkMjE0YmEyYjZhMDMxNjZmMTYzZTNhMWZjN2JkOWQyMmI2NTU4NzkzYjk0OGNhYzg2.field.QWNjb3VudElE.short_desc": {
@@ -48900,7 +48900,7 @@
           "message": "ad es. unitdp=4 – (Unit Decimal Places) Puoi scegliere di utilizzare quattro cifre decimali per gli importi unitari"
         },
         "app.WGVybw.action.Z2V0SXRlbXM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "Modificato a partire da"
         },
         "app.WGVybw.action.Z2V0SXRlbXM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -49216,7 +49216,7 @@
           "message": "Ordina per qualsiasi elemento"
         },
         "app.WGVybw.action.Z2V0QWNjb3VudHM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "Modificato a partire da"
         },
         "app.WGVybw.action.Z2V0QWNjb3VudHM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -49368,7 +49368,7 @@
           "message": "Quanti record restituire in una pagina. Il valore predefinito di Xero è 100 e il massimo è 1000."
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "Modificato a partire da"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -49588,7 +49588,7 @@
           "message": "NON_CHARGEABLE"
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.dGFza0lkcw.display_name": {
-          "source": "Task ids",
+          "source": "Task IDs",
           "message": "ID attività"
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.dGFza0lkcw.short_desc": {

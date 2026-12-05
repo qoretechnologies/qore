@@ -1671,6 +1671,10 @@
     host-chosen datasource (see @ref sandbox_raw_datasource_host_duties and <a href="https://github.com/qoretechnologies/qore/issues/8320">issue 8320</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Data Provider Request Observation
+    @ref DataProvider::AbstractDataProvider::doRequestObserved() "Data providers" can report the effective request
+    and outcome of a single call, with sensitive fields redacted.
+
     @par Binary Modules Can Own the Classes That They Create on Demand
     \c QoreClassOwnerModuleHelper (C++ API, \c _QORE_HAS_CLASS_OWNER_MODULE_HELPER) lets a binary module give the classes
     that it creates for any %Program an owner of its own, so that compiled modules refer to them independently of the
@@ -1687,10 +1691,16 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/96">issue 96</a>).
 
     @par Data Breakpoints
-    A @ref debugging_data_breakpoints "data breakpoint" stops the thread that changes a global, local or closure-bound
-    variable, a member of an object or an element of its value, with conditions and hit conditions
+    A @ref debugging_data_breakpoints "data breakpoint" stops the thread that changes a global, local, closure-bound or
+    \c thread_local variable, a member of an object or an element of its value, with conditions and hit conditions
     (@ref Qore::DebugProgram::addDataBreakpoint() "DebugProgram::addDataBreakpoint()"), also in \c qdbg (\c watch),
     Visual Studio Code and \c qdbg-mcp (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>).
+
+    @par Host Datasource Subclasses from a Creator Snapshot
+    @ref Qore::SQL::Datasource "Datasource" and @ref Qore::SQL::DatasourcePool "DatasourcePool" constructors take a
+    @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot", so a host's own subclass keeps a host-chosen
+    target under the sandbox's destination policy (see @ref sandbox_raw_datasource_host_duties;
+    <a href="https://github.com/qoretechnologies/qore/issues/8539">issue 8539</a>).
 
     @par JIT Compilation for Regular Expressions
     %Qore uses PCRE2 JIT when available and disables it under Valgrind when detected (on Linux and on other
@@ -1719,6 +1729,12 @@
     @ref <int>::bitLength() "<int>::bitLength()" and @ref <int>::bitCount() "<int>::bitCount()" return the minimal
     two's-complement bit length excluding the sign bit and the count of bits differing from the sign bit
     (<a href="https://github.com/qoretechnologies/qore/issues/874">issue 874</a>).
+
+    @par RPM Dependencies on the AOT Runtime Identity
+    RPM packages of AOT modules built with the %Qore RPM macros require the
+    @ref aot_module_runtime_identity "AOT runtime identity" that their modules were compiled for, which the package of
+    the %Qore library provides, so they cannot be installed with an incompatible %Qore library
+    (<a href="https://github.com/qoretechnologies/qore/issues/8479">issue 8479</a>).
 
     @par Optional-Module Variants of AOT Modules
     An AOT module compiled with a module that it requests with \c %try-module is loaded without that module from its
@@ -2322,6 +2338,12 @@
     and @ref Qore::SQL::Datasource::selectColumnar() "selectColumnar()" return typed results and
     @ref Qore::SQL::ColumnarResult "ColumnarResult" columns for Arrow and the @ref dataframeintro "dataframe" module.
 
+    @par Querying Available Parquet Compression Codecs
+    @ref Qore::DataFrame::DataFrame::getParquetCompressionCodecs() "DataFrame::getParquetCompressionCodecs()"
+    reports the Parquet codecs supported by the linked Apache Arrow library, and
+    @ref Qore::DataFrame::DataFrame::writeParquet() "DataFrame::writeParquet()" raises \c DATAFRAME-IO-ERROR naming
+    an unavailable codec (<a href="https://github.com/qoretechnologies/qore/issues/8537">issue 8537</a>).
+
     @par DBI Drivers Can Report an Error Closing a Connection
     A driver that registers the new \c QDBI_METHOD_CLOSE_SINK method can report a connection that it could not close
     cleanly: @ref Qore::SQL::Datasource::close() "Datasource::close()" raises the error, or reports it as a warning
@@ -2689,6 +2711,10 @@
       - a module can tell whether a connection option that names classes is the one that a creator that may load
         classes gave the connection (see @ref sandbox_lent_connections;
         <a href="https://github.com/qoretechnologies/qore/issues/5742">issue 5742</a>)
+      - declares the functional domains of its own code; code restricted from the network or the file system gets the
+        clients, async clients, data providers, pings and poll operations of its FTP, HTTP and file system connections
+        only by calling a connection that the host lent it, not through library code (see @ref sandbox_caller_domains;
+        <a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
       - see @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
@@ -3555,6 +3581,15 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a long option of the \c qore command line whose value is the next argument starting with \c = or \c :
+      (<tt>--exec-mode =jit</tt>, see @ref cmdline_option_values) no longer aborts the process with an invalid free
+      (<a href="https://github.com/qoretechnologies/qore/issues/8528">issue 8528</a>)
+
+    - long options after short options and blanks in one argument of the \c qore command line, as a \c #! line gives
+      them, are recognized, and a word there that does not start with \c - (<tt>-b G</tt>, formerly read as
+      <tt>-b -G</tt>) is an error (see @ref cmdline_grouped_options)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8557">issue 8557</a>)
+
     - the AST interpreter destroys the value of an assignment that a cast takes as its operand in the expression or
       the condition of a functional operator, such as <tt>cast<*C>(o = p)</tt>, with its element, as for a call or a
       new object, not at the end of the statement (see @ref functional_element_temporaries;
@@ -3573,6 +3608,10 @@
       the variants of the parent classes that the class does not override, so assigning the result of a variant that
       the parent class declares no longer fails with a false \c PARSE-TYPE-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/8489">issue 8489</a>)
+
+    - the arguments that a constructor gives to the constructor of a base class read the
+      @ref implicit_arguments "implicit arguments" of the constructor's call, not those of the code that made it
+      (<a href="https://github.com/qoretechnologies/qore/issues/8550">issue 8550</a>)
 
     - @ref integer_overflow "integer arithmetic wraps at 64 bits and shift counts are taken modulo 64". A
       @ref range_operator "range", @ref Qore::range() "range()", @ref Qore::xrange() "xrange()" or a list slice can end at the smallest or
@@ -4693,6 +4732,9 @@
       (such as \c list<*Foo>), and a class imported from such a Program, used the freed types of the Program and could
       crash; the declarations are now kept while anything can read them (see @ref program_deletion_types) (issues
       #5790, #6419)
+    - creating and deleting @ref Qore::Program "Program" objects whose code uses types derived from their declarations
+      (such as \c list<Foo> or a generic class with a type argument) no longer accumulates these types until the
+      library is cleaned up: they are freed with the declarations (see @ref program_deletion_types) (issue #6419)
     - releasing the last @ref references_overview "reference" to a captured local now propagates exceptions from
       destruction of its value instead of reporting an unhandled exception or aborting the process (issue #6013)
     - values replaced by @ref plus_equals_operator "+=" or removed by @ref minus_equals_operator "-=" from a hash
@@ -5131,8 +5173,9 @@
       reused connection, and raises \c HTTP1-CONNECTION-CLOSED for a request that is not idempotent; a \c 408 on a
       reused connection is not returned as the answer to the request
     - a TLS @ref Qore::Socket "Socket" stays open when a write fails because the peer closed the connection, so the
-      data the peer sent before can still be read, and \c SOCKET-SSL-ERROR for a network failure has the error number
-      as its argument; such a connection is closed without a TLS \c close_notify alert
+      data the peer sent before can still be read (see @ref Qore::Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE), and
+      \c SOCKET-SSL-ERROR for a network failure has the error number as its argument; such a connection is closed
+      without a TLS \c close_notify alert
     - fixed \c qget: \c ftp:// and \c ftps:// downloads, saving an empty body, the exit status and error output of a
       failed retrieval, and a \c Content-Disposition file name that could write outside the current directory
     - fixed \c sqlutil \c --dump with \c synonyms, which failed with \c METHOD-DOES-NOT-EXIST: an Oracle synonym is

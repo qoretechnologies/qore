@@ -32,20 +32,20 @@ public class ConvertApiConvertExcelToPdfRequestDataType inherits HashDataType {
         const Fields = ConvertApiSingleSourceFields + {
             "Password": {
                 "type": StringOrNothingType,
-                "display_name": "Open Password",
+                "display_name": "Open password",
                 "short_desc": "The password to open a protected workbook",
                 "desc": "The password to open a protected workbook",
                 "sensitive": True,
             },
             "ActiveWorksheetOnly": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Active Worksheet Only",
+                "display_name": "Active worksheet only",
                 "short_desc": "Convert only the active worksheet",
                 "desc": "Set to `True` to convert only the active worksheet",
             },
             "WorksheetIndex": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Worksheet Number",
+                "display_name": "Worksheet number",
                 "short_desc": "The number of the worksheet to convert",
                 "desc": "The number of the worksheet to convert, from `1` to `2000`; all worksheets are converted by "
                     "default",
@@ -53,14 +53,14 @@ public class ConvertApiConvertExcelToPdfRequestDataType inherits HashDataType {
             },
             "WorksheetName": {
                 "type": StringOrNothingType,
-                "display_name": "Worksheet Name",
+                "display_name": "Worksheet name",
                 "short_desc": "The name of the worksheet to convert",
                 "desc": "The name of the worksheet to convert; all worksheets are converted by default",
             },
             "IncludeMetadata": ConvertApiIncludeMetadataField,
             "PageOrientation": {
                 "type": StringOrNothingType,
-                "display_name": "Page Orientation",
+                "display_name": "Page orientation",
                 "short_desc": "The page orientation",
                 "desc": "The page orientation of the PDF",
                 "allowed_values": (
@@ -85,7 +85,7 @@ public class ConvertApiConvertExcelToPdfRequestDataType inherits HashDataType {
                         "desc": "The page setup of each worksheet (the default)",
                     },
                     <AllowedValueInfo>{"value": "letter", "display_name": "Letter"},
-                    <AllowedValueInfo>{"value": "lettersmall", "display_name": "Letter Small"},
+                    <AllowedValueInfo>{"value": "lettersmall", "display_name": "Letter small"},
                     <AllowedValueInfo>{"value": "tabloid", "display_name": "Tabloid"},
                     <AllowedValueInfo>{"value": "ledger", "display_name": "Ledger"},
                     <AllowedValueInfo>{"value": "legal", "display_name": "Legal"},
@@ -93,7 +93,7 @@ public class ConvertApiConvertExcelToPdfRequestDataType inherits HashDataType {
                     <AllowedValueInfo>{"value": "executive", "display_name": "Executive"},
                     <AllowedValueInfo>{"value": "a3", "display_name": "A3"},
                     <AllowedValueInfo>{"value": "a4", "display_name": "A4"},
-                    <AllowedValueInfo>{"value": "a4small", "display_name": "A4 Small"},
+                    <AllowedValueInfo>{"value": "a4small", "display_name": "A4 small"},
                     <AllowedValueInfo>{"value": "a5", "display_name": "A5"},
                     <AllowedValueInfo>{"value": "b4", "display_name": "B4"},
                     <AllowedValueInfo>{"value": "b5", "display_name": "B5"},
@@ -101,21 +101,21 @@ public class ConvertApiConvertExcelToPdfRequestDataType inherits HashDataType {
             },
             "FitToPage": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Fit to Page",
+                "display_name": "Fit to page",
                 "short_desc": "Scale each sheet to the page width",
                 "desc": "Set to `True` to enlarge the page size, switch to landscape when needed, trim the margins "
                     "and scale each sheet to one page width",
             },
             "AutoFitColumns": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Auto Fit Columns",
+                "display_name": "Auto fit columns",
                 "short_desc": "Fit the column widths to their content",
                 "desc": "Set to `True` to fit the column widths to their content, which removes unnecessary empty "
                     "space",
             },
             "ClearPrintArea": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Clear Print Area",
+                "display_name": "Clear print area",
                 "short_desc": "Ignore the print areas and convert whole worksheets",
                 "desc": "Set to `True` to clear the print areas of the workbook, so that the whole content of each "
                     "worksheet is converted",
@@ -129,21 +129,21 @@ public class ConvertApiConvertExcelToPdfRequestDataType inherits HashDataType {
             },
             "HeaderOnEachPage": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Header on Each Page",
+                "display_name": "Header on each page",
                 "short_desc": "Repeat the header row on every page",
                 "desc": "Set to `True` to repeat the header row on each page of a worksheet that spans several "
                     "pages: the header row of a table in the worksheet, or else its first row with data",
             },
             "ThousandsSeparator": {
                 "type": StringOrNothingType,
-                "display_name": "Thousands Separator",
+                "display_name": "Thousands separator",
                 "short_desc": "The thousands separator of numbers",
                 "desc": "The thousands separator of the numbers in the PDF; the default is `,`",
                 "example_value": ".",
             },
             "DecimalSeparator": {
                 "type": StringOrNothingType,
-                "display_name": "Decimal Separator",
+                "display_name": "Decimal separator",
                 "short_desc": "The decimal separator of numbers",
                 "desc": "The decimal separator of the numbers in the PDF; the default is `.`",
                 "example_value": ",",

@@ -352,7 +352,7 @@
           "message": "Wyszukaj wiadomości na koncie"
         },
         "app.R21haWw.action.bGlzdA.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Kryteria wyszukiwania"
         },
         "app.R21haWw.action.bGlzdA.option.cQ.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Kryteria wyszukiwania Gmail do pobierania wiadomości; np.: `in:inbox to:me@gmail.com subject:hello is:unread`"
         },
         "app.R21haWw.action.bGlzdA.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "Maksymalna liczba wyników"
         },
         "app.R21haWw.action.bGlzdA.option.bWF4UmVzdWx0cw.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Maksymalna liczba wyników do zwrócenia"
         },
         "app.R21haWw.action.bGlzdA.option.aW5jbHVkZVNwYW1UcmFzaA.display_name": {
-          "source": "Include Spam and Trash?",
+          "source": "Include spam and trash?",
           "message": "Uwzględnić spam i kosz?"
         },
         "app.R21haWw.action.bGlzdA.option.aW5jbHVkZVNwYW1UcmFzaA.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Reaguj na nowe wiadomości e-mail; po nadejściu nowej wiadomości e-mail wszystkie informacje o wiadomości, łącznie z treścią wiadomości, są zwracane jako dane wyjściowe"
         },
         "app.R21haWw.action.d2F0Y2g.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Kryteria wyszukiwania"
         },
         "app.R21haWw.action.d2F0Y2g.option.cQ.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Kryteria wyszukiwania Gmail dla pasujących wiadomości; np.: `in:inbox to:me@gmail.com subject:hello is:unread`"
         },
         "app.R21haWw.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "Usunąć wiadomości?"
         },
         "app.R21haWw.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Jak często sprawdzać pasujące wiadomości e-mail w sekundach; dolna granica 30; mniejsze liczby ustawią minimalny okres odpytywania"
         },
         "app.R21haWw.action.d2F0Y2g.option.cmV0cmlldmVfYXR0YWNobWVudHM.display_name": {
-          "source": "Retrieve Attachments?",
+          "source": "Retrieve attachments?",
           "message": "Pobierać załączniki?"
         },
         "app.R21haWw.action.d2F0Y2g.option.cmV0cmlldmVfYXR0YWNobWVudHM.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Ustawia początkową datę i godzinę dla pasujących wiadomości"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3RfbW9kZQ.display_name": {
-          "source": "Latest Message Only?",
+          "source": "Latest message only?",
           "message": "Tylko najnowsza wiadomość?"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3RfbW9kZQ.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Zwiń zaległości do najnowszej wiadomości zamiast ich odtwarzania.\n\nNiektóre źródła danych są migawkami, a nie dziennikiem: każda wiadomość ponownie przedstawia bieżący stan, więc po awarii warto przetworzyć tylko ostatnią. Po ustawieniu tej opcji każdy cykl odpytywania wywołuje jedno zdarzenie na grupę (zobacz `snapshot_key`) niosące najnowszą pasującą wiadomość i raportuje zwinięte wiadomości w polach `superseded_count` i `superseded_ids` zdarzenia. Zwinięte wiadomości nigdy nie są pobierane w całości, więc duża kolejka kosztuje pobranie jednej wiadomości, a nie po jednej na wiadomość.\n\nPozostaw tę opcję nieustawioną dla źródła, w którym każda wiadomość musi zostać przetworzona"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.display_name": {
-          "source": "Snapshot Grouping",
+          "source": "Snapshot grouping",
           "message": "Grupowanie migawek"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Sposób grupowania pasujących wiadomości przed wybraniem najnowszej w każdej grupie; ignorowane, chyba że ustawiono `snapshot_mode`.\n\n- `all`: jedna globalna grupa, więc każdy cykl wywołuje pojedyncze zdarzenie niosące najnowszą pasującą wiadomość\n- `thread`: grupuj według wątku Gmail, więc każdy cykl wywołuje jedno zdarzenie na wątek niosące najnowszą wiadomość z tego wątku"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.display_name": {
-          "source": "Latest Overall",
+          "source": "Latest overall",
           "message": "Najnowsza ogółem"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.desc": {
@@ -576,7 +576,7 @@
           "message": "Zachowaj pojedynczą najnowszą pasującą wiadomość"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.display_name": {
-          "source": "Latest Per Thread",
+          "source": "Latest per thread",
           "message": "Najnowsza w wątku"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.desc": {
@@ -584,7 +584,7 @@
           "message": "Zachowaj najnowszą wiadomość w każdym wątku Gmail"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.display_name": {
-          "source": "Superseded Message Action",
+          "source": "Superseded message action",
           "message": "Działanie dla zastąpionych wiadomości"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Pozostaw zastąpione wiadomości w skrzynce pocztowej"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.display_name": {
-          "source": "Move to Trash",
+          "source": "Move to trash",
           "message": "Przenieś do kosza"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.desc": {
@@ -612,7 +612,7 @@
           "message": "Przenieś zastąpione wiadomości do kosza Gmail"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.display_name": {
-          "source": "Delete Permanently",
+          "source": "Delete permanently",
           "message": "Usuń trwale"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.desc": {
@@ -620,7 +620,7 @@
           "message": "Trwale usuń zastąpione wiadomości"
         },
         "app.R21haWw.action.d2F0Y2g.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.display_name": {
-          "source": "Maximum Messages Per Cycle",
+          "source": "Maximum messages per cycle",
           "message": "Maksymalna liczba wiadomości na cykl"
         },
         "app.R21haWw.action.d2F0Y2g.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.short_desc": {
@@ -644,7 +644,7 @@
           "message": "Reaguj na nowe załączniki wiadomości e-mail"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Kryteria wyszukiwania"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cQ.short_desc": {
@@ -656,7 +656,7 @@
           "message": "Kryteria wyszukiwania Gmail dla pasujących wiadomości; np.: `in:inbox to:me@gmail.com subject:hello is:unread`"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.display_name": {
-          "source": "Attachment File Pattern",
+          "source": "Attachment file pattern",
           "message": "Wzorzec pliku załącznika"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.short_desc": {
@@ -668,7 +668,7 @@
           "message": "Opcjonalny wzorzec nazwy pliku (glob) do dopasowywania załączników; jeśli nie jest ustawiony, raportowane są wszystkie załączniki; jeśli jest ustawiony, raportowane są tylko załączniki pasujące do wzorca; domyślnie wzorzec glob nie uwzględnia wielkości liter; aby uwzględniał wielkość liter, ustaw opcję `ignore_case` na `false`"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "Usunąć wiadomości?"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -680,7 +680,7 @@
           "message": "Trwale usunąć każdą dopasowaną wiadomość po wywołaniu jej zdarzeń? Każda dopasowana wiadomość jest usuwana, nawet taka, której wszystkie załączniki nie spełniły kryteriów załączników i dlatego w ogóle nie wywołała zdarzenia.\n\n**Wiadomość jest usuwana zaraz po wywołaniu jej zdarzeń, niezależnie od tego, co odbiorca zdarzenia z nimi później zrobi.** Odbiorca, który ulegnie awarii, przekroczy limit czasu lub zostanie zrestartowany w trakcie przetwarzania, utraci już jedyną kopię załącznika, a usunięcia w Gmail nie można cofnąć.\n\nW przypadku każdego obciążenia, które nie może utracić wiadomości źródłowej, pozostaw tę opcję niewybraną i użyj akcji `delete-message` lub `trash-message` z poziomu odbiorcy po pomyślnym przetworzeniu, używając `message_id` przekazywanego przez każde zdarzenie załącznika"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.display_name": {
-          "source": "Ignore Glob Case?",
+          "source": "Ignore glob case?",
           "message": "Ignorować wielkość liter we wzorcach glob?"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.short_desc": {
@@ -716,7 +716,7 @@
           "message": "Ustawia początkową datę i godzinę dla pasujących wiadomości"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3RfbW9kZQ.display_name": {
-          "source": "Latest Message Only?",
+          "source": "Latest message only?",
           "message": "Tylko najnowsza wiadomość?"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3RfbW9kZQ.short_desc": {
@@ -728,7 +728,7 @@
           "message": "Zwiń zaległości do najnowszej wiadomości zamiast ich odtwarzania.\n\nNiektóre źródła danych są migawkami, a nie dziennikiem: każda wiadomość ponownie przedstawia bieżący stan, więc po awarii warto przetworzyć tylko ostatnią. Po ustawieniu tej opcji każdy cykl odpytywania wywołuje jedno zdarzenie na grupę (zobacz `snapshot_key`) niosące najnowszą pasującą wiadomość i raportuje zwinięte wiadomości w polach `superseded_count` i `superseded_ids` zdarzenia. Zwinięte wiadomości nigdy nie są pobierane w całości, więc duża kolejka kosztuje pobranie jednej wiadomości, a nie po jednej na wiadomość.\n\nPozostaw tę opcję nieustawioną dla źródła, w którym każda wiadomość musi zostać przetworzona"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.display_name": {
-          "source": "Snapshot Grouping",
+          "source": "Snapshot grouping",
           "message": "Grupowanie migawek"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.short_desc": {
@@ -740,7 +740,7 @@
           "message": "Sposób grupowania pasujących wiadomości przed wybraniem najnowszej w każdej grupie; ignorowane, chyba że ustawiono `snapshot_mode`.\n\n- `all`: jedna globalna grupa, więc każdy cykl wywołuje pojedyncze zdarzenie niosące najnowszą pasującą wiadomość\n- `thread`: grupuj według wątku Gmail, więc każdy cykl wywołuje jedno zdarzenie na wątek niosące najnowszą wiadomość z tego wątku"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.display_name": {
-          "source": "Latest Overall",
+          "source": "Latest overall",
           "message": "Najnowsza ogółem"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.desc": {
@@ -748,7 +748,7 @@
           "message": "Zachowaj pojedynczą najnowszą pasującą wiadomość"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.display_name": {
-          "source": "Latest Per Thread",
+          "source": "Latest per thread",
           "message": "Najnowsza w wątku"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.desc": {
@@ -756,7 +756,7 @@
           "message": "Zachowaj najnowszą wiadomość w każdym wątku Gmail"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.display_name": {
-          "source": "Superseded Message Action",
+          "source": "Superseded message action",
           "message": "Działanie dla zastąpionych wiadomości"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.short_desc": {
@@ -776,7 +776,7 @@
           "message": "Pozostaw zastąpione wiadomości w skrzynce pocztowej"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.display_name": {
-          "source": "Move to Trash",
+          "source": "Move to trash",
           "message": "Przenieś do kosza"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.desc": {
@@ -784,7 +784,7 @@
           "message": "Przenieś zastąpione wiadomości do kosza Gmail"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.display_name": {
-          "source": "Delete Permanently",
+          "source": "Delete permanently",
           "message": "Usuń trwale"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.desc": {
@@ -792,7 +792,7 @@
           "message": "Trwale usuń zastąpione wiadomości"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.display_name": {
-          "source": "Maximum Messages Per Cycle",
+          "source": "Maximum messages per cycle",
           "message": "Maksymalna liczba wiadomości na cykl"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.short_desc": {
@@ -912,7 +912,7 @@
           "message": "Temat wiadomości e-mail"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keQ.display_name": {
-          "source": "Message Body",
+          "source": "Message body",
           "message": "Treść wiadomości"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keQ.short_desc": {
@@ -936,7 +936,7 @@
           "message": "Wszelkie załączniki do wiadomości"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZGF0YQ.display_name": {
-          "source": "Attachment Data",
+          "source": "Attachment data",
           "message": "Dane dołącznika"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZGF0YQ.short_desc": {
@@ -948,7 +948,7 @@
           "message": "Dane, nazwa pliku i typ MIME załącznika"
         },
         "app.R21haWw.type.YWN0aW9uOmMyVnVaQzF0WlhOellXZGw6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dane pliku"
         },
         "app.R21haWw.type.YWN0aW9uOmMyVnVaQzF0WlhOellXZGw6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -1068,7 +1068,7 @@
           "message": "Nazwa pliku"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.display_name": {
-          "source": "Attachment Encoding",
+          "source": "Attachment encoding",
           "message": "Kodowanie dołącznika"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.short_desc": {
@@ -1104,7 +1104,7 @@
           "message": "Brak kodowania zawartości (niezalecane)"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
+          "source": "Quoted printable",
           "message": "Quoted Printable"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
@@ -1140,7 +1140,7 @@
           "message": "Opcjonalne nagłówki do wysłania z załącznikiem"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.cGxhaW4tYm9keQ.display_name": {
-          "source": "Plain-Text Alternative",
+          "source": "Plain-text alternative",
           "message": "Alternatywa w zwykłym tekście"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.cGxhaW4tYm9keQ.short_desc": {
@@ -1152,7 +1152,7 @@
           "message": "Przy niepustej treści będącej ciągiem text/html wysyła najpierw ten niepusty zwykły tekst w wiadomości multipart/alternative. Pomiń go, aby wysłać samą treść."
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.display_name": {
-          "source": "Body Encoding",
+          "source": "Body encoding",
           "message": "Kodowanie treści"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.short_desc": {
@@ -1188,7 +1188,7 @@
           "message": "Brak kodowania zawartości (niezalecane)"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
+          "source": "Quoted printable",
           "message": "Quoted Printable"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "Idealne dla danych binarnych"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1taW1lLXR5cGU.display_name": {
-          "source": "Body Mime Type",
+          "source": "Body MIME type",
           "message": "Typ MIME treści"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1taW1lLXR5cGU.short_desc": {
@@ -1272,7 +1272,7 @@
           "message": "Identyfikator wątku Gmail, do którego ma zostać dodana wiadomość; ustaw go, aby odpowiedzieć w ramach istniejącej rozmowy. Gmail uwzględnia go tylko wtedy, gdy `subject` odpowiada tematowi wątku, a `in_reply_to` (lub `references`) wskazuje wiadomość z tego wątku. Zdarzenia obserwatora przekazują tę wartość jako `threadId`"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.aW5fcmVwbHlfdG8.display_name": {
-          "source": "In Reply To",
+          "source": "In reply to",
           "message": "W odpowiedzi na"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.aW5fcmVwbHlfdG8.short_desc": {
@@ -1308,7 +1308,7 @@
           "message": "Wyszukuje wiadomości na koncie i zwraca każdą pasującą wiadomość wraz z jej metadanymi, zamiast samych identyfikatorów wiadomości i wątków zwracanych przez `list`. Każde dopasowanie jest pobierane osobno w żądanym `format`, więc strona z `maxResults` wiadomościami kosztuje `maxResults` + 1 żądań API; utrzymuj małą wartość `maxResults` i używaj `pageToken`, aby przechodzić do kolejnych stron"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Kryteria wyszukiwania"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cQ.short_desc": {
@@ -1320,7 +1320,7 @@
           "message": "Kryteria wyszukiwania Gmail do pobierania wiadomości; np.: `in:inbox to:me@gmail.com subject:hello is:unread`"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "Maksymalna liczba wyników"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWF4UmVzdWx0cw.short_desc": {
@@ -1332,7 +1332,7 @@
           "message": "Maksymalna liczba wyników do zwrócenia; każda zwrócona wiadomość kosztuje jedno dodatkowe żądanie API"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.aW5jbHVkZVNwYW1UcmFzaA.display_name": {
-          "source": "Include Spam and Trash?",
+          "source": "Include spam and trash?",
           "message": "Uwzględnić spam i kosz?"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.aW5jbHVkZVNwYW1UcmFzaA.short_desc": {
@@ -1368,7 +1368,7 @@
           "message": "Token strony służący do pobrania określonej strony wyników na liście"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.Zm9ybWF0.display_name": {
-          "source": "Message Format",
+          "source": "Message format",
           "message": "Format wiadomości"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.Zm9ybWF0.short_desc": {
@@ -1404,7 +1404,7 @@
           "message": "Cała wiadomość wraz ze wszystkimi nagłówkami i częściami MIME treści; dane załączników nie są dołączane i należy je pobrać za pomocą `get-attachment`"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWV0YWRhdGFfaGVhZGVycw.display_name": {
-          "source": "Metadata Headers",
+          "source": "Metadata headers",
           "message": "Nagłówki metadanych"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWV0YWRhdGFfaGVhZGVycw.short_desc": {
@@ -1464,7 +1464,7 @@
           "message": "Identyfikator wiadomości, której etykiety mają zostać zmienione; zdarzenia obserwatora przekazują tę wartość jako `message_id`"
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.YWRkTGFiZWxJZHM.display_name": {
-          "source": "Labels to Add",
+          "source": "Labels to add",
           "message": "Etykiety do dodania"
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.YWRkTGFiZWxJZHM.short_desc": {
@@ -1476,7 +1476,7 @@
           "message": "Identyfikatory etykiet do dodania do wiadomości; etykieta jest identyfikowana przez swój identyfikator (np. `INBOX`, `STARRED`, `Label_12`), a nie przez nazwę"
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.cmVtb3ZlTGFiZWxJZHM.display_name": {
-          "source": "Labels to Remove",
+          "source": "Labels to remove",
           "message": "Etykiety do usunięcia"
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.cmVtb3ZlTGFiZWxJZHM.short_desc": {
@@ -1512,7 +1512,7 @@
           "message": "Tworzy nową etykietę użytkownika na koncie i zwraca ją z identyfikatorem przyjmowanym przez `modify-message-labels`"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bmFtZQ.display_name": {
-          "source": "Label Name",
+          "source": "Label name",
           "message": "Nazwa etykiety"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bmFtZQ.short_desc": {
@@ -1524,7 +1524,7 @@
           "message": "Wyświetlana nazwa etykiety; użyj `/`, aby zagnieździć etykietę pod inną, np. `Projects/Alpha`"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.display_name": {
-          "source": "Label List Visibility",
+          "source": "Label list visibility",
           "message": "Widoczność na liście etykiet"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.short_desc": {
@@ -1544,7 +1544,7 @@
           "message": "Pokazuj etykietę na liście etykiet"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOmxhYmVsU2hvd0lmVW5yZWFk.display_name": {
-          "source": "Show If Unread",
+          "source": "Show if unread",
           "message": "Pokaż, jeśli nieprzeczytane"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOmxhYmVsU2hvd0lmVW5yZWFk.desc": {
@@ -1560,7 +1560,7 @@
           "message": "Nie pokazuj etykiety na liście etykiet"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bWVzc2FnZUxpc3RWaXNpYmlsaXR5.display_name": {
-          "source": "Message List Visibility",
+          "source": "Message list visibility",
           "message": "Widoczność na liście wiadomości"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bWVzc2FnZUxpc3RWaXNpYmlsaXR5.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "Temat wiadomości e-mail"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keQ.display_name": {
-          "source": "Message Body",
+          "source": "Message body",
           "message": "Treść wiadomości"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keQ.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "Wszelkie załączniki do wiadomości"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZGF0YQ.display_name": {
-          "source": "Attachment Data",
+          "source": "Attachment data",
           "message": "Dane dołącznika"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZGF0YQ.short_desc": {
@@ -1684,7 +1684,7 @@
           "message": "Dane, nazwa pliku i typ MIME załącznika"
         },
         "app.R21haWw.type.YWN0aW9uOlkzSmxZWFJsTFdSeVlXWjA6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dane pliku"
         },
         "app.R21haWw.type.YWN0aW9uOlkzSmxZWFJsTFdSeVlXWjA6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Nazwa pliku"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.display_name": {
-          "source": "Attachment Encoding",
+          "source": "Attachment encoding",
           "message": "Kodowanie dołącznika"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "Brak kodowania zawartości (niezalecane)"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
+          "source": "Quoted printable",
           "message": "Quoted Printable"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
@@ -1876,7 +1876,7 @@
           "message": "Opcjonalne nagłówki do wysłania z załącznikiem"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.cGxhaW4tYm9keQ.display_name": {
-          "source": "Plain-Text Alternative",
+          "source": "Plain-text alternative",
           "message": "Alternatywa w zwykłym tekście"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.cGxhaW4tYm9keQ.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "Przy niepustej treści będącej ciągiem text/html wysyła najpierw ten niepusty zwykły tekst w wiadomości multipart/alternative. Pomiń go, aby wysłać samą treść."
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.display_name": {
-          "source": "Body Encoding",
+          "source": "Body encoding",
           "message": "Kodowanie treści"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "Brak kodowania zawartości (niezalecane)"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
+          "source": "Quoted printable",
           "message": "Quoted Printable"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
@@ -1948,7 +1948,7 @@
           "message": "Idealne dla danych binarnych"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1taW1lLXR5cGU.display_name": {
-          "source": "Body Mime Type",
+          "source": "Body MIME type",
           "message": "Typ MIME treści"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1taW1lLXR5cGU.short_desc": {
@@ -2008,7 +2008,7 @@
           "message": "Identyfikator wątku Gmail, do którego ma zostać dodana wiadomość; ustaw go, aby odpowiedzieć w ramach istniejącej rozmowy. Gmail uwzględnia go tylko wtedy, gdy `subject` odpowiada tematowi wątku, a `in_reply_to` (lub `references`) wskazuje wiadomość z tego wątku. Zdarzenia obserwatora przekazują tę wartość jako `threadId`"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.aW5fcmVwbHlfdG8.display_name": {
-          "source": "In Reply To",
+          "source": "In reply to",
           "message": "W odpowiedzi na"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.aW5fcmVwbHlfdG8.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "Wyszukuje wersje robocze na koncie; każda wersja robocza jest zwracana ze swoim identyfikatorem oraz identyfikatorem i identyfikatorem wątku wiadomości, którą zawiera. Użyj `get-draft`, aby pobrać zawartość wersji roboczej"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Kryteria wyszukiwania"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cQ.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "Kryteria wyszukiwania Gmail do pobierania wersji roboczych; np. `to:me@gmail.com subject:hello`; jeśli nie zostaną ustawione, zwracane są wszystkie wersje robocze"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "Maksymalna liczba wyników"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.bWF4UmVzdWx0cw.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "Maksymalna liczba wyników do zwrócenia"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.aW5jbHVkZVNwYW1UcmFzaA.display_name": {
-          "source": "Include Spam and Trash?",
+          "source": "Include spam and trash?",
           "message": "Uwzględnić spam i kosz?"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.aW5jbHVkZVNwYW1UcmFzaA.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "Identyfikator wersji roboczej do pobrania; `list-drafts` i `create-draft` zwracają tę wartość jako `id`"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.display_name": {
-          "source": "Message Format",
+          "source": "Message format",
           "message": "Format wiadomości"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.short_desc": {

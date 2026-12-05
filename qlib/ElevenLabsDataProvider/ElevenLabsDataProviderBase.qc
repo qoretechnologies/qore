@@ -30,7 +30,7 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
         #! Constructor options
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "ElevenLabs API Key",
+                "display_name": "ElevenLabs API key",
                 "short_desc": "The API key required to communicate with ElevenLabs servers",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The API key required to communicate with ElevenLabs servers",

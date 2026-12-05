@@ -364,7 +364,7 @@
           "message": "Календар, до якого слід додати подію"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.cXVpY2stYWRkLWV2ZW50.option.dGV4dA.display_name": {
-          "source": "Event Description",
+          "source": "Event description",
           "message": "Опис події"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.cXVpY2stYWRkLWV2ZW50.option.dGV4dA.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Текст опису події, яку потрібно створити; наприклад: `Appointment at Somewhere on June 3rd 10am-10:25am`"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.cXVpY2stYWRkLWV2ZW50.option.c2VuZFVwZGF0ZXM.display_name": {
-          "source": "Send Updates",
+          "source": "Send updates",
           "message": "Надіслати оновлення"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.cXVpY2stYWRkLWV2ZW50.option.c2VuZFVwZGF0ZXM.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Верхня межа (не включно) часу початку події; повертаються лише події, які починаються до цього часу. Типово фільтрація за часом початку не виконується"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Maximum Results",
+          "source": "Maximum results",
           "message": "Максимальна кількість результатів"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.bWF4UmVzdWx0cw.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Максимальна кількість подій, що повертаються на одній сторінці результатів; сторінка може містити менше подій, ніж це значення, або жодної, навіть якщо запиту відповідає більше подій. Неповні сторінки можна виявити за непорожнім полем `nextPageToken` у відповіді. Типове значення — `250`; розмір сторінки ніколи не може перевищувати `2500`"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2luZ2xlRXZlbnRz.display_name": {
-          "source": "Expand Recurring Events",
+          "source": "Expand recurring events",
           "message": "Розгортати повторювані події"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2luZ2xlRXZlbnRz.short_desc": {
@@ -564,7 +564,7 @@
           "message": "Упорядкувати за часом останньої зміни (за зростанням)"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cQ.display_name": {
-          "source": "Search Terms",
+          "source": "Search terms",
           "message": "Пошукові терміни"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cQ.short_desc": {
@@ -648,7 +648,7 @@
           "message": "Перелічити календарі зі списку календарів автентифікованого користувача; `id` кожного запису можна використовувати як календар для дій з подіями"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Maximum Results",
+          "source": "Maximum results",
           "message": "Максимальна кількість результатів"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.bWF4UmVzdWx0cw.short_desc": {
@@ -672,7 +672,7 @@
           "message": "Токен, який вказує, яку сторінку результатів повернути; щоб отримати наступну сторінку, використовуйте значення `nextPageToken` з попередньої відповіді"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.c2hvd0hpZGRlbg.display_name": {
-          "source": "Show Hidden",
+          "source": "Show hidden",
           "message": "Показувати приховані"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.c2hvd0hpZGRlbg.short_desc": {

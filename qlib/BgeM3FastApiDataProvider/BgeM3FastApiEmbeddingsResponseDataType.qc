@@ -34,13 +34,13 @@ public class BgeM3FastApiEmbeddingsResponseDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "dense": {
-                "display_name": "Dense Vectors",
+                "display_name": "Dense vectors",
                 "desc": "List of dense embedding vectors, one per input text, in the "
                     "same order as `texts`.  `null` if `return_dense` was `False`.",
                 "type": AbstractDataProviderType::get(SoftAutoListOrNothingType),
             },
             "sparse": {
-                "display_name": "Sparse Vectors",
+                "display_name": "Sparse vectors",
                 "desc": "List of sparse term-weight maps, one per input text, in the "
                     "same order as `texts`.  `null` if `return_sparse` was `False`.",
                 "type": AbstractDataProviderType::get(SoftAutoListOrNothingType),

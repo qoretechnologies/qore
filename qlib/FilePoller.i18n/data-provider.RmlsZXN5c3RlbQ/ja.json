@@ -28,7 +28,7 @@
           "message": "ハンドラーでファイルを移動、改名、または削除してください。そのまま残すと、次のポーリングで再び配信されます。 監視対象のディレクトリの外に移動するか、ファイルマスクに一致しない名前に変更してください。"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.display_name": {
-          "source": "Polling Mask",
+          "source": "Polling mask",
           "message": "ポーリングマスク"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.short_desc": {
@@ -52,7 +52,7 @@
           "message": "ファイルをポーリングする間隔（秒）"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVnZXg.display_name": {
-          "source": "Regular Expression Match",
+          "source": "Regular expression match",
           "message": "正規表現マッチ"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVnZXg.short_desc": {
@@ -64,7 +64,7 @@
           "message": "`true` の場合、`mask` はGlobパターンではなく正規表現として扱われます"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVvcHQ.display_name": {
-          "source": "Regular Expression Options",
+          "source": "Regular expression options",
           "message": "正規表現オプション"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVvcHQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "正規表現オプションのビットフィールド（`1` = 大文字/小文字を無視、`2` = 改行コードを通常の文字として扱う）。`regex` が `true` でない場合は無視されます"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWluYWdl.display_name": {
-          "source": "Minimum Polling Age",
+          "source": "Minimum polling age",
           "message": "最小ポーリング経過時間"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWluYWdl.short_desc": {
@@ -88,7 +88,7 @@
           "message": "ファイルがポーリングされるまでの最小のファイル経過時間（秒単位）を示す整数。これはアトミックでないファイル転送操作に対処するためのものです。\n\nこのオプションが必要な場合は、ファイルの転送にかかる最長時間よりも大きい値に設定してください"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.c29ydF9kZXNj.display_name": {
-          "source": "Sort Descending",
+          "source": "Sort descending",
           "message": "降順ソート"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.c29ydF9kZXNj.short_desc": {

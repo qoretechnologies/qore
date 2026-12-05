@@ -416,7 +416,7 @@
           "message": "도구"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "도구 호출"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -476,7 +476,7 @@
           "message": "핵 샘플링(Nucleus sampling) 컷오프입니다."
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "중지 시퀀스"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.short_desc": {
@@ -572,7 +572,7 @@
           "message": "`True`(기본값)인 경우 모델의 컨텍스트 창보다 긴 입력은 잘립니다. `False`인 경우 대신 요청에 오류가 발생합니다."
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3B0aW9ucw.display_name": {
-          "source": "Model Options",
+          "source": "Model options",
           "message": "모델 옵션"
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3B0aW9ucw.short_desc": {
@@ -584,7 +584,7 @@
           "message": "모델별 런타임 옵션의 해시입니다. Ollama 전용 확장이며 공통 키에는 `num_ctx`, `num_thread` 등이 포함됩니다."
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.a2VlcF9hbGl2ZQ.display_name": {
-          "source": "Keep Alive",
+          "source": "Keep alive",
           "message": "Keep Alive"
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.a2VlcF9hbGl2ZQ.short_desc": {

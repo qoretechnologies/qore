@@ -45,7 +45,7 @@ public class InstantlyCreateCampaignRequestDataType inherits HashDataType {
             },
             "daily_limit": {
                 "type": IntOrNothingType,
-                "display_name": "Daily Limit",
+                "display_name": "Daily limit",
                 "short_desc": "Daily sending cap",
                 "desc": "The maximum number of emails that can be sent per day for this campaign",
             },
@@ -59,20 +59,20 @@ public class InstantlyCreateCampaignRequestDataType inherits HashDataType {
             },
             "stop_on_reply": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Stop on Reply",
+                "display_name": "Stop on reply",
                 "short_desc": "Stop sending when lead replies",
                 "desc": "If `True`, the campaign will stop sending follow-up emails to a lead "
                     "after they reply",
             },
             "link_tracking": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Link Tracking",
+                "display_name": "Link tracking",
                 "short_desc": "Enable link click tracking",
                 "desc": "If `True`, links in campaign emails will be tracked for clicks",
             },
             "open_tracking": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Open Tracking",
+                "display_name": "Open tracking",
                 "short_desc": "Enable email open tracking",
                 "desc": "If `True`, email opens will be tracked via an invisible pixel",
             },

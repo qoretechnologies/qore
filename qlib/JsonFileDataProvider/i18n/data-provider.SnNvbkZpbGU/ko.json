@@ -84,7 +84,7 @@
           "message": "US-ASCII 인코딩"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "인코딩 오류"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -96,7 +96,7 @@
           "message": "문자 인코딩에서 유효하지 않은 입력 텍스트의 처리 방식입니다. `raise`(기본값)는 `INVALID-ENCODING` 오류를 발생시키고, `latin1`은 유효하지 않은 텍스트(줄 단위로 읽는 데이터의 경우 줄 전체)를 `ISO-8859-1`로 읽으며, `keep`은 검사 없이 입력 인코딩으로 유지합니다"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "오류 발생"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -112,7 +112,7 @@
           "message": "유효하지 않은 텍스트(줄 단위로 읽는 데이터의 경우 줄 전체)를 그 바이트 그대로 `ISO-8859-1`로 읽습니다"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "검사 없이 유지"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -200,7 +200,7 @@
           "message": "특정 파일 위치에 레코드를 표준 JSON 배열로 작성합니다.\n\n레코드는 누적되었다가 작업이 완료될 때 JSON 배열로 기록됩니다.\n\n### 주요 옵션\n- `path`: 출력 파일 위치(필수)\n- `pretty_print`: 들여쓰기를 적용하여 JSON 출력 서식 지정(기본값: `True`)\n- `encoding`: 문자 인코딩(기본값: `UTF-8`)\n"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "Output File Path",
+          "source": "Output file path",
           "message": "출력 파일 경로"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cGF0aA.short_desc": {
@@ -256,7 +256,7 @@
           "message": "US-ASCII 인코딩"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cHJldHR5X3ByaW50.display_name": {
-          "source": "Pretty Print",
+          "source": "Pretty print",
           "message": "Pretty Print"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cHJldHR5X3ByaW50.short_desc": {
@@ -348,7 +348,7 @@
           "message": "US-ASCII 인코딩"
         },
         "app.SnNvbkZpbGU.action.d3JpdGUtZGF0YQ.option.cHJldHR5X3ByaW50.display_name": {
-          "source": "Pretty Print",
+          "source": "Pretty print",
           "message": "Pretty Print"
         },
         "app.SnNvbkZpbGU.action.d3JpdGUtZGF0YQ.option.cHJldHR5X3ByaW50.short_desc": {

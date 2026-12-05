@@ -148,7 +148,7 @@
           "message": "URI パス"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "クエリ引数"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -956,7 +956,7 @@
           "message": "OAuth2 フロー用のトークン URL。`token` オプションが設定されている場合、ログイン時は無視されます"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.display_name": {
-          "source": "OAuth2 token use Basic auth?",
+          "source": "OAuth2 token use basic auth?",
           "message": "OAuth2 トークンで基本認証を使用しますか？"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.short_desc": {
@@ -1056,7 +1056,7 @@
           "message": "`Authorization` ヘッダーに使用する `token` のタイプ。`token` オプションが設定されていない場合は無視されます"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b3BlbmFwaTM.display_name": {
-          "source": "OpenApi 3 Schema",
+          "source": "OpenApi 3 schema",
           "message": "OpenApi 3 スキーマ"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b3BlbmFwaTM.short_desc": {

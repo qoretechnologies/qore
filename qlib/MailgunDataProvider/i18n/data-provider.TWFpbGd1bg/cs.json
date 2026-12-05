@@ -388,7 +388,7 @@
           "message": "Předmět e-mailu"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.dGV4dA.display_name": {
-          "source": "Text Body",
+          "source": "Text body",
           "message": "Textové tělo"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.dGV4dA.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Čistě textová verze těla e-mailu"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.aHRtbA.display_name": {
-          "source": "HTML Body",
+          "source": "HTML body",
           "message": "Tělo v HTML"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.aHRtbA.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Štítky pro kategorizaci a sledování zpráv"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZw.display_name": {
-          "source": "Enable Tracking",
+          "source": "Enable tracking",
           "message": "Povolit sledování"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZw.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Povolit sledování této zprávy"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1jbGlja3M.display_name": {
-          "source": "Track Clicks",
+          "source": "Track clicks",
           "message": "Sledovat kliknutí"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1jbGlja3M.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Povolit sledování kliknutí pro tuto zprávu"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1vcGVucw.display_name": {
-          "source": "Track Opens",
+          "source": "Track opens",
           "message": "Sledovat otevření"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1vcGVucw.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Ověřit e-mailovou adresu pomocí rozhraní Mailgun pro validaci e-mailů. Vrací informace o doručitelnosti, vyhodnocení rizik a navrhované opravy."
         },
         "app.TWFpbGd1bg.action.dmFsaWRhdGUtZW1haWw.option.YWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "E-mailová adresa"
         },
         "app.TWFpbGd1bg.action.dmFsaWRhdGUtZW1haWw.option.YWRkcmVzcw.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Přidá nového člena do e-mailové konference Mailgun. Podporuje vlastní proměnné a režim upsert."
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "Distribuční seznam"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Vyberte distribuční seznam, do kterého chcete člena přidat"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.YWRkcmVzcw.display_name": {
-          "source": "Member Email",
+          "source": "Member email",
           "message": "E-mail člena"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.YWRkcmVzcw.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Načíst konkrétního člena z distribučního seznamu Mailgun podle jeho e-mailové adresy."
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "Distribuční seznam"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Vyberte distribuční seznam, ze kterého chcete člena načíst"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.display_name": {
-          "source": "Member Email",
+          "source": "Member email",
           "message": "E-mail člena"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Odebrat člena z distribučního seznamu Mailgun podle jeho e-mailové adresy."
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "Distribuční seznam"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Vyberte distribuční seznam, ze kterého chcete člena odebrat"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.display_name": {
-          "source": "Member Email",
+          "source": "Member email",
           "message": "E-mail člena"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Zobrazit všechny členy distribučního seznamu Mailgun s volitelným filtrováním podle stavu odběru."
         },
         "app.TWFpbGd1bg.action.bGlzdC1tYWlsaW5nLWxpc3QtbWVtYmVycw.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "Distribuční seznam"
         },
         "app.TWFpbGd1bg.action.bGlzdC1tYWlsaW5nLWxpc3QtbWVtYmVycw.option.bGlzdF9hZGRyZXNz.short_desc": {

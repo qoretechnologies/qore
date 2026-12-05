@@ -352,7 +352,7 @@
           "message": "Textract의 `DetectDocumentText` API를 호출하여 문서의 텍스트 콘텐츠를 추출합니다. 동기식 PDF 및 TIFF 입력에는 한 페이지가 있어야 합니다. 텍스트, 신뢰도 및 경계 상자 기하학이 포함된 `Block` 객체(`PAGE`, `LINE`, `WORD`) 목록을 반환합니다.\n\n**다음 중 하나를 통해 문서를 전달합니다.**\n- `document_bytes` — 원시 바이트(PNG / JPEG / PDF / TIFF, 최대 10MB)\n- `document_path` — 로컬 파일 경로(바이트로 읽고 업로드됨)\n- `s3_bucket` + `s3_name` — S3 객체 참조(또한 10MB로 제한됨)"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfYnl0ZXM.display_name": {
-          "source": "Document Bytes",
+          "source": "Document bytes",
           "message": "문서 바이트"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfYnl0ZXM.short_desc": {
@@ -376,7 +376,7 @@
           "message": "로컬 파일 경로입니다. 파일이 읽혀지고 `Bytes`(으)로 업로드됩니다. `document_bytes` 및 `s3_*` 필드와 함께 사용할 수 없습니다."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfYnVja2V0.display_name": {
-          "source": "S3 Bucket",
+          "source": "S3 bucket",
           "message": "S3 버킷"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfYnVja2V0.short_desc": {
@@ -388,7 +388,7 @@
           "message": "문서가 포함된 S3 버킷의 이름입니다. `s3_name`과(와) 함께 사용하세요. `document_bytes` 및 `document_path`과(와) 함께 사용할 수 없습니다."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfbmFtZQ.display_name": {
-          "source": "S3 Object Name",
+          "source": "S3 object name",
           "message": "S3 객체 이름"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfbmFtZQ.short_desc": {
@@ -400,7 +400,7 @@
           "message": "S3 객체 키(버킷 내 경로)입니다."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfdmVyc2lvbg.display_name": {
-          "source": "S3 Object Version",
+          "source": "S3 object version",
           "message": "S3 객체 버전"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfdmVyc2lvbg.short_desc": {
@@ -424,7 +424,7 @@
           "message": "텍스트 및 구조적 특징을 추출하기 위해 Textract의 `AnalyzeDocument` API를 호출합니다. `feature_types`은(는) 추출할 특징을 선택합니다. `TABLES`, `FORMS`, `SIGNATURES`, `LAYOUT`, `QUERIES` 중 하나 이상을 전달하세요.\n\n`QUERIES`이(가) 포함된 경우 `queries` 목록도 전달해야 합니다. 각 쿼리에는 질문할 내용이 담긴 `Text` 필드가 있습니다."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZmVhdHVyZV90eXBlcw.display_name": {
-          "source": "Feature Types",
+          "source": "Feature types",
           "message": "특징 유형"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZmVhdHVyZV90eXBlcw.short_desc": {
@@ -504,7 +504,7 @@
           "message": "대답할 질문(예: `What is the invoice total?`)."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfYnl0ZXM.display_name": {
-          "source": "Document Bytes",
+          "source": "Document bytes",
           "message": "문서 바이트"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfYnl0ZXM.short_desc": {
@@ -528,7 +528,7 @@
           "message": "로컬 파일 경로입니다. 파일이 읽혀지고 `Bytes`(으)로 업로드됩니다."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfYnVja2V0.display_name": {
-          "source": "S3 Bucket",
+          "source": "S3 bucket",
           "message": "S3 버킷"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfYnVja2V0.short_desc": {
@@ -540,7 +540,7 @@
           "message": "문서가 포함된 S3 버킷의 이름입니다."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfbmFtZQ.display_name": {
-          "source": "S3 Object Name",
+          "source": "S3 object name",
           "message": "S3 객체 이름"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfbmFtZQ.short_desc": {
@@ -552,7 +552,7 @@
           "message": "S3 객체 키(버킷 내 경로)입니다."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfdmVyc2lvbg.display_name": {
-          "source": "S3 Object Version",
+          "source": "S3 object version",
           "message": "S3 객체 버전"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfdmVyc2lvbg.short_desc": {
@@ -564,7 +564,7 @@
           "message": "버전 관리가 사용되는 버킷을 위한 선택적 S3 객체 버전 ID입니다."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.aHVtYW5fbG9vcF9jb25maWc.display_name": {
-          "source": "Human Review",
+          "source": "Human review",
           "message": "사람의 검토"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.aHVtYW5fbG9vcF9jb25maWc.short_desc": {

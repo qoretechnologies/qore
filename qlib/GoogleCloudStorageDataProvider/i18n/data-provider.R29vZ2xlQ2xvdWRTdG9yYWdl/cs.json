@@ -364,7 +364,7 @@
           "message": "Vypsat pouze buckety, jejichž název začíná tímto řetězcem"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1idWNrZXRz.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "Maximální počet výsledků"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1idWNrZXRz.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Objekty, jejichž název obsahuje tento řetězec za `prefix`, jsou vynechány z `objects` a místo toho shrnuty do `prefixes`. Jeho nastavení na `/` spolu s `prefix` umožňuje procházet bucket po jedné úrovni, jako by obsahoval složky – které však neobsahuje"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.aW5jbHVkZV90cmFpbGluZ19kZWxpbWl0ZXI.display_name": {
-          "source": "Include Trailing Delimiter",
+          "source": "Include trailing delimiter",
           "message": "Zahrnout koncový oddělovač"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.aW5jbHVkZV90cmFpbGluZ19kZWxpbWl0ZXI.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Vypsat pouze objekty, jejichž název je lexikograficky menší než tato hodnota"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.dmVyc2lvbnM.display_name": {
-          "source": "Include Versions",
+          "source": "Include versions",
           "message": "Zahrnout verze"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.dmVyc2lvbnM.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Zahrnout neaktuální generace objektů, které existují pouze v bucketu s povoleným verzováním; každá generace je vrácena jako samostatná položka"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "Maximální počet výsledků"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Název bucketu obsahujícího objekt"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Z2V0LW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "Název objektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Z2V0LW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Název bucketu obsahujícího objekt"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "Název objektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Typ MIME odesílaný s obsahem objektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
+          "source": "Custom metadata",
           "message": "Vlastní metadata"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.bWV0YWRhdGE.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Uživatelsky definovaná metadata jako páry klíč/hodnota. `PATCH` je sloučí se stávajícími metadaty; nastavením klíče na `null` jej odeberete"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y2FjaGVfY29udHJvbA.display_name": {
-          "source": "Cache Control",
+          "source": "Cache control",
           "message": "Cache-Control"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y2FjaGVfY29udHJvbA.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Hlavička `Cache-Control` odesílaná s obsahem objektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9kaXNwb3NpdGlvbg.display_name": {
-          "source": "Content Disposition",
+          "source": "Content disposition",
           "message": "Content-Disposition"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9kaXNwb3NpdGlvbg.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Hlavička `Content-Disposition` odesílaná s obsahem objektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9lbmNvZGluZw.display_name": {
-          "source": "Content Encoding",
+          "source": "Content encoding",
           "message": "Content-Encoding"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9lbmNvZGluZw.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Hlavička `Content-Encoding` odesílaná s obsahem objektu (např. `gzip`)"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9sYW5ndWFnZQ.display_name": {
-          "source": "Content Language",
+          "source": "Content language",
           "message": "Content-Language"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9sYW5ndWFnZQ.short_desc": {
@@ -748,7 +748,7 @@
           "message": "Obsah k nahrání včetně názvu souboru, obsahu a MIME typu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Název souboru"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "Název objektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.b2JqZWN0.short_desc": {
@@ -892,7 +892,7 @@
           "message": "MIME typ, se kterým se má objekt uložit. Při vynechání se použije MIME typ souboru; pokud není nastaven nebo je `auto`, odvodí se z názvu objektu se záložní hodnotou `application/octet-stream`"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y2FjaGVfY29udHJvbA.display_name": {
-          "source": "Cache Control",
+          "source": "Cache control",
           "message": "Cache-Control"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y2FjaGVfY29udHJvbA.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Hlavička `Cache-Control`, se kterou se má poskytovat obsah objektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9kaXNwb3NpdGlvbg.display_name": {
-          "source": "Content Disposition",
+          "source": "Content disposition",
           "message": "Content-Disposition"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9kaXNwb3NpdGlvbg.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Hlavička `Content-Disposition`, se kterou se má poskytovat obsah objektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9lbmNvZGluZw.display_name": {
-          "source": "Content Encoding",
+          "source": "Content encoding",
           "message": "Content-Encoding"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9lbmNvZGluZw.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Hlavička `Content-Encoding`, se kterou se má poskytovat obsah objektu (např. `gzip`). Deklaruje, jak jsou nahrávané bajty již zakódovány; neprovádí jejich kompresi"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9sYW5ndWFnZQ.display_name": {
-          "source": "Content Language",
+          "source": "Content language",
           "message": "Content-Language"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9sYW5ndWFnZQ.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Hlavička `Content-Language`, se kterou se má poskytovat obsah objektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "Třída úložiště"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Třída úložiště pro nový objekt: `STANDARD`, `NEARLINE`, `COLDLINE` nebo `ARCHIVE`. Při vynechání se použije výchozí hodnota bucketu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
+          "source": "Custom metadata",
           "message": "Vlastní metadata"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.bWV0YWRhdGE.short_desc": {
@@ -976,7 +976,7 @@
           "message": "Uživatelem zadané datum a čas objektu, použitelné v pravidlech životního cyklu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.aWZfZ2VuZXJhdGlvbl9tYXRjaA.display_name": {
-          "source": "If Generation Match",
+          "source": "If generation match",
           "message": "Shoda generace"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.aWZfZ2VuZXJhdGlvbl9tYXRjaA.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Název bucketu obsahujícího objekt"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZG93bmxvYWQtb2JqZWN0.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "Název objektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZG93bmxvYWQtb2JqZWN0.option.b2JqZWN0.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "Název bucketu obsahujícího objekt"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZGVsZXRlLW9iamVjdA.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "Název objektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZGVsZXRlLW9iamVjdA.option.b2JqZWN0.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "Zkopíruje objekt pod jiný název nebo do jiného bucketu zcela v rámci Google Cloud Storage, bez přenosu obsahu přes volajícího.\n\nZpracuje objekt libovolné velikosti a kopírování mezi různými umístěními, třídami úložiště nebo šifrovacími klíči. Zkopírováním objektu na sebe sama s novou hodnotou `destination_storage_class` se mění třída úložiště objektu."
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.display_name": {
-          "source": "Source Bucket",
+          "source": "Source bucket",
           "message": "Zdrojový bucket"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "Název bucketu obsahujícího objekt ke zkopírování"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX29iamVjdA.display_name": {
-          "source": "Source Object Name",
+          "source": "Source object name",
           "message": "Název zdrojového objektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX29iamVjdA.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "Název objektu ke zkopírování, použitý doslovně"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fYnVja2V0.display_name": {
-          "source": "Destination Bucket",
+          "source": "Destination bucket",
           "message": "Cílový bucket"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fYnVja2V0.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "Název bucketu, do kterého se má objekt zkopírovat; může být stejný jako zdrojový bucket"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fb2JqZWN0.display_name": {
-          "source": "Destination Object Name",
+          "source": "Destination object name",
           "message": "Název cílového objektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fb2JqZWN0.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "Název, který má kopie mít, použitý doslovně"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2dlbmVyYXRpb24.display_name": {
-          "source": "Source Generation",
+          "source": "Source generation",
           "message": "Generace zdroje"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2dlbmVyYXRpb24.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Generace obsahu zdroje ke zkopírování; při vynechání se zkopíruje živá verze"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fc3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Destination Storage Class",
+          "source": "Destination storage class",
           "message": "Cílová třída úložiště"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fc3RvcmFnZV9jbGFzcw.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Typ MIME, který má kopie mít; při vynechání je zachován typ zdroje"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
+          "source": "Custom metadata",
           "message": "Vlastní metadata"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.bWV0YWRhdGE.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "Název bucketu; každý zdroj i cíl musí být ve stejném bucketu, což je omezení Google Cloud Storage pro operaci sestavení"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.ZGVzdGluYXRpb25fb2JqZWN0.display_name": {
-          "source": "Destination Object Name",
+          "source": "Destination object name",
           "message": "Název cílového objektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.ZGVzdGluYXRpb25fb2JqZWN0.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "Název objektu, do kterého se zdroje sloučí, použitý doslovně; může jít o jeden ze zdrojů, což představuje způsob připojení obsahu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.c291cmNlX29iamVjdHM.display_name": {
-          "source": "Source Object Names",
+          "source": "Source object names",
           "message": "Názvy zdrojových objektů"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.c291cmNlX29iamVjdHM.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "Typ MIME, který má složený objekt mít. Google Cloud Storage jej ze zdrojů neodvozuje, proto by měl být nastaven explicitně"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
+          "source": "Custom metadata",
           "message": "Vlastní metadata"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.bWV0YWRhdGE.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Název bucketu, na který má podepsaná URL odkazovat"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "Název objektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.b2JqZWN0.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Název objektu, na který má podepsaná URL odkazovat, použitý doslovně"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "Metoda HTTP"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.bWV0aG9k.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "Umožňuje smazání objektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.ZXhwaXJlc19pbl9zZWNvbmRz.display_name": {
-          "source": "Expires In (Seconds)",
+          "source": "Expires in (seconds)",
           "message": "Vyprší za (sekundy)"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.ZXhwaXJlc19pbl9zZWNvbmRz.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "Doba platnosti podepsané URL v sekundách; Google Cloud Storage povoluje pro podpis V4 maximálně 604800 (7 dní)"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.c2lnbmVyX2VtYWls.display_name": {
-          "source": "Signer Email",
+          "source": "Signer email",
           "message": "E-mail podepisujícího"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.c2lnbmVyX2VtYWls.short_desc": {

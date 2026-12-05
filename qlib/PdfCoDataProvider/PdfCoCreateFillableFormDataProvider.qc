@@ -47,7 +47,7 @@ public class PdfCoCreateFillableFormRequestDataType inherits HashDataType {
             "annotations": {
                 "type": new SoftListDataType("FormFieldDefinitions",
                     new PdfCoFormFieldDefinitionDataType(), False),
-                "display_name": "Form Fields",
+                "display_name": "Form fields",
                 "short_desc": "Form field definitions to add",
                 "desc": "Form field definitions to add to the PDF",
                 "required": True,
@@ -67,7 +67,7 @@ public class PdfCoCreateFillableFormRequestDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Output Filename",
+                "display_name": "Output filename",
                 "short_desc": "Output filename",
                 "desc": "Output filename",
             },

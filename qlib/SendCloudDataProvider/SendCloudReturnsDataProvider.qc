@@ -82,13 +82,13 @@ public class SendCloudReturnsDataProvider inherits SendCloudDataProviderBase {
                 "ref_data": "parcels",
             },
             "created_at_from": <DataProviderOptionInfo>{
-                "display_name": "Created From",
+                "display_name": "Created from",
                 "short_desc": "Earliest creation date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Only return records created on or after this timestamp",
             },
             "created_at_to": <DataProviderOptionInfo>{
-                "display_name": "Created To",
+                "display_name": "Created to",
                 "short_desc": "Latest creation date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Only return records created on or before this timestamp",

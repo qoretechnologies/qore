@@ -55,18 +55,18 @@ public class FirecrawlBatchScrapeRequestDataType inherits HashDataType {
                     <AllowedValueInfo>{"value": "summary", "display_name": "Summary"},
                     <AllowedValueInfo>{"value": "audio", "display_name": "Audio"},
                     <AllowedValueInfo>{"value": "changeTracking",
-                        "display_name": "Change Tracking"},
+                        "display_name": "Change tracking"},
                     <AllowedValueInfo>{"value": "branding", "display_name": "Branding"},
                 ),
             },
             "onlyMainContent": {
-                "display_name": "Only Main Content",
+                "display_name": "Only main content",
                 "short_desc": "Extract only the main content",
                 "desc": "If `True`, only the main content of each page is returned",
                 "type": SoftBoolOrNothingType,
             },
             "onlyCleanContent": {
-                "display_name": "Only Clean Content",
+                "display_name": "Only clean content",
                 "short_desc": "Apply LLM-based content cleanup",
                 "desc": "If `True`, an LLM-based cleanup pass is applied to each page to "
                     "remove navigation, ads, and boilerplate. Defaults to `False`",
@@ -80,13 +80,13 @@ public class FirecrawlBatchScrapeRequestDataType inherits HashDataType {
                 "type": SoftListOrNothingType,
             },
             "excludeTags": {
-                "display_name": "Exclude Tags",
+                "display_name": "Exclude tags",
                 "short_desc": "HTML tags to exclude",
                 "desc": "List of HTML tags to exclude from the output (e.g., `nav`, `footer`)",
                 "type": SoftListOrNothingType,
             },
             "waitFor": {
-                "display_name": "Wait For",
+                "display_name": "Wait for",
                 "short_desc": "Wait time in milliseconds",
                 "desc": "Time to wait in milliseconds for each page to load before scraping. "
                     "Useful for pages with dynamic content",
@@ -148,25 +148,25 @@ public class FirecrawlBatchScrapeRequestDataType inherits HashDataType {
                 "type": new ListDataType("actions", new FirecrawlActionDataType(AutoHashOrNothingType), True),
             },
             "removeBase64Images": {
-                "display_name": "Remove Base64 Images",
+                "display_name": "Remove Base64 images",
                 "short_desc": "Remove base64-encoded images",
                 "desc": "If `True`, base64-encoded images are removed from the output",
                 "type": SoftBoolOrNothingType,
             },
             "skipTlsVerification": {
-                "display_name": "Skip TLS Verification",
+                "display_name": "Skip TLS verification",
                 "short_desc": "Skip TLS certificate verification",
                 "desc": "If `True`, TLS certificate verification is skipped",
                 "type": SoftBoolOrNothingType,
             },
             "blockAds": {
-                "display_name": "Block Ads",
+                "display_name": "Block ads",
                 "short_desc": "Block advertisements",
                 "desc": "If `True`, advertisements are blocked during scraping",
                 "type": SoftBoolOrNothingType,
             },
             "maxAge": {
-                "display_name": "Max Age",
+                "display_name": "Max age",
                 "short_desc": "Cache freshness threshold in milliseconds",
                 "desc": "Maximum age in milliseconds for cached content. If a cached version "
                     "of the page exists and is younger than this value, it is returned "
@@ -174,7 +174,7 @@ public class FirecrawlBatchScrapeRequestDataType inherits HashDataType {
                 "type": SoftIntOrNothingType,
             },
             "minAge": {
-                "display_name": "Min Age",
+                "display_name": "Min age",
                 "short_desc": "Minimum cache age in milliseconds",
                 "desc": "Minimum age in milliseconds for a cache-only lookup. If set, only "
                     "cached content older than this value is returned; no fresh scrape is "
@@ -182,13 +182,13 @@ public class FirecrawlBatchScrapeRequestDataType inherits HashDataType {
                 "type": SoftIntOrNothingType,
             },
             "maxConcurrency": {
-                "display_name": "Max Concurrency",
+                "display_name": "Max concurrency",
                 "short_desc": "Maximum concurrent requests",
                 "desc": "Maximum number of concurrent scrape requests",
                 "type": SoftIntOrNothingType,
             },
             "ignoreInvalidURLs": {
-                "display_name": "Ignore Invalid URLs",
+                "display_name": "Ignore invalid URLs",
                 "short_desc": "Ignore invalid URLs",
                 "desc": "If `True`, invalid URLs in the list are skipped instead of causing an error",
                 "type": SoftBoolOrNothingType,
@@ -208,14 +208,14 @@ public class FirecrawlBatchScrapeRequestDataType inherits HashDataType {
                     new FirecrawlParsersDataType(AutoHashOrNothingType), True),
             },
             "storeInCache": {
-                "display_name": "Store In Cache",
+                "display_name": "Store in cache",
                 "short_desc": "Cache the scraped content",
                 "desc": "If `True`, the scraped content is stored in the Firecrawl cache so "
                     "that subsequent scrapes within `maxAge` can reuse it. Defaults to `True`",
                 "type": SoftBoolOrNothingType,
             },
             "zeroDataRetention": {
-                "display_name": "Zero Data Retention",
+                "display_name": "Zero data retention",
                 "short_desc": "Disable Firecrawl-side data retention",
                 "desc": "If `True`, Firecrawl does not retain any scraped data on its "
                     "servers after returning the response. Useful for "

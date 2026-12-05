@@ -568,7 +568,7 @@
           "message": "Il numero di risultati da recuperare per pagina."
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Starting After"
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Numero di record da restituire in una singola pagina. Intercom documenta la paginazione basata su cursore per ogni elenco che restituisce un oggetto \"pages\", ma dichiara questo parametro solo per alcuni di essi."
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Starting After"
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -1364,7 +1364,7 @@
           "message": "Il numero di risultati da recuperare per pagina."
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Starting After"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -1768,7 +1768,7 @@
           "message": "Il nome dell'evento che si è verificato. Viene mostrato agli amministratori dell'app durante l'applicazione di filtri e la creazione di segmenti: un buon nome di evento è in genere una combinazione 'verbo-sostantivo' al passato per migliorare la leggibilità, ad esempio `updated-plan`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.Y3JlYXRlZF9hdA.display_name": {
-          "source": "Occurred At",
+          "source": "Occurred at",
           "message": "Verificatosi il"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.Y3JlYXRlZF9hdA.short_desc": {
@@ -1916,7 +1916,7 @@
           "message": "Numero di record da restituire in una singola pagina. Intercom documenta la paginazione basata su cursore per ogni elenco che restituisce un oggetto \"pages\", ma dichiara questo parametro solo per alcuni di essi."
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Starting After"
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -1952,7 +1952,7 @@
           "message": "Numero di record da restituire in una singola pagina. Intercom documenta la paginazione basata su cursore per ogni elenco che restituisce un oggetto \"pages\", ma dichiara questo parametro solo per alcuni di essi."
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Starting After"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -2120,7 +2120,7 @@
           "message": "Se l'articolo è disponibile per l'AI Sales Agent."
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlkzSmxZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "ID pubblico"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlkzSmxZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.short_desc": {
@@ -2760,7 +2760,7 @@
           "message": "Il contenuto dell'articolo in markdown. Per gli articoli multilingue, questo sarà il corpo del contenuto della lingua predefinita. Un'alternativa a `body` — puoi fornire il contenuto come markdown anziché come HTML. Si esclude a vicenda con `body`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "ID pubblico"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.short_desc": {
@@ -3512,7 +3512,7 @@
           "message": "Se l'articolo è disponibile per l'AI Sales Agent."
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmRYQmtZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "ID pubblico"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmRYQmtZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.short_desc": {
@@ -4128,7 +4128,7 @@
           "message": "Contenuto di un articolo."
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "ID pubblico"
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.short_desc": {
@@ -4476,7 +4476,7 @@
           "message": "Il testo della risposta in formato HTML.\n\nIntercom non lo richiede per `quick_reply`, il cui contenuto viene invece trasmesso in `reply_options`."
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.cmVwbHlfb3B0aW9ucw.display_name": {
-          "source": "Reply Options",
+          "source": "Reply options",
           "message": "Opzioni di risposta"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.cmVwbHlfb3B0aW9ucw.short_desc": {
@@ -4512,7 +4512,7 @@
           "message": "Il momento in cui è stata scritta la risposta, se viene registrata a posteriori.\n\nInviato a Intercom come conteggio di secondi dall'epoch; Intercom usa l'ora corrente se questo campo non è impostato."
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.c2tpcF9ub3RpZmljYXRpb25z.display_name": {
-          "source": "Skip Notifications",
+          "source": "Skip notifications",
           "message": "Salta notifiche"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.c2tpcF9ub3RpZmljYXRpb25z.short_desc": {

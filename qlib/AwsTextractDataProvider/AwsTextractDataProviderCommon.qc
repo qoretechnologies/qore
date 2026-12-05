@@ -27,7 +27,7 @@ public class AwsTextractDataProviderCommon inherits DataProvider::AbstractDataPr
     public {
         const ConstructorOptions = {
             "aws_region": <DataProviderOptionInfo>{
-                "display_name": "AWS Region",
+                "display_name": "AWS region",
                 "short_desc": "AWS region for Textract endpoint",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "AWS region (e.g., `us-east-1`, `eu-west-1`).  Determines "
@@ -35,7 +35,7 @@ public class AwsTextractDataProviderCommon inherits DataProvider::AbstractDataPr
                 "example_value": "us-east-1",
             },
             "aws_keyid": <DataProviderOptionInfo>{
-                "display_name": "AWS Access Key ID",
+                "display_name": "AWS access key ID",
                 "short_desc": "AWS access key ID for static credentials",
                 "sensitive": True,
                 "type": AbstractDataProviderTypeMap."*string",
@@ -43,14 +43,14 @@ public class AwsTextractDataProviderCommon inherits DataProvider::AbstractDataPr
                     "credential chain (env, ECS task role, IMDSv2) is used.",
             },
             "aws_secret": <DataProviderOptionInfo>{
-                "display_name": "AWS Secret Access Key",
+                "display_name": "AWS secret access key",
                 "short_desc": "AWS secret access key for static credentials",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "AWS secret access key.  Optional — see `aws_keyid`.",
                 "sensitive": True,
             },
             "aws_token": <DataProviderOptionInfo>{
-                "display_name": "AWS Session Token",
+                "display_name": "AWS session token",
                 "short_desc": "Optional AWS session token (STS / temporary credentials)",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Optional AWS session token for STS / temporary credentials.",

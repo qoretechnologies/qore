@@ -364,7 +364,7 @@
           "message": "Zoznam textov na prevod do vkladacích vektorov (embeddings).\n\n**Príklad**: `[\"How do I reset my password?\", \"Forgot password steps\"]`"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2RlbnNl.display_name": {
-          "source": "Return Dense Vectors",
+          "source": "Return dense vectors",
           "message": "Vrátiť husté vektory"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2RlbnNl.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Ak je `True` (predvolené), odpoveď obsahuje pole `dense` s jedným vektorom typu float pre každý vstupný text. Nastavte na `False` iba vtedy, ak chcete výhradne riedke vektory."
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX3NwYXJzZQ.display_name": {
-          "source": "Return Sparse Vectors",
+          "source": "Return sparse vectors",
           "message": "Vrátiť riedke vektory"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX3NwYXJzZQ.short_desc": {

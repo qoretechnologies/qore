@@ -31,14 +31,14 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
         #! Base constructor options for ClickFunnels data providers
         const BaseConstructorOptions = {
             "clickfunnelsrestclient": <DataProviderOptionInfo>{
-                "display_name": "ClickFunnels REST Client",
+                "display_name": "ClickFunnels REST client",
                 "short_desc": "The ClickFunnelsRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("ClickFunnelsRestClient::ClickFunnelsRestClientIo")),
                 "desc": "The ClickFunnelsRestClientIo object to use for API calls",
             },
             "clickfunnelsrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "ClickFunnels REST Client Options",
+                "display_name": "ClickFunnels REST client options",
                 "short_desc": "Options for creating a ClickFunnelsRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a ClickFunnelsRestClientIo object if one is not "

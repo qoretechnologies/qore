@@ -150,7 +150,9 @@ struct alignas(64) ConstantValueLock {
     them by address.
 */
 constexpr size_t ConstantValueLockCount = 64;
-ConstantValueLock constant_value_locks[ConstantValueLockCount];
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<ConstantValueLock[ConstantValueLockCount]> constant_value_locks_storage;
+ConstantValueLock (&constant_value_locks)[ConstantValueLockCount] = constant_value_locks_storage.value;
 
 //! the fork handler of the constant value locks, which are leaf locks never held together (see QoreForkHandlers.h)
 class ConstantValueLocksForkHandler : public QoreForkHandler {
@@ -239,7 +241,7 @@ ConstantEntry::ConstantEntry(const QoreProgramLocation* loc, const char* n, Qore
 
 ConstantEntry::ConstantEntry(const ConstantEntry& old)
         : loc(old.loc), pwo(old.pwo), semantic_policy(old.semantic_policy), name(old.name),
-        typeInfo(old.typeInfo),
+        typeInfo(old.typeInfo.get()),
         in_init(false), pub(old.pub), init(true), builtin(old.builtin), delayed_eval(old.delayed_eval),
         explicit_type(old.explicit_type),
         has_init_expr(old.has_init_expr),
@@ -591,7 +593,7 @@ int ConstantEntry::parseInit(ClassNs ptr) {
             }
         }
 
-        const QoreTypeInfo* declaredTypeInfo = explicit_type ? typeInfo : nullptr;
+        const QoreTypeInfo* declaredTypeInfo = explicit_type ? typeInfo.get() : nullptr;
         parse_context.expected_type_info = declaredTypeInfo;
         {
             // the initializer is the value of the constant of the declared type (issue #5782)

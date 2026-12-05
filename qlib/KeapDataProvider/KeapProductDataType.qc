@@ -45,14 +45,14 @@ public class KeapProductDataType inherits HashDataType {
             },
             "product_price": {
                 "type": FloatOrNothingType,
-                "display_name": "Product Price",
+                "display_name": "Product price",
                 "short_desc": "The product price",
                 "desc": "The price of the product",
                 "example_value": 29.99,
             },
             "product_desc": {
                 "type": StringOrNothingType,
-                "display_name": "Product Description",
+                "display_name": "Product description",
                 "short_desc": "The product description",
                 "desc": "A description of the product",
             },
@@ -75,7 +75,7 @@ public class KeapProductDataType inherits HashDataType {
             },
             "subscription_only": {
                 "type": BoolOrNothingType,
-                "display_name": "Subscription Only",
+                "display_name": "Subscription only",
                 "short_desc": "Whether the product is subscription-only",
                 "desc": "Indicates whether the product is only available as a subscription "
                     "(`True` or `False`)",

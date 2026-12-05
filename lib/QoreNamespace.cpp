@@ -266,6 +266,7 @@ DLLLOCAL void preinitInputStreamClass();
 DLLLOCAL void preinitOutputStreamClass();
 DLLLOCAL void preinitAbstractPollableIoObjectClass();
 DLLLOCAL void preinitSocketClass();
+DLLLOCAL void preinitDatasourceCreatorSnapshotClass();
 
 StaticSystemNamespace* staticSystemNamespace;
 
@@ -2097,6 +2098,12 @@ void QoreNamespaceList::setVarsReleased() {
     }
 }
 
+void QoreNamespaceList::markSourceClosed(const QoreProgram* pgm) {
+    for (auto& i : nsmap) {
+        i.second->priv->markSourceClosed(pgm);
+    }
+}
+
 void QoreNamespaceList::deleteData(ExceptionSink* xsink) {
     for (nsmap_t::iterator i = nsmap.begin(), e = nsmap.end(); i != e; ++i)
         i->second->priv->deleteData(xsink);
@@ -2597,6 +2604,9 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     sqlns->addSystemClass(initColumnarResultClass(*sqlns));
     sqlns->addSystemClass(initAbstractSQLStatementClass(*sqlns));
     sqlns->addSystemClass(initAbstractDatasourceClass(*sqlns));
+    // the constructors of Datasource and DatasourcePool take a DatasourceCreatorSnapshot, whose class returns a
+    // Datasource (qore#8539)
+    preinitDatasourceCreatorSnapshotClass();
     sqlns->addSystemClass(initDatasourceClass(*sqlns));
     sqlns->addSystemClass(initDatasourceCreatorSnapshotClass(*sqlns));
     sqlns->addSystemClass(initDatasourcePoolClass(*sqlns));
@@ -4372,6 +4382,14 @@ void qore_ns_private::setVarsReleased() {
     nsl.setVarsReleased();
     for (QoreNamespace* rns : retained_ns) {
         rns->priv->setVarsReleased();
+    }
+}
+
+void qore_ns_private::markSourceClosed(const QoreProgram* pgm) {
+    classList.markSourceClosed(pgm);
+    nsl.markSourceClosed(pgm);
+    for (QoreNamespace* rns : retained_ns) {
+        rns->priv->markSourceClosed(pgm);
     }
 }
 

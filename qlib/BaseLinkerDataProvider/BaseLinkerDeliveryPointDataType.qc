@@ -9,28 +9,28 @@ public class BaseLinkerDeliveryPointDataType inherits HashDataType {
     public {
         const Fields = {
             "delivery_point_id": {
-                "display_name": "Delivery Point ID",
+                "display_name": "Delivery point ID",
                 "short_desc": "Courier-specific pickup-point identifier",
                 "type": SoftStringOrNothingType,
                 "desc": "Identifier of the pickup point / parcel locker (e.g. InPost locker code).",
             },
             "delivery_point_name": {
-                "display_name": "Delivery Point Name",
+                "display_name": "Delivery point name",
                 "short_desc": "Display name of the pickup point",
                 "type": SoftStringOrNothingType,
             },
             "delivery_point_address": {
-                "display_name": "Delivery Point Address",
+                "display_name": "Delivery point address",
                 "short_desc": "Pickup-point street address",
                 "type": SoftStringOrNothingType,
             },
             "delivery_point_city": {
-                "display_name": "Delivery Point City",
+                "display_name": "Delivery point city",
                 "short_desc": "Pickup-point city",
                 "type": SoftStringOrNothingType,
             },
             "delivery_point_postcode": {
-                "display_name": "Delivery Point Postcode",
+                "display_name": "Delivery point postcode",
                 "short_desc": "Pickup-point postal code",
                 "type": SoftStringOrNothingType,
             },

@@ -69,7 +69,7 @@ public class KitSubscriberDataType inherits HashDataType {
             },
             "tagged_at": {
                 "type": DateOrNothingType,
-                "display_name": "Tagged At",
+                "display_name": "Tagged at",
                 "short_desc": "When the subscriber was tagged",
                 "desc": "The timestamp when the subscriber was tagged",
             },

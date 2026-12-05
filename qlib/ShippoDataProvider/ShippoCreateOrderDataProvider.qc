@@ -185,7 +185,7 @@ public class ShippoCreateOrderRequestDataType inherits HashDataType {
             },
             "placed_at": {
                 "type": DateType,
-                "display_name": "Placed At",
+                "display_name": "Placed at",
                 "short_desc": "Order placement date",
                 "desc": "The date/time when the order was placed",
                 "required": True,
@@ -199,19 +199,19 @@ public class ShippoCreateOrderRequestDataType inherits HashDataType {
             },
             "shipping_cost": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Shipping Cost",
+                "display_name": "Shipping cost",
                 "short_desc": "Customer shipping cost",
                 "desc": "The shipping cost charged to the customer",
             },
             "shipping_cost_currency": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Shipping Cost Currency",
+                "display_name": "Shipping cost currency",
                 "short_desc": "Currency code",
                 "desc": "Three-letter ISO currency code for shipping cost",
             },
             "shipping_method": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Shipping Method",
+                "display_name": "Shipping method",
                 "short_desc": "Selected shipping method",
                 "desc": "The shipping method selected by the customer",
             },
@@ -223,7 +223,7 @@ public class ShippoCreateOrderRequestDataType inherits HashDataType {
             },
             "total_price": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Total Price",
+                "display_name": "Total price",
                 "short_desc": "Order total",
                 "desc": "The total price of the order",
             },

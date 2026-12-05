@@ -568,8 +568,8 @@
           "message": "The number of results to fetch per page."
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
-          "message": "Starting After"
+          "source": "Starting after",
+          "message": "Starting after"
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
           "source": "The cursor for the next page",
@@ -660,8 +660,8 @@
           "message": "How many records to return in one page. Intercom documents cursor pagination for every listing that answers a \"pages\" object, but declares this parameter on only some of them."
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
-          "message": "Starting After"
+          "source": "Starting after",
+          "message": "Starting after"
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
           "source": "The cursor for the next page",
@@ -1364,8 +1364,8 @@
           "message": "The number of results to fetch per page."
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
-          "message": "Starting After"
+          "source": "Starting after",
+          "message": "Starting after"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
           "source": "The cursor for the next page",
@@ -1768,8 +1768,8 @@
           "message": "The name of the event that occurred. This is presented to your App's admins when filtering and creating segments - a good event name is typically a past tense 'verb-noun' combination, to improve readability, for example `updated-plan`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.Y3JlYXRlZF9hdA.display_name": {
-          "source": "Occurred At",
-          "message": "Occurred At"
+          "source": "Occurred at",
+          "message": "Occurred at"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.Y3JlYXRlZF9hdA.short_desc": {
           "source": "When the event happened",
@@ -1916,8 +1916,8 @@
           "message": "How many records to return in one page. Intercom documents cursor pagination for every listing that answers a \"pages\" object, but declares this parameter on only some of them."
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
-          "message": "Starting After"
+          "source": "Starting after",
+          "message": "Starting after"
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
           "source": "The cursor for the next page",
@@ -1952,8 +1952,8 @@
           "message": "How many records to return in one page. Intercom documents cursor pagination for every listing that answers a \"pages\" object, but declares this parameter on only some of them."
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
-          "message": "Starting After"
+          "source": "Starting after",
+          "message": "Starting after"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
           "source": "The cursor for the next page",
@@ -2120,8 +2120,8 @@
           "message": "Whether the article is available for AI Sales Agent."
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlkzSmxZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
-          "message": "Audience ids"
+          "source": "Audience IDs",
+          "message": "Audience IDs"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlkzSmxZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.short_desc": {
           "source": "The list of audience IDs this article content is targeted to for Fin AI Agent",
@@ -2760,8 +2760,8 @@
           "message": "The content of the article in markdown. For multilingual articles, this will be the body of the default language's content. An alternative to `body` — you can provide content as markdown instead of HTML. Mutually exclusive with `body`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
-          "message": "Audience ids"
+          "source": "Audience IDs",
+          "message": "Audience IDs"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.short_desc": {
           "source": "The list of audience IDs to assign to this article for Fin AI Agent targeting",
@@ -3512,8 +3512,8 @@
           "message": "Whether the article is available for AI Sales Agent."
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmRYQmtZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
-          "message": "Audience ids"
+          "source": "Audience IDs",
+          "message": "Audience IDs"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmRYQmtZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.short_desc": {
           "source": "The list of audience IDs this article content is targeted to for Fin AI Agent",
@@ -4128,8 +4128,8 @@
           "message": "The Content of an Article."
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
-          "message": "Audience ids"
+          "source": "Audience IDs",
+          "message": "Audience IDs"
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.short_desc": {
           "source": "The list of audience IDs to assign to this article for Fin AI Agent targeting",
@@ -4476,8 +4476,8 @@
           "message": "The text of the reply, in HTML.\n\nIntercom does not require it for a `quick_reply`, which carries its content in `reply_options` instead."
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.cmVwbHlfb3B0aW9ucw.display_name": {
-          "source": "Reply Options",
-          "message": "Reply Options"
+          "source": "Reply options",
+          "message": "Reply options"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.cmVwbHlfb3B0aW9ucw.short_desc": {
           "source": "The choices offered by a quick reply",
@@ -4512,8 +4512,8 @@
           "message": "When the reply was written, if it is being recorded after the fact.\n\nSent to Intercom as a count of seconds since the epoch; Intercom uses the current time when this is not set."
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.c2tpcF9ub3RpZmljYXRpb25z.display_name": {
-          "source": "Skip Notifications",
-          "message": "Skip Notifications"
+          "source": "Skip notifications",
+          "message": "Skip notifications"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.c2tpcF9ub3RpZmljYXRpb25z.short_desc": {
           "source": "Do not notify the contact about this reply",

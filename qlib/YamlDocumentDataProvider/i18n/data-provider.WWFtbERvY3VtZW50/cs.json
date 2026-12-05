@@ -52,7 +52,7 @@
           "message": "Kódování znaků pro čtení dat YAML. Výchozí: `UTF-8`."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Kódování znaků"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.ZW5jb2Rpbmc.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Maximální počet dokumentů, které se mají přečíst ze streamu. Použijte `0` (výchozí) pro neomezený počet. Užitečné pro vzorkování nebo omezení využití paměti."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.bWF4X2RvY3VtZW50cw.display_name": {
-          "source": "Max Documents",
+          "source": "Max documents",
           "message": "Max. počet dokumentů"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.bWF4X2RvY3VtZW50cw.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Při nastavení na `True` (výchozí) jsou dokumenty, které se vyhodnotí jako `NOTHING`, přeskočeny. Nastavte na `False` pro zahrnutí prázdných dokumentů do iterace."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.display_name": {
-          "source": "Skip Empty Documents",
+          "source": "Skip empty documents",
           "message": "Přeskočit prázdné dokumenty"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Data YAML zadaná přímo jako řetězec, užitečná pro vložená data nebo testovací scénáře."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZGF0YQ.display_name": {
-          "source": "YAML Data",
+          "source": "YAML data",
           "message": "Data YAML"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZGF0YQ.short_desc": {
@@ -160,7 +160,7 @@
           "message": "Kódování znaků pro čtení dat YAML. Výchozí: `UTF-8`."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Kódování znaků"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.short_desc": {
@@ -172,7 +172,7 @@
           "message": "Maximální počet dokumentů, které se mají přečíst ze streamu. Použijte `0` (výchozí) pro neomezený počet. Užitečné pro vzorkování nebo omezení využití paměti."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.bWF4X2RvY3VtZW50cw.display_name": {
-          "source": "Max Documents",
+          "source": "Max documents",
           "message": "Max. počet dokumentů"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.bWF4X2RvY3VtZW50cw.short_desc": {
@@ -184,7 +184,7 @@
           "message": "Při nastavení na `True` (výchozí) jsou dokumenty, které se vyhodnotí jako `NOTHING`, přeskočeny. Nastavte na `False` pro zahrnutí prázdných dokumentů do iterace."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.display_name": {
-          "source": "Skip Empty Documents",
+          "source": "Skip empty documents",
           "message": "Přeskočit prázdné dokumenty"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Kódování znaků pro zápis dat YAML. Výchozí: `UTF-8`."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Kódování znaků"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -256,7 +256,7 @@
           "message": "Styl toku (flow): kompaktní řádkový formát (např. {key: value})"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "Styl toku"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Blokový styl: odsazený formát (výchozí)"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Block Style",
+          "source": "Block style",
           "message": "Blokový styl"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Při hodnotě `True` vypisuje YAML ve stylu toku (kompaktní řádkový). Při hodnotě `False` (výchozí) vypisuje v blokovém (odsazeném) stylu."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "Styl toku"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.short_desc": {
@@ -352,7 +352,7 @@
           "message": "Kódování znaků pro zápis dat YAML. Výchozí: `UTF-8`."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Kódování znaků"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.ZW5jb2Rpbmc.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Styl toku (flow): kompaktní řádkový formát (např. {key: value})"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "Styl toku"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Blokový styl: odsazený formát (výchozí)"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Block Style",
+          "source": "Block style",
           "message": "Blokový styl"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Při hodnotě `True` vypisuje YAML ve stylu toku (kompaktní řádkový). Při hodnotě `False` (výchozí) vypisuje v blokovém (odsazeném) stylu."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "Styl toku"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.short_desc": {

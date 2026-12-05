@@ -144,7 +144,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "allow_no_indices": {
                 "type": SoftBoolStringType,
-                "display_name": "Allow No Indices?",
+                "display_name": "Allow no indices?",
                 "short_desc": "Allow no matching indices",
                 "desc": "If `false` (default `true`), the request returns an error if any wildcard expression, index "
                     "alias, or `_all` value targets only missing or closed indices. This behavior applies even if "
@@ -154,7 +154,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "allow_partial_search_results": {
                 "type": SoftBoolStringType,
-                "display_name": "Allow Partial Results?",
+                "display_name": "Allow partial results?",
                 "short_desc": "Return partial results",
                 "desc": "If `true`, returns partial results if there are shard request timeouts or shard failures. "
                     "If `false`, returns an error with no partial results.\n\n"
@@ -172,7 +172,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "analyze_wildcard": {
                 "type": SoftBoolStringType,
-                "display_name": "Analyze Wildcard?",
+                "display_name": "Analyze wildcard?",
                 "short_desc": "Analyze wildcards",
                 "desc": "If `true` (default `false`), wildcard and prefix queries are analyzed.\n\n"
                     "This parameter can only be used when the `q` query string parameter is specified",
@@ -180,7 +180,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "batched_reduce_size": {
                 "type": IntOrNothingType,
-                "display_name": "Batched Reduce Size",
+                "display_name": "Batched reduce size",
                 "short_desc": "Shard results batch size",
                 "desc": "The number of shard results (default `512`) that should be reduced at once on the "
                     "coordinating node. This value should be used as a protection mechanism to reduce the memory "
@@ -189,7 +189,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "ccs_minimize_roundtrips": {
                 "type": SoftBoolStringType,
-                "display_name": "CCS Minimize Roundtrips?",
+                "display_name": "CCS minimize roundtrips?",
                 "short_desc": "Minimize CCS roundtrips",
                 "desc": "If `true` (the default), network round-trips between the coordinating node and the remote "
                     "clusters are minimized when executing cross-cluster search (CCS) requests",
@@ -197,7 +197,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "default_operator": {
                 "type": StringOrNothingType,
-                "display_name": "Default Operator",
+                "display_name": "Default operator",
                 "short_desc": "Query string operator",
                 "desc": "The default operator for query string query: `AND` or `OR`\n\n"
                     "This parameter can only be used when the `q` query string parameter is specified",
@@ -205,7 +205,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "df": {
                 "type": StringOrNothingType,
-                "display_name": "Default Field",
+                "display_name": "Default field",
                 "short_desc": "Default query field",
                 "desc": "Field to use as default where no field prefix is given in the query string.\n\n"
                     "This parameter can only be used when the `q` query string parameter is specified",
@@ -213,7 +213,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "docvalue_fields_query": {
                 "type": StringOrNothingType,
-                "display_name": "Doc Value Fields Query",
+                "display_name": "Doc value fields query",
                 "short_desc": "Doc value fields list",
                 "desc": "A comma-separated list of fields to return as the docvalue representation of a field for "
                     "each hit",
@@ -221,7 +221,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "expand_wildcards": {
                 "type": StringOrNothingType,
-                "display_name": "Expand Wildcards",
+                "display_name": "Expand wildcards",
                 "short_desc": "Wildcard expansion mode",
                 "desc": "Type of index that wildcard patterns can match. If the request can target data streams, "
                     "this argument determines whether wildcard expressions match hidden data streams. Supports "
@@ -237,7 +237,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "explain_query": {
                 "type": SoftBoolStringType,
-                "display_name": "Explain Query?",
+                "display_name": "Explain query?",
                 "short_desc": "Return score details",
                 "desc": "If `true` (default `false`), returns detailed information about score computation as part "
                     "of a hit",
@@ -254,14 +254,14 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "ignore_throttled": {
                 "type": SoftBoolStringType,
-                "display_name": "Ignore Throttled?",
+                "display_name": "Ignore throttled?",
                 "short_desc": "Ignore frozen indices",
                 "desc": "If `true` (the default), concrete, expanded or aliased indices will be ignored when frozen",
                 "example_value": True,
             },
             "ignore_unavailable": {
                 "type": SoftBoolStringType,
-                "display_name": "Ignore Unavailable?",
+                "display_name": "Ignore unavailable?",
                 "short_desc": "Ignore missing indices",
                 "desc": "If `false` (the default), the request returns an error if it targets a missing or closed "
                     "index",
@@ -278,7 +278,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "max_concurrent_shard_requests": {
                 "type": IntOrNothingType,
-                "display_name": "Max Concurrent Shards",
+                "display_name": "Max concurrent shards",
                 "short_desc": "Max concurrent requests",
                 "desc": "Defines the number of concurrent shard requests per node this search executes concurrently "
                     "(default `5`). This value should be used to limit the impact of the search on the cluster in "
@@ -287,7 +287,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "pre_filter_shard_size": {
                 "type": IntOrNothingType,
-                "display_name": "Pre-filter Shard Size",
+                "display_name": "Pre-filter shard size",
                 "short_desc": "Pre-filter threshold",
                 "desc": "Defines a threshold that enforces a pre-filter roundtrip to prefilter search shards based "
                     "on query rewriting if the number of shards the search request expands to exceeds the threshold. "
@@ -326,7 +326,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "q": {
                 "type": StringOrNothingType,
-                "display_name": "Query String",
+                "display_name": "Query string",
                 "short_desc": "Lucene query string",
                 "desc": "Query in the Lucene query string syntax.\n\n"
                     "You can use the `q` parameter to run a query parameter search. Query parameter searches do not "
@@ -336,7 +336,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "request_cache": {
                 "type": SoftBoolStringType,
-                "display_name": "Request Cache?",
+                "display_name": "Request cache?",
                 "short_desc": "Enable result caching",
                 "desc": "If `true`, the caching of search results is enabled for requests where size is `0`. "
                     "Defaults to index level settings",
@@ -344,7 +344,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "rest_total_hits_as_int": {
                 "type": SoftBoolStringType,
-                "display_name": "Total Hits as Int?",
+                "display_name": "Total hits as int?",
                 "short_desc": "Return total as integer",
                 "desc": "Indicates whether `hits.total` should be rendered as an integer or an object in the rest "
                     "search response (default `false`)",
@@ -383,7 +383,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "seq_no_primary_term_query": {
                 "type": SoftBoolStringType,
-                "display_name": "Seq No Primary Term?",
+                "display_name": "Seq no primary term?",
                 "short_desc": "Return seq_no/primary_term",
                 "desc": "If `true`, returns sequence number and primary term of the last modification of each hit",
                 "example_value": False,
@@ -419,7 +419,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "_source_excludes": {
                 "type": StringOrNothingType,
-                "display_name": "Source Excludes",
+                "display_name": "Source excludes",
                 "short_desc": "Fields to exclude",
                 "desc": "A comma-separated list of source fields to exclude from the response.\n\n"
                     "You can also use this parameter to exclude fields from the subset specified in "
@@ -429,7 +429,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "_source_includes": {
                 "type": StringOrNothingType,
-                "display_name": "Source Includes",
+                "display_name": "Source includes",
                 "short_desc": "Fields to include",
                 "desc": "A comma-separated list of source fields to include in the response.\n\n"
                     "If this parameter is specified, only these source fields are returned. You can exclude fields "
@@ -439,14 +439,14 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "stats_query": {
                 "type": StringOrNothingType,
-                "display_name": "Stats Query",
+                "display_name": "Stats query",
                 "short_desc": "Stats tag",
                 "desc": "Specific tag of the request for logging and statistical purposes",
                 "example_value": "search-group-1",
             },
             "stored_fields_query": {
                 "type": StringOrNothingType,
-                "display_name": "Stored Fields Query",
+                "display_name": "Stored fields query",
                 "short_desc": "Stored fields to return",
                 "desc": "A comma-separated list of stored fields to return as part of a hit. If no fields are "
                     "specified, no stored fields are included in the response.\n\n"
@@ -456,14 +456,14 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "suggest_field": {
                 "type": StringOrNothingType,
-                "display_name": "Suggest Field",
+                "display_name": "Suggest field",
                 "short_desc": "Field for suggestions",
                 "desc": "Specifies which field to use for suggestions",
                 "example_value": "title",
             },
             "suggest_mode": {
                 "type": StringOrNothingType,
-                "display_name": "Suggest Mode",
+                "display_name": "Suggest mode",
                 "short_desc": "Suggestion mode",
                 "desc": "Specifies the suggest mode. Available options:\n"
                     "- `always`\n"
@@ -475,7 +475,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "suggest_size": {
                 "type": IntOrNothingType,
-                "display_name": "Suggest Size",
+                "display_name": "Suggest size",
                 "short_desc": "Number of suggestions",
                 "desc": "Number of suggestions to return.\n\n"
                     "This parameter can only be used when the `suggest_field` and `suggest_text` query string "
@@ -484,7 +484,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "suggest_text": {
                 "type": StringOrNothingType,
-                "display_name": "Suggest Text",
+                "display_name": "Suggest text",
                 "short_desc": "Text for suggestions",
                 "desc": "The source text for which the suggestions should be returned.\n\n"
                     "This parameter can only be used when the `suggest_field` query string parameter is specified",
@@ -492,7 +492,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "terminate_after_query": {
                 "type": IntOrNothingType,
-                "display_name": "Terminate After Query",
+                "display_name": "Terminate after query",
                 "short_desc": "Max docs per shard",
                 "desc": "Maximum number of documents to collect for each shard. If a query reaches this limit, "
                     "Elasticsearch terminates the query early. Elasticsearch collects documents before sorting.\n\n"
@@ -505,7 +505,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "timeout_query": {
                 "type": StringOrNothingType,
-                "display_name": "Timeout Query",
+                "display_name": "Timeout query",
                 "short_desc": "Shard response timeout",
                 "desc": "Specifies the period of time to wait for a response from each shard. If no response is "
                     "received before the timeout expires, the request fails and returns an error. Defaults to no "
@@ -514,7 +514,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "track_scores": {
                 "type": SoftBoolStringType,
-                "display_name": "Track Scores?",
+                "display_name": "Track scores?",
                 "short_desc": "Calculate scores",
                 "desc": "If `true` (default `false`), calculate and return document scores, even if the scores are "
                     "not used for sorting",
@@ -522,7 +522,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "track_total_hits": {
                 "type": StringOrNothingType,
-                "display_name": "Track Total Hits",
+                "display_name": "Track total hits",
                 "short_desc": "Count matching docs",
                 "desc": "Number of hits matching the query to count accurately (default `\"10000\"`).\n\n"
                     "If `true`, the exact number of hits is returned at the cost of some performance. If `false`, "
@@ -531,7 +531,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "typed_keys": {
                 "type": SoftBoolStringType,
-                "display_name": "Typed Keys?",
+                "display_name": "Typed keys?",
                 "short_desc": "Prefix agg names",
                 "desc": "If `true` (the default), aggregation and suggester names are be prefixed by their "
                     "respective types in the response",
@@ -539,7 +539,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "version_query": {
                 "type": SoftBoolStringType,
-                "display_name": "Version Query?",
+                "display_name": "Version query?",
                 "short_desc": "Return doc version",
                 "desc": "If `true`, returns document version as part of a hit",
                 "example_value": False,
@@ -548,7 +548,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             # body parameters
             "docvalue_fields": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Doc Value Fields",
+                "display_name": "Doc value fields",
                 "short_desc": "Doc value fields array",
                 "desc": "Array of field patterns. The request returns values for field names matching these patterns "
                     "in the `hits.fields` property of the response.\n\n"
@@ -591,7 +591,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "stored_fields": {
                 "type": StringOrNothingType,
-                "display_name": "Stored Fields",
+                "display_name": "Stored fields",
                 "short_desc": "Stored fields list",
                 "desc": "A comma-separated list of stored fields to return as part of a hit. If no fields are "
                     "specified, no stored fields are included in the response.\n\n"
@@ -618,7 +618,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "indices_boost": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Indices Boost",
+                "display_name": "Indices boost",
                 "short_desc": "Index score boost",
                 "desc": "Boosts the `_score` of documents from specified indices.\n\n"
                     "Properties of `indices_boost` objects:\n"
@@ -629,7 +629,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "knn": {
                 "type": AutoType,
-                "display_name": "kNN Query",
+                "display_name": "kNN query",
                 "short_desc": "k-Nearest neighbors",
                 "desc": "Defines the kNN query to run.\n\n"
                     "Properties of `knn` object:\n"
@@ -662,7 +662,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "min_score": {
                 "type": FloatOrNothingType,
-                "display_name": "Min Score",
+                "display_name": "Min score",
                 "short_desc": "Minimum score filter",
                 "desc": "Minimum `_score` for matching documents. Documents with a lower `_score` are not included "
                     "in the search results",
@@ -670,7 +670,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "pit": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Point in Time",
+                "display_name": "Point in time",
                 "short_desc": "PIT for search",
                 "desc": "Limits the search to a point in time (PIT). If you provide a `pit`, you cannot specify a "
                     "`<target>` in the request path.\n\n"
@@ -697,7 +697,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "runtime_mappings": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Runtime Mappings",
+                "display_name": "Runtime mappings",
                 "short_desc": "Runtime field mappings",
                 "desc": "Defines one or more runtime fields in the search request. These fields take precedence over "
                     "mapped fields with the same name.\n\n"
@@ -723,7 +723,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "seq_no_primary_term": {
                 "type": SoftBoolStringType,
-                "display_name": "Seq No Primary Term?",
+                "display_name": "Seq no primary term?",
                 "short_desc": "Return seq_no/primary_term",
                 "desc": "If `true`, returns sequence number and primary term of the last modification of each hit",
                 "example_value": False,
@@ -769,7 +769,7 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
             },
             "terminate_after": {
                 "type": IntOrNothingType,
-                "display_name": "Terminate After",
+                "display_name": "Terminate after",
                 "short_desc": "Max docs to collect",
                 "desc": "Maximum number of documents to collect for each shard. If a query reaches "
                     "this limit, Elasticsearch terminates the query early. Elasticsearch collects documents before "

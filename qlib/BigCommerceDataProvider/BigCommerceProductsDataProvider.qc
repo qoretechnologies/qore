@@ -61,7 +61,7 @@ public class BigCommerceProductsDataProvider inherits BigCommerceDataProviderBas
                     "parameter",
             },
             "name_like": <DataProviderOptionInfo>{
-                "display_name": "Name (Like)",
+                "display_name": "Name (like)",
                 "short_desc": "Filter by partial name match",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by partial product name match; maps to BigCommerce `name:like` "
@@ -105,14 +105,14 @@ public class BigCommerceProductsDataProvider inherits BigCommerceDataProviderBas
                     "BigCommerce `categories:in` query parameter",
             },
             "is_visible": <DataProviderOptionInfo>{
-                "display_name": "Is Visible",
+                "display_name": "Is visible",
                 "short_desc": "Filter by visibility",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "Filter by product visibility on the storefront; maps to BigCommerce "
                     "`is_visible` query parameter",
             },
             "date_modified_min": <DataProviderOptionInfo>{
-                "display_name": "Date Modified (Min)",
+                "display_name": "Date modified (min)",
                 "short_desc": "Filter by minimum modification date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Filter products modified on or after this date; maps to BigCommerce "

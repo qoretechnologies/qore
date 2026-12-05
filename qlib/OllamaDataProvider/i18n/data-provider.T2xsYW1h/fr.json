@@ -416,7 +416,7 @@
           "message": "Outil"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "Appels d'outil"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -476,7 +476,7 @@
           "message": "Seuil de coupure d'échantillonnage nucleus."
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Séquences d'arrêt"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.short_desc": {
@@ -572,7 +572,7 @@
           "message": "Lorsque `True` (par défaut), les entrées plus longues que la fenêtre de contexte du modèle sont tronquées. Lorsque `False`, la requête génère une erreur à la place."
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3B0aW9ucw.display_name": {
-          "source": "Model Options",
+          "source": "Model options",
           "message": "Options du modèle"
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3B0aW9ucw.short_desc": {
@@ -584,7 +584,7 @@
           "message": "Hash d'options d'exécution spécifiques au modèle. Extension propre à Ollama ; les clés courantes incluent `num_ctx`, `num_thread`."
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.a2VlcF9hbGl2ZQ.display_name": {
-          "source": "Keep Alive",
+          "source": "Keep alive",
           "message": "Keep Alive"
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.a2VlcF9hbGl2ZQ.short_desc": {

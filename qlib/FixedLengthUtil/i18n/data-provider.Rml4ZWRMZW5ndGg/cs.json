@@ -28,7 +28,7 @@
           "message": "Číst souborová data s pevnou délkou ze zadaného umístění souboru"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "Input Location",
+          "source": "Input location",
           "message": "Vstupní umístění"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Cesta k datům s pevnou délkou; vzájemně se vylučuje s „stream“; překládá se voláním [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3BlYw.display_name": {
-          "source": "Record Descriptions",
+          "source": "Record descriptions",
           "message": "Popisy záznamů"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3BlYw.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Hash specifikace záznamu s pevnou délkou"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.display_name": {
-          "source": "Input Stream",
+          "source": "Input stream",
           "message": "Vstupní proud"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Výchozí formát data pro parsování polí `date`; více informací o této možnosti viz [Date Mask Format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_mask) (např. `DD/MM/YYYY HH:mm:SS`)"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Input Character Encoding",
+          "source": "Input character encoding",
           "message": "Vstupní kódování znaků"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2Rpbmc.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Kódování znaků pro vstupní soubor (a výstupní data)"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "Chyby kódování"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Co dává vstupní text, který není platný ve svém kódování znaků: `raise` (výchozí) vyvolá chybu `INVALID-ENCODING`, `latin1` přečte neplatný text (u dat čtených po řádcích celý řádek) jako `ISO-8859-1` a `keep` jej ponechá ve vstupním kódování bez kontroly"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "Vyvolat chybu"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -116,7 +116,7 @@
           "message": "Číst neplatný text (u dat čtených po řádcích celý řádek) jako `ISO-8859-1` s jeho bajty"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "Ponechat bez kontroly"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -124,7 +124,7 @@
           "message": "Ponechat text ve vstupním kódování tak, jak byl přečten, bez kontroly"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
+          "source": "End of line chars",
           "message": "Znaky konce řádku"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW9s.short_desc": {
@@ -136,7 +136,7 @@
           "message": "Znaky konce řádku; pokud nejsou zadány, budou automaticky detekovány"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.aWdub3JlX2VtcHR5.display_name": {
-          "source": "Ignore Empty Lines",
+          "source": "Ignore empty lines",
           "message": "Ignorovat prázdné řádky"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.aWdub3JlX2VtcHR5.short_desc": {
@@ -160,7 +160,7 @@
           "message": "Výchozí formát pro pole `int`, `float` a `number` jako řetězec udávající oddělovač tisíců následovaný oddělovačem desetinných míst (např. `.,` pro čísla kontinentálního evropského stylu)"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.dGltZXpvbmU.display_name": {
-          "source": "Timezone Region",
+          "source": "Timezone region",
           "message": "Oblast časového pásma"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.dGltZXpvbmU.short_desc": {
@@ -184,7 +184,7 @@
           "message": "Zapsat souborová data s pevnou délkou do zadaného umístění souboru"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "Output Path",
+          "source": "Output path",
           "message": "Výstupní cesta"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.cGF0aA.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Cesta k datům s pevnou délkou; vzájemně se vylučuje s „stream“; výstupní umístění je zpracováno voláním [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3BlYw.display_name": {
-          "source": "Record Descriptions",
+          "source": "Record descriptions",
           "message": "Popisy záznamů"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3BlYw.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Hash specifikace záznamu s pevnou délkou"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.display_name": {
-          "source": "Output Stream",
+          "source": "Output stream",
           "message": "Výstupní proud"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Výchozí maska pro formátování výstupních hodnot `date`; více informací viz [Date Formatting Codes](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting)"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Kódování znaků"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Výstupní kódování znaků pro data"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
+          "source": "End of line chars",
           "message": "Znaky konce řádku"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZW9s.short_desc": {
@@ -256,7 +256,7 @@
           "message": "Znaky konce řádku nebo záznamu; pokud nejsou zadány, použije se výchozí standard platformy"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZmlsZV9mbGFncw.display_name": {
-          "source": "File Flags",
+          "source": "File flags",
           "message": "Příznaky souboru"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZmlsZV9mbGFncw.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Dodatečné příznaky otevření souboru pro zápis; ve výchozím nastavení se používá `O_WRONLY | O_CREAT`; použijte `O_EXCL` k zajištění nepřepsání cíle, `O_TRUNC` k nahrazení existujícího souboru nebo `O_APPEND` k připojení k existujícímu souboru"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Output Number Format",
+          "source": "Output number format",
           "message": "Formát výstupního čísla"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Výchozí výstupní formát pro pole `int`, `float` a `number`; jedná se o formátovací řetězec čísla s 1 až 3 poli následovně: *<oddělovač_tisíců>*[*<desetinný_oddělovač>*[*<desetinná_místa>*]]; např.: `\".,3\"` (= `.` pro oddělovač tisíců, `,` pro desetinný oddělovač a 3 číslice za desetinnou čárkou)"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.dHJ1bmNhdGU.display_name": {
-          "source": "Truncate Long Fields",
+          "source": "Truncate long fields",
           "message": "Zkrátit dlouhá pole"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.dHJ1bmNhdGU.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Určuje, zda zkrátit hodnotu výstupního pole, pokud je větší než její zadaná `length`; výchozí hodnota je `false`"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.dGFiMnNwYWNl.display_name": {
-          "source": "Convert Tabs to Spaces",
+          "source": "Convert tabs to spaces",
           "message": "Převést tabulátory na mezery"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.dGFiMnNwYWNl.short_desc": {

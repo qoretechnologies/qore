@@ -71,7 +71,7 @@ public class DbTablesDataProvider inherits DbDataProviderBase {
                 "desc": "Sets a hash of indexes keyed by index name",
             },
             "foreign_constraints": <DataProviderOptionInfo>{
-                "display_name": "Foreign Constraints",
+                "display_name": "Foreign constraints",
                 "short_desc": "Sets a hash of foreign constraints keyed by foreign constraint name",
                 "type": new DbForeignConstraintsDataType(),
                 "desc": "Sets a hash of foreign constraints keyed by foreign constraint name",

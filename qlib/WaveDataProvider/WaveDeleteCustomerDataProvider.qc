@@ -50,7 +50,7 @@ public class WaveDeleteCustomerResponseDataType inherits HashDataType {
         const Fields = {
             "didSucceed": {
                 "type": BoolType,
-                "display_name": "Did Succeed",
+                "display_name": "Did succeed",
                 "short_desc": "Whether the deletion succeeded",
                 "desc": "Whether the customer deletion succeeded",
             },

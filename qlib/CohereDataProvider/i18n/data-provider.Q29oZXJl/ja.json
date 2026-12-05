@@ -992,7 +992,7 @@
           "message": "生成するトークンの最大数。"
         },
         "app.Q29oZXJl.action.Y2hhdA.option.c3RvcF9zZXF1ZW5jZXM.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "停止シーケンス"
         },
         "app.Q29oZXJl.action.Y2hhdA.option.c3RvcF9zZXF1ZW5jZXM.short_desc": {
@@ -1236,11 +1236,11 @@
           "message": "モデルに渡される入力のタイプを指定します。モデル v3 以降を埋め込む場合に必要です。\n\n- `\"search_document\"`: 検索ユースケースのベクトル データベースに保存された埋め込みに使用されます。\n- `\"search_query\"`: 関連するドキュメントを見つけるためにベクター DB に対して実行される検索クエリの埋め込みに使用されます。\n- `\"classification\"`: テキスト分類子を通過した埋め込みに使用されます。\n- `\"clustering\"`: クラスタリング アルゴリズムを通じて実行される埋め込みに使用されます。\n- `\"image\"`: 画像入力による埋め込みに使用されます。"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9kb2N1bWVudA.display_name": {
-          "source": "Search Document - text to be indexed",
+          "source": "Search document - text to be indexed",
           "message": "Search Document - インデックス作成対象のテキスト"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9xdWVyeQ.display_name": {
-          "source": "Search Query - user query",
+          "source": "Search query - user query",
           "message": "Search Query - ユーザーのクエリ"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOmNsYXNzaWZpY2F0aW9u.display_name": {
@@ -1364,11 +1364,11 @@
           "message": "フロート"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.allowed-value.c3RyaW5nOmludDg.display_name": {
-          "source": "Signed 8-Bit Integer",
+          "source": "Signed 8-bit integer",
           "message": "符号付き 8 ビット整数"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.allowed-value.c3RyaW5nOnVpbnQ4.display_name": {
-          "source": "Unsigned 8-Bit Integer",
+          "source": "Unsigned 8-bit integer",
           "message": "符号なし 8 ビット整数"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
@@ -1376,7 +1376,7 @@
           "message": "バイナリ"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.allowed-value.c3RyaW5nOnViaW5hcnk.display_name": {
-          "source": "Unsigned Binary",
+          "source": "Unsigned binary",
           "message": "署名なしバイナリ"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.dHJ1bmNhdGU.display_name": {
@@ -1916,7 +1916,7 @@
           "message": "応答内のページデータの形式を選択します。既定値は `\"markdown\"` です。\n\n- `\"markdown\"`: 各ページに Markdown コンテンツを含めます。表は HTML として埋め込まれ、画像は `![<description>](<image_id>)` で参照されます。対応する情報は `page.markdown.images` に格納されます。\n- `\"blocks\"`: 各ページにテキスト、画像、表の領域を順序付きの `blocks` 配列として含めます。取得できる場合は境界ボックスも含めます。"
         },
         "app.Q29oZXJl.action.cGFyc2U.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOmJsb2Nrcw.display_name": {
-          "source": "Structured Blocks",
+          "source": "Structured blocks",
           "message": "構造化ブロック"
         },
         "app.Q29oZXJl.action.cGFyc2U.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOm1hcmtkb3du.display_name": {
@@ -2052,7 +2052,7 @@
           "message": "文字起こしする音声ファイル オブジェクト。サポートされているファイル拡張子は、flac、mp3、mpeg、mpga、ogg、および wav です。"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -2196,7 +2196,7 @@
           "message": "アップロードするファイル"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.ZGF0YQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.ZGF0YQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -2328,7 +2328,7 @@
           "message": "アップロードするオプションの評価ファイル"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.ZXZhbF9kYXRh.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.ZXZhbF9kYXRh.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -2472,51 +2472,51 @@
           "message": "データの検証に使用されるデータセット タイプ。唯一の有効なタイプは、Embed Jobs API と組み合わせて使用される `embed-input` です。: データセットのタイプ"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmVtYmVkLWlucHV0.display_name": {
-          "source": "Embed Input",
+          "source": "Embed input",
           "message": "入力を埋め込む"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmVtYmVkLXJlc3VsdA.display_name": {
-          "source": "Embed Result",
+          "source": "Embed result",
           "message": "結果を埋め込む"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmNsdXN0ZXItcmVzdWx0.display_name": {
-          "source": "Cluster Result",
+          "source": "Cluster result",
           "message": "クラスタ結果"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmNsdXN0ZXItb3V0bGllcnM.display_name": {
-          "source": "Cluster Outliers",
+          "source": "Cluster outliers",
           "message": "クラスターの外れ値"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOnJlcmFua2VyLWZpbmV0dW5lLWlucHV0.display_name": {
-          "source": "Reranker Finetune Input",
+          "source": "Reranker finetune input",
           "message": "リランカーファインチューン入力"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOnNpbmdsZS1sYWJlbC1jbGFzc2lmaWNhdGlvbi1maW5ldHVuZS1pbnB1dA.display_name": {
-          "source": "Single Label Classification Finetune Input",
+          "source": "Single label classification finetune input",
           "message": "単一ラベル分類入力の微調整"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmNoYXQtZmluZXR1bmUtaW5wdXQ.display_name": {
-          "source": "Chat Finetune Input",
+          "source": "Chat finetune input",
           "message": "チャット微調整入力"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOm11bHRpLWxhYmVsLWNsYXNzaWZpY2F0aW9uLWZpbmV0dW5lLWlucHV0.display_name": {
-          "source": "Multi Label Classification Finetune Input",
+          "source": "Multi label classification finetune input",
           "message": "マルチラベル分類入力の微調整"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmJhdGNoLWNoYXQtaW5wdXQ.display_name": {
-          "source": "Batch Chat Input",
+          "source": "Batch chat input",
           "message": "バッチチャット入力"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmJhdGNoLW9wZW5haS1jaGF0LWlucHV0.display_name": {
-          "source": "Batch OpenAI Chat Input",
+          "source": "Batch OpenAI chat input",
           "message": "OpenAIチャットのバッチ入力"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmJhdGNoLWVtYmVkLXYyLWlucHV0.display_name": {
-          "source": "Batch Embed V2 Input",
+          "source": "Batch embed V2 input",
           "message": "バッチ埋め込み V2 入力"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmJhdGNoLWNoYXQtdjItaW5wdXQ.display_name": {
-          "source": "Batch Chat V2 Input",
+          "source": "Batch chat V2 input",
           "message": "バッチチャット V2 入力"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.a2VlcF9vcmlnaW5hbF9maWxl.display_name": {
@@ -2628,51 +2628,51 @@
           "message": "データセットタイプによるオプションのフィルター"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmVtYmVkLWlucHV0.display_name": {
-          "source": "Embed Input",
+          "source": "Embed input",
           "message": "入力を埋め込む"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmVtYmVkLXJlc3VsdA.display_name": {
-          "source": "Embed Result",
+          "source": "Embed result",
           "message": "結果を埋め込む"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmNsdXN0ZXItcmVzdWx0.display_name": {
-          "source": "Cluster Result",
+          "source": "Cluster result",
           "message": "クラスタ結果"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmNsdXN0ZXItb3V0bGllcnM.display_name": {
-          "source": "Cluster Outliers",
+          "source": "Cluster outliers",
           "message": "クラスターの外れ値"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOnJlcmFua2VyLWZpbmV0dW5lLWlucHV0.display_name": {
-          "source": "Reranker Finetune Input",
+          "source": "Reranker finetune input",
           "message": "リランカーファインチューン入力"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOnNpbmdsZS1sYWJlbC1jbGFzc2lmaWNhdGlvbi1maW5ldHVuZS1pbnB1dA.display_name": {
-          "source": "Single Label Classification Finetune Input",
+          "source": "Single label classification finetune input",
           "message": "単一ラベル分類入力の微調整"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmNoYXQtZmluZXR1bmUtaW5wdXQ.display_name": {
-          "source": "Chat Finetune Input",
+          "source": "Chat finetune input",
           "message": "チャット微調整入力"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOm11bHRpLWxhYmVsLWNsYXNzaWZpY2F0aW9uLWZpbmV0dW5lLWlucHV0.display_name": {
-          "source": "Multi Label Classification Finetune Input",
+          "source": "Multi label classification finetune input",
           "message": "マルチラベル分類入力の微調整"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmJhdGNoLWNoYXQtaW5wdXQ.display_name": {
-          "source": "Batch Chat Input",
+          "source": "Batch chat input",
           "message": "バッチチャット入力"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmJhdGNoLW9wZW5haS1jaGF0LWlucHV0.display_name": {
-          "source": "Batch OpenAI Chat Input",
+          "source": "Batch OpenAI chat input",
           "message": "OpenAIチャットのバッチ入力"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmJhdGNoLWVtYmVkLXYyLWlucHV0.display_name": {
-          "source": "Batch Embed V2 Input",
+          "source": "Batch embed V2 input",
           "message": "バッチ埋め込み V2 入力"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmJhdGNoLWNoYXQtdjItaW5wdXQ.display_name": {
-          "source": "Batch Chat V2 Input",
+          "source": "Batch chat V2 input",
           "message": "バッチチャット V2 入力"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.YmVmb3Jl.display_name": {
@@ -2900,11 +2900,11 @@
           "message": "モデルに渡される入力のタイプを指定します。モデル v3 以降を埋め込む場合に必要です。\n\n- `\"search_document\"`: 検索ユースケースのベクトル データベースに保存された埋め込みに使用されます。\n- `\"search_query\"`: 関連するドキュメントを見つけるためにベクター DB に対して実行される検索クエリの埋め込みに使用されます。\n- `\"classification\"`: テキスト分類子を通過した埋め込みに使用されます。\n- `\"clustering\"`: クラスタリング アルゴリズムを通じて実行される埋め込みに使用されます。\n- `\"image\"`: 画像入力による埋め込みに使用されます。"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9kb2N1bWVudA.display_name": {
-          "source": "Search Document - text to be indexed",
+          "source": "Search document - text to be indexed",
           "message": "Search Document - インデックス作成対象のテキスト"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9xdWVyeQ.display_name": {
-          "source": "Search Query - user query",
+          "source": "Search query - user query",
           "message": "Search Query - ユーザーのクエリ"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOmNsYXNzaWZpY2F0aW9u.display_name": {

@@ -51,7 +51,7 @@ public class SquareRefundsDataProvider inherits SquareDataProviderBase {
                 "desc": "Filter by refund ID for single record lookup",
             },
             "begin_time": <DataProviderOptionInfo>{
-                "display_name": "Begin Time",
+                "display_name": "Begin time",
                 "short_desc": "Filter by start time",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Return refunds created at or after this timestamp",

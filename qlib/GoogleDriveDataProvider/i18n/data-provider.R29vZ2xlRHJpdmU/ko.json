@@ -388,7 +388,7 @@
           "message": "이 MIME 유형의 파일만 일치시킵니다. 폴더를 나열하려면 `application/vnd.google-apps.folder`을(를) 사용하세요."
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.display_name": {
-          "source": "Include Trashed",
+          "source": "Include trashed",
           "message": "휴지통 파일 포함"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Drive `orderBy` 표현식 형태의 결과 정렬 순서"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive ID",
+          "source": "Shared drive ID",
           "message": "공유 드라이브 ID"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.ZHJpdmVfaWQ.short_desc": {
@@ -460,7 +460,7 @@
           "message": "사용자가 소유하거나 사용자에게 직접 공유된 자체 `My Drive` 내의 파일"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.display_name": {
-          "source": "One Shared Drive",
+          "source": "One shared drive",
           "message": "단일 공유 드라이브"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.short_desc": {
@@ -472,7 +472,7 @@
           "message": "`drive_id`에 지정된 공유 드라이브에 저장된 파일입니다. 반드시 설정해야 합니다."
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.display_name": {
-          "source": "My Drive and All Shared Drives",
+          "source": "My Drive and all shared drives",
           "message": "내 드라이브 및 모든 공유 드라이브"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.short_desc": {
@@ -496,7 +496,7 @@
           "message": "사용자의 전체 도메인과 공유된 파일입니다. Google Workspace 계정이 필요합니다."
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.display_name": {
-          "source": "Include Shared Drives",
+          "source": "Include shared drives",
           "message": "공유 드라이브 포함"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.short_desc": {
@@ -604,7 +604,7 @@
           "message": "내보낼 Google 네이티브 문서의 Drive 식별자"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.display_name": {
-          "source": "Export Format",
+          "source": "Export format",
           "message": "내보내기 형식"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.short_desc": {
@@ -628,7 +628,7 @@
           "message": "PDF(Portable Document Format), Docs, Sheets 및 Slides에서 사용 가능"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC53b3JkcHJvY2Vzc2luZ21sLmRvY3VtZW50.display_name": {
-          "source": "Word Document (docx)",
+          "source": "Word document (docx)",
           "message": "Word 문서 (docx)"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC53b3JkcHJvY2Vzc2luZ21sLmRvY3VtZW50.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Microsoft Word `docx` 문서, Docs에서 사용 가능"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5zcHJlYWRzaGVldG1sLnNoZWV0.display_name": {
-          "source": "Excel Workbook (xlsx)",
+          "source": "Excel workbook (xlsx)",
           "message": "Excel 통합 문서 (xlsx)"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5zcHJlYWRzaGVldG1sLnNoZWV0.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Microsoft Excel `xlsx` 통합 문서, Sheets에서 사용 가능"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5wcmVzZW50YXRpb25tbC5wcmVzZW50YXRpb24.display_name": {
-          "source": "PowerPoint Presentation (pptx)",
+          "source": "PowerPoint presentation (pptx)",
           "message": "PowerPoint 프레젠테이션 (pptx)"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5wcmVzZW50YXRpb25tbC5wcmVzZW50YXRpb24.short_desc": {
@@ -676,7 +676,7 @@
           "message": "쉼표로 구분된 값(CSV), Sheets에서 사용 가능하며 첫 번째 시트만 내보냅니다"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOnRleHQvcGxhaW4.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "일반 텍스트"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOnRleHQvcGxhaW4.short_desc": {
@@ -712,7 +712,7 @@
           "message": "이름, 콘텐츠 및 MIME 유형을 포함하여 업로드할 파일"
         },
         "app.R29vZ2xlRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.R29vZ2xlRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -964,7 +964,7 @@
           "message": "대체 콘텐츠"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVwbGFjZS1maWxl.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVwbGFjZS1maWxl.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "새 폴더의 이름"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2ZvbGRlcl9pZA.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "상위 폴더 ID"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2ZvbGRlcl9pZA.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "복사할 파일의 Drive 식별자"
         },
         "app.R29vZ2xlRHJpdmU.action.Y29weS1maWxl.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "새 이름"
         },
         "app.R29vZ2xlRHJpdmU.action.Y29weS1maWxl.option.bmFtZQ.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "이름을 변경할 파일의 Drive 식별자입니다. 파일의 ID, 위치 및 공유 설정은 유지됩니다"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVuYW1lLWZpbGU.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "새 이름"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVuYW1lLWZpbGU.option.bmFtZQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "삭제할 파일의 Drive 식별자"
         },
         "app.R29vZ2xlRHJpdmU.action.ZGVsZXRlLWZpbGU.option.cGVybWFuZW50bHlfZGVsZXRl.display_name": {
-          "source": "Permanently Delete",
+          "source": "Permanently delete",
           "message": "영구 삭제"
         },
         "app.R29vZ2xlRHJpdmU.action.ZGVsZXRlLWZpbGU.option.cGVybWFuZW50bHlfZGVsZXRl.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "파일을 조회하고 변경할 수 있습니다"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.dHlwZQ.display_name": {
-          "source": "Grantee Type",
+          "source": "Grantee type",
           "message": "권한 부여 대상 유형"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.dHlwZQ.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "액세스 권한을 부여할 도메인입니다. `type`이(가) `domain`일 때 필요합니다"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.c2VuZF9ub3RpZmljYXRpb24.display_name": {
-          "source": "Send Notification",
+          "source": "Send notification",
           "message": "알림 보내기"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.c2VuZF9ub3RpZmljYXRpb24.short_desc": {
@@ -1504,7 +1504,7 @@
           "message": "바로가기의 이름입니다. 가리키는 파일의 이름과 일치할 필요는 없습니다"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXNob3J0Y3V0.option.dGFyZ2V0X2lk.display_name": {
-          "source": "Target File ID",
+          "source": "Target file ID",
           "message": "대상 파일 ID"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXNob3J0Y3V0.option.dGFyZ2V0X2lk.short_desc": {
@@ -1780,7 +1780,7 @@
           "message": "이 MIME 유형의 파일만 일치시킵니다. 폴더를 읽으려면 `application/vnd.google-apps.folder`을(를) 사용하세요."
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.display_name": {
-          "source": "Include Trashed",
+          "source": "Include trashed",
           "message": "휴지통 파일 포함"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "Drive `orderBy` 표현식 형태의 결과 정렬 순서"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive",
+          "source": "Shared drive",
           "message": "공유 드라이브"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.ZHJpdmVfaWQ.short_desc": {
@@ -1852,7 +1852,7 @@
           "message": "사용자가 소유하거나 사용자에게 직접 공유된 자체 `My Drive` 내의 파일"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.display_name": {
-          "source": "One Shared Drive",
+          "source": "One shared drive",
           "message": "단일 공유 드라이브"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "`drive_id`에 지정된 공유 드라이브에 저장된 파일입니다. 반드시 설정해야 합니다."
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.display_name": {
-          "source": "My Drive and All Shared Drives",
+          "source": "My Drive and all shared drives",
           "message": "내 드라이브 및 모든 공유 드라이브"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "사용자의 전체 도메인과 공유된 파일입니다. Google Workspace 계정이 필요합니다."
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.display_name": {
-          "source": "Include Shared Drives",
+          "source": "Include shared drives",
           "message": "공유 드라이브 포함"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.short_desc": {
@@ -1948,7 +1948,7 @@
           "message": "이 폴더에 직접 보관된 항목만 보고합니다.\n\nDrive의 변경 피드는 드라이브 전체를 다루며 서버에서 범위를 좁힐 수 없으므로, 가져오는 항목 대신 도착하는 항목을 필터링합니다. 연결에서 볼 수 있는 모든 것을 모니터링하려면 설정하지 않은 상태로 두세요"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive ID",
+          "source": "Shared drive ID",
           "message": "공유 드라이브 ID"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.short_desc": {
@@ -1996,7 +1996,7 @@
           "message": "이 폴더에 직접 보관된 항목만 보고합니다.\n\nDrive의 변경 피드는 드라이브 전체를 다루며 서버에서 범위를 좁힐 수 없으므로, 가져오는 항목 대신 도착하는 항목을 필터링합니다. 연결에서 볼 수 있는 모든 것을 모니터링하려면 설정하지 않은 상태로 두세요"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive ID",
+          "source": "Shared drive ID",
           "message": "공유 드라이브 ID"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.short_desc": {

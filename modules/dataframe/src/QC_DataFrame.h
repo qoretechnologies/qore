@@ -264,6 +264,9 @@ public:
     //! Returns the names of the memory pool backends of the Arrow library
     DLLLOCAL static QoreListNode* getArrowMemoryBackends();
 
+    //! Returns the canonical names of the Parquet compression codecs supported by the linked Arrow library
+    DLLLOCAL static QoreListNode* getParquetCompressionCodecs();
+
     // --- ML Integration ---
 
     //! Extract numeric columns as a matrix (list of row lists)

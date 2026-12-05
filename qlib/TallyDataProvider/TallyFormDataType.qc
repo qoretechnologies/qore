@@ -35,7 +35,7 @@ public class TallyFormDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "name": {
-                "display_name": "Form Name",
+                "display_name": "Form name",
                 "short_desc": "The name of the form",
                 "desc": "The display name of the form",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -59,13 +59,13 @@ public class TallyFormDataType inherits HashDataType {
                 ),
             },
             "numberOfSubmissions": {
-                "display_name": "Number of Submissions",
+                "display_name": "Number of submissions",
                 "short_desc": "Total submission count",
                 "desc": "The total number of submissions for this form",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "isClosed": {
-                "display_name": "Is Closed",
+                "display_name": "Is closed",
                 "short_desc": "Whether the form is closed",
                 "desc": "`True` if the form is closed and no longer accepting submissions",
                 "type": AbstractDataProviderTypeMap."*bool",

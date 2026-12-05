@@ -51,7 +51,7 @@ public class BigCommerceOrderDataType inherits HashDataType {
                 "desc": "Date/time the order was last modified",
             },
             "date_shipped": {
-                "display_name": "Date Shipped",
+                "display_name": "Date shipped",
                 "type": SoftDateOrNothingType,
                 "desc": "Date/time the order was shipped",
             },
@@ -86,12 +86,12 @@ public class BigCommerceOrderDataType inherits HashDataType {
                 "desc": "Total including tax",
             },
             "items_total": {
-                "display_name": "Items Total",
+                "display_name": "Items total",
                 "type": SoftIntOrNothingType,
                 "desc": "Total number of items in the order",
             },
             "items_shipped": {
-                "display_name": "Items Shipped",
+                "display_name": "Items shipped",
                 "type": SoftIntOrNothingType,
                 "desc": "Number of items shipped",
             },
@@ -121,12 +121,12 @@ public class BigCommerceOrderDataType inherits HashDataType {
                 "desc": "IP address of the customer",
             },
             "staff_notes": {
-                "display_name": "Staff Notes",
+                "display_name": "Staff notes",
                 "type": SoftStringOrNothingType,
                 "desc": "Internal staff notes",
             },
             "customer_message": {
-                "display_name": "Customer Message",
+                "display_name": "Customer message",
                 "type": SoftStringOrNothingType,
                 "desc": "Message from the customer",
             },

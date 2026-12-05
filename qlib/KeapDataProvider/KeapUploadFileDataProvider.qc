@@ -38,7 +38,7 @@ public class KeapUploadFileRequestDataType inherits HashDataType {
             },
             "file_data": {
                 "type": StringType,
-                "display_name": "File Data",
+                "display_name": "File data",
                 "short_desc": "Base64-encoded file data",
                 "desc": "Base64-encoded file data",
                 "required": True,

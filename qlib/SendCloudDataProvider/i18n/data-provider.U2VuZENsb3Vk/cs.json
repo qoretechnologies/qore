@@ -376,7 +376,7 @@
           "message": "Filtrovat zásilky podle sledovacího čísla dopravce"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.ZXh0ZXJuYWxfcmVmZXJlbmNl.display_name": {
-          "source": "External Reference",
+          "source": "External reference",
           "message": "Externí reference"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.ZXh0ZXJuYWxfcmVmZXJlbmNl.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Filtrovat zásilky podle pole `external_reference` zadaného obchodníkem"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.cGFyY2VsX3N0YXR1cw.display_name": {
-          "source": "Parcel Status",
+          "source": "Parcel status",
           "message": "Stav zásilky"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.cGFyY2VsX3N0YXR1cw.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Číselné ID stavu zásilky SendCloud pro filtrování"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.YW5ub3VuY2VkX2FmdGVy.display_name": {
-          "source": "Announced After",
+          "source": "Announced after",
           "message": "Oznámeno po"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.YW5ub3VuY2VkX2FmdGVy.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Vrátit pouze zásilky oznámené dopravci k tomuto časovému údaji nebo po něm"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.dXBkYXRlZF9hZnRlcg.display_name": {
-          "source": "Updated After",
+          "source": "Updated after",
           "message": "Aktualizováno po"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.dXBkYXRlZF9hZnRlcg.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Volitelný název společnosti příjemce"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.YWRkcmVzcw.display_name": {
-          "source": "Street Address",
+          "source": "Street address",
           "message": "Ulice a číslo popisné"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.YWRkcmVzcw.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Číslo bytu/kanceláře nebo doplňující informace k adrese příjemce"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.aG91c2VfbnVtYmVy.display_name": {
-          "source": "House Number",
+          "source": "House number",
           "message": "Číslo domu"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.aG91c2VfbnVtYmVy.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Dvoupísmenný ISO kód země příjemce"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y291bnRyeV9zdGF0ZQ.display_name": {
-          "source": "State / Region",
+          "source": "State / region",
           "message": "Stát / Region"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y291bnRyeV9zdGF0ZQ.short_desc": {
@@ -788,7 +788,7 @@
           "message": "Celková hodnota objednávky jako desetinné číslo v textovém formátu; spárujte s `total_order_value_currency`"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.dG90YWxfb3JkZXJfdmFsdWVfY3VycmVuY3k.display_name": {
-          "source": "Order Value Currency",
+          "source": "Order value currency",
           "message": "Měna hodnoty objednávky"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.dG90YWxfb3JkZXJfdmFsdWVfY3VycmVuY3k.short_desc": {
@@ -800,7 +800,7 @@
           "message": "Měna hodnoty objednávky (např. EUR, USD)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.c2hpcHBpbmdfbWV0aG9k.display_name": {
-          "source": "Shipping Method",
+          "source": "Shipping method",
           "message": "Způsob dopravy"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.c2hpcHBpbmdfbWV0aG9k.short_desc": {
@@ -836,7 +836,7 @@
           "message": "ID značky přidružené k tomuto balíku (musí být propojeno se zvolenou adresou odesílatele)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cmVxdWVzdF9sYWJlbA.display_name": {
-          "source": "Request Label",
+          "source": "Request label",
           "message": "Vyžádat štítek"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cmVxdWVzdF9sYWJlbA.short_desc": {
@@ -848,7 +848,7 @@
           "message": "Pokud je `True`, zásilka je ohlášena dopravci a štítek je okamžitě vygenerován"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.YXBwbHlfc2hpcHBpbmdfcnVsZXM.display_name": {
-          "source": "Apply Shipping Rules",
+          "source": "Apply shipping rules",
           "message": "Použít pravidla dopravy"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.YXBwbHlfc2hpcHBpbmdfcnVsZXM.short_desc": {
@@ -860,7 +860,7 @@
           "message": "Pokud je nastaveno na `True`, SendCloud použije nakonfigurovaná pravidla dopravy pro výběr způsobu dopravy"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.dG9fc2VydmljZV9wb2ludA.display_name": {
-          "source": "Destination Service Point",
+          "source": "Destination service point",
           "message": "Cílové výdejní místo"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.dG9fc2VydmljZV9wb2ludA.short_desc": {
@@ -872,7 +872,7 @@
           "message": "ID výdejního místa, na které bude zásilka doručena (pro zásilky na výdejní místo)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.dG9fcG9zdF9udW1iZXI.display_name": {
-          "source": "Post Number",
+          "source": "Post number",
           "message": "Poštovní číslo"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.dG9fcG9zdF9udW1iZXI.short_desc": {
@@ -896,7 +896,7 @@
           "message": "Pokud je `True`, označí tuto zásilku jako vrácenou zásilku"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19pbnZvaWNlX25y.display_name": {
-          "source": "Customs Invoice Number",
+          "source": "Customs invoice number",
           "message": "Číslo celní faktury"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19pbnZvaWNlX25y.short_desc": {
@@ -908,7 +908,7 @@
           "message": "Číslo faktury, které má být uvedeno na celním prohlášení (mezinárodní zásilky)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19zaGlwbWVudF90eXBl.display_name": {
-          "source": "Customs Shipment Type",
+          "source": "Customs shipment type",
           "message": "Typ celní zásilky"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19zaGlwbWVudF90eXBl.short_desc": {
@@ -936,7 +936,7 @@
           "message": "Dokumenty"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19zaGlwbWVudF90eXBl.allowed-value.aW50OjI.display_name": {
-          "source": "Commercial Goods",
+          "source": "Commercial goods",
           "message": "Obchodní zboží"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19zaGlwbWVudF90eXBl.allowed-value.aW50OjI.desc": {
@@ -944,7 +944,7 @@
           "message": "Obchodní zboží"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19zaGlwbWVudF90eXBl.allowed-value.aW50OjM.display_name": {
-          "source": "Commercial Sample",
+          "source": "Commercial sample",
           "message": "Obchodní vzorek"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19zaGlwbWVudF90eXBl.allowed-value.aW50OjM.desc": {
@@ -952,7 +952,7 @@
           "message": "Obchodní vzorek"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19zaGlwbWVudF90eXBl.allowed-value.aW50OjQ.display_name": {
-          "source": "Returned Goods",
+          "source": "Returned goods",
           "message": "Vrácené zboží"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19zaGlwbWVudF90eXBl.allowed-value.aW50OjQ.desc": {
@@ -960,7 +960,7 @@
           "message": "Vrácené zboží"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.display_name": {
-          "source": "Parcel Items",
+          "source": "Parcel items",
           "message": "Položky zásilky"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.short_desc": {
@@ -984,7 +984,7 @@
           "message": "Popis položky, jak bude uveden na deklaraci celního příjmu"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.aHNfY29kZQ.display_name": {
-          "source": "HS Code",
+          "source": "HS code",
           "message": "HS kód"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.aHNfY29kZQ.short_desc": {
@@ -996,7 +996,7 @@
           "message": "Harmonizovaný systém (dovozní tarif) kód položky"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.bWlkX2NvZGU.display_name": {
-          "source": "MID Code",
+          "source": "MID code",
           "message": "Kód MID"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.bWlkX2NvZGU.short_desc": {
@@ -1056,7 +1056,7 @@
           "message": "Počet jednotek tohoto položky obsažených v zásilce"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.cmV0dXJuX21lc3NhZ2U.display_name": {
-          "source": "Return Message",
+          "source": "Return message",
           "message": "Vrátit zprávu"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.cmV0dXJuX21lc3NhZ2U.short_desc": {
@@ -1068,7 +1068,7 @@
           "message": "Zákaznická zpráva vysvětlující důvod vrácení"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.cmV0dXJuX3JlYXNvbg.display_name": {
-          "source": "Return Reason",
+          "source": "Return reason",
           "message": "Důvod vrácení"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.cmV0dXJuX3JlYXNvbg.short_desc": {
@@ -1092,7 +1092,7 @@
           "message": "SKU položky"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.dmFsdWU.display_name": {
-          "source": "Unit Value",
+          "source": "Unit value",
           "message": "Hodnota za jednotku"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.dmFsdWU.short_desc": {
@@ -1104,7 +1104,7 @@
           "message": "Prohlášená hodnota za jednotku (řetězec s desetinným číslem) v měně zásilky"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.d2VpZ2h0.display_name": {
-          "source": "Unit Weight",
+          "source": "Unit weight",
           "message": "Hmotnost za jednotku"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.d2VpZ2h0.short_desc": {
@@ -1116,7 +1116,7 @@
           "message": "Hmotnost jednotky (řetězec s desetinným číslem v kilogramech)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.dG90YWxfaW5zdXJlZF92YWx1ZQ.display_name": {
-          "source": "Total Insured Value",
+          "source": "Total insured value",
           "message": "Celková pojistná hodnota"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.dG90YWxfaW5zdXJlZF92YWx1ZQ.short_desc": {
@@ -1140,7 +1140,7 @@
           "message": "Dodatečná libovolná data obchodníka připojená k balíku"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9uYW1l.display_name": {
-          "source": "Sender Name (Override)",
+          "source": "Sender name (override)",
           "message": "Jméno odesílatele (přepsání)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9uYW1l.short_desc": {
@@ -1152,7 +1152,7 @@
           "message": "Pokud je zadáno, přepíše jméno odesílatele pro tuto zásilku"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9jb21wYW55X25hbWU.display_name": {
-          "source": "Sender Company (Override)",
+          "source": "Sender company (override)",
           "message": "Společnost odesílatele (přepsání)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9jb21wYW55X25hbWU.short_desc": {
@@ -1164,7 +1164,7 @@
           "message": "Pokud je zadáno, přepíše společnost odesílatele pro tento balík"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9hZGRyZXNzXzE.display_name": {
-          "source": "Sender Street (Override)",
+          "source": "Sender street (override)",
           "message": "Ulice odesílatele (přepsání)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9hZGRyZXNzXzE.short_desc": {
@@ -1176,7 +1176,7 @@
           "message": "Pokud je zadáno, přepíše ulici odesílatele pro tento balík"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9hZGRyZXNzXzI.display_name": {
-          "source": "Sender Address 2 (Override)",
+          "source": "Sender address 2 (override)",
           "message": "Adresa odesílatele 2 (přepsání)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9hZGRyZXNzXzI.short_desc": {
@@ -1188,7 +1188,7 @@
           "message": "Pokud je zadáno, přepíše 2. řádek adresy odesílatele pro tento balík"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9ob3VzZV9udW1iZXI.display_name": {
-          "source": "Sender House Number (Override)",
+          "source": "Sender house number (override)",
           "message": "Číslo domu odesílatele (přepsání)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9ob3VzZV9udW1iZXI.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "Pokud je zadáno, přepíše číslo domu odesílatele pro tento balík"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9jaXR5.display_name": {
-          "source": "Sender City (Override)",
+          "source": "Sender city (override)",
           "message": "Město odesílatele (přepsání)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9jaXR5.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "Pokud je zadáno, přepíše město odesílatele pro tento balík"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9wb3N0YWxfY29kZQ.display_name": {
-          "source": "Sender Postal Code (Override)",
+          "source": "Sender postal code (override)",
           "message": "PSČ odesílatele (přepsání)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9wb3N0YWxfY29kZQ.short_desc": {
@@ -1224,7 +1224,7 @@
           "message": "Pokud je zadáno, přepíše poštovní směrovací číslo odesílatele pro tuto zásilku"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9jb3VudHJ5.display_name": {
-          "source": "Sender Country (Override)",
+          "source": "Sender country (override)",
           "message": "Země odesílatele (přepsání)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9jb3VudHJ5.short_desc": {
@@ -1236,7 +1236,7 @@
           "message": "Pokud je zadáno, přepíše zemi odesílatele (ISO 3166-1 alpha-2) pro tento balík"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9jb3VudHJ5X3N0YXRl.display_name": {
-          "source": "Sender State (Override)",
+          "source": "Sender state (override)",
           "message": "Stát odesílatele (přepsání)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9jb3VudHJ5X3N0YXRl.short_desc": {
@@ -1248,7 +1248,7 @@
           "message": "Pokud je zadáno, přepíše stát/region odesílatele pro tento balík"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV90ZWxlcGhvbmU.display_name": {
-          "source": "Sender Phone (Override)",
+          "source": "Sender phone (override)",
           "message": "Telefon odesílatele (přepsání)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV90ZWxlcGhvbmU.short_desc": {
@@ -1260,7 +1260,7 @@
           "message": "Pokud je zadáno, přepíše telefonní číslo odesílatele pro tento balík"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9lbWFpbA.display_name": {
-          "source": "Sender Email (Override)",
+          "source": "Sender email (override)",
           "message": "E-mail odesílatele (přepsání)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9lbWFpbA.short_desc": {
@@ -1272,7 +1272,7 @@
           "message": "Pokud je zadáno, přepíše e-mail odesílatele pro tento balík"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cXVhbnRpdHk.display_name": {
-          "source": "Label Quantity",
+          "source": "Label quantity",
           "message": "Množství štítků"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cXVhbnRpdHk.short_desc": {
@@ -1308,7 +1308,7 @@
           "message": "Číselné ID existující zásilky k aktualizaci"
         },
         "app.U2VuZENsb3Vk.action.dXBkYXRlLXBhcmNlbA.option.cmVxdWVzdF9sYWJlbA.display_name": {
-          "source": "Request Label",
+          "source": "Request label",
           "message": "Vyžádat štítek"
         },
         "app.U2VuZENsb3Vk.action.dXBkYXRlLXBhcmNlbA.option.cmVxdWVzdF9sYWJlbA.short_desc": {
@@ -1320,7 +1320,7 @@
           "message": "Pokud je `True`, ohlásí zásilku dopravci a vygeneruje přepravní štítek"
         },
         "app.U2VuZENsb3Vk.action.dXBkYXRlLXBhcmNlbA.option.c2hpcG1lbnQ.display_name": {
-          "source": "Shipping Method",
+          "source": "Shipping method",
           "message": "Způsob dopravy"
         },
         "app.U2VuZENsb3Vk.action.dXBkYXRlLXBhcmNlbA.option.c2hpcG1lbnQ.short_desc": {
@@ -1332,7 +1332,7 @@
           "message": "Způsob dopravy, který se má zásilce přiřadit před ohlášením — hash s `id` (povinné) a volitelným `name`. Vyžadováno, pokud je `request_label` `True`"
         },
         "app.U2VuZENsb3Vk.action.dXBkYXRlLXBhcmNlbA.option.c2hpcG1lbnQ.field.aWQ.display_name": {
-          "source": "Shipping Method ID",
+          "source": "Shipping method ID",
           "message": "ID způsobu dopravy"
         },
         "app.U2VuZENsb3Vk.action.dXBkYXRlLXBhcmNlbA.option.c2hpcG1lbnQ.field.aWQ.short_desc": {
@@ -1344,7 +1344,7 @@
           "message": "Číselné ID způsobu dopravy použitého pro zásilku"
         },
         "app.U2VuZENsb3Vk.action.dXBkYXRlLXBhcmNlbA.option.c2hpcG1lbnQ.field.bmFtZQ.display_name": {
-          "source": "Shipping Method Name",
+          "source": "Shipping method name",
           "message": "Název způsobu dopravy"
         },
         "app.U2VuZENsb3Vk.action.dXBkYXRlLXBhcmNlbA.option.c2hpcG1lbnQ.field.bmFtZQ.short_desc": {
@@ -1428,7 +1428,7 @@
           "message": "Číselné ID balíku"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.display_name": {
-          "source": "Document Type",
+          "source": "Document type",
           "message": "Typ dokumentu"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.short_desc": {
@@ -1464,7 +1464,7 @@
           "message": "Formulář celního prohlášení CN23"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.allowed-value.c3RyaW5nOmNuMjMtZGVmYXVsdA.display_name": {
-          "source": "CN23 (Default)",
+          "source": "CN23 (default)",
           "message": "CN23 (výchozí)"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.allowed-value.c3RyaW5nOmNuMjMtZGVmYXVsdA.desc": {
@@ -1480,7 +1480,7 @@
           "message": "Formulář mezinárodní průvodky k balíku CP71"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.allowed-value.c3RyaW5nOmNvbW1lcmNpYWwtaW52b2ljZQ.display_name": {
-          "source": "Commercial Invoice",
+          "source": "Commercial invoice",
           "message": "Obchodní faktura"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.allowed-value.c3RyaW5nOmNvbW1lcmNpYWwtaW52b2ljZQ.desc": {
@@ -1488,7 +1488,7 @@
           "message": "Obchodní faktura v PDF"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.allowed-value.c3RyaW5nOmFpci13YXliaWxs.display_name": {
-          "source": "Air Waybill",
+          "source": "Air waybill",
           "message": "Letecký nákladní list"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.allowed-value.c3RyaW5nOmFpci13YXliaWxs.desc": {
@@ -1496,7 +1496,7 @@
           "message": "Dokument leteckého nákladního listu"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.allowed-value.c3RyaW5nOnFy.display_name": {
-          "source": "QR Code",
+          "source": "QR code",
           "message": "QR Code"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.allowed-value.c3RyaW5nOnFy.desc": {
@@ -1552,7 +1552,7 @@
           "message": "Získat seznam způsobů dopravy dostupných ve vašem účtu SendCloud, včetně podrobností o dopravci, úrovních služeb a cílových zemích."
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zaGlwcGluZy1tZXRob2Rz.option.dG9fY291bnRyeQ.display_name": {
-          "source": "To Country",
+          "source": "To country",
           "message": "Cílová země"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zaGlwcGluZy1tZXRob2Rz.option.dG9fY291bnRyeQ.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "Kód cílové země podle ISO 3166-1 alpha-2; vrátí se pouze způsoby s doručením do této země"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zaGlwcGluZy1tZXRob2Rz.option.c2VuZGVyX2FkZHJlc3M.display_name": {
-          "source": "Sender Address",
+          "source": "Sender address",
           "message": "Adresa odesílatele"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zaGlwcGluZy1tZXRob2Rz.option.c2VuZGVyX2FkZHJlc3M.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Vrátit pouze způsoby dopravy dostupné pro zadané ID adresy odesílatele"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zaGlwcGluZy1tZXRob2Rz.option.c2VydmljZV9wb2ludF9pbnB1dA.display_name": {
-          "source": "Service Point Input",
+          "source": "Service point input",
           "message": "Vstup výdejního/podacího místa"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zaGlwcGluZy1tZXRob2Rz.option.c2VydmljZV9wb2ludF9pbnB1dA.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "Pokud je `True`, vrátí se pouze způsoby dopravy podporující vrácení"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zaGlwcGluZy1tZXRob2Rz.option.cHJpY2VfYnJlYWtkb3du.display_name": {
-          "source": "Price Breakdown",
+          "source": "Price breakdown",
           "message": "Rozpis cen"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zaGlwcGluZy1tZXRob2Rz.option.cHJpY2VfYnJlYWtkb3du.short_desc": {
@@ -1744,7 +1744,7 @@
           "message": "Poloměr v metrech kolem výchozího bodu vyhledávání (max. 50000)"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zZXJ2aWNlLXBvaW50cw.option.bmVhcl9wb3N0YWxfY29kZQ.display_name": {
-          "source": "Near Postal Code",
+          "source": "Near postal code",
           "message": "Poblíž PSČ"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zZXJ2aWNlLXBvaW50cw.option.bmVhcl9wb3N0YWxfY29kZQ.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "Zeměpisná délka použitá jako výchozí bod vyhledávání"
         },
         "app.U2VuZENsb3Vk.action.c2VhcmNoLXNlcnZpY2UtcG9pbnRz.option.bmVhcl9wb3N0YWxfY29kZQ.display_name": {
-          "source": "Near Postal Code",
+          "source": "Near postal code",
           "message": "Poblíž PSČ"
         },
         "app.U2VuZENsb3Vk.action.c2VhcmNoLXNlcnZpY2UtcG9pbnRz.option.bmVhcl9wb3N0YWxfY29kZQ.short_desc": {
@@ -1876,7 +1876,7 @@
           "message": "Poštovní směrovací číslo pro vyhledávání výdejních míst v okolí (s vrácením vzdálenosti)"
         },
         "app.U2VuZENsb3Vk.action.c2VhcmNoLXNlcnZpY2UtcG9pbnRz.option.bmVhcl9sYXRpdHVkZQ.display_name": {
-          "source": "Near Latitude",
+          "source": "Near latitude",
           "message": "Blízká zeměpisná šířka"
         },
         "app.U2VuZENsb3Vk.action.c2VhcmNoLXNlcnZpY2UtcG9pbnRz.option.bmVhcl9sYXRpdHVkZQ.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "Zeměpisná šířka, v jejíž blízkosti se mají hledat výdejní a podací místa"
         },
         "app.U2VuZENsb3Vk.action.c2VhcmNoLXNlcnZpY2UtcG9pbnRz.option.bmVhcl9sb25naXR1ZGU.display_name": {
-          "source": "Near Longitude",
+          "source": "Near longitude",
           "message": "Blízká zeměpisná délka"
         },
         "app.U2VuZENsb3Vk.action.c2VhcmNoLXNlcnZpY2UtcG9pbnRz.option.bmVhcl9sb25naXR1ZGU.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "Zeměpisná délka, v jejíž blízkosti se mají hledat výdejní a podací místa"
         },
         "app.U2VuZENsb3Vk.action.c2VhcmNoLXNlcnZpY2UtcG9pbnRz.option.aG91c2VfbnVtYmVy.display_name": {
-          "source": "House Number",
+          "source": "House number",
           "message": "Číslo domu"
         },
         "app.U2VuZENsb3Vk.action.c2VhcmNoLXNlcnZpY2UtcG9pbnRz.option.aG91c2VfbnVtYmVy.short_desc": {
@@ -1968,7 +1968,7 @@
           "message": "Filtrovat vratky, jejichž odchozí zásilka odpovídá zadanému ID"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1yZXR1cm5z.option.Y3JlYXRlZF9hdF9mcm9t.display_name": {
-          "source": "Created From",
+          "source": "Created from",
           "message": "Vytvořeno z"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1yZXR1cm5z.option.Y3JlYXRlZF9hdF9mcm9t.short_desc": {
@@ -1980,7 +1980,7 @@
           "message": "Vrátit pouze záznamy vytvořené k tomuto časovému údaji nebo po něm"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1yZXR1cm5z.option.Y3JlYXRlZF9hdF90bw.display_name": {
-          "source": "Created To",
+          "source": "Created to",
           "message": "Vytvořeno do"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1yZXR1cm5z.option.Y3JlYXRlZF9hdF90bw.short_desc": {
@@ -2040,7 +2040,7 @@
           "message": "Vytvořit v SendCloud novou vratku pro odchozí balík, volitelně včetně údajů o refundaci a seznamu vracených položek."
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.b3V0Z29pbmdfcGFyY2Vs.display_name": {
-          "source": "Outgoing Parcel",
+          "source": "Outgoing parcel",
           "message": "Odchozí balík"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.b3V0Z29pbmdfcGFyY2Vs.short_desc": {
@@ -2052,7 +2052,7 @@
           "message": "ID původního odchozího balíku, který se vrací. Používá se k automatickému odvození adresy vyzvednutí u zákazníka (`from_address` ve vratce v3) a cíle vratky obchodníka (`to_address`)."
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.c2hpcHBpbmdfb3B0aW9uX2NvZGU.display_name": {
-          "source": "Return Shipping Option Code",
+          "source": "Return shipping option code",
           "message": "Kód možnosti dopravy pro vratku"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.c2hpcHBpbmdfb3B0aW9uX2NvZGU.short_desc": {
@@ -2088,7 +2088,7 @@
           "message": "Volitelný hash refundace popisující typ a částku refundace"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVmdW5k.field.cmVmdW5kX3R5cGU.display_name": {
-          "source": "Refund Type",
+          "source": "Refund type",
           "message": "Typ vrácení peněz"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVmdW5k.field.cmVmdW5kX3R5cGU.short_desc": {
@@ -2108,7 +2108,7 @@
           "message": "Peněžní vrácení"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVmdW5k.field.cmVmdW5kX3R5cGU.allowed-value.c3RyaW5nOnN0b3JlX2NyZWRpdA.display_name": {
-          "source": "Store Credit",
+          "source": "Store credit",
           "message": "Kredit v obchodě"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVmdW5k.field.cmVmdW5kX3R5cGU.allowed-value.c3RyaW5nOnN0b3JlX2NyZWRpdA.desc": {
@@ -2124,7 +2124,7 @@
           "message": "Výměna za jiný produkt"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVmdW5k.field.dG90YWxfcmVmdW5k.display_name": {
-          "source": "Total Refund",
+          "source": "Total refund",
           "message": "Celková částka refundace"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVmdW5k.field.dG90YWxfcmVmdW5k.short_desc": {
@@ -2184,7 +2184,7 @@
           "message": "Počet jednotek tohoto produktu, které jsou vraceny"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cHJvZHVjdHM.field.cmV0dXJuX21lc3NhZ2U.display_name": {
-          "source": "Return Message",
+          "source": "Return message",
           "message": "Vrátit zprávu"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cHJvZHVjdHM.field.cmV0dXJuX21lc3NhZ2U.short_desc": {
@@ -2196,7 +2196,7 @@
           "message": "Zákaznická zpráva popisující důvod vrácení"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cHJvZHVjdHM.field.cmV0dXJuX3JlYXNvbg.display_name": {
-          "source": "Return Reason",
+          "source": "Return reason",
           "message": "Důvod vrácení"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cHJvZHVjdHM.field.cmV0dXJuX3JlYXNvbg.short_desc": {
@@ -2260,7 +2260,7 @@
           "message": "Produkt je vadný"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVhc29u.allowed-value.c3RyaW5nOndyb25nX3Byb2R1Y3Q.display_name": {
-          "source": "Wrong Product",
+          "source": "Wrong product",
           "message": "Nesprávný produkt"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVhc29u.allowed-value.c3RyaW5nOndyb25nX3Byb2R1Y3Q.desc": {
@@ -2268,7 +2268,7 @@
           "message": "Byl doručen nesprávný produkt"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVhc29u.allowed-value.c3RyaW5nOm5vdF9hc19kZXNjcmliZWQ.display_name": {
-          "source": "Not as Described",
+          "source": "Not as described",
           "message": "Neodpovídá popisu"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVhc29u.allowed-value.c3RyaW5nOm5vdF9hc19kZXNjcmliZWQ.desc": {
@@ -2276,7 +2276,7 @@
           "message": "Produkt neodpovídá popisu"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVhc29u.allowed-value.c3RyaW5nOm5vX2xvbmdlcl9uZWVkZWQ.display_name": {
-          "source": "No Longer Needed",
+          "source": "No longer needed",
           "message": "Již není potřeba"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVhc29u.allowed-value.c3RyaW5nOm5vX2xvbmdlcl9uZWVkZWQ.desc": {
@@ -2316,7 +2316,7 @@
           "message": "Adresa vyzvednutí pro vratku (pokud se liší od původní doručovací adresy)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.field.YWRkcmVzcw.display_name": {
-          "source": "Street Address",
+          "source": "Street address",
           "message": "Ulice a číslo popisné"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.field.YWRkcmVzcw.short_desc": {
@@ -2376,7 +2376,7 @@
           "message": "Dvoupísmenný kód země ISO adresy příjemce"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.field.Y291bnRyeV9zdGF0ZQ.display_name": {
-          "source": "State / Region",
+          "source": "State / region",
           "message": "Stát / Region"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.field.Y291bnRyeV9zdGF0ZQ.short_desc": {
@@ -2400,7 +2400,7 @@
           "message": "E-mail příjemce (používá se pro sledování oznámení)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.field.aG91c2VfbnVtYmVy.display_name": {
-          "source": "House Number",
+          "source": "House number",
           "message": "Číslo domu"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.field.aG91c2VfbnVtYmVy.short_desc": {

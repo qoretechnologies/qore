@@ -1595,7 +1595,8 @@ private:
         bool is_epoll_compatible = false;
         //! True for regular files — uses io_uring path on Linux when available
         bool is_regular_file = false;
-        bool need_reassign = true;
+        //! TID of the I/O thread that claimed input_stream via reassignThread(), or -1 if unassigned (qore#8547)
+        int claim_tid = -1;
         bool eof = false;
         //! Current read offset for io_uring async reads
         size_t file_offset = 0;
@@ -1645,6 +1646,9 @@ private:
         }
     };
     DLLLOCAL void processStreamInputStream(int32_t stream_id, StreamInputStreamInfo& info, ExceptionSink* xsink);
+    //! Releases thread assignments for all active body InputStreams and clears stream tracking maps and active flag
+    //! on destruction (pending io_uring reads expire through PendingRead's weak_ptr)
+    DLLLOCAL void cleanupStreamInputStreams();
     DLLLOCAL void resetFailedInputStream(int32_t stream_id, StreamInputStreamInfo& info, ExceptionSink& error,
         ExceptionSink* xsink);
 

@@ -31,7 +31,7 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
         #! Constructor options
         const ConstructorOptions = {
             "delete_messages": <DataProviderOptionInfo>{
-                "display_name": "Delete Messages?",
+                "display_name": "Delete messages?",
                 "short_desc": "Permanently delete each matched message once its event has been handled?",
                 "type": (AbstractDataProviderTypeMap."bool",),
                 "desc": "Permanently delete each matched message once its event has been handled?\n\n"
@@ -47,7 +47,7 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
                     "the `delete-message` and `trash-message` actions take that ID",
             },
             "q": <DataProviderOptionInfo>{
-                "display_name": "Search Criteria",
+                "display_name": "Search criteria",
                 "short_desc": "The gmail search criteria for matching messages",
                 "desc": "The gmail search criteria for matching messages; ex: `in:inbox to:me@gmail.com "
                     "subject:hello is:unread`",
@@ -64,7 +64,7 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
                 "default_value": 120,
             },
             "retrieve_attachments": <DataProviderOptionInfo>{
-                "display_name": "Retrieve Attachments?",
+                "display_name": "Retrieve attachments?",
                 "short_desc": "Retrieve attachment data automatically?",
                 "type": (AbstractDataProviderTypeMap."bool",),
                 "desc": "Retrieve attachment data automatically?",
@@ -76,7 +76,7 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
                 "desc": "Do not retrieve emails earlier than the given date",
             },
             "snapshot_mode": <DataProviderOptionInfo>{
-                "display_name": "Latest Message Only?",
+                "display_name": "Latest message only?",
                 "short_desc": "Collapse a backlog to its latest message instead of replaying it?",
                 "type": (AbstractDataProviderTypeMap."bool",),
                 "desc": "Collapse a backlog to its latest message instead of replaying it.\n\n"
@@ -89,7 +89,7 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
                     "Leave this unset for a feed where every message must be processed",
             },
             "snapshot_key": <DataProviderOptionInfo>{
-                "display_name": "Snapshot Grouping",
+                "display_name": "Snapshot grouping",
                 "short_desc": "How messages are grouped before the latest one is selected",
                 "type": (AbstractDataProviderTypeMap."string",),
                 "desc": "How matching messages are grouped before the latest one in each group is selected; "
@@ -102,18 +102,18 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": SnapshotKeyAll,
-                        "display_name": "Latest Overall",
+                        "display_name": "Latest overall",
                         "desc": "Retain the single newest matching message",
                     },
                     <AllowedValueInfo>{
                         "value": SnapshotKeyThread,
-                        "display_name": "Latest Per Thread",
+                        "display_name": "Latest per thread",
                         "desc": "Retain the newest message in each Gmail thread",
                     },
                 ),
             },
             "superseded_action": <DataProviderOptionInfo>{
-                "display_name": "Superseded Message Action",
+                "display_name": "Superseded message action",
                 "short_desc": "What to do with messages that were collapsed away",
                 "type": (AbstractDataProviderTypeMap."string",),
                 "desc": "What to do with the messages that `snapshot_mode` collapsed away; ignored unless "
@@ -133,18 +133,18 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
                     },
                     <AllowedValueInfo>{
                         "value": WSA_TRASH,
-                        "display_name": "Move to Trash",
+                        "display_name": "Move to trash",
                         "desc": "Move superseded messages to the Gmail trash",
                     },
                     <AllowedValueInfo>{
                         "value": WSA_DELETE,
-                        "display_name": "Delete Permanently",
+                        "display_name": "Delete permanently",
                         "desc": "Delete superseded messages permanently",
                     },
                 ),
             },
             "max_messages_per_cycle": <DataProviderOptionInfo>{
-                "display_name": "Maximum Messages Per Cycle",
+                "display_name": "Maximum messages per cycle",
                 "short_desc": "The maximum number of messages delivered in one polling cycle",
                 "type": (AbstractDataProviderTypeMap."int",),
                 "desc": "The maximum number of messages delivered in one polling cycle; unset or `0` means no "

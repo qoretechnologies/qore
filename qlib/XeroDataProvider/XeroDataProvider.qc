@@ -81,7 +81,7 @@ public class XeroDataProvider inherits DataProvider::AbstractDataProvider {
                     "created for a call",
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "Access Token",
+                "display_name": "Access token",
                 "short_desc": "An OAuth2 access token",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "An OAuth2 access token, sent as a bearer token",
@@ -94,7 +94,7 @@ public class XeroDataProvider inherits DataProvider::AbstractDataProvider {
                 "desc": "The ID of the Xero organisation to work in, sent as `Xero-Tenant-Id`",
             },
             "payroll_region": <DataProviderOptionInfo>{
-                "display_name": "Payroll Region",
+                "display_name": "Payroll region",
                 "short_desc": "Which regional payroll API the employee actions use",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Which regional payroll API the employee actions use: `au`, `nz` or `uk`",

@@ -376,8 +376,8 @@
           "message": "The ID of the folder to list items from. If omitted, lists items from the drive root"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
-          "message": "Search Query"
+          "source": "Search query",
+          "message": "Search query"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.short_desc": {
           "source": "Search query string",
@@ -436,8 +436,8 @@
           "message": "The unique identifier of the item to retrieve. Provide either `id` or `path`"
         },
         "app.T25lRHJpdmU.action.Z2V0LWl0ZW0.option.cGF0aA.display_name": {
-          "source": "Item Path",
-          "message": "Item Path"
+          "source": "Item path",
+          "message": "Item path"
         },
         "app.T25lRHJpdmU.action.Z2V0LWl0ZW0.option.cGF0aA.short_desc": {
           "source": "The item path to retrieve",
@@ -460,8 +460,8 @@
           "message": "Create a new folder in OneDrive, optionally within a specific parent folder"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.display_name": {
-          "source": "Folder Name",
-          "message": "Folder Name"
+          "source": "Folder name",
+          "message": "Folder name"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.short_desc": {
           "source": "The name of the folder to create",
@@ -484,8 +484,8 @@
           "message": "An optional description of the folder"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
-          "message": "Parent Folder ID"
+          "source": "Parent folder ID",
+          "message": "Parent folder ID"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.short_desc": {
           "source": "The parent folder ID",
@@ -496,8 +496,8 @@
           "message": "The ID of the parent folder. If omitted, the folder is created in the drive root"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
-          "message": "Conflict Behavior"
+          "source": "Conflict behavior",
+          "message": "Conflict behavior"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
           "source": "How to handle naming conflicts",
@@ -556,8 +556,8 @@
           "message": "The file to upload to OneDrive, including file name, content, and MIME type. For files larger than 4 MB, use the `create-upload-session` action instead"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -676,8 +676,8 @@
           "message": "The filename"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
-          "message": "Parent Folder ID"
+          "source": "Parent folder ID",
+          "message": "Parent folder ID"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.short_desc": {
           "source": "The parent folder ID",
@@ -712,8 +712,8 @@
           "message": "The name of the file to upload (e.g., `large-file.zip`)"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
-          "message": "Parent Folder ID"
+          "source": "Parent folder ID",
+          "message": "Parent folder ID"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.short_desc": {
           "source": "The parent folder ID",
@@ -724,8 +724,8 @@
           "message": "The ID of the parent folder. If omitted, the file is uploaded to the drive root"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
-          "message": "Conflict Behavior"
+          "source": "Conflict behavior",
+          "message": "Conflict behavior"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
           "source": "How to handle naming conflicts",
@@ -832,8 +832,8 @@
           "message": "The unique identifier of the item to update"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.display_name": {
-          "source": "New Name",
-          "message": "New Name"
+          "source": "New name",
+          "message": "New name"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.short_desc": {
           "source": "The new name for the item",
@@ -856,8 +856,8 @@
           "message": "Provides a user-visible description of the item"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.display_name": {
-          "source": "New Parent Folder ID",
-          "message": "New Parent Folder ID"
+          "source": "New parent folder ID",
+          "message": "New parent folder ID"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.short_desc": {
           "source": "The destination folder ID for moving",
@@ -892,8 +892,8 @@
           "message": "The unique identifier of the file or folder to copy"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.bmFtZQ.display_name": {
-          "source": "New Name",
-          "message": "New Name"
+          "source": "New name",
+          "message": "New name"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.bmFtZQ.short_desc": {
           "source": "New name for the copy",
@@ -904,8 +904,8 @@
           "message": "The new name for the copied item. If not provided, the same name as the original is used"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2lk.display_name": {
-          "source": "Destination Folder ID",
-          "message": "Destination Folder ID"
+          "source": "Destination folder ID",
+          "message": "Destination folder ID"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2lk.short_desc": {
           "source": "Target folder ID for the copy",
@@ -916,8 +916,8 @@
           "message": "The ID of the destination folder. If omitted, the item is copied to the drive root"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.display_name": {
-          "source": "Destination Drive ID",
-          "message": "Destination Drive ID"
+          "source": "Destination drive ID",
+          "message": "Destination drive ID"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.short_desc": {
           "source": "Target drive ID for the copy",
@@ -928,8 +928,8 @@
           "message": "The unique identifier of the destination drive. Required when copying to a different drive"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
-          "message": "Conflict Behavior"
+          "source": "Conflict behavior",
+          "message": "Conflict behavior"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
           "source": "How to handle naming conflicts",
@@ -988,8 +988,8 @@
           "message": "The unique identifier of the item to create a sharing link for"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.display_name": {
-          "source": "Link Type",
-          "message": "Link Type"
+          "source": "Link type",
+          "message": "Link type"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.short_desc": {
           "source": "The type of sharing link",
@@ -1024,8 +1024,8 @@
           "message": "Embeddable link"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.display_name": {
-          "source": "Link Scope",
-          "message": "Link Scope"
+          "source": "Link scope",
+          "message": "Link scope"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.short_desc": {
           "source": "The scope of the sharing link",

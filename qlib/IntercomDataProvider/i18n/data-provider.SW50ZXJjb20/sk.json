@@ -568,7 +568,7 @@
           "message": "Počet výsledkov, ktoré sa majú načítať na stránku."
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Začínajúce po"
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Koľko záznamov sa má vrátiť na jednej stránke. Intercom dokumentuje kurzorovú pagináciu pre každý zoznam, ktorý vracia objekt „pages“, ale tento parameter deklaruje len pri niektorých z nich."
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Začínajúce po"
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -1364,7 +1364,7 @@
           "message": "Počet výsledkov, ktoré sa majú načítať na stránku."
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Začínajúce po"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -1768,7 +1768,7 @@
           "message": "Názov udalosti, ku ktorej došlo. Zobrazuje sa administrátorom vašej aplikácie pri filtrovaní a vytváraní segmentov – vhodný názov udalosti je zvyčajne kombinácia „sloveso – podstatné meno“ v minulom čase na zlepšenie čitateľnosti, napríklad `updated-plan`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.Y3JlYXRlZF9hdA.display_name": {
-          "source": "Occurred At",
+          "source": "Occurred at",
           "message": "Čas výskytu"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.Y3JlYXRlZF9hdA.short_desc": {
@@ -1916,7 +1916,7 @@
           "message": "Koľko záznamov sa má vrátiť na jednej stránke. Intercom dokumentuje kurzorovú pagináciu pre každý zoznam, ktorý vracia objekt „pages“, ale tento parameter deklaruje len pri niektorých z nich."
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Začínajúce po"
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -1952,7 +1952,7 @@
           "message": "Koľko záznamov sa má vrátiť na jednej stránke. Intercom dokumentuje kurzorovú pagináciu pre každý zoznam, ktorý vracia objekt „pages“, ale tento parameter deklaruje len pri niektorých z nich."
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "Začínajúce po"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -2120,7 +2120,7 @@
           "message": "Či je článok dostupný pre AI Sales Agent."
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlkzSmxZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "ID cieľových skupín"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlkzSmxZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.short_desc": {
@@ -2760,7 +2760,7 @@
           "message": "Obsah článku vo formáte Markdown. Pri viacjazyčných článkoch to bude telo obsahu v predvolenom jazyku. Alternatíva k `body` – obsah môžete poskytnúť ako Markdown namiesto HTML. Vzájomne sa vylučuje s `body`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "ID cieľových skupín"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.short_desc": {
@@ -3512,7 +3512,7 @@
           "message": "Či je článok dostupný pre AI Sales Agent."
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmRYQmtZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "ID cieľových skupín"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmRYQmtZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.short_desc": {
@@ -4128,7 +4128,7 @@
           "message": "Obsah článku."
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "ID cieľových skupín"
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.short_desc": {
@@ -4476,7 +4476,7 @@
           "message": "Text odpovede v HTML.\n\nIntercom ho nevyžaduje pre `quick_reply`, ktorý svoj obsah nesie v `reply_options`."
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.cmVwbHlfb3B0aW9ucw.display_name": {
-          "source": "Reply Options",
+          "source": "Reply options",
           "message": "Možnosti odpovede"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.cmVwbHlfb3B0aW9ucw.short_desc": {
@@ -4512,7 +4512,7 @@
           "message": "Kedy bola odpoveď napísaná, ak sa zaznamenáva spätne.\n\nOdosiela sa do Intercomu ako počet sekúnd od začiatku epochy; ak táto hodnota nie je nastavená, Intercom použije aktuálny čas."
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.c2tpcF9ub3RpZmljYXRpb25z.display_name": {
-          "source": "Skip Notifications",
+          "source": "Skip notifications",
           "message": "Preskočiť oznámenia"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.c2tpcF9ub3RpZmljYXRpb25z.short_desc": {

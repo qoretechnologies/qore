@@ -596,6 +596,47 @@ same address (qore#5631). A raw pointer is therefore never a cache key on its ow
   their base class, so they are covered as well. The caller and object Programs are
   keyed by their never-reused `QoreProgram::getProgramId()`, as a Program can be
   destroyed without destroying a class.
+- A hit calls the method without a lookup. When the Program of the lookup is not the
+  current one (`methodEvalContextIsCurrent()`), the hit makes the entry into it that the
+  lookup makes (`getMethodForEval()`'s `QoreProgramLookupEntry`) with
+  `qore_class_private::enterMethodEvalContext()` and hands it over to the call
+  (qore#8383), so its checks are those of the lookup: trusted-build isolation
+  (qore#8174), a deleted Program or class (qore#8207), and a Program whose teardown has
+  marked it; a qcc executable enters the Program as often as the interpreter does, also
+  for a method that runs in another Program (one that the class inherits from a class of
+  another Program) or in none (a builtin method) (qore#8466).
+- Private access of sandboxed classes (qore#6843) is decided from the classes'
+  `sandbox_ctx`, which is set when they are committed (`initSandboxAccess()`), so the
+  class context and the receiver class in the key decide it.
+- The inline method cache of an IR call site
+  (`tryExecuteInterpreterInlineIRDotEvalMethod()`) also finds the method of a warm call
+  site without the lookup, for a receiver of another class than the parse-time one, and
+  makes no entry; it keeps the checks of the lookup's entry as follows (qore#8466):
+  - Trusted-build isolation (qore#8174): the entry refuses the Program of the class when
+    the isolation of the thread's trusted build refuses its sandbox managers, read at the
+    time of the call. The cache holds no isolation state, and the object's sandbox
+    provenance, which the call applies, is recorded when the object is created and does
+    not always name the Program's isolation domain. So the cache is not used while the
+    thread runs in a trusted build that sandboxed code called: such a call makes the
+    lookup. The thread data is read only while an isolation exists in the process
+    (`qore_sandbox_isolations`, the number of live `QoreSandboxIsolation` objects;
+    `qore_sandbox_isolation_maybe_active()`), so a hit costs one load of a global
+    otherwise.
+  - Deleted Program (qore#8207): the hit path leaves the call to the lookup when the
+    Program of the object's class no longer holds the class
+    (`qore_class_private::runtimeObjectCallOwnerLive()`) or its teardown has marked the
+    class (`qore_class_private::source_closed`, set for the classes of the Program before
+    the Program is marked), as a method inherited from a class of a live Program runs in
+    that Program and its own entry refuses nothing.
+  - Not covered: the refusals of the entry into a module Program once the module
+    Programs are closed, and of a foreign thread by the teardown at the end of the
+    process; both happen only while the process shuts down.
+  `dynamic-method-cached-lookup-checks.qtest` checks the isolation and deletion cases on
+  warm call sites in every mode and in qcc executables; its Program allows the debugger,
+  and the IR interpreter does not inline the methods of such a Program, so
+  `dynamic-method-inline-cache-checks.qtest` checks the deletion cases of a method of the
+  test's own Program, also while the teardown waits for a thread (with the debug
+  teardown hold).
 - Its entries are read without a lock. A writer (under the cache's `write_mutex`) that
   fills an empty slot adds the entry to `owned_entries`; one that replaces a stale entry
   puts the new entry in the replaced one's place in `owned_entries`, so `owned_entries`

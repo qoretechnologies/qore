@@ -95,7 +95,8 @@ struct qore_list_private {
     //! only (not by the weak references of the collector and of serialization, see weakRefs); a share of a list that
     //! has them gives the new holder a copy (qore#7342); a container that only holds such a list is shared (David)
     std::atomic<unsigned> weak_holders{0};
-    const QoreTypeInfo* complexTypeInfo = nullptr;
+    //! the type of the container; holds a reference to a mortal derived type (issue #6419)
+    QoreTypeRefSlot complexTypeInfo;
     QoreContainerWeakRefs weakRefs;
 #ifndef NDEBUG
     //! the number of lvalue helpers changing the container through a weak reference that it is designated by, which
@@ -179,7 +180,7 @@ struct qore_list_private {
     }
 
     DLLLOCAL const QoreTypeInfo* getTypeInfo() const {
-        return complexTypeInfo ? complexTypeInfo : listTypeInfo;
+        return complexTypeInfo ? complexTypeInfo.get() : listTypeInfo;
     }
 
     DLLLOCAL void getTypeName(QoreString& str) const {
@@ -399,8 +400,9 @@ struct qore_list_private {
 
     template <bool Native>
     DLLLOCAL int checkValNativeImpl(ValueHolder& holder, const QoreTypeInfo* vtype, ExceptionSink* xsink) const {
-        if (complexTypeInfo) {
-            const QoreTypeInfo* vti = QoreTypeInfo::getUniqueReturnComplexList(complexTypeInfo);
+        // the slot is read once
+        if (const QoreTypeInfo* cti = complexTypeInfo.get()) {
+            const QoreTypeInfo* vti = QoreTypeInfo::getUniqueReturnComplexList(cti);
             // the value's type is only needed for an element type; a value of the element type itself needs no
             // conversion: tested inline, before the full comparison, which runs for every element assigned
             // (qore#6628; superSetOf() itself is unchanged here, see qore#6575)
@@ -418,8 +420,9 @@ struct qore_list_private {
 
     DLLLOCAL int checkVal(ValueHolder& holder, const QoreTypeInfo* vtype, ExceptionSink* xsink,
             LexicalSemanticPolicy policy) const {
-        if (complexTypeInfo) {
-            const QoreTypeInfo* vti = QoreTypeInfo::getUniqueReturnComplexList(complexTypeInfo);
+        // the slot is read once
+        if (const QoreTypeInfo* cti = complexTypeInfo.get()) {
+            const QoreTypeInfo* vti = QoreTypeInfo::getUniqueReturnComplexList(cti);
             // the value's type is only needed for an element type; a value of the element type itself needs no
             // conversion: tested inline, before the full comparison, which runs for every element assigned
             // (qore#6628; superSetOf() itself is unchanged here, see qore#6575)

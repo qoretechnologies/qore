@@ -31,7 +31,7 @@ public class InstantlyDeleteLeadListRequestDataType inherits HashDataType {
         const Fields = {
             "id": {
                 "type": StringType,
-                "display_name": "Lead List ID",
+                "display_name": "Lead list ID",
                 "short_desc": "Lead list UUID",
                 "desc": "The unique identifier (UUID) of the lead list to delete",
                 "required": True,

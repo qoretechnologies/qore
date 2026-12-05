@@ -456,7 +456,7 @@
           "message": "Identyfikator projektu, do którego ma zostać przeniesione źródło danych"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.aXNfY2VydGlmaWVk.display_name": {
-          "source": "Is Certified",
+          "source": "Is certified",
           "message": "Czy certyfikowane"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.aXNfY2VydGlmaWVk.short_desc": {
@@ -468,7 +468,7 @@
           "message": "Określa, czy źródło danych jest certyfikowane"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.Y2VydGlmaWNhdGlvbl9ub3Rl.display_name": {
-          "source": "Certification Note",
+          "source": "Certification note",
           "message": "Notatka certyfikacyjna"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.Y2VydGlmaWNhdGlvbl9ub3Rl.short_desc": {
@@ -716,7 +716,7 @@
           "message": "Identyfikator projektu nadrzędnego w przypadku tworzenia projektu zagnieżdżonego"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.display_name": {
-          "source": "Content Permissions",
+          "source": "Content permissions",
           "message": "Uprawnienia do zawartości"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.short_desc": {
@@ -728,15 +728,15 @@
           "message": "Tryb uprawnień do zawartości dla projektu"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOk1hbmFnZWRCeU93bmVy.display_name": {
-          "source": "Managed By Owner",
+          "source": "Managed by owner",
           "message": "Zarządzane przez właściciela"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdA.display_name": {
-          "source": "Locked To Project",
+          "source": "Locked to project",
           "message": "Zablokowane dla projektu"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdFdpdGhvdXROZXN0ZWQ.display_name": {
-          "source": "Locked To Project Without Nested",
+          "source": "Locked to project without nested",
           "message": "Zablokowane dla projektu bez zagnieżdżonych"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.display_name": {
@@ -800,7 +800,7 @@
           "message": "Nowy identyfikator projektu nadrzędnego do przeniesienia projektu"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.display_name": {
-          "source": "Content Permissions",
+          "source": "Content permissions",
           "message": "Uprawnienia do zawartości"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.short_desc": {
@@ -812,15 +812,15 @@
           "message": "Tryb uprawnień do zawartości dla projektu"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOk1hbmFnZWRCeU93bmVy.display_name": {
-          "source": "Managed By Owner",
+          "source": "Managed by owner",
           "message": "Zarządzane przez właściciela"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdA.display_name": {
-          "source": "Locked To Project",
+          "source": "Locked to project",
           "message": "Zablokowane dla projektu"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdFdpdGhvdXROZXN0ZWQ.display_name": {
-          "source": "Locked To Project Without Nested",
+          "source": "Locked to project without nested",
           "message": "Zablokowane dla projektu bez zagnieżdżonych"
         },
         "app.VGFibGVhdQ.action.ZGVsZXRlLXByb2plY3Q.display_name": {
@@ -884,7 +884,7 @@
           "message": "Filtruj użytkowników według nazwy"
         },
         "app.VGFibGVhdQ.action.c2VhcmNoLXVzZXJz.option.c2l0ZV9yb2xl.display_name": {
-          "source": "Site Role",
+          "source": "Site role",
           "message": "Rola w witrynie"
         },
         "app.VGFibGVhdQ.action.c2VhcmNoLXVzZXJz.option.c2l0ZV9yb2xl.short_desc": {
@@ -980,7 +980,7 @@
           "message": "Nazwa użytkownika dla nowego użytkownika"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.c2l0ZV9yb2xl.display_name": {
-          "source": "Site Role",
+          "source": "Site role",
           "message": "Rola w witrynie"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.c2l0ZV9yb2xl.short_desc": {
@@ -1020,7 +1020,7 @@
           "message": "Przeglądający"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.display_name": {
-          "source": "Auth Setting",
+          "source": "Auth setting",
           "message": "Ustawienie uwierzytelniania"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "Nowy adres e-mail użytkownika"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.c2l0ZV9yb2xl.display_name": {
-          "source": "Site Role",
+          "source": "Site role",
           "message": "Rola w witrynie"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.c2l0ZV9yb2xl.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "Przeglądający"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.display_name": {
-          "source": "Auth Setting",
+          "source": "Auth setting",
           "message": "Ustawienie uwierzytelniania"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.short_desc": {

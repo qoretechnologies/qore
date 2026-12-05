@@ -39,7 +39,7 @@ public class BgeM3FastApiEmbeddingsRequestDataType inherits HashDataType {
                 "example_value": ("The quick brown fox jumps over the lazy dog",),
             },
             "return_dense": {
-                "display_name": "Return Dense Vectors",
+                "display_name": "Return dense vectors",
                 "short_desc": "Whether to return dense vectors",
                 "desc": "If `True` (the default), the response includes a `dense` array "
                     "with one float vector per input text.  Set to `False` only if you "
@@ -48,7 +48,7 @@ public class BgeM3FastApiEmbeddingsRequestDataType inherits HashDataType {
                 "default_value": True,
             },
             "return_sparse": {
-                "display_name": "Return Sparse Vectors",
+                "display_name": "Return sparse vectors",
                 "short_desc": "Whether to return sparse vectors for hybrid retrieval",
                 "desc": "If `True`, the response includes a `sparse` array of "
                     "term-weight maps suitable for hybrid retrieval (combining BM25-style "

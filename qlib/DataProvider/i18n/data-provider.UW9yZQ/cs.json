@@ -28,7 +28,7 @@
           "message": "Filtrovat záznamy v pipeline pomocí strukturovaného výrazu `where_cond` nebo řetězce `dpql_where`; odpovídající záznamy projdou, neodpovídající záznamy jsou zahozeny"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.d2hlcmVfY29uZA.display_name": {
-          "source": "Filter Expression",
+          "source": "Filter expression",
           "message": "Výraz filtru"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.d2hlcmVfY29uZA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Logický výraz pro filtrování záznamů; odpovídající záznamy projdou, neodpovídající záznamy jsou zahozeny"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.ZHBxbF93aGVyZQ.display_name": {
-          "source": "DPQL Filter",
+          "source": "DPQL filter",
           "message": "Filtr DPQL"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.ZHBxbF93aGVyZQ.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Vybere konkrétní pole z každého záznamu a volitelně je přejmenuje; ve výstupu se zobrazí pouze vybraná pole.\n\nPoužijte `name` pro zachování pole beze změny nebo `new_name=old_name` pro jeho přejmenování"
         },
         "app.UW9yZQ.action.c2VsZWN0LWZpZWxkcw.option.ZmllbGRz.display_name": {
-          "source": "Field List",
+          "source": "Field list",
           "message": "Seznam polí"
         },
         "app.UW9yZQ.action.c2VsZWN0LWZpZWxkcw.option.ZmllbGRz.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Odebrat jedno nebo více polí z každého záznamu procházejícího přes pipeline; pole, která nejsou na seznamu pro odstranění, procházejí beze změny"
         },
         "app.UW9yZQ.action.cmVtb3ZlLWZpZWxkcw.option.ZmllbGRz.display_name": {
-          "source": "Fields to Remove",
+          "source": "Fields to remove",
           "message": "Pole k odebrání"
         },
         "app.UW9yZQ.action.cmVtb3ZlLWZpZWxkcw.option.ZmllbGRz.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Název pole záznamu, na které se má operace vyhledání a nahrazení aplikovat; pole musí obsahovat řetězcovou hodnotu; podporuje tečkovou notaci pro vnořená pole (např. `address.street`)"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.c2VhcmNo.display_name": {
-          "source": "Search Pattern",
+          "source": "Search pattern",
           "message": "Hledaný vzor"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.c2VhcmNo.short_desc": {
@@ -160,7 +160,7 @@
           "message": "Hledaný řetězec nebo vzor regulárního výrazu k vyhledání v hodnotě pole; když je povolen režim regulárních výrazů, podporuje úplnou syntaxi regulárních výrazů Qore"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVwbGFjZQ.display_name": {
-          "source": "Replacement String",
+          "source": "Replacement string",
           "message": "Náhradní řetězec"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVwbGFjZQ.short_desc": {
@@ -172,7 +172,7 @@
           "message": "Náhradní řetězec, kterým se nahradí nalezené shody"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.aXNfcmVnZXg.display_name": {
-          "source": "Use Regex",
+          "source": "Use regex",
           "message": "Použít regulární výraz"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.aXNfcmVnZXg.short_desc": {
@@ -184,7 +184,7 @@
           "message": "Pokud je `True`, hledaný vzor je považován za regulární výraz; pokud je `False`, je považován za doslovný řetězec"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.display_name": {
-          "source": "Regex Options",
+          "source": "Regex options",
           "message": "Možnosti regulárních výrazů"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Seznam názvů voleb regulárních výrazů, které se mají použít při vyhodnocování regulárních výrazů (např. `RE_Global`, `RE_Caseless`)"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvdEFsbA.display_name": {
-          "source": "Dot Matches Newline?",
+          "source": "Dot matches newline?",
           "message": "Tečka odpovídá novému řádku?"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvdEFsbA.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Znak tečky `.` odpovídá také novému řádku"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0V4dGVuZGVk.display_name": {
-          "source": "Extended Regex?",
+          "source": "Extended regex?",
           "message": "Rozšířený regulární výraz?"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0V4dGVuZGVk.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Shody znaků odpovídají celé znakové sadě Unicode"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0Nhc2VsZXNz.display_name": {
-          "source": "Ignore Case?",
+          "source": "Ignore case?",
           "message": "Ignorovat velikost písmen?"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0Nhc2VsZXNz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Omezit počet záznamů procházejících pipeline; prvních N záznamů projde a všechny následující záznamy jsou zahozeny"
         },
         "app.UW9yZQ.action.cmVjb3JkLWxpbWl0.option.bGltaXQ.display_name": {
-          "source": "Record Limit",
+          "source": "Record limit",
           "message": "Limit záznamů"
         },
         "app.UW9yZQ.action.cmVjb3JkLWxpbWl0.option.bGltaXQ.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Vypočítat průběžné statistiky v plovoucím okně záznamů pro každé nakonfigurované číselné pole; po naplnění každého okna vygeneruje jednu analytickou událost pro každé pole.\n\nVypočtené statistiky:\n- `count`, `sum`, `avg` (průměr)\n- `min_val`, `max_val`\n- `stddev` (směrodatná odchylka), `variance`"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Názvy polí"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.ZmllbGRz.short_desc": {
@@ -340,7 +340,7 @@
           "message": "Vypočítá jednoduchý klouzavý průměr (`SMA`) a exponenciální klouzavý průměr (`EMA`) pro každé nakonfigurované číselné pole; pro každý vstupní záznam vygeneruje jednu analytickou událost s aktuálními hodnotami `SMA` a `EMA`"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Názvy polí"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZmllbGRz.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Počet záznamů, které se mají shromáždit v každém analytickém okně; u procesorů na úrovni oken se událost vygeneruje po zaplnění okna; u procesorů na úrovni záznamů toto určuje velikost plovoucího okna.\n\n**Doporučení k velikosti**: použijte `20`–`50` pro upozorňování v reálném čase, kde záleží na rychlé reakci, `100`–`500` pro obecnou analýzu trendů a statistiku, nebo `1000`+ pro vysokofrekvenční data, kde potřebujete stabilní dlouhodobé statistiky; okno musí být dostatečně velké, aby zachytilo alespoň jeden celý cyklus jakéhokoli vzoru, který chcete detekovat"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZW1hX2FscGhh.display_name": {
-          "source": "EMA Smoothing Factor",
+          "source": "EMA smoothing factor",
           "message": "Vyhlazovací faktor EMA"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZW1hX2FscGhh.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Vypočítat analýzu trendu lineární regresí (`slope`, `intercept`, `r_squared`, `direction`) v okně záznamů pro každé nakonfigurované číselné pole; po naplnění každého okna vygeneruje jednu analytickou událost pro každé pole se směrem trendu (`rising`, `falling` nebo `flat`)"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Názvy polí"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZmllbGRz.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Počet záznamů, které se mají shromáždit v každém analytickém okně; u procesorů na úrovni oken se událost vygeneruje po zaplnění okna; u procesorů na úrovni záznamů toto určuje velikost plovoucího okna.\n\n**Doporučení k velikosti**: použijte `20`–`50` pro upozorňování v reálném čase, kde záleží na rychlé reakci, `100`–`500` pro obecnou analýzu trendů a statistiku, nebo `1000`+ pro vysokofrekvenční data, kde potřebujete stabilní dlouhodobé statistiky; okno musí být dostatečně velké, aby zachytilo alespoň jeden celý cyklus jakéhokoli vzoru, který chcete detekovat"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZGlyZWN0aW9uX3RocmVzaG9sZA.display_name": {
-          "source": "Direction Threshold",
+          "source": "Direction threshold",
           "message": "Prahová hodnota směru"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZGlyZWN0aW9uX3RocmVzaG9sZA.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Detekuje anomální hodnoty v každém nakonfigurovaném číselném poli pomocí analýzy z-skóre vůči plovoucímu oknu; pro každý vstupní záznam vygeneruje jednu analytickou událost udávající, zda hodnota překračuje nakonfigurovaný parametr `threshold`"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Názvy polí"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.ZmllbGRz.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Počet záznamů, které se mají shromáždit v každém analytickém okně; u procesorů na úrovni oken se událost vygeneruje po zaplnění okna; u procesorů na úrovni záznamů toto určuje velikost plovoucího okna.\n\n**Doporučení k velikosti**: použijte `20`–`50` pro upozorňování v reálném čase, kde záleží na rychlé reakci, `100`–`500` pro obecnou analýzu trendů a statistiku, nebo `1000`+ pro vysokofrekvenční data, kde potřebujete stabilní dlouhodobé statistiky; okno musí být dostatečně velké, aby zachytilo alespoň jeden celý cyklus jakéhokoli vzoru, který chcete detekovat"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.dGhyZXNob2xk.display_name": {
-          "source": "Anomaly Threshold",
+          "source": "Anomaly threshold",
           "message": "Prahová hodnota anomálie"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.dGhyZXNob2xk.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Analyzuje rozdělení číselných hodnot v každém okně výpočtem percentilů (medián, kvartily a vlastní hodnoty), mezikvartilového rozpětí (`iqr`), šikmosti (zda jsou data nakloněna doleva nebo doprava) a špičatosti (zda jsou hodnoty těsně seskupeny nebo rozptýleny).\n\nNapříklad u částek transakcí může ukázat, že 50 % je pod 100 $, 90 % je pod 500 $ a rozpětí mezi 25. a 75. percentilem je 200 $."
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Názvy polí"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.ZmllbGRz.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Počet záznamů, které se mají shromáždit v každém analytickém okně; u procesorů na úrovni oken se událost vygeneruje po zaplnění okna; u procesorů na úrovni záznamů toto určuje velikost plovoucího okna.\n\n**Doporučení k velikosti**: použijte `20`–`50` pro upozorňování v reálném čase, kde záleží na rychlé reakci, `100`–`500` pro obecnou analýzu trendů a statistiku, nebo `1000`+ pro vysokofrekvenční data, kde potřebujete stabilní dlouhodobé statistiky; okno musí být dostatečně velké, aby zachytilo alespoň jeden celý cyklus jakéhokoli vzoru, který chcete detekovat"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.cGVyY2VudGlsZXM.display_name": {
-          "source": "Percentile Values",
+          "source": "Percentile values",
           "message": "Hodnoty percentilů"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.cGVyY2VudGlsZXM.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Vypočítá Pearsonův korelační koeficient mezi všemi dvojicemi nakonfigurovaných číselných polí pro zjištění míry jejich vzájemné závislosti. Hodnoty se pohybují od `-1.0` (dokonalá nepřímá závislost) do `1.0` (dokonalá přímá závislost), přičemž `0.0` znamená absenci lineární závislosti.\n\nNapříklad může ukázat, že teplota a prodej zmrzliny silně korelují (`0.92`), zatímco vlhkost a prodej korelují slabě (`-0.15`)."
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Názvy polí"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.ZmllbGRz.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Vypočítá křížovou korelaci s časovým posunem mezi dvěma poli a zjistí, zda změny v jednom poli předpovídají změny v jiném po určitém zpoždění.\n\nNapříklad může ukázat, že nárůst výdajů na marketing koreluje se zvýšením tržeb o 3 období později (`lag = 3`, `correlation = 0.85`)."
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeA.display_name": {
-          "source": "First Field",
+          "source": "First field",
           "message": "První pole"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeA.short_desc": {
@@ -580,7 +580,7 @@
           "message": "První číselné pole pro analýzu křížové korelace; podporuje tečkovou notaci pro vnořená pole (např. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeQ.display_name": {
-          "source": "Second Field",
+          "source": "Second field",
           "message": "Druhé pole"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeQ.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Počet záznamů, které se mají shromáždit před výpočtem křížových korelací.\n\n**Doporučení k velikosti**: použijte alespoň `50` pro základní detekci zpoždění, `200`+ pro spolehlivé výsledky; okno musí být alespoň 4krát větší než maximální očekávaný posun"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.bWF4X2xhZw.display_name": {
-          "source": "Maximum Lag",
+          "source": "Maximum lag",
           "message": "Maximální posun"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.bWF4X2xhZw.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Vytváří rozdělení četností rozdělením rozsahu hodnot do intervalů a počítáním, kolik hodnot spadá do každého intervalu. Podporuje intervaly `uniform` (stejná šířka) a `quantile` (stejný počet).\n\nNapříklad u dob odezvy může ukázat, že 80 % požadavků proběhne za 0–100 ms, 15 % za 100–200 ms a 5 % trvá déle než 200 ms."
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Názvy polí"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.ZmllbGRz.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Počet záznamů, které se mají shromáždit v každém analytickém okně; u procesorů na úrovni oken se událost vygeneruje po zaplnění okna; u procesorů na úrovni záznamů toto určuje velikost plovoucího okna.\n\n**Doporučení k velikosti**: použijte `20`–`50` pro upozorňování v reálném čase, kde záleží na rychlé reakci, `100`–`500` pro obecnou analýzu trendů a statistiku, nebo `1000`+ pro vysokofrekvenční data, kde potřebujete stabilní dlouhodobé statistiky; okno musí být dostatečně velké, aby zachytilo alespoň jeden celý cyklus jakéhokoli vzoru, který chcete detekovat"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.bl9iaW5z.display_name": {
-          "source": "Number of Bins",
+          "source": "Number of bins",
           "message": "Počet intervalů"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.bl9iaW5z.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Počet intervalů, do kterých se má rozsah hodnot rozdělit; více intervalů zobrazuje jemnější detaily, ale vyžaduje více dat, aby mělo smysl; výchozí: `10`"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.YmluX21ldGhvZA.display_name": {
-          "source": "Binning Method",
+          "source": "Binning method",
           "message": "Metoda rozdělení do intervalů"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.YmluX21ldGhvZA.short_desc": {
@@ -696,7 +696,7 @@
           "message": "Vypočítává `rate_of_change` (první derivaci), `acceleration` (druhou derivaci) a `percent_change` pro každý záznam vzhledem k jeho historii v plovoucím okně.\n\nNapříklad může ukázat, že tržby rostou o 1 000 $/období a zrychlují (samotná míra růstu se zvyšuje)."
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Názvy polí"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.ZmllbGRz.short_desc": {
@@ -720,7 +720,7 @@
           "message": "Počet záznamů, které se mají shromáždit v každém analytickém okně; u procesorů na úrovni oken se událost vygeneruje po zaplnění okna; u procesorů na úrovni záznamů toto určuje velikost plovoucího okna.\n\n**Doporučení k velikosti**: použijte `20`–`50` pro upozorňování v reálném čase, kde záleží na rychlé reakci, `100`–`500` pro obecnou analýzu trendů a statistiku, nebo `1000`+ pro vysokofrekvenční data, kde potřebujete stabilní dlouhodobé statistiky; okno musí být dostatečně velké, aby zachytilo alespoň jeden celý cyklus jakéhokoli vzoru, který chcete detekovat"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.c21vb3RoaW5n.display_name": {
-          "source": "Apply Smoothing",
+          "source": "Apply smoothing",
           "message": "Použít vyhlazení"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.c21vb3RoaW5n.short_desc": {
@@ -744,7 +744,7 @@
           "message": "Monitoruje proces pomocí regulačního diagramu exponenciálně váženého klouzavého průměru (EWMA) a detekuje, kdy se hodnoty vychýlí mimo běžný provozní rozsah. EWMA vyhlazuje šum a zároveň detekuje trvalé posuny. Každý záznam je klasifikován jako `normal`, `upper_violation` nebo `lower_violation`.\n\nDokáže například detekovat, kdy průměrná doba odezvy serveru postupně stoupá mimo svůj běžný rozsah."
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Názvy polí"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.ZmllbGRz.short_desc": {
@@ -768,7 +768,7 @@
           "message": "Počet záznamů, které se mají shromáždit v každém analytickém okně; u procesorů na úrovni oken se událost vygeneruje po zaplnění okna; u procesorů na úrovni záznamů toto určuje velikost plovoucího okna.\n\n**Doporučení k velikosti**: použijte `20`–`50` pro upozorňování v reálném čase, kde záleží na rychlé reakci, `100`–`500` pro obecnou analýzu trendů a statistiku, nebo `1000`+ pro vysokofrekvenční data, kde potřebujete stabilní dlouhodobé statistiky; okno musí být dostatečně velké, aby zachytilo alespoň jeden celý cyklus jakéhokoli vzoru, který chcete detekovat"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.bGFtYmRh.display_name": {
-          "source": "Smoothing Factor",
+          "source": "Smoothing factor",
           "message": "Vyhlazovací faktor"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.bGFtYmRh.short_desc": {
@@ -780,7 +780,7 @@
           "message": "Jak rychle EWMA reaguje na změny; vyšší hodnoty (blíže k `1.0`) reagují rychleji, ale jsou citlivější na šum; nižší hodnoty vytvářejí hladší trendy.\n\n**Typické hodnoty**: `0.1` (pomalé, hladké — nejlepší pro detekci malých trvalých posunů), `0.2` (standardní), `0.4` (citlivé — blíže k surovému signálu); musí být mezi `0` (vyjma) a `1` (včetně); výchozí: `0.2`"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.c2lnbWFfbXVsdGlwbGllcg.display_name": {
-          "source": "Control Limit Width",
+          "source": "Control limit width",
           "message": "Šířka regulačních mezí"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.c2lnbWFfbXVsdGlwbGllcg.short_desc": {
@@ -792,7 +792,7 @@
           "message": "Jak široké jsou regulační meze jako násobek směrodatné odchylky; větší hodnoty znamenají méně falešných poplachů, ale pomalejší detekci skutečných posunů.\n\n**Typické hodnoty**: `2.0` (citlivé — rychle zachytí malé posuny), `3.0` (standardní — dobrá rovnováha mezi citlivostí a falešnými poplachy); výchozí: `3.0`"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.dGFyZ2V0.display_name": {
-          "source": "Target Value",
+          "source": "Target value",
           "message": "Cílová hodnota"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.dGFyZ2V0.short_desc": {
@@ -816,7 +816,7 @@
           "message": "Detekuje opakující se cyklické vzorce v datech pomocí autokorelační analýzy. Automaticky identifikuje dominantní periodu, aniž by ji uživatel musel předem zadávat.\n\nDokáže například zjistit, že prodejní data mají týdenní vzorec (`period = 7`) s korelací `0.85` nebo že teplotní senzor vykazuje jak denní (`period = 24`), tak roční vzorce."
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Názvy polí"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.ZmllbGRz.short_desc": {
@@ -840,7 +840,7 @@
           "message": "Počet záznamů, které se mají shromáždit v každém analytickém okně; u procesorů na úrovni oken se událost vygeneruje po zaplnění okna; u procesorů na úrovni záznamů toto určuje velikost plovoucího okna.\n\n**Doporučení k velikosti**: použijte `20`–`50` pro upozorňování v reálném čase, kde záleží na rychlé reakci, `100`–`500` pro obecnou analýzu trendů a statistiku, nebo `1000`+ pro vysokofrekvenční data, kde potřebujete stabilní dlouhodobé statistiky; okno musí být dostatečně velké, aby zachytilo alespoň jeden celý cyklus jakéhokoli vzoru, který chcete detekovat"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWF4X3BlcmlvZA.display_name": {
-          "source": "Maximum Period",
+          "source": "Maximum period",
           "message": "Maximální perioda"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWF4X3BlcmlvZA.short_desc": {
@@ -852,7 +852,7 @@
           "message": "Maximální perioda (v počtu záznamů), která se má hledat; nastavte na `0` pro automatické použití `window_size / 3`; velikost okna by měla být alespoň trojnásobkem očekávané maximální periody; výchozí: `0` (auto)"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWluX2NvcnJlbGF0aW9u.display_name": {
-          "source": "Minimum Correlation",
+          "source": "Minimum correlation",
           "message": "Minimální korelace"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWluX2NvcnJlbGF0aW9u.short_desc": {
@@ -876,7 +876,7 @@
           "message": "Seskupí záznamy podle jedné nebo více hodnot polí a vypočítá agregační funkce pro každou skupinu; při vyprázdnění (flush) vygeneruje jeden výstupní záznam na skupinu s hodnotami seskupovacích polí a vypočítanými agregacemi.\n\nPodporované agregační funkce: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.display_name": {
-          "source": "Aggregate Expressions",
+          "source": "Aggregate expressions",
           "message": "Agregační výrazy"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.short_desc": {
@@ -888,7 +888,7 @@
           "message": "Čárkami oddělené agregační výrazy ve formátu `name=op(field)` nebo `op(field)`.\n\nPodporované operace: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\nNázev výstupního pole má výchozí hodnotu `op_field` (nebo `count` pro `count()`). Příklad: `total=sum(amount),orders=count(),avg_price=avg(price)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.display_name": {
-          "source": "Group By Fields",
+          "source": "Group by fields",
           "message": "Pole pro seskupení"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.short_desc": {

@@ -51,7 +51,7 @@ public:
     DLLLOCAL static bool callerIsMixed();
 
     //! The mixed isolation domain value: never a domain that can be set (see qore_isolation_domain_is_mixed())
-    DLLLOCAL static const std::string MixedIsolationDomain;
+    DLLLOCAL static const std::string& MixedIsolationDomain;
 
     //! Returns the isolation domain of a manager that governs code, or nullptr if it has none (qore#6536)
     /** The domain of a manager cannot change once it governs code, so it is read without a lock; a composite has no

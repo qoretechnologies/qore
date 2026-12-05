@@ -103,7 +103,9 @@ ParseOptionMaps& pomaps = pomaps_storage.value;
 
 // the insertions into the value sets of the parse options are not under way when fork() copies the process
 // (issue #6177; see SyncParseOptions)
-std::mutex qore_parse_options_values_mutex;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_parse_options_values_mutex_storage;
+std::mutex& qore_parse_options_values_mutex = qore_parse_options_values_mutex_storage.value;
 static QoreNeverDestroyed<QoreForkStdMutex> parse_options_values_fork_handler(qore_parse_options_values_mutex,
     QFLR_LEAF, "parse_options_values");
 
@@ -479,7 +481,9 @@ ParseOptionMaps::ParseOptionMaps() {
 }
 
 // program serialization magic
-DLLLOCAL std::string ps_magic = "QOREPROG";
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::string> ps_magic_storage("QOREPROG");
+DLLLOCAL std::string& ps_magic = ps_magic_storage.value;
 
 // program serialization constants
 typedef unsigned char ps_code_t;
@@ -1122,8 +1126,12 @@ public:
 QoreNeverDestroyed<ProgramThreadContainersForkHandler> program_thread_containers_fork_handler;
 }
 
+// never destroyed: code run at exit can use it (qore#8518)
+static QoreNeverDestroyed<qore_program_private_base::ThreadContainerShard[
+    1u << qore_program_private_base::ThreadContainerShardBits]> thread_container_shards_storage;
 qore_program_private_base::ThreadContainerShard
-    qore_program_private_base::thread_container_shards[1u << ThreadContainerShardBits];
+    (&qore_program_private_base::thread_container_shards)[1u << ThreadContainerShardBits]
+    = thread_container_shards_storage.value;
 
 void qore_set_program_parse_diagnostics_accumulated(QoreProgram& pgm) {
     qore_program_private::get(pgm)->setParseDiagnosticsAccumulated();
@@ -2691,7 +2699,11 @@ void qore_program_private_base::newProgram() {
     QoreProgramContextHelper pch(pgm);
 
     // setup namespaces
-    RootNS = qore_root_ns_private::copy(*staticSystemNamespace, pwo.parse_options, pgm);
+    {
+        // the copies are made before the Program's private data are complete (issue #6419)
+        QoreTypeOwnerProgramCopyScope copy_scope;
+        RootNS = qore_root_ns_private::copy(*staticSystemNamespace, pwo.parse_options, pgm);
+    }
 
     QoreNS = RootNS->rootGetQoreNamespace();
     assert(QoreNS);
@@ -2848,7 +2860,8 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
         ExceptionSink rah_xsink;
         ProgramRuntimeParseAccessHelper rah(&rah_xsink, p_pgm);
         rah_xsink.clear();
-        // setup derived namespaces
+        // setup derived namespaces; the copies are made before the Program's private data are complete (issue #6419)
+        QoreTypeOwnerProgramCopyScope copy_scope;
         RootNS = qore_root_ns_private::copy(*p_pgm->priv->RootNS, n_parse_options, pgm);
     }
     QoreNS = RootNS->rootGetQoreNamespace();
@@ -3262,6 +3275,14 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
     }
 
     if (need_cleanup) {
+        // the classes of the Program are marked before the Program, whose mark refuses the lookups of their methods
+        // made by other threads: the IR inline method cache leaves such calls to the lookup (qore#8466); the
+        // namespace tree is intact until the threads in the Program have left it
+        if (RootNS) {
+            // classes can be added to the committed namespaces at run time (by modules), under their write lock
+            qore_root_ns_private::RuntimeNamespaceReadLocker rnl(qore_root_ns_private::get(*RootNS));
+            qore_ns_private::get(*RootNS)->markSourceClosed(pgm);
+        }
         AutoLocker al(plock);
         // no fast entry is made into the Program from now on: new ones take the locked path, which refuses them once
         // the Program is marked, and the wait below waits for those made before (see fastEnter())
@@ -5686,6 +5707,15 @@ int ThreadLocalProgramData::dbgSyntheticBlockStep(const StatementBlock* blockSta
     if (*xsink) {
         return 0;
     }
+    // the data breakpoints, as at the event of a statement: the step below ends with the resynchronization of the
+    // snapshots, which would otherwise take a change made by the previous statement as the new snapshot without
+    // reporting it (the entry of a loop body in native code, qore#5565)
+    if (pgm->priv->data_watches.active()) {
+        dbgDataBreakpoints(blockStatement, xsink);
+        if (*xsink || runState == DBG_RS_DETACH) {
+            return 0;
+        }
+    }
 
     int rc = 0;
     if (runState == DBG_RS_STEP || (runState == DBG_RS_STEP_OVER && functionCallLevel == 0)) {
@@ -5922,7 +5952,12 @@ void ThreadLocalProgramData::dbgDataBreakpointsResync(ExceptionSink* xsink) {
 }
 
 void ThreadLocalProgramData::dbgDropDataWatches() {
-    pgm->priv->data_watches.dropThread(this);
+    QoreDataWatchRegistry& dw = pgm->priv->data_watches;
+    // the watches of thread_local variables can have a snapshot of the thread's values: an entry of a watch is added
+    // by the thread only, after the watch was counted under the registry's lock
+    if (dbg_data_watches.load(std::memory_order_relaxed) || dw.hasThreadLocalWatches()) {
+        dw.dropThread(this);
+    }
 }
 
 void ThreadLocalProgramData::dbgDataBreakpointsExpired(const std::vector<unsigned>& ids) {
@@ -8692,15 +8727,18 @@ int QoreProgram::issueModuleCmd(const char* module, const char* cmd, ExceptionSi
     return *xsink ? -1 : 0;
 }
 
-QoreRWLock QoreBreakpoint::lck_breakpoint;
+// never destroyed: code run at exit can use them (qore#8518)
+static QoreNeverDestroyed<QoreRWLock> QoreBreakpoint_lck_breakpoint_storage;
+QoreRWLock& QoreBreakpoint::lck_breakpoint = QoreBreakpoint_lck_breakpoint_storage.value;
 // the breakpoint list can be used in a child process created with fork() (see QoreForkHandlers.h)
 QoreRWLock& qore_program_private::getBreakpointLockForFork() {
     return QoreBreakpoint::lck_breakpoint;
 }
 
-static QoreForkRWLock breakpoint_fork_handler(qore_program_private::getBreakpointLockForFork(), QFLR_LEAF,
-    "breakpoints");
-bkp_list_t QoreBreakpoint::breakpointList;
+static QoreNeverDestroyed<QoreForkRWLock> breakpoint_fork_handler(qore_program_private::getBreakpointLockForFork(),
+    QFLR_LEAF, "breakpoints");
+static QoreNeverDestroyed<bkp_list_t> QoreBreakpoint_breakpointList_storage;
+bkp_list_t& QoreBreakpoint::breakpointList = QoreBreakpoint_breakpointList_storage.value;
 unsigned QoreBreakpoint::breakpointIdCounter = 1;
 
 unsigned qore_breakpoint_ops::allocateBreakpointId() {
@@ -9110,9 +9148,13 @@ struct QoreExitHook {
 };
 
 //! guards the hooks; never held while a hook runs or a reference is released
-std::mutex exit_hook_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> exit_hook_lock_storage;
+std::mutex& exit_hook_lock = exit_hook_lock_storage.value;
 //! the hooks registered, in registration order
-std::vector<QoreExitHook> exit_hooks;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::vector<QoreExitHook>> exit_hooks_storage;
+std::vector<QoreExitHook>& exit_hooks = exit_hooks_storage.value;
 //! the last hook ID assigned
 int64 exit_hook_seq = 0;
 //! set when the hooks of the process have started to run: no hook can be registered afterwards

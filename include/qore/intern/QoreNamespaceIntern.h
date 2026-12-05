@@ -82,7 +82,9 @@ typedef std::list<const qore_ns_private*> nslist_t;
 struct TypedefEntry {
     const QoreProgramLocation* loc;
     QoreParseTypeInfo* parseTypeInfo = nullptr;  //!< parse-time type info (before resolution)
-    const QoreTypeInfo* typeInfo = nullptr;      //!< resolved type info (after resolution)
+    //! resolved type info (after resolution); a copy in another Program (inheritance, import) can outlive the
+    //! Program that made a derived type, which it holds a reference to (issue #6419)
+    QoreTypeRefSlot typeInfo;
     bool pub = false;                            //!< is this typedef public?
     bool mod_imported = false;                   //!< copied in by importing a module; never exported again
     std::string from_module;                     //!< module that defined this typedef
@@ -109,7 +111,7 @@ struct TypedefEntry {
 
     DLLLOCAL TypedefEntry(const TypedefEntry& old)
             : loc(old.loc), parseTypeInfo(old.parseTypeInfo ? new QoreParseTypeInfo(*old.parseTypeInfo) : nullptr),
-              typeInfo(old.typeInfo), pub(old.pub), mod_imported(old.mod_imported), from_module(old.from_module) {
+              typeInfo(old.typeInfo.get()), pub(old.pub), mod_imported(old.mod_imported), from_module(old.from_module) {
     }
 
     //! Returns true if the typedef is exported when the Program it belongs to is imported as a module
@@ -577,6 +579,9 @@ public:
     DLLLOCAL void getRollbackTypeOwners(std::vector<QoreTypeOwner*>& owners);
     //! marks the class lists of the namespace tree as owned by a Program releasing its values; see QoreClassList::setVarsReleased()
     DLLLOCAL void setVarsReleased();
+    //! marks the classes of the namespace tree whose source Program is \a pgm as closed by its teardown; see
+    //! qore_class_private::source_closed
+    DLLLOCAL void markSourceClosed(const QoreProgram* pgm);
     //DLLLOCAL void deleteClearData(ExceptionSink* xsink);
 
     DLLLOCAL void parseAssimilate(QoreNamespace* ns);

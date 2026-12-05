@@ -2082,8 +2082,13 @@ int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, co
         }
         pgm = owner;
     } else {
-        denied = qore_denied_domains(domain, runtime_get_parse_options());
         pgm = getProgram();
+        // code of a module that declares a domain may use the builtin code of the domain that serves a member access
+        // in its own Program, also for a sandboxed caller, whose restrictions the module code runs with, as it may
+        // call a builtin method of the class (qore_get_variant_denied_domains_intern(), qore#8523)
+        denied = (code_pgm && code_pgm == pgm)
+            ? qore_denied_domains(domain, qore_relieve_module_declared_domains(runtime_get_parse_options(), code_pgm))
+            : qore_denied_domains(domain, runtime_get_parse_options());
     }
     // a call that entered another Program is also checked against the restrictions of the caller
     // (qore_get_runtime_variant_denied_domains())
@@ -2622,7 +2627,7 @@ __attribute__((noinline, cold)) int CodeEvaluationHelper::findVariantNamed(const
     variant = func->runtimeFindVariantNamed(xsink, getArgs(), call_flags & QRFV_MASK, class_ctx,
         receiver_type_info, &type_param_instantiation, explicit_type_param_instantiation,
         &variant_content_dependent, invocation_policy, call_ref_po ? call_ref_po : &caller_runtime_po,
-        call_ref_po ? nullptr : caller_code_pgm, *arg_names, &bound_args);
+        call_ref_po ? nullptr : caller_code_pgm, caller_code_pgm, *arg_names, &bound_args);
     if (!variant) {
         assert(*xsink);
         assert(!bound_args);
@@ -2658,7 +2663,7 @@ QORE_INTERN_ALWAYS_INLINE int CodeEvaluationHelper::findVariantImpl(const QoreFu
         variant = func->runtimeFindVariant(xsink, getArgs(), call_flags & QRFV_MASK, class_ctx, receiver_type_info,
             &type_param_instantiation, explicit_type_param_instantiation, &variant_content_dependent,
             invocation_policy, call_ref_po ? call_ref_po : &caller_runtime_po,
-            call_ref_po ? nullptr : caller_code_pgm);
+            call_ref_po ? nullptr : caller_code_pgm, caller_code_pgm);
     } else {
         // Keep the ordinary unfiltered search separate from the cold filtered search; the search without named
         // arguments is called directly so that the compiler can specialize it for this hot call
@@ -2666,7 +2671,8 @@ QORE_INTERN_ALWAYS_INLINE int CodeEvaluationHelper::findVariantImpl(const QoreFu
             ? findFilteredVariant(func, class_ctx)
             : func->runtimeFindVariantImpl<false, false>(xsink, getArgs(), 0, class_ctx, receiver_type_info,
                 &type_param_instantiation, explicit_type_param_instantiation, &variant_content_dependent, {},
-                call_ref_po ? call_ref_po : &caller_runtime_po, call_ref_po ? nullptr : caller_code_pgm);
+                call_ref_po ? call_ref_po : &caller_runtime_po, call_ref_po ? nullptr : caller_code_pgm,
+                caller_code_pgm);
     }
     if (!variant) {
         assert(*xsink);
@@ -2700,7 +2706,7 @@ const AbstractQoreFunctionVariant* CodeEvaluationHelper::findFilteredVariant(con
         const qore_class_private* class_ctx) {
     return func->runtimeFindVariant(xsink, getArgs(), call_flags & QRFV_MASK, class_ctx, receiver_type_info,
         &type_param_instantiation, explicit_type_param_instantiation, &variant_content_dependent,
-        call_ref_po ? call_ref_po : &caller_runtime_po, call_ref_po ? nullptr : caller_code_pgm);
+        call_ref_po ? call_ref_po : &caller_runtime_po, call_ref_po ? nullptr : caller_code_pgm, caller_code_pgm);
 }
 
 int CodeEvaluationHelper::findVariant(const QoreFunction* func, const AbstractQoreFunctionVariant*& variant,
@@ -2806,15 +2812,28 @@ public:
     */
     DLLLOCAL ClosureSelfDefaultHelper(const LocalVar* selfid, QoreObject* obj, ExceptionSink* xsink)
             : selfid(selfid), obj(obj->isValid() ? obj : nullptr), xsink(xsink) {
-        // bound first, so that the reference is not taken if binding fails
-        selfid->instantiateSelf(obj);
+        // bound first, so that the reference is not taken if binding fails; MEMORY-ALLOCATION-ERROR is raised in
+        // xsink then, and nothing is held (qore#8470)
+        if (selfid->instantiateSelf(obj, xsink)) {
+            this->selfid = nullptr;
+            this->obj = nullptr;
+            return;
+        }
         if (this->obj) {
             this->obj->ref();
         }
     }
 
+    //! Returns true if the variable is bound
+    /** false if binding it failed: MEMORY-ALLOCATION-ERROR is in the sink then (qore#8470) */
+    DLLLOCAL explicit operator bool() const {
+        return selfid != nullptr;
+    }
+
     DLLLOCAL ~ClosureSelfDefaultHelper() {
-        selfid->uninstantiateSelf();
+        if (selfid) {
+            selfid->uninstantiateSelf();
+        }
         if (obj) {
             obj->deref(xsink);
         }
@@ -2858,6 +2877,10 @@ static __attribute__((noinline)) QoreValue qore_eval_closure_default_arg(const Q
     if (obj) {
         if (const LocalVar* selfid = ClosureSelfDefaultHelper::getSelfId(closure)) {
             closure_self_var.emplace(selfid, obj, xsink);
+            // MEMORY-ALLOCATION-ERROR if self could not be instantiated (qore#8470)
+            if (!*closure_self_var) {
+                return QoreValue();
+            }
         }
     }
     QoreScopedEvalHolder dv(exp, true, xsink);
@@ -3489,6 +3512,8 @@ void UserSignature::setupFromAOTMetadata(
 
     typeList = std::move(paramTypes);
     names = std::move(paramNames);
+    // the variant can outlive its Program (issue #6419)
+    refSignatureTypes();
 
     // Take ownership of default-arg references (caller's vector is moved-from,
     // so no refSelf/discard round-trip is needed).
@@ -3651,6 +3676,10 @@ int UserSignature::resolveTypes() {
             }
         }
     }
+    // the variant can outlive its Program: the types read through the signature then are kept (issue #6419)
+    refSignatureTypes();
+    type_refs.add(type_param_default_types);
+    type_refs.add(type_param_bound_types);
     types_err = err;
     return err;
 }
@@ -5002,6 +5031,7 @@ QoreListNode* QoreFunction::runtimeGetCallVariants() const {
 
     const char* class_name = className();
     QoreParseOptions ppo = runtime_get_parse_options();
+    const QoreProgram* run_pgm = ::getProgram();
 
     printd(5, "QoreFunction::runtimeGetCallVariants() this: %p, class_name: %s\n", this, class_name);
     for (vlist_t::const_iterator i = vlist.begin(), e = vlist.end(); i != e; ++i) {
@@ -5019,7 +5049,7 @@ QoreListNode* QoreFunction::runtimeGetCallVariants() const {
         }
 
         // check functionality flags to see if the variant is accessible
-        if ([[maybe_unused]] int64 denied = qore_get_variant_denied_domains(*i, ppo, nullptr, ::getProgram())) {
+        if ([[maybe_unused]] int64 denied = qore_get_variant_denied_domains(*i, ppo, nullptr, run_pgm, run_pgm)) {
             printd(5, "QoreFunction::runtimeGetCallVariants() this: %p, skip functionality, denied: 0x%llx\n",
                 this, (unsigned long long)denied);
             continue;
@@ -5083,7 +5113,8 @@ static int64 qore_denied_domains(int64 dom, const QoreParseOptions& po) {
 }
 
 int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* variant, int64 vflags,
-        const QoreParseOptions& ppo, const QoreParseOptions* user_dom_po, const QoreProgram* user_dom_code_pgm) {
+        const QoreParseOptions& ppo, const QoreParseOptions* user_dom_po, const QoreProgram* user_dom_code_pgm,
+        const QoreProgram* caller_code_pgm, const QoreProgram* run_pgm) {
     assert(vflags);
     int64 rv = QDOM_DEFAULT;
     // the domains declared on a user variant in Qore source are checked against the restrictions of the caller (or,
@@ -5107,6 +5138,15 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
     // the restrictions that module code inherits from its caller
     QoreParseOptions po = variant->getParseOptions((variant->getFlags() & QCF_CALLER_RESTRICTION_RELIEF)
         ? runtime_get_own_program_state_parse_options(ppo) : ppo);
+    // code of a module that declares a domain may use the builtin functionality of the domain, also in a call resolved
+    // at run time, through a call reference, and for a sandboxed caller, whose restrictions the module code runs with
+    // (qore#8523); only for a call that runs in the Program of that code: a call that entered another Program has the
+    // options of that Program, whose restrictions the module's declaration does not lift.  \a ppo are the options of
+    // the code making the call, also for a call through a call reference, so the code making it is tested, not the
+    // creator of the reference, whose restrictions are \a user_dom_po
+    if (caller_code_pgm && caller_code_pgm == run_pgm) {
+        po = qore_relieve_module_declared_domains(po, caller_code_pgm);
+    }
     return rv | qore_denied_domains(vflags, po);
 }
 
@@ -5165,9 +5205,10 @@ static QORE_INTERN_NOINLINE int64 qore_get_entered_builtin_method_denied_domains
 */
 static QORE_INTERN_NOINLINE int64 qore_get_runtime_variant_denied_domains(const AbstractQoreFunctionVariant* variant,
         int64 vflags, const QoreParseOptions& ppo, const QoreParseOptions* user_dom_po,
-        const QoreProgram* user_dom_code_pgm, const QoreProgram* pgm) {
+        const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm, const QoreProgram* pgm) {
     assert(pgm);
-    int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, user_dom_po, user_dom_code_pgm);
+    int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, user_dom_po, user_dom_code_pgm,
+        caller_code_pgm, pgm);
     // a call that did not enter another Program has the Program of the code that makes it (pgm is not nullptr, so a
     // call through a call reference, which has no user_dom_code_pgm, is included; qore#7543)
     if (user_dom_code_pgm != pgm && user_dom_po) {
@@ -5195,7 +5236,8 @@ int qore_check_fixed_call_variant_domains(const QoreFunction* func, const Abstra
         return 0;
     }
     // as in a run-time variant search (see qore_get_runtime_variant_denied_domains()), whose call has a Program
-    int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, &caller_po, caller_pgm);
+    int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, &caller_po, caller_pgm, caller_pgm,
+        pgm);
     if (pgm && caller_pgm != pgm) {
         denied |= qore_get_entered_builtin_method_denied_domains(variant, vflags, caller_po, caller_pgm, pgm);
     }
@@ -5211,17 +5253,18 @@ const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariantNamed(Excepti
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
         const QoreTypeParamInstantiation* explicit_type_param_inst, bool* content_dependent,
         LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
-        const QoreProgram* user_dom_code_pgm, const name_vec_t& arg_names, QoreListNode** named_bound_args) const {
+        const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm, const name_vec_t& arg_names,
+        QoreListNode** named_bound_args) const {
     assert(named_bound_args);
     // a legacy AST call resolves the variant with its own semantic policy, as a call with positional arguments
     if (invocation_policy.isDefault()) {
         return runtimeFindVariantImpl<false, true>(xsink, args, variant_filter, class_ctx, receiver_type_info,
             type_param_inst, explicit_type_param_inst, content_dependent, {}, user_dom_po, user_dom_code_pgm,
-            &arg_names, named_bound_args);
+            caller_code_pgm, &arg_names, named_bound_args);
     }
     return runtimeFindVariantImpl<true, true>(xsink, args, variant_filter, class_ctx, receiver_type_info,
         type_param_inst, explicit_type_param_inst, content_dependent, invocation_policy, user_dom_po,
-        user_dom_code_pgm, &arg_names, named_bound_args);
+        user_dom_code_pgm, caller_code_pgm, &arg_names, named_bound_args);
 }
 
 bool QoreFunction::hasConditionalAccessVariant() const {
@@ -5241,10 +5284,11 @@ const AbstractQoreFunctionVariant* QoreFunction::runtimeFindInaccessibleVariant(
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
         const QoreTypeParamInstantiation* explicit_type_param_inst, bool* content_dependent,
         LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
-        const QoreProgram* user_dom_code_pgm, const name_vec_t* arg_names, QoreListNode** named_bound_args) const {
+        const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm, const name_vec_t* arg_names,
+        QoreListNode** named_bound_args) const {
     return runtimeFindVariantImpl<LexicalInvocation, NAMED, true>(xsink, args, variant_filter, class_ctx,
         receiver_type_info, type_param_inst, explicit_type_param_inst, content_dependent, invocation_policy,
-        user_dom_po, user_dom_code_pgm, arg_names, named_bound_args);
+        user_dom_po, user_dom_code_pgm, caller_code_pgm, arg_names, named_bound_args);
 }
 
 template <bool LexicalInvocation, bool AnyAccess>
@@ -5253,10 +5297,10 @@ const AbstractQoreFunctionVariant* QoreFunction::runtimeFindDropVariant(Exceptio
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
         const QoreTypeParamInstantiation* explicit_type_param_inst, bool* content_dependent,
         LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
-        const QoreProgram* user_dom_code_pgm) const {
+        const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm) const {
     return runtimeFindVariantImpl<LexicalInvocation, false, AnyAccess, true>(xsink, args, variant_filter, class_ctx,
         receiver_type_info, type_param_inst, explicit_type_param_inst, content_dependent, invocation_policy,
-        user_dom_po, user_dom_code_pgm);
+        user_dom_po, user_dom_code_pgm, caller_code_pgm);
 }
 
 // returns true if a variant with the given parameters leaves an argument of the call with a value unused: a variant
@@ -5283,7 +5327,8 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
         const QoreTypeParamInstantiation* explicit_type_param_inst, bool* content_dependent,
         LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
-        const QoreProgram* user_dom_code_pgm, const name_vec_t* arg_names, QoreListNode** named_bound_args) const {
+        const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm, const name_vec_t* arg_names,
+        QoreListNode** named_bound_args) const {
     assert(NAMED == static_cast<bool>(arg_names));
     if (type_param_inst) {
         type_param_inst->clear();
@@ -5583,7 +5628,7 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
         if (!variant && skipped_drop) {
             const AbstractQoreFunctionVariant* rv = runtimeFindDropVariant<LexicalInvocation, AnyAccess>(xsink, args,
                 variant_filter, class_ctx, receiver_type_info, type_param_inst, explicit_type_param_inst,
-                content_dependent, invocation_policy, user_dom_po, user_dom_code_pgm);
+                content_dependent, invocation_policy, user_dom_po, user_dom_code_pgm, caller_code_pgm);
             if (content_dependent && elements_checked) {
                 *content_dependent = true;
             }
@@ -5601,7 +5646,7 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
         if (!variant && hasConditionalAccessVariant()) {
             return runtimeFindInaccessibleVariant<LexicalInvocation, NAMED>(xsink, args, variant_filter, class_ctx,
                 receiver_type_info, type_param_inst, explicit_type_param_inst, content_dependent, invocation_policy,
-                user_dom_po, user_dom_code_pgm, arg_names, named_bound_args);
+                user_dom_po, user_dom_code_pgm, caller_code_pgm, arg_names, named_bound_args);
         }
     }
 
@@ -5673,7 +5718,7 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
             // the caller (qore#7543)
             if (int64 vflags = variant->getFunctionality()) {
                 if (int64 denied = qore_get_runtime_variant_denied_domains(variant, vflags, ppo, user_dom_po,
-                        user_dom_code_pgm, pgm)) {
+                        user_dom_code_pgm, caller_code_pgm, pgm)) {
                     if (!(variant_filter & QRFV_ONLY_USER)) {
                         raise_invalid_function_access(xsink, this, variant, denied);
                     }
@@ -5703,25 +5748,27 @@ const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariant(ExceptionSin
         unsigned variant_filter, const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
         QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
         bool* content_dependent, const QoreParseOptions* user_dom_po, const QoreProgram* user_dom_code_pgm,
-        const name_vec_t* arg_names, QoreListNode** named_bound_args) const {
+        const QoreProgram* caller_code_pgm, const name_vec_t* arg_names, QoreListNode** named_bound_args) const {
     assert(!arg_names == !named_bound_args);
     // a call with positional arguments has a copy of the resolution without the binding of named arguments
     if (arg_names) {
         return runtimeFindVariantNamed(xsink, args, variant_filter, class_ctx, receiver_type_info, type_param_inst,
-            explicit_type_param_inst, content_dependent, {}, user_dom_po, user_dom_code_pgm, *arg_names,
-            named_bound_args);
+            explicit_type_param_inst, content_dependent, {}, user_dom_po, user_dom_code_pgm, caller_code_pgm,
+            *arg_names, named_bound_args);
     }
     return runtimeFindVariantImpl<false, false>(xsink, args, variant_filter, class_ctx, receiver_type_info,
-        type_param_inst, explicit_type_param_inst, content_dependent, {}, user_dom_po, user_dom_code_pgm);
+        type_param_inst, explicit_type_param_inst, content_dependent, {}, user_dom_po, user_dom_code_pgm,
+        caller_code_pgm);
 }
 
 const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariant(ExceptionSink* xsink, const QoreListNode* args,
         unsigned variant_filter, const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
         QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
         bool* content_dependent, LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
-        const QoreProgram* user_dom_code_pgm) const {
+        const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm) const {
     return runtimeFindVariantImpl<true, false>(xsink, args, variant_filter, class_ctx, receiver_type_info,
-        type_param_inst, explicit_type_param_inst, content_dependent, invocation_policy, user_dom_po, user_dom_code_pgm);
+        type_param_inst, explicit_type_param_inst, content_dependent, invocation_policy, user_dom_po, user_dom_code_pgm,
+        caller_code_pgm);
 }
 
 bool QoreFunction::hasInheritedVariants() const {
@@ -5920,7 +5967,8 @@ DLLLOCAL const AbstractQoreFunctionVariant* QoreFunction::checkVariantDomain(Exc
         const QoreParseOptions& ppo, const AbstractQoreFunctionVariant* variant) const {
     // check the functional domains of the variant; a type-based lookup is made by the code running, so the domains that
     // its module declares are allowed (see qore_relieve_module_declared_domains())
-    if (int64 denied = qore_get_variant_denied_domains(variant, ppo, nullptr, ::getProgram())) {
+    QoreProgram* pgm = ::getProgram();
+    if (int64 denied = qore_get_variant_denied_domains(variant, ppo, nullptr, pgm, pgm)) {
         raise_invalid_function_access(xsink, this, variant, denied);
         return nullptr;
     }
@@ -9387,6 +9435,34 @@ void qore_fast_call_param_mismatch(const QoreFunction* func, const QoreTypeInfo*
     // otherwise the variant matches the arguments, and their conversion failed: the parameter type error stands
 }
 
+//! Uninstantiates the first \a count parameters of a call, last first, after MEMORY-ALLOCATION-ERROR for the parameter
+//! that could not be instantiated (qore#8470)
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_unwind_call_params(const UserSignature& signature,
+        unsigned count, ExceptionSink* xsink) {
+    qore_raise_allocation_failure(xsink, "the binding of a parameter");
+    for (unsigned i = count; i; --i) {
+        signature.lv[i - 1]->uninstantiate(xsink);
+    }
+}
+
+//! Instantiates parameter \a i of a call with \a val, which it takes, all or none with the parameters before it
+/** If the parameter cannot be instantiated (std::bad_alloc), it has released the value and is not on the stack
+    (LocalVar::instantiate()): the parameters before it are uninstantiated, last first, and MEMORY-ALLOCATION-ERROR is
+    raised, as for another error of the binding (qore#8470)
+
+    @return 0 if the parameter was instantiated, -1 if not
+*/
+static QORE_INTERN_ALWAYS_INLINE int qore_instantiate_call_param(const UserSignature& signature, unsigned i,
+        QoreValue val, const QoreTypeInfo* type_info, ExceptionSink* xsink) {
+    try {
+        signature.lv[i]->instantiate(val, type_info);
+    } catch (const std::bad_alloc&) {
+        qore_unwind_call_params(signature, i, xsink);
+        return -1;
+    }
+    return 0;
+}
+
 // instantiates arguments and sets up the argv variable
 int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreListNode>& argv, ExceptionSink* xsink)
         const {
@@ -9451,7 +9527,9 @@ int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreLi
                 }
             }
 
-            signature.lv[i]->instantiate(val, paramTypeInfo);
+            if (qore_instantiate_call_param(signature, i, val, paramTypeInfo, xsink)) {
+                return -1;
+            }
             continue;
         }
 
@@ -9461,7 +9539,9 @@ int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreLi
         const QoreTypeInfo* paramTypeInfo = needs_type_param_substitution
             ? qore_substitute_type_params_if_needed_inline(signature.getParamTypeInfo(i))
             : signature.getParamTypeInfo(i);
-        signature.lv[i]->instantiate(QoreValue(), paramTypeInfo);
+        if (qore_instantiate_call_param(signature, i, QoreValue(), paramTypeInfo, xsink)) {
+            return -1;
+        }
     }
 
     // if there are more arguments than parameters
@@ -11362,8 +11442,9 @@ QoreSpecializedIRRef UserVariantBase::getOrCreateSpecializedIR(const char* name,
     return rv;
 }
 
-void UserVariantBase::SpecializedIRCache::evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
+bool UserVariantBase::SpecializedIRCache::evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
         qore_generic_cache_release_list_t& release) {
+    bool complete = true;
     std::lock_guard<std::mutex> lock(v.specializedIRMutex());
     for (auto i = v.specialized_ir_cache.begin(), e = v.specialized_ir_cache.end(); i != e;) {
         bool is_dead = dead.count(i->first.receiver);
@@ -11375,6 +11456,7 @@ void UserVariantBase::SpecializedIRCache::evictDeadTypes(const std::set<const Qo
             if (!release.add(i->second.getEntry(), [] (void* p) {
                     qore_release_specialized_ir(static_cast<QoreSpecializedIR*>(p));
                 })) {
+                complete = false;
                 ++i;
                 continue;
             }
@@ -11384,6 +11466,7 @@ void UserVariantBase::SpecializedIRCache::evictDeadTypes(const std::set<const Qo
             ++i;
         }
     }
+    return complete;
 }
 
 QORE_INTERN_ALWAYS_INLINE void QoreConstructorCompletion::capture(ExceptionSink* xsink) const {
@@ -11431,6 +11514,65 @@ static void qore_check_tiered_missing_return(const UserSignature& signature, Qor
     }
 }
 
+//! Exits the gate of a synchronized variant that a call entered (qore#8470)
+/** The call exits the gate with exit() where it ends its body; when the call leaves the scope with an exception
+    before that, the destructor exits it, so that the gate is never left held by the thread
+*/
+class QoreSynchronizedGateExitHelper {
+public:
+    //! \a gate: the gate that the call entered, or nullptr if the variant is not synchronized
+    DLLLOCAL explicit QoreSynchronizedGateExitHelper(VRMutex* gate) : gate(gate) {
+    }
+
+    DLLLOCAL ~QoreSynchronizedGateExitHelper() {
+        if (gate) {
+            gate->exit();
+        }
+    }
+
+    //! exits the gate, if the call entered it
+    DLLLOCAL void exit() {
+        if (gate) {
+            gate->exit();
+            gate = nullptr;
+        }
+    }
+
+    QoreSynchronizedGateExitHelper(const QoreSynchronizedGateExitHelper&) = delete;
+    QoreSynchronizedGateExitHelper& operator=(const QoreSynchronizedGateExitHelper&) = delete;
+
+private:
+    VRMutex* gate;
+};
+
+//! Raises MEMORY-ALLOCATION-ERROR for the argv variable of a call that cannot be instantiated and uninstantiates the
+//! call's self if \a selfid is not null (qore#8470)
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_unwind_call_argv(const LocalVar* selfid, ExceptionSink* xsink) {
+    qore_raise_allocation_failure(xsink, "the instantiation of $argv");
+    if (selfid) {
+        selfid->uninstantiateSelf();
+    }
+}
+
+//! Instantiates the argv variable of a call, after the call's self if \a selfid is not null, all or none
+/** If argv cannot be instantiated (std::bad_alloc), it has released the list and is not on the stack
+    (LocalVar::instantiate()): self is uninstantiated and MEMORY-ALLOCATION-ERROR is raised in the call's frame, so
+    that the call returns as when its parameters cannot be bound, and the exception does not leave through the C++
+    frames of its callers (qore#8470)
+
+    @return 0 if argv was instantiated, -1 if not
+*/
+static QORE_INTERN_ALWAYS_INLINE int qore_instantiate_call_argv(LocalVar* argvid, QoreListNode* argv,
+        const LocalVar* selfid, ExceptionSink* xsink) {
+    try {
+        argvid->instantiate(argv);
+    } catch (const std::bad_alloc&) {
+        qore_unwind_call_argv(selfid, xsink);
+        return -1;
+    }
+    return 0;
+}
+
 template <typename Completion>
 QORE_INTERN_NOINLINE QoreValue UserVariantBase::evalSpecializedIR(const char* name, const QoreIRFunction* ir,
         ReferenceHolder<QoreListNode>& argv, QoreObject* self, ExceptionSink* xsink,
@@ -11444,99 +11586,104 @@ QORE_INTERN_NOINLINE QoreValue UserVariantBase::evalSpecializedIR(const char* na
 
     ThreadFrameBoundaryHelper tfbh(!caller_has_frame_boundary);
 
+    const LocalVar* instantiated_selfid = nullptr;
     if (self && signature.selfid) {
-        signature.selfid->instantiateSelf(self);
+        // MEMORY-ALLOCATION-ERROR if it cannot be instantiated; the call does not run (qore#8470)
+        if (signature.selfid->instantiateSelf(self, xsink)) {
+            return QoreValue();
+        }
+        instantiated_selfid = signature.selfid;
     }
 
     assert(signature.argvid);
-    signature.argvid->instantiate(argv ? argv->refSelf() : nullptr);
+    if (qore_instantiate_call_argv(signature.argvid, argv ? argv->listRefSelf() : nullptr, instantiated_selfid,
+            xsink)) {
+        return QoreValue();
+    }
 
     QoreValue val{};
     {
         ArgvContextHelper argv_helper(argv.release(), xsink);
 
         if (!gate || (gate->enter(xsink) >= 0)) {
-            // the options of the call are read once, for its locals and its location
+            QoreSynchronizedGateExitHelper gate_exit(gate);
+            // the options of the call, for its runtime options and location
             QoreParseOptions call_po = getParseOptions(qore_program_private::getParseOptions(*pgm));
-            for (LocalVar* lv : ir->ast_visible_body_locals) {
-                if (!lv->closureUse()) {
-                    lv->instantiate(call_po);
+            // all or none: if one cannot be instantiated, the body does not run (qore#8470)
+            if (qore_instantiate_local_list<QoreLocalListSkip::ClosureUse>(ir->ast_visible_body_locals, xsink)) {
+                const AbstractStatement* old_stmt;
+                const QoreProgramLocation* old_loc;
+                QoreParseOptions old_po;
+                enter_compiled_body_options(xsink, call_po, old_stmt, old_loc, old_po);
+
+                QoreValue ir_return_value;
+                bool ok = false;
+                qore_exec_mode_t exec_mode = pgm->getExecMode();
+                // in tiered mode, the specialization is promoted to the JIT tier when it is hot, as evalTiered()
+                // promotes the variant: on reaching the JIT threshold or when the IR interpreter detects a hot loop
+                // (OSR)
+                bool use_jit = exec_mode == QEM_JIT;
+                if (exec_mode == QEM_TIERED) {
+                    uint64_t count = ir->specialization_exec_count.fetch_add(1, std::memory_order_relaxed) + 1;
+                    use_jit = count >= QoreJIT::getJITThreshold()
+                        || ir->osr_jit_requested.exchange(false, std::memory_order_relaxed);
                 }
-            }
-
-            const AbstractStatement* old_stmt;
-            const QoreProgramLocation* old_loc;
-            QoreParseOptions old_po;
-            enter_compiled_body_options(xsink, call_po, old_stmt, old_loc, old_po);
-
-            QoreValue ir_return_value;
-            bool ok = false;
-            qore_exec_mode_t exec_mode = pgm->getExecMode();
-            // in tiered mode, the specialization is promoted to the JIT tier when it is hot, as evalTiered() promotes
-            // the variant: on reaching the JIT threshold or when the IR interpreter detects a hot loop (OSR)
-            bool use_jit = exec_mode == QEM_JIT;
-            if (exec_mode == QEM_TIERED) {
-                uint64_t count = ir->specialization_exec_count.fetch_add(1, std::memory_order_relaxed) + 1;
-                use_jit = count >= QoreJIT::getJITThreshold()
-                    || ir->osr_jit_requested.exchange(false, std::memory_order_relaxed);
-            }
-            if (use_jit) {
-                std::string error;
-                ok = QoreJIT::instance().executeWithFallback(*ir, ir_return_value, xsink, error,
-                    ir->cached_pre_instantiated);
-                // the check is also taken while a debugger has native frames to report, whose returns make their
-                // exit events here (issue #6602)
-                if (!*xsink && qore_jit_deopt_requested()) {
-                    bool deopt = qore_jit_take_guard_deopt();
-                    if (deopt) {
-                        ok = QoreIRInterpreter::execute(*ir, ir_return_value, xsink, nullptr, nullptr, nullptr,
-                            ir->cached_pre_instantiated, (!self && signature.selfid) ? signature.selfid : nullptr,
-                            statements, pgm);
+                if (use_jit) {
+                    std::string error;
+                    ok = QoreJIT::instance().executeWithFallback(*ir, ir_return_value, xsink, error,
+                        ir->cached_pre_instantiated);
+                    // the check is also taken while a debugger has native frames to report, whose returns make their
+                    // exit events here (issue #6602)
+                    if (!*xsink && qore_jit_deopt_requested()) {
+                        bool deopt = qore_jit_take_guard_deopt();
+                        if (deopt) {
+                            ok = QoreIRInterpreter::execute(*ir, ir_return_value, xsink, nullptr, nullptr, nullptr,
+                                ir->cached_pre_instantiated, (!self && signature.selfid) ? signature.selfid : nullptr,
+                                statements, pgm);
+                        }
+                        qore_jit_debug_frame_return(this, ir_return_value, deopt, xsink);
                     }
-                    qore_jit_debug_frame_return(this, ir_return_value, deopt, xsink);
+                } else {
+                    ok = QoreIRInterpreter::execute(*ir, ir_return_value, xsink, nullptr, nullptr, nullptr,
+                        ir->cached_pre_instantiated, (!self && signature.selfid) ? signature.selfid : nullptr,
+                        statements, pgm);
                 }
-            } else {
-                ok = QoreIRInterpreter::execute(*ir, ir_return_value, xsink, nullptr, nullptr, nullptr,
-                    ir->cached_pre_instantiated, (!self && signature.selfid) ? signature.selfid : nullptr,
-                    statements, pgm);
+
+                if (ok && !*xsink) {
+                    val = ir_return_value;
+                } else if (*xsink) {
+                    // a return that an exception raised after it (by the destructor of a local) leaves the value it
+                    // returns to the caller, which releases it after the locals (#6029) and after the extra arguments
+                    // ($argv, released below), as the AST interpreter and native code release it (qore#6052)
+                    val = ir_return_value;
+                } else {
+                    if (QORE_ENV_IS_SET("QORE_IR_TRACE_SILENT_FAIL")) {
+                        QoreIRInterpreter::dumpLastSilentFail(name ? name : "<fn>");
+                    }
+                    if (pgm) {
+                        pgm->recordIRFallback("specialized execution: runtime failure");
+                    }
+                    xsink->raiseException("IR-EXECUTION-ERROR",
+                        "specialized IR execution of '%s' failed without raising an exception; "
+                        "this is a bug in the IR interpreter (silent AST fallback disabled)",
+                        name ? name : "<fn>");
+                }
+
+                // the value is checked against the declared return type with the function's runtime location, before
+                // it is restored: the exception has the location of the return in the function, as in the AST
+                // interpreter (qore#7762)
+                qore_check_tiered_return_value(signature, val, xsink);
+
+                swap_runtime_statement_location(xsink, old_stmt, old_loc, old_po, old_stmt, old_loc, old_po);
+
+                for (int i = static_cast<int>(ir->ast_visible_body_locals.size()) - 1; i >= 0; --i) {
+                    if (!ir->ast_visible_body_locals[i]->closureUse()) {
+                        ir->ast_visible_body_locals[i]->uninstantiate(xsink);
+                    }
+                }
             }
 
-            if (ok && !*xsink) {
-                val = ir_return_value;
-            } else if (*xsink) {
-                // a return that an exception raised after it (by the destructor of a local) leaves the value it
-                // returns to the caller, which releases it after the locals (#6029) and after the extra arguments
-                // ($argv, released below), as the AST interpreter and native code release it (qore#6052)
-                val = ir_return_value;
-            } else {
-                if (QORE_ENV_IS_SET("QORE_IR_TRACE_SILENT_FAIL")) {
-                    QoreIRInterpreter::dumpLastSilentFail(name ? name : "<fn>");
-                }
-                if (pgm) {
-                    pgm->recordIRFallback("specialized execution: runtime failure");
-                }
-                xsink->raiseException("IR-EXECUTION-ERROR",
-                    "specialized IR execution of '%s' failed without raising an exception; "
-                    "this is a bug in the IR interpreter (silent AST fallback disabled)",
-                    name ? name : "<fn>");
-            }
-
-            // the value is checked against the declared return type with the function's runtime location, before
-            // it is restored: the exception has the location of the return in the function, as in the AST
-            // interpreter (qore#7762)
-            qore_check_tiered_return_value(signature, val, xsink);
-
-            swap_runtime_statement_location(xsink, old_stmt, old_loc, old_po, old_stmt, old_loc, old_po);
-
-            for (int i = static_cast<int>(ir->ast_visible_body_locals.size()) - 1; i >= 0; --i) {
-                if (!ir->ast_visible_body_locals[i]->closureUse()) {
-                    ir->ast_visible_body_locals[i]->uninstantiate(xsink);
-                }
-            }
-
-            if (gate) {
-                gate->exit();
-            }
+            gate_exit.exit();
             completion.capture(xsink);
         }
     }
@@ -11548,6 +11695,10 @@ QORE_INTERN_NOINLINE QoreValue UserVariantBase::evalSpecializedIR(const char* na
 
     qore_check_tiered_missing_return(signature, val, xsink);
     return val;
+}
+
+int UserVariantBase::dbgGateCount() const {
+    return gate ? gate->get_count() : -1;
 }
 
 void UserVariantBase::recordFastCallExecution() const {
@@ -11822,14 +11973,22 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
 
         // self might be 0 if instantiated by a constructor call
         // Only instantiate if actually used in the function body
+        const LocalVar* instantiated_selfid = nullptr;
         if (call_uses_self && self && signature.selfid) {
-            signature.selfid->instantiateSelf(self);
+            // MEMORY-ALLOCATION-ERROR if it cannot be instantiated; the call does not run (qore#8470)
+            if (signature.selfid->instantiateSelf(self, xsink)) {
+                return QoreValue();
+            }
+            instantiated_selfid = signature.selfid;
         }
 
         // Only instantiate argv if actually used in the function body
         if (call_uses_argv) {
             assert(signature.argvid);
-            signature.argvid->instantiate(argv ? argv->refSelf() : nullptr);
+            if (qore_instantiate_call_argv(signature.argvid, argv ? argv->listRefSelf() : nullptr,
+                    instantiated_selfid, xsink)) {
+                return QoreValue();
+            }
         }
 
         QoreValue val{};
@@ -11847,6 +12006,7 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
             }
 
             if (!gate || (gate->enter(xsink) >= 0)) {
+                QoreSynchronizedGateExitHelper gate_exit(gate);
                 // Instantiate the locals that the compiled body accesses through the runtime stack.
                 const std::vector<LocalVar*>& body_locals = aot_ctx
                     ? aot_ctx->runtime_body_locals
@@ -11855,110 +12015,103 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
                 // Instantiate AST-visible body locals so that AST Invoke callbacks
                 // can find them on the thread-local stack.  Closure-use vars must
                 // not be pre-instantiated here: doing so creates empty CVVs in the
-                // current frame and shadows captured closure variables.
-                if (!body_locals.empty()) {
-                    for (LocalVar* lv : body_locals) {
-                        if (lv->closureUse()) {
-                            continue;
+                // current frame and shadows captured closure variables.  All or none: if one cannot be instantiated,
+                // the body does not run (qore#8470)
+                if (body_locals.empty()
+                        || qore_instantiate_local_list<QoreLocalListSkip::ClosureUse>(body_locals, xsink)) {
+                    // The body runs with the callee's options. Its entry location is the caller's statement.
+                    const AbstractStatement* old_stmt;
+                    const QoreProgramLocation* old_loc;
+                    QoreParseOptions old_po;
+                    enter_compiled_body_options(xsink, po, old_stmt, old_loc, old_po);
+
+                    // Note: We used to isolate from outer AST stack location chain by nulling it,
+                    // but this caused crashes when exceptions are thrown from builtins called during
+                    // JIT execution. The exception constructor tries to walk the stack while it's being
+                    // thrown, and a nullptr location breaks the walk. Instead, we rely on the fact that
+                    // the stack locations are properly set up by CodeEvaluationHelper when builtins
+                    // are called, so dangling pointers should not occur.
+
+                    uint64_t result_bits;
+                    // C++ EH prototype: AOT code body may throw QoreJITException
+                    // via invoke/landingpad EH. Catch at the AOT↔C++ boundary
+                    // (this is UserVariantBase::evalTiered — the entry point from
+                    // both AST and fast-call paths). xsink is already populated
+                    // at the original raise site, so return 0 bits and fall
+                    // through to the normal xsink-set path below.
+                    try {
+                        if (aot_ctx && cached_aot_fn) {
+                            result_bits = aot_body_entry(aot_ctx, xsink);
+                        } else {
+                            assert(jit_fn);
+                            result_bits = jit_fn(xsink);
                         }
-                        lv->instantiate(po);
+                    } catch (const QoreJITException&) {
+                        result_bits = 0;
+                    } catch (const std::bad_alloc&) {
+                        // native frames were left without their cleanup: the process ends (qore#7466)
+                        qore_native_allocation_failure();
                     }
-                }
 
-                // The body runs with the callee's options. Its entry location is the caller's statement.
-                const AbstractStatement* old_stmt;
-                const QoreProgramLocation* old_loc;
-                QoreParseOptions old_po;
-                enter_compiled_body_options(xsink, po, old_stmt, old_loc, old_po);
-
-                // Note: We used to isolate from outer AST stack location chain by nulling it,
-                // but this caused crashes when exceptions are thrown from builtins called during
-                // JIT execution. The exception constructor tries to walk the stack while it's being
-                // thrown, and a nullptr location breaks the walk. Instead, we rely on the fact that
-                // the stack locations are properly set up by CodeEvaluationHelper when builtins
-                // are called, so dangling pointers should not occur.
-
-                uint64_t result_bits;
-                // C++ EH prototype: AOT code body may throw QoreJITException
-                // via invoke/landingpad EH. Catch at the AOT↔C++ boundary
-                // (this is UserVariantBase::evalTiered — the entry point from
-                // both AST and fast-call paths). xsink is already populated
-                // at the original raise site, so return 0 bits and fall
-                // through to the normal xsink-set path below.
-                try {
-                    if (aot_ctx && cached_aot_fn) {
-                        result_bits = aot_body_entry(aot_ctx, xsink);
-                    } else {
-                        assert(jit_fn);
-                        result_bits = jit_fn(xsink);
-                    }
-                } catch (const QoreJITException&) {
-                    result_bits = 0;
-                } catch (const std::bad_alloc&) {
-                    // native frames were left without their cleanup: the process ends (qore#7466)
-                    qore_native_allocation_failure();
-                }
-
-                // Check for JIT guard failure requesting deopt to AST.
-                // In the IR interpreter, guard failure returns false (no exception)
-                // and evalTiered falls through to AST.  In JIT, the guard sets a
-                // thread-local flag and returns NOTHING via error_return_block.
-                // Body locals are still instantiated, so AST can re-execute.
-                // the check is also taken while a debugger has native frames to report, whose returns make their
-                // exit events here (issue #6602)
-                if (!*xsink && qore_jit_deopt_requested()) {
-                    bool deopt = qore_jit_take_guard_deopt();
-                    if (deopt) {
-                        printd(2, "evalTiered JIT-DEOPT: '%s' — falling back to AST\n", name);
-                        static constinit QoreLazyValue<bool> debug_deopt_setting([]() -> bool {
-                            QoreEnvironmentValue debug_env_holder("QORE_IR_DEBUG");
-                            const char* debug_env = debug_env_holder.c_str();
-                            return debug_env && strstr(debug_env, "deopt");
-                        });
-                        const bool debug_deopt = debug_deopt_setting.get();
-                        if (debug_deopt) {
-                            fprintf(stderr, "[DEOPT-JIT->AST] Function '%s' deopting from JIT to AST\n",
-                                    name ? name : "<unknown>");
-                            fflush(stderr);
+                    // Check for JIT guard failure requesting deopt to AST.
+                    // In the IR interpreter, guard failure returns false (no exception)
+                    // and evalTiered falls through to AST.  In JIT, the guard sets a
+                    // thread-local flag and returns NOTHING via error_return_block.
+                    // Body locals are still instantiated, so AST can re-execute.
+                    // the check is also taken while a debugger has native frames to report, whose returns make their
+                    // exit events here (issue #6602)
+                    if (!*xsink && qore_jit_deopt_requested()) {
+                        bool deopt = qore_jit_take_guard_deopt();
+                        if (deopt) {
+                            printd(2, "evalTiered JIT-DEOPT: '%s' — falling back to AST\n", name);
+                            static constinit QoreLazyValue<bool> debug_deopt_setting([]() -> bool {
+                                QoreEnvironmentValue debug_env_holder("QORE_IR_DEBUG");
+                                const char* debug_env = debug_env_holder.c_str();
+                                return debug_env && strstr(debug_env, "deopt");
+                            });
+                            const bool debug_deopt = debug_deopt_setting.get();
+                            if (debug_deopt) {
+                                fprintf(stderr, "[DEOPT-JIT->AST] Function '%s' deopting from JIT to AST\n",
+                                        name ? name : "<unknown>");
+                                fflush(stderr);
+                            }
+                            if (pgm) {
+                                pgm->recordIRFallback("JIT guard failure");
+                            }
+                            if (statements) {
+                                val = qore_exec_call_body(statements, xsink);
+                            }
+                        } else {
+                            // a bit cast, not memcpy(), which a fortified C library checks (see QoreJITIncludes.h)
+                            val = std::bit_cast<QoreValue>(result_bits);
                         }
-                        if (pgm) {
-                            pgm->recordIRFallback("JIT guard failure");
-                        }
-                        if (statements) {
-                            val = statements->exec(xsink);
-                        }
+                        qore_jit_debug_frame_return(this, val, deopt, xsink);
                     } else {
                         // a bit cast, not memcpy(), which a fortified C library checks (see QoreJITIncludes.h)
                         val = std::bit_cast<QoreValue>(result_bits);
                     }
-                    qore_jit_debug_frame_return(this, val, deopt, xsink);
-                } else {
-                    // a bit cast, not memcpy(), which a fortified C library checks (see QoreJITIncludes.h)
-                    val = std::bit_cast<QoreValue>(result_bits);
-                }
 
-                // the value is checked against the declared return type with the function's runtime location, before
-                // it is restored: the exception has the location of the return in the function, as in the AST
-                // interpreter (qore#7762)
-                qore_check_tiered_return_value(signature, val, xsink);
+                    // the value is checked against the declared return type with the function's runtime location,
+                    // before it is restored: the exception has the location of the return in the function, as in the
+                    // AST interpreter (qore#7762)
+                    qore_check_tiered_return_value(signature, val, xsink);
 
-                // Restore thread-local parse options
-                swap_runtime_statement_location(xsink, old_stmt, old_loc, old_po, old_stmt, old_loc, old_po);
+                    // Restore thread-local parse options
+                    swap_runtime_statement_location(xsink, old_stmt, old_loc, old_po, old_stmt, old_loc, old_po);
 
-                // Uninstantiate in reverse order (LIFO).  Closure-use vars were
-                // not pre-instantiated above; IR/JIT block-scope code manages them.
-                if (!body_locals.empty()) {
-                    for (int i = (int)body_locals.size() - 1; i >= 0; --i) {
-                        if (body_locals[i]->closureUse()) {
-                            continue;
+                    // Uninstantiate in reverse order (LIFO).  Closure-use vars were
+                    // not pre-instantiated above; IR/JIT block-scope code manages them.
+                    if (!body_locals.empty()) {
+                        for (int i = (int)body_locals.size() - 1; i >= 0; --i) {
+                            if (body_locals[i]->closureUse()) {
+                                continue;
+                            }
+                            body_locals[i]->uninstantiate(xsink);
                         }
-                        body_locals[i]->uninstantiate(xsink);
                     }
                 }
 
-                if (gate) {
-                    gate->exit();
-                }
+                gate_exit.exit();
                 completion.capture(xsink);
             }
         }
@@ -11999,107 +12152,111 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
         // UserVariantExecHelper; callTieredPublic() does not).
         ThreadFrameBoundaryHelper tfbh(!caller_has_frame_boundary);
 
+        const LocalVar* instantiated_selfid = nullptr;
         if (self && signature.selfid) {
-            signature.selfid->instantiateSelf(self);
+            // MEMORY-ALLOCATION-ERROR if it cannot be instantiated; the call does not run (qore#8470)
+            if (signature.selfid->instantiateSelf(self, xsink)) {
+                return QoreValue();
+            }
+            instantiated_selfid = signature.selfid;
         }
 
         assert(signature.argvid);
-        signature.argvid->instantiate(argv ? argv->refSelf() : nullptr);
+        if (qore_instantiate_call_argv(signature.argvid, argv ? argv->listRefSelf() : nullptr, instantiated_selfid,
+                xsink)) {
+            return QoreValue();
+        }
 
         QoreValue val{};
         {
             ArgvContextHelper argv_helper(argv.release(), xsink);
 
             if (!gate || (gate->enter(xsink) >= 0)) {
+                QoreSynchronizedGateExitHelper gate_exit(gate);
                 // Instantiate AST-visible body locals (excludes IR-only locals that
                 // are never accessed by AST callbacks) so that AST Invoke callbacks
                 // can find them on the thread-local variable stack.
-                for (LocalVar* lv : ir->ast_visible_body_locals) {
-                    // Skip closure-use vars: the cvstack is LIFO and pre-instantiating
-                    // all closure-use vars at once breaks block-scope cleanup ordering.
-                    // The IR interpreter handles them on-demand via ensureLocalInstantiated().
-                    if (!lv->closureUse()) {
-                        lv->instantiate(po);
-                    }
-                }
+                // Skip closure-use vars: the cvstack is LIFO and pre-instantiating
+                // all closure-use vars at once breaks block-scope cleanup ordering.
+                // The IR interpreter handles them on-demand via ensureLocalInstantiated().
+                // All or none: if one cannot be instantiated, the body does not run (qore#8470)
+                if (qore_instantiate_local_list<QoreLocalListSkip::ClosureUse>(ir->ast_visible_body_locals, xsink)) {
+                    // The body runs with the callee's options. Its entry location is the caller's statement.
+                    const AbstractStatement* old_stmt;
+                    const QoreProgramLocation* old_loc;
+                    QoreParseOptions old_po;
+                    enter_compiled_body_options(xsink, po, old_stmt, old_loc, old_po);
 
-                // The body runs with the callee's options. Its entry location is the caller's statement.
-                const AbstractStatement* old_stmt;
-                const QoreProgramLocation* old_loc;
-                QoreParseOptions old_po;
-                enter_compiled_body_options(xsink, po, old_stmt, old_loc, old_po);
+                    // Note: We do NOT isolate from outer stack location chain here.
+                    // CodeEvaluationHelper RAII properly manages the stack location chain
+                    // for all function calls during IR execution, so dangling pointers
+                    // should not occur.  Clearing would break exception call stacks.
 
-                // Note: We do NOT isolate from outer stack location chain here.
-                // CodeEvaluationHelper RAII properly manages the stack location chain
-                // for all function calls during IR execution, so dangling pointers
-                // should not occur.  Clearing would break exception call stacks.
+                    // Use the cached set of pre-instantiated locals built during IR lowering.
+                    // Pass pointer directly to avoid per-call allocation (critical for recursive calls).
+                    // If self is null and signature.selfid is present, pass it as excluded_selfid
+                    // so the IR interpreter skips it even though it's in the cached set.
+                    const LocalVar* excluded_selfid = (!self && signature.selfid) ? signature.selfid : nullptr;
 
-                // Use the cached set of pre-instantiated locals built during IR lowering.
-                // Pass pointer directly to avoid per-call allocation (critical for recursive calls).
-                // If self is null and signature.selfid is present, pass it as excluded_selfid
-                // so the IR interpreter skips it even though it's in the cached set.
-                const LocalVar* excluded_selfid = (!self && signature.selfid) ? signature.selfid : nullptr;
+                    QoreValue ir_return_value;
+                    bool fell_back_to_ast = false;
+                    StatementBlock* debug_statements = getDebugEntryStatementBlock();
+                    bool ok = QoreIRInterpreter::execute(*ir, ir_return_value, xsink, nullptr,
+                        nullptr, nullptr, ir->cached_pre_instantiated, excluded_selfid, debug_statements, pgm);
 
-                QoreValue ir_return_value;
-                bool fell_back_to_ast = false;
-                StatementBlock* debug_statements = getDebugEntryStatementBlock();
-                bool ok = QoreIRInterpreter::execute(*ir, ir_return_value, xsink, nullptr,
-                    nullptr, nullptr, ir->cached_pre_instantiated, excluded_selfid, debug_statements, pgm);
-
-                if (ok && !*xsink) {
-                    val = ir_return_value;
-                } else if (*xsink) {
-                    // exception raised: propagate; a return that an exception raised after it (by the destructor of a
-                    // local) leaves the value it returns to the caller, which releases it after the locals (#6029)
-                    // and after the extra arguments ($argv, released below), as the AST interpreter and native code
-                    // release it (qore#6052)
-                    val = ir_return_value;
-                } else {
-                    // IR execution failed without raising an exception.  Under %modern
-                    // (which is guaranteed on this path — ensureIrExecMode downgrades
-                    // non-%modern programs to QEM_AST so evalTiered is never reached),
-                    // this is a bug in the IR interpreter, not a recoverable condition.
-                    // Silent fallback to AST is disabled so the bug surfaces immediately.
-                    for (int i = (int)ir->ast_visible_body_locals.size() - 1; i >= 0; --i) {
-                        if (!ir->ast_visible_body_locals[i]->closureUse()) {
-                            ir->ast_visible_body_locals[i]->uninstantiate(xsink);
+                    if (ok && !*xsink) {
+                        val = ir_return_value;
+                    } else if (*xsink) {
+                        // exception raised: propagate; a return that an exception raised after it (by the destructor of
+                        // a local) leaves the value it returns to the caller, which releases it after the locals
+                        // (#6029) and after the extra arguments ($argv, released below), as the AST interpreter and
+                        // native code release it (qore#6052)
+                        val = ir_return_value;
+                    } else {
+                        // IR execution failed without raising an exception.  Under %modern
+                        // (which is guaranteed on this path — ensureIrExecMode downgrades
+                        // non-%modern programs to QEM_AST so evalTiered is never reached),
+                        // this is a bug in the IR interpreter, not a recoverable condition.
+                        // Silent fallback to AST is disabled so the bug surfaces immediately.
+                        for (int i = (int)ir->ast_visible_body_locals.size() - 1; i >= 0; --i) {
+                            if (!ir->ast_visible_body_locals[i]->closureUse()) {
+                                ir->ast_visible_body_locals[i]->uninstantiate(xsink);
+                            }
                         }
+                        fell_back_to_ast = true;
+                        if (QORE_ENV_IS_SET("QORE_IR_TRACE_SILENT_FAIL")) {
+                            QoreIRInterpreter::dumpLastSilentFail(name ? name : "<fn>");
+                        }
+                        if (pgm) {
+                            pgm->recordIRFallback("execution: runtime failure");
+                        }
+                        xsink->raiseException("IR-EXECUTION-ERROR",
+                            "IR interpreter execution of '%s' failed without raising an exception; "
+                            "this is a bug in the IR interpreter (silent AST fallback disabled)",
+                            name ? name : "<fn>");
+                        val = QoreValue();
                     }
-                    fell_back_to_ast = true;
-                    if (QORE_ENV_IS_SET("QORE_IR_TRACE_SILENT_FAIL")) {
-                        QoreIRInterpreter::dumpLastSilentFail(name ? name : "<fn>");
-                    }
-                    if (pgm) {
-                        pgm->recordIRFallback("execution: runtime failure");
-                    }
-                    xsink->raiseException("IR-EXECUTION-ERROR",
-                        "IR interpreter execution of '%s' failed without raising an exception; "
-                        "this is a bug in the IR interpreter (silent AST fallback disabled)",
-                        name ? name : "<fn>");
-                    val = QoreValue();
-                }
 
-                // the value is checked against the declared return type with the function's runtime location, before
-                // it is restored: the exception has the location of the return in the function, as in the AST
-                // interpreter (qore#7762)
-                qore_check_tiered_return_value(signature, val, xsink);
+                    // the value is checked against the declared return type with the function's runtime location,
+                    // before it is restored: the exception has the location of the return in the function, as in the
+                    // AST interpreter (qore#7762)
+                    qore_check_tiered_return_value(signature, val, xsink);
 
-                // Restore thread-local parse options
-                swap_runtime_statement_location(xsink, old_stmt, old_loc, old_po, old_stmt, old_loc, old_po);
+                    // Restore thread-local parse options
+                    swap_runtime_statement_location(xsink, old_stmt, old_loc, old_po, old_stmt, old_loc, old_po);
 
-                // Only uninstantiate pre-instantiated AST-visible locals if we didn't already
-                // do it before the AST fallback
-                if (!fell_back_to_ast) {
-                    for (int i = (int)ir->ast_visible_body_locals.size() - 1; i >= 0; --i) {
-                        if (!ir->ast_visible_body_locals[i]->closureUse()) {
-                            ir->ast_visible_body_locals[i]->uninstantiate(xsink);
+                    // Only uninstantiate pre-instantiated AST-visible locals if we didn't already
+                    // do it before the AST fallback
+                    if (!fell_back_to_ast) {
+                        for (int i = (int)ir->ast_visible_body_locals.size() - 1; i >= 0; --i) {
+                            if (!ir->ast_visible_body_locals[i]->closureUse()) {
+                                ir->ast_visible_body_locals[i]->uninstantiate(xsink);
+                            }
                         }
                     }
                 }
 
-                if (gate) {
-                    gate->exit();
-                }
+                gate_exit.exit();
                 completion.capture(xsink);
             }
         }
@@ -12199,26 +12356,33 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
     // Fall through to AST execution (bypass the tiered check)
     qore_trace_ast_tier(name);
     QoreValue val{};
+    const LocalVar* instantiated_selfid = nullptr;
     if (self && signature.selfid) {
-        signature.selfid->instantiateSelf(self);
+        // MEMORY-ALLOCATION-ERROR if it cannot be instantiated; the call does not run (qore#8470)
+        if (signature.selfid->instantiateSelf(self, xsink)) {
+            return QoreValue();
+        }
+        instantiated_selfid = signature.selfid;
     }
 
     assert(signature.argvid);
-    signature.argvid->instantiate(argv ? argv->refSelf() : nullptr);
+    if (qore_instantiate_call_argv(signature.argvid, argv ? argv->listRefSelf() : nullptr, instantiated_selfid,
+            xsink)) {
+        return QoreValue();
+    }
 
     {
         ArgvContextHelper argv_helper(argv.release(), xsink);
 
         if (!gate || (gate->enter(xsink) >= 0)) {
+            QoreSynchronizedGateExitHelper gate_exit(gate);
             // Note: We do NOT isolate from outer stack location chain here.
             // CodeEvaluationHelper RAII properly manages the stack location chain
             // for all function calls during AST execution, so dangling pointers
             // should not occur.  Clearing would break exception call stacks.
-            val = statements->exec(xsink);
+            val = qore_exec_call_body(statements, xsink);
 
-            if (gate) {
-                gate->exit();
-            }
+            gate_exit.exit();
             completion.capture(xsink);
         }
     }
@@ -12340,24 +12504,30 @@ QoreValue UserVariantBase::evalIntern(const char* name, ReferenceHolder<QoreList
         // static_assignment=true and trips the assert in QoreLValue::removeValue
         // (or in release, races a worker dereffing the same QoreObject).
         // self may be nullptr when called from a constructor — the helper no-ops in that case.
-        SelfInstantiationHelper self_helper(signature.selfid, self);
+        SelfInstantiationHelper self_helper(signature.selfid, self, xsink);
+        // MEMORY-ALLOCATION-ERROR if self cannot be instantiated; the call does not run (qore#8470)
+        if (!self_helper) {
+            return val;
+        }
 
-        // instantiate argv and push id on stack
+        // instantiate argv and push id on stack; self is released by its helper if it cannot be instantiated
         assert(signature.argvid);
-        signature.argvid->instantiate(argv ? argv->refSelf() : nullptr);
+        if (qore_instantiate_call_argv(signature.argvid, argv ? argv->listRefSelf() : nullptr, nullptr, xsink)) {
+            return val;
+        }
 
         {
             ArgvContextHelper argv_helper(argv.release(), xsink);
 
             // enter gate if necessary
             if (!gate || (gate->enter(xsink) >= 0)) {
+                // the gate is exited also if the call leaves with an exception (qore#8470)
+                QoreSynchronizedGateExitHelper gate_exit(gate);
                 // execute function
-                val = statements->exec(xsink);
+                val = qore_exec_call_body(statements, xsink);
 
                 // exit gate if necessary
-                if (gate) {
-                    gate->exit();
-                }
+                gate_exit.exit();
                 completion.capture(xsink);
             }
         }

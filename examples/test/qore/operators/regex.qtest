@@ -1217,8 +1217,9 @@ class RegexTest inherits QUnit::Test {
     # pre-fix time at 5.1 MB was over 37 seconds and grew quadratically from there.
     const LargeSubjectMaxUs = 20000000;
 
-    private string makeSubject(int fill_len, string tail = "") {
-        return "{\"cmd\": \"hi\", \"f\": \"" + strmul("x", fill_len) + "\"}" + tail;
+    #! Returns a subject with a value of \a fill_len bytes of \a fill, then \a tail
+    private string makeSubject(int fill_len, string tail = "", string fill = "x") {
+        return "{\"cmd\": \"hi\", \"f\": \"" + strmul(fill, fill_len / fill.size()) + "\"}" + tail;
     }
 
     testLargeSubjectLinearScan() {
@@ -1268,7 +1269,10 @@ class RegexTest inherits QUnit::Test {
     testLargeSubjectCorrectness() {
         # The fix must not change what matches: verify real matches past the cliff are still
         # found, with correct capture groups and offsets.
-        string subject = makeSubject(ReqCuCliffSize + 500000, "https://user:s3cr3t@example.com/x");
+        # the subjects with a match are of "x " pairs: on a run of letters before a match, each start offset of
+        # PCRE2's interpreter (QORE_PCRE2_NO_JIT=1, as under valgrind) scans the run, which only its JIT avoids, at
+        # any size (#8508)
+        string subject = makeSubject(ReqCuCliffSize + 500000, "https://user:s3cr3t@example.com/x", "x ");
         assertGt(ReqCuCliffSize, subject.size(), "subject exceeds the PCRE2 threshold");
 
         assertTrue(subject.regex(UriUserinfoPattern), "match past the cliff is found");
@@ -1292,7 +1296,7 @@ class RegexTest inherits QUnit::Test {
         assertFalse(masked =~ /s3cr3t/, "secret removed past the cliff");
 
         # two matches straddling the cliff
-        string two = "ftp://a:p1@h/" + strmul("x", ReqCuCliffSize + 100000) + " http://b:p2@h/";
+        string two = "ftp://a:p1@h/" + strmul("x ", (ReqCuCliffSize + 100000) / 2) + " http://b:p2@h/";
         assertEq(2, two.regexCount(UriUserinfoPattern), "two matches straddling the cliff");
         assertEq(("p1", "p2"), two.regexExtract(UriUserinfoPattern, RE_Global),
             "global extract straddling the cliff");

@@ -35,7 +35,7 @@ public class TallyQuestionDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "type": {
-                "display_name": "Block Type",
+                "display_name": "Block type",
                 "short_desc": "The question block type",
                 "desc": "The block type of the question (e.g., `INPUT_TEXT`, `MULTIPLE_CHOICE`, `DROPDOWN`)",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -47,7 +47,7 @@ public class TallyQuestionDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "isTitleModifiedByUser": {
-                "display_name": "Title Modified",
+                "display_name": "Title modified",
                 "short_desc": "Whether the title was customized",
                 "desc": "`True` if the question title was manually modified by the form creator",
                 "type": AbstractDataProviderTypeMap."*bool",
@@ -59,13 +59,13 @@ public class TallyQuestionDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "isDeleted": {
-                "display_name": "Is Deleted",
+                "display_name": "Is deleted",
                 "short_desc": "Whether the question is deleted",
                 "desc": "`True` if the question has been deleted",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "numberOfResponses": {
-                "display_name": "Number of Responses",
+                "display_name": "Number of responses",
                 "short_desc": "Total response count",
                 "desc": "The total number of responses to this question",
                 "type": AbstractDataProviderTypeMap."*int",

@@ -352,7 +352,7 @@
           "message": "Utwórz nową umowę dla zleceniobiorcy lub pracownika w Deel"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.dHlwZQ.display_name": {
-          "source": "Contract Type",
+          "source": "Contract type",
           "message": "Typ umowy"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.dHlwZQ.short_desc": {
@@ -392,7 +392,7 @@
           "message": "Opisowy tytuł umowy"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.d29ya2VyX2VtYWls.display_name": {
-          "source": "Worker Email",
+          "source": "Worker email",
           "message": "Adres e-mail pracownika"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.d29ya2VyX2VtYWls.short_desc": {
@@ -440,7 +440,7 @@
           "message": "Kwota pieniężna dla umowy (stawka lub kwota stała)"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.cGF5bWVudF9jeWNsZQ.display_name": {
-          "source": "Payment Cycle",
+          "source": "Payment cycle",
           "message": "Cykl płatności"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.cGF5bWVudF9jeWNsZQ.short_desc": {
@@ -464,7 +464,7 @@
           "message": "Płatności dwutygodniowe (co dwa tygodnie)"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.display_name": {
-          "source": "Scope of Work",
+          "source": "Scope of work",
           "message": "Zakres pracy"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.short_desc": {
@@ -536,7 +536,7 @@
           "message": "Unikalny identyfikator umowy do rozwiązania"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.dGVybWluYXRpb25fcmVhc29u.display_name": {
-          "source": "Termination Reason",
+          "source": "Termination reason",
           "message": "Powód rozwiązania umowy"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.dGVybWluYXRpb25fcmVhc29u.short_desc": {
@@ -548,7 +548,7 @@
           "message": "Powód rozwiązania umowy"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.bGFzdF9kYXlfb2Zfd29yaw.display_name": {
-          "source": "Last Day of Work",
+          "source": "Last day of work",
           "message": "Ostatni dzień pracy"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.bGFzdF9kYXlfb2Zfd29yaw.short_desc": {
@@ -636,7 +636,7 @@
           "message": "Rozwiązane umowy"
         },
         "app.RGVlbA.action.c2VhcmNoLWNvbnRyYWN0cw.option.Y29udHJhY3RfdHlwZQ.display_name": {
-          "source": "Contract Type",
+          "source": "Contract type",
           "message": "Typ umowy"
         },
         "app.RGVlbA.action.c2VhcmNoLWNvbnRyYWN0cw.option.Y29udHJhY3RfdHlwZQ.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Zaktualizowana kwota pieniężna dla umowy"
         },
         "app.RGVlbA.action.dXBkYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.display_name": {
-          "source": "Scope of Work",
+          "source": "Scope of work",
           "message": "Zakres pracy"
         },
         "app.RGVlbA.action.dXBkYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Unikalny identyfikator umowy, do której należy ta ewidencja czasu pracy"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.ZGF0ZV9zdWJtaXR0ZWQ.display_name": {
-          "source": "Date Submitted",
+          "source": "Date submitted",
           "message": "Data przesłania"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.ZGF0ZV9zdWJtaXR0ZWQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Data dla tego wpisu w ewidencji czasu pracy (format RRRR-MM-DD)"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.cXVhbnRpdHk.display_name": {
-          "source": "Hours (Quantity)",
+          "source": "Hours (quantity)",
           "message": "Godziny (ilość)"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.cXVhbnRpdHk.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Unikalny identyfikator wpisu w ewidencji czasu pracy do zaktualizowania"
         },
         "app.RGVlbA.action.dXBkYXRlLXRpbWVzaGVldA.option.cXVhbnRpdHk.display_name": {
-          "source": "Hours (Quantity)",
+          "source": "Hours (quantity)",
           "message": "Godziny (ilość)"
         },
         "app.RGVlbA.action.dXBkYXRlLXRpbWVzaGVldA.option.cXVhbnRpdHk.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Unikalny identyfikator wpisu w ewidencji czasu pracy do odrzucenia"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWVzaGVldA.option.cmVqZWN0aW9uX3JlYXNvbg.display_name": {
-          "source": "Rejection Reason",
+          "source": "Rejection reason",
           "message": "Powód odrzucenia"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWVzaGVldA.option.cmVqZWN0aW9uX3JlYXNvbg.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Odrzucone ewidencje czasu pracy"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV9mcm9t.display_name": {
-          "source": "Date From",
+          "source": "Date from",
           "message": "Data od"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV9mcm9t.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Filtruj ewidencje czasu pracy od tej daty (format RRRR-MM-DD)"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV90bw.display_name": {
-          "source": "Date To",
+          "source": "Date to",
           "message": "Data do"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV90bw.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Kod waluty ISO 4217 (np. `USD`, `EUR`)"
         },
         "app.RGVlbA.action.Y3JlYXRlLWludm9pY2UtYWRqdXN0bWVudA.option.ZGF0ZV9zdWJtaXR0ZWQ.display_name": {
-          "source": "Date Submitted",
+          "source": "Date submitted",
           "message": "Data przesłania"
         },
         "app.RGVlbA.action.Y3JlYXRlLWludm9pY2UtYWRqdXN0bWVudA.option.ZGF0ZV9zdWJtaXR0ZWQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Unikalny identyfikator korekty faktury do przejrzenia"
         },
         "app.RGVlbA.action.cmV2aWV3LWludm9pY2UtYWRqdXN0bWVudA.option.c3RhdHVz.display_name": {
-          "source": "Review Status",
+          "source": "Review status",
           "message": "Status weryfikacji"
         },
         "app.RGVlbA.action.cmV2aWV3LWludm9pY2UtYWRqdXN0bWVudA.option.c3RhdHVz.short_desc": {
@@ -1664,7 +1664,7 @@
           "message": "Filtruj pracowników według kodu kraju (ISO 3166-1 alpha-2)"
         },
         "app.RGVlbA.action.c2VhcmNoLXdvcmtlcnM.option.ZW1wbG95bWVudF9zdGF0dXM.display_name": {
-          "source": "Employment Status",
+          "source": "Employment status",
           "message": "Status zatrudnienia"
         },
         "app.RGVlbA.action.c2VhcmNoLXdvcmtlcnM.option.ZW1wbG95bWVudF9zdGF0dXM.short_desc": {
@@ -1760,7 +1760,7 @@
           "message": "Unikalny identyfikator umowy dla tego wniosku urlopowego"
         },
         "app.RGVlbA.action.Y3JlYXRlLXRpbWUtb2ZmLXJlcXVlc3Q.option.dHlwZV9pZA.display_name": {
-          "source": "Time-Off Type ID",
+          "source": "Time-off type ID",
           "message": "Identyfikator typu urlopu"
         },
         "app.RGVlbA.action.Y3JlYXRlLXRpbWUtb2ZmLXJlcXVlc3Q.option.dHlwZV9pZA.short_desc": {
@@ -1940,7 +1940,7 @@
           "message": "Anulowane faktury"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV9mcm9t.display_name": {
-          "source": "Date From",
+          "source": "Date from",
           "message": "Data od"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV9mcm9t.short_desc": {
@@ -1952,7 +1952,7 @@
           "message": "Filtruj faktury od tej daty (format RRRR-MM-DD)"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV90bw.display_name": {
-          "source": "Date To",
+          "source": "Date to",
           "message": "Data do"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV90bw.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "Unikalny identyfikator wniosku o urlop do odrzucenia"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWUtb2ZmLXJlcXVlc3Q.option.cmVqZWN0aW9uX3JlYXNvbg.display_name": {
-          "source": "Rejection Reason",
+          "source": "Rejection reason",
           "message": "Powód odrzucenia"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWUtb2ZmLXJlcXVlc3Q.option.cmVqZWN0aW9uX3JlYXNvbg.short_desc": {

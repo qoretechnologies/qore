@@ -364,7 +364,7 @@
           "message": "URL pubblico del file audio da trascrivere. Deepgram recupera il file da questo URL; deve essere raggiungibile da Internet pubblico.\n\nDeve essere fornito esattamente uno tra `url` e `audio`."
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.display_name": {
-          "source": "Audio File",
+          "source": "Audio file",
           "message": "File audio"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.short_desc": {
@@ -420,7 +420,7 @@
           "message": "Codice di lingua BCP-47. Passa `multi` per abilitare la modalità multilingue di Nova-3. Il valore predefinito è `en` (inglese)."
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.c21hcnRfZm9ybWF0.display_name": {
-          "source": "Smart Format",
+          "source": "Smart format",
           "message": "Formattazione intelligente"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.c21hcnRfZm9ybWF0.short_desc": {
@@ -472,7 +472,7 @@
           "message": "v2 (astrattivo)"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.ZGV0ZWN0X2xhbmd1YWdl.display_name": {
-          "source": "Detect Language",
+          "source": "Detect language",
           "message": "Rileva lingua"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.ZGV0ZWN0X2xhbmd1YWdl.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Il testo da sintetizzare in voce. La lunghezza massima dipende dal modello — in genere fino a circa 2000 caratteri per richiesta."
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.bW9kZWw.display_name": {
-          "source": "Voice Model",
+          "source": "Voice model",
           "message": "Modello vocale"
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.bW9kZWw.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Il modello vocale TTS di Deepgram — ad es. `aura-asteria-en` (femminile, inglese), `aura-luna-en`, `aura-stella-en`, `aura-athena-en`, `aura-hera-en`, `aura-orion-en` (maschile), `aura-arcas-en`, `aura-perseus-en`, `aura-angus-en` (inglese irlandese), `aura-orpheus-en`, `aura-helios-en`, `aura-zeus-en`."
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Audio Encoding",
+          "source": "Audio encoding",
           "message": "Codifica audio"
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.ZW5jb2Rpbmc.short_desc": {
@@ -644,7 +644,7 @@
           "message": "Nessuno (raw)"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dati File"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {

@@ -38,7 +38,7 @@ public class OneDriveCreateSharingLinkRequestDataType inherits HashDataType {
                 "ref_data": "items",
             },
             "type": {
-                "display_name": "Link Type",
+                "display_name": "Link type",
                 "short_desc": "The type of sharing link",
                 "desc": "The type of sharing link to create:\n"
                     "- `view`: read-only link\n"
@@ -65,7 +65,7 @@ public class OneDriveCreateSharingLinkRequestDataType inherits HashDataType {
                 ),
             },
             "scope": {
-                "display_name": "Link Scope",
+                "display_name": "Link scope",
                 "short_desc": "The scope of the sharing link",
                 "desc": "The scope of the link:\n"
                     "- `anonymous`: anyone with the link can access\n"

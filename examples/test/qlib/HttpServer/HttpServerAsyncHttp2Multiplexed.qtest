@@ -1051,11 +1051,14 @@ class HttpServerAsyncHttp2MultiplexedTest inherits QUnit::Test {
         list<auto> ws_msgs();
         Mutex ws_mtx();
         Counter ws_cnt(1);
+        Counter ws_closed(1);
         AbortableWsClient wsc(sub (*data msg) {
             if (exists msg) {
                 AutoLock al(ws_mtx);
                 ws_msgs += msg;
                 ws_cnt.dec();
+            } else {
+                ws_closed.dec();
             }
         }, {
             "url": "wss://127.0.0.1:" + test_port + "/ws",
@@ -1098,6 +1101,12 @@ class HttpServerAsyncHttp2MultiplexedTest inherits QUnit::Test {
         }();
         assertTrue(waitForShutdown(stopped, 20s),
             "server.stop() must complete after a connection was aborted at the TCP layer");
+
+        # The TCP abort closes the HTTP/2 transport without a WebSocket close frame.
+        if (waitForZeroOrFail(ws_closed, 10s, "the aborted WebSocket must report its close")) {
+            assertEq(WSCC_AbnormalClosure, wsc.getCloseCode(), "the abort did not perform a close handshake");
+            assertRegex("^HTTP2-CONNECTION-CLOSED:", wsc.getCloseReason());
+        }
 
         try {
             wsc.disconnect();

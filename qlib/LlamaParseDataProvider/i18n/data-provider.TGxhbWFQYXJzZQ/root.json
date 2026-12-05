@@ -392,8 +392,8 @@
           "message": "Fast"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dGllcg.allowed-value.c3RyaW5nOmNvc3RfZWZmZWN0aXZl.display_name": {
-          "source": "Cost Effective",
-          "message": "Cost Effective"
+          "source": "Cost effective",
+          "message": "Cost effective"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dGllcg.allowed-value.c3RyaW5nOmFnZW50aWM.display_name": {
           "source": "Agentic",
@@ -404,8 +404,8 @@
           "message": "Agentic Plus"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dmVyc2lvbg.display_name": {
-          "source": "Tier Version",
-          "message": "Tier Version"
+          "source": "Tier version",
+          "message": "Tier version"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dmVyc2lvbg.short_desc": {
           "source": "Which dated version of the tier to run",
@@ -416,8 +416,8 @@
           "message": "Which dated version of the chosen tier to run.  `latest` tracks the newest; a dated version pins the behaviour.  **List Parse Versions** reports the versions each tier currently accepts, and any of them may be given here - the values offered are the ones the pinned API description names."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
-          "message": "Saved Configuration"
+          "source": "Saved configuration",
+          "message": "Saved configuration"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
           "source": "A saved parse configuration to start from",
@@ -440,8 +440,8 @@
           "message": "Arbitrary key/value tags to attach to this job. Returned when retrieving the job. Not searchable. Limits apply to the number of entries and the length of keys and values; oversized metadata is rejected."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
-          "message": "Saved Webhook Configurations"
+          "source": "Saved webhook configurations",
+          "message": "Saved webhook configurations"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
           "source": "Saved webhook configurations to notify about this job",
@@ -1812,8 +1812,8 @@
           "message": "Comma-separated list of specific pages to process using 1-based indexing. Supports individual pages and ranges. Examples: '1,3,5' (pages 1, 3, 5), '1-5' (pages 1 through 5 inclusive), '1,3,5-8,10' (pages 1, 3, 5-8, and 10). Pages are sorted and deduplicated automatically. Duplicate pages cause an error"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.ZGlzYWJsZV9jYWNoZQ.display_name": {
-          "source": "Bypass Cache",
-          "message": "Bypass Cache"
+          "source": "Bypass cache",
+          "message": "Bypass cache"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.ZGlzYWJsZV9jYWNoZQ.short_desc": {
           "source": "Re-parse even if this document was parsed before",
@@ -2220,8 +2220,8 @@
           "message": "Additional timeout per page in seconds (max 300 = 5 minutes). Total timeout = base + (this value × page count)"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.aHR0cF9wcm94eQ.display_name": {
-          "source": "HTTP Proxy",
-          "message": "HTTP Proxy"
+          "source": "HTTP proxy",
+          "message": "HTTP proxy"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.aHR0cF9wcm94eQ.short_desc": {
           "source": "Proxy used to fetch the document URL",
@@ -2360,8 +2360,8 @@
           "message": "The organization to work in.  Leave unset to use the organization the API key belongs to."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
-          "message": "Created Since"
+          "source": "Created since",
+          "message": "Created since"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
           "source": "Return only jobs created on or after this date",
@@ -2372,8 +2372,8 @@
           "message": "Include items created at or after this timestamp (inclusive)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
-          "message": "Created Before"
+          "source": "Created before",
+          "message": "Created before"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
           "source": "Return only jobs created on or before this date",
@@ -2396,8 +2396,8 @@
           "message": "Returns a parse job.  By itself that is only the job's status; the parsed content comes back when `expand` asks for it.\n\nAsk for `markdown` or `text` for the document as a whole, `items` for it page-by-page, and a `..._content_metadata` value for a download URL instead of the content itself, which is what to use when a result is too large to hold in the response."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.am9iX2lk.display_name": {
-          "source": "Parse Job",
-          "message": "Parse Job"
+          "source": "Parse job",
+          "message": "Parse job"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.am9iX2lk.short_desc": {
           "source": "The job to read",
@@ -2416,16 +2416,16 @@
           "message": "The output formats to include in the response.  Without this the job comes back with its status and no parsed content."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
-          "message": "Plain Text"
+          "source": "Plain text",
+          "message": "Plain text"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1hcmtkb3du.display_name": {
           "source": "Markdown",
           "message": "Markdown"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOml0ZW1z.display_name": {
-          "source": "Structured Items",
-          "message": "Structured Items"
+          "source": "Structured items",
+          "message": "Structured items"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1ldGFkYXRh.display_name": {
           "source": "Metadata",
@@ -2436,52 +2436,52 @@
           "message": "Forms"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOmpvYl9tZXRhZGF0YQ.display_name": {
-          "source": "Job Metadata",
-          "message": "Job Metadata"
+          "source": "Job metadata",
+          "message": "Job metadata"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnVzYWdl.display_name": {
           "source": "Usage",
           "message": "Usage"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnRleHRfY29udGVudF9tZXRhZGF0YQ.display_name": {
-          "source": "Plain Text Download URL",
-          "message": "Plain Text Download URL"
+          "source": "Plain text download URL",
+          "message": "Plain text download URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1hcmtkb3duX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Markdown Download URL",
-          "message": "Markdown Download URL"
+          "source": "Markdown download URL",
+          "message": "Markdown download URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOml0ZW1zX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Structured Items Download URL",
-          "message": "Structured Items Download URL"
+          "source": "Structured items download URL",
+          "message": "Structured items download URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1ldGFkYXRhX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Metadata Download URL",
-          "message": "Metadata Download URL"
+          "source": "Metadata download URL",
+          "message": "Metadata download URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOmZvcm1zX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Forms Download URL",
-          "message": "Forms Download URL"
+          "source": "Forms download URL",
+          "message": "Forms download URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnJhd193b3Jkc19jb250ZW50X21ldGFkYXRh.display_name": {
-          "source": "Raw Words Download URL",
-          "message": "Raw Words Download URL"
+          "source": "Raw words download URL",
+          "message": "Raw words download URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnhsc3hfY29udGVudF9tZXRhZGF0YQ.display_name": {
-          "source": "Spreadsheet Download URL",
-          "message": "Spreadsheet Download URL"
+          "source": "Spreadsheet download URL",
+          "message": "Spreadsheet download URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm91dHB1dF9wZGZfY29udGVudF9tZXRhZGF0YQ.display_name": {
-          "source": "Output PDF Download URL",
-          "message": "Output PDF Download URL"
+          "source": "Output PDF download URL",
+          "message": "Output PDF download URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOmltYWdlc19jb250ZW50X21ldGFkYXRh.display_name": {
-          "source": "Images Download URL",
-          "message": "Images Download URL"
+          "source": "Images download URL",
+          "message": "Images download URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.aW1hZ2VfZmlsZW5hbWVz.display_name": {
-          "source": "Image Filenames",
-          "message": "Image Filenames"
+          "source": "Image filenames",
+          "message": "Image filenames"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.aW1hZ2VfZmlsZW5hbWVz.short_desc": {
           "source": "Restrict returned image metadata to these filenames",
@@ -2528,8 +2528,8 @@
           "message": "Cancels a parse job that is pending or running.  A job that has already finished, failed or been cancelled cannot be cancelled again."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXBhcnNlLWpvYg.option.am9iX2lk.display_name": {
-          "source": "Parse Job",
-          "message": "Parse Job"
+          "source": "Parse job",
+          "message": "Parse job"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXBhcnNlLWpvYg.option.am9iX2lk.short_desc": {
           "source": "The job to cancel",
@@ -2664,8 +2664,8 @@
           "message": "ID (ascending)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmNyZWF0ZWRfYXQ.display_name": {
-          "source": "Newest First",
-          "message": "Newest First"
+          "source": "Newest first",
+          "message": "Newest first"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.ZXhwYW5k.display_name": {
           "source": "Include",
@@ -2832,8 +2832,8 @@
           "message": "The file to download"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWZpbGUtY29udGVudC11cmw.option.ZXhwaXJlc19hdF9zZWNvbmRz.display_name": {
-          "source": "Expires In",
-          "message": "Expires In"
+          "source": "Expires in",
+          "message": "Expires in"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWZpbGUtY29udGVudC11cmw.option.ZXhwaXJlc19hdF9zZWNvbmRz.short_desc": {
           "source": "How long the URL stays valid, in seconds",
@@ -3080,8 +3080,8 @@
           "message": "The file or completed parse job to extract from.  A file ID starts with `dfl-`, a parse job ID with `pjb-`."
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
-          "message": "Saved Configuration"
+          "source": "Saved configuration",
+          "message": "Saved configuration"
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
           "source": "A saved extraction configuration to use",
@@ -3316,8 +3316,8 @@
           "message": "Use 'latest' for the latest release for the selected tier or a date string (YYYY-MM-DD format) to pin to the nearest release at or before that date. Job responses always report the concrete resolved version the job runs, fixed at job creation; saved configurations keep the value as provided."
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
-          "message": "Saved Webhook Configurations"
+          "source": "Saved webhook configurations",
+          "message": "Saved webhook configurations"
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
           "source": "Saved webhook configurations to notify about this job",
@@ -3556,12 +3556,12 @@
           "message": "Additional fields to include: configuration, extract_metadata"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.ZXhwYW5k.allowed-value.c3RyaW5nOmNvbmZpZ3VyYXRpb24.display_name": {
-          "source": "Configuration Used",
-          "message": "Configuration Used"
+          "source": "Configuration used",
+          "message": "Configuration used"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.ZXhwYW5k.allowed-value.c3RyaW5nOmV4dHJhY3RfbWV0YWRhdGE.display_name": {
-          "source": "Per-Field Metadata",
-          "message": "Per-Field Metadata"
+          "source": "Per-field metadata",
+          "message": "Per-field metadata"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.cHJvamVjdF9pZA.display_name": {
           "source": "Project",
@@ -3588,8 +3588,8 @@
           "message": "The organization to work in.  Leave unset to use the organization the API key belongs to."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
-          "message": "Saved Configuration"
+          "source": "Saved configuration",
+          "message": "Saved configuration"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
           "source": "Return only jobs that used this configuration",
@@ -3600,8 +3600,8 @@
           "message": "Filter by configuration ID"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
-          "message": "Created Since"
+          "source": "Created since",
+          "message": "Created since"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
           "source": "Return only jobs created on or after this date",
@@ -3612,8 +3612,8 @@
           "message": "Include items created at or after this timestamp (inclusive)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
-          "message": "Created Before"
+          "source": "Created before",
+          "message": "Created before"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
           "source": "Return only jobs created on or before this date",
@@ -3636,8 +3636,8 @@
           "message": "Returns an extraction job, including the structured data it produced once it has completed."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWV4dHJhY3Qtam9i.option.am9iX2lk.display_name": {
-          "source": "Extraction Job",
-          "message": "Extraction Job"
+          "source": "Extraction job",
+          "message": "Extraction job"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWV4dHJhY3Qtam9i.option.am9iX2lk.short_desc": {
           "source": "The job to read",
@@ -3692,8 +3692,8 @@
           "message": "Cancels an extraction job that is pending or running.  A job in a terminal status cannot be cancelled."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWV4dHJhY3Qtam9i.option.am9iX2lk.display_name": {
-          "source": "Extraction Job",
-          "message": "Extraction Job"
+          "source": "Extraction job",
+          "message": "Extraction job"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWV4dHJhY3Qtam9i.option.am9iX2lk.short_desc": {
           "source": "The job to cancel",
@@ -3736,8 +3736,8 @@
           "message": "Deletes an extraction job and the data it extracted.  The document it ran against is not deleted."
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLWV4dHJhY3Qtam9i.option.am9iX2lk.display_name": {
-          "source": "Extraction Job",
-          "message": "Extraction Job"
+          "source": "Extraction job",
+          "message": "Extraction job"
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLWV4dHJhY3Qtam9i.option.am9iX2lk.short_desc": {
           "source": "The job to delete",
@@ -3792,8 +3792,8 @@
           "message": "Natural language description of the data structure to extract"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2VuZXJhdGUtZXh0cmFjdC1zY2hlbWE.option.ZmlsZV9pZA.display_name": {
-          "source": "Example Document",
-          "message": "Example Document"
+          "source": "Example document",
+          "message": "Example document"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2VuZXJhdGUtZXh0cmFjdC1zY2hlbWE.option.ZmlsZV9pZA.short_desc": {
           "source": "A document to infer the schema from",
@@ -3900,8 +3900,8 @@
           "message": "The file or completed parse job to classify.  A file ID starts with `dfl-`, a parse job ID with `pjb-`."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
-          "message": "Saved Configuration"
+          "source": "Saved configuration",
+          "message": "Saved configuration"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
           "source": "A saved set of classification rules to use",
@@ -4024,8 +4024,8 @@
           "message": "Document type to assign when rule matches"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
-          "message": "Saved Webhook Configurations"
+          "source": "Saved webhook configurations",
+          "message": "Saved webhook configurations"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
           "source": "Saved webhook configurations to notify about this job",
@@ -4108,8 +4108,8 @@
           "message": "URL to receive webhook POST notifications"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.display_name": {
-          "source": "Idempotency Key",
-          "message": "Idempotency Key"
+          "source": "Idempotency key",
+          "message": "Idempotency key"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.short_desc": {
           "source": "Reusing a key returns the original job instead of a new one",
@@ -4248,8 +4248,8 @@
           "message": "The organization to work in.  Leave unset to use the organization the API key belongs to."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
-          "message": "Saved Configuration"
+          "source": "Saved configuration",
+          "message": "Saved configuration"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
           "source": "Return only jobs that used this configuration",
@@ -4260,8 +4260,8 @@
           "message": "Filter by configuration ID"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
-          "message": "Created Since"
+          "source": "Created since",
+          "message": "Created since"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
           "source": "Return only jobs created on or after this date",
@@ -4272,8 +4272,8 @@
           "message": "Include items created at or after this timestamp (inclusive)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
-          "message": "Created Before"
+          "source": "Created before",
+          "message": "Created before"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
           "source": "Return only jobs created on or before this date",
@@ -4296,8 +4296,8 @@
           "message": "Returns a classification job, including the matched document type, the confidence score and the reasoning once it has completed."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWNsYXNzaWZ5LWpvYg.option.am9iX2lk.display_name": {
-          "source": "Classification Job",
-          "message": "Classification Job"
+          "source": "Classification job",
+          "message": "Classification job"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWNsYXNzaWZ5LWpvYg.option.am9iX2lk.short_desc": {
           "source": "The job to read",
@@ -4340,8 +4340,8 @@
           "message": "Cancels a classification job that is pending or running.  A job in a terminal status cannot be cancelled."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWNsYXNzaWZ5LWpvYg.option.am9iX2lk.display_name": {
-          "source": "Classification Job",
-          "message": "Classification Job"
+          "source": "Classification job",
+          "message": "Classification job"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWNsYXNzaWZ5LWpvYg.option.am9iX2lk.short_desc": {
           "source": "The job to cancel",
@@ -4396,8 +4396,8 @@
           "message": "File ID or parse job ID"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
-          "message": "Saved Configuration"
+          "source": "Saved configuration",
+          "message": "Saved configuration"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
           "source": "A saved split configuration to use",
@@ -4516,8 +4516,8 @@
           "message": "Minimum pages per segment. Shorter segments are merged into an adjacent segment; 1 disables merging."
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.display_name": {
-          "source": "Idempotency Key",
-          "message": "Idempotency Key"
+          "source": "Idempotency key",
+          "message": "Idempotency key"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.short_desc": {
           "source": "Reusing a key returns the original job instead of a new one",
@@ -4528,8 +4528,8 @@
           "message": "Idempotency key scoped to the project. Reusing a key returns the original job; the new request body is ignored."
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
-          "message": "Saved Webhook Configurations"
+          "source": "Saved webhook configurations",
+          "message": "Saved webhook configurations"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
           "source": "Saved webhook configurations to notify about this job",
@@ -4732,8 +4732,8 @@
           "message": "The next_page_token of the previous response"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
-          "message": "Created Since"
+          "source": "Created since",
+          "message": "Created since"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
           "source": "Return only jobs created on or after this date",
@@ -4744,8 +4744,8 @@
           "message": "Include items created at or after this timestamp (inclusive)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
-          "message": "Created Before"
+          "source": "Created before",
+          "message": "Created before"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
           "source": "Return only jobs created on or before this date",
@@ -4768,8 +4768,8 @@
           "message": "Returns a split job, including the sub-documents it identified once it has completed."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.display_name": {
-          "source": "Split Job",
-          "message": "Split Job"
+          "source": "Split job",
+          "message": "Split job"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.short_desc": {
           "source": "The job to read",
@@ -4812,8 +4812,8 @@
           "message": "Cancels a split job that is pending or processing."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.display_name": {
-          "source": "Split Job",
-          "message": "Split Job"
+          "source": "Split job",
+          "message": "Split job"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.short_desc": {
           "source": "The job to cancel",
@@ -4856,8 +4856,8 @@
           "message": "Deletes a split job and the parts it identified.  The document it ran against is not deleted."
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.display_name": {
-          "source": "Split Job",
-          "message": "Split Job"
+          "source": "Split job",
+          "message": "Split job"
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.short_desc": {
           "source": "The job to delete",
@@ -4900,8 +4900,8 @@
           "message": "Processes every file in a source directory under one configuration and returns the batch that was started.\n\nThis is how a whole folder is put through the same pipeline without a request per document.  A batch reaching `COMPLETED` means every file was mapped to a job, not that every file succeeded - read `results` for the per-file outcome."
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.c291cmNlX2RpcmVjdG9yeV9pZA.display_name": {
-          "source": "Source Directory",
-          "message": "Source Directory"
+          "source": "Source directory",
+          "message": "Source directory"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.c291cmNlX2RpcmVjdG9yeV9pZA.short_desc": {
           "source": "The directory whose files should be processed",
@@ -4960,8 +4960,8 @@
           "message": "Product job type to run for each source directory file."
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
-          "message": "Saved Webhook Configurations"
+          "source": "Saved webhook configurations",
+          "message": "Saved webhook configurations"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
           "source": "Saved webhook configurations to notify as the batch progresses",
@@ -5120,16 +5120,16 @@
           "message": "The next_page_token of the previous response"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
-          "message": "Created Since"
+          "source": "Created since",
+          "message": "Created since"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
           "source": "Return only batches created on or after this date",
           "message": "Return only batches created on or after this date"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
-          "message": "Created Before"
+          "source": "Created before",
+          "message": "Created before"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
           "source": "Return only batches created on or before this date",
@@ -5168,8 +5168,8 @@
           "message": "Cancelled"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.c291cmNlX2RpcmVjdG9yeV9pZA.display_name": {
-          "source": "Source Directory",
-          "message": "Source Directory"
+          "source": "Source directory",
+          "message": "Source directory"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.c291cmNlX2RpcmVjdG9yeV9pZA.short_desc": {
           "source": "Return only batches over this directory",
@@ -5208,8 +5208,8 @@
           "message": "Fields to expand. Supported value: results."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWJhdGNo.option.ZXhwYW5k.allowed-value.c3RyaW5nOnJlc3VsdHM.display_name": {
-          "source": "Per-File Results",
-          "message": "Per-File Results"
+          "source": "Per-file results",
+          "message": "Per-file results"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWJhdGNo.option.cHJvamVjdF9pZA.display_name": {
           "source": "Project",
@@ -7516,8 +7516,8 @@
           "message": "Version for the selected tier. Use `latest`, or pin one of that tier's dated versions.\n\nCurrent `latest` by tier:\n- `fast`: `2026-06-15`\n- `cost_effective`: `2026-08-19`\n- `agentic`: `2026-08-19`\n- `agentic_plus`: `2026-08-19`\n\nFull list: `GET /api/v2/parse/versions`."
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.UGFyc2VWMlBhcmFtZXRlcnMjOGZjZjcxMWE3N2NkNjBlNjkyODVjODMxZGFhYmNlMjkxYmU4MjI3ZjlmY2QzYmVjYTAwZTcwMThmZTViMTFjMQ.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Webhook configuration ids",
-          "message": "Webhook configuration ids"
+          "source": "Webhook configuration IDs",
+          "message": "Webhook configuration IDs"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.UGFyc2VWMlBhcmFtZXRlcnMjOGZjZjcxMWE3N2NkNjBlNjkyODVjODMxZGFhYmNlMjkxYmU4MjI3ZjlmY2QzYmVjYTAwZTcwMThmZTViMTFjMQ.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
           "source": "IDs of saved webhook configurations to notify for this job",
@@ -7872,8 +7872,8 @@
           "message": "Pagination token."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.bGF0ZXN0X29ubHk.display_name": {
-          "source": "Latest Version Only",
-          "message": "Latest Version Only"
+          "source": "Latest version only",
+          "message": "Latest version only"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.bGF0ZXN0X29ubHk.short_desc": {
           "source": "Return only the newest version of each configuration",
@@ -10196,8 +10196,8 @@
           "message": "Version for the selected tier. Use `latest`, or pin one of that tier's dated versions.\n\nCurrent `latest` by tier:\n- `fast`: `2026-06-15`\n- `cost_effective`: `2026-08-19`\n- `agentic`: `2026-08-19`\n- `agentic_plus`: `2026-08-19`\n\nFull list: `GET /api/v2/parse/versions`."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.KlBhcnNlVjJQYXJhbWV0ZXJzIzIwZjJiOTEzOGQ5MTljMzE1ZWRlNDQ5NjY3MDMyZjc5YWFlYjM4NWNiMzdiN2VkNGYxMmUxZmI5ODQ3YzY1MTA.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Webhook configuration ids",
-          "message": "Webhook configuration ids"
+          "source": "Webhook configuration IDs",
+          "message": "Webhook configuration IDs"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.KlBhcnNlVjJQYXJhbWV0ZXJzIzIwZjJiOTEzOGQ5MTljMzE1ZWRlNDQ5NjY3MDMyZjc5YWFlYjM4NWNiMzdiN2VkNGYxMmUxZmI5ODQ3YzY1MTA.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
           "source": "IDs of saved webhook configurations to notify for this job",
@@ -11052,8 +11052,8 @@
           "message": "Return only files shown under this name"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.ZGlzcGxheV9uYW1lX2NvbnRhaW5z.display_name": {
-          "source": "Name Contains",
-          "message": "Name Contains"
+          "source": "Name contains",
+          "message": "Name contains"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.ZGlzcGxheV9uYW1lX2NvbnRhaW5z.short_desc": {
           "source": "Return only files whose name contains this text",
@@ -11096,8 +11096,8 @@
           "message": "The next_page_token of the previous response"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Updated Since",
-          "message": "Updated Since"
+          "source": "Updated since",
+          "message": "Updated since"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
           "source": "Return only files changed on or after this date",
@@ -11108,8 +11108,8 @@
           "message": "Include items updated at or after this timestamp (inclusive)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Updated Before",
-          "message": "Updated Before"
+          "source": "Updated before",
+          "message": "Updated before"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
           "source": "Return only files changed on or before this date",
@@ -11236,8 +11236,8 @@
           "message": "Updated display name."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWRpcmVjdG9yeS1maWxl.option.dGFyZ2V0X2RpcmVjdG9yeV9pZA.display_name": {
-          "source": "Move to Directory",
-          "message": "Move to Directory"
+          "source": "Move to directory",
+          "message": "Move to directory"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWRpcmVjdG9yeS1maWxl.option.dGFyZ2V0X2RpcmVjdG9yeV9pZA.short_desc": {
           "source": "The directory to move the file into",
@@ -11516,8 +11516,8 @@
           "message": "Uploads a document to LlamaParse and returns the stored file.\n\nUploading is worth doing on its own rather than passing a URL to every job: the document is stored once and referred to by ID afterwards, so parsing, extracting from and classifying the same document costs one transfer rather than three.  It is also the way to send a document that is not reachable at a public URL.\n\nGive the document either inline as `file_data` or by `file_path`."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9kYXRh.display_name": {
-          "source": "File Contents",
-          "message": "File Contents"
+          "source": "File contents",
+          "message": "File contents"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9kYXRh.short_desc": {
           "source": "The document to upload, given inline",
@@ -11584,12 +11584,12 @@
           "message": "Spreadsheet"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmFnZW50X2FwcA.display_name": {
-          "source": "Agent Application",
-          "message": "Agent Application"
+          "source": "Agent application",
+          "message": "Agent application"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOnVzZXJfZGF0YQ.display_name": {
-          "source": "User Data",
-          "message": "User Data"
+          "source": "User data",
+          "message": "User data"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.Y29udGVudF90eXBl.display_name": {
           "source": "Content type",
@@ -11668,16 +11668,16 @@
           "message": "Markdown"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cmVzdWx0X3R5cGU.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
-          "message": "Plain Text"
+          "source": "Plain text",
+          "message": "Plain text"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cmVzdWx0X3R5cGU.allowed-value.c3RyaW5nOmpzb24.display_name": {
           "source": "JSON",
           "message": "JSON"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cGFyc2luZ19pbnN0cnVjdGlvbg.display_name": {
-          "source": "Parsing Instruction",
-          "message": "Parsing Instruction"
+          "source": "Parsing instruction",
+          "message": "Parsing instruction"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cGFyc2luZ19pbnN0cnVjdGlvbg.short_desc": {
           "source": "Natural-language hint guiding extraction",
@@ -11700,8 +11700,8 @@
           "message": "Document language hint."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cG9sbF9pbnRlcnZhbF9tcw.display_name": {
-          "source": "Poll Interval (ms)",
-          "message": "Poll Interval (ms)"
+          "source": "Poll interval (ms)",
+          "message": "Poll interval (ms)"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cG9sbF9pbnRlcnZhbF9tcw.short_desc": {
           "source": "Time between job status polls",
@@ -11712,8 +11712,8 @@
           "message": "Polling interval in milliseconds while waiting for the extraction job to complete."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.am9iX3RpbWVvdXQ.display_name": {
-          "source": "Job Timeout",
-          "message": "Job Timeout"
+          "source": "Job timeout",
+          "message": "Job timeout"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.am9iX3RpbWVvdXQ.short_desc": {
           "source": "Overall job timeout",

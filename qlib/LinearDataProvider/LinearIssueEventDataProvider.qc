@@ -56,9 +56,9 @@ public class LinearIssueEventDataProvider inherits LinearDataProviderBase, DataP
                 "desc": "The type of events to watch for: 'issue-created' or 'issue-updated'",
                 "default_value": EVENT_ISSUE_CREATED,
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": EVENT_ISSUE_CREATED, "display_name": "Issue Created",
+                    <AllowedValueInfo>{"value": EVENT_ISSUE_CREATED, "display_name": "Issue created",
                         "desc": "Watch for newly created issues"},
-                    <AllowedValueInfo>{"value": EVENT_ISSUE_UPDATED, "display_name": "Issue Updated",
+                    <AllowedValueInfo>{"value": EVENT_ISSUE_UPDATED, "display_name": "Issue updated",
                         "desc": "Watch for updated issues"},
                 ),
             },

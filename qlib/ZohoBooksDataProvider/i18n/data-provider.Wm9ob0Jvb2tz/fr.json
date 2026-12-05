@@ -536,7 +536,7 @@
           "message": "Le nom de la taxe appliquée"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.display_name": {
-          "source": "Tax Percentage",
+          "source": "Tax percentage",
           "message": "Taux de taxe"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Indique s'il faut appliquer la remise avant de calculer les taxes"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Conditions de paiement"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Remarques à afficher sur la facture"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
+          "source": "Terms & conditions",
           "message": "Conditions générales"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.dGVybXM.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Conditions générales à afficher sur la facture"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.display_name": {
-          "source": "Shipping Charge",
+          "source": "Shipping charge",
           "message": "Frais d'expédition"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.short_desc": {
@@ -1008,7 +1008,7 @@
           "message": "Le nom de la taxe appliquée"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.display_name": {
-          "source": "Tax Percentage",
+          "source": "Tax percentage",
           "message": "Taux de taxe"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.short_desc": {
@@ -1076,7 +1076,7 @@
           "message": "Indique s'il faut appliquer la remise avant de calculer les taxes"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Conditions de paiement"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "Remarques à afficher sur la facture"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
+          "source": "Terms & conditions",
           "message": "Conditions générales"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.dGVybXM.short_desc": {
@@ -1112,7 +1112,7 @@
           "message": "Conditions générales à afficher sur la facture"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.display_name": {
-          "source": "Shipping Charge",
+          "source": "Shipping charge",
           "message": "Frais d'expédition"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.short_desc": {
@@ -1376,7 +1376,7 @@
           "message": "Le fournisseur pour la facture"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.YmlsbF9udW1iZXI.display_name": {
-          "source": "Bill Number",
+          "source": "Bill number",
           "message": "Numéro de facture"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.YmlsbF9udW1iZXI.short_desc": {
@@ -1388,7 +1388,7 @@
           "message": "Un identifiant séquentiel unique pour la facture"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.ZGF0ZQ.display_name": {
-          "source": "Bill Date",
+          "source": "Bill date",
           "message": "Date de la facture"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.ZGF0ZQ.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "Le fournisseur pour la facture"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.YmlsbF9udW1iZXI.display_name": {
-          "source": "Bill Number",
+          "source": "Bill number",
           "message": "Numéro de facture"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.YmlsbF9udW1iZXI.short_desc": {
@@ -1496,7 +1496,7 @@
           "message": "Identifiant unique de facture"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.ZGF0ZQ.display_name": {
-          "source": "Bill Date",
+          "source": "Bill date",
           "message": "Date de la facture"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.ZGF0ZQ.short_desc": {
@@ -1784,7 +1784,7 @@
           "message": "Liste des factures avec les champs : `invoice_id`, `amount_applied`"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.YWNjb3VudF9pZA.display_name": {
-          "source": "Deposit Account",
+          "source": "Deposit account",
           "message": "Compte de dépôt"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.YWNjb3VudF9pZA.short_desc": {
@@ -2000,7 +2000,7 @@
           "message": "Raison sociale de l'entreprise (max 200 caractères)"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.display_name": {
-          "source": "Contact Persons",
+          "source": "Contact persons",
           "message": "Personnes de contact"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "Adresse de livraison avec les champs : `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Conditions de paiement"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -2136,7 +2136,7 @@
           "message": "Raison sociale de l'entreprise"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.display_name": {
-          "source": "Contact Persons",
+          "source": "Contact persons",
           "message": "Personnes de contact"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.short_desc": {
@@ -2180,7 +2180,7 @@
           "message": "Adresse de livraison avec les champs : `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Conditions de paiement"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.short_desc": {

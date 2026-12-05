@@ -59,7 +59,7 @@ public class CustomerIoAddDeviceRequestDataType inherits HashDataType {
             },
             "last_used": {
                 "type": IntOrNothingType,
-                "display_name": "Last Used",
+                "display_name": "Last used",
                 "short_desc": "Unix timestamp of last device use",
                 "desc": "Unix timestamp of last device use",
             },

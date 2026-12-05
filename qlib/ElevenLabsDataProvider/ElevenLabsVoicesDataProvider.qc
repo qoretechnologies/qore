@@ -106,7 +106,7 @@ public class ElevenLabsVoicesRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "voice_type": {
-                "display_name": "Voice Type",
+                "display_name": "Voice type",
                 "short_desc": "Filter by voice type",
                 "desc": "Filter voices by type",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -168,7 +168,7 @@ public class ElevenLabsVoicesRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "Created At",
+                        "display_name": "Created at",
                         "value": "created_at_unix",
                         "desc": "Sort by creation date",
                     },
@@ -216,7 +216,7 @@ public class ElevenLabsVoicesResponseType inherits HashDataType {
                 "type": new ListDataType("Voices", new ElevenLabsVoiceSummaryDataType(), True),
             },
             "has_more": {
-                "display_name": "Has More",
+                "display_name": "Has more",
                 "short_desc": "Whether more results are available",
                 "desc": "Indicates whether more results are available",
                 "type": AbstractDataProviderTypeMap."*bool",

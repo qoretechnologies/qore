@@ -436,7 +436,7 @@
           "message": "Sortuj zwrócone jednostki według określonego pola i kierunku (`[ASC]` lub `[DESC]`). Na przykład `?order_by=id[ASC]`.\n\nPrawidłowe pola sortowania: `id`."
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "Pomiń zliczanie"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.c2tpcF9jb3VudA.short_desc": {
@@ -896,7 +896,7 @@
           "message": "Sortuje zwracane encje według wskazanego pola i kierunku (`[ASC]` lub `[DESC]`). Na przykład `?order_by=id[ASC]`.\n\nPrawidłowe pola do sortowania: `created_at`, `custom_data`, `description`, `id`, `image_url`, `name`, `status`, `tax_category`, i `updated_at`."
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "Pomiń zliczanie"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.c2tpcF9jb3VudA.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "Zwróć obiekty, w których częstotliwość cyklu rozliczeniowego ceny jest zgodna z tą wartością."
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "Pomiń zliczanie"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.c2tpcF9jb3VudA.short_desc": {
@@ -3092,7 +3092,7 @@
           "message": "Sortuj zwrócone jednostki według określonego pola i kierunku (`[ASC]` lub `[DESC]`). Na przykład `?order_by=id[ASC]`.\n\nPrawidłowe pola sortowania: `id`."
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "Pomiń zliczanie"
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.c2tpcF9jb3VudA.short_desc": {
@@ -3328,7 +3328,7 @@
           "message": "Sortuje zwracane encje według wskazanego pola i kierunku (`[ASC]` lub `[DESC]`). Na przykład `?order_by=id[ASC]`.\n\nPrawidłowe pola do sortowania: `billed_at`, `created_at`, `id`, i `updated_at`."
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "Pomiń zliczanie"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.c2tpcF9jb3VudA.short_desc": {
@@ -4016,7 +4016,7 @@
           "message": "Sortuj zwrócone jednostki według określonego pola i kierunku (`[ASC]` lub `[DESC]`). Na przykład `?order_by=id[ASC]`.\n\nPrawidłowe pola sortowania: `id`."
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "Pomiń zliczanie"
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.c2tpcF9jb3VudA.short_desc": {

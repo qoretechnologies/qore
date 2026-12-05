@@ -1574,6 +1574,19 @@ private:
     void* prev = nullptr;
 };
 
+//! returns the float that q_concat_float_g() wrote as the given text, with the sign of a NaN, an infinity and a zero
+/** The text \c "nan", \c "-nan", \c "inf" and \c "-inf" (also with a leading \c '+') is converted here, with
+    \c std::copysign() and \c std::numeric_limits, so that the result does not depend on the C library: musl's
+    \c strtod() returns a positive NaN for \c "-nan" (qore#8408).  Any other text is converted with q_strtod(), which
+    converts the text of a finite value exactly (\c "%.17g" round-trips every IEEE double), including the sign of
+    \c "-0".
+
+    A NaN is returned as the quiet NaN of \c std::numeric_limits with the sign given: the text has no payload.
+
+    @param str the text to convert; nullptr gives 0.0
+*/
+DLLLOCAL double q_parse_float_g(const char* str) noexcept;
+
 DLLLOCAL QoreString* q_fix_decimal(QoreString* str, size_t offset);
 DLLLOCAL QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset);
 
@@ -2943,6 +2956,13 @@ enum qore_dbg_stack_block_failure_site {
 
 //! counts a frame boundary whose push failed in the current thread (debug builds only; qore#8106)
 DLLLOCAL void qore_dbg_note_stack_block_failure(qore_dbg_stack_block_failure_site site);
+
+//! counts a variable that the frame left on the local (\a closure false) or closure variable stack of the current
+//! thread above its frame boundary, which popping the boundary removed (debug builds only, qore#8470)
+/** A frame uninstantiates the variables that it instantiated itself: an entry left there comes from an instantiation
+    or a release that was not unwound (dbg_frame_boundary_leftovers())
+*/
+DLLLOCAL void qore_dbg_note_frame_boundary_leftover(bool closure);
 #endif
 
 //! A stack of a thread in blocks of \a S1 entries: the local variable stack and the closure variable stack
@@ -3301,7 +3321,7 @@ DLLLOCAL std::string q_mask_url_password(const char* url);
 // masks the password in the whole string, including any part after a NUL character
 DLLLOCAL std::string q_mask_url_password(const std::string& url);
 
-DLLLOCAL extern QoreString YamlNullString;
+DLLLOCAL extern QoreString& YamlNullString;
 
 DLLLOCAL extern bool q_disable_gc;
 

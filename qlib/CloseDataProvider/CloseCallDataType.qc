@@ -82,7 +82,7 @@ public class CloseCallDataType inherits HashDataType {
             },
             "phone": {
                 "type": PhoneOrNothingType,
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "The phone number",
                 "desc": "The phone number associated with this call",
             },
@@ -130,7 +130,7 @@ public class CloseCallDataType inherits HashDataType {
             },
             "call_method": {
                 "type": StringOrNothingType,
-                "display_name": "Call Method",
+                "display_name": "Call method",
                 "short_desc": "Call method",
                 "desc": "The method used for the call (e.g., `regular`, `power dialer`)",
             },

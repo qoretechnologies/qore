@@ -8,7 +8,7 @@
           "message": "Spojení s databázovým serverem Qdrant pro vektory"
         },
         "connection.UWRyYW50RGF0YVByb3ZpZGVy.scheme.UWRyYW50UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Qdrant REST Connection",
+          "source": "Qdrant REST connection",
           "message": "Qdrant REST spojení"
         },
         "connection.UWRyYW50RGF0YVByb3ZpZGVy.scheme.UWRyYW50UmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.desc": {

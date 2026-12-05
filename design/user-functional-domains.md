@@ -103,6 +103,32 @@ rest (class domain, builtins) is checked as before.
   explicit base constructor list in the module is module code.  A module that hands out a generic dispatcher (`\call_function()`
   or a `call_object_method()` wrapper that it creates) lets its callers reach the builtin code of its declared domains
   through it, but not its own code that declares a domain (qore#6337, below).
+- **The relief covers the builtin code of the declared domains** (qore#8523): for a sandboxed caller, module code runs
+  with the caller's restrictions (the module call override), and a builtin function or method of a declared domain
+  resolved at run time (`call_function()`, a call reference that the module code creates, a method call on an untyped
+  value, `call_object_method()`) was refused although the same call resolved at parse time worked.
+  `qore_get_variant_denied_domains_intern()` relieves the options that a builtin variant is checked against with the
+  declared domains of the calling code's module when the call runs in that code's Program (`run_pgm`, the Program
+  whose runtime parse options are checked: `pgm` of the run-time search and of the fixed-call check, the current
+  Program of the type-based lookups); a call that entered another Program keeps that Program's restrictions, which the
+  module's declaration does not lift.  The calling code is the code that makes the call (`caller_code_pgm` of the
+  run-time search), also for a call through a call reference, whose `user_dom_code_pgm` is nullptr so that the domains
+  declared on a user variant are checked against the reference's creator: the options of the code making the call are
+  what a builtin variant is checked against.  Code that the caller gives to the module (a call reference to
+  a builtin function, a closure, a method reference) runs as the caller's code: a builtin function reference and a
+  closure enter the caller's Program, and a builtin method reference is checked against its creator's options
+  (`qore_get_entered_builtin_method_denied_domains()`), so the module's calls of them stay refused; a dispatcher that
+  the module offers (`call_object_method()` with a method name and an object from the caller) uses the module's
+  domains for its caller, which the module's declaration decides.  The builtin code that serves a member access of a
+  class without a Program (`qore_check_builtin_member_code_domain()`, qore#8026) is relieved the same way.  The
+  direct-call fast paths of `QoreClass.cpp` (`qore_eval_direct_user_constructor()` and the builtin constructor without
+  arguments) check without the relief and fall back to the general path, which applies it.  Tests:
+  `user-functional-domains-modes.qtest` (builtin methods: a static method reference, an untyped `GetOpt::parse3()`
+  call directly and with `call_object_method()`) and `module-cpp-api/uncontrolled-api/declared-domain-relief.qtest`
+  (builtin functions with `call_function()` and a call reference, and the member accessors of `InfoFieldProbe`), with
+  and without a sandbox, with source and AOT modules in every execution mode, and the module code that a restricted
+  tenant's code calls while it runs in a Program of the host (qore#7202); the caller's own calls stay refused, also
+  when the caller gives its code to the module to call, directly and on a thread of the module.
 - **A module's own code that declares a domain is checked against the calling code when it is entered** (qore#6337,
   David's decision (a): domains are checked against the restricted code that started the call chain, so an
   undeclared function, method or constructor of the module does not reach its declared code for that code; threads

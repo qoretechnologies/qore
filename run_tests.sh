@@ -2152,7 +2152,9 @@ case ${QORE_DB_CONNSTR_ORACLE:-${QORE_DB_CONNSTR:-}} in
         VALGRIND_OPTS="--keep-debuginfo=yes --num-callers=36 --suppressions=$QORE_SOURCE_DIR/examples/test/valgrind-oracle-ic23.supp${VALGRIND_OPTS:+ $VALGRIND_OPTS}"
         ;;
 esac
-export VALGRIND_OPTS="--suppressions=$QORE_SOURCE_DIR/examples/test/valgrind.supp${VALGRIND_OPTS:+ $VALGRIND_OPTS}"
+# --fair-sched=yes: Valgrind runs one thread at a time, and its default lock lets a busy thread (a background JIT
+# compile) take it back, starving the threads that a test's timed request needs (qore#8560; see AGENTS.md).
+export VALGRIND_OPTS="--fair-sched=yes --suppressions=$QORE_SOURCE_DIR/examples/test/valgrind.supp${VALGRIND_OPTS:+ $VALGRIND_OPTS}"
 
 # Keep qore tests hermetic by default. Developer shells often have Qorus or
 # application provider discovery configured, which can make negative provider

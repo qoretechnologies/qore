@@ -460,7 +460,7 @@
           "message": "訊息的作者是工具"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "工具呼叫 ID"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.short_desc": {
@@ -472,7 +472,7 @@
           "message": "此訊息所回應的工具呼叫"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "工具呼叫"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -544,7 +544,7 @@
           "message": "工具類型"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "頻率懲罰"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -556,7 +556,7 @@
           "message": "介於 -2.0 與 2.0 之間的數值。正值會根據新權杖在迄今文本中的現有頻率對其進行懲罰，從而降低模型逐字重複相同內容的可能性"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bG9ncHJvYnM.display_name": {
-          "source": "Log Probability",
+          "source": "Log probability",
           "message": "對數機率"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bG9ncHJvYnM.short_desc": {
@@ -568,7 +568,7 @@
           "message": "是否返回輸出權杖的對數機率。若為 `true`，則返回訊息內容中每個輸出權杖的對數機率"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probability",
+          "source": "Top log probability",
           "message": "Top Log 機率"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -580,7 +580,7 @@
           "message": "介於 0 到 8 之間的整數，指定在每個 token 位置要傳回的最可能 token 數量。如果使用此參數，`logprobs` 必須設定為 `true`"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.display_name": {
-          "source": "Max Completion Tokens",
+          "source": "Max completion tokens",
           "message": "最大完成權杖數"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.short_desc": {
@@ -592,7 +592,7 @@
           "message": "為完成所能生成的權杖數量上限，包括可見輸出權杖與推理權杖"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens (Deprecated)",
+          "source": "Max tokens (deprecated)",
           "message": "最大權杖數（已棄用）"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWF4X3Rva2Vucw.short_desc": {
@@ -604,7 +604,7 @@
           "message": "聊天完成中可生成的最大權杖數量。已棄用；請改用 max_completion_tokens"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bg.display_name": {
-          "source": "Number of Choices",
+          "source": "Number of choices",
           "message": "選項數量"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bg.short_desc": {
@@ -616,7 +616,7 @@
           "message": "每個輸入訊息要生成的聊天完成選項數量。請注意，系統將根據所有選項生成的權杖總數向您收費"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "存在懲罰"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -628,7 +628,7 @@
           "message": "介於 -2.0 與 2.0 之間的數值。正值會根據新權杖是否出現在迄今文本中對其進行懲罰，從而增加模型談論新主題的可能性"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bG9naXRfYmlhcw.display_name": {
-          "source": "Logit Bias",
+          "source": "Logit bias",
           "message": "Logit 偏置"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bG9naXRfYmlhcw.short_desc": {
@@ -640,7 +640,7 @@
           "message": "修改指定權杖出現在完成結果中的可能性。將權杖 ID（以字串形式）映射到從 `-100` 到 `100` 的偏置值。`-100` 或 `100` 的值會導致禁用或專屬選擇相關權杖。\n\n**範例**：`{\"50256\": -100}` 以防止文字結尾權杖"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "推理工作量"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -724,7 +724,7 @@
           "message": "指定標準文字輸出"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "JSON 物件"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -736,7 +736,7 @@
           "message": "指定模型必須在輸出時產生有效的 JSON"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "搜尋參數"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.short_desc": {
@@ -760,7 +760,7 @@
           "message": "搜尋結果起始日期，格式為 ISO-8601（YYYY-MM-DD）"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.display_name": {
-          "source": "Max Search Results",
+          "source": "Max search results",
           "message": "最大搜尋結果"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.short_desc": {
@@ -772,7 +772,7 @@
           "message": "每查詢的最大搜尋結果數量"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "搜尋模式"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "讓模型自行決定何時搜尋"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.display_name": {
-          "source": "Return Citations",
+          "source": "Return citations",
           "message": "回傳引用來源"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.short_desc": {
@@ -868,7 +868,7 @@
           "message": "如果指定，系統將盡力進行確定性取樣，以便使用相同種子和參數的重複請求應返回相同的結果"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "停止序列"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c3RvcA.short_desc": {
@@ -892,7 +892,7 @@
           "message": "若為 `true`，部分訊息增量將在可用時作為僅資料伺服器發送事件 (SSE) 發送，並透過 `data: [DONE]` 訊息終止串流"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c3RyZWFtX29wdGlvbnM.display_name": {
-          "source": "Stream Options",
+          "source": "Stream options",
           "message": "串流選項"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c3RyZWFtX29wdGlvbnM.short_desc": {
@@ -904,7 +904,7 @@
           "message": "串流回應的選項。僅在設定 `stream: true` 時才可設定此項"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Include Usage?",
+          "source": "Include usage?",
           "message": "包含使用量？"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -916,7 +916,7 @@
           "message": "如果設定，則在 `data: [DONE]` 訊息之前會額外傳輸一個資料區塊。此區塊的 usage 欄位顯示整個請求的 token 使用統計資料"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "取樣溫度"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "針對函式"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "工具選擇"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "模型必須呼叫一個或多個工具"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "平行工具呼叫"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "參與者的選填名稱"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "頻率懲罰"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "介於 -2.0 與 2.0 之間的數值。正值會根據新權杖在迄今文本中的現有頻率對其進行懲罰，從而降低模型逐字重複相同內容的可能性"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bG9ncHJvYnM.display_name": {
-          "source": "Log Probability",
+          "source": "Log probability",
           "message": "對數機率"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bG9ncHJvYnM.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "是否返回輸出權杖的對數機率。若為 `true`，則返回訊息內容中每個輸出權杖的對數機率"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probability",
+          "source": "Top log probability",
           "message": "Top Log 機率"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "介於 0 到 8 之間的整數，指定在每個 token 位置要傳回的最可能 token 數量。如果使用此參數，`logprobs` 必須設定為 `true`"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.display_name": {
-          "source": "Max Completion Tokens",
+          "source": "Max completion tokens",
           "message": "最大完成權杖數"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "為完成所能生成的權杖數量上限，包括可見輸出權杖與推理權杖"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens (Deprecated)",
+          "source": "Max tokens (deprecated)",
           "message": "最大權杖數（已棄用）"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bWF4X3Rva2Vucw.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "聊天完成中可生成的最大權杖數量。已棄用；請改用 max_completion_tokens"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "存在懲罰"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "介於 -2.0 與 2.0 之間的數值。正值會根據新權杖是否出現在迄今文本中對其進行懲罰，從而增加模型談論新主題的可能性"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bG9naXRfYmlhcw.display_name": {
-          "source": "Logit Bias",
+          "source": "Logit bias",
           "message": "Logit 偏置"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bG9naXRfYmlhcw.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "修改指定權杖出現在完成結果中的可能性。將權杖 ID（以字串形式）映射到從 `-100` 到 `100` 的偏置值。`-100` 或 `100` 的值會導致禁用或專屬選擇相關權杖。\n\n**範例**：`{\"50256\": -100}` 以防止文字結尾權杖"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "推理工作量"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "指定標準文字輸出"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "JSON 物件"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "指定模型必須在輸出時產生有效的 JSON"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "搜尋參數"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.short_desc": {
@@ -1408,7 +1408,7 @@
           "message": "搜尋結果起始日期，格式為 ISO-8601（YYYY-MM-DD）"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.display_name": {
-          "source": "Max Search Results",
+          "source": "Max search results",
           "message": "最大搜尋結果"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "每查詢的最大搜尋結果數量"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "搜尋模式"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "讓模型自行決定何時搜尋"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.display_name": {
-          "source": "Return Citations",
+          "source": "Return citations",
           "message": "回傳引用來源"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "如果指定，系統將盡力進行確定性取樣，以便使用相同種子和參數的重複請求應返回相同的結果"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "停止序列"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c3RvcA.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "若為 `true`，部分訊息增量將在可用時作為僅資料伺服器發送事件 (SSE) 發送，並透過 `data: [DONE]` 訊息終止串流"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX29wdGlvbnM.display_name": {
-          "source": "Stream Options",
+          "source": "Stream options",
           "message": "串流選項"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX29wdGlvbnM.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "串流回應的選項。僅在設定 `stream: true` 時才可設定此項"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Include Usage?",
+          "source": "Include usage?",
           "message": "包含使用量？"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "如果設定，則在 `data: [DONE]` 訊息之前會額外傳輸一個資料區塊。此區塊的 usage 欄位顯示整個請求的 token 使用統計資料"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "取樣溫度"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "針對函式"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "工具選擇"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -1720,7 +1720,7 @@
           "message": "模型必須呼叫一個或多個工具"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "平行工具呼叫"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "插入在模型上下文頂端的系統（或開發人員）訊息"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "取樣溫度"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "介於 0 與 2 之間的取樣溫度。數值越高，輸出越隨機"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.display_name": {
-          "source": "Max Output Tokens",
+          "source": "Max output tokens",
           "message": "最大輸出權杖數"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "先前回應的唯一 ID，用作接續對話的上下文而無需重複輸入"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.Y29udGV4dF9rZXk.display_name": {
-          "source": "Context Key",
+          "source": "Context key",
           "message": "Context Key"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.Y29udGV4dF9rZXk.short_desc": {
@@ -1936,7 +1936,7 @@
           "message": "用於載入和儲存對話上下文的不透明識別碼。僅在設定了對話上下文儲存庫時使用"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X3R1cm5z.display_name": {
-          "source": "Max Turns",
+          "source": "Max turns",
           "message": "最大輪數"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X3R1cm5z.short_desc": {
@@ -2020,7 +2020,7 @@
           "message": "最大思考"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cmVhc29uaW5n.field.Z2VuZXJhdGVfc3VtbWFyeQ.display_name": {
-          "source": "Generate Summary",
+          "source": "Generate summary",
           "message": "產生摘要"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cmVhc29uaW5n.field.Z2VuZXJhdGVfc3VtbWFyeQ.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "自訂函數工具"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2g.display_name": {
-          "source": "Web Search",
+          "source": "Web search",
           "message": "網路搜尋"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2g.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "內建網頁搜尋工具"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "工具選擇"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "模型必須呼叫一個或多個工具"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "平行工具呼叫"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "是否允許平行執行工具"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "搜尋參數"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.short_desc": {
@@ -2308,7 +2308,7 @@
           "message": "搜尋結果起始日期，格式為 ISO-8601（YYYY-MM-DD）"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.display_name": {
-          "source": "Max Search Results",
+          "source": "Max search results",
           "message": "最大搜尋結果"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.short_desc": {
@@ -2320,7 +2320,7 @@
           "message": "每查詢的最大搜尋結果數量"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "搜尋模式"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.short_desc": {
@@ -2368,7 +2368,7 @@
           "message": "讓模型自行決定何時搜尋"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.display_name": {
-          "source": "Return Citations",
+          "source": "Return citations",
           "message": "回傳引用來源"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.short_desc": {
@@ -2428,7 +2428,7 @@
           "message": "附加至回應的鍵值組集合。最多 16 組；鍵最多 64 個字元，值最多 512 個字元"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dGV4dA.display_name": {
-          "source": "Text Format",
+          "source": "Text format",
           "message": "文字格式"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dGV4dA.short_desc": {
@@ -2464,7 +2464,7 @@
           "message": "資料結構用途的可讀描述"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "結構化名稱"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.bmFtZQ.short_desc": {
@@ -2536,7 +2536,7 @@
           "message": "符合 JSON Schema 的結構化輸出"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "JSON 物件"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -2560,7 +2560,7 @@
           "message": "模型回應中要包含的其他輸出資料"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cHJvbXB0X2NhY2hlX2tleQ.display_name": {
-          "source": "Prompt Cache Key",
+          "source": "Prompt cache key",
           "message": "提示快取金鑰"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cHJvbXB0X2NhY2hlX2tleQ.short_desc": {
@@ -2572,7 +2572,7 @@
           "message": "xAI 用於快取類似請求的回應以最佳化快取命中率"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bG9ncHJvYnM.display_name": {
-          "source": "Log Probabilities",
+          "source": "Log probabilities",
           "message": "對數機率"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bG9ncHJvYnM.short_desc": {
@@ -2584,7 +2584,7 @@
           "message": "是否傳回輸出權杖的對數機率。若為 `true`，則傳回每個輸出權杖的對數機率"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probabilities",
+          "source": "Top log probabilities",
           "message": "最高對數機率"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -2608,7 +2608,7 @@
           "message": "若為 `true`，回應將在背景非同步處理。請使用 `get-response` 動作搭配傳回的回應 ID 來輪詢結果"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "服務層級"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.short_desc": {
@@ -2812,7 +2812,7 @@
           "message": "插入在模型上下文頂端的系統（或開發人員）訊息"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "取樣溫度"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -2824,7 +2824,7 @@
           "message": "介於 0 與 2 之間的取樣溫度。數值越高，輸出越隨機"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.display_name": {
-          "source": "Max Output Tokens",
+          "source": "Max output tokens",
           "message": "最大輸出權杖數"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.short_desc": {
@@ -2848,7 +2848,7 @@
           "message": "先前回應的唯一 ID，用作接續對話的上下文而無需重複輸入"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.Y29udGV4dF9rZXk.display_name": {
-          "source": "Context Key",
+          "source": "Context key",
           "message": "Context Key"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.Y29udGV4dF9rZXk.short_desc": {
@@ -2860,7 +2860,7 @@
           "message": "用於載入和儲存對話上下文的不透明識別碼。僅在設定了對話上下文儲存庫時使用"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bWF4X3R1cm5z.display_name": {
-          "source": "Max Turns",
+          "source": "Max turns",
           "message": "最大輪數"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bWF4X3R1cm5z.short_desc": {
@@ -2944,7 +2944,7 @@
           "message": "最大思考"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cmVhc29uaW5n.field.Z2VuZXJhdGVfc3VtbWFyeQ.display_name": {
-          "source": "Generate Summary",
+          "source": "Generate summary",
           "message": "產生摘要"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cmVhc29uaW5n.field.Z2VuZXJhdGVfc3VtbWFyeQ.short_desc": {
@@ -3136,7 +3136,7 @@
           "message": "自訂函數工具"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2g.display_name": {
-          "source": "Web Search",
+          "source": "Web search",
           "message": "網路搜尋"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2g.short_desc": {
@@ -3148,7 +3148,7 @@
           "message": "內建網頁搜尋工具"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "工具選擇"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -3196,7 +3196,7 @@
           "message": "模型必須呼叫一個或多個工具"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "平行工具呼叫"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
@@ -3208,7 +3208,7 @@
           "message": "是否允許平行執行工具"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "搜尋參數"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.short_desc": {
@@ -3232,7 +3232,7 @@
           "message": "搜尋結果起始日期，格式為 ISO-8601（YYYY-MM-DD）"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.display_name": {
-          "source": "Max Search Results",
+          "source": "Max search results",
           "message": "最大搜尋結果"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.short_desc": {
@@ -3244,7 +3244,7 @@
           "message": "每查詢的最大搜尋結果數量"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "搜尋模式"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.short_desc": {
@@ -3292,7 +3292,7 @@
           "message": "讓模型自行決定何時搜尋"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.display_name": {
-          "source": "Return Citations",
+          "source": "Return citations",
           "message": "回傳引用來源"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.short_desc": {
@@ -3352,7 +3352,7 @@
           "message": "附加至回應的鍵值組集合。最多 16 組；鍵最多 64 個字元，值最多 512 個字元"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dGV4dA.display_name": {
-          "source": "Text Format",
+          "source": "Text format",
           "message": "文字格式"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dGV4dA.short_desc": {
@@ -3388,7 +3388,7 @@
           "message": "資料結構用途的可讀描述"
         },
         "app.R3Jvaw.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "結構化名稱"
         },
         "app.R3Jvaw.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.bmFtZQ.short_desc": {
@@ -3460,7 +3460,7 @@
           "message": "符合 JSON Schema 的結構化輸出"
         },
         "app.R3Jvaw.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "JSON 物件"
         },
         "app.R3Jvaw.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -3484,7 +3484,7 @@
           "message": "模型回應中要包含的其他輸出資料"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cHJvbXB0X2NhY2hlX2tleQ.display_name": {
-          "source": "Prompt Cache Key",
+          "source": "Prompt cache key",
           "message": "提示快取金鑰"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cHJvbXB0X2NhY2hlX2tleQ.short_desc": {
@@ -3496,7 +3496,7 @@
           "message": "xAI 用於快取類似請求的回應以最佳化快取命中率"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bG9ncHJvYnM.display_name": {
-          "source": "Log Probabilities",
+          "source": "Log probabilities",
           "message": "對數機率"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bG9ncHJvYnM.short_desc": {
@@ -3508,7 +3508,7 @@
           "message": "是否傳回輸出權杖的對數機率。若為 `true`，則傳回每個輸出權杖的對數機率"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probabilities",
+          "source": "Top log probabilities",
           "message": "最高對數機率"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -3532,7 +3532,7 @@
           "message": "若為 `true`，回應將在背景非同步處理。請使用 `get-response` 動作搭配傳回的回應 ID 來輪詢結果"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "服務層級"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VydmljZV90aWVy.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "插入在模型上下文頂端的系統（或開發人員）訊息"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "取樣溫度"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -3748,7 +3748,7 @@
           "message": "介於 0 與 2 之間的取樣溫度。數值越高，輸出越隨機"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bWF4X291dHB1dF90b2tlbnM.display_name": {
-          "source": "Max Output Tokens",
+          "source": "Max output tokens",
           "message": "最大輸出權杖數"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bWF4X291dHB1dF90b2tlbnM.short_desc": {
@@ -3772,7 +3772,7 @@
           "message": "先前回應的唯一 ID，用作接續對話的上下文而無需重複輸入"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.Y29udGV4dF9rZXk.display_name": {
-          "source": "Context Key",
+          "source": "Context key",
           "message": "Context Key"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.Y29udGV4dF9rZXk.short_desc": {
@@ -3784,7 +3784,7 @@
           "message": "用於載入和儲存對話上下文的不透明識別碼。僅在設定了對話上下文儲存庫時使用"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bWF4X3R1cm5z.display_name": {
-          "source": "Max Turns",
+          "source": "Max turns",
           "message": "最大輪數"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bWF4X3R1cm5z.short_desc": {
@@ -3868,7 +3868,7 @@
           "message": "最大思考"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cmVhc29uaW5n.field.Z2VuZXJhdGVfc3VtbWFyeQ.display_name": {
-          "source": "Generate Summary",
+          "source": "Generate summary",
           "message": "產生摘要"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cmVhc29uaW5n.field.Z2VuZXJhdGVfc3VtbWFyeQ.short_desc": {
@@ -4060,7 +4060,7 @@
           "message": "自訂函數工具"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2g.display_name": {
-          "source": "Web Search",
+          "source": "Web search",
           "message": "網路搜尋"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2g.short_desc": {
@@ -4072,7 +4072,7 @@
           "message": "內建網頁搜尋工具"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "工具選擇"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -4120,7 +4120,7 @@
           "message": "模型必須呼叫一個或多個工具"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "平行工具呼叫"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
@@ -4132,7 +4132,7 @@
           "message": "是否允許平行執行工具"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "搜尋參數"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.short_desc": {
@@ -4156,7 +4156,7 @@
           "message": "搜尋結果起始日期，格式為 ISO-8601（YYYY-MM-DD）"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.display_name": {
-          "source": "Max Search Results",
+          "source": "Max search results",
           "message": "最大搜尋結果"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.short_desc": {
@@ -4168,7 +4168,7 @@
           "message": "每查詢的最大搜尋結果數量"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "搜尋模式"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.short_desc": {
@@ -4216,7 +4216,7 @@
           "message": "讓模型自行決定何時搜尋"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.display_name": {
-          "source": "Return Citations",
+          "source": "Return citations",
           "message": "回傳引用來源"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.short_desc": {
@@ -4276,7 +4276,7 @@
           "message": "附加至回應的鍵值組集合。最多 16 組；鍵最多 64 個字元，值最多 512 個字元"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dGV4dA.display_name": {
-          "source": "Text Format",
+          "source": "Text format",
           "message": "文字格式"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dGV4dA.short_desc": {
@@ -4312,7 +4312,7 @@
           "message": "資料結構用途的可讀描述"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sTFdScGNtVmpkQTpHcm9rVGV4dEZvcm1hdENvbmZpZ0RhdGFUeXBlOkdyb2tUZXh0Rm9ybWF0Q29uZmlnIzcyMDIzOTdlYzg3YTZlMDk3YWQxMWYzNDVmZTczMzgzZTc0MDkzMzk4YTNlOGVhZTYxYWEwZmEyNGM5MDBkOGY.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "結構化名稱"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sTFdScGNtVmpkQTpHcm9rVGV4dEZvcm1hdENvbmZpZ0RhdGFUeXBlOkdyb2tUZXh0Rm9ybWF0Q29uZmlnIzcyMDIzOTdlYzg3YTZlMDk3YWQxMWYzNDVmZTczMzgzZTc0MDkzMzk4YTNlOGVhZTYxYWEwZmEyNGM5MDBkOGY.field.bmFtZQ.short_desc": {
@@ -4384,7 +4384,7 @@
           "message": "符合 JSON Schema 的結構化輸出"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sTFdScGNtVmpkQTpHcm9rVGV4dEZvcm1hdENvbmZpZ0RhdGFUeXBlOkdyb2tUZXh0Rm9ybWF0Q29uZmlnIzcyMDIzOTdlYzg3YTZlMDk3YWQxMWYzNDVmZTczMzgzZTc0MDkzMzk4YTNlOGVhZTYxYWEwZmEyNGM5MDBkOGY.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "JSON 物件"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sTFdScGNtVmpkQTpHcm9rVGV4dEZvcm1hdENvbmZpZ0RhdGFUeXBlOkdyb2tUZXh0Rm9ybWF0Q29uZmlnIzcyMDIzOTdlYzg3YTZlMDk3YWQxMWYzNDVmZTczMzgzZTc0MDkzMzk4YTNlOGVhZTYxYWEwZmEyNGM5MDBkOGY.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -4408,7 +4408,7 @@
           "message": "模型回應中要包含的其他輸出資料"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cHJvbXB0X2NhY2hlX2tleQ.display_name": {
-          "source": "Prompt Cache Key",
+          "source": "Prompt cache key",
           "message": "提示快取金鑰"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cHJvbXB0X2NhY2hlX2tleQ.short_desc": {
@@ -4420,7 +4420,7 @@
           "message": "xAI 用於快取類似請求的回應以最佳化快取命中率"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bG9ncHJvYnM.display_name": {
-          "source": "Log Probabilities",
+          "source": "Log probabilities",
           "message": "對數機率"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bG9ncHJvYnM.short_desc": {
@@ -4432,7 +4432,7 @@
           "message": "是否傳回輸出權杖的對數機率。若為 `true`，則傳回每個輸出權杖的對數機率"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probabilities",
+          "source": "Top log probabilities",
           "message": "最高對數機率"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -4456,7 +4456,7 @@
           "message": "若為 `true`，回應將在背景非同步處理。請使用 `get-response` 動作搭配傳回的回應 ID 來輪詢結果"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "服務層級"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VydmljZV90aWVy.short_desc": {

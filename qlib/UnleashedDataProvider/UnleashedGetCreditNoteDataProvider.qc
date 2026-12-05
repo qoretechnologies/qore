@@ -103,7 +103,7 @@ public class UnleashedGetCreditNoteRequestDataType inherits HashDataType {
         const Fields = {
             "guid": {
                 "type": StringType,
-                "display_name": "Credit Note GUID",
+                "display_name": "Credit note GUID",
                 "short_desc": "The credit note GUID",
                 "desc": "The unique identifier (GUID) of the credit note to retrieve",
                 "required": True,

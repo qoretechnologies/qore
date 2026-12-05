@@ -424,8 +424,8 @@
           "message": "FHIR resource type to search"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
-          "message": "Search Parameters"
+          "source": "Search parameters",
+          "message": "Search parameters"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.cGFyYW1z.short_desc": {
           "source": "FHIR search parameters",
@@ -436,8 +436,8 @@
           "message": "FHIR search parameters as a hash. Keys are FHIR parameter names such as `family`, `_include`, or `_revinclude`; list values are sent as repeated query parameters.\n\n**Example**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.aWQ.display_name": {
-          "source": "ID Search",
-          "message": "ID Search"
+          "source": "ID search",
+          "message": "ID search"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.aWQ.short_desc": {
           "source": "FHIR _id search parameter",
@@ -592,8 +592,8 @@
           "message": "FHIR resource type to search"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
-          "message": "Search Parameters"
+          "source": "Search parameters",
+          "message": "Search parameters"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.cGFyYW1z.short_desc": {
           "source": "FHIR search parameters",
@@ -604,8 +604,8 @@
           "message": "FHIR search parameters as a hash. Keys are FHIR parameter names such as `family`, `_include`, or `_revinclude`; list values are sent as repeated query parameters.\n\n**Example**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.aWQ.display_name": {
-          "source": "ID Search",
-          "message": "ID Search"
+          "source": "ID search",
+          "message": "ID search"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.aWQ.short_desc": {
           "source": "FHIR _id search parameter",
@@ -736,8 +736,8 @@
           "message": "Convenience field mapped to the FHIR `_revinclude` search parameter; use a list for repeated reverse include values"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.bWF4X3BhZ2Vz.display_name": {
-          "source": "Maximum Pages",
-          "message": "Maximum Pages"
+          "source": "Maximum pages",
+          "message": "Maximum pages"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.bWF4X3BhZ2Vz.short_desc": {
           "source": "Maximum Bundle pages to fetch",
@@ -904,8 +904,8 @@
           "message": "FHIR resource type to update conditionally"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXJlc291cmNl.option.c2VhcmNoX3BhcmFtcw.display_name": {
-          "source": "Search Parameters",
-          "message": "Search Parameters"
+          "source": "Search parameters",
+          "message": "Search parameters"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXJlc291cmNl.option.c2VhcmNoX3BhcmFtcw.short_desc": {
           "source": "Conditional update search parameters",
@@ -1276,8 +1276,8 @@
           "message": "Search FHIR `Bundle` resources. Use `params` for server-supported FHIR search parameters."
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
-          "message": "Search Parameters"
+          "source": "Search parameters",
+          "message": "Search parameters"
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.cGFyYW1z.short_desc": {
           "source": "FHIR search parameters",
@@ -1288,8 +1288,8 @@
           "message": "FHIR search parameters as a hash. Keys are FHIR parameter names such as `family`, `_include`, or `_revinclude`; list values are sent as repeated query parameters.\n\n**Example**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.aWQ.display_name": {
-          "source": "ID Search",
-          "message": "ID Search"
+          "source": "ID search",
+          "message": "ID search"
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.aWQ.short_desc": {
           "source": "FHIR _id search parameter",
@@ -1432,8 +1432,8 @@
           "message": "Search FHIR `Bundle` resources and follow Bundle `next` pagination links."
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
-          "message": "Search Parameters"
+          "source": "Search parameters",
+          "message": "Search parameters"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.cGFyYW1z.short_desc": {
           "source": "FHIR search parameters",
@@ -1444,8 +1444,8 @@
           "message": "FHIR search parameters as a hash. Keys are FHIR parameter names such as `family`, `_include`, or `_revinclude`; list values are sent as repeated query parameters.\n\n**Example**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.aWQ.display_name": {
-          "source": "ID Search",
-          "message": "ID Search"
+          "source": "ID search",
+          "message": "ID search"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.aWQ.short_desc": {
           "source": "FHIR _id search parameter",
@@ -1576,8 +1576,8 @@
           "message": "Convenience field mapped to the FHIR `_revinclude` search parameter; use a list for repeated reverse include values"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.bWF4X3BhZ2Vz.display_name": {
-          "source": "Maximum Pages",
-          "message": "Maximum Pages"
+          "source": "Maximum pages",
+          "message": "Maximum pages"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.bWF4X3BhZ2Vz.short_desc": {
           "source": "Maximum Bundle pages to fetch",
@@ -1624,8 +1624,8 @@
           "message": "An entry in a bundle resource - will either contain a resource or information about a resource (transactions and history only)."
         },
         "app.RkhJUg.action.Y3JlYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
-          "message": "Id"
+          "source": "ID",
+          "message": "ID"
         },
         "app.RkhJUg.action.Y3JlYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aWQ.short_desc": {
           "source": "Logical id of this artifact",
@@ -1648,8 +1648,8 @@
           "message": "A persistent identifier for the bundle that won't change as a bundle is copied from server to server."
         },
         "app.RkhJUg.action.Y3JlYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
-          "message": "Implicit Rules"
+          "source": "Implicit rules",
+          "message": "Implicit rules"
         },
         "app.RkhJUg.action.Y3JlYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
           "source": "A set of rules under which this content was created",
@@ -1696,8 +1696,8 @@
           "message": "The metadata about the resource. This is content that is maintained by the infrastructure. Changes to the content might not always be associated with version changes to the resource."
         },
         "app.RkhJUg.action.Y3JlYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.Y3JlYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
           "source": "FHIR resource type",
@@ -1820,8 +1820,8 @@
           "message": "An entry in a bundle resource - will either contain a resource or information about a resource (transactions and history only)."
         },
         "app.RkhJUg.action.dXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
-          "message": "Id"
+          "source": "ID",
+          "message": "ID"
         },
         "app.RkhJUg.action.dXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aWQ.short_desc": {
           "source": "Logical id of this artifact",
@@ -1844,8 +1844,8 @@
           "message": "A persistent identifier for the bundle that won't change as a bundle is copied from server to server."
         },
         "app.RkhJUg.action.dXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
-          "message": "Implicit Rules"
+          "source": "Implicit rules",
+          "message": "Implicit rules"
         },
         "app.RkhJUg.action.dXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
           "source": "A set of rules under which this content was created",
@@ -1892,8 +1892,8 @@
           "message": "The metadata about the resource. This is content that is maintained by the infrastructure. Changes to the content might not always be associated with version changes to the resource."
         },
         "app.RkhJUg.action.dXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.dXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
           "source": "FHIR resource type",
@@ -1980,8 +1980,8 @@
           "message": "Conditionally update a FHIR `Bundle` resource by search criteria."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.c2VhcmNoX3BhcmFtcw.display_name": {
-          "source": "Search Parameters",
-          "message": "Search Parameters"
+          "source": "Search parameters",
+          "message": "Search parameters"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.c2VhcmNoX3BhcmFtcw.short_desc": {
           "source": "Conditional update search parameters",
@@ -2016,8 +2016,8 @@
           "message": "An entry in a bundle resource - will either contain a resource or information about a resource (transactions and history only)."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
-          "message": "Id"
+          "source": "ID",
+          "message": "ID"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aWQ.short_desc": {
           "source": "Logical id of this artifact",
@@ -2040,8 +2040,8 @@
           "message": "A persistent identifier for the bundle that won't change as a bundle is copied from server to server."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
-          "message": "Implicit Rules"
+          "source": "Implicit rules",
+          "message": "Implicit rules"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
           "source": "A set of rules under which this content was created",
@@ -2088,8 +2088,8 @@
           "message": "The metadata about the resource. This is content that is maintained by the infrastructure. Changes to the content might not always be associated with version changes to the resource."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
           "source": "FHIR resource type",
@@ -2284,8 +2284,8 @@
           "message": "An entry in a bundle resource - will either contain a resource or information about a resource (transactions and history only)."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtYnVuZGxl.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
-          "message": "Id"
+          "source": "ID",
+          "message": "ID"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtYnVuZGxl.option.cmVzb3VyY2U.field.aWQ.short_desc": {
           "source": "Logical id of this artifact",
@@ -2308,8 +2308,8 @@
           "message": "A persistent identifier for the bundle that won't change as a bundle is copied from server to server."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtYnVuZGxl.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
-          "message": "Implicit Rules"
+          "source": "Implicit rules",
+          "message": "Implicit rules"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtYnVuZGxl.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
           "source": "A set of rules under which this content was created",
@@ -2356,8 +2356,8 @@
           "message": "The metadata about the resource. This is content that is maintained by the infrastructure. Changes to the content might not always be associated with version changes to the resource."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtYnVuZGxl.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtYnVuZGxl.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
           "source": "FHIR resource type",
@@ -2468,8 +2468,8 @@
           "message": "Search FHIR `Observation` resources. Use `params` for server-supported FHIR search parameters."
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
-          "message": "Search Parameters"
+          "source": "Search parameters",
+          "message": "Search parameters"
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.cGFyYW1z.short_desc": {
           "source": "FHIR search parameters",
@@ -2480,8 +2480,8 @@
           "message": "FHIR search parameters as a hash. Keys are FHIR parameter names such as `family`, `_include`, or `_revinclude`; list values are sent as repeated query parameters.\n\n**Example**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.aWQ.display_name": {
-          "source": "ID Search",
-          "message": "ID Search"
+          "source": "ID search",
+          "message": "ID search"
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.aWQ.short_desc": {
           "source": "FHIR _id search parameter",
@@ -2624,8 +2624,8 @@
           "message": "Search FHIR `Observation` resources and follow Bundle `next` pagination links."
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
-          "message": "Search Parameters"
+          "source": "Search parameters",
+          "message": "Search parameters"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.cGFyYW1z.short_desc": {
           "source": "FHIR search parameters",
@@ -2636,8 +2636,8 @@
           "message": "FHIR search parameters as a hash. Keys are FHIR parameter names such as `family`, `_include`, or `_revinclude`; list values are sent as repeated query parameters.\n\n**Example**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.aWQ.display_name": {
-          "source": "ID Search",
-          "message": "ID Search"
+          "source": "ID search",
+          "message": "ID search"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.aWQ.short_desc": {
           "source": "FHIR _id search parameter",
@@ -2768,8 +2768,8 @@
           "message": "Convenience field mapped to the FHIR `_revinclude` search parameter; use a list for repeated reverse include values"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.bWF4X3BhZ2Vz.display_name": {
-          "source": "Maximum Pages",
-          "message": "Maximum Pages"
+          "source": "Maximum pages",
+          "message": "Maximum pages"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.bWF4X3BhZ2Vz.short_desc": {
           "source": "Maximum Bundle pages to fetch",
@@ -2804,8 +2804,8 @@
           "message": "FHIR `Observation` resource body to create. The hash must include `resourceType` with the fixed value `Observation`.\n\n**Example**: `null`"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.YmFzZWRPbg.display_name": {
-          "source": "Based On",
-          "message": "Based On"
+          "source": "Based on",
+          "message": "Based on"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.YmFzZWRPbg.short_desc": {
           "source": "Fulfills plan, proposal or order",
@@ -2816,8 +2816,8 @@
           "message": "A plan, proposal or order that is fulfilled in whole or in part by this event.  For example, a MedicationRequest may require a patient to have laboratory test performed before  it is dispensed."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.Ym9keVNpdGU.display_name": {
-          "source": "Body Site",
-          "message": "Body Site"
+          "source": "Body site",
+          "message": "Body site"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.Ym9keVNpdGU.short_desc": {
           "source": "Observed body part",
@@ -2876,8 +2876,8 @@
           "message": "These resources do not have an independent existence apart from the resource that contains them - they cannot be identified independently, and nor can they have their own independent transaction scope."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.display_name": {
-          "source": "Data Absent Reason",
-          "message": "Data Absent Reason"
+          "source": "Data absent reason",
+          "message": "Data absent reason"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.short_desc": {
           "source": "Why the result is missing",
@@ -2888,8 +2888,8 @@
           "message": "Provides a reason why the expected value in the element Observation.value[x] is missing."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.display_name": {
-          "source": "Derived From",
-          "message": "Derived From"
+          "source": "Derived from",
+          "message": "Derived from"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.short_desc": {
           "source": "Related measurements the observation is made from",
@@ -2912,8 +2912,8 @@
           "message": "The device used to generate the observation data."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.display_name": {
-          "source": "Effective Date Time",
-          "message": "Effective Date Time"
+          "source": "Effective date time",
+          "message": "Effective date time"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.short_desc": {
           "source": "Clinically relevant time/time-period for observation",
@@ -2924,8 +2924,8 @@
           "message": "The time or time-period the observed value is asserted as being true. For biological subjects - e.g. human patients - this is usually called the \"physiologically relevant time\". This is usually either the time of the procedure or of specimen collection, but very often the source of the date/time is not known, only the date/time itself."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.display_name": {
-          "source": "Effective Instant",
-          "message": "Effective Instant"
+          "source": "Effective instant",
+          "message": "Effective instant"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.short_desc": {
           "source": "Clinically relevant time/time-period for observation",
@@ -2936,8 +2936,8 @@
           "message": "The time or time-period the observed value is asserted as being true. For biological subjects - e.g. human patients - this is usually called the \"physiologically relevant time\". This is usually either the time of the procedure or of specimen collection, but very often the source of the date/time is not known, only the date/time itself."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.display_name": {
-          "source": "Effective Period",
-          "message": "Effective Period"
+          "source": "Effective period",
+          "message": "Effective period"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.short_desc": {
           "source": "Clinically relevant time/time-period for observation",
@@ -2948,8 +2948,8 @@
           "message": "The time or time-period the observed value is asserted as being true. For biological subjects - e.g. human patients - this is usually called the \"physiologically relevant time\". This is usually either the time of the procedure or of specimen collection, but very often the source of the date/time is not known, only the date/time itself."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.display_name": {
-          "source": "Effective Timing",
-          "message": "Effective Timing"
+          "source": "Effective timing",
+          "message": "Effective timing"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.short_desc": {
           "source": "Clinically relevant time/time-period for observation",
@@ -2996,8 +2996,8 @@
           "message": "The actual focus of an observation when it is not the patient of record representing something or someone associated with the patient such as a spouse, parent, fetus, or donor. For example, fetus observations in a mother's record.  The focus of an observation could also be an existing condition,  an intervention, the subject's diet,  another observation of the subject,  or a body structure such as tumor or implanted device.   An example use case would be using the Observation resource to capture whether the mother is trained to change her child's tracheostomy tube. In this example, the child is the patient of record and the mother is the focus."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.display_name": {
-          "source": "Has Member",
-          "message": "Has Member"
+          "source": "Has member",
+          "message": "Has member"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.short_desc": {
           "source": "Related resource that belongs to the Observation group",
@@ -3008,8 +3008,8 @@
           "message": "This observation is a group observation (e.g. a battery, a panel of tests, a set of vital sign measurements) that includes the target as a member of the group."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
-          "message": "Id"
+          "source": "ID",
+          "message": "ID"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aWQ.short_desc": {
           "source": "Logical id of this artifact",
@@ -3032,8 +3032,8 @@
           "message": "A unique identifier assigned to this observation."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
-          "message": "Implicit Rules"
+          "source": "Implicit rules",
+          "message": "Implicit rules"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
           "source": "A set of rules under which this content was created",
@@ -3104,8 +3104,8 @@
           "message": "Indicates the mechanism used to perform the observation."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
-          "message": "Modifier Extension"
+          "source": "Modifier extension",
+          "message": "Modifier extension"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
           "source": "Extensions that cannot be ignored",
@@ -3128,8 +3128,8 @@
           "message": "Comments about the observation or the results."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cGFydE9m.display_name": {
-          "source": "Part Of",
-          "message": "Part Of"
+          "source": "Part of",
+          "message": "Part of"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cGFydE9m.short_desc": {
           "source": "Part of referenced event",
@@ -3152,8 +3152,8 @@
           "message": "Who was responsible for asserting the observed value as \"true\"."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.display_name": {
-          "source": "Reference Range",
-          "message": "Reference Range"
+          "source": "Reference range",
+          "message": "Reference range"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.short_desc": {
           "source": "Provides guide for interpretation",
@@ -3164,8 +3164,8 @@
           "message": "Guidance on how to interpret the value by comparison to a normal or recommended range.  Multiple reference ranges are interpreted as an \"OR\".   In other words, to represent two distinct target populations, two `referenceRange` elements would be used."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
           "source": "FHIR resource type",
@@ -3228,8 +3228,8 @@
           "message": "A human-readable narrative that contains a summary of the resource and can be used to represent the content of the resource to a human. The narrative need not encode all the structured data, but is required to contain sufficient detail to make it \"clinically safe\" for a human to just read the narrative. Resource definitions may define what content should be represented in the narrative to ensure clinical safety."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.display_name": {
-          "source": "Value Boolean",
-          "message": "Value Boolean"
+          "source": "Value boolean",
+          "message": "Value boolean"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.short_desc": {
           "source": "Actual result",
@@ -3240,8 +3240,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.display_name": {
-          "source": "Value Codeable Concept",
-          "message": "Value Codeable Concept"
+          "source": "Value codeable concept",
+          "message": "Value codeable concept"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.short_desc": {
           "source": "Actual result",
@@ -3252,8 +3252,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.display_name": {
-          "source": "Value Date Time",
-          "message": "Value Date Time"
+          "source": "Value date time",
+          "message": "Value date time"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.short_desc": {
           "source": "Actual result",
@@ -3264,8 +3264,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.display_name": {
-          "source": "Value Integer",
-          "message": "Value Integer"
+          "source": "Value integer",
+          "message": "Value integer"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.short_desc": {
           "source": "Actual result",
@@ -3276,8 +3276,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.display_name": {
-          "source": "Value Period",
-          "message": "Value Period"
+          "source": "Value period",
+          "message": "Value period"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.short_desc": {
           "source": "Actual result",
@@ -3288,8 +3288,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.display_name": {
-          "source": "Value Quantity",
-          "message": "Value Quantity"
+          "source": "Value quantity",
+          "message": "Value quantity"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.short_desc": {
           "source": "Actual result",
@@ -3300,8 +3300,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.display_name": {
-          "source": "Value Range",
-          "message": "Value Range"
+          "source": "Value range",
+          "message": "Value range"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.short_desc": {
           "source": "Actual result",
@@ -3312,8 +3312,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.display_name": {
-          "source": "Value Ratio",
-          "message": "Value Ratio"
+          "source": "Value ratio",
+          "message": "Value ratio"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.short_desc": {
           "source": "Actual result",
@@ -3324,8 +3324,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.display_name": {
-          "source": "Value Sampled Data",
-          "message": "Value Sampled Data"
+          "source": "Value sampled data",
+          "message": "Value sampled data"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.short_desc": {
           "source": "Actual result",
@@ -3336,8 +3336,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.display_name": {
-          "source": "Value String",
-          "message": "Value String"
+          "source": "Value string",
+          "message": "Value string"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.short_desc": {
           "source": "Actual result",
@@ -3348,8 +3348,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.display_name": {
-          "source": "Value Time",
-          "message": "Value Time"
+          "source": "Value time",
+          "message": "Value time"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.short_desc": {
           "source": "Actual result",
@@ -3408,8 +3408,8 @@
           "message": "FHIR `Observation` resource body to update. The hash must include `resourceType` with the fixed value `Observation`.\n\n**Example**: `null`"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.YmFzZWRPbg.display_name": {
-          "source": "Based On",
-          "message": "Based On"
+          "source": "Based on",
+          "message": "Based on"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.YmFzZWRPbg.short_desc": {
           "source": "Fulfills plan, proposal or order",
@@ -3420,8 +3420,8 @@
           "message": "A plan, proposal or order that is fulfilled in whole or in part by this event.  For example, a MedicationRequest may require a patient to have laboratory test performed before  it is dispensed."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.Ym9keVNpdGU.display_name": {
-          "source": "Body Site",
-          "message": "Body Site"
+          "source": "Body site",
+          "message": "Body site"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.Ym9keVNpdGU.short_desc": {
           "source": "Observed body part",
@@ -3480,8 +3480,8 @@
           "message": "These resources do not have an independent existence apart from the resource that contains them - they cannot be identified independently, and nor can they have their own independent transaction scope."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.display_name": {
-          "source": "Data Absent Reason",
-          "message": "Data Absent Reason"
+          "source": "Data absent reason",
+          "message": "Data absent reason"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.short_desc": {
           "source": "Why the result is missing",
@@ -3492,8 +3492,8 @@
           "message": "Provides a reason why the expected value in the element Observation.value[x] is missing."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.display_name": {
-          "source": "Derived From",
-          "message": "Derived From"
+          "source": "Derived from",
+          "message": "Derived from"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.short_desc": {
           "source": "Related measurements the observation is made from",
@@ -3516,8 +3516,8 @@
           "message": "The device used to generate the observation data."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.display_name": {
-          "source": "Effective Date Time",
-          "message": "Effective Date Time"
+          "source": "Effective date time",
+          "message": "Effective date time"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.short_desc": {
           "source": "Clinically relevant time/time-period for observation",
@@ -3528,8 +3528,8 @@
           "message": "The time or time-period the observed value is asserted as being true. For biological subjects - e.g. human patients - this is usually called the \"physiologically relevant time\". This is usually either the time of the procedure or of specimen collection, but very often the source of the date/time is not known, only the date/time itself."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.display_name": {
-          "source": "Effective Instant",
-          "message": "Effective Instant"
+          "source": "Effective instant",
+          "message": "Effective instant"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.short_desc": {
           "source": "Clinically relevant time/time-period for observation",
@@ -3540,8 +3540,8 @@
           "message": "The time or time-period the observed value is asserted as being true. For biological subjects - e.g. human patients - this is usually called the \"physiologically relevant time\". This is usually either the time of the procedure or of specimen collection, but very often the source of the date/time is not known, only the date/time itself."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.display_name": {
-          "source": "Effective Period",
-          "message": "Effective Period"
+          "source": "Effective period",
+          "message": "Effective period"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.short_desc": {
           "source": "Clinically relevant time/time-period for observation",
@@ -3552,8 +3552,8 @@
           "message": "The time or time-period the observed value is asserted as being true. For biological subjects - e.g. human patients - this is usually called the \"physiologically relevant time\". This is usually either the time of the procedure or of specimen collection, but very often the source of the date/time is not known, only the date/time itself."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.display_name": {
-          "source": "Effective Timing",
-          "message": "Effective Timing"
+          "source": "Effective timing",
+          "message": "Effective timing"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.short_desc": {
           "source": "Clinically relevant time/time-period for observation",
@@ -3600,8 +3600,8 @@
           "message": "The actual focus of an observation when it is not the patient of record representing something or someone associated with the patient such as a spouse, parent, fetus, or donor. For example, fetus observations in a mother's record.  The focus of an observation could also be an existing condition,  an intervention, the subject's diet,  another observation of the subject,  or a body structure such as tumor or implanted device.   An example use case would be using the Observation resource to capture whether the mother is trained to change her child's tracheostomy tube. In this example, the child is the patient of record and the mother is the focus."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.display_name": {
-          "source": "Has Member",
-          "message": "Has Member"
+          "source": "Has member",
+          "message": "Has member"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.short_desc": {
           "source": "Related resource that belongs to the Observation group",
@@ -3612,8 +3612,8 @@
           "message": "This observation is a group observation (e.g. a battery, a panel of tests, a set of vital sign measurements) that includes the target as a member of the group."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
-          "message": "Id"
+          "source": "ID",
+          "message": "ID"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aWQ.short_desc": {
           "source": "Logical id of this artifact",
@@ -3636,8 +3636,8 @@
           "message": "A unique identifier assigned to this observation."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
-          "message": "Implicit Rules"
+          "source": "Implicit rules",
+          "message": "Implicit rules"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
           "source": "A set of rules under which this content was created",
@@ -3708,8 +3708,8 @@
           "message": "Indicates the mechanism used to perform the observation."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
-          "message": "Modifier Extension"
+          "source": "Modifier extension",
+          "message": "Modifier extension"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
           "source": "Extensions that cannot be ignored",
@@ -3732,8 +3732,8 @@
           "message": "Comments about the observation or the results."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cGFydE9m.display_name": {
-          "source": "Part Of",
-          "message": "Part Of"
+          "source": "Part of",
+          "message": "Part of"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cGFydE9m.short_desc": {
           "source": "Part of referenced event",
@@ -3756,8 +3756,8 @@
           "message": "Who was responsible for asserting the observed value as \"true\"."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.display_name": {
-          "source": "Reference Range",
-          "message": "Reference Range"
+          "source": "Reference range",
+          "message": "Reference range"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.short_desc": {
           "source": "Provides guide for interpretation",
@@ -3768,8 +3768,8 @@
           "message": "Guidance on how to interpret the value by comparison to a normal or recommended range.  Multiple reference ranges are interpreted as an \"OR\".   In other words, to represent two distinct target populations, two `referenceRange` elements would be used."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
           "source": "FHIR resource type",
@@ -3832,8 +3832,8 @@
           "message": "A human-readable narrative that contains a summary of the resource and can be used to represent the content of the resource to a human. The narrative need not encode all the structured data, but is required to contain sufficient detail to make it \"clinically safe\" for a human to just read the narrative. Resource definitions may define what content should be represented in the narrative to ensure clinical safety."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.display_name": {
-          "source": "Value Boolean",
-          "message": "Value Boolean"
+          "source": "Value boolean",
+          "message": "Value boolean"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.short_desc": {
           "source": "Actual result",
@@ -3844,8 +3844,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.display_name": {
-          "source": "Value Codeable Concept",
-          "message": "Value Codeable Concept"
+          "source": "Value codeable concept",
+          "message": "Value codeable concept"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.short_desc": {
           "source": "Actual result",
@@ -3856,8 +3856,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.display_name": {
-          "source": "Value Date Time",
-          "message": "Value Date Time"
+          "source": "Value date time",
+          "message": "Value date time"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.short_desc": {
           "source": "Actual result",
@@ -3868,8 +3868,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.display_name": {
-          "source": "Value Integer",
-          "message": "Value Integer"
+          "source": "Value integer",
+          "message": "Value integer"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.short_desc": {
           "source": "Actual result",
@@ -3880,8 +3880,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.display_name": {
-          "source": "Value Period",
-          "message": "Value Period"
+          "source": "Value period",
+          "message": "Value period"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.short_desc": {
           "source": "Actual result",
@@ -3892,8 +3892,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.display_name": {
-          "source": "Value Quantity",
-          "message": "Value Quantity"
+          "source": "Value quantity",
+          "message": "Value quantity"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.short_desc": {
           "source": "Actual result",
@@ -3904,8 +3904,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.display_name": {
-          "source": "Value Range",
-          "message": "Value Range"
+          "source": "Value range",
+          "message": "Value range"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.short_desc": {
           "source": "Actual result",
@@ -3916,8 +3916,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.display_name": {
-          "source": "Value Ratio",
-          "message": "Value Ratio"
+          "source": "Value ratio",
+          "message": "Value ratio"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.short_desc": {
           "source": "Actual result",
@@ -3928,8 +3928,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.display_name": {
-          "source": "Value Sampled Data",
-          "message": "Value Sampled Data"
+          "source": "Value sampled data",
+          "message": "Value sampled data"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.short_desc": {
           "source": "Actual result",
@@ -3940,8 +3940,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.display_name": {
-          "source": "Value String",
-          "message": "Value String"
+          "source": "Value string",
+          "message": "Value string"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.short_desc": {
           "source": "Actual result",
@@ -3952,8 +3952,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.display_name": {
-          "source": "Value Time",
-          "message": "Value Time"
+          "source": "Value time",
+          "message": "Value time"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.short_desc": {
           "source": "Actual result",
@@ -3988,8 +3988,8 @@
           "message": "Conditionally update a FHIR `Observation` resource by search criteria."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.c2VhcmNoX3BhcmFtcw.display_name": {
-          "source": "Search Parameters",
-          "message": "Search Parameters"
+          "source": "Search parameters",
+          "message": "Search parameters"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.c2VhcmNoX3BhcmFtcw.short_desc": {
           "source": "Conditional update search parameters",
@@ -4012,8 +4012,8 @@
           "message": "FHIR `Observation` resource body to update conditionally. The hash must include `resourceType` with the fixed value `Observation`.\n\n**Example**: `null`"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.YmFzZWRPbg.display_name": {
-          "source": "Based On",
-          "message": "Based On"
+          "source": "Based on",
+          "message": "Based on"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.YmFzZWRPbg.short_desc": {
           "source": "Fulfills plan, proposal or order",
@@ -4024,8 +4024,8 @@
           "message": "A plan, proposal or order that is fulfilled in whole or in part by this event.  For example, a MedicationRequest may require a patient to have laboratory test performed before  it is dispensed."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.Ym9keVNpdGU.display_name": {
-          "source": "Body Site",
-          "message": "Body Site"
+          "source": "Body site",
+          "message": "Body site"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.Ym9keVNpdGU.short_desc": {
           "source": "Observed body part",
@@ -4084,8 +4084,8 @@
           "message": "These resources do not have an independent existence apart from the resource that contains them - they cannot be identified independently, and nor can they have their own independent transaction scope."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.display_name": {
-          "source": "Data Absent Reason",
-          "message": "Data Absent Reason"
+          "source": "Data absent reason",
+          "message": "Data absent reason"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.short_desc": {
           "source": "Why the result is missing",
@@ -4096,8 +4096,8 @@
           "message": "Provides a reason why the expected value in the element Observation.value[x] is missing."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.display_name": {
-          "source": "Derived From",
-          "message": "Derived From"
+          "source": "Derived from",
+          "message": "Derived from"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.short_desc": {
           "source": "Related measurements the observation is made from",
@@ -4120,8 +4120,8 @@
           "message": "The device used to generate the observation data."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.display_name": {
-          "source": "Effective Date Time",
-          "message": "Effective Date Time"
+          "source": "Effective date time",
+          "message": "Effective date time"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.short_desc": {
           "source": "Clinically relevant time/time-period for observation",
@@ -4132,8 +4132,8 @@
           "message": "The time or time-period the observed value is asserted as being true. For biological subjects - e.g. human patients - this is usually called the \"physiologically relevant time\". This is usually either the time of the procedure or of specimen collection, but very often the source of the date/time is not known, only the date/time itself."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.display_name": {
-          "source": "Effective Instant",
-          "message": "Effective Instant"
+          "source": "Effective instant",
+          "message": "Effective instant"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.short_desc": {
           "source": "Clinically relevant time/time-period for observation",
@@ -4144,8 +4144,8 @@
           "message": "The time or time-period the observed value is asserted as being true. For biological subjects - e.g. human patients - this is usually called the \"physiologically relevant time\". This is usually either the time of the procedure or of specimen collection, but very often the source of the date/time is not known, only the date/time itself."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.display_name": {
-          "source": "Effective Period",
-          "message": "Effective Period"
+          "source": "Effective period",
+          "message": "Effective period"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.short_desc": {
           "source": "Clinically relevant time/time-period for observation",
@@ -4156,8 +4156,8 @@
           "message": "The time or time-period the observed value is asserted as being true. For biological subjects - e.g. human patients - this is usually called the \"physiologically relevant time\". This is usually either the time of the procedure or of specimen collection, but very often the source of the date/time is not known, only the date/time itself."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.display_name": {
-          "source": "Effective Timing",
-          "message": "Effective Timing"
+          "source": "Effective timing",
+          "message": "Effective timing"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.short_desc": {
           "source": "Clinically relevant time/time-period for observation",
@@ -4204,8 +4204,8 @@
           "message": "The actual focus of an observation when it is not the patient of record representing something or someone associated with the patient such as a spouse, parent, fetus, or donor. For example, fetus observations in a mother's record.  The focus of an observation could also be an existing condition,  an intervention, the subject's diet,  another observation of the subject,  or a body structure such as tumor or implanted device.   An example use case would be using the Observation resource to capture whether the mother is trained to change her child's tracheostomy tube. In this example, the child is the patient of record and the mother is the focus."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.display_name": {
-          "source": "Has Member",
-          "message": "Has Member"
+          "source": "Has member",
+          "message": "Has member"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.short_desc": {
           "source": "Related resource that belongs to the Observation group",
@@ -4216,8 +4216,8 @@
           "message": "This observation is a group observation (e.g. a battery, a panel of tests, a set of vital sign measurements) that includes the target as a member of the group."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
-          "message": "Id"
+          "source": "ID",
+          "message": "ID"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aWQ.short_desc": {
           "source": "Logical id of this artifact",
@@ -4240,8 +4240,8 @@
           "message": "A unique identifier assigned to this observation."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
-          "message": "Implicit Rules"
+          "source": "Implicit rules",
+          "message": "Implicit rules"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
           "source": "A set of rules under which this content was created",
@@ -4312,8 +4312,8 @@
           "message": "Indicates the mechanism used to perform the observation."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
-          "message": "Modifier Extension"
+          "source": "Modifier extension",
+          "message": "Modifier extension"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
           "source": "Extensions that cannot be ignored",
@@ -4336,8 +4336,8 @@
           "message": "Comments about the observation or the results."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cGFydE9m.display_name": {
-          "source": "Part Of",
-          "message": "Part Of"
+          "source": "Part of",
+          "message": "Part of"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cGFydE9m.short_desc": {
           "source": "Part of referenced event",
@@ -4360,8 +4360,8 @@
           "message": "Who was responsible for asserting the observed value as \"true\"."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.display_name": {
-          "source": "Reference Range",
-          "message": "Reference Range"
+          "source": "Reference range",
+          "message": "Reference range"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.short_desc": {
           "source": "Provides guide for interpretation",
@@ -4372,8 +4372,8 @@
           "message": "Guidance on how to interpret the value by comparison to a normal or recommended range.  Multiple reference ranges are interpreted as an \"OR\".   In other words, to represent two distinct target populations, two `referenceRange` elements would be used."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
           "source": "FHIR resource type",
@@ -4436,8 +4436,8 @@
           "message": "A human-readable narrative that contains a summary of the resource and can be used to represent the content of the resource to a human. The narrative need not encode all the structured data, but is required to contain sufficient detail to make it \"clinically safe\" for a human to just read the narrative. Resource definitions may define what content should be represented in the narrative to ensure clinical safety."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.display_name": {
-          "source": "Value Boolean",
-          "message": "Value Boolean"
+          "source": "Value boolean",
+          "message": "Value boolean"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.short_desc": {
           "source": "Actual result",
@@ -4448,8 +4448,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.display_name": {
-          "source": "Value Codeable Concept",
-          "message": "Value Codeable Concept"
+          "source": "Value codeable concept",
+          "message": "Value codeable concept"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.short_desc": {
           "source": "Actual result",
@@ -4460,8 +4460,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.display_name": {
-          "source": "Value Date Time",
-          "message": "Value Date Time"
+          "source": "Value date time",
+          "message": "Value date time"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.short_desc": {
           "source": "Actual result",
@@ -4472,8 +4472,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.display_name": {
-          "source": "Value Integer",
-          "message": "Value Integer"
+          "source": "Value integer",
+          "message": "Value integer"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.short_desc": {
           "source": "Actual result",
@@ -4484,8 +4484,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.display_name": {
-          "source": "Value Period",
-          "message": "Value Period"
+          "source": "Value period",
+          "message": "Value period"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.short_desc": {
           "source": "Actual result",
@@ -4496,8 +4496,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.display_name": {
-          "source": "Value Quantity",
-          "message": "Value Quantity"
+          "source": "Value quantity",
+          "message": "Value quantity"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.short_desc": {
           "source": "Actual result",
@@ -4508,8 +4508,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.display_name": {
-          "source": "Value Range",
-          "message": "Value Range"
+          "source": "Value range",
+          "message": "Value range"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.short_desc": {
           "source": "Actual result",
@@ -4520,8 +4520,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.display_name": {
-          "source": "Value Ratio",
-          "message": "Value Ratio"
+          "source": "Value ratio",
+          "message": "Value ratio"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.short_desc": {
           "source": "Actual result",
@@ -4532,8 +4532,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.display_name": {
-          "source": "Value Sampled Data",
-          "message": "Value Sampled Data"
+          "source": "Value sampled data",
+          "message": "Value sampled data"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.short_desc": {
           "source": "Actual result",
@@ -4544,8 +4544,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.display_name": {
-          "source": "Value String",
-          "message": "Value String"
+          "source": "Value string",
+          "message": "Value string"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.short_desc": {
           "source": "Actual result",
@@ -4556,8 +4556,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.display_name": {
-          "source": "Value Time",
-          "message": "Value Time"
+          "source": "Value time",
+          "message": "Value time"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.short_desc": {
           "source": "Actual result",
@@ -4688,8 +4688,8 @@
           "message": "FHIR `Observation` resource body to validate. The hash must include `resourceType` with the fixed value `Observation`.\n\n**Example**: `null`"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.YmFzZWRPbg.display_name": {
-          "source": "Based On",
-          "message": "Based On"
+          "source": "Based on",
+          "message": "Based on"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.YmFzZWRPbg.short_desc": {
           "source": "Fulfills plan, proposal or order",
@@ -4700,8 +4700,8 @@
           "message": "A plan, proposal or order that is fulfilled in whole or in part by this event.  For example, a MedicationRequest may require a patient to have laboratory test performed before  it is dispensed."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.Ym9keVNpdGU.display_name": {
-          "source": "Body Site",
-          "message": "Body Site"
+          "source": "Body site",
+          "message": "Body site"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.Ym9keVNpdGU.short_desc": {
           "source": "Observed body part",
@@ -4760,8 +4760,8 @@
           "message": "These resources do not have an independent existence apart from the resource that contains them - they cannot be identified independently, and nor can they have their own independent transaction scope."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.display_name": {
-          "source": "Data Absent Reason",
-          "message": "Data Absent Reason"
+          "source": "Data absent reason",
+          "message": "Data absent reason"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.short_desc": {
           "source": "Why the result is missing",
@@ -4772,8 +4772,8 @@
           "message": "Provides a reason why the expected value in the element Observation.value[x] is missing."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.display_name": {
-          "source": "Derived From",
-          "message": "Derived From"
+          "source": "Derived from",
+          "message": "Derived from"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.short_desc": {
           "source": "Related measurements the observation is made from",
@@ -4796,8 +4796,8 @@
           "message": "The device used to generate the observation data."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.display_name": {
-          "source": "Effective Date Time",
-          "message": "Effective Date Time"
+          "source": "Effective date time",
+          "message": "Effective date time"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.short_desc": {
           "source": "Clinically relevant time/time-period for observation",
@@ -4808,8 +4808,8 @@
           "message": "The time or time-period the observed value is asserted as being true. For biological subjects - e.g. human patients - this is usually called the \"physiologically relevant time\". This is usually either the time of the procedure or of specimen collection, but very often the source of the date/time is not known, only the date/time itself."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.display_name": {
-          "source": "Effective Instant",
-          "message": "Effective Instant"
+          "source": "Effective instant",
+          "message": "Effective instant"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.short_desc": {
           "source": "Clinically relevant time/time-period for observation",
@@ -4820,8 +4820,8 @@
           "message": "The time or time-period the observed value is asserted as being true. For biological subjects - e.g. human patients - this is usually called the \"physiologically relevant time\". This is usually either the time of the procedure or of specimen collection, but very often the source of the date/time is not known, only the date/time itself."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.display_name": {
-          "source": "Effective Period",
-          "message": "Effective Period"
+          "source": "Effective period",
+          "message": "Effective period"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.short_desc": {
           "source": "Clinically relevant time/time-period for observation",
@@ -4832,8 +4832,8 @@
           "message": "The time or time-period the observed value is asserted as being true. For biological subjects - e.g. human patients - this is usually called the \"physiologically relevant time\". This is usually either the time of the procedure or of specimen collection, but very often the source of the date/time is not known, only the date/time itself."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.display_name": {
-          "source": "Effective Timing",
-          "message": "Effective Timing"
+          "source": "Effective timing",
+          "message": "Effective timing"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.short_desc": {
           "source": "Clinically relevant time/time-period for observation",
@@ -4880,8 +4880,8 @@
           "message": "The actual focus of an observation when it is not the patient of record representing something or someone associated with the patient such as a spouse, parent, fetus, or donor. For example, fetus observations in a mother's record.  The focus of an observation could also be an existing condition,  an intervention, the subject's diet,  another observation of the subject,  or a body structure such as tumor or implanted device.   An example use case would be using the Observation resource to capture whether the mother is trained to change her child's tracheostomy tube. In this example, the child is the patient of record and the mother is the focus."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.display_name": {
-          "source": "Has Member",
-          "message": "Has Member"
+          "source": "Has member",
+          "message": "Has member"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.short_desc": {
           "source": "Related resource that belongs to the Observation group",
@@ -4892,8 +4892,8 @@
           "message": "This observation is a group observation (e.g. a battery, a panel of tests, a set of vital sign measurements) that includes the target as a member of the group."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
-          "message": "Id"
+          "source": "ID",
+          "message": "ID"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.aWQ.short_desc": {
           "source": "Logical id of this artifact",
@@ -4916,8 +4916,8 @@
           "message": "A unique identifier assigned to this observation."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
-          "message": "Implicit Rules"
+          "source": "Implicit rules",
+          "message": "Implicit rules"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
           "source": "A set of rules under which this content was created",
@@ -4988,8 +4988,8 @@
           "message": "Indicates the mechanism used to perform the observation."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
-          "message": "Modifier Extension"
+          "source": "Modifier extension",
+          "message": "Modifier extension"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
           "source": "Extensions that cannot be ignored",
@@ -5012,8 +5012,8 @@
           "message": "Comments about the observation or the results."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.cGFydE9m.display_name": {
-          "source": "Part Of",
-          "message": "Part Of"
+          "source": "Part of",
+          "message": "Part of"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.cGFydE9m.short_desc": {
           "source": "Part of referenced event",
@@ -5036,8 +5036,8 @@
           "message": "Who was responsible for asserting the observed value as \"true\"."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.display_name": {
-          "source": "Reference Range",
-          "message": "Reference Range"
+          "source": "Reference range",
+          "message": "Reference range"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.short_desc": {
           "source": "Provides guide for interpretation",
@@ -5048,8 +5048,8 @@
           "message": "Guidance on how to interpret the value by comparison to a normal or recommended range.  Multiple reference ranges are interpreted as an \"OR\".   In other words, to represent two distinct target populations, two `referenceRange` elements would be used."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
           "source": "FHIR resource type",
@@ -5112,8 +5112,8 @@
           "message": "A human-readable narrative that contains a summary of the resource and can be used to represent the content of the resource to a human. The narrative need not encode all the structured data, but is required to contain sufficient detail to make it \"clinically safe\" for a human to just read the narrative. Resource definitions may define what content should be represented in the narrative to ensure clinical safety."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.display_name": {
-          "source": "Value Boolean",
-          "message": "Value Boolean"
+          "source": "Value boolean",
+          "message": "Value boolean"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.short_desc": {
           "source": "Actual result",
@@ -5124,8 +5124,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.display_name": {
-          "source": "Value Codeable Concept",
-          "message": "Value Codeable Concept"
+          "source": "Value codeable concept",
+          "message": "Value codeable concept"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.short_desc": {
           "source": "Actual result",
@@ -5136,8 +5136,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.display_name": {
-          "source": "Value Date Time",
-          "message": "Value Date Time"
+          "source": "Value date time",
+          "message": "Value date time"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.short_desc": {
           "source": "Actual result",
@@ -5148,8 +5148,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.display_name": {
-          "source": "Value Integer",
-          "message": "Value Integer"
+          "source": "Value integer",
+          "message": "Value integer"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.short_desc": {
           "source": "Actual result",
@@ -5160,8 +5160,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.display_name": {
-          "source": "Value Period",
-          "message": "Value Period"
+          "source": "Value period",
+          "message": "Value period"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.short_desc": {
           "source": "Actual result",
@@ -5172,8 +5172,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.display_name": {
-          "source": "Value Quantity",
-          "message": "Value Quantity"
+          "source": "Value quantity",
+          "message": "Value quantity"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.short_desc": {
           "source": "Actual result",
@@ -5184,8 +5184,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.display_name": {
-          "source": "Value Range",
-          "message": "Value Range"
+          "source": "Value range",
+          "message": "Value range"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.short_desc": {
           "source": "Actual result",
@@ -5196,8 +5196,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.display_name": {
-          "source": "Value Ratio",
-          "message": "Value Ratio"
+          "source": "Value ratio",
+          "message": "Value ratio"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.short_desc": {
           "source": "Actual result",
@@ -5208,8 +5208,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.display_name": {
-          "source": "Value Sampled Data",
-          "message": "Value Sampled Data"
+          "source": "Value sampled data",
+          "message": "Value sampled data"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.short_desc": {
           "source": "Actual result",
@@ -5220,8 +5220,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.display_name": {
-          "source": "Value String",
-          "message": "Value String"
+          "source": "Value string",
+          "message": "Value string"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.short_desc": {
           "source": "Actual result",
@@ -5232,8 +5232,8 @@
           "message": "The information determined as a result of making the observation, if the information has a simple value."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.display_name": {
-          "source": "Value Time",
-          "message": "Value Time"
+          "source": "Value time",
+          "message": "Value time"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.short_desc": {
           "source": "Actual result",
@@ -5292,8 +5292,8 @@
           "message": "Search FHIR `Patient` resources. Use `params` for server-supported FHIR search parameters."
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
-          "message": "Search Parameters"
+          "source": "Search parameters",
+          "message": "Search parameters"
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.cGFyYW1z.short_desc": {
           "source": "FHIR search parameters",
@@ -5304,8 +5304,8 @@
           "message": "FHIR search parameters as a hash. Keys are FHIR parameter names such as `family`, `_include`, or `_revinclude`; list values are sent as repeated query parameters.\n\n**Example**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.aWQ.display_name": {
-          "source": "ID Search",
-          "message": "ID Search"
+          "source": "ID search",
+          "message": "ID search"
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.aWQ.short_desc": {
           "source": "FHIR _id search parameter",
@@ -5448,8 +5448,8 @@
           "message": "Search FHIR `Patient` resources and follow Bundle `next` pagination links."
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
-          "message": "Search Parameters"
+          "source": "Search parameters",
+          "message": "Search parameters"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.cGFyYW1z.short_desc": {
           "source": "FHIR search parameters",
@@ -5460,8 +5460,8 @@
           "message": "FHIR search parameters as a hash. Keys are FHIR parameter names such as `family`, `_include`, or `_revinclude`; list values are sent as repeated query parameters.\n\n**Example**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.aWQ.display_name": {
-          "source": "ID Search",
-          "message": "ID Search"
+          "source": "ID search",
+          "message": "ID search"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.aWQ.short_desc": {
           "source": "FHIR _id search parameter",
@@ -5592,8 +5592,8 @@
           "message": "Convenience field mapped to the FHIR `_revinclude` search parameter; use a list for repeated reverse include values"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.bWF4X3BhZ2Vz.display_name": {
-          "source": "Maximum Pages",
-          "message": "Maximum Pages"
+          "source": "Maximum pages",
+          "message": "Maximum pages"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.bWF4X3BhZ2Vz.short_desc": {
           "source": "Maximum Bundle pages to fetch",
@@ -5652,8 +5652,8 @@
           "message": "An address for the individual."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.YmlydGhEYXRl.display_name": {
-          "source": "Birth Date",
-          "message": "Birth Date"
+          "source": "Birth date",
+          "message": "Birth date"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.YmlydGhEYXRl.short_desc": {
           "source": "The date of birth for the individual",
@@ -5700,8 +5700,8 @@
           "message": "These resources do not have an independent existence apart from the resource that contains them - they cannot be identified independently, and nor can they have their own independent transaction scope."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.display_name": {
-          "source": "Deceased Boolean",
-          "message": "Deceased Boolean"
+          "source": "Deceased boolean",
+          "message": "Deceased boolean"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.short_desc": {
           "source": "Indicates if the individual is deceased or not",
@@ -5712,8 +5712,8 @@
           "message": "Indicates if the individual is deceased or not."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.display_name": {
-          "source": "Deceased Date Time",
-          "message": "Deceased Date Time"
+          "source": "Deceased date time",
+          "message": "Deceased date time"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.short_desc": {
           "source": "Indicates if the individual is deceased or not",
@@ -5748,8 +5748,8 @@
           "message": "Administrative Gender - the gender that the patient is considered to have for administration and record keeping purposes."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.display_name": {
-          "source": "General Practitioner",
-          "message": "General Practitioner"
+          "source": "General practitioner",
+          "message": "General practitioner"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.short_desc": {
           "source": "Patient's nominated primary care provider",
@@ -5760,8 +5760,8 @@
           "message": "Patient's nominated care provider."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
-          "message": "Id"
+          "source": "ID",
+          "message": "ID"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aWQ.short_desc": {
           "source": "Logical id of this artifact",
@@ -5784,8 +5784,8 @@
           "message": "An identifier for this patient."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
-          "message": "Implicit Rules"
+          "source": "Implicit rules",
+          "message": "Implicit rules"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
           "source": "A set of rules under which this content was created",
@@ -5820,8 +5820,8 @@
           "message": "Link to another patient resource that concerns the same actual patient."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.display_name": {
-          "source": "Managing Organization",
-          "message": "Managing Organization"
+          "source": "Managing organization",
+          "message": "Managing organization"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.short_desc": {
           "source": "Organization that is the custodian of the patient record",
@@ -5832,8 +5832,8 @@
           "message": "Organization that is the custodian of the patient record."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.display_name": {
-          "source": "Marital Status",
-          "message": "Marital Status"
+          "source": "Marital status",
+          "message": "Marital status"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.short_desc": {
           "source": "Marital (civil) status of a patient",
@@ -5856,8 +5856,8 @@
           "message": "The metadata about the resource. This is content that is maintained by the infrastructure. Changes to the content might not always be associated with version changes to the resource."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
-          "message": "Modifier Extension"
+          "source": "Modifier extension",
+          "message": "Modifier extension"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
           "source": "Extensions that cannot be ignored",
@@ -5868,8 +5868,8 @@
           "message": "May be used to represent additional information that is not part of the basic definition of the resource and that modifies the understanding of the element that contains it and/or the understanding of the containing element's descendants. Usually modifier elements provide negation or qualification. To make the use of extensions safe and manageable, there is a strict set of governance applied to the definition and use of extensions. Though any implementer is allowed to define an extension, there is a set of requirements that SHALL be met as part of the definition of the extension. Applications processing a resource are required to check for modifier extensions.\n\nModifier extensions SHALL NOT change the meaning of any elements on Resource or DomainResource (including cannot change the meaning of modifierExtension itself)."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.display_name": {
-          "source": "Multiple Birth Boolean",
-          "message": "Multiple Birth Boolean"
+          "source": "Multiple birth boolean",
+          "message": "Multiple birth boolean"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.short_desc": {
           "source": "Whether patient is part of a multiple birth",
@@ -5880,8 +5880,8 @@
           "message": "Indicates whether the patient is part of a multiple (boolean) or indicates the actual birth order (integer)."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.display_name": {
-          "source": "Multiple Birth Integer",
-          "message": "Multiple Birth Integer"
+          "source": "Multiple birth integer",
+          "message": "Multiple birth integer"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.short_desc": {
           "source": "Whether patient is part of a multiple birth",
@@ -5916,8 +5916,8 @@
           "message": "Image of the patient."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
           "source": "FHIR resource type",
@@ -6028,8 +6028,8 @@
           "message": "An address for the individual."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.YmlydGhEYXRl.display_name": {
-          "source": "Birth Date",
-          "message": "Birth Date"
+          "source": "Birth date",
+          "message": "Birth date"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.YmlydGhEYXRl.short_desc": {
           "source": "The date of birth for the individual",
@@ -6076,8 +6076,8 @@
           "message": "These resources do not have an independent existence apart from the resource that contains them - they cannot be identified independently, and nor can they have their own independent transaction scope."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.display_name": {
-          "source": "Deceased Boolean",
-          "message": "Deceased Boolean"
+          "source": "Deceased boolean",
+          "message": "Deceased boolean"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.short_desc": {
           "source": "Indicates if the individual is deceased or not",
@@ -6088,8 +6088,8 @@
           "message": "Indicates if the individual is deceased or not."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.display_name": {
-          "source": "Deceased Date Time",
-          "message": "Deceased Date Time"
+          "source": "Deceased date time",
+          "message": "Deceased date time"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.short_desc": {
           "source": "Indicates if the individual is deceased or not",
@@ -6124,8 +6124,8 @@
           "message": "Administrative Gender - the gender that the patient is considered to have for administration and record keeping purposes."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.display_name": {
-          "source": "General Practitioner",
-          "message": "General Practitioner"
+          "source": "General practitioner",
+          "message": "General practitioner"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.short_desc": {
           "source": "Patient's nominated primary care provider",
@@ -6136,8 +6136,8 @@
           "message": "Patient's nominated care provider."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
-          "message": "Id"
+          "source": "ID",
+          "message": "ID"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aWQ.short_desc": {
           "source": "Logical id of this artifact",
@@ -6160,8 +6160,8 @@
           "message": "An identifier for this patient."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
-          "message": "Implicit Rules"
+          "source": "Implicit rules",
+          "message": "Implicit rules"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
           "source": "A set of rules under which this content was created",
@@ -6196,8 +6196,8 @@
           "message": "Link to another patient resource that concerns the same actual patient."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.display_name": {
-          "source": "Managing Organization",
-          "message": "Managing Organization"
+          "source": "Managing organization",
+          "message": "Managing organization"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.short_desc": {
           "source": "Organization that is the custodian of the patient record",
@@ -6208,8 +6208,8 @@
           "message": "Organization that is the custodian of the patient record."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.display_name": {
-          "source": "Marital Status",
-          "message": "Marital Status"
+          "source": "Marital status",
+          "message": "Marital status"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.short_desc": {
           "source": "Marital (civil) status of a patient",
@@ -6232,8 +6232,8 @@
           "message": "The metadata about the resource. This is content that is maintained by the infrastructure. Changes to the content might not always be associated with version changes to the resource."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
-          "message": "Modifier Extension"
+          "source": "Modifier extension",
+          "message": "Modifier extension"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
           "source": "Extensions that cannot be ignored",
@@ -6244,8 +6244,8 @@
           "message": "May be used to represent additional information that is not part of the basic definition of the resource and that modifies the understanding of the element that contains it and/or the understanding of the containing element's descendants. Usually modifier elements provide negation or qualification. To make the use of extensions safe and manageable, there is a strict set of governance applied to the definition and use of extensions. Though any implementer is allowed to define an extension, there is a set of requirements that SHALL be met as part of the definition of the extension. Applications processing a resource are required to check for modifier extensions.\n\nModifier extensions SHALL NOT change the meaning of any elements on Resource or DomainResource (including cannot change the meaning of modifierExtension itself)."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.display_name": {
-          "source": "Multiple Birth Boolean",
-          "message": "Multiple Birth Boolean"
+          "source": "Multiple birth boolean",
+          "message": "Multiple birth boolean"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.short_desc": {
           "source": "Whether patient is part of a multiple birth",
@@ -6256,8 +6256,8 @@
           "message": "Indicates whether the patient is part of a multiple (boolean) or indicates the actual birth order (integer)."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.display_name": {
-          "source": "Multiple Birth Integer",
-          "message": "Multiple Birth Integer"
+          "source": "Multiple birth integer",
+          "message": "Multiple birth integer"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.short_desc": {
           "source": "Whether patient is part of a multiple birth",
@@ -6292,8 +6292,8 @@
           "message": "Image of the patient."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
           "source": "FHIR resource type",
@@ -6356,8 +6356,8 @@
           "message": "Conditionally update a FHIR `Patient` resource by search criteria."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.c2VhcmNoX3BhcmFtcw.display_name": {
-          "source": "Search Parameters",
-          "message": "Search Parameters"
+          "source": "Search parameters",
+          "message": "Search parameters"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.c2VhcmNoX3BhcmFtcw.short_desc": {
           "source": "Conditional update search parameters",
@@ -6404,8 +6404,8 @@
           "message": "An address for the individual."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.YmlydGhEYXRl.display_name": {
-          "source": "Birth Date",
-          "message": "Birth Date"
+          "source": "Birth date",
+          "message": "Birth date"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.YmlydGhEYXRl.short_desc": {
           "source": "The date of birth for the individual",
@@ -6452,8 +6452,8 @@
           "message": "These resources do not have an independent existence apart from the resource that contains them - they cannot be identified independently, and nor can they have their own independent transaction scope."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.display_name": {
-          "source": "Deceased Boolean",
-          "message": "Deceased Boolean"
+          "source": "Deceased boolean",
+          "message": "Deceased boolean"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.short_desc": {
           "source": "Indicates if the individual is deceased or not",
@@ -6464,8 +6464,8 @@
           "message": "Indicates if the individual is deceased or not."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.display_name": {
-          "source": "Deceased Date Time",
-          "message": "Deceased Date Time"
+          "source": "Deceased date time",
+          "message": "Deceased date time"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.short_desc": {
           "source": "Indicates if the individual is deceased or not",
@@ -6500,8 +6500,8 @@
           "message": "Administrative Gender - the gender that the patient is considered to have for administration and record keeping purposes."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.display_name": {
-          "source": "General Practitioner",
-          "message": "General Practitioner"
+          "source": "General practitioner",
+          "message": "General practitioner"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.short_desc": {
           "source": "Patient's nominated primary care provider",
@@ -6512,8 +6512,8 @@
           "message": "Patient's nominated care provider."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
-          "message": "Id"
+          "source": "ID",
+          "message": "ID"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aWQ.short_desc": {
           "source": "Logical id of this artifact",
@@ -6536,8 +6536,8 @@
           "message": "An identifier for this patient."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
-          "message": "Implicit Rules"
+          "source": "Implicit rules",
+          "message": "Implicit rules"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
           "source": "A set of rules under which this content was created",
@@ -6572,8 +6572,8 @@
           "message": "Link to another patient resource that concerns the same actual patient."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.display_name": {
-          "source": "Managing Organization",
-          "message": "Managing Organization"
+          "source": "Managing organization",
+          "message": "Managing organization"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.short_desc": {
           "source": "Organization that is the custodian of the patient record",
@@ -6584,8 +6584,8 @@
           "message": "Organization that is the custodian of the patient record."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.display_name": {
-          "source": "Marital Status",
-          "message": "Marital Status"
+          "source": "Marital status",
+          "message": "Marital status"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.short_desc": {
           "source": "Marital (civil) status of a patient",
@@ -6608,8 +6608,8 @@
           "message": "The metadata about the resource. This is content that is maintained by the infrastructure. Changes to the content might not always be associated with version changes to the resource."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
-          "message": "Modifier Extension"
+          "source": "Modifier extension",
+          "message": "Modifier extension"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
           "source": "Extensions that cannot be ignored",
@@ -6620,8 +6620,8 @@
           "message": "May be used to represent additional information that is not part of the basic definition of the resource and that modifies the understanding of the element that contains it and/or the understanding of the containing element's descendants. Usually modifier elements provide negation or qualification. To make the use of extensions safe and manageable, there is a strict set of governance applied to the definition and use of extensions. Though any implementer is allowed to define an extension, there is a set of requirements that SHALL be met as part of the definition of the extension. Applications processing a resource are required to check for modifier extensions.\n\nModifier extensions SHALL NOT change the meaning of any elements on Resource or DomainResource (including cannot change the meaning of modifierExtension itself)."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.display_name": {
-          "source": "Multiple Birth Boolean",
-          "message": "Multiple Birth Boolean"
+          "source": "Multiple birth boolean",
+          "message": "Multiple birth boolean"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.short_desc": {
           "source": "Whether patient is part of a multiple birth",
@@ -6632,8 +6632,8 @@
           "message": "Indicates whether the patient is part of a multiple (boolean) or indicates the actual birth order (integer)."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.display_name": {
-          "source": "Multiple Birth Integer",
-          "message": "Multiple Birth Integer"
+          "source": "Multiple birth integer",
+          "message": "Multiple birth integer"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.short_desc": {
           "source": "Whether patient is part of a multiple birth",
@@ -6668,8 +6668,8 @@
           "message": "Image of the patient."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
           "source": "FHIR resource type",
@@ -6852,8 +6852,8 @@
           "message": "An address for the individual."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.YmlydGhEYXRl.display_name": {
-          "source": "Birth Date",
-          "message": "Birth Date"
+          "source": "Birth date",
+          "message": "Birth date"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.YmlydGhEYXRl.short_desc": {
           "source": "The date of birth for the individual",
@@ -6900,8 +6900,8 @@
           "message": "These resources do not have an independent existence apart from the resource that contains them - they cannot be identified independently, and nor can they have their own independent transaction scope."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.display_name": {
-          "source": "Deceased Boolean",
-          "message": "Deceased Boolean"
+          "source": "Deceased boolean",
+          "message": "Deceased boolean"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.short_desc": {
           "source": "Indicates if the individual is deceased or not",
@@ -6912,8 +6912,8 @@
           "message": "Indicates if the individual is deceased or not."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.display_name": {
-          "source": "Deceased Date Time",
-          "message": "Deceased Date Time"
+          "source": "Deceased date time",
+          "message": "Deceased date time"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.short_desc": {
           "source": "Indicates if the individual is deceased or not",
@@ -6948,8 +6948,8 @@
           "message": "Administrative Gender - the gender that the patient is considered to have for administration and record keeping purposes."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.display_name": {
-          "source": "General Practitioner",
-          "message": "General Practitioner"
+          "source": "General practitioner",
+          "message": "General practitioner"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.short_desc": {
           "source": "Patient's nominated primary care provider",
@@ -6960,8 +6960,8 @@
           "message": "Patient's nominated care provider."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
-          "message": "Id"
+          "source": "ID",
+          "message": "ID"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.aWQ.short_desc": {
           "source": "Logical id of this artifact",
@@ -6984,8 +6984,8 @@
           "message": "An identifier for this patient."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
-          "message": "Implicit Rules"
+          "source": "Implicit rules",
+          "message": "Implicit rules"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
           "source": "A set of rules under which this content was created",
@@ -7020,8 +7020,8 @@
           "message": "Link to another patient resource that concerns the same actual patient."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.display_name": {
-          "source": "Managing Organization",
-          "message": "Managing Organization"
+          "source": "Managing organization",
+          "message": "Managing organization"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.short_desc": {
           "source": "Organization that is the custodian of the patient record",
@@ -7032,8 +7032,8 @@
           "message": "Organization that is the custodian of the patient record."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.display_name": {
-          "source": "Marital Status",
-          "message": "Marital Status"
+          "source": "Marital status",
+          "message": "Marital status"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.short_desc": {
           "source": "Marital (civil) status of a patient",
@@ -7056,8 +7056,8 @@
           "message": "The metadata about the resource. This is content that is maintained by the infrastructure. Changes to the content might not always be associated with version changes to the resource."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
-          "message": "Modifier Extension"
+          "source": "Modifier extension",
+          "message": "Modifier extension"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
           "source": "Extensions that cannot be ignored",
@@ -7068,8 +7068,8 @@
           "message": "May be used to represent additional information that is not part of the basic definition of the resource and that modifies the understanding of the element that contains it and/or the understanding of the containing element's descendants. Usually modifier elements provide negation or qualification. To make the use of extensions safe and manageable, there is a strict set of governance applied to the definition and use of extensions. Though any implementer is allowed to define an extension, there is a set of requirements that SHALL be met as part of the definition of the extension. Applications processing a resource are required to check for modifier extensions.\n\nModifier extensions SHALL NOT change the meaning of any elements on Resource or DomainResource (including cannot change the meaning of modifierExtension itself)."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.display_name": {
-          "source": "Multiple Birth Boolean",
-          "message": "Multiple Birth Boolean"
+          "source": "Multiple birth boolean",
+          "message": "Multiple birth boolean"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.short_desc": {
           "source": "Whether patient is part of a multiple birth",
@@ -7080,8 +7080,8 @@
           "message": "Indicates whether the patient is part of a multiple (boolean) or indicates the actual birth order (integer)."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.display_name": {
-          "source": "Multiple Birth Integer",
-          "message": "Multiple Birth Integer"
+          "source": "Multiple birth integer",
+          "message": "Multiple birth integer"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.short_desc": {
           "source": "Whether patient is part of a multiple birth",
@@ -7116,8 +7116,8 @@
           "message": "Image of the patient."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
           "source": "FHIR resource type",

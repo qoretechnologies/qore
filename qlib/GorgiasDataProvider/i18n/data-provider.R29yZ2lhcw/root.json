@@ -388,8 +388,8 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
-          "message": "Internal Note"
+          "source": "Internal note",
+          "message": "Internal note"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
           "source": "Phone",
@@ -416,12 +416,12 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
-          "message": "Contact Form"
+          "source": "Contact form",
+          "message": "Contact form"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
-          "message": "Help Center"
+          "source": "Help center",
+          "message": "Help center"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dmlh.display_name": {
           "source": "Via",
@@ -476,12 +476,12 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dmlh.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
-          "message": "Contact Form"
+          "source": "Contact form",
+          "message": "Contact form"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dmlh.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
-          "message": "Help Center"
+          "source": "Help center",
+          "message": "Help center"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y3VzdG9tZXI.display_name": {
           "source": "Customer",
@@ -556,8 +556,8 @@
           "message": "The HTML body of the message. Provide either `body_text` or `body_html`"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
-          "message": "Body Text"
+          "source": "Body text",
+          "message": "Body text"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Ym9keV90ZXh0.short_desc": {
           "source": "Plain text body",
@@ -592,8 +592,8 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
-          "message": "Internal Note"
+          "source": "Internal note",
+          "message": "Internal note"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
           "source": "Phone",
@@ -620,12 +620,12 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
-          "message": "Contact Form"
+          "source": "Contact form",
+          "message": "Contact form"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
-          "message": "Help Center"
+          "source": "Help center",
+          "message": "Help center"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.ZXh0ZXJuYWxfaWQ.display_name": {
           "source": "External ID",
@@ -640,8 +640,8 @@
           "message": "An external identifier for the message from an integrated system"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.ZnJvbV9hZ2VudA.display_name": {
-          "source": "From Agent",
-          "message": "From Agent"
+          "source": "From agent",
+          "message": "From agent"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.ZnJvbV9hZ2VudA.short_desc": {
           "source": "Whether sent by agent",
@@ -776,12 +776,12 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.dmlh.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
-          "message": "Contact Form"
+          "source": "Contact form",
+          "message": "Contact form"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.dmlh.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
-          "message": "Help Center"
+          "source": "Help center",
+          "message": "Help center"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.c3RhdHVz.display_name": {
           "source": "Status",
@@ -832,8 +832,8 @@
           "message": "Critical"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.YXNzaWduZWVfdXNlcg.display_name": {
-          "source": "Assignee User",
-          "message": "Assignee User"
+          "source": "Assignee user",
+          "message": "Assignee user"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.YXNzaWduZWVfdXNlcg.short_desc": {
           "source": "Assigned agent",
@@ -856,8 +856,8 @@
           "message": "The ID of the user or team to assign"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.YXNzaWduZWVfdGVhbQ.display_name": {
-          "source": "Assignee Team",
-          "message": "Assignee Team"
+          "source": "Assignee team",
+          "message": "Assignee team"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.YXNzaWduZWVfdGVhbQ.short_desc": {
           "source": "Assigned team",
@@ -916,8 +916,8 @@
           "message": "The hex color code for the tag (e.g., `#F58D86`)"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dGFncw.field.bmFtZQ.display_name": {
-          "source": "Tag Name",
-          "message": "Tag Name"
+          "source": "Tag name",
+          "message": "Tag name"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dGFncw.field.bmFtZQ.short_desc": {
           "source": "The tag name",
@@ -1048,8 +1048,8 @@
           "message": "The new subject line (max 998 characters)"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.YXNzaWduZWVfdXNlcg.display_name": {
-          "source": "Assignee User",
-          "message": "Assignee User"
+          "source": "Assignee user",
+          "message": "Assignee user"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.YXNzaWduZWVfdXNlcg.short_desc": {
           "source": "Assigned agent",
@@ -1072,8 +1072,8 @@
           "message": "The ID of the user or team to assign"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.YXNzaWduZWVfdGVhbQ.display_name": {
-          "source": "Assignee Team",
-          "message": "Assignee Team"
+          "source": "Assignee team",
+          "message": "Assignee team"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.YXNzaWduZWVfdGVhbQ.short_desc": {
           "source": "Assigned team",
@@ -1132,8 +1132,8 @@
           "message": "The hex color code for the tag (e.g., `#F58D86`)"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.dGFncw.field.bmFtZQ.display_name": {
-          "source": "Tag Name",
-          "message": "Tag Name"
+          "source": "Tag name",
+          "message": "Tag name"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.dGFncw.field.bmFtZQ.short_desc": {
           "source": "The tag name",
@@ -1216,8 +1216,8 @@
           "message": "Whether to mark the ticket as spam"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.c25vb3plX2RhdGV0aW1l.display_name": {
-          "source": "Snooze Until",
-          "message": "Snooze Until"
+          "source": "Snooze until",
+          "message": "Snooze until"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.c25vb3plX2RhdGV0aW1l.short_desc": {
           "source": "Snooze datetime",
@@ -1288,8 +1288,8 @@
           "message": "Closed"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.YXNzaWduZWVfdXNlcl9pZA.display_name": {
-          "source": "Assignee User ID",
-          "message": "Assignee User ID"
+          "source": "Assignee user ID",
+          "message": "Assignee user ID"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.YXNzaWduZWVfdXNlcl9pZA.short_desc": {
           "source": "Filter by assigned agent",
@@ -1324,8 +1324,8 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
-          "message": "Internal Note"
+          "source": "Internal note",
+          "message": "Internal note"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
           "source": "Phone",
@@ -1352,12 +1352,12 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
-          "message": "Contact Form"
+          "source": "Contact form",
+          "message": "Contact form"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
-          "message": "Help Center"
+          "source": "Help center",
+          "message": "Help center"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.bGltaXQ.display_name": {
           "source": "Limit",
@@ -2124,8 +2124,8 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
-          "message": "Internal Note"
+          "source": "Internal note",
+          "message": "Internal note"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
           "source": "Phone",
@@ -2152,12 +2152,12 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
-          "message": "Contact Form"
+          "source": "Contact form",
+          "message": "Contact form"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
-          "message": "Help Center"
+          "source": "Help center",
+          "message": "Help center"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.dmlh.display_name": {
           "source": "Via",
@@ -2212,16 +2212,16 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.dmlh.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
-          "message": "Contact Form"
+          "source": "Contact form",
+          "message": "Contact form"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.dmlh.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
-          "message": "Help Center"
+          "source": "Help center",
+          "message": "Help center"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
-          "message": "Body Text"
+          "source": "Body text",
+          "message": "Body text"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Ym9keV90ZXh0.short_desc": {
           "source": "Plain text body",
@@ -2256,8 +2256,8 @@
           "message": "The subject line of the message (for email channel)"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.ZnJvbV9hZ2VudA.display_name": {
-          "source": "From Agent",
-          "message": "From Agent"
+          "source": "From agent",
+          "message": "From agent"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.ZnJvbV9hZ2VudA.short_desc": {
           "source": "Whether from agent",
@@ -2512,8 +2512,8 @@
           "message": "The ID of the message to update"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
-          "message": "Body Text"
+          "source": "Body text",
+          "message": "Body text"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Ym9keV90ZXh0.short_desc": {
           "source": "Plain text body",
@@ -2560,8 +2560,8 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
-          "message": "Internal Note"
+          "source": "Internal note",
+          "message": "Internal note"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
           "source": "Phone",
@@ -2588,12 +2588,12 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
-          "message": "Contact Form"
+          "source": "Contact form",
+          "message": "Contact form"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
-          "message": "Help Center"
+          "source": "Help center",
+          "message": "Help center"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.dmlh.display_name": {
           "source": "Via",
@@ -2648,12 +2648,12 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.dmlh.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
-          "message": "Contact Form"
+          "source": "Contact form",
+          "message": "Contact form"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.dmlh.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
-          "message": "Help Center"
+          "source": "Help center",
+          "message": "Help center"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.c3ViamVjdA.display_name": {
           "source": "Subject",
@@ -2668,8 +2668,8 @@
           "message": "The updated subject line of the message"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.ZnJvbV9hZ2VudA.display_name": {
-          "source": "From Agent",
-          "message": "From Agent"
+          "source": "From agent",
+          "message": "From agent"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.ZnJvbV9hZ2VudA.short_desc": {
           "source": "Whether from agent",

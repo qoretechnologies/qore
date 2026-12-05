@@ -12,14 +12,14 @@ public class BaseLinkerAddOrderReturnRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "order_id": {
-                "display_name": "Source Order ID",
+                "display_name": "Source order ID",
                 "short_desc": "Original order being returned (if any)",
                 "type": SoftIntOrNothingType,
                 "desc": "Identifier of the original order this return is associated with.",
                 "ref_data": "orders",
             },
             "status_id": {
-                "display_name": "Return Status ID",
+                "display_name": "Return status ID",
                 "short_desc": "Initial return status",
                 "type": SoftIntType,
                 "required": True,
@@ -41,7 +41,7 @@ public class BaseLinkerAddOrderReturnRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "date_add": {
-                "display_name": "Date Added",
+                "display_name": "Date added",
                 "short_desc": "Return creation timestamp",
                 "type": DateType,
                 "required": True,
@@ -67,7 +67,7 @@ public class BaseLinkerAddOrderReturnRequestDataType inherits HashDataType {
                 "example_value": False,
             },
             "admin_comments": {
-                "display_name": "Admin Comments",
+                "display_name": "Admin comments",
                 "short_desc": "Internal admin comments",
                 "type": SoftStringOrNothingType,
             },
@@ -82,12 +82,12 @@ public class BaseLinkerAddOrderReturnRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "user_login": {
-                "display_name": "User Login",
+                "display_name": "User login",
                 "short_desc": "Customer login (marketplace username)",
                 "type": SoftStringOrNothingType,
             },
             "delivery_price": {
-                "display_name": "Delivery Price",
+                "display_name": "Delivery price",
                 "short_desc": "Return shipping cost",
                 "type": SoftFloatOrNothingType,
             },
@@ -97,7 +97,7 @@ public class BaseLinkerAddOrderReturnRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "delivery_company": {
-                "display_name": "Delivery Company",
+                "display_name": "Delivery company",
                 "short_desc": "Sender company name",
                 "type": SoftStringOrNothingType,
             },
@@ -107,17 +107,17 @@ public class BaseLinkerAddOrderReturnRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "delivery_postcode": {
-                "display_name": "Delivery Postcode",
+                "display_name": "Delivery postcode",
                 "short_desc": "Postal code",
                 "type": SoftStringOrNothingType,
             },
             "delivery_city": {
-                "display_name": "Delivery City",
+                "display_name": "Delivery city",
                 "short_desc": "City",
                 "type": SoftStringOrNothingType,
             },
             "delivery_state": {
-                "display_name": "Delivery State/Province",
+                "display_name": "Delivery state/province",
                 "short_desc": "State or province",
                 "type": SoftStringOrNothingType,
             },
@@ -128,17 +128,17 @@ public class BaseLinkerAddOrderReturnRequestDataType inherits HashDataType {
                 "desc": "ISO 3166-1 alpha-2 country code (e.g. `PL`, `DE`, `US`).",
             },
             "extra_field_1": {
-                "display_name": "Extra Field 1",
+                "display_name": "Extra field 1",
                 "short_desc": "Free-form extra field",
                 "type": SoftStringOrNothingType,
             },
             "extra_field_2": {
-                "display_name": "Extra Field 2",
+                "display_name": "Extra field 2",
                 "short_desc": "Free-form extra field",
                 "type": SoftStringOrNothingType,
             },
             "custom_extra_fields": {
-                "display_name": "Custom Extra Fields",
+                "display_name": "Custom extra fields",
                 "short_desc": "Map of custom extra field ID to value",
                 "type": AutoHashOrNothingType,
                 "desc": "Map of `{\"<extra_field_id>\": <value>}` for custom order-return extra "
@@ -147,7 +147,7 @@ public class BaseLinkerAddOrderReturnRequestDataType inherits HashDataType {
                     "base64-encoded file must not exceed 2 MB.",
             },
             "refund_account_number": {
-                "display_name": "Refund Account Number",
+                "display_name": "Refund account number",
                 "short_desc": "Bank account for the refund",
                 "type": SoftStringOrNothingType,
             },

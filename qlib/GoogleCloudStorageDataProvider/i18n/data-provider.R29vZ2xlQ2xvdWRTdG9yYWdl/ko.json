@@ -364,7 +364,7 @@
           "message": "이 문자열로 이름이 시작하는 버킷만 나열"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1idWNrZXRz.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "최대 결과 수"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1idWNrZXRz.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -460,7 +460,7 @@
           "message": "`prefix` 뒤에 이 문자열을 포함하는 이름의 객체는 `objects`에서 생략되고 대신 `prefixes`(으)로 롤업됩니다. `prefix`과(와) 함께 `/`(으)로 설정하면 실제로는 존재하지 않는 폴더가 있는 것처럼 버킷을 한 번에 한 수준씩 탐색할 수 있습니다."
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.aW5jbHVkZV90cmFpbGluZ19kZWxpbWl0ZXI.display_name": {
-          "source": "Include Trailing Delimiter",
+          "source": "Include trailing delimiter",
           "message": "후행 구분 기호 포함"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.aW5jbHVkZV90cmFpbGluZ19kZWxpbWl0ZXI.short_desc": {
@@ -496,7 +496,7 @@
           "message": "사전순으로 이 값보다 작은 이름을 가진 객체만 나열"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.dmVyc2lvbnM.display_name": {
-          "source": "Include Versions",
+          "source": "Include versions",
           "message": "버전 목록 포함"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.dmVyc2lvbnM.short_desc": {
@@ -508,7 +508,7 @@
           "message": "버전 관리가 활성화된 버킷에만 존재하는 객체의 최신이 아닌 세대를 포함합니다. 각 세대는 별도의 항목으로 반환됩니다."
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "최대 결과 수"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -556,7 +556,7 @@
           "message": "객체를 포함하는 버킷의 이름"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Z2V0LW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "객체 이름"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Z2V0LW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.short_desc": {
@@ -604,7 +604,7 @@
           "message": "객체를 포함하는 버킷의 이름"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "객체 이름"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.short_desc": {
@@ -628,7 +628,7 @@
           "message": "객체 콘텐츠와 함께 제공되는 MIME 유형"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
+          "source": "Custom metadata",
           "message": "사용자 정의 메타데이터"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.bWV0YWRhdGE.short_desc": {
@@ -640,7 +640,7 @@
           "message": "키/값 쌍 형식의 사용자 정의 메타데이터입니다. `PATCH`은(는) 이를 기존 메타데이터와 병합하며, 키를 `null`(으)로 설정하면 해당 항목이 삭제됩니다"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y2FjaGVfY29udHJvbA.display_name": {
-          "source": "Cache Control",
+          "source": "Cache control",
           "message": "Cache Control"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y2FjaGVfY29udHJvbA.short_desc": {
@@ -652,7 +652,7 @@
           "message": "객체 콘텐츠와 함께 제공되는 `Cache-Control` 헤더"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9kaXNwb3NpdGlvbg.display_name": {
-          "source": "Content Disposition",
+          "source": "Content disposition",
           "message": "Content Disposition"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9kaXNwb3NpdGlvbg.short_desc": {
@@ -664,7 +664,7 @@
           "message": "객체 콘텐츠와 함께 제공되는 `Content-Disposition` 헤더"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9lbmNvZGluZw.display_name": {
-          "source": "Content Encoding",
+          "source": "Content encoding",
           "message": "Content Encoding"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9lbmNvZGluZw.short_desc": {
@@ -676,7 +676,7 @@
           "message": "객체 콘텐츠와 함께 제공되는 `Content-Encoding` 헤더(예: `gzip`)"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9sYW5ndWFnZQ.display_name": {
-          "source": "Content Language",
+          "source": "Content language",
           "message": "Content Language"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9sYW5ndWFnZQ.short_desc": {
@@ -748,7 +748,7 @@
           "message": "파일 이름, 콘텐츠, MIME 유형을 포함하여 업로드할 콘텐츠"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -868,7 +868,7 @@
           "message": "파일 이름"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "객체 이름"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.b2JqZWN0.short_desc": {
@@ -892,7 +892,7 @@
           "message": "객체를 저장할 MIME 유형입니다. 생략 시 파일의 MIME 유형이 사용되며, 설정되어 있지 않거나 `auto`인 경우 객체 이름에서 파생되고 대체값으로 `application/octet-stream`이(가) 사용됩니다"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y2FjaGVfY29udHJvbA.display_name": {
-          "source": "Cache Control",
+          "source": "Cache control",
           "message": "Cache Control"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y2FjaGVfY29udHJvbA.short_desc": {
@@ -904,7 +904,7 @@
           "message": "객체 콘텐츠를 제공할 때 사용할 `Cache-Control` 헤더"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9kaXNwb3NpdGlvbg.display_name": {
-          "source": "Content Disposition",
+          "source": "Content disposition",
           "message": "Content Disposition"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9kaXNwb3NpdGlvbg.short_desc": {
@@ -916,7 +916,7 @@
           "message": "객체 콘텐츠를 제공할 때 사용할 `Content-Disposition` 헤더"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9lbmNvZGluZw.display_name": {
-          "source": "Content Encoding",
+          "source": "Content encoding",
           "message": "Content Encoding"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9lbmNvZGluZw.short_desc": {
@@ -928,7 +928,7 @@
           "message": "객체 콘텐츠를 제공할 때 사용할 `Content-Encoding` 헤더(예: `gzip`). 이는 업로드되는 바이트가 이미 인코딩된 방식을 선언하며 압축을 수행하지는 않습니다"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9sYW5ndWFnZQ.display_name": {
-          "source": "Content Language",
+          "source": "Content language",
           "message": "Content Language"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9sYW5ndWFnZQ.short_desc": {
@@ -940,7 +940,7 @@
           "message": "객체 콘텐츠를 제공할 때 사용할 `Content-Language` 헤더"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "스토리지 클래스"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -952,7 +952,7 @@
           "message": "새 객체의 스토리지 클래스: `STANDARD`, `NEARLINE`, `COLDLINE` 또는 `ARCHIVE`. 생략하면 버킷의 기본값이 사용됩니다"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
+          "source": "Custom metadata",
           "message": "사용자 정의 메타데이터"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.bWV0YWRhdGE.short_desc": {
@@ -976,7 +976,7 @@
           "message": "수명 주기 규칙에서 사용할 수 있는 객체의 사용자 지정 날짜 및 시간"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.aWZfZ2VuZXJhdGlvbl9tYXRjaA.display_name": {
-          "source": "If Generation Match",
+          "source": "If generation match",
           "message": "세대 일치 조건(If Generation Match)"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.aWZfZ2VuZXJhdGlvbl9tYXRjaA.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "객체를 포함하는 버킷의 이름"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZG93bmxvYWQtb2JqZWN0.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "객체 이름"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZG93bmxvYWQtb2JqZWN0.option.b2JqZWN0.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "객체를 포함하는 버킷의 이름"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZGVsZXRlLW9iamVjdA.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "객체 이름"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZGVsZXRlLW9iamVjdA.option.b2JqZWN0.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "호출자를 통해 콘텐츠를 전송하지 않고 Google Cloud Storage 내에서만 객체를 다른 이름이나 버킷으로 복사합니다.\n\n모든 크기의 객체를 처리하며 서로 다른 위치, 스토리지 클래스 또는 암호화 키 간의 복사를 지원합니다. 새 `destination_storage_class`(으)로 객체 자체를 덮어써서 복사하는 방식으로 객체의 스토리지 클래스를 변경합니다."
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.display_name": {
-          "source": "Source Bucket",
+          "source": "Source bucket",
           "message": "소스 버킷"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "복사할 객체를 포함하는 버킷의 이름"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX29iamVjdA.display_name": {
-          "source": "Source Object Name",
+          "source": "Source object name",
           "message": "소스 객체 이름"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX29iamVjdA.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "복사할 객체의 이름으로, 입력된 그대로 사용됩니다."
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fYnVja2V0.display_name": {
-          "source": "Destination Bucket",
+          "source": "Destination bucket",
           "message": "대상 버킷"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fYnVja2V0.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "객체를 복사할 대상 버킷의 이름입니다. 소스 버킷과 같을 수 있습니다."
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fb2JqZWN0.display_name": {
-          "source": "Destination Object Name",
+          "source": "Destination object name",
           "message": "대상 객체 이름"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fb2JqZWN0.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "복사본이 가져야 할 이름으로, 입력된 그대로 사용됩니다."
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2dlbmVyYXRpb24.display_name": {
-          "source": "Source Generation",
+          "source": "Source generation",
           "message": "소스 세대(Generation)"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2dlbmVyYXRpb24.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "복사할 소스의 콘텐츠 세대(generation)입니다. 생략하면 라이브 버전이 복사됩니다."
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fc3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Destination Storage Class",
+          "source": "Destination storage class",
           "message": "대상 스토리지 클래스"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fc3RvcmFnZV9jbGFzcw.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "복사본이 가져야 할 MIME 유형입니다. 생략하면 소스의 MIME 유형이 유지됩니다."
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
+          "source": "Custom metadata",
           "message": "사용자 정의 메타데이터"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.bWV0YWRhdGE.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "버킷의 이름입니다. 모든 소스와 대상은 동일한 버킷에 있어야 하며, 이는 compose에 대한 Google Cloud Storage의 제한 사항입니다."
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.ZGVzdGluYXRpb25fb2JqZWN0.display_name": {
-          "source": "Destination Object Name",
+          "source": "Destination object name",
           "message": "대상 객체 이름"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.ZGVzdGluYXRpb25fb2JqZWN0.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "소스들이 결합될 대상 객체의 이름으로, 입력된 그대로 사용됩니다. 소스 중 하나일 수 있으며, 이 방식으로 콘텐츠가 추가(append)됩니다."
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.c291cmNlX29iamVjdHM.display_name": {
-          "source": "Source Object Names",
+          "source": "Source object names",
           "message": "소스 객체 이름 목록"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.c291cmNlX29iamVjdHM.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "결합된 객체가 가져야 할 MIME 유형입니다. Google Cloud Storage는 소스로부터 이를 유추하지 않으므로 명시적으로 설정해야 합니다."
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
+          "source": "Custom metadata",
           "message": "사용자 정의 메타데이터"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.bWV0YWRhdGE.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "서명된 URL이 지정할 버킷의 이름"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "객체 이름"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.b2JqZWN0.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "서명된 URL이 지정할 객체의 이름으로, 입력된 그대로 사용됩니다."
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "HTTP 메서드"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.bWV0aG9k.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "객체 삭제 권한 부여"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.ZXhwaXJlc19pbl9zZWNvbmRz.display_name": {
-          "source": "Expires In (Seconds)",
+          "source": "Expires in (seconds)",
           "message": "만료 시간(초)"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.ZXhwaXJlc19pbl9zZWNvbmRz.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "서명된 URL의 유효 기간(초 단위)입니다. Google Cloud Storage는 V4 서명에 대해 최대 604800(7일)을 허용합니다."
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.c2lnbmVyX2VtYWls.display_name": {
-          "source": "Signer Email",
+          "source": "Signer email",
           "message": "서명자 이메일"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.c2lnbmVyX2VtYWls.short_desc": {

@@ -14488,7 +14488,7 @@
           "message": "Súbor"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBsb2FkLWRhdGFzZXQtZmlsZQ.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBsb2FkLWRhdGFzZXQtZmlsZQ.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -15340,7 +15340,7 @@
           "message": "adaptívne"
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmV0dXJuX3Rva2VuX2lkcw.display_name": {
-          "source": "Return token ids",
+          "source": "Return token IDs",
           "message": "Vrátiť ID tokenov"
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmV0dXJuX3Rva2VuX2lkcw.short_desc": {
@@ -16392,7 +16392,7 @@
           "message": "adaptívne"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cmV0dXJuX3Rva2VuX2lkcw.display_name": {
-          "source": "Return token ids",
+          "source": "Return token IDs",
           "message": "Vrátiť ID tokenov"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cmV0dXJuX3Rva2VuX2lkcw.short_desc": {
@@ -16404,7 +16404,7 @@
           "message": "Vrátiť ID tokenov spolu s textom, aby sa predišlo driftu retokenizácie."
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cHJvbXB0X3Rva2VuX2lkcw.display_name": {
-          "source": "Prompt token ids",
+          "source": "Prompt token IDs",
           "message": "ID tokenov promptu"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cHJvbXB0X3Rva2VuX2lkcw.short_desc": {

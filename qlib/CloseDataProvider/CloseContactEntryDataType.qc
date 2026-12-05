@@ -46,7 +46,7 @@ public class CloseContactEntryDataType inherits HashDataType {
             },
             "emails": {
                 "type": new SoftListDataType("Emails", new CloseEmailEntryDataType(), True),
-                "display_name": "Email Addresses",
+                "display_name": "Email addresses",
                 "short_desc": "The contact email addresses",
                 "desc": "A list of email address objects, each with `type` and `email` fields",
             },

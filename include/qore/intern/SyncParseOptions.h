@@ -54,7 +54,7 @@
     lock of each object (writeLock()) cannot be acquired before fork(): it is held across checks, parses and module
     loading.
 */
-DLLLOCAL extern std::mutex qore_parse_options_values_mutex;
+DLLLOCAL extern std::mutex& qore_parse_options_values_mutex;
 
 //! True once any Program has had options with @ref PO_NO_EXTERNAL_INFO (qore#7507)
 /** Set when such options are stored (SyncParseOptions) and never cleared: every restriction from external information

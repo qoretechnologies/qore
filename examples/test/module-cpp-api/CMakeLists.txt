@@ -555,6 +555,15 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
             POSITION_INDEPENDENT_CODE OFF
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/isomalloc")
     endforeach()
+    # the hosts are built with the stack protector, as distributions build programs: with glibc on aarch64, its guard
+    # is a global variable of the dynamic linker, of which a position-dependent executable has a copy (qore#8558)
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag(-fstack-protector-strong QORE_ISOHOST_STACK_PROTECTOR)
+    if (QORE_ISOHOST_STACK_PROTECTOR)
+        foreach(_isohost isohost isohost-copy-nopie isohost-std isohost-nopie isohost-libfn)
+            target_compile_options(${_isohost} PRIVATE -fstack-protector-strong)
+        endforeach()
+    endif()
     foreach(_isohost isohost isohost-std)
         target_compile_options(${_isohost} PRIVATE -fPIE)
         target_link_options(${_isohost} PRIVATE -pie)
@@ -571,6 +580,25 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(isonote module-isolation/isonote.c)
     set_target_properties(isonote PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/isomalloc")
+endif()
+
+# qore#8518: host + probe library testing class static data members from an atexit() handler
+# registered BEFORE dlopen() loads libqore
+if (UNIX)
+    add_library(teardownclassstaticsprobe SHARED teardown-class-statics/teardown-class-statics-probe.cpp)
+    target_include_directories(teardownclassstaticsprobe PRIVATE
+        ${CMAKE_BINARY_DIR}
+        ${CMAKE_BINARY_DIR}/include
+        ${CMAKE_SOURCE_DIR}/include)
+    target_compile_definitions(teardownclassstaticsprobe PRIVATE HAVE_UNIX_CONFIG_H)
+    target_link_libraries(teardownclassstaticsprobe PRIVATE libqore)
+    set_target_properties(teardownclassstaticsprobe PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/teardownclassstatics")
+
+    add_executable(teardown-class-statics-host teardown-class-statics/teardown-class-statics-host.cpp)
+    target_link_libraries(teardown-class-statics-host PRIVATE ${CMAKE_DL_LIBS})
+    set_target_properties(teardown-class-statics-host PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/teardownclassstatics")
 endif()
 
 # remove the files of these modules built for another module API (see qore_remove_stale_module_api_files())

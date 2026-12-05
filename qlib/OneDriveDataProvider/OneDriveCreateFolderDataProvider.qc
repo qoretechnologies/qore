@@ -29,7 +29,7 @@ public class OneDriveCreateFolderRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "name": {
-                "display_name": "Folder Name",
+                "display_name": "Folder name",
                 "short_desc": "The name of the folder to create",
                 "desc": "The name of the new folder",
                 "type": AbstractDataProviderTypeMap."string",
@@ -43,14 +43,14 @@ public class OneDriveCreateFolderRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "parent_id": {
-                "display_name": "Parent Folder ID",
+                "display_name": "Parent folder ID",
                 "short_desc": "The parent folder ID",
                 "desc": "The ID of the parent folder. If omitted, the folder is created in the drive root",
                 "type": AbstractDataProviderTypeMap."*string",
                 "ref_data": "folders",
             },
             "conflict_behavior": {
-                "display_name": "Conflict Behavior",
+                "display_name": "Conflict behavior",
                 "short_desc": "How to handle naming conflicts",
                 "desc": "The conflict resolution behavior if an item with the same name exists:\n"
                     "- `rename`: automatically rename the new folder\n"

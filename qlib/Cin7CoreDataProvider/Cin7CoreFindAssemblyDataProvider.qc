@@ -53,7 +53,7 @@ public class Cin7CoreFindAssemblyDataProvider inherits Cin7CoreDataProviderBase 
                 "preselected": True,
             },
             "AssemblyNumber": <DataProviderOptionInfo>{
-                "display_name": "Assembly Number",
+                "display_name": "Assembly number",
                 "short_desc": "Filter by assembly number",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Return assembly by number",
@@ -78,7 +78,7 @@ public class Cin7CoreFindAssemblyDataProvider inherits Cin7CoreDataProviderBase 
                 "desc": "Filter by warehouse location",
             },
             "ModifiedSince": <DataProviderOptionInfo>{
-                "display_name": "Modified Since",
+                "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return assemblies modified after this date/time",
@@ -190,7 +190,7 @@ public class Cin7CoreAssemblyDataType inherits HashDataType {
             },
             "AssemblyNumber": {
                 "type": StringOrNothingType,
-                "display_name": "Assembly Number",
+                "display_name": "Assembly number",
                 "short_desc": "Assembly number",
                 "desc": "The assembly document number",
             },
@@ -208,19 +208,19 @@ public class Cin7CoreAssemblyDataType inherits HashDataType {
             },
             "AssemblyDate": {
                 "type": DateOrNothingType,
-                "display_name": "Assembly Date",
+                "display_name": "Assembly date",
                 "short_desc": "Date of assembly",
                 "desc": "The date of the assembly",
             },
             "ProductFamily": {
                 "type": StringOrNothingType,
-                "display_name": "Product Family",
+                "display_name": "Product family",
                 "short_desc": "Product family",
                 "desc": "The product family being assembled",
             },
             "FinishedGood": {
                 "type": new Cin7CoreAssemblyProductDataType(AutoHashOrNothingType),
-                "display_name": "Finished Good",
+                "display_name": "Finished good",
                 "short_desc": "Finished product",
                 "desc": "The finished product being created",
             },
@@ -282,7 +282,7 @@ public class Cin7CoreAssemblyProductDataType inherits HashDataType {
             },
             "UnitCost": {
                 "type": FloatOrNothingType,
-                "display_name": "Unit Cost",
+                "display_name": "Unit cost",
                 "short_desc": "Cost per unit",
                 "desc": "The unit cost of this product",
             },

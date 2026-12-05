@@ -47,7 +47,7 @@ const FolderIdField = {
 
 #! Common field describing a Drive shared drive ID
 const SharedDriveIdField = {
-    "display_name": "Shared Drive ID",
+    "display_name": "Shared drive ID",
     "short_desc": "The ID of a shared drive",
     "desc": "The identifier of a shared drive (formerly a \"Team Drive\"); if not set, the user's own `My "
         "Drive` is used",
@@ -103,13 +103,13 @@ public class GoogleDriveFileDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*list",
             },
             "web_view_link": {
-                "display_name": "Web View Link",
+                "display_name": "Web view link",
                 "short_desc": "A link opening the file in a browser",
                 "desc": "A link opening the file in a browser; requires the viewer to be signed in and permitted",
                 "type": AbstractDataProviderTypeMap."*uri",
             },
             "web_content_link": {
-                "display_name": "Web Content Link",
+                "display_name": "Web content link",
                 "short_desc": "A link downloading the file in a browser",
                 "desc": "A link downloading the file in a browser; absent for Google-native documents",
                 "type": AbstractDataProviderTypeMap."*uri",
@@ -127,46 +127,46 @@ public class GoogleDriveFileDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "md5": {
-                "display_name": "MD5 Checksum",
+                "display_name": "MD5 checksum",
                 "short_desc": "The MD5 checksum of the content",
                 "desc": "The MD5 checksum of the file content; absent for folders and Google-native documents",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "drive_id": {
-                "display_name": "Shared Drive ID",
+                "display_name": "Shared drive ID",
                 "short_desc": "The shared drive holding the file",
                 "desc": "The identifier of the shared drive holding the file; absent for a file in the user's "
                     "own `My Drive`",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "shortcut_target_id": {
-                "display_name": "Shortcut Target ID",
+                "display_name": "Shortcut target ID",
                 "short_desc": "The file a shortcut points at",
                 "desc": "The Drive identifier of the file a shortcut points at; set only when `is_shortcut` is "
                     "`True`",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "shortcut_target_mime_type": {
-                "display_name": "Shortcut Target MIME Type",
+                "display_name": "Shortcut target MIME type",
                 "short_desc": "The MIME type of the file a shortcut points at",
                 "desc": "The MIME type of the file a shortcut points at; set only when `is_shortcut` is `True`",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "is_folder": {
-                "display_name": "Is Folder",
+                "display_name": "Is folder",
                 "short_desc": "The item is a folder",
                 "desc": "`True` if the item is a folder rather than a file",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "is_shortcut": {
-                "display_name": "Is Shortcut",
+                "display_name": "Is shortcut",
                 "short_desc": "The item is a shortcut to another file",
                 "desc": "`True` if the item is a shortcut pointing at another file rather than a file itself; "
                     "the target is named in `shortcut_target_id`",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "is_google_doc": {
-                "display_name": "Is Google Document",
+                "display_name": "Is Google document",
                 "short_desc": "The item is a Google-native document",
                 "desc": "`True` if the item is a Google-native document (Docs, Sheets, Slides); such files have "
                     "no byte content and must be exported rather than downloaded",
@@ -203,7 +203,7 @@ public class GoogleDriveListFilesRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "include_trashed": {
-                "display_name": "Include Trashed",
+                "display_name": "Include trashed",
                 "short_desc": "Include files in the trash",
                 "desc": "Include files that are in the trash; excluded by default",
                 "type": AbstractDataProviderTypeMap."*bool",
@@ -240,7 +240,7 @@ public class GoogleDriveListFilesRequestDataType inherits HashDataType {
                 "allowed_values": CorporaValues,
             },
             "include_shared_drives": {
-                "display_name": "Include Shared Drives",
+                "display_name": "Include shared drives",
                 "short_desc": "Include files held on shared drives in the results",
                 "desc": "Include files held on shared drives (formerly \"Team Drives\") in the results.\n\n"
                     "Without this a listing covers only the user's own `My Drive`, so shared-drive content is "
@@ -324,7 +324,7 @@ public class GoogleDriveExportFileRequestDataType inherits HashDataType {
                 "desc": "The Drive identifier of the Google-native document to export",
             },
             "mime_type": {
-                "display_name": "Export Format",
+                "display_name": "Export format",
                 "short_desc": "The format to export the document to",
                 "desc": "The format to export the document to; the formats available depend on the document type",
                 "type": AbstractDataProviderTypeMap."string",
@@ -486,7 +486,7 @@ public class GoogleDriveCreateFolderRequestDataType inherits HashDataType {
                 "required": True,
             },
             "parent_folder_id": FolderIdField + {
-                "display_name": "Parent Folder ID",
+                "display_name": "Parent folder ID",
                 "short_desc": "The folder to create the new folder in",
                 "desc": "The folder to create the new folder in; if not set, the user's `My Drive` root is used",
                 "preselected": True,
@@ -506,7 +506,7 @@ public class GoogleDriveCopyFileRequestDataType inherits HashDataType {
                 "desc": "The Drive identifier of the file to copy",
             },
             "name": {
-                "display_name": "New Name",
+                "display_name": "New name",
                 "short_desc": "The name for the copy",
                 "desc": "The name for the copy; if not set, Drive names it `Copy of <name>`",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -551,7 +551,7 @@ public class GoogleDriveRenameFileRequestDataType inherits HashDataType {
                     "its sharing settings",
             },
             "name": {
-                "display_name": "New Name",
+                "display_name": "New name",
                 "short_desc": "The new name for the file",
                 "desc": "The new name for the file.\n\n"
                     "Drive does not require names to be unique, so renaming a file to a name already used in "
@@ -582,7 +582,7 @@ public class GoogleDriveDeleteFileRequestDataType inherits HashDataType {
                 "desc": "The Drive identifier of the file to delete",
             },
             "permanently_delete": {
-                "display_name": "Permanently Delete",
+                "display_name": "Permanently delete",
                 "short_desc": "Delete the file outright rather than moving it to the trash",
                 "desc": "Delete the file outright rather than moving it to the trash. **This cannot be undone**; "
                     "leave it cleared to move the file to the trash, where it can still be recovered",
@@ -607,7 +607,7 @@ public class GoogleDriveDeleteResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "permanently_deleted": {
-                "display_name": "Permanently Deleted",
+                "display_name": "Permanently deleted",
                 "short_desc": "The file was deleted outright",
                 "desc": "`True` if the file was deleted outright, `False` if it was moved to the trash",
                 "type": AbstractDataProviderTypeMap."bool",
@@ -636,7 +636,7 @@ public class GoogleDriveShareFileRequestDataType inherits HashDataType {
                 "default_value": "reader",
             },
             "type": {
-                "display_name": "Grantee Type",
+                "display_name": "Grantee type",
                 "short_desc": "Who the access is granted to",
                 "desc": "Who the access is granted to",
                 "type": AbstractDataProviderTypeMap."string",
@@ -657,7 +657,7 @@ public class GoogleDriveShareFileRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*hostname",
             },
             "send_notification": {
-                "display_name": "Send Notification",
+                "display_name": "Send notification",
                 "short_desc": "Send a notification email to the grantee",
                 "desc": "Send a notification email to the grantee",
                 "type": AbstractDataProviderTypeMap."*bool",
@@ -687,7 +687,7 @@ public class GoogleDrivePermissionResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "type": {
-                "display_name": "Grantee Type",
+                "display_name": "Grantee type",
                 "short_desc": "Who the access was granted to",
                 "desc": "Who the access was granted to",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -704,7 +704,7 @@ public class GoogleDriveSharedDriveDataType inherits HashDataType {
     private {
         const Fields = {
             "id": {
-                "display_name": "Shared Drive ID",
+                "display_name": "Shared drive ID",
                 "short_desc": "The shared drive ID",
                 "desc": "The identifier of the shared drive; pass it as `drive_id` to work within it",
                 "type": AbstractDataProviderTypeMap."string",
@@ -764,7 +764,7 @@ public class GoogleDriveListSharedDrivesResponseDataType inherits HashDataType {
     private {
         const Fields = {
             "drives": {
-                "display_name": "Shared Drives",
+                "display_name": "Shared drives",
                 "short_desc": "The shared drives the user can reach",
                 "desc": "The shared drives the user is a member of",
                 "type": AbstractDataProviderTypeMap."list",
@@ -820,7 +820,7 @@ public class GoogleDriveStorageQuotaDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "usage_in_drive_trash": {
-                "display_name": "Usage in Trash",
+                "display_name": "Usage in trash",
                 "short_desc": "The storage used by trashed Drive files in bytes",
                 "desc": "The storage used by files in the Drive trash, in bytes.\n\n"
                     "Trashed files still count against the quota, so this is what emptying the trash would "
@@ -828,7 +828,7 @@ public class GoogleDriveStorageQuotaDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "used_percent": {
-                "display_name": "Used Percent",
+                "display_name": "Used percent",
                 "short_desc": "The proportion of the quota in use as a percentage",
                 "desc": "The proportion of the quota in use, as a percentage; absent for an account with "
                     "unlimited storage",
@@ -841,7 +841,7 @@ public class GoogleDriveStorageQuotaDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*email",
             },
             "user_display_name": {
-                "display_name": "User Name",
+                "display_name": "User name",
                 "short_desc": "The display name of the account",
                 "desc": "The display name of the account the quota belongs to",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -959,7 +959,7 @@ public class GoogleDriveCreateShortcutRequestDataType inherits HashDataType {
                 "example_value": "Latest Report",
             },
             "target_id": FileIdField + {
-                "display_name": "Target File ID",
+                "display_name": "Target file ID",
                 "short_desc": "The file or folder the shortcut points at",
                 "desc": "The Drive identifier of the file or folder the shortcut points at",
             },
@@ -1024,7 +1024,7 @@ public class GoogleDriveRevisionDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "keep_forever": {
-                "display_name": "Keep Forever",
+                "display_name": "Keep forever",
                 "short_desc": "The revision is retained indefinitely",
                 "desc": "`True` if the revision is retained indefinitely.\n\n"
                     "Drive removes older revisions automatically unless they are marked this way, so a "

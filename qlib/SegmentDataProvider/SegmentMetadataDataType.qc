@@ -32,19 +32,19 @@ public class SegmentLogosDataType inherits HashDataType {
         const Fields = {
             "default": {
                 "type": StringOrNothingType,
-                "display_name": "Default Logo",
+                "display_name": "Default logo",
                 "short_desc": "Default logo URL",
                 "desc": "URL of the default logo image",
             },
             "mark": {
                 "type": StringOrNothingType,
-                "display_name": "Mark Logo",
+                "display_name": "Mark logo",
                 "short_desc": "Mark logo URL",
                 "desc": "URL of the mark (icon-only) logo image",
             },
             "alt": {
                 "type": StringOrNothingType,
-                "display_name": "Alt Logo",
+                "display_name": "Alt logo",
                 "short_desc": "Alternative logo URL",
                 "desc": "URL of the alternative logo image",
             },

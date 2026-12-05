@@ -81,7 +81,7 @@ public class SquareOrderDataType inherits HashDataType {
             },
             "total_money": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Total Money",
+                "display_name": "Total money",
                 "short_desc": "The total amount",
                 "desc": "The total amount of the order (hash with amount in cents and currency)",
             },
@@ -117,7 +117,7 @@ public class SquareOrderDataType inherits HashDataType {
             },
             "closed_at": {
                 "type": StringOrNothingType,
-                "display_name": "Closed At",
+                "display_name": "Closed at",
                 "short_desc": "When the order was closed",
                 "desc": "The timestamp when the order was closed (RFC 3339 format)",
             },
@@ -129,7 +129,7 @@ public class SquareOrderDataType inherits HashDataType {
             },
             "net_amounts": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Net Amounts",
+                "display_name": "Net amounts",
                 "short_desc": "Net amount details",
                 "desc": "Net amounts for the order (hash with total_money, tax_money, "
                     "discount_money, tip_money, service_charge_money)",

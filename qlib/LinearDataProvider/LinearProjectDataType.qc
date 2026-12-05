@@ -81,7 +81,7 @@ public class LinearProjectDataType inherits HashDataType {
             },
             "targetDate": {
                 "type": DateOrNothingType,
-                "display_name": "Target Date",
+                "display_name": "Target date",
                 "short_desc": "The project target date",
                 "desc": "The target completion date of the project",
             },
@@ -160,7 +160,7 @@ public class LinearProjectCreateDataType inherits HashDataType {
             },
             "targetDate": {
                 "type": StringOrNothingType,
-                "display_name": "Target Date",
+                "display_name": "Target date",
                 "short_desc": "The project target date",
                 "desc": "The target completion date of the project (YYYY-MM-DD format)",
                 "example_value": "2025-03-31",

@@ -436,7 +436,7 @@
           "message": "対象のSharePointサイト。利用可能なサイトを検出するには`list-sites`アクションを使用します。テナントのルートサイトは常に提供されます"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWRyaXZlLWluZm8.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "ドキュメントライブラリ"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWRyaXZlLWluZm8.option.ZHJpdmVfaWQ.short_desc": {
@@ -472,7 +472,7 @@
           "message": "対象のSharePointサイト。利用可能なサイトを検出するには`list-sites`アクションを使用します。テナントのルートサイトは常に提供されます"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "ドキュメントライブラリ"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.ZHJpdmVfaWQ.short_desc": {
@@ -496,7 +496,7 @@
           "message": "アイテムを一覧表示するフォルダーのID。省略すると、ライブラリのルートからアイテムを一覧表示します"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "検索クエリ"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -556,7 +556,7 @@
           "message": "対象のSharePointサイト。利用可能なサイトを検出するには`list-sites`アクションを使用します。テナントのルートサイトは常に提供されます"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "ドキュメントライブラリ"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.ZHJpdmVfaWQ.short_desc": {
@@ -580,7 +580,7 @@
           "message": "取得するアイテムの一意の識別子。`id` または `path` のいずれかを指定してください"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.cGF0aA.display_name": {
-          "source": "Item Path",
+          "source": "Item path",
           "message": "アイテムパス"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.cGF0aA.short_desc": {
@@ -616,7 +616,7 @@
           "message": "対象のSharePointサイト。利用可能なサイトを検出するには`list-sites`アクションを使用します。テナントのルートサイトは常に提供されます"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "ドキュメントライブラリ"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.ZHJpdmVfaWQ.short_desc": {
@@ -628,7 +628,7 @@
           "message": "対象のドキュメントライブラリ。サイト内のライブラリ一覧を取得するには`list-drives`アクションを使用します"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.display_name": {
-          "source": "Folder Name",
+          "source": "Folder name",
           "message": "フォルダ名"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.short_desc": {
@@ -652,7 +652,7 @@
           "message": "フォルダーのオプションの説明"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "親フォルダ ID"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.short_desc": {
@@ -664,7 +664,7 @@
           "message": "親フォルダーのID。省略した場合、フォルダーはドライブのルートに作成されます"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "競合時の動作"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -724,7 +724,7 @@
           "message": "対象のSharePointサイト。利用可能なサイトを検出するには`list-sites`アクションを使用します。テナントのルートサイトは常に提供されます"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "ドキュメントライブラリ"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZHJpdmVfaWQ.short_desc": {
@@ -748,7 +748,7 @@
           "message": "OneDriveにアップロードするファイル（ファイル名、コンテンツ、MIMEタイプを含む）。4 MBを超えるファイルの場合は、代わりに `create-upload-session` アクションを使用してください"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -868,7 +868,7 @@
           "message": "ファイル名"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "親フォルダ ID"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.short_desc": {
@@ -904,7 +904,7 @@
           "message": "対象のSharePointサイト。利用可能なサイトを検出するには`list-sites`アクションを使用します。テナントのルートサイトは常に提供されます"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "ドキュメントライブラリ"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZHJpdmVfaWQ.short_desc": {
@@ -928,7 +928,7 @@
           "message": "アップロードするファイルの名前 (例: `large-file.zip`)"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "親フォルダ ID"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.short_desc": {
@@ -940,7 +940,7 @@
           "message": "親フォルダーのID。省略した場合、ファイルはドライブのルートにアップロードされます"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "競合時の動作"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "対象のSharePointサイト。利用可能なサイトを検出するには`list-sites`アクションを使用します。テナントのルートサイトは常に提供されます"
         },
         "app.U2hhcmVQb2ludA.action.ZG93bmxvYWQtZmlsZQ.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "ドキュメントライブラリ"
         },
         "app.U2hhcmVQb2ludA.action.ZG93bmxvYWQtZmlsZQ.option.ZHJpdmVfaWQ.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "対象のSharePointサイト。利用可能なサイトを検出するには`list-sites`アクションを使用します。テナントのルートサイトは常に提供されます"
         },
         "app.U2hhcmVQb2ludA.action.ZGVsZXRlLWl0ZW0.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "ドキュメントライブラリ"
         },
         "app.U2hhcmVQb2ludA.action.ZGVsZXRlLWl0ZW0.option.ZHJpdmVfaWQ.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "対象のSharePointサイト。利用可能なサイトを検出するには`list-sites`アクションを使用します。テナントのルートサイトは常に提供されます"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "ドキュメントライブラリ"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.ZHJpdmVfaWQ.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "更新するアイテムの一意の識別子"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "新しい名前"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "ユーザーに表示されるアイテムの説明を提供します"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.display_name": {
-          "source": "New Parent Folder ID",
+          "source": "New parent folder ID",
           "message": "新しい親フォルダーID"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "対象のSharePointサイト。利用可能なサイトを検出するには`list-sites`アクションを使用します。テナントのルートサイトは常に提供されます"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "ドキュメントライブラリ"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.ZHJpdmVfaWQ.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "コピーするファイルまたはフォルダーの一意の識別子"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "新しい名前"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.bmFtZQ.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "コピーされたアイテムの新しい名前。指定しない場合は、元の名前と同じ名前が使用されます"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2lk.display_name": {
-          "source": "Destination Folder ID",
+          "source": "Destination folder ID",
           "message": "宛先フォルダーID"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2lk.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "宛先フォルダーのID。省略した場合、アイテムはドライブのルートにコピーされます"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.display_name": {
-          "source": "Destination Drive ID",
+          "source": "Destination drive ID",
           "message": "宛先ドライブID"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "宛先ドライブの一意の識別子。別のドライブにコピーする場合に必要です"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "競合時の動作"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "対象のSharePointサイト。利用可能なサイトを検出するには`list-sites`アクションを使用します。テナントのルートサイトは常に提供されます"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "ドキュメントライブラリ"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZHJpdmVfaWQ.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "共有リンクを作成するアイテムの一意の識別子"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.display_name": {
-          "source": "Link Type",
+          "source": "Link type",
           "message": "リンクタイプ"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "埋め込み可能リンク"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.display_name": {
-          "source": "Link Scope",
+          "source": "Link scope",
           "message": "リンクスコープ"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.short_desc": {
@@ -1436,7 +1436,7 @@
           "message": "対象のSharePointサイト。利用可能なサイトを検出するには`list-sites`アクションを使用します。テナントのルートサイトは常に提供されます"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9zeXN0ZW0.display_name": {
-          "source": "Include System Lists",
+          "source": "Include system lists",
           "message": "システムリストを含める"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9zeXN0ZW0.short_desc": {
@@ -1448,7 +1448,7 @@
           "message": "SharePointが独自の管理のために保持しているリストを含める"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9kb2N1bWVudF9saWJyYXJpZXM.display_name": {
-          "source": "Include Document Libraries",
+          "source": "Include document libraries",
           "message": "ドキュメントライブラリを含める"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9kb2N1bWVudF9saWJyYXJpZXM.short_desc": {
@@ -1520,7 +1520,7 @@
           "message": "対象のSharePointサイト。利用可能なサイトを検出するには`list-sites`アクションを使用します。テナントのルートサイトは常に提供されます"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "List Name",
+          "source": "List name",
           "message": "リスト名"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -1556,7 +1556,7 @@
           "message": "リストの基となるSharePointテンプレート。`genericList`は通常のレコードリストで、`documentLibrary`はファイルを保持します"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmdlbmVyaWNMaXN0.display_name": {
-          "source": "Generic List",
+          "source": "Generic list",
           "message": "汎用リスト"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmdlbmVyaWNMaXN0.desc": {
@@ -1564,7 +1564,7 @@
           "message": "通常のレコードリスト"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmRvY3VtZW50TGlicmFyeQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "ドキュメントライブラリ"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmRvY3VtZW50TGlicmFyeQ.desc": {
@@ -1672,7 +1672,7 @@
           "message": "対象のリスト。サイト内のリスト一覧を取得するには`list-lists`アクションを使用します"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1jb2x1bW5z.option.d3JpdGFibGVfb25seQ.display_name": {
-          "source": "Writable Only",
+          "source": "Writable only",
           "message": "書き込み可能のみ"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1jb2x1bW5z.option.d3JpdGFibGVfb25seQ.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "対象のリスト。サイト内のリスト一覧を取得するには`list-lists`アクションを使用します"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.display_name": {
-          "source": "Column Values",
+          "source": "Column values",
           "message": "列の値"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "対象のリストアイテム"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.display_name": {
-          "source": "Column Values",
+          "source": "Column values",
           "message": "列の値"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.short_desc": {

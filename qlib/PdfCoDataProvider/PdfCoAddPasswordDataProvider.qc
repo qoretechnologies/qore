@@ -46,7 +46,7 @@ public class PdfCoAddPasswordRequestDataType inherits HashDataType {
             },
             "ownerPassword": {
                 "type": StringType,
-                "display_name": "Owner Password",
+                "display_name": "Owner password",
                 "short_desc": "Owner password for full document control",
                 "desc": "Owner password for full document control (editing, printing permissions)",
                 "required": True,
@@ -55,7 +55,7 @@ public class PdfCoAddPasswordRequestDataType inherits HashDataType {
             },
             "userPassword": {
                 "type": StringOrNothingType,
-                "display_name": "User Password",
+                "display_name": "User password",
                 "short_desc": "User password required to open the document",
                 "desc": "User password required to open the document",
                 "preselected": True,
@@ -63,7 +63,7 @@ public class PdfCoAddPasswordRequestDataType inherits HashDataType {
             },
             "encryptionAlgorithm": {
                 "type": StringOrNothingType,
-                "display_name": "Encryption Algorithm",
+                "display_name": "Encryption algorithm",
                 "short_desc": "Encryption algorithm to use",
                 "desc": "Encryption algorithm to use (default: `AES_128bit`)",
                 "allowed_values": (
@@ -87,63 +87,63 @@ public class PdfCoAddPasswordRequestDataType inherits HashDataType {
             },
             "allowPrintDocument": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Allow Printing",
+                "display_name": "Allow printing",
                 "short_desc": "Allow printing the document",
                 "desc": "Set to `True` to allow printing the document (requires `ownerPassword`)",
             },
             "allowFillForms": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Allow Filling Forms",
+                "display_name": "Allow filling forms",
                 "short_desc": "Allow filling interactive form fields",
                 "desc": "Set to `True` to allow filling interactive form fields "
                     "(requires `ownerPassword`)",
             },
             "allowModifyDocument": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Allow Modifying Document",
+                "display_name": "Allow modifying document",
                 "short_desc": "Allow modifying the document",
                 "desc": "Set to `True` to allow modifying the document (requires `ownerPassword`)",
             },
             "allowContentExtraction": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Allow Content Extraction",
+                "display_name": "Allow content extraction",
                 "short_desc": "Allow copying content from the document",
                 "desc": "Set to `True` to allow copying text and graphics from the document "
                     "(requires `ownerPassword`)",
             },
             "allowModifyAnnotations": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Allow Modifying Annotations",
+                "display_name": "Allow modifying annotations",
                 "short_desc": "Allow modifying annotations and forms",
                 "desc": "Set to `True` to allow interacting with annotations and form fields "
                     "(requires `ownerPassword`)",
             },
             "allowAccessibilitySupport": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Allow Accessibility Support",
+                "display_name": "Allow accessibility support",
                 "short_desc": "Allow content extraction for accessibility",
                 "desc": "Set to `True` to allow content extraction for accessibility tools "
                     "(requires `ownerPassword`)",
             },
             "allowAssemblyDocument": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Allow Assembling Document",
+                "display_name": "Allow assembling document",
                 "short_desc": "Allow assembling the document",
                 "desc": "Set to `True` to allow inserting, rotating, or deleting pages and "
                     "creating bookmarks and thumbnails (requires `ownerPassword`)",
             },
             "printQuality": {
                 "type": StringOrNothingType,
-                "display_name": "Print Quality",
+                "display_name": "Print quality",
                 "short_desc": "Maximum allowed print quality",
                 "desc": "Maximum allowed print quality (requires `ownerPassword`)",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "value": "HighResolution", "display_name": "High Resolution",
+                        "value": "HighResolution", "display_name": "High resolution",
                         "desc": "High-resolution printing allowed",
                     },
                     <AllowedValueInfo>{
-                        "value": "LowResolution", "display_name": "Low Resolution",
+                        "value": "LowResolution", "display_name": "Low resolution",
                         "desc": "Low-resolution printing only",
                     },
                 ),
@@ -156,7 +156,7 @@ public class PdfCoAddPasswordRequestDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Output Filename",
+                "display_name": "Output filename",
                 "short_desc": "Output filename",
                 "desc": "Output filename",
             },

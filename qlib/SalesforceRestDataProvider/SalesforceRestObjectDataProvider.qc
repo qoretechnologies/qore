@@ -101,7 +101,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
                         "by argument for the SOQL select expression",
                 },
                 "having": <DataProviderOptionInfo>{
-                    "display_name": "Having Clause",
+                    "display_name": "Having clause",
                     "short_desc": "A 'having' clause for the select expression",
                     "type": AbstractDataProviderTypeMap."hash",
                     "desc": "A `having` clause for the SOQL select expression",
@@ -113,19 +113,19 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
                     "desc": "Sets the order by argument for the SOQL select expression",
                 },
                 "orderby_desc": <DataProviderOptionInfo>{
-                    "display_name": "Order By Descending",
+                    "display_name": "Order by descending",
                     "short_desc": "Sort in descending order",
                     "type": AbstractDataProviderTypeMap."bool",
                     "desc": "Sort in descending order",
                 },
                 "forview": <DataProviderOptionInfo>{
-                    "display_name": "Use For View",
+                    "display_name": "Use for view",
                     "short_desc": "Uses FOR VIEW with the query",
                     "type": AbstractDataProviderTypeMap."softbool",
                     "desc": "Uses `FOR VIEW` with the query to update the view date",
                 },
                 "forreference": <DataProviderOptionInfo>{
-                    "display_name": "Use For Reference",
+                    "display_name": "Use for reference",
                     "short_desc": "Uses FOR REFERENCE with the query",
                     "type": AbstractDataProviderTypeMap."softbool",
                     "desc": "Uses `FOR REFERENCE` with the query to update the reference date",
@@ -137,7 +137,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
             "supports_search_expressions": True,
             "upsert_options": {
                 "extidfield": <DataProviderOptionInfo>{
-                    "display_name": "External ID Field",
+                    "display_name": "External ID field",
                     "short_desc": "Sets the name of the external ID field",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "Sets the name of the external ID field in the new record data",

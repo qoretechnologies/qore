@@ -57,38 +57,38 @@ public class FirecrawlExtractRequestDataType inherits HashDataType {
                 "type": AutoHashOrNothingType,
             },
             "enableWebSearch": {
-                "display_name": "Enable Web Search",
+                "display_name": "Enable web search",
                 "short_desc": "Enable web search",
                 "desc": "If `True`, web search is enabled to supplement extraction with "
                     "additional data from search results",
                 "type": SoftBoolOrNothingType,
             },
             "ignoreSitemap": {
-                "display_name": "Ignore Sitemap",
+                "display_name": "Ignore sitemap",
                 "short_desc": "Ignore the sitemap",
                 "desc": "If `True`, the sitemap is ignored when discovering pages to extract from",
                 "type": SoftBoolOrNothingType,
             },
             "includeSubdomains": {
-                "display_name": "Include Subdomains",
+                "display_name": "Include subdomains",
                 "short_desc": "Include subdomain URLs",
                 "desc": "If `True`, subdomain URLs are included in the extraction",
                 "type": SoftBoolOrNothingType,
             },
             "showSources": {
-                "display_name": "Show Sources",
+                "display_name": "Show sources",
                 "short_desc": "Include source URLs",
                 "desc": "If `True`, the source URLs used for extraction are included in the response",
                 "type": SoftBoolOrNothingType,
             },
             "ignoreInvalidURLs": {
-                "display_name": "Ignore Invalid URLs",
+                "display_name": "Ignore invalid URLs",
                 "short_desc": "Ignore invalid URLs",
                 "desc": "If `True`, invalid URLs in the list are skipped instead of causing an error",
                 "type": SoftBoolOrNothingType,
             },
             "scrapeOptions": {
-                "display_name": "Scrape Options",
+                "display_name": "Scrape options",
                 "short_desc": "Options for scraping pages",
                 "desc": "Options applied when scraping each page during extraction, such as "
                     "`formats`, `onlyMainContent`, `includeTags`, `excludeTags`",

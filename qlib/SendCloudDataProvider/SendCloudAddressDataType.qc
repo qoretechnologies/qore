@@ -45,7 +45,7 @@ public class SendCloudAddressDataType inherits HashDataType {
             },
             "address": {
                 "type": SoftStringType,
-                "display_name": "Street Address",
+                "display_name": "Street address",
                 "short_desc": "Primary street address line",
                 "desc": "The street name (and optionally number, if house_number is not used)",
                 "required": True,
@@ -53,7 +53,7 @@ public class SendCloudAddressDataType inherits HashDataType {
             },
             "house_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "House Number",
+                "display_name": "House number",
                 "short_desc": "Street number",
                 "desc": "The house or street number",
                 "example_value": "10",
@@ -91,7 +91,7 @@ public class SendCloudAddressDataType inherits HashDataType {
             },
             "country_state": {
                 "type": SoftStringOrNothingType,
-                "display_name": "State / Region",
+                "display_name": "State / region",
                 "short_desc": "Country state or region code",
                 "desc": "State or region code (required for countries that use them, e.g., US, CA)",
             },

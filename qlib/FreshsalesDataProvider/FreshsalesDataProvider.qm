@@ -462,9 +462,9 @@ module FreshsalesDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": (
                         <AllowedValueInfo>{"value": "open", "display_name": "Open"},
-                        <AllowedValueInfo>{"value": "due today", "display_name": "Due Today"},
+                        <AllowedValueInfo>{"value": "due today", "display_name": "Due today"},
                         <AllowedValueInfo>{"value": "due tomorrow",
-                            "display_name": "Due Tomorrow"},
+                            "display_name": "Due tomorrow"},
                         <AllowedValueInfo>{"value": "overdue", "display_name": "Overdue"},
                         <AllowedValueInfo>{"value": "completed", "display_name": "Completed"},
                     ),

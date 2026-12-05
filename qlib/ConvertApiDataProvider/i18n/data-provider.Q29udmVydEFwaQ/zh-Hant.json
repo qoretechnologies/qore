@@ -352,7 +352,7 @@
           "message": "使用任何 ConvertAPI 轉換器轉換檔案，以其來源格式和目標格式指定。\n\n**格式**：請先選取 `from` 格式；`to` 清單接著會顯示該來源格式的轉換器所支援的目標格式。\n\n**輸入**：以 `file` 或來源 `url` 提供；接受多個檔案的轉換器（例如 `pdf` 轉 `merge`）則使用 `files` 或 `urls`，少數轉換器改以 `parameters` 接收輸入，例如 `data` 轉 `qrcode`，使用 `{\"Data\": \"https://www.convertapi.com\"}`。\n\n**參數**：選取兩種格式後，轉換器的參數會依 ConvertAPI 的說明，以具類型的選項形式加入；也可以在 `parameters` 中以 ConvertAPI 名稱提供參數，`get-converter-info` 動作會列出這些名稱。\n\n**輸出**：輸出檔案會以 `FileData` 傳回；若 `store_file` 為 `True`，則傳回下載網址。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZnJvbQ.display_name": {
-          "source": "Source Format",
+          "source": "Source format",
           "message": "來源格式"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZnJvbQ.short_desc": {
@@ -364,7 +364,7 @@
           "message": "轉換器的來源格式，例如 `docx`、`html`、`pdf`、`jpg` 或 `eml`。\n\n轉換器清單請見 [ConvertAPI 文件](https://www.convertapi.com/doc)。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.dG8.display_name": {
-          "source": "Destination Format",
+          "source": "Destination format",
           "message": "目標格式"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.dG8.short_desc": {
@@ -388,7 +388,7 @@
           "message": "要轉換的檔案；請提供此項或來源 URL。\n\n檔案會在請求中傳送至 ConvertAPI；檔案名稱的副檔名必須與轉換器的來源格式相符。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "接受多個輸入檔案之轉換器（例如 `pdf` 轉 `merge`、`images` 轉 `pdf` 或 `any` 轉 `zip`）要轉換的檔案。\n\n這些檔案會連同 `urls` 中提供的任何檔案，一併作為 `Files` 參數傳送。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZXM.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZXM.field.Y29udGVudA.short_desc": {
@@ -664,7 +664,7 @@
           "message": "接受多個輸入檔案之轉換器（例如 `pdf` 轉 `merge`）要轉換的檔案 URL。\n\n這些 URL 會連同 `files` 中提供的任何檔案，一併作為 `Files` 參數傳送。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "轉換器參數"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.cGFyYW1ldGVycw.short_desc": {
@@ -676,7 +676,7 @@
           "message": "轉換器的其他參數，以 ConvertAPI 參數名稱對應值的雜湊表示。\n\n每個轉換器的參數列在 [ConvertAPI 文件](https://docs.convertapi.com)中，也可由 `get-converter-info` 動作傳回。\n\n- 純量值會原樣傳送\n- 檔案雜湊（`name` 和 `content`）會作為檔案傳送\n- 檔案雜湊的清單會作為檔案清單傳送\n\n**範例**：`{\"PageRange\": \"1-3\", \"Pdfa\": true}`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "儲存檔案"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -688,7 +688,7 @@
           "message": "設為 `True` 以讓 ConvertAPI 儲存輸出檔案，並為每個檔案傳回下載 `Url`；檔案會保存在加密的暫存空間中，最長 **3 小時**。\n\n若為 `False`（預設），輸出檔案會以 `FileData` 形式包含在回應中傳回，且不會儲存任何內容。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "輸出檔案名稱"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZV9uYW1l.short_desc": {
@@ -724,7 +724,7 @@
           "message": "傳回 ConvertAPI 轉換器的說明和參數，以其來源格式和目標格式指定。\n\n可用來找出 `convert-file` 動作的 `parameters` 欄位所需的參數名稱和允許的值。"
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.ZnJvbQ.display_name": {
-          "source": "Source Format",
+          "source": "Source format",
           "message": "來源格式"
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.ZnJvbQ.short_desc": {
@@ -736,7 +736,7 @@
           "message": "轉換器的來源格式，例如 `docx`、`html`、`pdf`、`jpg` 或 `eml`。\n\n轉換器清單請見 [ConvertAPI 文件](https://www.convertapi.com/doc)。"
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.dG8.display_name": {
-          "source": "Destination Format",
+          "source": "Destination format",
           "message": "目標格式"
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.dG8.short_desc": {
@@ -772,7 +772,7 @@
           "message": "要轉換的檔案；請提供此項或來源 URL。\n\n檔案會在請求中傳送至 ConvertAPI；檔案名稱的副檔名必須與轉換器的來源格式相符。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -904,7 +904,7 @@
           "message": "要轉換之檔案的 URL；ConvertAPI 會從此 URL 下載檔案。\n\n**範例**：`https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
+          "source": "Page range",
           "message": "頁面範圍"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFnZVJhbmdl.short_desc": {
@@ -916,7 +916,7 @@
           "message": "要轉換的頁面，以範圍或以逗號分隔的清單表示。\n\n**範例**：`1-10` 或 `1,2,5`；預設會轉換所有頁面"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "開啟密碼"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFzc3dvcmQ.short_desc": {
@@ -928,7 +928,7 @@
           "message": "開啟受保護文件的密碼"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1hcmt1cA.display_name": {
-          "source": "Include Markup",
+          "source": "Include markup",
           "message": "包含標記"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1hcmt1cA.short_desc": {
@@ -940,7 +940,7 @@
           "message": "設為 `True` 以在 PDF 中包含文件標記，例如追蹤修訂和註解"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZVN0cnVjdHVyZVRhZ3M.display_name": {
-          "source": "Include Structure Tags",
+          "source": "Include structure tags",
           "message": "包含結構標籤"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZVN0cnVjdHVyZVRhZ3M.short_desc": {
@@ -952,7 +952,7 @@
           "message": "設為 `True` 以包含文件的結構標籤，產生加上標籤的 PDF 以支援無障礙功能"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
+          "source": "Include metadata",
           "message": "包含中繼資料"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.short_desc": {
@@ -964,7 +964,7 @@
           "message": "設為 `False` 以不包含文件中繼資料，例如標題、作者和關鍵字；預設會包含"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.Qm9va21hcmtNb2Rl.display_name": {
-          "source": "Bookmark Mode",
+          "source": "Bookmark mode",
           "message": "書籤模式"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.Qm9va21hcmtNb2Rl.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "使用文件的書籤"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.VXBkYXRlVGFibGVPZkNvbnRlbnRz.display_name": {
-          "source": "Update Table of Contents",
+          "source": "Update table of contents",
           "message": "更新目錄"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.VXBkYXRlVGFibGVPZkNvbnRlbnRz.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "設為 `True` 以在轉換前更新文件中的所有目錄"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.U3Vic2V0Rm9udHM.display_name": {
-          "source": "Subset Fonts",
+          "source": "Subset fonts",
           "message": "字型子集"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.U3Vic2V0Rm9udHM.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "設為 `True` 以建立符合 PDF/A-3a 的文件，供長期封存"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "儲存檔案"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "設為 `True` 以讓 ConvertAPI 儲存輸出檔案，並為每個檔案傳回下載 `Url`；檔案會保存在加密的暫存空間中，最長 **3 小時**。\n\n若為 `False`（預設），輸出檔案會以 `FileData` 形式包含在回應中傳回，且不會儲存任何內容。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "輸出檔案名稱"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZV9uYW1l.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "轉換逾時秒數，範圍為 `10` 到 `1200`；若未設定，則套用轉換器的預設值，例如 Office 文件為 `900`，網頁為 `120`。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "轉換器參數"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.cGFyYW1ldGVycw.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "要轉換的檔案；請提供此項或來源 URL。\n\n檔案會在請求中傳送至 ConvertAPI；檔案名稱的副檔名必須與轉換器的來源格式相符。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "要轉換之檔案的 URL；ConvertAPI 會從此 URL 下載檔案。\n\n**範例**：`https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "開啟密碼"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFzc3dvcmQ.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "開啟受保護活頁簿的密碼"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QWN0aXZlV29ya3NoZWV0T25seQ.display_name": {
-          "source": "Active Worksheet Only",
+          "source": "Active worksheet only",
           "message": "僅使用中的工作表"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QWN0aXZlV29ya3NoZWV0T25seQ.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "設為 `True` 以僅轉換使用中的工作表"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0SW5kZXg.display_name": {
-          "source": "Worksheet Number",
+          "source": "Worksheet number",
           "message": "工作表編號"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0SW5kZXg.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "要轉換的工作表編號，範圍為 `1` 到 `2000`；預設會轉換所有工作表"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0TmFtZQ.display_name": {
-          "source": "Worksheet Name",
+          "source": "Worksheet name",
           "message": "工作表名稱"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0TmFtZQ.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "要轉換的工作表名稱；預設會轉換所有工作表"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
+          "source": "Include metadata",
           "message": "包含中繼資料"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SW5jbHVkZU1ldGFkYXRh.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "設為 `False` 以不包含文件中繼資料，例如標題、作者和關鍵字；預設會包含"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZU9yaWVudGF0aW9u.display_name": {
-          "source": "Page Orientation",
+          "source": "Page orientation",
           "message": "頁面方向"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZU9yaWVudGF0aW9u.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "Letter"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOmxldHRlcnNtYWxs.display_name": {
-          "source": "Letter Small",
+          "source": "Letter small",
           "message": "Letter Small"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOnRhYmxvaWQ.display_name": {
@@ -1384,7 +1384,7 @@
           "message": "A4"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOmE0c21hbGw.display_name": {
-          "source": "A4 Small",
+          "source": "A4 small",
           "message": "A4 Small"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOmE1.display_name": {
@@ -1400,7 +1400,7 @@
           "message": "B5"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Rml0VG9QYWdl.display_name": {
-          "source": "Fit to Page",
+          "source": "Fit to page",
           "message": "縮放至頁面"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Rml0VG9QYWdl.short_desc": {
@@ -1412,7 +1412,7 @@
           "message": "設為 `True` 以放大頁面大小、必要時切換為橫向、縮減邊距，並將每張工作表縮放至一個頁面寬度"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QXV0b0ZpdENvbHVtbnM.display_name": {
-          "source": "Auto Fit Columns",
+          "source": "Auto fit columns",
           "message": "自動調整欄寬"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QXV0b0ZpdENvbHVtbnM.short_desc": {
@@ -1424,7 +1424,7 @@
           "message": "設為 `True` 以依內容調整欄寬，移除不必要的空白"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Q2xlYXJQcmludEFyZWE.display_name": {
-          "source": "Clear Print Area",
+          "source": "Clear print area",
           "message": "清除列印範圍"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Q2xlYXJQcmludEFyZWE.short_desc": {
@@ -1448,7 +1448,7 @@
           "message": "內容的縮放比例（百分比），範圍為 `10` 到 `300`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SGVhZGVyT25FYWNoUGFnZQ.display_name": {
-          "source": "Header on Each Page",
+          "source": "Header on each page",
           "message": "每頁重複標題列"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SGVhZGVyT25FYWNoUGFnZQ.short_desc": {
@@ -1460,7 +1460,7 @@
           "message": "設為 `True` 以在跨越多頁之工作表的每一頁重複標題列：即工作表中表格的標題列，否則為工作表中第一個含有資料的列"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.VGhvdXNhbmRzU2VwYXJhdG9y.display_name": {
-          "source": "Thousands Separator",
+          "source": "Thousands separator",
           "message": "千分位分隔符號"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.VGhvdXNhbmRzU2VwYXJhdG9y.short_desc": {
@@ -1472,7 +1472,7 @@
           "message": "PDF 中數字的千分位分隔符號；預設為 `,`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.RGVjaW1hbFNlcGFyYXRvcg.display_name": {
-          "source": "Decimal Separator",
+          "source": "Decimal separator",
           "message": "小數點分隔符號"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.RGVjaW1hbFNlcGFyYXRvcg.short_desc": {
@@ -1532,7 +1532,7 @@
           "message": "設為 `True` 以建立符合 PDF/A-1b 的文件，供長期封存"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "儲存檔案"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -1544,7 +1544,7 @@
           "message": "設為 `True` 以讓 ConvertAPI 儲存輸出檔案，並為每個檔案傳回下載 `Url`；檔案會保存在加密的暫存空間中，最長 **3 小時**。\n\n若為 `False`（預設），輸出檔案會以 `FileData` 形式包含在回應中傳回，且不會儲存任何內容。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "輸出檔案名稱"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZV9uYW1l.short_desc": {
@@ -1568,7 +1568,7 @@
           "message": "轉換逾時秒數，範圍為 `10` 到 `1200`；若未設定，則套用轉換器的預設值，例如 Office 文件為 `900`，網頁為 `120`。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "轉換器參數"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.cGFyYW1ldGVycw.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "要轉換的檔案；請提供此項或來源 URL。\n\n檔案會在請求中傳送至 ConvertAPI；檔案名稱的副檔名必須與轉換器的來源格式相符。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1736,7 +1736,7 @@
           "message": "要轉換之檔案的 URL；ConvertAPI 會從此 URL 下載檔案。\n\n**範例**：`https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
+          "source": "Page range",
           "message": "頁面範圍"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFnZVJhbmdl.short_desc": {
@@ -1748,7 +1748,7 @@
           "message": "要轉換的頁面，以範圍或以逗號分隔的清單表示。\n\n**範例**：`1-10` 或 `1,2,5`；預設會轉換所有頁面"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "開啟密碼"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFzc3dvcmQ.short_desc": {
@@ -1760,7 +1760,7 @@
           "message": "開啟受保護簡報的密碼"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydEhpZGRlblNsaWRlcw.display_name": {
-          "source": "Convert Hidden Slides",
+          "source": "Convert hidden slides",
           "message": "轉換隱藏的投影片"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydEhpZGRlblNsaWRlcw.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "設為 `True` 以在 PDF 中包含隱藏的投影片"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
+          "source": "Include metadata",
           "message": "包含中繼資料"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.short_desc": {
@@ -1784,7 +1784,7 @@
           "message": "設為 `False` 以不包含文件中繼資料，例如標題、作者和關鍵字；預設會包含"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.display_name": {
-          "source": "Convert Speaker Notes",
+          "source": "Convert speaker notes",
           "message": "轉換講者備忘稿"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "不轉換講者備忘稿（預設）"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlNlcGFyYXRlUGFnZQ.display_name": {
-          "source": "Convert to Separate Page",
+          "source": "Convert to separate page",
           "message": "轉換為獨立頁面"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlNlcGFyYXRlUGFnZQ.desc": {
@@ -1812,7 +1812,7 @@
           "message": "將每張投影片的備忘稿放在獨立頁面"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlBhZ2VDb21tZW50cw.display_name": {
-          "source": "Convert to Page Comments",
+          "source": "Convert to page comments",
           "message": "轉換為頁面註解"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlBhZ2VDb21tZW50cw.desc": {
@@ -1820,7 +1820,7 @@
           "message": "將備忘稿轉為頁面註解"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.RW1iZWRGb250cw.display_name": {
-          "source": "Embed Fonts",
+          "source": "Embed fonts",
           "message": "內嵌字型"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.RW1iZWRGb250cw.short_desc": {
@@ -1844,7 +1844,7 @@
           "message": "設為 `True` 以建立符合 PDF/A-3a 的文件，供長期封存"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "儲存檔案"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -1856,7 +1856,7 @@
           "message": "設為 `True` 以讓 ConvertAPI 儲存輸出檔案，並為每個檔案傳回下載 `Url`；檔案會保存在加密的暫存空間中，最長 **3 小時**。\n\n若為 `False`（預設），輸出檔案會以 `FileData` 形式包含在回應中傳回，且不會儲存任何內容。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "輸出檔案名稱"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZV9uYW1l.short_desc": {
@@ -1880,7 +1880,7 @@
           "message": "轉換逾時秒數，範圍為 `10` 到 `1200`；若未設定，則套用轉換器的預設值，例如 Office 文件為 `900`，網頁為 `120`。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "轉換器參數"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.cGFyYW1ldGVycw.short_desc": {
@@ -1928,7 +1928,7 @@
           "message": "要轉換的檔案；請提供此項或來源 URL。\n\n檔案會在請求中傳送至 ConvertAPI；檔案名稱的副檔名必須與轉換器的來源格式相符。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2048,7 +2048,7 @@
           "message": "檔案名稱"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
+          "source": "Page range",
           "message": "頁面範圍"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVJhbmdl.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "要轉換的頁面，以範圍或以逗號分隔的清單表示。\n\n**範例**：`1-10` 或 `1,2,5`；預設會轉換所有頁面"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFVzZXJuYW1l.display_name": {
-          "source": "Authentication User Name",
+          "source": "Authentication user name",
           "message": "驗證使用者名稱"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFVzZXJuYW1l.short_desc": {
@@ -2072,7 +2072,7 @@
           "message": "受 HTTP 驗證保護之網頁的使用者名稱"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFBhc3N3b3Jk.display_name": {
-          "source": "Authentication Password",
+          "source": "Authentication password",
           "message": "驗證密碼"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFBhc3N3b3Jk.short_desc": {
@@ -2096,7 +2096,7 @@
           "message": "隨網頁請求傳送的 Cookie，以分號分隔。\n\n**範例**：`name1=value1; name2=value2`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGVhZGVycw.display_name": {
-          "source": "HTTP Headers",
+          "source": "HTTP headers",
           "message": "HTTP 標頭"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGVhZGVycw.short_desc": {
@@ -2108,7 +2108,7 @@
           "message": "隨網頁請求傳送的自訂 HTTP 標頭，以 `|` 分隔的 `name:value` 配對表示。\n\n**範例**：`Accept-Language:de|Cache-Control:no-cache`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QWRCbG9jaw.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "封鎖廣告"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QWRCbG9jaw.short_desc": {
@@ -2120,7 +2120,7 @@
           "message": "設為 `True` 以封鎖網頁上的廣告"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29va2llQ29uc2VudEJsb2Nr.display_name": {
-          "source": "Remove Cookie Warnings",
+          "source": "Remove cookie warnings",
           "message": "移除 Cookie 警告"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29va2llQ29uc2VudEJsb2Nr.short_desc": {
@@ -2132,7 +2132,7 @@
           "message": "設為 `True` 以嘗試移除網頁上的 Cookie 同意警告"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.V2FpdEVsZW1lbnQ.display_name": {
-          "source": "Wait for Element",
+          "source": "Wait for element",
           "message": "等待元素"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.V2FpdEVsZW1lbnQ.short_desc": {
@@ -2168,7 +2168,7 @@
           "message": "開始轉換前要套用至網頁的 CSS"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGlkZUVsZW1lbnRz.display_name": {
-          "source": "Hide Elements",
+          "source": "Hide elements",
           "message": "隱藏元素"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGlkZUVsZW1lbnRz.short_desc": {
@@ -2180,7 +2180,7 @@
           "message": "轉換期間要隱藏之元素的 CSS 選擇器。\n\n**範例**：`.banner, #chat`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.U2hvd0VsZW1lbnRz.display_name": {
-          "source": "Show Only Elements",
+          "source": "Show only elements",
           "message": "僅顯示元素"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.U2hvd0VsZW1lbnRz.short_desc": {
@@ -2192,7 +2192,7 @@
           "message": "轉換期間要顯示之元素的 CSS 選擇器；其他所有元素都會隱藏"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRXaWR0aA.display_name": {
-          "source": "Viewport Width",
+          "source": "Viewport width",
           "message": "檢視區寬度"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRXaWR0aA.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "瀏覽器檢視區的寬度（像素），範圍為 `200` 到 `4000`；預設為 `1366`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRIZWlnaHQ.display_name": {
-          "source": "Viewport Height",
+          "source": "Viewport height",
           "message": "檢視區高度"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRIZWlnaHQ.short_desc": {
@@ -2216,7 +2216,7 @@
           "message": "瀏覽器檢視區的高度（像素），範圍為 `200` 到 `4000`；預設為 `1024`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.display_name": {
-          "source": "Fixed Elements",
+          "source": "Fixed elements",
           "message": "固定元素"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.short_desc": {
@@ -2228,7 +2228,7 @@
           "message": "如何變更採用 CSS 固定定位的元素，使頁面適用於 PDF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.allowed-value.c3RyaW5nOmZpeGVk.display_name": {
-          "source": "Leave Unchanged",
+          "source": "Leave unchanged",
           "message": "保持不變"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.allowed-value.c3RyaW5nOmZpeGVk.desc": {
@@ -2260,7 +2260,7 @@
           "message": "元素會被隱藏"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXZvaWRCcmVha0VsZW1lbnRz.display_name": {
-          "source": "Avoid Page Breaks in Elements",
+          "source": "Avoid page breaks in elements",
           "message": "避免在元素內分頁"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXZvaWRCcmVha0VsZW1lbnRz.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "不得被分頁符號分割之元素的 CSS 選擇器"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtCZWZvcmVFbGVtZW50cw.display_name": {
-          "source": "Page Break Before Elements",
+          "source": "Page break before elements",
           "message": "在元素前分頁"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtCZWZvcmVFbGVtZW50cw.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "要在其前方插入分頁符號之元素的 CSS 選擇器"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtBZnRlckVsZW1lbnRz.display_name": {
-          "source": "Page Break After Elements",
+          "source": "Page break after elements",
           "message": "在元素後分頁"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtBZnRlckVsZW1lbnRz.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "要在其後方插入分頁符號之元素的 CSS 選擇器"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UmVzcGVjdFZpZXdwb3J0.display_name": {
-          "source": "Respect Viewport",
+          "source": "Respect viewport",
           "message": "遵循檢視區"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UmVzcGVjdFZpZXdwb3J0.short_desc": {
@@ -2412,7 +2412,7 @@
           "message": "Ledger"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZU9yaWVudGF0aW9u.display_name": {
-          "source": "Page Orientation",
+          "source": "Page orientation",
           "message": "頁面方向"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZU9yaWVudGF0aW9u.short_desc": {
@@ -2460,7 +2460,7 @@
           "message": "自訂頁面高度（公釐），範圍為 `10` 到 `30000`，會覆寫 `PageSize`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luVG9w.display_name": {
-          "source": "Top Margin",
+          "source": "Top margin",
           "message": "上邊距"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luVG9w.short_desc": {
@@ -2472,7 +2472,7 @@
           "message": "頁面上邊距（公釐）；預設為 `10`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luUmlnaHQ.display_name": {
-          "source": "Right Margin",
+          "source": "Right margin",
           "message": "右邊距"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luUmlnaHQ.short_desc": {
@@ -2484,7 +2484,7 @@
           "message": "頁面右邊距（公釐）；預設為 `10`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luQm90dG9t.display_name": {
-          "source": "Bottom Margin",
+          "source": "Bottom margin",
           "message": "下邊距"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luQm90dG9t.short_desc": {
@@ -2496,7 +2496,7 @@
           "message": "頁面下邊距（公釐）；預設為 `10`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luTGVmdA.display_name": {
-          "source": "Left Margin",
+          "source": "Left margin",
           "message": "左邊距"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luTGVmdA.short_desc": {
@@ -2556,7 +2556,7 @@
           "message": "設為 `False` 以停用頁面中的 JavaScript；預設為 `True`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVyc2lvbkRlbGF5.display_name": {
-          "source": "Conversion Delay",
+          "source": "Conversion delay",
           "message": "轉換延遲"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVyc2lvbkRlbGF5.short_desc": {
@@ -2568,7 +2568,7 @@
           "message": "頁面載入後、建立 PDF 前的延遲秒數，讓頁面完成載入；預設為 `0`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q3NzTWVkaWFUeXBl.display_name": {
-          "source": "CSS Media Type",
+          "source": "CSS media type",
           "message": "CSS 媒體類型"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q3NzTWVkaWFUeXBl.short_desc": {
@@ -2596,7 +2596,7 @@
           "message": "套用列印樣式的頁面"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TG9hZExhenlDb250ZW50.display_name": {
-          "source": "Load Lazy Content",
+          "source": "Load lazy content",
           "message": "載入延遲載入的內容"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TG9hZExhenlDb250ZW50.short_desc": {
@@ -2608,7 +2608,7 @@
           "message": "設為 `True` 以載入頁面中僅在變為可見時才會載入的影像"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "儲存檔案"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -2620,7 +2620,7 @@
           "message": "設為 `True` 以讓 ConvertAPI 儲存輸出檔案，並為每個檔案傳回下載 `Url`；檔案會保存在加密的暫存空間中，最長 **3 小時**。\n\n若為 `False`（預設），輸出檔案會以 `FileData` 形式包含在回應中傳回，且不會儲存任何內容。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "輸出檔案名稱"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZV9uYW1l.short_desc": {
@@ -2644,7 +2644,7 @@
           "message": "轉換逾時秒數，範圍為 `10` 到 `1200`；若未設定，則套用轉換器的預設值，例如 Office 文件為 `900`，網頁為 `120`。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "轉換器參數"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cGFyYW1ldGVycw.short_desc": {
@@ -2680,7 +2680,7 @@
           "message": "要轉換的檔案；請提供此項或來源 URL。\n\n檔案會在請求中傳送至 ConvertAPI；檔案名稱的副檔名必須與轉換器的來源格式相符。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2812,7 +2812,7 @@
           "message": "要轉換之檔案的 URL；ConvertAPI 會從此 URL 下載檔案。\n\n**範例**：`https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Zm9ybWF0.display_name": {
-          "source": "Image Format",
+          "source": "Image format",
           "message": "影像格式"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Zm9ybWF0.short_desc": {
@@ -2844,7 +2844,7 @@
           "message": "WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
+          "source": "Page range",
           "message": "頁面範圍"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFnZVJhbmdl.short_desc": {
@@ -2856,7 +2856,7 @@
           "message": "要轉換的頁面，以範圍或以逗號分隔的清單表示。\n\n**範例**：`1-10` 或 `1,2,5`；預設會轉換所有頁面"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "開啟密碼"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFzc3dvcmQ.short_desc": {
@@ -2868,7 +2868,7 @@
           "message": "開啟受保護 PDF 的密碼"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VSZXNvbHV0aW9u.display_name": {
-          "source": "Image Resolution",
+          "source": "Image resolution",
           "message": "影像解析度"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VSZXNvbHV0aW9u.short_desc": {
@@ -2916,7 +2916,7 @@
           "message": "影像的大小，以頁面在影像解析度下之大小的百分比表示，範圍為 `10` 到 `300`；會覆寫 `ImageWidth` 和 `ImageHeight`。\n\n**格式**：JPG、PNG 和 TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Rml0VG9TaXpl.display_name": {
-          "source": "Fit to Size",
+          "source": "Fit to size",
           "message": "縮放至指定大小"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Rml0VG9TaXpl.short_desc": {
@@ -2928,7 +2928,7 @@
           "message": "設為 `True` 以將影像縮放至 `ImageWidth` 和 `ImageHeight` 的範圍內並保持長寬比；這兩者都必須指定。\n\n**格式**：JPG、PNG 和 TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.U2NhbGVQcm9wb3J0aW9ucw.display_name": {
-          "source": "Scale Proportions",
+          "source": "Scale proportions",
           "message": "等比例縮放"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.U2NhbGVQcm9wb3J0aW9ucw.short_desc": {
@@ -2940,7 +2940,7 @@
           "message": "設為 `False` 以將影像縮放至 `ImageWidth` 和 `ImageHeight`，而不保持頁面的長寬比；預設會保持長寬比。\n\n**格式**：WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Um90YXRl.display_name": {
-          "source": "Rotate Pages",
+          "source": "Rotate pages",
           "message": "旋轉頁面"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Um90YXRl.short_desc": {
@@ -2980,7 +2980,7 @@
           "message": "旋轉 270°"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.display_name": {
-          "source": "Crop to Box",
+          "source": "Crop to box",
           "message": "裁切至頁面框"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.short_desc": {
@@ -2992,7 +2992,7 @@
           "message": "影像要裁切至的頁面框。\n\n**格式**：JPG、PNG 和 TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkJvdW5kaW5nQm94.display_name": {
-          "source": "Bounding Box",
+          "source": "Bounding box",
           "message": "邊界框"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkJvdW5kaW5nQm94.desc": {
@@ -3000,23 +3000,23 @@
           "message": "頁面的內容（預設）"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOlRyaW1Cb3g.display_name": {
-          "source": "Trim Box",
+          "source": "Trim box",
           "message": "剪裁框"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOk1lZGlhQm94.display_name": {
-          "source": "Media Box",
+          "source": "Media box",
           "message": "媒體框"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkFydEJveA.display_name": {
-          "source": "Art Box",
+          "source": "Art box",
           "message": "作品框"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkJsZWVkQm94.display_name": {
-          "source": "Bleed Box",
+          "source": "Bleed box",
           "message": "出血框"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.QmFja2dyb3VuZENvbG9y.display_name": {
-          "source": "Background Color",
+          "source": "Background color",
           "message": "背景顏色"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.QmFja2dyb3VuZENvbG9y.short_desc": {
@@ -3028,7 +3028,7 @@
           "message": "頁面透明處的影像背景顏色：可為顏色名稱、RGB 值或十六進位色碼，或使用 `transparent` 保留透明度；預設為 `white`。\n\n**範例**：`black`、`255,0,0` 或 `#FF0000`\n\n**格式**：JPG、PNG 和 TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.VHJhbnNwYXJlbnRDb2xvcg.display_name": {
-          "source": "Transparent Color",
+          "source": "Transparent color",
           "message": "透明色"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.VHJhbnNwYXJlbnRDb2xvcg.short_desc": {
@@ -3040,7 +3040,7 @@
           "message": "影像中要設為透明的顏色：可為顏色名稱、RGB 值（可加上 Alpha 值）或十六進位色碼。\n\n**範例**：`white`、`255,255,255` 或 `255,255,255,150`\n\n**格式**：WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VRdWFsaXR5.display_name": {
-          "source": "Image Quality",
+          "source": "Image quality",
           "message": "影像品質"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VRdWFsaXR5.short_desc": {
@@ -3052,7 +3052,7 @@
           "message": "影像的品質（百分比），範圍為 `10` 到 `100`；預設為 `75`。\n\n**格式**：JPG 和 WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JTcGFjZQ.display_name": {
-          "source": "Color Space",
+          "source": "Color space",
           "message": "色彩空間"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JTcGFjZQ.short_desc": {
@@ -3084,7 +3084,7 @@
           "message": "單色"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JNb2Rl.display_name": {
-          "source": "Color Mode",
+          "source": "Color mode",
           "message": "色彩模式"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JNb2Rl.short_desc": {
@@ -3116,7 +3116,7 @@
           "message": "黑白"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.display_name": {
-          "source": "Bit Depth",
+          "source": "Bit depth",
           "message": "位元深度"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.short_desc": {
@@ -3136,27 +3136,27 @@
           "message": "預設值"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjE.display_name": {
-          "source": "1 Bit",
+          "source": "1 bit",
           "message": "1 位元"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjI.display_name": {
-          "source": "2 Bits",
+          "source": "2 bits",
           "message": "2 位元"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjQ.display_name": {
-          "source": "4 Bits",
+          "source": "4 bits",
           "message": "4 位元"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjg.display_name": {
-          "source": "8 Bits",
+          "source": "8 bits",
           "message": "8 位元"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjE2.display_name": {
-          "source": "16 Bits",
+          "source": "16 bits",
           "message": "16 位元"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29tcHJlc3Npb25MZXZlbA.display_name": {
-          "source": "Compression Level",
+          "source": "Compression level",
           "message": "壓縮等級"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29tcHJlc3Npb25MZXZlbA.short_desc": {
@@ -3180,7 +3180,7 @@
           "message": "文字和圖形消除鋸齒時的子取樣框大小，範圍為 `0` 到 `8`；預設值 `8` 可呈現最佳的文字效果，較小的值則轉譯速度較快。\n\n**格式**：WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.TXVsdGlQYWdl.display_name": {
-          "source": "Multi-Page File",
+          "source": "Multi-page file",
           "message": "多頁檔案"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.TXVsdGlQYWdl.short_desc": {
@@ -3192,7 +3192,7 @@
           "message": "設為 `False` 以為每一頁建立一個 TIFF 檔案；預設會將所有頁面放在單一多頁 TIFF 檔案中。\n\n**格式**：TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "儲存檔案"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -3204,7 +3204,7 @@
           "message": "設為 `True` 以讓 ConvertAPI 儲存輸出檔案，並為每個檔案傳回下載 `Url`；檔案會保存在加密的暫存空間中，最長 **3 小時**。\n\n若為 `False`（預設），輸出檔案會以 `FileData` 形式包含在回應中傳回，且不會儲存任何內容。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "輸出檔案名稱"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZV9uYW1l.short_desc": {
@@ -3228,7 +3228,7 @@
           "message": "轉換逾時秒數，範圍為 `10` 到 `1200`；若未設定，則套用轉換器的預設值，例如 Office 文件為 `900`，網頁為 `120`。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "轉換器參數"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.cGFyYW1ldGVycw.short_desc": {
@@ -3264,7 +3264,7 @@
           "message": "接受多個輸入檔案之轉換器（例如 `pdf` 轉 `merge`、`images` 轉 `pdf` 或 `any` 轉 `zip`）要轉換的檔案。\n\n這些檔案會連同 `urls` 中提供的任何檔案，一併作為 `Files` 參數傳送。"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZXM.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZXM.field.Y29udGVudA.short_desc": {
@@ -3396,7 +3396,7 @@
           "message": "接受多個輸入檔案之轉換器（例如 `pdf` 轉 `merge`）要轉換的檔案 URL。\n\n這些 URL 會連同 `files` 中提供的任何檔案，一併作為 `Files` 參數傳送。"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "開啟密碼"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFzc3dvcmQ.short_desc": {
@@ -3408,7 +3408,7 @@
           "message": "用於開啟受保護 PDF 檔案的密碼"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.Qm9va21hcmtzVGFibGVPZkNvbnRlbnRz.display_name": {
-          "source": "Bookmarks Table of Contents",
+          "source": "Bookmarks table of contents",
           "message": "書籤目錄"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.Qm9va21hcmtzVGFibGVPZkNvbnRlbnRz.short_desc": {
@@ -3444,7 +3444,7 @@
           "message": "以中繼資料中的 PDF 標題命名的書籤"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UmVtb3ZlRHVwbGljYXRlRm9udHM.display_name": {
-          "source": "Remove Duplicate Fonts",
+          "source": "Remove duplicate fonts",
           "message": "移除重複字型"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UmVtb3ZlRHVwbGljYXRlRm9udHM.short_desc": {
@@ -3504,7 +3504,7 @@
           "message": "Legal"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFnZU9yaWVudGF0aW9u.display_name": {
-          "source": "Page Orientation",
+          "source": "Page orientation",
           "message": "頁面方向"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFnZU9yaWVudGF0aW9u.short_desc": {
@@ -3532,7 +3532,7 @@
           "message": "橫向"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.T3BlblBhZ2U.display_name": {
-          "source": "Open to Page",
+          "source": "Open to page",
           "message": "開啟至頁面"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.T3BlblBhZ2U.short_desc": {
@@ -3544,7 +3544,7 @@
           "message": "合併後 PDF 開啟時顯示的頁碼，範圍為 `1` 到 `3000`；預設為 `1`"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "儲存檔案"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -3556,7 +3556,7 @@
           "message": "設為 `True` 以讓 ConvertAPI 儲存輸出檔案，並為每個檔案傳回下載 `Url`；檔案會保存在加密的暫存空間中，最長 **3 小時**。\n\n若為 `False`（預設），輸出檔案會以 `FileData` 形式包含在回應中傳回，且不會儲存任何內容。"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "輸出檔案名稱"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZV9uYW1l.short_desc": {
@@ -3580,7 +3580,7 @@
           "message": "轉換逾時秒數，範圍為 `10` 到 `1200`；若未設定，則套用轉換器的預設值，例如 Office 文件為 `900`，網頁為 `120`。"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "轉換器參數"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.cGFyYW1ldGVycw.short_desc": {
@@ -3616,7 +3616,7 @@
           "message": "要轉換的檔案；請提供此項或來源 URL。\n\n檔案會在請求中傳送至 ConvertAPI；檔案名稱的副檔名必須與轉換器的來源格式相符。"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -3760,7 +3760,7 @@
           "message": "壓縮預設組合；若指定 `none` 以外的預設組合，其他壓縮參數會被忽略"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOm5vbmU.display_name": {
-          "source": "Not Set (Advanced Parameters)",
+          "source": "Not set (advanced parameters)",
           "message": "未設定（進階參數）"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOmxvc3NsZXNz.display_name": {
@@ -3768,27 +3768,27 @@
           "message": "無損"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Text (20 DPI Images)",
+          "source": "Text (20 DPI images)",
           "message": "文字（20 DPI 影像）"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOmFyY2hpdmU.display_name": {
-          "source": "Archive (40 DPI Images)",
+          "source": "Archive (40 DPI images)",
           "message": "封存（40 DPI 影像）"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOndlYg.display_name": {
-          "source": "Web (96 DPI Images)",
+          "source": "Web (96 DPI images)",
           "message": "網頁（96 DPI 影像）"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOmVib29r.display_name": {
-          "source": "Ebook (150 DPI Images)",
+          "source": "Ebook (150 DPI images)",
           "message": "電子書（150 DPI 影像）"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOnByaW50ZXI.display_name": {
-          "source": "Printer (300 DPI Images)",
+          "source": "Printer (300 DPI images)",
           "message": "印表機（300 DPI 影像）"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "開啟密碼"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UGFzc3dvcmQ.short_desc": {
@@ -3800,7 +3800,7 @@
           "message": "開啟受保護 PDF 的密碼"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VSZXNvbHV0aW9u.display_name": {
-          "source": "Image Resolution",
+          "source": "Image resolution",
           "message": "影像解析度"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VSZXNvbHV0aW9u.short_desc": {
@@ -3812,7 +3812,7 @@
           "message": "影像的最大解析度（DPI），範圍為 `10` 到 `800`；預設為 `150`"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VRdWFsaXR5.display_name": {
-          "source": "Image Quality",
+          "source": "Image quality",
           "message": "影像品質"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VRdWFsaXR5.short_desc": {
@@ -3824,7 +3824,7 @@
           "message": "影像的品質（百分比），範圍為 `10` 到 `100`；預設為 `80`"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRm9ybXM.display_name": {
-          "source": "Remove Forms",
+          "source": "Remove forms",
           "message": "移除表單"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRm9ybXM.short_desc": {
@@ -3836,7 +3836,7 @@
           "message": "設為 `True` 以移除 PDF 中的表單"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRHVwbGljYXRlcw.display_name": {
-          "source": "Remove Duplicates",
+          "source": "Remove duplicates",
           "message": "移除重複項目"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRHVwbGljYXRlcw.short_desc": {
@@ -3848,7 +3848,7 @@
           "message": "設為 `False` 以保留重複的字型和色彩描述檔；預設會移除"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlUGllY2VJbmZvcm1hdGlvbg.display_name": {
-          "source": "Remove Piece Information",
+          "source": "Remove piece information",
           "message": "移除片段資訊"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlUGllY2VJbmZvcm1hdGlvbg.short_desc": {
@@ -3860,7 +3860,7 @@
           "message": "設為 `False` 以保留片段資訊字典，即 Adobe Illustrator 或 Photoshop 等應用程式的私人資料；預設會移除"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRW1iZWRkZWRGaWxlcw.display_name": {
-          "source": "Remove Embedded Files",
+          "source": "Remove embedded files",
           "message": "移除內嵌檔案"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRW1iZWRkZWRGaWxlcw.short_desc": {
@@ -3872,7 +3872,7 @@
           "message": "設為 `False` 以保留內嵌檔案和附件；預設會移除"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlU3RydWN0dXJlSW5mb3JtYXRpb24.display_name": {
-          "source": "Remove Structure Information",
+          "source": "Remove structure information",
           "message": "移除結構資訊"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlU3RydWN0dXJlSW5mb3JtYXRpb24.short_desc": {
@@ -3884,7 +3884,7 @@
           "message": "設為 `False` 以保留文件的結構資訊；預設會移除"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlTWV0YWRhdGE.display_name": {
-          "source": "Remove Metadata",
+          "source": "Remove metadata",
           "message": "移除中繼資料"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlTWV0YWRhdGE.short_desc": {
@@ -3896,7 +3896,7 @@
           "message": "設為 `False` 以保留文件的 XMP 中繼資料；預設會移除"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlVW51c2VkUmVzb3VyY2Vz.display_name": {
-          "source": "Remove Unused Resources",
+          "source": "Remove unused resources",
           "message": "移除未使用的資源"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlVW51c2VkUmVzb3VyY2Vz.short_desc": {
@@ -3908,7 +3908,7 @@
           "message": "設為 `False` 以保留字型、影像和圖樣等未使用的資源；預設會移除"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.VW5lbWJlZEJhc2VGb250cw.display_name": {
-          "source": "Unembed Base Fonts",
+          "source": "Unembed base fonts",
           "message": "取消內嵌基本字型"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.VW5lbWJlZEJhc2VGb250cw.short_desc": {
@@ -3920,7 +3920,7 @@
           "message": "設為 `True` 以從 PDF 中移除內嵌的基本字型"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.U3Vic2V0RW1iZWRkZWRGb250cw.display_name": {
-          "source": "Subset Embedded Fonts",
+          "source": "Subset embedded fonts",
           "message": "內嵌字型子集"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.U3Vic2V0RW1iZWRkZWRGb250cw.short_desc": {
@@ -3932,7 +3932,7 @@
           "message": "設為 `True` 以僅保留內嵌字型中文件實際使用的字元"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.T3B0aW1pemU.display_name": {
-          "source": "Optimize Content",
+          "source": "Optimize content",
           "message": "最佳化內容"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.T3B0aW1pemU.short_desc": {
@@ -3968,7 +3968,7 @@
           "message": "設為 `True` 以保留 PDF 的 PDF/A 符合性"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "儲存檔案"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -3980,7 +3980,7 @@
           "message": "設為 `True` 以讓 ConvertAPI 儲存輸出檔案，並為每個檔案傳回下載 `Url`；檔案會保存在加密的暫存空間中，最長 **3 小時**。\n\n若為 `False`（預設），輸出檔案會以 `FileData` 形式包含在回應中傳回，且不會儲存任何內容。"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "輸出檔案名稱"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZV9uYW1l.short_desc": {
@@ -4004,7 +4004,7 @@
           "message": "轉換逾時秒數，範圍為 `10` 到 `1200`；若未設定，則套用轉換器的預設值，例如 Office 文件為 `900`，網頁為 `120`。"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "轉換器參數"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.cGFyYW1ldGVycw.short_desc": {

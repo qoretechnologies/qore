@@ -56,13 +56,13 @@ public class CloseMeetingDataType inherits HashDataType {
             },
             "starts_at": {
                 "type": StringOrNothingType,
-                "display_name": "Starts At",
+                "display_name": "Starts at",
                 "short_desc": "Meeting start time",
                 "desc": "The start time of the meeting (ISO 8601 format)",
             },
             "ends_at": {
                 "type": StringOrNothingType,
-                "display_name": "Ends At",
+                "display_name": "Ends at",
                 "short_desc": "Meeting end time",
                 "desc": "The end time of the meeting (ISO 8601 format)",
             },
@@ -98,7 +98,7 @@ public class CloseMeetingDataType inherits HashDataType {
             },
             "is_recurring": {
                 "type": BoolOrNothingType,
-                "display_name": "Is Recurring",
+                "display_name": "Is recurring",
                 "short_desc": "Whether the meeting is recurring",
                 "desc": "Whether this meeting is part of a recurring series",
             },

@@ -416,7 +416,7 @@
           "message": "Herramienta - resultado de invocación de herramienta"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "ID de llamada a herramienta"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.short_desc": {
@@ -428,7 +428,7 @@
           "message": "Requerido cuando `role` es `tool` — identifica cuál de los `tool_calls` anteriores del mensaje del asistente es el resultado que se está devolviendo."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "Llamadas a herramientas"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -440,7 +440,7 @@
           "message": "Lista de llamadas a herramientas emitidas por el asistente. Presente solo en mensajes del asistente que eligieron invocar una herramienta."
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.ZnVuY3Rpb24.display_name": {
-          "source": "Function Call",
+          "source": "Function call",
           "message": "Llamada a función"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.ZnVuY3Rpb24.short_desc": {
@@ -452,7 +452,7 @@
           "message": "Hash con `name` (cadena) y `arguments` (cadena codificada en JSON) que describen la función que el modelo desea invocar."
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.aWQ.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "ID de llamada a herramienta"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.aWQ.short_desc": {
@@ -536,7 +536,7 @@
           "message": "Restringe el muestreo a los K siguientes tokens más probables. Extensión específica de SGLang para la API de chat de OpenAI; útil para reducir el ruido de tokens de baja probabilidad. Establézcalo en `-1` u omítalo para deshabilitar."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "Penalización de frecuencia"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -548,7 +548,7 @@
           "message": "Penaliza los tokens en función de la frecuencia con la que ya han aparecido en la salida. Rango de `-2.0` a `2.0`. Los valores positivos reducen la repetición textual."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "Penalización de presencia"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -560,7 +560,7 @@
           "message": "Penaliza los tokens que ya han aparecido en la salida, independientemente de la frecuencia. Rango de `-2.0` a `2.0`. Los valores positivos fomentan la diversidad de temas."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Secuencias de parada"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.short_desc": {
@@ -596,7 +596,7 @@
           "message": "Lista de definiciones de herramientas que el modelo puede invocar. Cada entrada es un hash con un campo `type` (`function`) y un hash `function` que contiene `name`, `description` y un objeto JSON-schema `parameters`.\n\n**Ejemplo**:\n```\n[{type: \"function\", function: {\n  name: \"get_weather\",\n  description: \"Get the weather for a location\",\n  parameters: {type: \"object\", properties: {...}, required: [\"location\"]}\n}}]\n```"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Elección de herramienta"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -668,7 +668,7 @@
           "message": "Convierte entradas de texto en vectores de incrustación (embeddings) mediante el modelo SGLang local a través del endpoint `/v1/embeddings` compatible con OpenAI.\n\nEl servidor SGLang debe estar configurado con un modelo de incrustación (p. ej., `bge-m3`).\n\n**Casos de uso de ejemplo**:\n- Población de índices vectoriales RAG mediante inferencia local\n- Búsqueda semántica on-premise sin dependencia de la nube"
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.display_name": {
-          "source": "Input Text",
+          "source": "Input text",
           "message": "Texto de entrada"
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.short_desc": {
@@ -736,7 +736,7 @@
           "message": "Utiliza el endpoint nativo `/generate` de SGLang con decodificación restringida: se garantiza que el modelo emita una salida que coincida con un esquema JSON, un patrón de expresión regular o una gramática EBNF.\n\nEsto elimina los bucles de reintento comunes en la aplicación de esquemas al estilo OpenAI porque las restricciones se aplican en el paso de muestreo de tokens, no a posteriori.\n\n**Casos de uso de ejemplo**:\n- Extracción de campos tipados (facturas, recibos, contratos) con conformidad de esquema garantizada\n- Tareas de clasificación donde la salida debe ser exactamente una de N etiquetas\n- Generación de argumentos para llamadas a herramientas donde los argumentos deben coincidir con una estructura precisa\n\nProporcione exactamente uno de `json_schema`, `regex` o `ebnf` para restringir la salida."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dGV4dA.display_name": {
-          "source": "Prompt Text",
+          "source": "Prompt text",
           "message": "Texto del prompt"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dGV4dA.short_desc": {
@@ -748,7 +748,7 @@
           "message": "Los prompts sin procesar para enviar al modelo. Puede ser una sola cadena o una lista de cadenas para completación por lotes.\n\nA diferencia del endpoint de chat, `/generate` no aplica una plantilla de chat: el texto se tokeniza y se alimenta directamente al modelo. Incluya usted mismo cualquier marcador de rol o formato que el modelo espere.\n\n**Ejemplo**: `\"Extract the invoice number from: Invoice #INV-2026-0041 ...\"`"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.anNvbl9zY2hlbWE.display_name": {
-          "source": "JSON Schema Constraint",
+          "source": "JSON Schema constraint",
           "message": "Restricción de esquema JSON"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.anNvbl9zY2hlbWE.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Campo de conveniencia fusionado en `sampling_params.json_schema`.\n\nUn esquema JSON, serializado como cadena, con el que se garantiza que coincidirá la salida. SGLang aplica el esquema a nivel de muestreo de tokens, por lo que la salida es **siempre** un JSON válido que se ajusta al esquema: sin errores de análisis ni reintentos.\n\n**Ejemplo** (extraer el total de una factura):\n```\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"amount\": {\"type\": \"number\"},\n    \"currency\": {\"type\": \"string\"}\n  },\n  \"required\": [\"amount\", \"currency\"]\n}\n```\n\nMutuamente excluyente con `regex`, `ebnf` y `structural_tag`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmVnZXg.display_name": {
-          "source": "Regex Constraint",
+          "source": "Regex constraint",
           "message": "Restricción de expresión regular"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmVnZXg.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Campo de conveniencia fusionado en `sampling_params.regex`.\n\nUna expresión regular con la que se garantiza que coincidirá la salida generada. Útil para la extracción precisa de un solo valor (fechas, identificadores, clasificaciones).\n\n**Ejemplo** (clasificar exactamente como una de tres etiquetas):\n`\"^(positive|negative|neutral)$\"`\n\nMutuamente excluyente con `json_schema`, `ebnf` y `structural_tag`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.ZWJuZg.display_name": {
-          "source": "EBNF Grammar Constraint",
+          "source": "EBNF grammar constraint",
           "message": "Restricción de gramática EBNF"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.ZWJuZg.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Campo de conveniencia fusionado en `sampling_params.temperature`.\n\n- `0.0` — determinista (decodificación voraz; recomendado para tareas de extracción)\n- `0.7` — equilibrado\n- `1.0`+ — salida más variada"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bWF4X25ld190b2tlbnM.display_name": {
-          "source": "Max New Tokens",
+          "source": "Max new tokens",
           "message": "Máximo de tokens nuevos"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bWF4X25ld190b2tlbnM.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Campo de conveniencia fusionado en `sampling_params.max_new_tokens`. Número máximo de tokens a generar. Increméntelo para salidas de formato largo; redúzcalo para limitar el coste."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.display_name": {
-          "source": "Input Token IDs",
+          "source": "Input token IDs",
           "message": "ID de tokens de entrada"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Alternativa a `text`: pase directamente una lista pre-tokenizada de ID de tokens enteros. Útil cuando ya ha ejecutado el tokenizador usted mismo y desea omitir la re-tokenización. Proporcione exactamente uno de `text` o `input_ids`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.display_name": {
-          "source": "Sampling Parameters",
+          "source": "Sampling parameters",
           "message": "Parámetros de muestreo"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.short_desc": {
@@ -844,7 +844,7 @@
           "message": "Cuando es `True`, el servidor transmite la salida parcial como Server-Sent Events en lugar de devolver una sola respuesta. La mayoría de los flujos de acción esperan no transmisión; habilítelo solo cuando lo conecte a un consumidor de transmisión."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX2xvZ3Byb2I.display_name": {
-          "source": "Return Log Probabilities",
+          "source": "Return log probabilities",
           "message": "Devolver probabilidades logarítmicas"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX2xvZ3Byb2I.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Cuando es `True`, el `meta_info` de la respuesta incluye probabilidades logarítmicas por token. Útil para calibración y estimación de confianza; incrementa el tamaño de la respuesta."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bG9ncHJvYl9zdGFydF9sZW4.display_name": {
-          "source": "Log Probability Start Length",
+          "source": "Log probability start length",
           "message": "Longitud inicial de probabilidad logarítmica"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bG9ncHJvYl9zdGFydF9sZW4.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Desplazamiento de token en el que comienza el reporte de probabilidades logarítmicas. Utilice `-1` para reportar desde el primer token generado en adelante (habitual). No tiene efecto a menos que `return_logprob` sea `True`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dG9wX2xvZ3Byb2JzX251bQ.display_name": {
-          "source": "Top Log Probabilities Count",
+          "source": "Top log probabilities count",
           "message": "Recuento de probabilidades logarítmicas principales"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dG9wX2xvZ3Byb2JzX251bQ.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Para cada token generado, incluir los N tokens alternativos principales y sus probabilidades logarítmicas. No tiene efecto a menos que `return_logprob` sea `True`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX3RleHRfaW5fbG9ncHJvYnM.display_name": {
-          "source": "Return Text in Log Probabilities",
+          "source": "Return text in log probabilities",
           "message": "Devolver texto en probabilidades logarítmicas"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX3RleHRfaW5fbG9ncHJvYnM.short_desc": {

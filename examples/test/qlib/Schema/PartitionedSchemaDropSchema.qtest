@@ -1,0 +1,83 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o., all rights reserved
+# test-parallel: exclusive - a drop in one transaction fills the PostgreSQL server's shared lock table, which every session uses
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Schema
+%requires SqlUtil
+%requires QUnit
+%try-module pgsql
+%define NO_PGSQL
+%endtry
+%requires ../SqlUtil/PgsqlTestIsolation.qm
+
+%include PartitionedSchemaDropCommon.q
+
+%exec-class PartitionedSchemaDropSchemaTest
+
+#! A schema whose tables are partitioned with more partitions than the server's lock table allows in one transaction
+class PartitionedDropSchema inherits AbstractSchema {
+    constructor(AbstractDatasource ds) : AbstractSchema(ds) {
+    }
+
+    string getNameImpl() {
+        return "PartitionedDropSchema";
+    }
+
+    string getVersionImpl() {
+        return "1.0";
+    }
+
+    private *hash<auto> getTablesImpl() {
+        hash<auto> tables = {};
+        foreach string name in (PartitionedSchemaDropSchemaTest::SchemaTables) {
+            tables{name} = {
+                "columns": {
+                    "id": c_int(True),
+                    "d": c_date(True),
+                    "v": c_varchar(100),
+                },
+            };
+        }
+        return tables;
+    }
+}
+
+#! Dropping a schema of partitioned PostgreSQL tables stays within the server's default lock limits
+/** Split from PartitionedSchemaDrop.qtest so that each file stays within the time limit of a test on slow storage:
+    the drop commits a transaction for each partition, and each commit waits for a WAL flush (issue #8549)
+*/
+class PartitionedSchemaDropSchemaTest inherits PartitionedDropTestBase {
+    public {
+        const SchemaTables = ("psd_schema_a", "psd_schema_b");
+    }
+
+    constructor() : PartitionedDropTestBase("Dropping a schema of partitioned PostgreSQL tables",
+            "PartitionedSchemaDropSchema") {
+        addTestCase("a schema of partitioned tables is dropped a partition per transaction", \schemaDrop());
+        set_return_value(main());
+    }
+
+    schemaDrop() {
+        CountingDatasource ds = datasource();
+        # the two tables together exceed the budget in one transaction
+        *int above = partitionsAboveBudget(ds);
+        int partitions = above ? above / SchemaTables.size() : SmallPartitions;
+        on_exit cleanup(ds, SchemaTables);
+        foreach string name in (SchemaTables) {
+            createPartitionedTable(ds, name, partitions);
+        }
+
+        PartitionedDropSchema schema(ds);
+        int commits = ds.commits;
+        schema.drop(False, -1, False);
+        # each partition and each partitioned table is dropped in a transaction of its own
+        assertGe(SchemaTables.size() * (partitions + 1), ds.commits - commits,
+            "the schema is dropped a partition per transaction");
+
+        foreach string name in (SchemaTables) {
+            assertFalse(tableExists(ds, name), name + ": the partitioned table is dropped");
+            assertFalse(tableExists(ds, name + "_p0"), name + ": its partitions are dropped");
+        }
+    }
+}

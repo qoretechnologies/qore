@@ -400,7 +400,7 @@
           "message": "이슈의 우선순위"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWlzc3Vl.option.cHJpb3JpdHk.allowed-value.aW50OjA.display_name": {
-          "source": "No Priority",
+          "source": "No priority",
           "message": "우선순위 없음"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWlzc3Vl.option.cHJpb3JpdHk.allowed-value.aW50OjA.desc": {
@@ -512,7 +512,7 @@
           "message": "이슈에 연결할 라벨"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWlzc3Vl.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Issue",
+          "source": "Parent issue",
           "message": "상위 이슈"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWlzc3Vl.option.cGFyZW50SWQ.short_desc": {
@@ -608,7 +608,7 @@
           "message": "우선순위 수준별로 이슈 필터링"
         },
         "app.TGluZWFy.action.c2VhcmNoLWlzc3Vlcw.option.cHJpb3JpdHk.allowed-value.aW50OjA.display_name": {
-          "source": "No Priority",
+          "source": "No priority",
           "message": "우선순위 없음"
         },
         "app.TGluZWFy.action.c2VhcmNoLWlzc3Vlcw.option.cHJpb3JpdHk.allowed-value.aW50OjE.display_name": {
@@ -724,7 +724,7 @@
           "message": "이슈의 새 우선순위"
         },
         "app.TGluZWFy.action.dXBkYXRlLWlzc3Vl.option.cHJpb3JpdHk.allowed-value.aW50OjA.display_name": {
-          "source": "No Priority",
+          "source": "No priority",
           "message": "우선순위 없음"
         },
         "app.TGluZWFy.action.dXBkYXRlLWlzc3Vl.option.cHJpb3JpdHk.allowed-value.aW50OjA.desc": {
@@ -836,7 +836,7 @@
           "message": "이슈에 설정할 라벨(기존 라벨 대체)"
         },
         "app.TGluZWFy.action.dXBkYXRlLWlzc3Vl.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Issue",
+          "source": "Parent issue",
           "message": "상위 이슈"
         },
         "app.TGluZWFy.action.dXBkYXRlLWlzc3Vl.option.cGFyZW50SWQ.short_desc": {
@@ -1032,7 +1032,7 @@
           "message": "프로젝트의 계획된 시작일"
         },
         "app.TGluZWFy.action.Y3JlYXRlLXByb2plY3Q.option.dGFyZ2V0RGF0ZQ.display_name": {
-          "source": "Target Date",
+          "source": "Target date",
           "message": "목표일"
         },
         "app.TGluZWFy.action.Y3JlYXRlLXByb2plY3Q.option.dGFyZ2V0RGF0ZQ.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "사이클 이름"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWN5Y2xl.option.c3RhcnRzQXQ.display_name": {
-          "source": "Starts At",
+          "source": "Starts at",
           "message": "시작 일시"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWN5Y2xl.option.c3RhcnRzQXQ.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "사이클 시작일"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWN5Y2xl.option.ZW5kc0F0.display_name": {
-          "source": "Ends At",
+          "source": "Ends at",
           "message": "종료 일시"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWN5Y2xl.option.ZW5kc0F0.short_desc": {

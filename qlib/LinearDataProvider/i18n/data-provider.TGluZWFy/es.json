@@ -400,7 +400,7 @@
           "message": "La prioridad de la incidencia"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWlzc3Vl.option.cHJpb3JpdHk.allowed-value.aW50OjA.display_name": {
-          "source": "No Priority",
+          "source": "No priority",
           "message": "Sin prioridad"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWlzc3Vl.option.cHJpb3JpdHk.allowed-value.aW50OjA.desc": {
@@ -512,7 +512,7 @@
           "message": "Etiquetas para adjuntar a la incidencia"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWlzc3Vl.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Issue",
+          "source": "Parent issue",
           "message": "Incidencia principal"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWlzc3Vl.option.cGFyZW50SWQ.short_desc": {
@@ -608,7 +608,7 @@
           "message": "Filtrar incidencias por nivel de prioridad"
         },
         "app.TGluZWFy.action.c2VhcmNoLWlzc3Vlcw.option.cHJpb3JpdHk.allowed-value.aW50OjA.display_name": {
-          "source": "No Priority",
+          "source": "No priority",
           "message": "Sin prioridad"
         },
         "app.TGluZWFy.action.c2VhcmNoLWlzc3Vlcw.option.cHJpb3JpdHk.allowed-value.aW50OjE.display_name": {
@@ -724,7 +724,7 @@
           "message": "La nueva prioridad de la incidencia"
         },
         "app.TGluZWFy.action.dXBkYXRlLWlzc3Vl.option.cHJpb3JpdHk.allowed-value.aW50OjA.display_name": {
-          "source": "No Priority",
+          "source": "No priority",
           "message": "Sin prioridad"
         },
         "app.TGluZWFy.action.dXBkYXRlLWlzc3Vl.option.cHJpb3JpdHk.allowed-value.aW50OjA.desc": {
@@ -836,7 +836,7 @@
           "message": "Etiquetas que se van a establecer en la incidencia (reemplaza las etiquetas existentes)"
         },
         "app.TGluZWFy.action.dXBkYXRlLWlzc3Vl.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Issue",
+          "source": "Parent issue",
           "message": "Incidencia principal"
         },
         "app.TGluZWFy.action.dXBkYXRlLWlzc3Vl.option.cGFyZW50SWQ.short_desc": {
@@ -1032,7 +1032,7 @@
           "message": "La fecha de inicio planificada del proyecto"
         },
         "app.TGluZWFy.action.Y3JlYXRlLXByb2plY3Q.option.dGFyZ2V0RGF0ZQ.display_name": {
-          "source": "Target Date",
+          "source": "Target date",
           "message": "Fecha objetivo"
         },
         "app.TGluZWFy.action.Y3JlYXRlLXByb2plY3Q.option.dGFyZ2V0RGF0ZQ.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "El nombre del ciclo"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWN5Y2xl.option.c3RhcnRzQXQ.display_name": {
-          "source": "Starts At",
+          "source": "Starts at",
           "message": "Comienza el"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWN5Y2xl.option.c3RhcnRzQXQ.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "La fecha de inicio del ciclo"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWN5Y2xl.option.ZW5kc0F0.display_name": {
-          "source": "Ends At",
+          "source": "Ends at",
           "message": "Termina el"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWN5Y2xl.option.ZW5kc0F0.short_desc": {

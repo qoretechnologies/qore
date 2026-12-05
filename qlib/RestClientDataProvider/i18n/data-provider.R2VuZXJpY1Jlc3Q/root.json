@@ -148,8 +148,8 @@
           "message": "The URI path"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
-          "message": "Query Arguments"
+          "source": "Query arguments",
+          "message": "Query arguments"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cXVlcnlfYXJncw.short_desc": {
           "source": "Any query to include in the request",
@@ -956,8 +956,8 @@
           "message": "The token URL for OAuth2 flows; ignored for logins if the `token` option is set"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.display_name": {
-          "source": "OAuth2 token use Basic auth?",
-          "message": "OAuth2 token use Basic auth?"
+          "source": "OAuth2 token use basic auth?",
+          "message": "OAuth2 token use basic auth?"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.short_desc": {
           "source": "Send the client ID and secret as basic authorization",
@@ -1056,8 +1056,8 @@
           "message": "The type of `token` to use for the `Authorization` header; ignored if no `token` option is set"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b3BlbmFwaTM.display_name": {
-          "source": "OpenApi 3 Schema",
-          "message": "OpenApi 3 Schema"
+          "source": "OpenApi 3 schema",
+          "message": "OpenApi 3 schema"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b3BlbmFwaTM.short_desc": {
           "source": "Sets the location of an OpenApi 3 schema to use for the connection",

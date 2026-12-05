@@ -44,6 +44,10 @@
 #include <cstdint>
 
 #include "qore/intern/QoreTypeOwner.h"
+
+// defined in QoreTypeInfo.h; CodeUnit holds one by std::unique_ptr, so the header does not need its definition (the
+// destructor of CodeUnit is defined in QoreJIT.cpp)
+class QoreTypeRefSet;
 #include <thread>
 #include <queue>
 #include <condition_variable>
@@ -1149,6 +1153,11 @@ public:
     //! For tests: the number of code units in the JIT, once the pending releases are processed
     size_t dbgGetCodeUnitCount();
 
+    //! For tests: makes the record of the next code unit that \a owner (a Program) owns fail with std::bad_alloc
+    //! after the unit took the types that its code embeds and referenced the units that it links to (nullptr: off);
+    //! returns true if a failure armed before had not happened yet (issue #6419)
+    static bool dbgFailNextCodeUnitRecord(const void* owner);
+
     //! Test hook: returns the number of entries of the GDB JIT interface's list (qore#5772)
     /** Each linked object of the JIT is registered there while the debugger support is enabled, and unregistered when
         its code is removed (see QoreGdbJitDeregistrationPlugin in QoreJIT.cpp)
@@ -1337,7 +1346,23 @@ private:
         std::vector<CodeUnit*> deps;
         //! the owners and the units that reference this unit; protected by cache_mutex
         unsigned refs = 0;
+        //! the mortal derived types that the unit's code embeds, kept while the code is (issue #6419): a unit can
+        //! outlive the Program of its code
+        std::unique_ptr<QoreTypeRefSet> type_refs;
+        //! the next unit of kept_units
+        CodeUnit* kept_next = nullptr;
+
+        DLLLOCAL CodeUnit();
+        //! defined where QoreTypeRefSet is complete
+        DLLLOCAL ~CodeUnit();
+        DLLLOCAL CodeUnit(const CodeUnit&) = delete;
+        DLLLOCAL CodeUnit& operator=(const CodeUnit&) = delete;
     };
+    //! The units whose record failed for lack of memory (see addCodeUnitLocked()): no symbol or owner refers to them,
+    //! and their code, the types that it embeds and the units that it links to (CodeUnit::deps, still referenced)
+    //! stay until the JIT is released; a list linked by
+    //! CodeUnit::kept_next, so that adding a unit allocates nothing; protected by cache_mutex
+    CodeUnit* kept_units = nullptr;
     //! The unit that defines each recorded symbol; protected by cache_mutex
     std::unordered_map<std::string, CodeUnit*> symbol_units;
     //! The units that each owner (a Program or a specialization) references; protected by cache_mutex

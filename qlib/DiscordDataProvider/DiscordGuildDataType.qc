@@ -35,27 +35,27 @@ public class DiscordGuildDataType inherits HashDataType {
                 "desc": "The ID of the server (guild)",
             },
             "name": {
-                "display_name": "Server Name",
+                "display_name": "Server name",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The name of the server (guild)",
             },
             "icon": {
-                "display_name": "Icon Hash",
+                "display_name": "Icon hash",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Icon hash",
             },
             "owner": {
-                "display_name": "User Owned?",
+                "display_name": "User owned?",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Does the user own this server (guild)?",
             },
             "permissions": {
-                "display_name": "Server Permissions",
+                "display_name": "Server permissions",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Permission bitfield as a string",
             },
             "features": {
-                "display_name": "Server Features",
+                "display_name": "Server features",
                 "type": new ListDataType("DiscordGuildFeatures", StringType, True),
                 "desc": "List of enabled server (guild) features",
             },

@@ -245,7 +245,7 @@ public class BitbucketManifest {
 
         #! Overlay for a pull request in the selected repository
         const PullRequestOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Pull Request",
+            "display_name": "Pull request",
             "short_desc": "The pull request ID, as shown in the web UI",
             "ref_data": RefPullRequest,
             "depends_on": ("workspace", "repo_slug"),
@@ -266,7 +266,7 @@ public class BitbucketManifest {
 
         #! Overlay for the source branch of a pull request
         const SourceBranchOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Source Branch",
+            "display_name": "Source branch",
             "short_desc": "The branch holding the changes",
             "desc": "The branch holding the changes to merge.\n\n"
                 "Bitbucket declares this as a nested object; it is presented here as the branch name "
@@ -280,7 +280,7 @@ public class BitbucketManifest {
 
         #! Overlay for the destination branch of a pull request
         const DestinationBranchOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Destination Branch",
+            "display_name": "Destination branch",
             "short_desc": "The branch the changes are merged into",
             "desc": "The branch the changes are merged into; the repository's main branch when unset.\n\n"
                 "Bitbucket declares this as a nested object; it is presented here as the branch name "
@@ -357,7 +357,7 @@ public class BitbucketManifest {
 
         #! Overlay shared by the \c pagelen option of every listing action
         const PageLenOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Page Length",
+            "display_name": "Page length",
             "short_desc": "How many records to return, up to 100",
             "desc": "How many records to return in one request, up to Bitbucket's maximum of `100`.\n\n"
                 "`next` in the response is the URL of the following page; page on its presence rather "
@@ -456,7 +456,7 @@ public class BitbucketManifest {
                 "fields": {
                     "workspace": WorkspaceOverlay,
                     "repo_slug": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Repository Slug",
+                        "display_name": "Repository slug",
                         "short_desc": "The slug to create the repository at",
                         "desc": "The slug the repository is created at, which also decides its name",
                         "preselected": True,
@@ -934,7 +934,7 @@ public class BitbucketManifest {
                 "method": "GET",
                 "path": "/teams/{username}/search/code",
                 "operation_id": "searchTeam",
-                "display_name": "Search code in a Team's repositories",
+                "display_name": "Search code in a team's repositories",
                 "short_desc": "Search the code in a team's repositories (deprecated by Bitbucket)",
                 "desc": "Searches the code in a team's repositories.\n\n"
                     "**Bitbucket has replaced teams with workspaces**, and this endpoint is deprecated; "
@@ -974,7 +974,7 @@ public class BitbucketManifest {
                 "fields": {
                     "sort": SortOverlay,
                     "administrator": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Administrator Only",
+                        "display_name": "Administrator only",
                         "short_desc": "Return only workspaces the credential administers",
                     },
                 },

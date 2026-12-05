@@ -57,39 +57,39 @@ public class SquareCatalogItemDataType inherits HashDataType {
             },
             "is_deleted": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Deleted",
+                "display_name": "Is deleted",
                 "short_desc": "Whether the object is deleted",
                 "desc": "Whether this catalog object has been deleted",
             },
             "present_at_all_locations": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Present at All Locations",
+                "display_name": "Present at all locations",
                 "short_desc": "Available at all locations",
                 "desc": "Whether this catalog object is present at all locations",
             },
             "present_at_location_ids": {
                 "type": AutoListOrNothingType,
-                "display_name": "Present At Locations",
+                "display_name": "Present at locations",
                 "short_desc": "Locations where available",
                 "desc": "List of location IDs where this catalog object is present",
             },
             "item_data": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Item Data",
+                "display_name": "Item data",
                 "short_desc": "Item-specific data",
                 "desc": "Item-specific data (hash with name, description, abbreviation, "
                     "category_id, variations, product_type, etc.). Only present for ITEM type.",
             },
             "item_variation_data": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Item Variation Data",
+                "display_name": "Item variation data",
                 "short_desc": "Item variation data",
                 "desc": "Item variation data (hash with item_id, name, sku, pricing_type, "
                     "price_money, etc.). Only present for ITEM_VARIATION type.",
             },
             "category_data": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Category Data",
+                "display_name": "Category data",
                 "short_desc": "Category-specific data",
                 "desc": "Category-specific data (hash with name). Only present for CATEGORY type.",
             },

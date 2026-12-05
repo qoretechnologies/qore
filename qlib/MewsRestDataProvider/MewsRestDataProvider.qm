@@ -82,7 +82,7 @@ module MewsRestDataProvider {
             "action_code": DPAT_FIND,
             "options": {
                 "ClosedUtcStart": <ActionOptionInfo>{
-                    "display_name": "Closed Date Start",
+                    "display_name": "Closed date start",
                     "short_desc": "The earliest date and time of the closed date",
                     "desc": "The earliest date and time of the closed date; i.e. `ClosedUtc` >= <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -91,7 +91,7 @@ module MewsRestDataProvider {
                     "preselected": True,
                 },
                 "ClosedUtcEnd": <ActionOptionInfo>{
-                    "display_name": "Closed Date End",
+                    "display_name": "Closed date end",
                     "short_desc": "The upper limit of the closed date (and time) range",
                     "desc": "The upper limit of the closed date (and time) range; i.e. `ClosedUtc` < <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -100,7 +100,7 @@ module MewsRestDataProvider {
                     "preselected": True,
                 },
                 "CreatedUtcStart": <ActionOptionInfo>{
-                    "display_name": "Created Date Start",
+                    "display_name": "Created date start",
                     "short_desc": "The earliest date and time of the updated date",
                     "desc": "The earliest date and time of the updated date; i.e. `CreatedUtc` >= <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -108,7 +108,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "CreatedUtcEnd": <ActionOptionInfo>{
-                    "display_name": "Updated Date End",
+                    "display_name": "Updated date end",
                     "short_desc": "The upper limit of the created date (and time) range",
                     "desc": "The upper limit of the created date (and time) range; i.e. `CreatedUtc` < <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -116,7 +116,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "UpdatedUtcStart": <ActionOptionInfo>{
-                    "display_name": "Updated Date Start",
+                    "display_name": "Updated date start",
                     "short_desc": "The earliest date and time of the updated date",
                     "desc": "The earliest date and time of the updated date; i.e. `UpdatedUtc` >= <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -124,7 +124,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "UpdatedUtcEnd": <ActionOptionInfo>{
-                    "display_name": "Updated Date End",
+                    "display_name": "Updated date end",
                     "short_desc": "The upper limit of the updated date (and time) range",
                     "desc": "The upper limit of the updated date (and time) range; i.e. `UpdatedUtc` < <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -132,7 +132,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "ChargedUtcStart": <ActionOptionInfo>{
-                    "display_name": "Charged Date Start",
+                    "display_name": "Charged date start",
                     "short_desc": "The earliest date and time of the charged date",
                     "desc": "The earliest date and time of the charged date; i.e. `ChargedUtc` >= <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -140,7 +140,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "ChargedUtcEnd": <ActionOptionInfo>{
-                    "display_name": "Charged Date End",
+                    "display_name": "Charged date end",
                     "short_desc": "The upper limit of the charged date (and time) range",
                     "desc": "The upper limit of the charged date (and time) range; i.e. `ChargedUtc` < <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -148,7 +148,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "ConsumedUtcStart": <ActionOptionInfo>{
-                    "display_name": "Consumed Date Start",
+                    "display_name": "Consumed date start",
                     "short_desc": "The earliest date and time of the consumed date",
                     "desc": "The earliest date and time of the consumed date; i.e. `ConsumedUtc` >= <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -156,7 +156,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "ConsumedUtcEnd": <ActionOptionInfo>{
-                    "display_name": "Updated Date End",
+                    "display_name": "Updated date end",
                     "short_desc": "The upper limit of the consumed date (and time) range",
                     "desc": "The upper limit of the consumed date (and time) range; i.e. `UpdatedUtc` < <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -164,7 +164,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "CanceledUtcStart": <ActionOptionInfo>{
-                    "display_name": "Canceled Date Start",
+                    "display_name": "Canceled date start",
                     "short_desc": "The earliest date and time of the canceled date",
                     "desc": "The earliest date and time of the canceled date; i.e. `CanceledUtc` >= <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -172,7 +172,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "CanceledUtcEnd": <ActionOptionInfo>{
-                    "display_name": "Canceled Date End",
+                    "display_name": "Canceled date end",
                     "short_desc": "The upper limit of the canceled date (and time) range",
                     "desc": "The upper limit of the canceled date (and time) range; i.e. `CanceledUtc` < <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -196,7 +196,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "ServiceOrderId": <ActionOptionInfo>{
-                    "display_name": "Service Order ID",
+                    "display_name": "Service order ID",
                     "short_desc": "The service order ID(s) for the search",
                     "desc": "The service order ID(s) for the search",
                     "type": AbstractDataProviderTypeMap."list",
@@ -220,7 +220,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "AccountingState": <ActionOptionInfo>{
-                    "display_name": "Accounting State",
+                    "display_name": "Accounting state",
                     "short_desc": "The accounting state(s) for the search",
                     "desc": "The accounting state(s) for the search; `Open`, `Closed`, `Inactive`, or `Canceled`",
                     "type": AbstractDataProviderTypeMap."list",
@@ -228,7 +228,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "Type": <ActionOptionInfo>{
-                    "display_name": "Order Item Type",
+                    "display_name": "Order item type",
                     "short_desc": "The order item type(s) for the search",
                     "desc": "The order item type(s) for the search",
                     "type": AbstractDataProviderTypeMap."list",
@@ -244,7 +244,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "limit": <ActionOptionInfo>{
-                    "display_name": "Record Limit",
+                    "display_name": "Record limit",
                     "short_desc": "Maximum number of records to return",
                     "desc": "Maximum number of records to return",
                     "type": AbstractDataProviderTypeMap."int",
@@ -264,7 +264,7 @@ module MewsRestDataProvider {
             "action_code": DPAT_FIND,
             "options": {
                 "ClosedUtcStart": <ActionOptionInfo>{
-                    "display_name": "Closed Date Start",
+                    "display_name": "Closed date start",
                     "short_desc": "The earliest date and time of the closed date",
                     "desc": "The earliest date and time of the closed date; i.e. `ClosedUtc` >= <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -273,7 +273,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "ClosedUtcEnd": <ActionOptionInfo>{
-                    "display_name": "Closed Date End",
+                    "display_name": "Closed date end",
                     "short_desc": "The upper limit of the closed date (and time) range",
                     "desc": "The upper limit of the closed date (and time) range; i.e. `ClosedUtc` < <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -282,7 +282,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "CreatedUtcStart": <ActionOptionInfo>{
-                    "display_name": "Created Date Start",
+                    "display_name": "Created date start",
                     "short_desc": "The earliest date and time of the updated date",
                     "desc": "The earliest date and time of the updated date; i.e. `CreatedUtc` >= <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -290,7 +290,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "CreatedUtcEnd": <ActionOptionInfo>{
-                    "display_name": "Updated Date End",
+                    "display_name": "Updated date end",
                     "short_desc": "The upper limit of the created date (and time) range",
                     "desc": "The upper limit of the created date (and time) range; i.e. `CreatedUtc` < <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -298,7 +298,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "UpdatedUtcStart": <ActionOptionInfo>{
-                    "display_name": "Updated Date Start",
+                    "display_name": "Updated date start",
                     "short_desc": "The earliest date and time of the updated date",
                     "desc": "The earliest date and time of the updated date; i.e. `UpdatedUtc` >= <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -306,7 +306,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "UpdatedUtcEnd": <ActionOptionInfo>{
-                    "display_name": "Updated Date End",
+                    "display_name": "Updated date end",
                     "short_desc": "The upper limit of the updated date (and time) range",
                     "desc": "The upper limit of the updated date (and time) range; i.e. `UpdatedUtc` < <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -314,7 +314,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "ChargedUtcStart": <ActionOptionInfo>{
-                    "display_name": "Charged Date Start",
+                    "display_name": "Charged date start",
                     "short_desc": "The earliest date and time of the charged date",
                     "desc": "The earliest date and time of the charged date; i.e. `ChargedUtc` >= <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -322,7 +322,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "ChargedUtcEnd": <ActionOptionInfo>{
-                    "display_name": "Charged Date End",
+                    "display_name": "Charged date end",
                     "short_desc": "The upper limit of the charged date (and time) range",
                     "desc": "The upper limit of the charged date (and time) range; i.e. `ChargedUtc` < <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -330,7 +330,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "SettlementUtcStart": <ActionOptionInfo>{
-                    "display_name": "Settlement Date Start",
+                    "display_name": "Settlement date start",
                     "short_desc": "The earliest date and time of the settlement date",
                     "desc": "The earliest date and time of the settlement date; i.e. `SettlementUtc` >= <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -338,7 +338,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "SettlementUtcEnd": <ActionOptionInfo>{
-                    "display_name": "Settlement Date End",
+                    "display_name": "Settlement date end",
                     "short_desc": "The upper limit of the settlement date (and time) range",
                     "desc": "The upper limit of the settlement date (and time) range; i.e. `SettlementUtc` < <this date>",
                     "type": AbstractDataProviderTypeMap."date",
@@ -370,7 +370,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "AccountingState": <ActionOptionInfo>{
-                    "display_name": "Accounting State",
+                    "display_name": "Accounting state",
                     "short_desc": "The accounting state(s) for the search",
                     "desc": "The accounting state(s) for the search; `Open`, `Closed`, `Inactive`, or `Canceled`",
                     "type": AbstractDataProviderTypeMap."list",
@@ -378,7 +378,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "State": <ActionOptionInfo>{
-                    "display_name": "Payment State",
+                    "display_name": "Payment state",
                     "short_desc": "The payment state(s) for the search",
                     "desc": "The payment state(s) for the search; `Charged`, `Canceled`, `Pending`, `Failed`, or "
                         "`Verifying`",
@@ -395,7 +395,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "Type": <ActionOptionInfo>{
-                    "display_name": "Payment Type",
+                    "display_name": "Payment type",
                     "short_desc": "The payment type(s) for the search",
                     "desc": "The payment type(s) for the search",
                     "type": AbstractDataProviderTypeMap."list",
@@ -403,7 +403,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "limit": <ActionOptionInfo>{
-                    "display_name": "Record Limit",
+                    "display_name": "Record limit",
                     "short_desc": "Maximum number of records to return",
                     "desc": "Maximum number of records to return",
                     "type": AbstractDataProviderTypeMap."int",
@@ -440,7 +440,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "Email": <ActionOptionInfo>{
-                    "display_name": "EMail Address",
+                    "display_name": "EMail address",
                     "short_desc": "Search for customers with the given email address(es)",
                     "desc": "Search for customers with the given email address(es)",
                     "type": AbstractDataProviderTypeMap."list",
@@ -464,14 +464,14 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "LoyaltyCode": <ActionOptionInfo>{
-                    "display_name": "Loyalty Code",
+                    "display_name": "Loyalty code",
                     "short_desc": "Search for customers with the given loyalty code(s)",
                     "desc": "Search for customers with the given loyalty code(s)",
                     "type": AbstractDataProviderTypeMap."list",
                     "loc": "where",
                 },
                 "ActivityState": <ActionOptionInfo>{
-                    "display_name": "Activity State",
+                    "display_name": "Activity state",
                     "short_desc": "Search for customers with the given activity state(s)",
                     "desc": "Search for customers with the given activity state(s) (`Active` or `Deleted`)",
                     "type": AbstractDataProviderTypeMap."list",

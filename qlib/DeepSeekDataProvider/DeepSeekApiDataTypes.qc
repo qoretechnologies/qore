@@ -31,16 +31,16 @@ public class DeepSeekResponseContentDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "type": {
-                "display_name": "Content Type",
-                "short_desc": "Content Type",
+                "display_name": "Content type",
+                "short_desc": "Content type",
                 "desc": "Content Type.",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "input_text", "display_name": "Input Text"},
-                    <AllowedValueInfo>{"value": "output_text", "display_name": "Output Text"},
-                    <AllowedValueInfo>{"value": "input_image", "display_name": "Input Image"},
-                    <AllowedValueInfo>{"value": "reasoning_text", "display_name": "Reasoning Text"},
+                    <AllowedValueInfo>{"value": "input_text", "display_name": "Input text"},
+                    <AllowedValueInfo>{"value": "output_text", "display_name": "Output text"},
+                    <AllowedValueInfo>{"value": "input_image", "display_name": "Input image"},
+                    <AllowedValueInfo>{"value": "reasoning_text", "display_name": "Reasoning text"},
                 ),
             },
             "text": {
@@ -66,8 +66,8 @@ public class DeepSeekResponseContentDataType inherits HashDataType {
                 "allowed_values_creatable": True,
             },
             "detail": {
-                "display_name": "Image Detail",
-                "short_desc": "Image Detail",
+                "display_name": "Image detail",
+                "short_desc": "Image detail",
                 "desc": "Image processing quality; ignored when `file_id` is supplied.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
@@ -84,8 +84,8 @@ public class DeepSeekResponseContentDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*list",
             },
             "logprobs": {
-                "display_name": "Log Probabilities",
-                "short_desc": "Log Probabilities",
+                "display_name": "Log probabilities",
+                "short_desc": "Log probabilities",
                 "desc": "Preserved when reusing content from an earlier response.",
                 "type": AbstractDataProviderTypeMap."*list",
             },
@@ -157,21 +157,21 @@ public class DeepSeekFimRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "stop": {
-                "display_name": "Stop Sequences",
-                "short_desc": "Stop Sequences",
+                "display_name": "Stop sequences",
+                "short_desc": "Stop sequences",
                 "desc": "Up to 16 strings that stop generation before the matching sequence.",
                 "type": new QoreUnionDataType((AbstractDataProviderTypeMap."*string", new ListDataType("DeepSeekStopList", StringType),)),
                 "example_value": ("END",),
             },
             "echo": {
-                "display_name": "Echo Prompt",
-                "short_desc": "Echo Prompt",
+                "display_name": "Echo prompt",
+                "short_desc": "Echo prompt",
                 "desc": "Include the prompt in the returned text.",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "logprobs": {
-                "display_name": "Log Probabilities",
-                "short_desc": "Log Probabilities",
+                "display_name": "Log probabilities",
+                "short_desc": "Log probabilities",
                 "desc": "Number of alternative token probabilities from `0` to `20`.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
@@ -181,7 +181,7 @@ public class DeepSeekFimRequestDataType inherits HashDataType {
                 "desc": "Completed-response actions accept `False`. Use `DeepSeekLlmProvider` for streaming chat.",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": False, "display_name": "Complete Response"},
+                    <AllowedValueInfo>{"value": False, "display_name": "Complete response"},
                 ),
             },
         };
@@ -203,8 +203,8 @@ public class DeepSeekReasoningDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "effort": {
-                "display_name": "Reasoning Effort",
-                "short_desc": "Reasoning Effort",
+                "display_name": "Reasoning effort",
+                "short_desc": "Reasoning effort",
                 "desc": "Choose `none` to disable thinking; other values control reasoning effort.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
@@ -213,7 +213,7 @@ public class DeepSeekReasoningDataType inherits HashDataType {
                     <AllowedValueInfo>{"value": "low", "display_name": "Low"},
                     <AllowedValueInfo>{"value": "medium", "display_name": "Medium"},
                     <AllowedValueInfo>{"value": "high", "display_name": "High"},
-                    <AllowedValueInfo>{"value": "xhigh", "display_name": "Extra High"},
+                    <AllowedValueInfo>{"value": "xhigh", "display_name": "Extra high"},
                     <AllowedValueInfo>{"value": "max", "display_name": "Maximum"},
                 ),
             },
@@ -243,13 +243,13 @@ public class DeepSeekTextFormatDataType inherits HashDataType {
                 "required": True,
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "text", "display_name": "Text"},
-                    <AllowedValueInfo>{"value": "json_object", "display_name": "JSON Object"},
+                    <AllowedValueInfo>{"value": "json_object", "display_name": "JSON object"},
                     <AllowedValueInfo>{"value": "json_schema", "display_name": "JSON Schema"},
                 ),
             },
             "name": {
-                "display_name": "Schema Name",
-                "short_desc": "Schema Name",
+                "display_name": "Schema name",
+                "short_desc": "Schema name",
                 "desc": "Required for `json_schema` output.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "invoice",
@@ -319,14 +319,14 @@ public class DeepSeekResponseToolDataType inherits HashDataType {
                 "required": True,
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "function", "display_name": "Function"},
-                    <AllowedValueInfo>{"value": "custom", "display_name": "Custom Patch Tool"},
-                    <AllowedValueInfo>{"value": "web_search", "display_name": "Web Search"},
-                    <AllowedValueInfo>{"value": "web_search_2025_08_26", "display_name": "Web Search (2025-08-26)"},
+                    <AllowedValueInfo>{"value": "custom", "display_name": "Custom patch tool"},
+                    <AllowedValueInfo>{"value": "web_search", "display_name": "Web search"},
+                    <AllowedValueInfo>{"value": "web_search_2025_08_26", "display_name": "Web search (2025-08-26)"},
                 ),
             },
             "name": {
-                "display_name": "Function Name",
-                "short_desc": "Function Name",
+                "display_name": "Function name",
+                "short_desc": "Function name",
                 "desc": "Required for `function` tools; at most 128 letters, digits, underscores, or dashes. Use `apply_patch` for `custom` tools.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "lookup_order",
@@ -374,12 +374,12 @@ public class DeepSeekResponseInputDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "message", "display_name": "Message"},
-                    <AllowedValueInfo>{"value": "function_call", "display_name": "Function Call"},
-                    <AllowedValueInfo>{"value": "function_call_output", "display_name": "Function Call Output"},
-                    <AllowedValueInfo>{"value": "custom_tool_call", "display_name": "Custom Tool Call"},
-                    <AllowedValueInfo>{"value": "custom_tool_call_output", "display_name": "Custom Tool Call Output"},
+                    <AllowedValueInfo>{"value": "function_call", "display_name": "Function call"},
+                    <AllowedValueInfo>{"value": "function_call_output", "display_name": "Function call output"},
+                    <AllowedValueInfo>{"value": "custom_tool_call", "display_name": "Custom tool call"},
+                    <AllowedValueInfo>{"value": "custom_tool_call_output", "display_name": "Custom tool call output"},
                     <AllowedValueInfo>{"value": "reasoning", "display_name": "Reasoning"},
-                    <AllowedValueInfo>{"value": "web_search_call", "display_name": "Web Search Call"},
+                    <AllowedValueInfo>{"value": "web_search_call", "display_name": "Web search call"},
                 ),
             },
             "role": {
@@ -415,8 +415,8 @@ public class DeepSeekResponseInputDataType inherits HashDataType {
                 "example_value": "fc_123",
             },
             "name": {
-                "display_name": "Function Name",
-                "short_desc": "Function Name",
+                "display_name": "Function name",
+                "short_desc": "Function name",
                 "desc": "Function associated with a tool call.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "lookup_order",
@@ -429,38 +429,38 @@ public class DeepSeekResponseInputDataType inherits HashDataType {
                 "example_value": "{\"order_id\":\"123\"}",
             },
             "output": {
-                "display_name": "Tool Output",
-                "short_desc": "Tool Output",
+                "display_name": "Tool output",
+                "short_desc": "Tool output",
                 "desc": "Tool result text or image/text content parts.",
                 "type": new QoreUnionDataType((AbstractDataProviderTypeMap."*string", new ListDataType("DeepSeekResponseContentList", new DeepSeekResponseContentDataType()),)),
             },
             "input": {
-                "display_name": "Patch Input",
-                "short_desc": "Patch Input",
+                "display_name": "Patch input",
+                "short_desc": "Patch input",
                 "desc": "Patch text from an earlier `custom_tool_call`.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "*** Begin Patch\n*** End Patch",
             },
             "status": {
-                "display_name": "Item Status",
-                "short_desc": "Item Status",
+                "display_name": "Item status",
+                "short_desc": "Item status",
                 "desc": "Status returned by an earlier response item.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "in_progress", "display_name": "In Progress"},
+                    <AllowedValueInfo>{"value": "in_progress", "display_name": "In progress"},
                     <AllowedValueInfo>{"value": "completed", "display_name": "Completed"},
                     <AllowedValueInfo>{"value": "incomplete", "display_name": "Incomplete"},
                 ),
             },
             "action": {
-                "display_name": "Search Action",
-                "short_desc": "Search Action",
+                "display_name": "Search action",
+                "short_desc": "Search action",
                 "desc": "Pass back the complete `web_search_call` action to restore search results.",
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "summary": {
-                "display_name": "Reasoning Summary",
-                "short_desc": "Reasoning Summary",
+                "display_name": "Reasoning summary",
+                "short_desc": "Reasoning summary",
                 "desc": "May be carried over from a response. DeepSeek reads reasoning from `content` and ignores `summary`.",
                 "type": AbstractDataProviderTypeMap."*list",
             },
@@ -509,8 +509,8 @@ public class DeepSeekCreateResponseRequestDataType inherits HashDataType {
                 "example_value": "Respond as a customer support assistant.",
             },
             "max_output_tokens": {
-                "display_name": "Max Output Tokens",
-                "short_desc": "Max Output Tokens",
+                "display_name": "Max output tokens",
+                "short_desc": "Max output tokens",
                 "desc": "Maximum generated tokens, including reasoning. Check the selected model limits.",
                 "type": AbstractDataProviderTypeMap."*softint",
                 "example_value": 2048,
@@ -536,8 +536,8 @@ public class DeepSeekCreateResponseRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "text": {
-                "display_name": "Text Output",
-                "short_desc": "Text Output",
+                "display_name": "Text output",
+                "short_desc": "Text output",
                 "desc": "Choose plain text, JSON, or output matching a JSON Schema.",
                 "type": new DeepSeekTextConfigDataType(True),
             },
@@ -548,8 +548,8 @@ public class DeepSeekCreateResponseRequestDataType inherits HashDataType {
                 "type": new ListDataType("DeepSeekResponseToolDataTypeList", new DeepSeekResponseToolDataType(), True),
             },
             "tool_choice": {
-                "display_name": "Tool Choice",
-                "short_desc": "Tool Choice",
+                "display_name": "Tool choice",
+                "short_desc": "Tool choice",
                 "desc": "Choose a tool policy or provide a named function object to force a specific tool.",
                 "type": new QoreUnionDataType((AbstractDataProviderTypeMap."*string", AbstractDataProviderTypeMap."hash",)),
                 "allowed_values": (
@@ -561,8 +561,8 @@ public class DeepSeekCreateResponseRequestDataType inherits HashDataType {
                 "example_value": "auto",
             },
             "top_logprobs": {
-                "display_name": "Top Log Probabilities",
-                "short_desc": "Top Log Probabilities",
+                "display_name": "Top log probabilities",
+                "short_desc": "Top log probabilities",
                 "desc": "Number of token alternatives from `0` to `20`.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
@@ -579,7 +579,7 @@ public class DeepSeekCreateResponseRequestDataType inherits HashDataType {
                 "desc": "Completed-response actions accept `False`. Use `DeepSeekLlmProvider` for streaming chat.",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": False, "display_name": "Complete Response"},
+                    <AllowedValueInfo>{"value": False, "display_name": "Complete response"},
                 ),
             },
         };
@@ -629,8 +629,8 @@ public class DeepSeekListFilesRequestDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "after": {
-                "display_name": "After File",
-                "short_desc": "After File",
+                "display_name": "After file",
+                "short_desc": "After file",
                 "desc": "Return files after this cursor.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "required": False,
@@ -651,8 +651,8 @@ public class DeepSeekListFilesRequestDataType inherits HashDataType {
                 "desc": "Sort files by creation time.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "asc", "display_name": "Oldest First"},
-                    <AllowedValueInfo>{"value": "desc", "display_name": "Newest First"},
+                    <AllowedValueInfo>{"value": "asc", "display_name": "Oldest first"},
+                    <AllowedValueInfo>{"value": "desc", "display_name": "Newest first"},
                 ),
             },
             "purpose": {
@@ -661,7 +661,7 @@ public class DeepSeekListFilesRequestDataType inherits HashDataType {
                 "desc": "Purpose.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "user_data", "display_name": "User Data"},
+                    <AllowedValueInfo>{"value": "user_data", "display_name": "User data"},
                 ),
             },
         };
@@ -683,8 +683,8 @@ public class DeepSeekUploadFileRequestDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "file": {
-                "display_name": "Image File",
-                "short_desc": "Image File",
+                "display_name": "Image file",
+                "short_desc": "Image file",
                 "desc": "Named image with `name`, binary or base64 `content`, and optional `mime_type`. JPEG, PNG, GIF, or WebP; at most 64 MiB.",
                 "type": FileDataType,
                 "required": True,
@@ -697,12 +697,12 @@ public class DeepSeekUploadFileRequestDataType inherits HashDataType {
                 "required": True,
                 "default_value": "user_data",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "user_data", "display_name": "User Data"},
+                    <AllowedValueInfo>{"value": "user_data", "display_name": "User data"},
                 ),
             },
             "expires_after_seconds": {
-                "display_name": "Expires After (Seconds)",
-                "short_desc": "Expires After (Seconds)",
+                "display_name": "Expires after (seconds)",
+                "short_desc": "Expires after (seconds)",
                 "desc": "Delete the file automatically after `3600` to `2592000` seconds. Omit to retain it.",
                 "type": AbstractDataProviderTypeMap."*softint",
                 "example_value": 86400,
@@ -753,39 +753,39 @@ public class DeepSeekModelDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "context_window": {
-                "display_name": "Context Window",
+                "display_name": "Context window",
                 "short_desc": "The maximum number of tokens in the context",
                 "desc": "The maximum number of tokens the model accepts in its context, including the input and "
                     "the output.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "max_output_tokens": {
-                "display_name": "Maximum Output Tokens",
+                "display_name": "Maximum output tokens",
                 "short_desc": "The maximum number of tokens in a response",
                 "desc": "The maximum number of tokens the model can generate in a response.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "input_modalities": {
-                "display_name": "Input Modalities",
+                "display_name": "Input modalities",
                 "short_desc": "The kinds of input the model accepts",
                 "desc": "The kinds of input the model accepts, for example `text` and `image`.",
                 "type": AbstractDataProviderTypeMap."*list",
             },
             "output_modalities": {
-                "display_name": "Output Modalities",
+                "display_name": "Output modalities",
                 "short_desc": "The kinds of output the model generates",
                 "desc": "The kinds of output the model generates, for example `text`.",
                 "type": AbstractDataProviderTypeMap."*list",
             },
             "effort": {
-                "display_name": "Reasoning Effort",
+                "display_name": "Reasoning effort",
                 "short_desc": "The reasoning effort levels the model supports",
                 "desc": "The reasoning effort levels the model supports: `supported_levels` lists the levels and "
                     "`default_level` gives the level used when a request does not set one.",
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "api_capabilities": {
-                "display_name": "API Capabilities",
+                "display_name": "API capabilities",
                 "short_desc": "Model behavior specific to each supported API",
                 "desc": "Model behavior specific to each supported API, keyed by the API name (for example "
                     "`anthropic_messages`).",
@@ -848,25 +848,25 @@ public class DeepSeekBalanceInfoDataType inherits HashDataType {
                 "desc": "Currency.",
                 "type": AbstractDataProviderTypeMap."string",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "CNY", "display_name": "Chinese Yuan"},
-                    <AllowedValueInfo>{"value": "USD", "display_name": "US Dollar"},
+                    <AllowedValueInfo>{"value": "CNY", "display_name": "Chinese yuan"},
+                    <AllowedValueInfo>{"value": "USD", "display_name": "US dollar"},
                 ),
             },
             "total_balance": {
-                "display_name": "Total Balance",
-                "short_desc": "Total Balance",
+                "display_name": "Total balance",
+                "short_desc": "Total balance",
                 "desc": "Available credit as a decimal string.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "granted_balance": {
-                "display_name": "Granted Balance",
-                "short_desc": "Granted Balance",
+                "display_name": "Granted balance",
+                "short_desc": "Granted balance",
                 "desc": "Unexpired promotional credit as a decimal string.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "topped_up_balance": {
-                "display_name": "Purchased Balance",
-                "short_desc": "Purchased Balance",
+                "display_name": "Purchased balance",
+                "short_desc": "Purchased balance",
                 "desc": "Purchased credit as a decimal string.",
                 "type": AbstractDataProviderTypeMap."string",
             },
@@ -889,8 +889,8 @@ public class DeepSeekBalanceResponseDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "is_available": {
-                "display_name": "Credit Available",
-                "short_desc": "Credit Available",
+                "display_name": "Credit available",
+                "short_desc": "Credit available",
                 "desc": "Whether sufficient credit is available for inference.",
                 "type": AbstractDataProviderTypeMap."bool",
             },
@@ -934,8 +934,8 @@ public class DeepSeekFileDataType inherits HashDataType {
                 ),
             },
             "bytes": {
-                "display_name": "Size (Bytes)",
-                "short_desc": "Size (Bytes)",
+                "display_name": "Size (bytes)",
+                "short_desc": "Size (bytes)",
                 "desc": "Size (Bytes).",
                 "type": AbstractDataProviderTypeMap."int",
             },
@@ -957,7 +957,7 @@ public class DeepSeekFileDataType inherits HashDataType {
                 "desc": "Purpose.",
                 "type": AbstractDataProviderTypeMap."string",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "user_data", "display_name": "User Data"},
+                    <AllowedValueInfo>{"value": "user_data", "display_name": "User data"},
                 ),
             },
             "expires_at": {
@@ -1000,20 +1000,20 @@ public class DeepSeekListFilesResponseDataType inherits HashDataType {
                 "type": new ListDataType("DeepSeekFileDataTypeList", new DeepSeekFileDataType(), False),
             },
             "first_id": {
-                "display_name": "First File ID",
-                "short_desc": "First File ID",
+                "display_name": "First file ID",
+                "short_desc": "First file ID",
                 "desc": "First File ID.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "last_id": {
-                "display_name": "Last File ID",
-                "short_desc": "Last File ID",
+                "display_name": "Last file ID",
+                "short_desc": "Last file ID",
                 "desc": "Last File ID.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "has_more": {
-                "display_name": "More Files Available",
-                "short_desc": "More Files Available",
+                "display_name": "More files available",
+                "short_desc": "More files available",
                 "desc": "More Files Available.",
                 "type": AbstractDataProviderTypeMap."bool",
             },
@@ -1094,13 +1094,13 @@ public class DeepSeekFimChoiceDataType inherits HashDataType {
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "stop", "display_name": "Stop"},
                     <AllowedValueInfo>{"value": "length", "display_name": "Length"},
-                    <AllowedValueInfo>{"value": "content_filter", "display_name": "Content Filter"},
-                    <AllowedValueInfo>{"value": "insufficient_system_resource", "display_name": "Insufficient System Resource"},
+                    <AllowedValueInfo>{"value": "content_filter", "display_name": "Content filter"},
+                    <AllowedValueInfo>{"value": "insufficient_system_resource", "display_name": "Insufficient system resource"},
                 ),
             },
             "logprobs": {
-                "display_name": "Log Probabilities",
-                "short_desc": "Log Probabilities",
+                "display_name": "Log probabilities",
+                "short_desc": "Log probabilities",
                 "desc": "Log Probabilities.",
                 "type": AbstractDataProviderTypeMap."*hash",
             },
@@ -1134,7 +1134,7 @@ public class DeepSeekFimResponseDataType inherits HashDataType {
                 "desc": "Object Type.",
                 "type": AbstractDataProviderTypeMap."string",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "text_completion", "display_name": "Text Completion"},
+                    <AllowedValueInfo>{"value": "text_completion", "display_name": "Text completion"},
                 ),
             },
             "created": {
@@ -1162,8 +1162,8 @@ public class DeepSeekFimResponseDataType inherits HashDataType {
                 "type": new DeepSeekUsageDataType(True),
             },
             "system_fingerprint": {
-                "display_name": "System Fingerprint",
-                "short_desc": "System Fingerprint",
+                "display_name": "System fingerprint",
+                "short_desc": "System fingerprint",
                 "desc": "System Fingerprint.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -1187,13 +1187,13 @@ public class DeepSeekResponseOutputContentDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "type": {
-                "display_name": "Content Type",
-                "short_desc": "Content Type",
+                "display_name": "Content type",
+                "short_desc": "Content type",
                 "desc": "Content Type.",
                 "type": AbstractDataProviderTypeMap."string",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "output_text", "display_name": "Output Text"},
-                    <AllowedValueInfo>{"value": "reasoning_text", "display_name": "Reasoning Text"},
+                    <AllowedValueInfo>{"value": "output_text", "display_name": "Output text"},
+                    <AllowedValueInfo>{"value": "reasoning_text", "display_name": "Reasoning text"},
                 ),
             },
             "text": {
@@ -1209,8 +1209,8 @@ public class DeepSeekResponseOutputContentDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*list",
             },
             "logprobs": {
-                "display_name": "Log Probabilities",
-                "short_desc": "Log Probabilities",
+                "display_name": "Log probabilities",
+                "short_desc": "Log probabilities",
                 "desc": "Log Probabilities.",
                 "type": AbstractDataProviderTypeMap."*list",
             },
@@ -1242,9 +1242,9 @@ public class DeepSeekResponseOutputDataType inherits HashDataType {
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "message", "display_name": "Message"},
                     <AllowedValueInfo>{"value": "reasoning", "display_name": "Reasoning"},
-                    <AllowedValueInfo>{"value": "function_call", "display_name": "Function Call"},
-                    <AllowedValueInfo>{"value": "custom_tool_call", "display_name": "Custom Tool Call"},
-                    <AllowedValueInfo>{"value": "web_search_call", "display_name": "Web Search Call"},
+                    <AllowedValueInfo>{"value": "function_call", "display_name": "Function call"},
+                    <AllowedValueInfo>{"value": "custom_tool_call", "display_name": "Custom tool call"},
+                    <AllowedValueInfo>{"value": "web_search_call", "display_name": "Web search call"},
                 ),
             },
             "id": {
@@ -1259,7 +1259,7 @@ public class DeepSeekResponseOutputDataType inherits HashDataType {
                 "desc": "Status.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "in_progress", "display_name": "In Progress"},
+                    <AllowedValueInfo>{"value": "in_progress", "display_name": "In progress"},
                     <AllowedValueInfo>{"value": "completed", "display_name": "Completed"},
                     <AllowedValueInfo>{"value": "incomplete", "display_name": "Incomplete"},
                 ),
@@ -1286,8 +1286,8 @@ public class DeepSeekResponseOutputDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "name": {
-                "display_name": "Function Name",
-                "short_desc": "Function Name",
+                "display_name": "Function name",
+                "short_desc": "Function name",
                 "desc": "Function Name.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -1298,20 +1298,20 @@ public class DeepSeekResponseOutputDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "action": {
-                "display_name": "Search Action",
-                "short_desc": "Search Action",
+                "display_name": "Search action",
+                "short_desc": "Search action",
                 "desc": "Server-side web search details.",
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "summary": {
-                "display_name": "Reasoning Summary",
-                "short_desc": "Reasoning Summary",
+                "display_name": "Reasoning summary",
+                "short_desc": "Reasoning summary",
                 "desc": "Reasoning Summary.",
                 "type": AbstractDataProviderTypeMap."*list",
             },
             "input": {
-                "display_name": "Patch Input",
-                "short_desc": "Patch Input",
+                "display_name": "Patch input",
+                "short_desc": "Patch input",
                 "desc": "Patch text generated by the `apply_patch` custom tool.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -1336,14 +1336,14 @@ public class DeepSeekResponseUsageDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "input_tokens": {
-                "display_name": "Input Tokens",
-                "short_desc": "Input Tokens",
+                "display_name": "Input tokens",
+                "short_desc": "Input tokens",
                 "desc": "Input Tokens.",
                 "type": AbstractDataProviderTypeMap."int",
             },
             "output_tokens": {
-                "display_name": "Output Tokens",
-                "short_desc": "Output Tokens",
+                "display_name": "Output tokens",
+                "short_desc": "Output tokens",
                 "desc": "Output Tokens.",
                 "type": AbstractDataProviderTypeMap."int",
             },
@@ -1354,14 +1354,14 @@ public class DeepSeekResponseUsageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."int",
             },
             "input_tokens_details": {
-                "display_name": "Input Token Details",
-                "short_desc": "Input Token Details",
+                "display_name": "Input token details",
+                "short_desc": "Input token details",
                 "desc": "Includes the number of `cached_tokens`.",
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "output_tokens_details": {
-                "display_name": "Output Token Details",
-                "short_desc": "Output Token Details",
+                "display_name": "Output token details",
+                "short_desc": "Output token details",
                 "desc": "Includes the number of `reasoning_tokens`.",
                 "type": AbstractDataProviderTypeMap."*hash",
             },
@@ -1410,7 +1410,7 @@ public class DeepSeekCreateResponseDataType inherits HashDataType {
                 "desc": "Status.",
                 "type": AbstractDataProviderTypeMap."string",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "in_progress", "display_name": "In Progress"},
+                    <AllowedValueInfo>{"value": "in_progress", "display_name": "In progress"},
                     <AllowedValueInfo>{"value": "completed", "display_name": "Completed"},
                     <AllowedValueInfo>{"value": "incomplete", "display_name": "Incomplete"},
                     <AllowedValueInfo>{"value": "failed", "display_name": "Failed"},
@@ -1423,8 +1423,8 @@ public class DeepSeekCreateResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "incomplete_details": {
-                "display_name": "Incomplete Details",
-                "short_desc": "Incomplete Details",
+                "display_name": "Incomplete details",
+                "short_desc": "Incomplete details",
                 "desc": "Incomplete Details.",
                 "type": AbstractDataProviderTypeMap."*hash",
             },

@@ -46,7 +46,7 @@ public class UnbouncePageGroupsDataProvider inherits UnbounceDataProviderBase {
         #! Search options
         const SearchOptions = {
             "sub_account_id": <DataProviderOptionInfo>{
-                "display_name": "Sub Account ID",
+                "display_name": "Sub account ID",
                 "short_desc": "Sub-account to list page groups for",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "The sub-account ID to list page groups for. Required for listing",

@@ -41,8 +41,8 @@ typedef std::map<QoreParseOptions, const char*> rev_opt_map_t;
 class ParseOptionMap {
     friend class qore_parse_option_map_ops;
    private:
-      DLLLOCAL static opt_map_t map;
-      DLLLOCAL static rev_opt_map_t rmap;
+      DLLLOCAL static opt_map_t& map;
+      DLLLOCAL static rev_opt_map_t& rmap;
 
       // not implemented
       DLLLOCAL ParseOptionMap(const ParseOptionMap&);

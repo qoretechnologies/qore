@@ -41,7 +41,7 @@ public class HuggingFaceModelDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "modelId": {
-                "display_name": "Full Model ID",
+                "display_name": "Full model ID",
                 "short_desc": "Full model identifier",
                 "desc": "The full model identifier",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -59,7 +59,7 @@ public class HuggingFaceModelDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "lastModified": {
-                "display_name": "Last Modified",
+                "display_name": "Last modified",
                 "short_desc": "Last modification timestamp",
                 "desc": "Timestamp of the last modification",
                 "type": AbstractDataProviderTypeMap."*date",
@@ -77,7 +77,7 @@ public class HuggingFaceModelDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "pipeline_tag": {
-                "display_name": "Pipeline Tag",
+                "display_name": "Pipeline tag",
                 "short_desc": "Model pipeline/task type",
                 "desc": "The pipeline task type (e.g. `text-generation`, `text-classification`)",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -95,7 +95,7 @@ public class HuggingFaceModelDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "library_name": {
-                "display_name": "Library Name",
+                "display_name": "Library name",
                 "short_desc": "ML library name",
                 "desc": "The ML library used (e.g. `transformers`, `pytorch`)",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -115,13 +115,13 @@ public class HuggingFaceModelDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."auto",
             },
             "trendingScore": {
-                "display_name": "Trending Score",
+                "display_name": "Trending score",
                 "short_desc": "Trending score",
                 "desc": "The trending score of the model on Hugging Face Hub",
                 "type": AbstractDataProviderTypeMap."*float",
             },
             "createdAt": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "Timestamp when the model was created",
                 "type": AbstractDataProviderTypeMap."*date",

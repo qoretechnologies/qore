@@ -46,7 +46,7 @@ public class PdfCoReadBarcodeRequestDataType inherits HashDataType {
             },
             "type": {
                 "type": StringType,
-                "display_name": "Barcode Type",
+                "display_name": "Barcode type",
                 "short_desc": "Primary barcode type to detect",
                 "desc": "Primary barcode type to detect. Use `types` to detect more than one "
                     "type at once.",
@@ -56,7 +56,7 @@ public class PdfCoReadBarcodeRequestDataType inherits HashDataType {
             },
             "types": {
                 "type": new ListDataType("BarcodeTypeList", SoftStringType, True),
-                "display_name": "Additional Barcode Types",
+                "display_name": "Additional barcode types",
                 "short_desc": "Additional barcode types to detect alongside the primary type",
                 "desc": "Additional barcode types to detect alongside the primary `type`. "
                     "Sent to the API as a comma-separated string.",

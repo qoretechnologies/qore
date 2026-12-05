@@ -30,17 +30,17 @@ public class DiscordGatewayEventBaseDataType inherits HashDataType {
         #! Field descriptions
         const Fields = {
             "op": {
-                "display_name": "Gateway Opcode",
+                "display_name": "Gateway opcode",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "Gateway opcode, which indicates the payload type",
             },
             "s": {
-                "display_name": "Event Sequence",
+                "display_name": "Event sequence",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Sequence number of event used for resuming sessions and heartbeating",
             },
             "t": {
-                "display_name": "Event Name",
+                "display_name": "Event name",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The event name",
             },

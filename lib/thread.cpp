@@ -328,7 +328,9 @@ constinit thread_local std::atomic<size_t> q_thread_parse_stack_reserve_tls{QORE
 constinit thread_local std::atomic<size_t> q_thread_ir_lowering_stack_reserve_tls{QORE_IR_LOWERING_STACK_RESERVE};
 
 // default thread creation attribute
-QorePThreadAttr ta_default;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QorePThreadAttr> ta_default_storage;
+QorePThreadAttr& ta_default = ta_default_storage.value;
 
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreThreadList> thread_list_storage;
@@ -3222,7 +3224,9 @@ bool qore_thread_has_no_type_epoch() {
 }
 
 //! signals the entries of threads into the builtin waits (see dbg_type_wait_entered())
-static std::mutex qore_type_wait_entry_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_type_wait_entry_lock_storage;
+static std::mutex& qore_type_wait_entry_lock = qore_type_wait_entry_lock_storage.value;
 //! never destroyed, like the lock and the fork handler that recreates it in a child process (qore#8458)
 static QoreNeverDestroyed<std::condition_variable> qore_type_wait_entry_cond_storage;
 static std::condition_variable& qore_type_wait_entry_cond = qore_type_wait_entry_cond_storage.value;
@@ -3559,7 +3563,9 @@ void ThreadEntry::cleanup() {
 static constexpr uintptr_t QORE_CANCEL_WAKEUP_IDENT = 1;
 #elif !defined(__linux__)
 //! the write end of each pipe in use as a wakeup channel, indexed by its read end; changed under thread_list.lck
-static std::map<int, int> qore_cancel_wakeup_pipe_map;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::map<int, int>> qore_cancel_wakeup_pipe_map_storage;
+static std::map<int, int>& qore_cancel_wakeup_pipe_map = qore_cancel_wakeup_pipe_map_storage.value;
 #endif
 
 #ifndef __linux__
@@ -3811,6 +3817,21 @@ static bool qore_dbg_local_var_instantiation_fails(bool closure) {
 void qore_dbg_fail_local_var_instantiation(int64 n) {
     dbg_local_var_instantiation_countdown = n > 0 ? n : 0;
     dbg_local_var_failure_armed_by_test = true;
+}
+
+//! the variables that frames left on the local variable stack of this thread above their boundary (qore#8470)
+static thread_local int64 dbg_local_frame_boundary_leftovers = 0;
+//! the variables that frames left on the closure variable stack of this thread above their boundary (qore#8470)
+static thread_local int64 dbg_closure_frame_boundary_leftovers = 0;
+
+void qore_dbg_note_frame_boundary_leftover(bool closure) {
+    ++(closure ? dbg_closure_frame_boundary_leftovers : dbg_local_frame_boundary_leftovers);
+}
+
+void qore_dbg_take_frame_boundary_leftovers(int64& local, int64& closure) {
+    local = dbg_local_frame_boundary_leftovers;
+    closure = dbg_closure_frame_boundary_leftovers;
+    dbg_local_frame_boundary_leftovers = dbg_closure_frame_boundary_leftovers = 0;
 }
 
 void qore_dbg_take_local_var_instantiation_failures(int64& local, int64& closure) {
@@ -4119,7 +4140,9 @@ public:
 */
 static std::atomic<ThreadCleanupNode*> tcl_head{nullptr};
 //! Serializes the changes of the thread cleanup list; never held while a cleanup function runs
-static std::mutex tcl_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> tcl_lock_storage;
+static std::mutex& tcl_lock = tcl_lock_storage.value;
 //! The nodes unlinked from the list, one for each registration removed (also of a function and argument added more
 //! than once), never freed, as threads that are ending can still be on them (qore#8090)
 static ThreadCleanupNode* tcl_retired = nullptr;
@@ -5057,6 +5080,18 @@ void get_thread_local_lvalue(uint64_t serial, const QoreProgram* pgm, qore_progr
     lvar = &i->second.lv;
 }
 
+const QoreLValue<qore_gvar_ref_u>* find_thread_local_lvalue(uint64_t serial) {
+    assert(serial);
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return nullptr;
+    }
+    // only the thread changes its map and its values; another thread takes a value out of it only when the variable
+    // is deleted (see ThreadLocalVarRegistry), which the caller holds
+    tlvmap_t::const_iterator i = td->tlvmap.find(serial);
+    return i == td->tlvmap.end() ? nullptr : &i->second.lv;
+}
+
 const QoreProgram* qore_get_thread_local_var_owner(qore_program_id_t& pgm_id) {
     // a variable is created in the Program that parses or loads it
     const QoreProgram* pgm = getProgram();
@@ -5223,13 +5258,40 @@ int qore_reference_fast_resolution_enter(const QoreProgram* pgm, const lvalue_re
     return rc;
 }
 
-LocalVarValue* thread_instantiate_lvar() {
+LocalVarValue* thread_try_instantiate_lvar() noexcept {
     ThreadLocalProgramData* tlpd = thread_data.get()->tlpd;
-    assert(tlpd && "thread_instantiate_lvar called without tlpd - missing ProgramThreadCountContextHelper");
-    LocalVarValue* var = tlpd->lvstack.instantiate();
+    assert(tlpd && "thread_try_instantiate_lvar called without tlpd - missing ProgramThreadCountContextHelper");
+#ifdef DEBUG
+    // fails as the allocation of a new block of the stack does: the stack is unchanged (qore#8470)
+    if (__builtin_expect(dbg_local_var_instantiation_countdown != 0, 0)
+            && qore_dbg_local_var_instantiation_fails(false)) {
+        return nullptr;
+    }
+#endif
+    LocalVarValue* var = tlpd->lvstack.instantiateOrNull();
+    if (__builtin_expect(!var, 0)) {
+        return nullptr;
+    }
     // Set declaration order for proper cleanup ordering (issue #5168)
     var->setDeclOrder(tlpd->getNextVarOrder());
     return var;
+}
+
+int thread_fail_self_instantiation(ExceptionSink* xsink) noexcept {
+    qore_raise_allocation_failure(xsink, "the instantiation of self");
+    return -1;
+}
+
+int LocalVar::instantiateClosureSelf(QoreObject* value, ExceptionSink* xsink) const {
+    // the variable holds a reference of its own, which thread_instantiate_closure_var() releases if it cannot be
+    // created or published
+    QoreValue val(value->refSelf());
+    try {
+        thread_instantiate_closure_var(name.c_str(), typeInfo, val, true, read_only);
+    } catch (const std::bad_alloc&) {
+        return thread_fail_self_instantiation(xsink);
+    }
+    return 0;
 }
 
 LocalVarValue* thread_instantiate_lvar(QoreValue nval) {
@@ -5251,6 +5313,28 @@ LocalVarValue* thread_instantiate_lvar(QoreValue nval) {
     // Set declaration order for proper cleanup ordering (issue #5168)
     var->setDeclOrder(tlpd->getNextVarOrder());
     return var;
+}
+
+void qore_unwind_local_list_instantiation(const std::vector<LocalVar*>& locals, size_t count, QoreLocalListSkip skip,
+        ExceptionSink* xsink) {
+    assert(count <= locals.size());
+    // raised first, as by the unwinders of parameters, which can release values whose destructors raise exceptions
+    if (xsink) {
+        qore_raise_allocation_failure(xsink, "the instantiation of local variables");
+    }
+    // the local that failed (locals[count]) is not on the stack (LocalVar::instantiate()); they were instantiated with
+    // no value, so their release runs no code
+    for (size_t i = count; i; --i) {
+        LocalVar* lv = locals[i - 1];
+        if ((skip == QoreLocalListSkip::ClosureUse && lv->closureUse())
+                || (skip == QoreLocalListSkip::NullOrClosureUse && (!lv || lv->closureUse()))) {
+            continue;
+        }
+        lv->uninstantiate(xsink);
+    }
+    if (!xsink) {
+        throw;
+    }
 }
 
 ThreadLocalVariableData::Block* ThreadLocalVariableData::nextBlockOrNull() noexcept {
@@ -5321,6 +5405,13 @@ ClosureVarValue* thread_instantiate_closure_var(const char* n_id, const QoreType
     // created, it releases the value itself if it cannot be published (ThreadClosureVariableStack::instantiateNew())
     ClosureVarValue* cvv;
     try {
+#ifdef DEBUG
+        // fails as the creation of the variable does (qore#8470)
+        if (__builtin_expect(dbg_local_var_instantiation_countdown != 0, 0)
+                && qore_dbg_local_var_instantiation_fails(true)) {
+            throw std::bad_alloc();
+        }
+#endif
         cvv = new ClosureVarValue(n_id, typeInfo, nval, assign, read_only);
     } catch (...) {
         if (assign) {
@@ -6145,7 +6236,9 @@ public:
 };
 }
 
-static DbgStackParkState dbg_stack_park;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DbgStackParkState> dbg_stack_park_storage;
+static DbgStackParkState& dbg_stack_park = dbg_stack_park_storage.value;
 //! Set while dbg_read_stacks_at_frame() waits for a thread to park; checked on every push in DEBUG builds only
 static std::atomic<bool> dbg_stack_park_armed{false};
 

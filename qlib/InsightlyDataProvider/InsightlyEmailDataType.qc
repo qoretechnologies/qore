@@ -13,7 +13,7 @@ public class InsightlyEmailDataType inherits HashDataType {
                 "desc": "The unique identifier of the email",
             },
             "GMAIL_MESSAGE_ID": {
-                "type": SoftStringOrNothingType, "display_name": "Gmail Message ID",
+                "type": SoftStringOrNothingType, "display_name": "Gmail message ID",
                 "short_desc": "Gmail message identifier",
                 "desc": "The Gmail message ID if the email was synced from Gmail",
             },
@@ -50,7 +50,7 @@ public class InsightlyEmailDataType inherits HashDataType {
                 "short_desc": "Email format",
                 "desc": "The format of the email body",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "TEXT", "display_name": "Plain Text",
+                    <AllowedValueInfo>{"value": "TEXT", "display_name": "Plain text",
                         "desc": "Plain text format"},
                     <AllowedValueInfo>{"value": "HTML", "display_name": "HTML",
                         "desc": "HTML format"},
@@ -69,7 +69,7 @@ public class InsightlyEmailDataType inherits HashDataType {
             "EMAILLINKS": {
                 "type": new ListDataType("InsightlyEmailRespLinkList",
                     new InsightlyEmailLinkDataType(), True),
-                "display_name": "Email Links",
+                "display_name": "Email links",
                 "short_desc": "Related object links",
                 "desc": "A list of links to related objects",
             },

@@ -43,7 +43,7 @@ public class UnixTimestampType inherits AbstractDataProviderType {
         @since DataProvider 3.0
     */
     string getDisplayName() {
-        return "Unix Timestamp";
+        return "Unix timestamp";
     }
 
     #! Returns the type's short description

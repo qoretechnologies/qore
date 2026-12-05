@@ -44,7 +44,7 @@ public class ConstantContactUpdateEmailCampaignRequestDataType inherits HashData
             },
             "email_campaign_activities": {
                 "type": AutoListOrNothingType,
-                "display_name": "Campaign Activities",
+                "display_name": "Campaign activities",
                 "short_desc": "Campaign activity configurations",
                 "desc": "A list of email campaign activity objects to update",
             },

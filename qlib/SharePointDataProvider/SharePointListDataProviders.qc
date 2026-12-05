@@ -31,7 +31,7 @@ const ListSelect = "$select=id,name,displayName,description,webUrl,list,system,c
 #! Search options for listing lists
 public const SharePointListsSearchOptions = SiteIdSearchOption + {
     "include_system": <DataProviderOptionInfo>{
-        "display_name": "Include System Lists",
+        "display_name": "Include system lists",
         "short_desc": "Include SharePoint's own internal lists",
         "type": AbstractDataProviderTypeMap."*bool",
         "desc": "Include the lists SharePoint maintains for its own bookkeeping, such as "
@@ -40,7 +40,7 @@ public const SharePointListsSearchOptions = SiteIdSearchOption + {
         "default_value": False,
     },
     "include_document_libraries": <DataProviderOptionInfo>{
-        "display_name": "Include Document Libraries",
+        "display_name": "Include document libraries",
         "short_desc": "Include document libraries as well as record lists",
         "type": AbstractDataProviderTypeMap."*bool",
         "desc": "Include lists whose template is `documentLibrary`. A document library holds files "
@@ -153,7 +153,7 @@ public class SharePointCreateListRequestDataType inherits HashDataType {
     public {
         const Fields = SiteIdField + {
             "display_name": {
-                "display_name": "List Name",
+                "display_name": "List name",
                 "short_desc": "The name of the new list",
                 "desc": "The title of the list to create, as shown to users",
                 "type": AbstractDataProviderTypeMap."string",
@@ -176,12 +176,12 @@ public class SharePointCreateListRequestDataType inherits HashDataType {
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "genericList",
-                        "display_name": "Generic List",
+                        "display_name": "Generic list",
                         "desc": "An ordinary list of records",
                     },
                     <AllowedValueInfo>{
                         "value": "documentLibrary",
-                        "display_name": "Document Library",
+                        "display_name": "Document library",
                         "desc": "A library of files, reached with the file actions",
                     },
                     <AllowedValueInfo>{
@@ -328,7 +328,7 @@ public const SharePointColumnsSearchOptions = SiteIdSearchOption + {
         "depends_on": ("site_id",),
     },
     "writable_only": <DataProviderOptionInfo>{
-        "display_name": "Writable Only",
+        "display_name": "Writable only",
         "short_desc": "Return only columns that can be written",
         "type": AbstractDataProviderTypeMap."*bool",
         "desc": "Return only the columns that can be written. SharePoint maintains many read-only "

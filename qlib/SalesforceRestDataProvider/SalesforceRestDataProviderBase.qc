@@ -36,7 +36,7 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
                 "desc": "The Salesforce API version to use (`auto` = latest version available)",
             },
             "oauth2_auth_url": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Auth URL",
+                "display_name": "OAuth2 auth URL",
                 "short_desc": "The OAuth2 auth URL",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The URL for logging in, overrides the default value",
@@ -48,7 +48,7 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
                 "desc": "the Salesforce consumer key / OAuth2 client ID",
             },
             "oauth2_client_secret": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client Secret",
+                "display_name": "OAuth2 client secret",
                 "short_desc": "Sets the Salesforce consumer secret",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "the Salesforce.com consumer secret / OAuth2 client secret",
@@ -61,7 +61,7 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
                 "desc": "The URL for token acquisition, overrides the default value, used when logging in",
             },
             "oauth2_logout_url": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Revoke URL",
+                "display_name": "OAuth2 revoke URL",
                 "short_desc": "The OAuth2 token revoke URL",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The URL for token revocation, overrides the default value, used when logging out",

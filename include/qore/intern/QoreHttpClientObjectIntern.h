@@ -261,8 +261,8 @@ struct con_info {
     }
 };
 
-DLLLOCAL extern method_map_t method_map;
-DLLLOCAL extern strcase_set_t header_ignore;
+DLLLOCAL extern method_map_t& method_map;
+DLLLOCAL extern strcase_set_t& header_ignore;
 
 DLLLOCAL void do_redirect_event(Queue *event_queue, int64 id, const QoreStringNode* loc, const QoreStringNode* msg);
 DLLLOCAL void do_event(Queue* event_queue, int64 id, int event);

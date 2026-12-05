@@ -41,7 +41,7 @@ public class GorgiasCreateTicketMessageDataType inherits HashDataType {
             },
             "from_agent": {
                 "type": SoftBoolType,
-                "display_name": "From Agent",
+                "display_name": "From agent",
                 "short_desc": "Whether sent by agent",
                 "desc": "Whether the message is from an agent (`True`) or a customer (`False`). "
                     "Required field",
@@ -59,7 +59,7 @@ public class GorgiasCreateTicketMessageDataType inherits HashDataType {
             },
             "body_text": {
                 "type": StringOrNothingType,
-                "display_name": "Body Text",
+                "display_name": "Body text",
                 "short_desc": "Plain text body",
                 "desc": "The plain text body of the message. Provide either `body_text` or "
                     "`body_html`",
@@ -181,13 +181,13 @@ public class GorgiasCreateTicketRequestDataType inherits HashDataType {
             },
             "assignee_user": {
                 "type": new GorgiasAssigneeRefDataType(AutoHashOrNothingType),
-                "display_name": "Assignee User",
+                "display_name": "Assignee user",
                 "short_desc": "Assigned agent",
                 "desc": "The agent to assign to this ticket",
             },
             "assignee_team": {
                 "type": new GorgiasAssigneeRefDataType(AutoHashOrNothingType),
-                "display_name": "Assignee Team",
+                "display_name": "Assignee team",
                 "short_desc": "Assigned team",
                 "desc": "The team to assign to this ticket",
             },

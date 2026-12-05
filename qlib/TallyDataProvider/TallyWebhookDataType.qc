@@ -47,42 +47,42 @@ public class TallyWebhookDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*uri",
             },
             "signingSecret": {
-                "display_name": "Signing Secret",
+                "display_name": "Signing secret",
                 "short_desc": "Secret for payload signing",
                 "desc": "Optional secret used to sign webhook payloads for verification",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "httpHeaders": {
-                "display_name": "HTTP Headers",
+                "display_name": "HTTP headers",
                 "short_desc": "Custom HTTP headers",
                 "desc": "List of custom HTTP header objects (name/value pairs) sent with webhook "
                     "requests",
                 "type": new ListDataType(new TallyHttpHeaderDataType(), True),
             },
             "eventTypes": {
-                "display_name": "Event Types",
+                "display_name": "Event types",
                 "short_desc": "Subscribed event types",
                 "desc": "List of event types this webhook is subscribed to; the only valid value "
                     "is `FORM_RESPONSE`",
                 "type": new ListDataType(AbstractDataProviderTypeMap."string", True),
                 "element_allowed_values": (
-                    <AllowedValueInfo>{"value": "FORM_RESPONSE", "display_name": "Form Response"},
+                    <AllowedValueInfo>{"value": "FORM_RESPONSE", "display_name": "Form response"},
                 ),
             },
             "externalSubscriber": {
-                "display_name": "External Subscriber",
+                "display_name": "External subscriber",
                 "short_desc": "External subscriber identifier",
                 "desc": "Optional identifier for the external subscriber",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "isEnabled": {
-                "display_name": "Is Enabled",
+                "display_name": "Is enabled",
                 "short_desc": "Whether the webhook is active",
                 "desc": "`True` if the webhook is enabled and delivering events",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "lastSyncedAt": {
-                "display_name": "Last Synced At",
+                "display_name": "Last synced at",
                 "short_desc": "Last sync timestamp",
                 "desc": "Timestamp of the last successful webhook delivery",
                 "type": AbstractDataProviderTypeMap."*date",

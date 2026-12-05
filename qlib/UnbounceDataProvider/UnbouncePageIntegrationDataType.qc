@@ -36,7 +36,7 @@ public class UnbouncePageIntegrationDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "errors_count": {
-                "display_name": "Errors Count",
+                "display_name": "Errors count",
                 "short_desc": "Number of integration errors",
                 "desc": "The number of errors for this integration",
                 "type": SoftIntOrNothingType,

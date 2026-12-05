@@ -40,7 +40,7 @@ public class QoreRateOfChangeProcessor inherits AbstractAnalyticsProcessor {
         #! Constructor options
         const ConstructorOptions = AbstractAnalyticsProcessor::BaseConstructorOptions + {
             "smoothing": <DataProviderOptionInfo>{
-                "display_name": "Apply Smoothing",
+                "display_name": "Apply smoothing",
                 "short_desc": "Apply simple moving average smoothing before differentiation",
                 "desc": "When enabled, applies a simple moving average over the window "
                     "before computing derivatives, reducing noise in the rate of change; "

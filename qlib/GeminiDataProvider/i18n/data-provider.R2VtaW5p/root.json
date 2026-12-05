@@ -376,8 +376,8 @@
           "message": "A simple text prompt for single-turn generation. The provider automatically wraps this into the `contents` message format. Use this for simple requests; use `contents` instead for multi-turn conversations or multimodal input"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c3lzdGVtSW5zdHJ1Y3Rpb24.display_name": {
-          "source": "System Instruction",
-          "message": "System Instruction"
+          "source": "System instruction",
+          "message": "System instruction"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c3lzdGVtSW5zdHJ1Y3Rpb24.short_desc": {
           "source": "System instruction for the model",
@@ -412,8 +412,8 @@
           "message": "Ordered list of content parts that make up this message"
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pQ29udGVudFBhcnREYXRhVHlwZTpoYXNoPGF1dG8-I2JmMDU1YWY5ZTU3OGRmMjM2OTg1Y2RiMTI3ODMwYzllZDY2M2VhMGMwMWQ2ZTVmNTE0ZmFkNzU4YmZjZGJiM2Y.field.aW5saW5lX2RhdGE.display_name": {
-          "source": "Inline Data",
-          "message": "Inline Data"
+          "source": "Inline data",
+          "message": "Inline data"
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pQ29udGVudFBhcnREYXRhVHlwZTpoYXNoPGF1dG8-I2JmMDU1YWY5ZTU3OGRmMjM2OTg1Y2RiMTI3ODMwYzllZDY2M2VhMGMwMWQ2ZTVmNTE0ZmFkNzU4YmZjZGJiM2Y.field.aW5saW5lX2RhdGE.short_desc": {
           "source": "Inline media data",
@@ -488,8 +488,8 @@
           "message": "Content from the model"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.display_name": {
-          "source": "Generation Config",
-          "message": "Generation Config"
+          "source": "Generation config",
+          "message": "Generation config"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.short_desc": {
           "source": "Configuration for generation",
@@ -500,8 +500,8 @@
           "message": "Configuration options for model generation and outputs"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.Y2FuZGlkYXRlQ291bnQ.display_name": {
-          "source": "Candidate Count",
-          "message": "Candidate Count"
+          "source": "Candidate count",
+          "message": "Candidate count"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.Y2FuZGlkYXRlQ291bnQ.short_desc": {
           "source": "Number of response candidates",
@@ -512,8 +512,8 @@
           "message": "Number of generated responses to return. Currently only 1 is supported"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.bWF4T3V0cHV0VG9rZW5z.display_name": {
-          "source": "Max Output Tokens",
-          "message": "Max Output Tokens"
+          "source": "Max output tokens",
+          "message": "Max output tokens"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.bWF4T3V0cHV0VG9rZW5z.short_desc": {
           "source": "Maximum number of tokens to generate",
@@ -536,8 +536,8 @@
           "message": "The MIME type of the generated candidate text"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.cmVzcG9uc2VNaW1lVHlwZQ.allowed-value.c3RyaW5nOnRleHQvcGxhaW4.display_name": {
-          "source": "Plain Text",
-          "message": "Plain Text"
+          "source": "Plain text",
+          "message": "Plain text"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.cmVzcG9uc2VNaW1lVHlwZQ.allowed-value.c3RyaW5nOnRleHQvcGxhaW4.desc": {
           "source": "Plain text output",
@@ -572,8 +572,8 @@
           "message": "Output schema for the generated candidate text when `responseMimeType` is `application/json`. Uses OpenAPI 3.0 Schema format with uppercase type names (e.g., `STRING`, `OBJECT`, `ARRAY`, `NUMBER`, `INTEGER`, `BOOLEAN`). Supports `properties`, `items`, `required`, `enum`, `description`, `nullable`, and numeric constraints (`minimum`, `maximum`)"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.c3RvcFNlcXVlbmNlcw.display_name": {
-          "source": "Stop Sequences",
-          "message": "Stop Sequences"
+          "source": "Stop sequences",
+          "message": "Stop sequences"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.c3RvcFNlcXVlbmNlcw.short_desc": {
           "source": "Sequences that stop generation",
@@ -596,8 +596,8 @@
           "message": "Ignored on Gemini 3.x. For older models, controls the randomness of the output. Values range from `0.0` to `2.0`. Higher values produce more random output"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.dGhpbmtpbmdDb25maWc.display_name": {
-          "source": "Thinking Config",
-          "message": "Thinking Config"
+          "source": "Thinking config",
+          "message": "Thinking config"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.dGhpbmtpbmdDb25maWc.short_desc": {
           "source": "Control reasoning depth and cost",
@@ -608,8 +608,8 @@
           "message": "Use `thinkingLevel` for Gemini 3.x and 4.x or `thinkingBudget` for Gemini 2.5."
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.aW5jbHVkZVRob3VnaHRz.display_name": {
-          "source": "Include Thoughts",
-          "message": "Include Thoughts"
+          "source": "Include thoughts",
+          "message": "Include thoughts"
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.aW5jbHVkZVRob3VnaHRz.short_desc": {
           "source": "Include reasoning summaries in the response",
@@ -620,8 +620,8 @@
           "message": "Set `True` to include thought summaries for inspecting the model's reasoning."
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdCdWRnZXQ.display_name": {
-          "source": "Thinking Budget",
-          "message": "Thinking Budget"
+          "source": "Thinking budget",
+          "message": "Thinking budget"
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdCdWRnZXQ.short_desc": {
           "source": "Legacy reasoning token budget for Gemini 2.5",
@@ -632,8 +632,8 @@
           "message": "Reasoning token budget for Gemini 2.5. Omitted on Gemini 3.x and 4.x; set `thinkingLevel` instead. Numeric budgets have no exact thinking-level equivalent."
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdMZXZlbA.display_name": {
-          "source": "Thinking Level",
-          "message": "Thinking Level"
+          "source": "Thinking level",
+          "message": "Thinking level"
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdMZXZlbA.short_desc": {
           "source": "Reasoning effort for Gemini 3 and 4 models",
@@ -660,8 +660,8 @@
           "message": "High"
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdMZXZlbA.allowed-value.c3RyaW5nOlhISUdI.display_name": {
-          "source": "Extra High",
-          "message": "Extra High"
+          "source": "Extra high",
+          "message": "Extra high"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.dG9wSw.display_name": {
           "source": "Top K",
@@ -688,8 +688,8 @@
           "message": "Ignored on Gemini 3.x. For older models, the maximum cumulative probability of tokens to consider when sampling. Used for nucleus sampling"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.display_name": {
-          "source": "Safety Settings",
-          "message": "Safety Settings"
+          "source": "Safety settings",
+          "message": "Safety settings"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.short_desc": {
           "source": "Safety settings for content filtering",
@@ -720,32 +720,32 @@
           "message": "Harassment content"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfSEFURV9TUEVFQ0g.display_name": {
-          "source": "Hate Speech",
-          "message": "Hate Speech"
+          "source": "Hate speech",
+          "message": "Hate speech"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfSEFURV9TUEVFQ0g.desc": {
           "source": "Hate speech content",
           "message": "Hate speech content"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfU0VYVUFMTFlfRVhQTElDSVQ.display_name": {
-          "source": "Sexually Explicit",
-          "message": "Sexually Explicit"
+          "source": "Sexually explicit",
+          "message": "Sexually explicit"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfU0VYVUFMTFlfRVhQTElDSVQ.desc": {
           "source": "Sexually explicit content",
           "message": "Sexually explicit content"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfREFOR0VST1VTX0NPTlRFTlQ.display_name": {
-          "source": "Dangerous Content",
-          "message": "Dangerous Content"
+          "source": "Dangerous content",
+          "message": "Dangerous content"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfREFOR0VST1VTX0NPTlRFTlQ.desc": {
           "source": "Dangerous content",
           "message": "Dangerous content"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfQ0lWSUNfSU5URUdSSVRZ.display_name": {
-          "source": "Civic Integrity",
-          "message": "Civic Integrity"
+          "source": "Civic integrity",
+          "message": "Civic integrity"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfQ0lWSUNfSU5URUdSSVRZ.desc": {
           "source": "Civic integrity content",
@@ -764,40 +764,40 @@
           "message": "The threshold at which this safety category is blocked"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX05PTkU.display_name": {
-          "source": "Block None",
-          "message": "Block None"
+          "source": "Block none",
+          "message": "Block none"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX05PTkU.desc": {
           "source": "Always show regardless of probability of unsafe content",
           "message": "Always show regardless of probability of unsafe content"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX0xPV19BTkRfQUJPVkU.display_name": {
-          "source": "Block Low and Above",
-          "message": "Block Low and Above"
+          "source": "Block low and above",
+          "message": "Block low and above"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX0xPV19BTkRfQUJPVkU.desc": {
           "source": "Block when low probability of unsafe content or higher",
           "message": "Block when low probability of unsafe content or higher"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX01FRElVTV9BTkRfQUJPVkU.display_name": {
-          "source": "Block Medium and Above",
-          "message": "Block Medium and Above"
+          "source": "Block medium and above",
+          "message": "Block medium and above"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX01FRElVTV9BTkRfQUJPVkU.desc": {
           "source": "Block when medium probability of unsafe content or higher",
           "message": "Block when medium probability of unsafe content or higher"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX09OTFlfSElHSA.display_name": {
-          "source": "Block Only High",
-          "message": "Block Only High"
+          "source": "Block only high",
+          "message": "Block only high"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX09OTFlfSElHSA.desc": {
           "source": "Block when high probability of unsafe content",
           "message": "Block when high probability of unsafe content"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.ZmlsZVNlYXJjaFN0b3Jl.display_name": {
-          "source": "File Search Store",
-          "message": "File Search Store"
+          "source": "File search store",
+          "message": "File search store"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.ZmlsZVNlYXJjaFN0b3Jl.short_desc": {
           "source": "File search store for RAG grounding",
@@ -856,8 +856,8 @@
           "message": "The role of the message author (default: `user`)"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGhpbmtpbmdDb25maWc.display_name": {
-          "source": "Thinking Config",
-          "message": "Thinking Config"
+          "source": "Thinking config",
+          "message": "Thinking config"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGhpbmtpbmdDb25maWc.short_desc": {
           "source": "Control reasoning depth and cost",
@@ -868,8 +868,8 @@
           "message": "Use `thinkingLevel` for Gemini 3.x and 4.x or `thinkingBudget` for Gemini 2.5."
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGhpbmtpbmdDb25maWc.field.aW5jbHVkZVRob3VnaHRz.display_name": {
-          "source": "Include Thoughts",
-          "message": "Include Thoughts"
+          "source": "Include thoughts",
+          "message": "Include thoughts"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGhpbmtpbmdDb25maWc.field.aW5jbHVkZVRob3VnaHRz.short_desc": {
           "source": "Include reasoning summaries in the response",
@@ -880,8 +880,8 @@
           "message": "Set `True` to include thought summaries for inspecting the model's reasoning."
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGhpbmtpbmdDb25maWc.field.dGhpbmtpbmdCdWRnZXQ.display_name": {
-          "source": "Thinking Budget",
-          "message": "Thinking Budget"
+          "source": "Thinking budget",
+          "message": "Thinking budget"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGhpbmtpbmdDb25maWc.field.dGhpbmtpbmdCdWRnZXQ.short_desc": {
           "source": "Legacy reasoning token budget for Gemini 2.5",
@@ -892,8 +892,8 @@
           "message": "Reasoning token budget for Gemini 2.5. Omitted on Gemini 3.x and 4.x; set `thinkingLevel` instead. Numeric budgets have no exact thinking-level equivalent."
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGhpbmtpbmdDb25maWc.field.dGhpbmtpbmdMZXZlbA.display_name": {
-          "source": "Thinking Level",
-          "message": "Thinking Level"
+          "source": "Thinking level",
+          "message": "Thinking level"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGhpbmtpbmdDb25maWc.field.dGhpbmtpbmdMZXZlbA.short_desc": {
           "source": "Reasoning effort for Gemini 3 and 4 models",
@@ -920,8 +920,8 @@
           "message": "High"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGhpbmtpbmdDb25maWc.field.dGhpbmtpbmdMZXZlbA.allowed-value.c3RyaW5nOlhISUdI.display_name": {
-          "source": "Extra High",
-          "message": "Extra High"
+          "source": "Extra high",
+          "message": "Extra high"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.display_name": {
           "source": "Temperature",
@@ -960,8 +960,8 @@
           "message": "Ignored on Gemini 3.x. For older models, the maximum number of tokens to consider when sampling"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.bWF4T3V0cHV0VG9rZW5z.display_name": {
-          "source": "Max Output Tokens",
-          "message": "Max Output Tokens"
+          "source": "Max output tokens",
+          "message": "Max output tokens"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.bWF4T3V0cHV0VG9rZW5z.short_desc": {
           "source": "Maximum number of tokens to generate",
@@ -972,8 +972,8 @@
           "message": "The maximum number of tokens to generate in the response"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.c3lzdGVtSW5zdHJ1Y3Rpb24.display_name": {
-          "source": "System Instruction",
-          "message": "System Instruction"
+          "source": "System instruction",
+          "message": "System instruction"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.c3lzdGVtSW5zdHJ1Y3Rpb24.short_desc": {
           "source": "System instruction text",
@@ -1020,8 +1020,8 @@
           "message": "A simple text prompt for single-turn generation. The provider automatically wraps this into the `contents` message format. Use this for simple requests; use `contents` instead for multi-turn conversations or multimodal input"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c3lzdGVtSW5zdHJ1Y3Rpb24.display_name": {
-          "source": "System Instruction",
-          "message": "System Instruction"
+          "source": "System instruction",
+          "message": "System instruction"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c3lzdGVtSW5zdHJ1Y3Rpb24.short_desc": {
           "source": "System instruction for the model",
@@ -1056,8 +1056,8 @@
           "message": "Ordered list of content parts that make up this message"
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pQ29udGVudFBhcnREYXRhVHlwZTpoYXNoPGF1dG8-I2JmMDU1YWY5ZTU3OGRmMjM2OTg1Y2RiMTI3ODMwYzllZDY2M2VhMGMwMWQ2ZTVmNTE0ZmFkNzU4YmZjZGJiM2Y.field.aW5saW5lX2RhdGE.display_name": {
-          "source": "Inline Data",
-          "message": "Inline Data"
+          "source": "Inline data",
+          "message": "Inline data"
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pQ29udGVudFBhcnREYXRhVHlwZTpoYXNoPGF1dG8-I2JmMDU1YWY5ZTU3OGRmMjM2OTg1Y2RiMTI3ODMwYzllZDY2M2VhMGMwMWQ2ZTVmNTE0ZmFkNzU4YmZjZGJiM2Y.field.aW5saW5lX2RhdGE.short_desc": {
           "source": "Inline media data",
@@ -1132,8 +1132,8 @@
           "message": "Content from the model"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.display_name": {
-          "source": "Generation Config",
-          "message": "Generation Config"
+          "source": "Generation config",
+          "message": "Generation config"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.short_desc": {
           "source": "Configuration for generation",
@@ -1144,8 +1144,8 @@
           "message": "Configuration options for model generation and outputs"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.Y2FuZGlkYXRlQ291bnQ.display_name": {
-          "source": "Candidate Count",
-          "message": "Candidate Count"
+          "source": "Candidate count",
+          "message": "Candidate count"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.Y2FuZGlkYXRlQ291bnQ.short_desc": {
           "source": "Number of response candidates",
@@ -1156,8 +1156,8 @@
           "message": "Number of generated responses to return. Currently only 1 is supported"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.bWF4T3V0cHV0VG9rZW5z.display_name": {
-          "source": "Max Output Tokens",
-          "message": "Max Output Tokens"
+          "source": "Max output tokens",
+          "message": "Max output tokens"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.bWF4T3V0cHV0VG9rZW5z.short_desc": {
           "source": "Maximum number of tokens to generate",
@@ -1180,8 +1180,8 @@
           "message": "The MIME type of the generated candidate text"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.cmVzcG9uc2VNaW1lVHlwZQ.allowed-value.c3RyaW5nOnRleHQvcGxhaW4.display_name": {
-          "source": "Plain Text",
-          "message": "Plain Text"
+          "source": "Plain text",
+          "message": "Plain text"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.cmVzcG9uc2VNaW1lVHlwZQ.allowed-value.c3RyaW5nOnRleHQvcGxhaW4.desc": {
           "source": "Plain text output",
@@ -1216,8 +1216,8 @@
           "message": "Output schema for the generated candidate text when `responseMimeType` is `application/json`. Uses OpenAPI 3.0 Schema format with uppercase type names (e.g., `STRING`, `OBJECT`, `ARRAY`, `NUMBER`, `INTEGER`, `BOOLEAN`). Supports `properties`, `items`, `required`, `enum`, `description`, `nullable`, and numeric constraints (`minimum`, `maximum`)"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.c3RvcFNlcXVlbmNlcw.display_name": {
-          "source": "Stop Sequences",
-          "message": "Stop Sequences"
+          "source": "Stop sequences",
+          "message": "Stop sequences"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.c3RvcFNlcXVlbmNlcw.short_desc": {
           "source": "Sequences that stop generation",
@@ -1240,8 +1240,8 @@
           "message": "Ignored on Gemini 3.x. For older models, controls the randomness of the output. Values range from `0.0` to `2.0`. Higher values produce more random output"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.dGhpbmtpbmdDb25maWc.display_name": {
-          "source": "Thinking Config",
-          "message": "Thinking Config"
+          "source": "Thinking config",
+          "message": "Thinking config"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.dGhpbmtpbmdDb25maWc.short_desc": {
           "source": "Control reasoning depth and cost",
@@ -1252,8 +1252,8 @@
           "message": "Use `thinkingLevel` for Gemini 3.x and 4.x or `thinkingBudget` for Gemini 2.5."
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.aW5jbHVkZVRob3VnaHRz.display_name": {
-          "source": "Include Thoughts",
-          "message": "Include Thoughts"
+          "source": "Include thoughts",
+          "message": "Include thoughts"
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.aW5jbHVkZVRob3VnaHRz.short_desc": {
           "source": "Include reasoning summaries in the response",
@@ -1264,8 +1264,8 @@
           "message": "Set `True` to include thought summaries for inspecting the model's reasoning."
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdCdWRnZXQ.display_name": {
-          "source": "Thinking Budget",
-          "message": "Thinking Budget"
+          "source": "Thinking budget",
+          "message": "Thinking budget"
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdCdWRnZXQ.short_desc": {
           "source": "Legacy reasoning token budget for Gemini 2.5",
@@ -1276,8 +1276,8 @@
           "message": "Reasoning token budget for Gemini 2.5. Omitted on Gemini 3.x and 4.x; set `thinkingLevel` instead. Numeric budgets have no exact thinking-level equivalent."
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdMZXZlbA.display_name": {
-          "source": "Thinking Level",
-          "message": "Thinking Level"
+          "source": "Thinking level",
+          "message": "Thinking level"
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdMZXZlbA.short_desc": {
           "source": "Reasoning effort for Gemini 3 and 4 models",
@@ -1304,8 +1304,8 @@
           "message": "High"
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdMZXZlbA.allowed-value.c3RyaW5nOlhISUdI.display_name": {
-          "source": "Extra High",
-          "message": "Extra High"
+          "source": "Extra high",
+          "message": "Extra high"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.dG9wSw.display_name": {
           "source": "Top K",
@@ -1332,8 +1332,8 @@
           "message": "Ignored on Gemini 3.x. For older models, the maximum cumulative probability of tokens to consider when sampling. Used for nucleus sampling"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.display_name": {
-          "source": "Safety Settings",
-          "message": "Safety Settings"
+          "source": "Safety settings",
+          "message": "Safety settings"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.short_desc": {
           "source": "Safety settings for content filtering",
@@ -1364,32 +1364,32 @@
           "message": "Harassment content"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfSEFURV9TUEVFQ0g.display_name": {
-          "source": "Hate Speech",
-          "message": "Hate Speech"
+          "source": "Hate speech",
+          "message": "Hate speech"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfSEFURV9TUEVFQ0g.desc": {
           "source": "Hate speech content",
           "message": "Hate speech content"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfU0VYVUFMTFlfRVhQTElDSVQ.display_name": {
-          "source": "Sexually Explicit",
-          "message": "Sexually Explicit"
+          "source": "Sexually explicit",
+          "message": "Sexually explicit"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfU0VYVUFMTFlfRVhQTElDSVQ.desc": {
           "source": "Sexually explicit content",
           "message": "Sexually explicit content"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfREFOR0VST1VTX0NPTlRFTlQ.display_name": {
-          "source": "Dangerous Content",
-          "message": "Dangerous Content"
+          "source": "Dangerous content",
+          "message": "Dangerous content"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfREFOR0VST1VTX0NPTlRFTlQ.desc": {
           "source": "Dangerous content",
           "message": "Dangerous content"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfQ0lWSUNfSU5URUdSSVRZ.display_name": {
-          "source": "Civic Integrity",
-          "message": "Civic Integrity"
+          "source": "Civic integrity",
+          "message": "Civic integrity"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfQ0lWSUNfSU5URUdSSVRZ.desc": {
           "source": "Civic integrity content",
@@ -1408,40 +1408,40 @@
           "message": "The threshold at which this safety category is blocked"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX05PTkU.display_name": {
-          "source": "Block None",
-          "message": "Block None"
+          "source": "Block none",
+          "message": "Block none"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX05PTkU.desc": {
           "source": "Always show regardless of probability of unsafe content",
           "message": "Always show regardless of probability of unsafe content"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX0xPV19BTkRfQUJPVkU.display_name": {
-          "source": "Block Low and Above",
-          "message": "Block Low and Above"
+          "source": "Block low and above",
+          "message": "Block low and above"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX0xPV19BTkRfQUJPVkU.desc": {
           "source": "Block when low probability of unsafe content or higher",
           "message": "Block when low probability of unsafe content or higher"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX01FRElVTV9BTkRfQUJPVkU.display_name": {
-          "source": "Block Medium and Above",
-          "message": "Block Medium and Above"
+          "source": "Block medium and above",
+          "message": "Block medium and above"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX01FRElVTV9BTkRfQUJPVkU.desc": {
           "source": "Block when medium probability of unsafe content or higher",
           "message": "Block when medium probability of unsafe content or higher"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX09OTFlfSElHSA.display_name": {
-          "source": "Block Only High",
-          "message": "Block Only High"
+          "source": "Block only high",
+          "message": "Block only high"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX09OTFlfSElHSA.desc": {
           "source": "Block when high probability of unsafe content",
           "message": "Block when high probability of unsafe content"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.ZmlsZVNlYXJjaFN0b3Jl.display_name": {
-          "source": "File Search Store",
-          "message": "File Search Store"
+          "source": "File search store",
+          "message": "File search store"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.ZmlsZVNlYXJjaFN0b3Jl.short_desc": {
           "source": "File search store for RAG grounding",
@@ -1488,8 +1488,8 @@
           "message": "A simple text string to generate an embedding for. The provider automatically wraps this into the `content` message format. Use `content` instead for multimodal input"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.dGFza1R5cGU.display_name": {
-          "source": "Task Type",
-          "message": "Task Type"
+          "source": "Task type",
+          "message": "Task type"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.dGFza1R5cGU.short_desc": {
           "source": "The intended task type for the embedding",
@@ -1500,24 +1500,24 @@
           "message": "Optional task type for which the embeddings will be used"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.dGFza1R5cGU.allowed-value.c3RyaW5nOlJFVFJJRVZBTF9RVUVSWQ.display_name": {
-          "source": "Retrieval Query",
-          "message": "Retrieval Query"
+          "source": "Retrieval query",
+          "message": "Retrieval query"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.dGFza1R5cGU.allowed-value.c3RyaW5nOlJFVFJJRVZBTF9RVUVSWQ.desc": {
           "source": "Specifies the given text is a query in a search/retrieval setting",
           "message": "Specifies the given text is a query in a search/retrieval setting"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.dGFza1R5cGU.allowed-value.c3RyaW5nOlJFVFJJRVZBTF9ET0NVTUVOVA.display_name": {
-          "source": "Retrieval Document",
-          "message": "Retrieval Document"
+          "source": "Retrieval document",
+          "message": "Retrieval document"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.dGFza1R5cGU.allowed-value.c3RyaW5nOlJFVFJJRVZBTF9ET0NVTUVOVA.desc": {
           "source": "Specifies the given text is a document from the corpus being searched",
           "message": "Specifies the given text is a document from the corpus being searched"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.dGFza1R5cGU.allowed-value.c3RyaW5nOlNFTUFOVElDX1NJTUlMQVJJVFk.display_name": {
-          "source": "Semantic Similarity",
-          "message": "Semantic Similarity"
+          "source": "Semantic similarity",
+          "message": "Semantic similarity"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.dGFza1R5cGU.allowed-value.c3RyaW5nOlNFTUFOVElDX1NJTUlMQVJJVFk.desc": {
           "source": "Specifies the given text will be used for semantic text similarity",
@@ -1552,8 +1552,8 @@
           "message": "An optional title for the text. Only applicable when `taskType` is `RETRIEVAL_DOCUMENT`"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.b3V0cHV0RGltZW5zaW9uYWxpdHk.display_name": {
-          "source": "Output Dimensionality",
-          "message": "Output Dimensionality"
+          "source": "Output dimensionality",
+          "message": "Output dimensionality"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.b3V0cHV0RGltZW5zaW9uYWxpdHk.short_desc": {
           "source": "Optional reduced dimension for the output embedding",
@@ -1588,8 +1588,8 @@
           "message": "Ordered list of content parts that make up this message"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlpXMWlaV1F0WTI5dWRHVnVkQTpHZW1pbmlDb250ZW50UGFydERhdGFUeXBlOmhhc2g8YXV0bz4jYmYwNTVhZjllNTc4ZGYyMzY5ODVjZGIxMjc4MzBjOWVkNjYzZWEwYzAxZDZlNWY1MTRmYWQ3NThiZmNkYmIzZg.field.aW5saW5lX2RhdGE.display_name": {
-          "source": "Inline Data",
-          "message": "Inline Data"
+          "source": "Inline data",
+          "message": "Inline data"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlpXMWlaV1F0WTI5dWRHVnVkQTpHZW1pbmlDb250ZW50UGFydERhdGFUeXBlOmhhc2g8YXV0bz4jYmYwNTVhZjllNTc4ZGYyMzY5ODVjZGIxMjc4MzBjOWVkNjYzZWEwYzAxZDZlNWY1MTRmYWQ3NThiZmNkYmIzZg.field.aW5saW5lX2RhdGE.short_desc": {
           "source": "Inline media data",
@@ -1724,8 +1724,8 @@
           "message": "Ordered list of content parts that make up this message"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlltRjBZMmd0WlcxaVpXUTpHZW1pbmlDb250ZW50UGFydERhdGFUeXBlOmhhc2g8YXV0bz4jYmYwNTVhZjllNTc4ZGYyMzY5ODVjZGIxMjc4MzBjOWVkNjYzZWEwYzAxZDZlNWY1MTRmYWQ3NThiZmNkYmIzZg.field.aW5saW5lX2RhdGE.display_name": {
-          "source": "Inline Data",
-          "message": "Inline Data"
+          "source": "Inline data",
+          "message": "Inline data"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlltRjBZMmd0WlcxaVpXUTpHZW1pbmlDb250ZW50UGFydERhdGFUeXBlOmhhc2g8YXV0bz4jYmYwNTVhZjllNTc4ZGYyMzY5ODVjZGIxMjc4MzBjOWVkNjYzZWEwYzAxZDZlNWY1MTRmYWQ3NThiZmNkYmIzZg.field.aW5saW5lX2RhdGE.short_desc": {
           "source": "Inline media data",
@@ -1812,8 +1812,8 @@
           "message": "The model name to use for embedding (e.g., `gemini-embedding-001`). Required for standalone requests; ignored in batch requests where the top-level model is used"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.b3V0cHV0RGltZW5zaW9uYWxpdHk.display_name": {
-          "source": "Output Dimensionality",
-          "message": "Output Dimensionality"
+          "source": "Output dimensionality",
+          "message": "Output dimensionality"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.b3V0cHV0RGltZW5zaW9uYWxpdHk.short_desc": {
           "source": "Optional reduced dimension for the output embedding",
@@ -1824,8 +1824,8 @@
           "message": "Optional reduced dimension for the output embedding. If set, excessive values in the output embedding are truncated from the end"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.dGFza1R5cGU.display_name": {
-          "source": "Task Type",
-          "message": "Task Type"
+          "source": "Task type",
+          "message": "Task type"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.dGFza1R5cGU.short_desc": {
           "source": "The intended task type for the embedding",
@@ -1836,24 +1836,24 @@
           "message": "Optional task type for which the embeddings will be used"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.dGFza1R5cGU.allowed-value.c3RyaW5nOlJFVFJJRVZBTF9RVUVSWQ.display_name": {
-          "source": "Retrieval Query",
-          "message": "Retrieval Query"
+          "source": "Retrieval query",
+          "message": "Retrieval query"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.dGFza1R5cGU.allowed-value.c3RyaW5nOlJFVFJJRVZBTF9RVUVSWQ.desc": {
           "source": "Specifies the given text is a query in a search/retrieval setting",
           "message": "Specifies the given text is a query in a search/retrieval setting"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.dGFza1R5cGU.allowed-value.c3RyaW5nOlJFVFJJRVZBTF9ET0NVTUVOVA.display_name": {
-          "source": "Retrieval Document",
-          "message": "Retrieval Document"
+          "source": "Retrieval document",
+          "message": "Retrieval document"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.dGFza1R5cGU.allowed-value.c3RyaW5nOlJFVFJJRVZBTF9ET0NVTUVOVA.desc": {
           "source": "Specifies the given text is a document from the corpus being searched",
           "message": "Specifies the given text is a document from the corpus being searched"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.dGFza1R5cGU.allowed-value.c3RyaW5nOlNFTUFOVElDX1NJTUlMQVJJVFk.display_name": {
-          "source": "Semantic Similarity",
-          "message": "Semantic Similarity"
+          "source": "Semantic similarity",
+          "message": "Semantic similarity"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.dGFza1R5cGU.allowed-value.c3RyaW5nOlNFTUFOVElDX1NJTUlMQVJJVFk.desc": {
           "source": "Specifies the given text will be used for semantic text similarity",
@@ -1960,8 +1960,8 @@
           "message": "Ordered list of content parts that make up this message"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlkyOTFiblF0ZEc5clpXNXo6R2VtaW5pQ29udGVudFBhcnREYXRhVHlwZTpoYXNoPGF1dG8-I2JmMDU1YWY5ZTU3OGRmMjM2OTg1Y2RiMTI3ODMwYzllZDY2M2VhMGMwMWQ2ZTVmNTE0ZmFkNzU4YmZjZGJiM2Y.field.aW5saW5lX2RhdGE.display_name": {
-          "source": "Inline Data",
-          "message": "Inline Data"
+          "source": "Inline data",
+          "message": "Inline data"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlkyOTFiblF0ZEc5clpXNXo6R2VtaW5pQ29udGVudFBhcnREYXRhVHlwZTpoYXNoPGF1dG8-I2JmMDU1YWY5ZTU3OGRmMjM2OTg1Y2RiMTI3ODMwYzllZDY2M2VhMGMwMWQ2ZTVmNTE0ZmFkNzU4YmZjZGJiM2Y.field.aW5saW5lX2RhdGE.short_desc": {
           "source": "Inline media data",
@@ -2060,8 +2060,8 @@
           "message": "The file to upload to Google Gemini for use with multimodal content generation"
         },
         "app.R2VtaW5p.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.R2VtaW5p.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -2276,8 +2276,8 @@
           "message": "Time-to-live for the cached content (e.g., `3600s` for one hour)"
         },
         "app.R2VtaW5p.action.Y3JlYXRlLWNhY2hlZC1jb250ZW50.option.ZXhwaXJlVGltZQ.display_name": {
-          "source": "Expire Time",
-          "message": "Expire Time"
+          "source": "Expire time",
+          "message": "Expire time"
         },
         "app.R2VtaW5p.action.Y3JlYXRlLWNhY2hlZC1jb250ZW50.option.ZXhwaXJlVGltZQ.short_desc": {
           "source": "Expiration timestamp",
@@ -2288,8 +2288,8 @@
           "message": "Timestamp in UTC when the cached content should expire (RFC 3339 format)"
         },
         "app.R2VtaW5p.action.Y3JlYXRlLWNhY2hlZC1jb250ZW50.option.c3lzdGVtSW5zdHJ1Y3Rpb24.display_name": {
-          "source": "System Instruction",
-          "message": "System Instruction"
+          "source": "System instruction",
+          "message": "System instruction"
         },
         "app.R2VtaW5p.action.Y3JlYXRlLWNhY2hlZC1jb250ZW50.option.c3lzdGVtSW5zdHJ1Y3Rpb24.short_desc": {
           "source": "System instruction to cache",
@@ -2324,8 +2324,8 @@
           "message": "Ordered list of content parts that make up this message"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlkzSmxZWFJsTFdOaFkyaGxaQzFqYjI1MFpXNTA6R2VtaW5pQ29udGVudFBhcnREYXRhVHlwZTpoYXNoPGF1dG8-I2JmMDU1YWY5ZTU3OGRmMjM2OTg1Y2RiMTI3ODMwYzllZDY2M2VhMGMwMWQ2ZTVmNTE0ZmFkNzU4YmZjZGJiM2Y.field.aW5saW5lX2RhdGE.display_name": {
-          "source": "Inline Data",
-          "message": "Inline Data"
+          "source": "Inline data",
+          "message": "Inline data"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlkzSmxZWFJsTFdOaFkyaGxaQzFqYjI1MFpXNTA6R2VtaW5pQ29udGVudFBhcnREYXRhVHlwZTpoYXNoPGF1dG8-I2JmMDU1YWY5ZTU3OGRmMjM2OTg1Y2RiMTI3ODMwYzllZDY2M2VhMGMwMWQ2ZTVmNTE0ZmFkNzU4YmZjZGJiM2Y.field.aW5saW5lX2RhdGE.short_desc": {
           "source": "Inline media data",
@@ -2412,8 +2412,8 @@
           "message": "Delete cached content that is no longer needed"
         },
         "app.R2VtaW5p.action.ZGVsZXRlLWNhY2hlZC1jb250ZW50.option.Y2FjaGVkQ29udGVudA.display_name": {
-          "source": "Cached Content",
-          "message": "Cached Content"
+          "source": "Cached content",
+          "message": "Cached content"
         },
         "app.R2VtaW5p.action.ZGVsZXRlLWNhY2hlZC1jb250ZW50.option.Y2FjaGVkQ29udGVudA.short_desc": {
           "source": "The cached content to delete",
@@ -2436,8 +2436,8 @@
           "message": "Update the expiration time or TTL of existing cached content"
         },
         "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.Y2FjaGVkQ29udGVudA.display_name": {
-          "source": "Cached Content",
-          "message": "Cached Content"
+          "source": "Cached content",
+          "message": "Cached content"
         },
         "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.Y2FjaGVkQ29udGVudA.short_desc": {
           "source": "The cached content to update",
@@ -2448,8 +2448,8 @@
           "message": "The resource name of the cached content to update"
         },
         "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.ZXhwaXJlVGltZQ.display_name": {
-          "source": "Expire Time",
-          "message": "Expire Time"
+          "source": "Expire time",
+          "message": "Expire time"
         },
         "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.ZXhwaXJlVGltZQ.short_desc": {
           "source": "New expiration timestamp",
@@ -2508,8 +2508,8 @@
           "message": "Delete a file search store and its contents"
         },
         "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.ZmlsZVNlYXJjaFN0b3Jl.display_name": {
-          "source": "File Search Store",
-          "message": "File Search Store"
+          "source": "File search store",
+          "message": "File search store"
         },
         "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.ZmlsZVNlYXJjaFN0b3Jl.short_desc": {
           "source": "The file search store to delete",
@@ -2532,8 +2532,8 @@
           "message": "Import an uploaded file into a file search store for retrieval-augmented generation. Select the target store and the file to import from dropdowns"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZVNlYXJjaFN0b3Jl.display_name": {
-          "source": "File Search Store",
-          "message": "File Search Store"
+          "source": "File search store",
+          "message": "File search store"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZVNlYXJjaFN0b3Jl.short_desc": {
           "source": "The file search store to import into",
@@ -2556,8 +2556,8 @@
           "message": "Upload a new file and import it into the search store in one step. The provider uploads the file first, then imports it. Use this or `fileName` for an already-uploaded file"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -2676,8 +2676,8 @@
           "message": "The filename"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZU5hbWU.display_name": {
-          "source": "Existing File",
-          "message": "Existing File"
+          "source": "Existing file",
+          "message": "Existing file"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZU5hbWU.short_desc": {
           "source": "An already-uploaded file to import",

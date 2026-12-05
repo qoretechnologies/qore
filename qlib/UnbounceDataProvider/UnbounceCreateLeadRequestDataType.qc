@@ -39,7 +39,7 @@ public class UnbounceCreateLeadRequestDataType inherits HashDataType {
                 "example_value": "abc123def456",
             },
             "form_submission": {
-                "display_name": "Form Submission",
+                "display_name": "Form submission",
                 "short_desc": "Form submission data",
                 "desc": "The form submission data including variant ID, submitter IP, "
                     "and form field values",

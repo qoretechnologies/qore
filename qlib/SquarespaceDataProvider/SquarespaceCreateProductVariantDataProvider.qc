@@ -65,7 +65,7 @@ public class SquarespaceCreateProductVariantRequestDataType inherits HashDataTyp
             },
             "shippingMeasurements": {
                 "type": new SquarespaceShippingMeasurementsDataType(AutoHashOrNothingType),
-                "display_name": "Shipping Measurements",
+                "display_name": "Shipping measurements",
                 "short_desc": "The shipping measurements",
                 "desc": "The shipping measurements including `weight` and `dimensions`",
             },

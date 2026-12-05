@@ -66,7 +66,7 @@ public class SegmentCreateSourceRequestDataType inherits HashDataType {
                 "preselected": True,
             },
             "disconnectAllWarehouses": {
-                "display_name": "Disconnect All Warehouses",
+                "display_name": "Disconnect all warehouses",
                 "short_desc": "Disconnect all warehouses on creation",
                 "desc": "Set to `True` to disconnect all currently-connected warehouses from this "
                     "source on creation; defaults to `False`",

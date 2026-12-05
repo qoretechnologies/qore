@@ -488,7 +488,7 @@
           "message": "Naplánované"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfcGlubmVk.display_name": {
-          "source": "Is Pinned",
+          "source": "Is pinned",
           "message": "Je pripnuté"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfcGlubmVk.short_desc": {
@@ -500,7 +500,7 @@
           "message": "Či pripnúť príspevok na začiatok jeho priestoru"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfY29tbWVudHNfZW5hYmxlZA.display_name": {
-          "source": "Comments Enabled",
+          "source": "Comments enabled",
           "message": "Komentáre povolené"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfY29tbWVudHNfZW5hYmxlZA.short_desc": {
@@ -512,7 +512,7 @@
           "message": "Či povoliť komentáre k príspevku. Predvolené: `True`"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfbGlraW5nX2VuYWJsZWQ.display_name": {
-          "source": "Liking Enabled",
+          "source": "Liking enabled",
           "message": "Označovanie Páči sa mi to povolené"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfbGlraW5nX2VuYWJsZWQ.short_desc": {
@@ -536,7 +536,7 @@
           "message": "Dátum a čas publikovania príspevku vo formáte ISO 8601. Použite s `status` nastaveným na `scheduled` pre naplánovanie zverejnenia príspevku v budúcnosti. Príklad: `2026-04-15T10:00:00Z`"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.c2tpcF9ub3RpZmljYXRpb25z.display_name": {
-          "source": "Skip Notifications",
+          "source": "Skip notifications",
           "message": "Preskočiť oznámenia"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.c2tpcF9ub3RpZmljYXRpb25z.short_desc": {
@@ -620,7 +620,7 @@
           "message": "Naplánované"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfcGlubmVk.display_name": {
-          "source": "Is Pinned",
+          "source": "Is pinned",
           "message": "Je pripnuté"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfcGlubmVk.short_desc": {
@@ -632,7 +632,7 @@
           "message": "Či pripnúť príspevok na začiatok jeho priestoru"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfY29tbWVudHNfZW5hYmxlZA.display_name": {
-          "source": "Comments Enabled",
+          "source": "Comments enabled",
           "message": "Komentáre povolené"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfY29tbWVudHNfZW5hYmxlZA.short_desc": {
@@ -644,7 +644,7 @@
           "message": "Či sa majú povoliť komentáre k príspevku"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfY29tbWVudHNfY2xvc2Vk.display_name": {
-          "source": "Comments Closed",
+          "source": "Comments closed",
           "message": "Komentáre uzavreté"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfY29tbWVudHNfY2xvc2Vk.short_desc": {
@@ -656,7 +656,7 @@
           "message": "Či sa majú uzavrieť komentáre k príspevku"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfbGlraW5nX2VuYWJsZWQ.display_name": {
-          "source": "Liking Enabled",
+          "source": "Liking enabled",
           "message": "Označovanie Páči sa mi to povolené"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfbGlraW5nX2VuYWJsZWQ.short_desc": {
@@ -680,7 +680,7 @@
           "message": "Dátum a čas zverejnenia príspevku vo formáte ISO 8601. Príklad: `2026-04-15T10:00:00Z`"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.c2tpcF9ub3RpZmljYXRpb25z.display_name": {
-          "source": "Skip Notifications",
+          "source": "Skip notifications",
           "message": "Preskočiť oznámenia"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.c2tpcF9ub3RpZmljYXRpb25z.short_desc": {
@@ -932,7 +932,7 @@
           "message": "Titulok alebo podnadpis profilu člena"
         },
         "app.Q2lyY2xl.action.aW52aXRlLW1lbWJlcg.option.c2tpcF9pbnZpdGF0aW9u.display_name": {
-          "source": "Skip Invitation",
+          "source": "Skip invitation",
           "message": "Preskočiť pozvánku"
         },
         "app.Q2lyY2xl.action.aW52aXRlLW1lbWJlcg.option.c2tpcF9pbnZpdGF0aW9u.short_desc": {
@@ -1092,7 +1092,7 @@
           "message": "Abecedne"
         },
         "app.Q2lyY2xl.action.bGlzdC1zcGFjZXM.option.c29ydA.allowed-value.c3RyaW5nOmxhdGVzdF91cGRhdGVk.display_name": {
-          "source": "Latest Updated",
+          "source": "Latest updated",
           "message": "Naposledy aktualizované"
         },
         "app.Q2lyY2xl.action.bGlzdC1zcGFjZXM.option.bGltaXQ.display_name": {
@@ -1148,7 +1148,7 @@
           "message": "Názov priestoru"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfcHJpdmF0ZQ.display_name": {
-          "source": "Is Private",
+          "source": "Is private",
           "message": "Je súkromný"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfcHJpdmF0ZQ.short_desc": {
@@ -1160,7 +1160,7 @@
           "message": "Či má byť priestor súkromný. Predvolené: `False`"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfaGlkZGVuX2Zyb21fbm9uX21lbWJlcnM.display_name": {
-          "source": "Hidden from Non-Members",
+          "source": "Hidden from non-members",
           "message": "Skryté pred nečlenmi"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfaGlkZGVuX2Zyb21fbm9uX21lbWJlcnM.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "Či je priestor skrytý pred používateľmi, ktorí nie sú jeho členmi"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfaGlkZGVu.display_name": {
-          "source": "Is Hidden",
+          "source": "Is hidden",
           "message": "Je skrytý"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfaGlkZGVu.short_desc": {
@@ -1196,7 +1196,7 @@
           "message": "Emoji, ktoré sa použije ako ikona priestoru"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.c3BhY2VfdHlwZQ.display_name": {
-          "source": "Space Type",
+          "source": "Space type",
           "message": "Typ priestoru"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.c3BhY2VfdHlwZQ.short_desc": {
@@ -1232,7 +1232,7 @@
           "message": "Obrázok"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfcG9zdF9kaXNhYmxlZA.display_name": {
-          "source": "Posts Disabled",
+          "source": "Posts disabled",
           "message": "Príspevky zakázané"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfcG9zdF9kaXNhYmxlZA.short_desc": {
@@ -1280,7 +1280,7 @@
           "message": "Názov priestoru"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfcHJpdmF0ZQ.display_name": {
-          "source": "Is Private",
+          "source": "Is private",
           "message": "Je súkromný"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfcHJpdmF0ZQ.short_desc": {
@@ -1292,7 +1292,7 @@
           "message": "Či má byť priestor súkromný"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfaGlkZGVuX2Zyb21fbm9uX21lbWJlcnM.display_name": {
-          "source": "Hidden from Non-Members",
+          "source": "Hidden from non-members",
           "message": "Skryté pred nečlenmi"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfaGlkZGVuX2Zyb21fbm9uX21lbWJlcnM.short_desc": {
@@ -1304,7 +1304,7 @@
           "message": "Či je priestor skrytý pred používateľmi, ktorí nie sú jeho členmi"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfaGlkZGVu.display_name": {
-          "source": "Is Hidden",
+          "source": "Is hidden",
           "message": "Je skrytý"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfaGlkZGVu.short_desc": {
@@ -1328,7 +1328,7 @@
           "message": "Emoji, ktoré sa použije ako ikona priestoru"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfcG9zdF9kaXNhYmxlZA.display_name": {
-          "source": "Posts Disabled",
+          "source": "Posts disabled",
           "message": "Príspevky zakázané"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfcG9zdF9kaXNhYmxlZA.short_desc": {
@@ -1340,7 +1340,7 @@
           "message": "Či je v tomto priestore zakázané pridávanie príspevkov členmi"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aGlkZV9wb3N0X3NldHRpbmdz.display_name": {
-          "source": "Hide Post Settings",
+          "source": "Hide post settings",
           "message": "Skryť nastavenia príspevkov"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aGlkZV9wb3N0X3NldHRpbmdz.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "Či sa majú v tomto priestore skryť nastavenia príspevkov"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aGlkZV9mcm9tX2ZlYXR1cmVkX2FyZWFz.display_name": {
-          "source": "Hide from Featured Areas",
+          "source": "Hide from featured areas",
           "message": "Skryť z odporúčaných oblastí"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aGlkZV9mcm9tX2ZlYXR1cmVkX2FyZWFz.short_desc": {
@@ -1472,7 +1472,7 @@
           "message": "Pridá člena do konkrétnej skupiny priestorov v Circle"
         },
         "app.Q2lyY2xl.action.YWRkLW1lbWJlci10by1zcGFjZS1ncm91cA.option.c3BhY2VfZ3JvdXBfaWQ.display_name": {
-          "source": "Space Group ID",
+          "source": "Space group ID",
           "message": "ID skupiny priestorov"
         },
         "app.Q2lyY2xl.action.YWRkLW1lbWJlci10by1zcGFjZS1ncm91cA.option.c3BhY2VfZ3JvdXBfaWQ.short_desc": {
@@ -1508,7 +1508,7 @@
           "message": "Odstráni člena zo skupiny priestorov v službe Circle"
         },
         "app.Q2lyY2xl.action.cmVtb3ZlLW1lbWJlci1mcm9tLXNwYWNlLWdyb3Vw.option.c3BhY2VfZ3JvdXBfaWQ.display_name": {
-          "source": "Space Group ID",
+          "source": "Space group ID",
           "message": "ID skupiny priestorov"
         },
         "app.Q2lyY2xl.action.cmVtb3ZlLW1lbWJlci1mcm9tLXNwYWNlLWdyb3Vw.option.c3BhY2VfZ3JvdXBfaWQ.short_desc": {

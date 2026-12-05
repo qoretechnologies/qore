@@ -32,7 +32,7 @@ public class InsightlyEventLinkDataType inherits HashDataType {
         const Fields = {
             "EVENT_LINK_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Event Link ID",
+                "display_name": "Event link ID",
                 "short_desc": "The unique event link identifier",
                 "desc": "The unique identifier of the event link",
             },

@@ -98,7 +98,7 @@ public class OpenAiFileUploadFromLocationRequestType inherits HashDataType {
         #! fields
         const Fields = OpenAiFileUploadRequestType::Fields{"purpose",} + {
             "location": {
-                "display_name": "File Location",
+                "display_name": "File location",
                 "short_desc": "The location of the file",
                 "desc": "The location of the file as provided by the [FileLocationHandler]"
                     "(https://docs.qore.org/current/modules/FileLocationHandler/html/index.html) module",

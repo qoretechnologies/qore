@@ -8,7 +8,7 @@
           "message": "Qdrant 벡터 데이터베이스 서버에 연결"
         },
         "connection.UWRyYW50RGF0YVByb3ZpZGVy.scheme.UWRyYW50UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Qdrant REST Connection",
+          "source": "Qdrant REST connection",
           "message": "Qdrant REST 연결"
         },
         "connection.UWRyYW50RGF0YVByb3ZpZGVy.scheme.UWRyYW50UmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.desc": {

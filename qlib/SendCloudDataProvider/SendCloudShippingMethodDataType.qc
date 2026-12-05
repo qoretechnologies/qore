@@ -37,7 +37,7 @@ public class SendCloudShippingMethodCountryDataType inherits HashDataType {
             },
             "name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Country Name",
+                "display_name": "Country name",
                 "short_desc": "Country display name",
                 "desc": "Human-readable country name",
             },
@@ -61,7 +61,7 @@ public class SendCloudShippingMethodCountryDataType inherits HashDataType {
             },
             "lead_time_hours": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Lead Time (Hours)",
+                "display_name": "Lead time (hours)",
                 "short_desc": "Estimated transit time in hours",
                 "desc": "Estimated delivery lead time in hours",
             },
@@ -97,19 +97,19 @@ public class SendCloudShippingMethodDataType inherits HashDataType {
             },
             "min_weight": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Minimum Weight",
+                "display_name": "Minimum weight",
                 "short_desc": "Minimum supported weight (kg)",
                 "desc": "Minimum weight (kg, string-encoded decimal) supported by this method",
             },
             "max_weight": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Maximum Weight",
+                "display_name": "Maximum weight",
                 "short_desc": "Maximum supported weight (kg)",
                 "desc": "Maximum weight (kg, string-encoded decimal) supported by this method",
             },
             "service_point_input": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Service Point Input",
+                "display_name": "Service point input",
                 "short_desc": "Whether a service point is required",
                 "desc": "Whether a service point is required, optional, or not used by this method",
                 "allowed_values": (

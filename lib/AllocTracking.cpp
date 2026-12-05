@@ -49,6 +49,7 @@
 #include <algorithm>
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/AllocTracking.h"
 #include "qore/intern/xxhash.h"
 #include "qore/intern/QoreForkHandlers.h"
@@ -84,20 +85,29 @@ struct ObjClassInfo {
 static std::atomic<bool> tracking_active{false};
 static thread_local bool in_hook = false;
 
-static std::mutex sites_mutex;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> sites_mutex_storage;
+static std::mutex& sites_mutex = sites_mutex_storage.value;
 static std::unordered_map<uint64_t, AllocSiteInfo>* alloc_sites = nullptr;
 
-static std::mutex ptrs_mutex;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> ptrs_mutex_storage;
+static std::mutex& ptrs_mutex = ptrs_mutex_storage.value;
 static std::unordered_map<void*, PtrInfo>* live_ptrs = nullptr;
 
-static std::mutex obj_mutex;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> obj_mutex_storage;
+static std::mutex& obj_mutex = obj_mutex_storage.value;
 static std::unordered_map<std::string, ObjClassInfo>* obj_classes = nullptr;
 
 // the tracking data can be used in a child process created with fork(); the locks are taken in this order (see
-// QoreForkHandlers.h)
-static QoreForkStdMutex sites_fork_handler(sites_mutex, QFLR_ALLOC_TRACKING, "alloc_tracking_sites");
-static QoreForkStdMutex ptrs_fork_handler(ptrs_mutex, QFLR_ALLOC_TRACKING + 10, "alloc_tracking_ptrs");
-static QoreForkStdMutex obj_fork_handler(obj_mutex, QFLR_ALLOC_TRACKING + 20, "alloc_tracking_objects");
+// QoreForkHandlers.h); never destroyed, like the locks that they handle (qore#8458)
+static QoreNeverDestroyed<QoreForkStdMutex> sites_fork_handler(sites_mutex, QFLR_ALLOC_TRACKING,
+    "alloc_tracking_sites");
+static QoreNeverDestroyed<QoreForkStdMutex> ptrs_fork_handler(ptrs_mutex, QFLR_ALLOC_TRACKING + 10,
+    "alloc_tracking_ptrs");
+static QoreNeverDestroyed<QoreForkStdMutex> obj_fork_handler(obj_mutex, QFLR_ALLOC_TRACKING + 20,
+    "alloc_tracking_objects");
 
 // Real function pointers
 static void* (*real_malloc)(size_t) = nullptr;

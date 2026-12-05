@@ -4229,6 +4229,9 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                 case "closure":
                     place = sprintf("closure variable of thread %d", d.tid);
                     break;
+                case "thread_local":
+                    place = sprintf("thread_local variable of program %d, the value of each thread", d.programId);
+                    break;
                 default:
                     place = d.local
                         ? sprintf("local variable of thread %d, frame %d", d.tid, d.frame ?? 0)

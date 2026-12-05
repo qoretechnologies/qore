@@ -125,14 +125,14 @@ public class QdrantPointsGetRequestDataType inherits DataProvider::HashDataType 
             },
             "with_payload": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "With Payload",
+                "display_name": "With payload",
                 "short_desc": "Payload selector",
                 "desc": "Select which payload fields to return; `true` for all, `false` for none",
                 "example_value": True,
             },
             "with_vector": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "With Vector",
+                "display_name": "With vector",
                 "short_desc": "Vector selector",
                 "desc": "Select which vectors to return; `true` for all, `false` for none",
                 "example_value": True,

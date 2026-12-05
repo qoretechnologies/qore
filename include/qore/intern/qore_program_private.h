@@ -264,10 +264,9 @@ public:
     DLLLOCAL void del(ExceptionSink* xsink) {
         // the records of the frames that were running when a debugger attached leave the thread's count (#6602)
         dbgDropAttachFrames(0);
-        // the watches of the thread's local variables end with its data (qore#5565)
-        if (dbg_data_watches.load(std::memory_order_relaxed)) {
-            dbgDropDataWatches();
-        }
+        // the watches of the thread's local variables end with its data, and the watches of thread_local variables
+        // drop its snapshots (qore#5565)
+        dbgDropDataWatches();
         lvstack.del(xsink);
         cvstack.del(xsink);
         delete this;
@@ -479,7 +478,8 @@ private:
     */
     DLLLOCAL void dbgDataBreakpointsResync(ExceptionSink* xsink);
 
-    //! ends the data breakpoints of the thread's local variables when its data is deleted (qore#5565)
+    //! ends the data breakpoints of the thread's local variables when its data is deleted, and drops its snapshots of
+    //! the values of the thread_local variables that the Program watches (qore#5565)
     DLLLOCAL void dbgDropDataWatches();
 
     //! tells the debugger that data breakpoints of the thread's local variables ended with the scope of their
@@ -1495,7 +1495,7 @@ public:
     };
     //! the number of stripes; a power of two
     static constexpr unsigned ThreadContainerShardBits = 6;
-    DLLLOCAL static ThreadContainerShard thread_container_shards[1u << ThreadContainerShardBits];
+    DLLLOCAL static ThreadContainerShard (&thread_container_shards)[1u << ThreadContainerShardBits];
 
     //! returns the stripe lock of the records of the object at the given address; see thread_container_shards
     DLLLOCAL static std::mutex& recordLock(const void* owner) {
@@ -2993,6 +2993,16 @@ public:
     //! a Program that module code creates is not a module's (it does not inherit PO_IN_MODULE, qore#7067)
     //! (atomic: the threads that already run a container Program's code read it while the loader sets it)
     std::atomic<bool> module_program{false};
+
+    //! set for a Program created with Program::constructor(), which can be deleted before library cleanup: the
+    //! declarations made in it are mortal bases of the types derived from them (issue #6419); not set for the main
+    //! Program of an application or a module's Program, which live until cleanup
+    std::atomic<bool> deletable_decls{false};
+
+    //! references to the mortal derived types looked up or made while the Program is parsed, which its parse tree,
+    //! local variables and code can hold: released when the Program is deleted at its last dependency release, as
+    //! surviving variants and closures read their parse trees until then (issue #6419); guarded by the type lock
+    QoreTypeRefSet parse_type_refs;
 
     //! set for the Program of a module that is library code (see QoreModuleManager::isTrustedModulePath())
     /** What such a Program has is library code's own (its parse defines, its module path directives) or was
@@ -9937,7 +9947,15 @@ public:
         if (checkDataBreakpointProgram(pgm, xsink)) {
             return 0;
         }
+#ifdef DEBUG
+        qore_dbg_data_watch_add_gate(1);
+#endif
         unsigned id = pgm->priv->data_watches.add(pgm, target, xsink);
+#ifdef DEBUG
+        if (id) {
+            qore_dbg_data_watch_add_gate(2);
+        }
+#endif
         // the Program can leave the debugger meanwhile, which clears its data breakpoints before or after this one
         // was added
         if (id && !isDebugTarget(pgm)) {

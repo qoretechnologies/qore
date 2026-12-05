@@ -33,6 +33,7 @@
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreSandboxPollOps.h"
 #include "qore/intern/QoreException.h"
@@ -210,7 +211,9 @@ static void tp_start_thread(ExceptionSink* xsink, ThreadPool* tp) {
 }
 
 thread_local std::shared_ptr<ThreadPool::FinishState> ThreadPool::current_manager_state;
-std::mutex ThreadPool::wait_graph_mx;
+// never destroyed: ThreadPool::waitStopped() can run at exit (qore#8518)
+static QoreNeverDestroyed<std::mutex> ThreadPool_wait_graph_mx_storage;
+std::mutex& ThreadPool::wait_graph_mx = ThreadPool_wait_graph_mx_storage.value;
 
 ThreadPool::ThreadPool(ExceptionSink* xsink, int n_max, int n_minidle, int n_maxidle, int n_release_ms,
         QoreSandboxManager* n_sbx, qore_program_id_t n_owner_pgm_id) :

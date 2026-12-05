@@ -37,7 +37,7 @@ public class InsightlyOrganisationDataType inherits HashDataType {
             },
             "ORGANISATION_NAME": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Organisation Name",
+                "display_name": "Organisation name",
                 "short_desc": "The organisation name",
                 "desc": "The name of the organisation",
             },
@@ -68,7 +68,7 @@ public class InsightlyOrganisationDataType inherits HashDataType {
             },
             "VISIBLE_TEAM_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Visible Team ID",
+                "display_name": "Visible team ID",
                 "short_desc": "Team visibility identifier",
                 "desc": "The ID of the team that can see this organisation when `VISIBLE_TO` "
                     "is `TEAM`",
@@ -90,7 +90,7 @@ public class InsightlyOrganisationDataType inherits HashDataType {
             "CONTACTINFOS": {
                 "type": new ListDataType("InsightlyOrgRespContactInfoList",
                     new InsightlyContactInfoDataType(), True),
-                "display_name": "Contact Infos",
+                "display_name": "Contact infos",
                 "short_desc": "Additional contact information",
                 "desc": "A list of additional contact information entries",
             },
@@ -123,7 +123,7 @@ public class InsightlyOrganisationDataType inherits HashDataType {
             },
             "DATE_UPDATED_UTC": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Date Updated",
+                "display_name": "Date updated",
                 "short_desc": "Last update timestamp (UTC)",
                 "desc": "The UTC timestamp when the organisation was last updated",
             },
@@ -141,7 +141,7 @@ public class InsightlyCreateOrganisationRequestDataType inherits HashDataType {
         const Fields = {
             "ORGANISATION_NAME": {
                 "type": SoftStringType,
-                "display_name": "Organisation Name",
+                "display_name": "Organisation name",
                 "required": True,
                 "short_desc": "The organisation name",
                 "desc": "The name of the organisation (required)",
@@ -170,7 +170,7 @@ public class InsightlyCreateOrganisationRequestDataType inherits HashDataType {
             },
             "VISIBLE_TEAM_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Visible Team ID",
+                "display_name": "Visible team ID",
                 "short_desc": "Team visibility identifier",
                 "desc": "The ID of the team that can see this organisation when `VISIBLE_TO` "
                     "is `TEAM`",
@@ -193,7 +193,7 @@ public class InsightlyCreateOrganisationRequestDataType inherits HashDataType {
             "CONTACTINFOS": {
                 "type": new ListDataType("InsightlyOrgContactInfoList",
                     new InsightlyContactInfoDataType(), True),
-                "display_name": "Contact Infos",
+                "display_name": "Contact infos",
                 "short_desc": "Additional contact information",
                 "desc": "A list of additional contact information entries",
             },

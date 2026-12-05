@@ -33,6 +33,14 @@ DLLLOCAL QoreDataFrame* readCSV(const std::string& path, const QoreHashNode* opt
 DLLLOCAL void writeCSV(const QoreDataFrame* df, const std::string& path,
     const QoreHashNode* options, ExceptionSink* xsink);
 
+#ifdef DEBUG
+//! Debug hook: sets a one-shot callback invoked between Pass 1 and Pass 2 of readCSV() (qore#8522)
+DLLLOCAL QoreValue f_dbg_csv_set_pass1_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink);
+
+//! Clears any registered CSV debug hook at module teardown
+DLLLOCAL void df_csv_clear_debug_hooks();
+#endif
+
 } // namespace QoreDataFrameNS
 
 #endif // _QORE_DATAFRAME_DF_CSV_H

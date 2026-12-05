@@ -95,7 +95,7 @@ public class HallucinationDetector inherits AbstractGuardrailRule {
         return {
             "min_grounding_score": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(FloatType),),
-                "display_name": "Minimum Grounding Score",
+                "display_name": "Minimum grounding score",
                 "short_desc": "Minimum LLM-assessed grounding score (0.0-1.0) "
                     "required to pass",
                 "desc": "The hallucination detector asks a grounding LLM to "
@@ -113,7 +113,7 @@ public class HallucinationDetector inherits AbstractGuardrailRule {
             },
             "sources_ctx_key": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(StringType),),
-                "display_name": "Sources Context Key",
+                "display_name": "Sources context key",
                 "short_desc": "Key in the evaluate() context hash that holds "
                     "the source texts",
                 "desc": "Name of the hash key in the per-request context hash "

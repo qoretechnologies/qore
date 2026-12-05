@@ -460,7 +460,7 @@
           "message": "프로세서 유형과 지원되는 기능을 읽어보세요.\n\n프로세서 유형 세부정보를 가져옵니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LXByb2Nlc3Nvci10eXBl.option.cHJvY2Vzc29yX3R5cGU.display_name": {
-          "source": "Processor Type",
+          "source": "Processor type",
           "message": "프로세서 유형"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LXByb2Nlc3Nvci10eXBl.option.cHJvY2Vzc29yX3R5cGU.short_desc": {
@@ -568,7 +568,7 @@
           "message": "기본 프로세서 버전입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Y3JlYXRlLXByb2Nlc3Nvcg.option.ZGlzcGxheU5hbWU.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "표시 이름"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Y3JlYXRlLXByb2Nlc3Nvcg.option.ZGlzcGxheU5hbWU.short_desc": {
@@ -592,7 +592,7 @@
           "message": "CMEK 시나리오에서 암호화 및 복호화에 사용되는 [KMS 키](https://cloud.google.com/security-key-management)입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Y3JlYXRlLXByb2Nlc3Nvcg.option.dHlwZQ.display_name": {
-          "source": "Processor Type",
+          "source": "Processor type",
           "message": "프로세서 유형"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Y3JlYXRlLXByb2Nlc3Nvcg.option.dHlwZQ.short_desc": {
@@ -700,7 +700,7 @@
           "message": "선택한 프로세서 ID의 식별자 또는 전체 리소스 이름입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.c2V0LWRlZmF1bHQtdmVyc2lvbg.option.ZGVmYXVsdFByb2Nlc3NvclZlcnNpb24.display_name": {
-          "source": "Default Processor Version",
+          "source": "Default processor version",
           "message": "기본 프로세서 버전"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.c2V0LWRlZmF1bHQtdmVyc2lvbg.option.ZGVmYXVsdFByb2Nlc3NvclZlcnNpb24.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "엔터티 값을 얻는 방법을 지정합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "지정되지 않은 방법"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -1024,7 +1024,7 @@
           "message": "엔터티의 값은 추론을 통해 파생되며 반드시 문서에서 정확한 텍스트 추출일 필요는 없습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
+          "source": "Relaxed extract",
           "message": "편안한 추출물"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
@@ -1056,7 +1056,7 @@
           "message": "발생 유형은 엔터티 유형이 문서에 나타나는 인스턴스 수를 제한합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
+          "source": "Occurrence type unspecified",
           "message": "발생 유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
@@ -1064,7 +1064,7 @@
           "message": "발생 유형이 지정되지 않았습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
+          "source": "Optional once",
           "message": "선택사항 1회"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
@@ -1072,7 +1072,7 @@
           "message": "이 항목 유형의 인스턴스는 0개 또는 1개 있습니다. 동일한 엔터티 인스턴스가 여러 번 언급될 수 있습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
+          "source": "Optional multiple",
           "message": "선택적 다중"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
@@ -1080,7 +1080,7 @@
           "message": "엔터티 유형은 0번 또는 여러 번 표시됩니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
+          "source": "Required once",
           "message": "한 번만 필요"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
@@ -1088,7 +1088,7 @@
           "message": "항목 유형은 정확히 한 번만 표시됩니다. 동일한 엔터티 인스턴스가 여러 번 언급될 수 있습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
+          "source": "Required multiple",
           "message": "필수 배수"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
@@ -1132,7 +1132,7 @@
           "message": "선택한 프로세서 ID의 식별자 또는 전체 리소스 이름입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.c3RhcnQtdmVyc2lvbi1iYXRjaC1wcm9jZXNzaW5n.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
+          "source": "Processor version ID",
           "message": "프로세서 버전 ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.c3RhcnQtdmVyc2lvbi1iYXRjaC1wcm9jZXNzaW5n.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
@@ -1408,7 +1408,7 @@
           "message": "엔터티 값을 얻는 방법을 지정합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "지정되지 않은 방법"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -1432,7 +1432,7 @@
           "message": "엔터티의 값은 추론을 통해 파생되며 반드시 문서에서 정확한 텍스트 추출일 필요는 없습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
+          "source": "Relaxed extract",
           "message": "편안한 추출물"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
@@ -1464,7 +1464,7 @@
           "message": "발생 유형은 엔터티 유형이 문서에 나타나는 인스턴스 수를 제한합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
+          "source": "Occurrence type unspecified",
           "message": "발생 유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
@@ -1472,7 +1472,7 @@
           "message": "발생 유형이 지정되지 않았습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
+          "source": "Optional once",
           "message": "선택사항 1회"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
@@ -1480,7 +1480,7 @@
           "message": "이 항목 유형의 인스턴스는 0개 또는 1개 있습니다. 동일한 엔터티 인스턴스가 여러 번 언급될 수 있습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
+          "source": "Optional multiple",
           "message": "선택적 다중"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
@@ -1488,7 +1488,7 @@
           "message": "엔터티 유형은 0번 또는 여러 번 표시됩니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
+          "source": "Required once",
           "message": "한 번만 필요"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
@@ -1496,7 +1496,7 @@
           "message": "항목 유형은 정확히 한 번만 표시됩니다. 동일한 엔터티 인스턴스가 여러 번 언급될 수 있습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
+          "source": "Required multiple",
           "message": "필수 배수"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
@@ -1588,7 +1588,7 @@
           "message": "선택한 프로세서 ID의 식별자 또는 전체 리소스 이름입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LXByb2Nlc3Nvci12ZXJzaW9u.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
+          "source": "Processor version ID",
           "message": "프로세서 버전 ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LXByb2Nlc3Nvci12ZXJzaW9u.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "선택한 프로세서 ID의 식별자 또는 전체 리소스 이름입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZGVsZXRlLXByb2Nlc3Nvci12ZXJzaW9u.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
+          "source": "Processor version ID",
           "message": "프로세서 버전 ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZGVsZXRlLXByb2Nlc3Nvci12ZXJzaW9u.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
@@ -1696,15 +1696,15 @@
           "message": "CDE 교육에 사용할 교육 방법입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dHJhaW4tcHJvY2Vzc29yLXZlcnNpb24.option.Y3VzdG9tRG9jdW1lbnRFeHRyYWN0aW9uT3B0aW9ucw.field.dHJhaW5pbmdNZXRob2Q.allowed-value.c3RyaW5nOlRSQUlOSU5HX01FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Training Method Unspecified",
+          "source": "Training method unspecified",
           "message": "훈련 방법이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dHJhaW4tcHJvY2Vzc29yLXZlcnNpb24.option.Y3VzdG9tRG9jdW1lbnRFeHRyYWN0aW9uT3B0aW9ucw.field.dHJhaW5pbmdNZXRob2Q.allowed-value.c3RyaW5nOk1PREVMX0JBU0VE.display_name": {
-          "source": "Model Based",
+          "source": "Model based",
           "message": "모델 기반"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dHJhaW4tcHJvY2Vzc29yLXZlcnNpb24.option.Y3VzdG9tRG9jdW1lbnRFeHRyYWN0aW9uT3B0aW9ucw.field.dHJhaW5pbmdNZXRob2Q.allowed-value.c3RyaW5nOlRFTVBMQVRFX0JBU0VE.display_name": {
-          "source": "Template Based",
+          "source": "Template based",
           "message": "템플릿 기반"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dHJhaW4tcHJvY2Vzc29yLXZlcnNpb24.option.ZG9jdW1lbnRTY2hlbWE.display_name": {
@@ -1852,7 +1852,7 @@
           "message": "엔터티 값을 얻는 방법을 지정합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "지정되지 않은 방법"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -1876,7 +1876,7 @@
           "message": "엔터티의 값은 추론을 통해 파생되며 반드시 문서에서 정확한 텍스트 추출일 필요는 없습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
+          "source": "Relaxed extract",
           "message": "편안한 추출물"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
@@ -1908,7 +1908,7 @@
           "message": "발생 유형은 엔터티 유형이 문서에 나타나는 인스턴스 수를 제한합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
+          "source": "Occurrence type unspecified",
           "message": "발생 유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
@@ -1916,7 +1916,7 @@
           "message": "발생 유형이 지정되지 않았습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
+          "source": "Optional once",
           "message": "선택사항 1회"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
@@ -1924,7 +1924,7 @@
           "message": "이 항목 유형의 인스턴스는 0개 또는 1개 있습니다. 동일한 엔터티 인스턴스가 여러 번 언급될 수 있습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
+          "source": "Optional multiple",
           "message": "선택적 다중"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
@@ -1932,7 +1932,7 @@
           "message": "엔터티 유형은 0번 또는 여러 번 표시됩니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
+          "source": "Required once",
           "message": "한 번만 필요"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
@@ -1940,7 +1940,7 @@
           "message": "항목 유형은 정확히 한 번만 표시됩니다. 동일한 엔터티 인스턴스가 여러 번 언급될 수 있습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
+          "source": "Required multiple",
           "message": "필수 배수"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
@@ -2140,7 +2140,7 @@
           "message": "선택한 프로세서 ID의 식별자 또는 전체 리소스 이름입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZGVwbG95LXByb2Nlc3Nvci12ZXJzaW9u.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
+          "source": "Processor version ID",
           "message": "프로세서 버전 ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZGVwbG95LXByb2Nlc3Nvci12ZXJzaW9u.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "선택한 프로세서 ID의 식별자 또는 전체 리소스 이름입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dW5kZXBsb3ktcHJvY2Vzc29yLXZlcnNpb24.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
+          "source": "Processor version ID",
           "message": "프로세서 버전 ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dW5kZXBsb3ktcHJvY2Vzc29yLXZlcnNpb24.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "선택한 프로세서 ID의 식별자 또는 전체 리소스 이름입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZXZhbHVhdGUtcHJvY2Vzc29yLXZlcnNpb24.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
+          "source": "Processor version ID",
           "message": "프로세서 버전 ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZXZhbHVhdGUtcHJvY2Vzc29yLXZlcnNpb24.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
@@ -2308,7 +2308,7 @@
           "message": "선택한 프로세서 ID의 식별자 또는 전체 리소스 이름입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.bGlzdC1ldmFsdWF0aW9ucw.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
+          "source": "Processor version ID",
           "message": "프로세서 버전 ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.bGlzdC1ldmFsdWF0aW9ucw.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
@@ -2368,7 +2368,7 @@
           "message": "선택한 프로세서 ID의 식별자 또는 전체 리소스 이름입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LWV2YWx1YXRpb24.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
+          "source": "Processor version ID",
           "message": "프로세서 버전 ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LWV2YWx1YXRpb24.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "선택한 스키마 ID의 식별자 또는 전체 리소스 이름입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LXNjaGVtYS12ZXJzaW9u.option.c2NoZW1hX3ZlcnNpb25faWQ.display_name": {
-          "source": "Schema Version ID",
+          "source": "Schema version ID",
           "message": "스키마 버전 ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LXNjaGVtYS12ZXJzaW9u.option.c2NoZW1hX3ZlcnNpb25faWQ.short_desc": {
@@ -2992,7 +2992,7 @@
           "message": "엔터티 값을 얻는 방법을 지정합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "지정되지 않은 방법"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -3016,7 +3016,7 @@
           "message": "엔터티의 값은 추론을 통해 파생되며 반드시 문서에서 정확한 텍스트 추출일 필요는 없습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
+          "source": "Relaxed extract",
           "message": "편안한 추출물"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
@@ -3048,7 +3048,7 @@
           "message": "발생 유형은 엔터티 유형이 문서에 나타나는 인스턴스 수를 제한합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
+          "source": "Occurrence type unspecified",
           "message": "발생 유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
@@ -3056,7 +3056,7 @@
           "message": "발생 유형이 지정되지 않았습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
+          "source": "Optional once",
           "message": "선택사항 1회"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
@@ -3064,7 +3064,7 @@
           "message": "이 항목 유형의 인스턴스는 0개 또는 1개 있습니다. 동일한 엔터티 인스턴스가 여러 번 언급될 수 있습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
+          "source": "Optional multiple",
           "message": "선택적 다중"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
@@ -3072,7 +3072,7 @@
           "message": "엔터티 유형은 0번 또는 여러 번 표시됩니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
+          "source": "Required once",
           "message": "한 번만 필요"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
@@ -3080,7 +3080,7 @@
           "message": "항목 유형은 정확히 한 번만 표시됩니다. 동일한 엔터티 인스턴스가 여러 번 언급될 수 있습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
+          "source": "Required multiple",
           "message": "필수 배수"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
@@ -3136,7 +3136,7 @@
           "message": "선택한 스키마 ID의 식별자 또는 전체 리소스 이름입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dXBkYXRlLXNjaGVtYS12ZXJzaW9u.option.c2NoZW1hX3ZlcnNpb25faWQ.display_name": {
-          "source": "Schema Version ID",
+          "source": "Schema version ID",
           "message": "스키마 버전 ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dXBkYXRlLXNjaGVtYS12ZXJzaW9u.option.c2NoZW1hX3ZlcnNpb25faWQ.short_desc": {
@@ -3316,7 +3316,7 @@
           "message": "엔터티 값을 얻는 방법을 지정합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "지정되지 않은 방법"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -3340,7 +3340,7 @@
           "message": "엔터티의 값은 추론을 통해 파생되며 반드시 문서에서 정확한 텍스트 추출일 필요는 없습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
+          "source": "Relaxed extract",
           "message": "편안한 추출물"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
@@ -3372,7 +3372,7 @@
           "message": "발생 유형은 엔터티 유형이 문서에 나타나는 인스턴스 수를 제한합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
+          "source": "Occurrence type unspecified",
           "message": "발생 유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
@@ -3380,7 +3380,7 @@
           "message": "발생 유형이 지정되지 않았습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
+          "source": "Optional once",
           "message": "선택사항 1회"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
@@ -3388,7 +3388,7 @@
           "message": "이 항목 유형의 인스턴스는 0개 또는 1개 있습니다. 동일한 엔터티 인스턴스가 여러 번 언급될 수 있습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
+          "source": "Optional multiple",
           "message": "선택적 다중"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
@@ -3396,7 +3396,7 @@
           "message": "엔터티 유형은 0번 또는 여러 번 표시됩니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
+          "source": "Required once",
           "message": "한 번만 필요"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
@@ -3404,7 +3404,7 @@
           "message": "항목 유형은 정확히 한 번만 표시됩니다. 동일한 엔터티 인스턴스가 여러 번 언급될 수 있습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
+          "source": "Required multiple",
           "message": "필수 배수"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
@@ -3472,7 +3472,7 @@
           "message": "선택한 스키마 ID의 식별자 또는 전체 리소스 이름입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZGVsZXRlLXNjaGVtYS12ZXJzaW9u.option.c2NoZW1hX3ZlcnNpb25faWQ.display_name": {
-          "source": "Schema Version ID",
+          "source": "Schema version ID",
           "message": "스키마 버전 ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZGVsZXRlLXNjaGVtYS12ZXJzaW9u.option.c2NoZW1hX3ZlcnNpb25faWQ.short_desc": {
@@ -3712,7 +3712,7 @@
           "message": "엔터티 값을 얻는 방법을 지정합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "지정되지 않은 방법"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -3736,7 +3736,7 @@
           "message": "엔터티의 값은 추론을 통해 파생되며 반드시 문서에서 정확한 텍스트 추출일 필요는 없습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
+          "source": "Relaxed extract",
           "message": "편안한 추출물"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
@@ -3768,7 +3768,7 @@
           "message": "발생 유형은 엔터티 유형이 문서에 나타나는 인스턴스 수를 제한합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
+          "source": "Occurrence type unspecified",
           "message": "발생 유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
@@ -3776,7 +3776,7 @@
           "message": "발생 유형이 지정되지 않았습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
+          "source": "Optional once",
           "message": "선택사항 1회"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
@@ -3784,7 +3784,7 @@
           "message": "이 항목 유형의 인스턴스는 0개 또는 1개 있습니다. 동일한 엔터티 인스턴스가 여러 번 언급될 수 있습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
+          "source": "Optional multiple",
           "message": "선택적 다중"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
@@ -3792,7 +3792,7 @@
           "message": "엔터티 유형은 0번 또는 여러 번 표시됩니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
+          "source": "Required once",
           "message": "한 번만 필요"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
@@ -3800,7 +3800,7 @@
           "message": "항목 유형은 정확히 한 번만 표시됩니다. 동일한 엔터티 인스턴스가 여러 번 언급될 수 있습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
+          "source": "Required multiple",
           "message": "필수 배수"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
@@ -4084,7 +4084,7 @@
           "message": "청크의 페이지 범위입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudENodW5rZWREb2N1bWVudENodW5rIzM4NmYwZmMzYzRkM2U3MmU5YTFlOTIwY2MzYzIzNTRkZTJlZGYzNTExMDk3YzQxY2YwZDJkNTM4MjcxYmU3NjU.field.c291cmNlQmxvY2tJZHM.display_name": {
-          "source": "Source block ids",
+          "source": "Source block IDs",
           "message": "소스 블록 ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudENodW5rZWREb2N1bWVudENodW5rIzM4NmYwZmMzYzRkM2U3MmU5YTFlOTIwY2MzYzIzNTRkZTJlZGYzNTExMDk3YzQxY2YwZDJkNTM4MjcxYmU3NjU.field.c291cmNlQmxvY2tJZHM.short_desc": {
@@ -4396,7 +4396,7 @@
           "message": "엔터티 값을 얻는 방법을 지정합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eSM2YmVhNjdlYmU5Y2M2NWY4MDRhMmI5ZTc1MTZlYjYwMjQ5MjM5NjcwNjEwM2Q1YjllMTA5YjY4MmFhNDFmNjQ1.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "지정되지 않은 방법"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eSM2YmVhNjdlYmU5Y2M2NWY4MDRhMmI5ZTc1MTZlYjYwMjQ5MjM5NjcwNjEwM2Q1YjllMTA5YjY4MmFhNDFmNjQ1.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -4492,7 +4492,7 @@
           "message": "참조되는 레이아웃 요소의 유형입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkxBWU9VVF9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Layout Type Unspecified",
+          "source": "Layout type unspecified",
           "message": "레이아웃 유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkxBWU9VVF9UWVBFX1VOU1BFQ0lGSUVE.desc": {
@@ -4532,7 +4532,7 @@
           "message": "Page.tokens 요소를 참조합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOlZJU1VBTF9FTEVNRU5U.display_name": {
-          "source": "Visual Element",
+          "source": "Visual element",
           "message": "시각적 요소"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOlZJU1VBTF9FTEVNRU5U.desc": {
@@ -4548,7 +4548,7 @@
           "message": "Page.tables 요소를 참조합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkZPUk1fRklFTEQ.display_name": {
-          "source": "Form Field",
+          "source": "Form field",
           "message": "양식 필드"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkZPUk1fRklFTEQ.desc": {
@@ -4796,7 +4796,7 @@
           "message": "유효성 검사 규칙의 결과입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVU5TUEVDSUZJRUQ.display_name": {
-          "source": "Validation Result Type Unspecified",
+          "source": "Validation result type unspecified",
           "message": "검증 결과 유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVU5TUEVDSUZJRUQ.desc": {
@@ -4804,7 +4804,7 @@
           "message": "유효성 검사 결과 유형이 지정되지 않았습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVkFMSUQ.display_name": {
-          "source": "Validation Result Type Valid",
+          "source": "Validation result type valid",
           "message": "검증 결과 유형 유효"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVkFMSUQ.desc": {
@@ -4812,7 +4812,7 @@
           "message": "유효성 검사가 유효합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfSU5WQUxJRA.display_name": {
-          "source": "Validation Result Type Invalid",
+          "source": "Validation result type invalid",
           "message": "검증 결과 유형이 잘못되었습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfSU5WQUxJRA.desc": {
@@ -4820,7 +4820,7 @@
           "message": "유효성 검사가 잘못되었습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfU0tJUFBFRA.display_name": {
-          "source": "Validation Result Type Skipped",
+          "source": "Validation result type skipped",
           "message": "검증 결과 유형 건너뛰기"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfU0tJUFBFRA.desc": {
@@ -4828,7 +4828,7 @@
           "message": "유효성 검사를 건너뜁니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfTk9UX0FQUExJQ0FCTEU.display_name": {
-          "source": "Validation Result Type Not Applicable",
+          "source": "Validation result type not applicable",
           "message": "검증 결과 유형 해당 없음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfTk9UX0FQUExJQ0FCTEU.desc": {
@@ -5796,7 +5796,7 @@
           "message": "이 개정의 기반이 되는 개정입니다. 여기에는 하나 이상의 상위가 포함될 수 있습니다(문서가 병합된 경우). 이 필드는 `revisions` 필드에 대한 인덱스를 나타냅니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFJldmlzaW9uI2NiODQxYWJhNzM0MmRhOTM5MjQzYzI2MTZmZDc2N2ZjNWM3MTJhZDZlMjhjNGZiYTkzMzFmOWJlODBiOGMwZmU.field.cGFyZW50SWRz.display_name": {
-          "source": "Parent ids",
+          "source": "Parent IDs",
           "message": "상위 ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFJldmlzaW9uI2NiODQxYWJhNzM0MmRhOTM5MjQzYzI2MTZmZDc2N2ZjNWM3MTJhZDZlMjhjNGZiYTkzMzFmOWJlODBiOGMwZmU.field.cGFyZW50SWRz.short_desc": {
@@ -5928,7 +5928,7 @@
           "message": "출처 작업 유형입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Operation Type Unspecified",
+          "source": "Operation type unspecified",
           "message": "작업 유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.desc": {
@@ -5968,7 +5968,7 @@
           "message": "현재 미사용. `parent`로 식별된 요소를 교체합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.display_name": {
-          "source": "Eval Requested",
+          "source": "Eval requested",
           "message": "평가 요청됨"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.desc": {
@@ -5976,7 +5976,7 @@
           "message": "더 이상 사용되지 않습니다. `parent`로 식별된 요소에 대한 인적 검토를 요청하세요."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.display_name": {
-          "source": "Eval Approved",
+          "source": "Eval approved",
           "message": "평가 승인됨"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.desc": {
@@ -5984,7 +5984,7 @@
           "message": "더 이상 사용되지 않습니다. 요소는 사람의 검토를 통해 검토 및 승인되며 신뢰도는 1.0으로 설정됩니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.display_name": {
-          "source": "Eval Skipped",
+          "source": "Eval skipped",
           "message": "평가를 건너뛰었습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.desc": {
@@ -6496,7 +6496,7 @@
           "message": "엔터티 값을 얻는 방법을 지정합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "지정되지 않은 방법"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -6520,7 +6520,7 @@
           "message": "엔터티의 값은 추론을 통해 파생되며 반드시 문서에서 정확한 텍스트 추출일 필요는 없습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
+          "source": "Relaxed extract",
           "message": "편안한 추출물"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
@@ -6552,7 +6552,7 @@
           "message": "발생 유형은 엔터티 유형이 문서에 나타나는 인스턴스 수를 제한합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
+          "source": "Occurrence type unspecified",
           "message": "발생 유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
@@ -6560,7 +6560,7 @@
           "message": "발생 유형이 지정되지 않았습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
+          "source": "Optional once",
           "message": "선택사항 1회"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
@@ -6568,7 +6568,7 @@
           "message": "이 항목 유형의 인스턴스는 0개 또는 1개 있습니다. 동일한 엔터티 인스턴스가 여러 번 언급될 수 있습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
+          "source": "Optional multiple",
           "message": "선택적 다중"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
@@ -6576,7 +6576,7 @@
           "message": "엔터티 유형은 0번 또는 여러 번 표시됩니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
+          "source": "Required once",
           "message": "한 번만 필요"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
@@ -6584,7 +6584,7 @@
           "message": "항목 유형은 정확히 한 번만 표시됩니다. 동일한 엔터티 인스턴스가 여러 번 언급될 수 있습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
+          "source": "Required multiple",
           "message": "필수 배수"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
@@ -6712,7 +6712,7 @@
           "message": "미리 정의된 케이스별로 개정판을 읽습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOlJFVklTSU9OX0NBU0VfVU5TUEVDSUZJRUQ.display_name": {
-          "source": "Revision Case Unspecified",
+          "source": "Revision case unspecified",
           "message": "개정 사례 미지정"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOlJFVklTSU9OX0NBU0VfVU5TUEVDSUZJRUQ.desc": {
@@ -6720,7 +6720,7 @@
           "message": "지정되지 않은 경우, `LATEST_HUMAN_REVIEW`를 읽으십시오."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOkxBVEVTVF9IVU1BTl9SRVZJRVc.display_name": {
-          "source": "Latest Human Review",
+          "source": "Latest human review",
           "message": "최신 인적 검토"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOkxBVEVTVF9IVU1BTl9SRVZJRVc.desc": {
@@ -6728,7 +6728,7 @@
           "message": "인간이 만든 최신 개정판."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOkxBVEVTVF9USU1FU1RBTVA.display_name": {
-          "source": "Latest Timestamp",
+          "source": "Latest timestamp",
           "message": "최신 타임스탬프"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOkxBVEVTVF9USU1FU1RBTVA.desc": {
@@ -6736,7 +6736,7 @@
           "message": "타임스탬프를 기준으로 한 최신 개정판입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOkJBU0VfT0NSX1JFVklTSU9O.display_name": {
-          "source": "Base OCR Revision",
+          "source": "Base OCR revision",
           "message": "기본 OCR 개정"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOkJBU0VfT0NSX1JFVklTSU9O.desc": {
@@ -6984,7 +6984,7 @@
           "message": "문서를 저장해야 하는 대상 데이터세트 분할입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Dataset Split Type Unspecified",
+          "source": "Dataset split type unspecified",
           "message": "데이터세트 분할 유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVFlQRV9VTlNQRUNJRklFRA.desc": {
@@ -6992,7 +6992,7 @@
           "message": "열거형이 설정되지 않은 경우 기본값입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVFJBSU4.display_name": {
-          "source": "Dataset Split Train",
+          "source": "Dataset split train",
           "message": "데이터세트 분할 열차"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVFJBSU4.desc": {
@@ -7000,7 +7000,7 @@
           "message": "열차 문서를 식별합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVEVTVA.display_name": {
-          "source": "Dataset Split Test",
+          "source": "Dataset split test",
           "message": "데이터 세트 분할 테스트"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVEVTVA.desc": {
@@ -7008,7 +7008,7 @@
           "message": "테스트 문서를 식별합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVU5BU1NJR05FRA.display_name": {
-          "source": "Dataset Split Unassigned",
+          "source": "Dataset split unassigned",
           "message": "데이터세트 분할이 할당되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVU5BU1NJR05FRA.desc": {
@@ -7076,7 +7076,7 @@
           "message": "문서와 일치하는 필터입니다. [google.cloud.documentai.master.ListDocumentsRequest.filter]와 동일한 형식 및 제한사항을 따릅니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1kZWxldGUtZGF0YXNldC1kb2N1bWVudHM.option.ZGF0YXNldERvY3VtZW50cw.field.aW5kaXZpZHVhbERvY3VtZW50SWRz.display_name": {
-          "source": "Individual document ids",
+          "source": "Individual document IDs",
           "message": "개별 문서 ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1kZWxldGUtZGF0YXNldC1kb2N1bWVudHM.option.ZGF0YXNldERvY3VtZW50cw.field.aW5kaXZpZHVhbERvY3VtZW50SWRz.short_desc": {
@@ -7220,7 +7220,7 @@
           "message": "연결 프로젝트 및 위치의 프로세서 ID 또는 전체 리소스 이름입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZG9jdW1lbnRfYnl0ZXM.display_name": {
-          "source": "Document Bytes",
+          "source": "Document bytes",
           "message": "문서 바이트"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZG9jdW1lbnRfYnl0ZXM.short_desc": {
@@ -7296,7 +7296,7 @@
           "message": "문서의 GCS URI(예: `gs://my-bucket/docs/invoice.pdf`). `document_bytes` 및 `document_path`과(와) 상호 배타적입니다. 설정 시 `mime_type`도 제공해야 합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.cHJvY2Vzc19vcHRpb25z.display_name": {
-          "source": "Process Options",
+          "source": "Process options",
           "message": "처리 옵션"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.cHJvY2Vzc19vcHRpb25z.short_desc": {
@@ -7464,7 +7464,7 @@
           "message": "엔터티 값을 얻는 방법을 지정합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "지정되지 않은 방법"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -7488,7 +7488,7 @@
           "message": "엔터티의 값은 추론을 통해 파생되며 반드시 문서에서 정확한 텍스트 추출일 필요는 없습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
+          "source": "Relaxed extract",
           "message": "편안한 추출물"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
@@ -7520,7 +7520,7 @@
           "message": "발생 유형은 엔터티 유형이 문서에 나타나는 인스턴스 수를 제한합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
+          "source": "Occurrence type unspecified",
           "message": "발생 유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
@@ -7528,7 +7528,7 @@
           "message": "발생 유형이 지정되지 않았습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
+          "source": "Optional once",
           "message": "선택사항 1회"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
@@ -7536,7 +7536,7 @@
           "message": "이 항목 유형의 인스턴스는 0개 또는 1개 있습니다. 동일한 엔터티 인스턴스가 여러 번 언급될 수 있습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
+          "source": "Optional multiple",
           "message": "선택적 다중"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
@@ -7544,7 +7544,7 @@
           "message": "엔터티 유형은 0번 또는 여러 번 표시됩니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
+          "source": "Required once",
           "message": "한 번만 필요"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
@@ -7552,7 +7552,7 @@
           "message": "항목 유형은 정확히 한 번만 표시됩니다. 동일한 엔터티 인스턴스가 여러 번 언급될 수 있습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
+          "source": "Required multiple",
           "message": "필수 배수"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
@@ -7572,7 +7572,7 @@
           "message": "속성의 값 유형에 대한 참조입니다. 이 유형에는 `Entity.base_types` 필드와 동일한 규칙이 적용됩니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.aW5saW5lX2RvY3VtZW50.display_name": {
-          "source": "Inline Document",
+          "source": "Inline document",
           "message": "요청에 포함된 문서"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.aW5saW5lX2RvY3VtZW50.short_desc": {
@@ -7788,7 +7788,7 @@
           "message": "청크의 페이지 범위입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudENodW5rZWREb2N1bWVudENodW5rIzM4NmYwZmMzYzRkM2U3MmU5YTFlOTIwY2MzYzIzNTRkZTJlZGYzNTExMDk3YzQxY2YwZDJkNTM4MjcxYmU3NjU.field.c291cmNlQmxvY2tJZHM.display_name": {
-          "source": "Source block ids",
+          "source": "Source block IDs",
           "message": "소스 블록 ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudENodW5rZWREb2N1bWVudENodW5rIzM4NmYwZmMzYzRkM2U3MmU5YTFlOTIwY2MzYzIzNTRkZTJlZGYzNTExMDk3YzQxY2YwZDJkNTM4MjcxYmU3NjU.field.c291cmNlQmxvY2tJZHM.short_desc": {
@@ -8100,7 +8100,7 @@
           "message": "엔터티 값을 얻는 방법을 지정합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eSM2YmVhNjdlYmU5Y2M2NWY4MDRhMmI5ZTc1MTZlYjYwMjQ5MjM5NjcwNjEwM2Q1YjllMTA5YjY4MmFhNDFmNjQ1.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "지정되지 않은 방법"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eSM2YmVhNjdlYmU5Y2M2NWY4MDRhMmI5ZTc1MTZlYjYwMjQ5MjM5NjcwNjEwM2Q1YjllMTA5YjY4MmFhNDFmNjQ1.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -8196,7 +8196,7 @@
           "message": "참조되는 레이아웃 요소의 유형입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkxBWU9VVF9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Layout Type Unspecified",
+          "source": "Layout type unspecified",
           "message": "레이아웃 유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkxBWU9VVF9UWVBFX1VOU1BFQ0lGSUVE.desc": {
@@ -8236,7 +8236,7 @@
           "message": "Page.tokens 요소를 참조합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOlZJU1VBTF9FTEVNRU5U.display_name": {
-          "source": "Visual Element",
+          "source": "Visual element",
           "message": "시각적 요소"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOlZJU1VBTF9FTEVNRU5U.desc": {
@@ -8252,7 +8252,7 @@
           "message": "Page.tables 요소를 참조합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkZPUk1fRklFTEQ.display_name": {
-          "source": "Form Field",
+          "source": "Form field",
           "message": "양식 필드"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkZPUk1fRklFTEQ.desc": {
@@ -8500,7 +8500,7 @@
           "message": "유효성 검사 규칙의 결과입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVU5TUEVDSUZJRUQ.display_name": {
-          "source": "Validation Result Type Unspecified",
+          "source": "Validation result type unspecified",
           "message": "검증 결과 유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVU5TUEVDSUZJRUQ.desc": {
@@ -8508,7 +8508,7 @@
           "message": "유효성 검사 결과 유형이 지정되지 않았습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVkFMSUQ.display_name": {
-          "source": "Validation Result Type Valid",
+          "source": "Validation result type valid",
           "message": "검증 결과 유형 유효"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVkFMSUQ.desc": {
@@ -8516,7 +8516,7 @@
           "message": "유효성 검사가 유효합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfSU5WQUxJRA.display_name": {
-          "source": "Validation Result Type Invalid",
+          "source": "Validation result type invalid",
           "message": "검증 결과 유형이 잘못되었습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfSU5WQUxJRA.desc": {
@@ -8524,7 +8524,7 @@
           "message": "유효성 검사가 잘못되었습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfU0tJUFBFRA.display_name": {
-          "source": "Validation Result Type Skipped",
+          "source": "Validation result type skipped",
           "message": "검증 결과 유형 건너뛰기"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfU0tJUFBFRA.desc": {
@@ -8532,7 +8532,7 @@
           "message": "유효성 검사를 건너뜁니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfTk9UX0FQUExJQ0FCTEU.display_name": {
-          "source": "Validation Result Type Not Applicable",
+          "source": "Validation result type not applicable",
           "message": "검증 결과 유형 해당 없음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfTk9UX0FQUExJQ0FCTEU.desc": {
@@ -9500,7 +9500,7 @@
           "message": "이 개정의 기반이 되는 개정입니다. 여기에는 하나 이상의 상위가 포함될 수 있습니다(문서가 병합된 경우). 이 필드는 `revisions` 필드에 대한 인덱스를 나타냅니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFJldmlzaW9uI2NiODQxYWJhNzM0MmRhOTM5MjQzYzI2MTZmZDc2N2ZjNWM3MTJhZDZlMjhjNGZiYTkzMzFmOWJlODBiOGMwZmU.field.cGFyZW50SWRz.display_name": {
-          "source": "Parent ids",
+          "source": "Parent IDs",
           "message": "상위 ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFJldmlzaW9uI2NiODQxYWJhNzM0MmRhOTM5MjQzYzI2MTZmZDc2N2ZjNWM3MTJhZDZlMjhjNGZiYTkzMzFmOWJlODBiOGMwZmU.field.cGFyZW50SWRz.short_desc": {
@@ -9632,7 +9632,7 @@
           "message": "출처 작업 유형입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Operation Type Unspecified",
+          "source": "Operation type unspecified",
           "message": "작업 유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.desc": {
@@ -9672,7 +9672,7 @@
           "message": "현재 미사용. `parent`로 식별된 요소를 교체합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.display_name": {
-          "source": "Eval Requested",
+          "source": "Eval requested",
           "message": "평가 요청됨"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.desc": {
@@ -9680,7 +9680,7 @@
           "message": "더 이상 사용되지 않습니다. `parent`로 식별된 요소에 대한 인적 검토를 요청하세요."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.display_name": {
-          "source": "Eval Approved",
+          "source": "Eval approved",
           "message": "평가 승인됨"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.desc": {
@@ -9688,7 +9688,7 @@
           "message": "더 이상 사용되지 않습니다. 요소는 사람의 검토를 통해 검토 및 승인되며 신뢰도는 1.0으로 설정됩니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.display_name": {
-          "source": "Eval Skipped",
+          "source": "Eval skipped",
           "message": "평가를 건너뛰었습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.desc": {
@@ -9828,7 +9828,7 @@
           "message": "현재 `gs://bucket_name/object_name` 형식의 Google Cloud 저장소 URI를 지원합니다. 객체 버전 관리는 지원되지 않습니다. 자세한 내용은 [Google Cloud 저장소 요청 URI](https://cloud.google.com/storage/docs/reference-uris)를 참조하세요."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZmllbGRfbWFzaw.display_name": {
-          "source": "Output Field Mask",
+          "source": "Output field mask",
           "message": "출력 필드 마스크"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZmllbGRfbWFzaw.short_desc": {
@@ -9840,7 +9840,7 @@
           "message": "ProcessResponse.document 출력에 포함할 필드를 지정합니다. 최상위 문서 및 페이지 필드만 지원하므로 `{document_field_name}` 또는 `pages.{page_field_name}` 형식이어야 합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.aW1hZ2VsZXNzX21vZGU.display_name": {
-          "source": "Omit Document Images",
+          "source": "Omit document images",
           "message": "문서 이미지 제외"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.aW1hZ2VsZXNzX21vZGU.short_desc": {
@@ -9864,7 +9864,7 @@
           "message": "요청에 대한 사용자 정의 메타데이터가 포함된 라벨입니다. 라벨 키와 값은 63자(유니코드 코드 포인트) 이하여야 하며 소문자, 숫자, 밑줄, 대시만 포함할 수 있습니다. 국제 문자가 허용됩니다. 라벨 값은 선택사항입니다. 라벨 키는 문자로 시작해야 합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
+          "source": "Processor version ID",
           "message": "프로세서 버전 ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
@@ -9920,7 +9920,7 @@
           "message": "베타(v1beta3)"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.b3BlcmF0aW9uX3RpbWVvdXQ.display_name": {
-          "source": "Wait Timeout",
+          "source": "Wait timeout",
           "message": "대기 제한 시간"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.b3BlcmF0aW9uX3RpbWVvdXQ.short_desc": {
@@ -12176,7 +12176,7 @@
           "message": "출처 작업 유형입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Operation Type Unspecified",
+          "source": "Operation type unspecified",
           "message": "작업 유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.desc": {
@@ -12216,7 +12216,7 @@
           "message": "현재 미사용. `parent`로 식별된 요소를 교체합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.display_name": {
-          "source": "Eval Requested",
+          "source": "Eval requested",
           "message": "평가 요청됨"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.desc": {
@@ -12224,7 +12224,7 @@
           "message": "더 이상 사용되지 않습니다. `parent`로 식별된 요소에 대한 인적 검토를 요청하세요."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.display_name": {
-          "source": "Eval Approved",
+          "source": "Eval approved",
           "message": "평가 승인됨"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.desc": {
@@ -12232,7 +12232,7 @@
           "message": "더 이상 사용되지 않습니다. 요소는 사람의 검토를 통해 검토 및 승인되며 신뢰도는 1.0으로 설정됩니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.display_name": {
-          "source": "Eval Skipped",
+          "source": "Eval skipped",
           "message": "평가를 건너뛰었습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.desc": {
@@ -12360,7 +12360,7 @@
           "message": "레이아웃의 방향이 감지되었습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOk9SSUVOVEFUSU9OX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Orientation Unspecified",
+          "source": "Orientation unspecified",
           "message": "방향이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOk9SSUVOVEFUSU9OX1VOU1BFQ0lGSUVE.desc": {
@@ -12368,7 +12368,7 @@
           "message": "방향이 지정되지 않았습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfVVA.display_name": {
-          "source": "Page Up",
+          "source": "Page up",
           "message": "페이지 위로"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfVVA.desc": {
@@ -12376,7 +12376,7 @@
           "message": "방향은 페이지 위로 정렬됩니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfUklHSFQ.display_name": {
-          "source": "Page Right",
+          "source": "Page right",
           "message": "페이지 오른쪽"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfUklHSFQ.desc": {
@@ -12384,7 +12384,7 @@
           "message": "방향이 페이지 오른쪽에 맞춰집니다. 머리를 수직에서 시계 방향으로 90도 돌려서 읽으십시오."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfRE9XTg.display_name": {
-          "source": "Page Down",
+          "source": "Page down",
           "message": "페이지 아래로"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfRE9XTg.desc": {
@@ -12392,7 +12392,7 @@
           "message": "방향은 페이지 아래로 정렬됩니다. 머리를 수직에서 180도 돌려서 읽으십시오."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfTEVGVA.display_name": {
-          "source": "Page Left",
+          "source": "Page left",
           "message": "페이지 왼쪽"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfTEVGVA.desc": {
@@ -12568,7 +12568,7 @@
           "message": "중단 유형이 감지되었습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.display_name": {
-          "source": "Type Unspecified",
+          "source": "Type unspecified",
           "message": "유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.desc": {
@@ -12584,7 +12584,7 @@
           "message": "단일 공백."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOldJREVfU1BBQ0U.display_name": {
-          "source": "Wide Space",
+          "source": "Wide space",
           "message": "넓은 공간"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOldJREVfU1BBQ0U.desc": {
@@ -12996,7 +12996,7 @@
           "message": "요약의 형식입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOipHb29nbGVDbG91ZERvY3VtZW50YWlWMWJldGEzU3VtbWFyeU9wdGlvbnMjODZhMGEwMDVhNTkxOTA3YWExNzEyY2I1MDE3ZTJjNDNkODM1ZDJkNGE0M2M2YTAzNjQ0OGM2N2IzZjg3Yzk2Ng.field.Zm9ybWF0.allowed-value.c3RyaW5nOkZPUk1BVF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Format Unspecified",
+          "source": "Format unspecified",
           "message": "형식이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOipHb29nbGVDbG91ZERvY3VtZW50YWlWMWJldGEzU3VtbWFyeU9wdGlvbnMjODZhMGEwMDVhNTkxOTA3YWExNzEyY2I1MDE3ZTJjNDNkODM1ZDJkNGE0M2M2YTAzNjQ0OGM2N2IzZjg3Yzk2Ng.field.Zm9ybWF0.allowed-value.c3RyaW5nOkZPUk1BVF9VTlNQRUNJRklFRA.desc": {
@@ -13032,7 +13032,7 @@
           "message": "요약의 길이는 얼마입니까?"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOipHb29nbGVDbG91ZERvY3VtZW50YWlWMWJldGEzU3VtbWFyeU9wdGlvbnMjODZhMGEwMDVhNTkxOTA3YWExNzEyY2I1MDE3ZTJjNDNkODM1ZDJkNGE0M2M2YTAzNjQ0OGM2N2IzZjg3Yzk2Ng.field.bGVuZ3Ro.allowed-value.c3RyaW5nOkxFTkdUSF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Length Unspecified",
+          "source": "Length unspecified",
           "message": "길이 미지정"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOipHb29nbGVDbG91ZERvY3VtZW50YWlWMWJldGEzU3VtbWFyeU9wdGlvbnMjODZhMGEwMDVhNTkxOTA3YWExNzEyY2I1MDE3ZTJjNDNkODM1ZDJkNGE0M2M2YTAzNjQ0OGM2N2IzZjg3Yzk2Ng.field.bGVuZ3Ro.allowed-value.c3RyaW5nOkxFTkdUSF9VTlNQRUNJRklFRA.desc": {
@@ -13184,7 +13184,7 @@
           "message": "URI 접두사."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM0JhdGNoRGF0YXNldERvY3VtZW50c0luZGl2aWR1YWxEb2N1bWVudElkcyNiMWY2ZWI0ZWVjN2YyZTQ3NDVkYmJhNmI4OTI4ZWQ4NjY5ODk5NTgwNmQ0YTVkMzlhM2Q1Y2IxYWM5YmQ0ZTJh.field.ZG9jdW1lbnRJZHM.display_name": {
-          "source": "Document ids",
+          "source": "Document IDs",
           "message": "문서 ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM0JhdGNoRGF0YXNldERvY3VtZW50c0luZGl2aWR1YWxEb2N1bWVudElkcyNiMWY2ZWI0ZWVjN2YyZTQ3NDVkYmJhNmI4OTI4ZWQ4NjY5ODk5NTgwNmQ0YTVkMzlhM2Q1Y2IxYWM5YmQ0ZTJh.field.ZG9jdW1lbnRJZHM.short_desc": {
@@ -13244,7 +13244,7 @@
           "message": "미리 정의된 케이스별로 개정판을 읽습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOlJFVklTSU9OX0NBU0VfVU5TUEVDSUZJRUQ.display_name": {
-          "source": "Revision Case Unspecified",
+          "source": "Revision case unspecified",
           "message": "개정 사례 미지정"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOlJFVklTSU9OX0NBU0VfVU5TUEVDSUZJRUQ.desc": {
@@ -13252,7 +13252,7 @@
           "message": "지정되지 않은 경우, `LATEST_HUMAN_REVIEW`를 읽으십시오."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOkxBVEVTVF9IVU1BTl9SRVZJRVc.display_name": {
-          "source": "Latest Human Review",
+          "source": "Latest human review",
           "message": "최신 인적 검토"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOkxBVEVTVF9IVU1BTl9SRVZJRVc.desc": {
@@ -13260,7 +13260,7 @@
           "message": "인간이 만든 최신 개정판."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOkxBVEVTVF9USU1FU1RBTVA.display_name": {
-          "source": "Latest Timestamp",
+          "source": "Latest timestamp",
           "message": "최신 타임스탬프"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOkxBVEVTVF9USU1FU1RBTVA.desc": {
@@ -13268,7 +13268,7 @@
           "message": "타임스탬프를 기준으로 한 최신 개정판입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOkJBU0VfT0NSX1JFVklTSU9O.display_name": {
-          "source": "Base OCR Revision",
+          "source": "Base OCR revision",
           "message": "기본 OCR 개정"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOkJBU0VfT0NSX1JFVklTSU9O.desc": {
@@ -14524,7 +14524,7 @@
           "message": "출처 작업 유형입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Operation Type Unspecified",
+          "source": "Operation type unspecified",
           "message": "작업 유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.desc": {
@@ -14564,7 +14564,7 @@
           "message": "현재 미사용. `parent`로 식별된 요소를 교체합니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.display_name": {
-          "source": "Eval Requested",
+          "source": "Eval requested",
           "message": "평가 요청됨"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.desc": {
@@ -14572,7 +14572,7 @@
           "message": "더 이상 사용되지 않습니다. `parent`로 식별된 요소에 대한 인적 검토를 요청하세요."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.display_name": {
-          "source": "Eval Approved",
+          "source": "Eval approved",
           "message": "평가 승인됨"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.desc": {
@@ -14580,7 +14580,7 @@
           "message": "더 이상 사용되지 않습니다. 요소는 사람의 검토를 통해 검토 및 승인되며 신뢰도는 1.0으로 설정됩니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.display_name": {
-          "source": "Eval Skipped",
+          "source": "Eval skipped",
           "message": "평가를 건너뛰었습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.desc": {
@@ -14708,7 +14708,7 @@
           "message": "레이아웃의 방향이 감지되었습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOk9SSUVOVEFUSU9OX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Orientation Unspecified",
+          "source": "Orientation unspecified",
           "message": "방향이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOk9SSUVOVEFUSU9OX1VOU1BFQ0lGSUVE.desc": {
@@ -14716,7 +14716,7 @@
           "message": "방향이 지정되지 않았습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfVVA.display_name": {
-          "source": "Page Up",
+          "source": "Page up",
           "message": "페이지 위로"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfVVA.desc": {
@@ -14724,7 +14724,7 @@
           "message": "방향은 페이지 위로 정렬됩니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfUklHSFQ.display_name": {
-          "source": "Page Right",
+          "source": "Page right",
           "message": "페이지 오른쪽"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfUklHSFQ.desc": {
@@ -14732,7 +14732,7 @@
           "message": "방향이 페이지 오른쪽에 맞춰집니다. 머리를 수직에서 시계 방향으로 90도 돌려서 읽으십시오."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfRE9XTg.display_name": {
-          "source": "Page Down",
+          "source": "Page down",
           "message": "페이지 아래로"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfRE9XTg.desc": {
@@ -14740,7 +14740,7 @@
           "message": "방향은 페이지 아래로 정렬됩니다. 머리를 수직에서 180도 돌려서 읽으십시오."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfTEVGVA.display_name": {
-          "source": "Page Left",
+          "source": "Page left",
           "message": "페이지 왼쪽"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfTEVGVA.desc": {
@@ -14916,7 +14916,7 @@
           "message": "중단 유형이 감지되었습니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.display_name": {
-          "source": "Type Unspecified",
+          "source": "Type unspecified",
           "message": "유형이 지정되지 않음"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.desc": {
@@ -14932,7 +14932,7 @@
           "message": "단일 공백."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOldJREVfU1BBQ0U.display_name": {
-          "source": "Wide Space",
+          "source": "Wide space",
           "message": "넓은 공간"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOldJREVfU1BBQ0U.desc": {

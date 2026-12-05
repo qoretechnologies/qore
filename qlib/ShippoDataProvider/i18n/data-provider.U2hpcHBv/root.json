@@ -448,8 +448,8 @@
           "message": "Phone number including country code"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19mcm9t.field.c3RhdGU.display_name": {
-          "source": "State/Province",
-          "message": "State/Province"
+          "source": "State/province",
+          "message": "State/province"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19mcm9t.field.c3RhdGU.short_desc": {
           "source": "State or province code",
@@ -508,8 +508,8 @@
           "message": "Set to `True` to automatically validate the address"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19mcm9t.field.emlw.display_name": {
-          "source": "ZIP/Postal Code",
-          "message": "ZIP/Postal Code"
+          "source": "ZIP/postal code",
+          "message": "ZIP/postal code"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19mcm9t.field.emlw.short_desc": {
           "source": "Postal code",
@@ -616,8 +616,8 @@
           "message": "Phone number including country code"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc190bw.field.c3RhdGU.display_name": {
-          "source": "State/Province",
-          "message": "State/Province"
+          "source": "State/province",
+          "message": "State/province"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc190bw.field.c3RhdGU.short_desc": {
           "source": "State or province code",
@@ -676,8 +676,8 @@
           "message": "Set to `True` to automatically validate the address"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc190bw.field.emlw.display_name": {
-          "source": "ZIP/Postal Code",
-          "message": "ZIP/Postal Code"
+          "source": "ZIP/postal code",
+          "message": "ZIP/postal code"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc190bw.field.emlw.short_desc": {
           "source": "Postal code",
@@ -700,8 +700,8 @@
           "message": "Array of parcel objects describing the packages to ship"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.cGFyY2Vscw.field.ZGlzdGFuY2VfdW5pdA.display_name": {
-          "source": "Distance Unit",
-          "message": "Distance Unit"
+          "source": "Distance unit",
+          "message": "Distance unit"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.cGFyY2Vscw.field.ZGlzdGFuY2VfdW5pdA.short_desc": {
           "source": "Unit for dimensions",
@@ -928,8 +928,8 @@
           "message": "Length of the package (in the units specified by distance_unit)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.cGFyY2Vscw.field.bWFzc191bml0.display_name": {
-          "source": "Mass Unit",
-          "message": "Mass Unit"
+          "source": "Mass unit",
+          "message": "Mass unit"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.cGFyY2Vscw.field.bWFzc191bml0.short_desc": {
           "source": "Unit for weight",
@@ -1100,8 +1100,8 @@
           "message": "Phone number including country code"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19yZXR1cm4.field.c3RhdGU.display_name": {
-          "source": "State/Province",
-          "message": "State/Province"
+          "source": "State/province",
+          "message": "State/province"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19yZXR1cm4.field.c3RhdGU.short_desc": {
           "source": "State or province code",
@@ -1160,8 +1160,8 @@
           "message": "Set to `True` to automatically validate the address"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19yZXR1cm4.field.emlw.display_name": {
-          "source": "ZIP/Postal Code",
-          "message": "ZIP/Postal Code"
+          "source": "ZIP/postal code",
+          "message": "ZIP/postal code"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19yZXR1cm4.field.emlw.short_desc": {
           "source": "Postal code",
@@ -1184,8 +1184,8 @@
           "message": "The date the shipment will be sent. Defaults to current date."
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.display_name": {
-          "source": "Extra Options",
-          "message": "Extra Options"
+          "source": "Extra options",
+          "message": "Extra options"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.short_desc": {
           "source": "Additional options",
@@ -1220,8 +1220,8 @@
           "message": "Alcohol shipment details (FedEx and UPS only)"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0FsY29ob2xEYXRhVHlwZTpTaGlwcG9BbGNvaG9sRGF0YVR5cGUjNzRlNmVhYmI5ZmEwN2EwMTI3M2JhMzQ0MTAxYTBiMmJkOGQ2N2M2YzIzZGM0MzFlMzBiY2I4Y2NiNTlkMDgwZA.field.Y29udGFpbnNfYWxjb2hvbA.display_name": {
-          "source": "Contains Alcohol",
-          "message": "Contains Alcohol"
+          "source": "Contains alcohol",
+          "message": "Contains alcohol"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0FsY29ob2xEYXRhVHlwZTpTaGlwcG9BbGNvaG9sRGF0YVR5cGUjNzRlNmVhYmI5ZmEwN2EwMTI3M2JhMzQ0MTAxYTBiMmJkOGQ2N2M2YzIzZGM0MzFlMzBiY2I4Y2NiNTlkMDgwZA.field.Y29udGFpbnNfYWxjb2hvbA.short_desc": {
           "source": "Package contains alcohol",
@@ -1252,8 +1252,8 @@
           "message": "Consumer recipient"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.YXV0aG9yaXR5X3RvX2xlYXZl.display_name": {
-          "source": "Authority to Leave",
-          "message": "Authority to Leave"
+          "source": "Authority to leave",
+          "message": "Authority to leave"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.YXV0aG9yaXR5X3RvX2xlYXZl.short_desc": {
           "source": "Allow leaving parcel if absent",
@@ -1300,8 +1300,8 @@
           "message": "Two-letter ISO country code of the account to be billed (required for UPS third party billing only)"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0JpbGxpbmdEYXRhVHlwZTpTaGlwcG9CaWxsaW5nRGF0YVR5cGUjOTMxNzZkNDMzYTM2OTBkMTYzZWU5OWU5Mzg2NTQyZWM2ZWYwODFmMDI4NmZkYzU3N2Y3ZTg0ZWE0ZTE2MmNmMQ.field.cGFydGljaXBhdGlvbl9jb2Rl.display_name": {
-          "source": "Participation Code",
-          "message": "Participation Code"
+          "source": "Participation code",
+          "message": "Participation code"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0JpbGxpbmdEYXRhVHlwZTpTaGlwcG9CaWxsaW5nRGF0YVR5cGUjOTMxNzZkNDMzYTM2OTBkMTYzZWU5OWU5Mzg2NTQyZWM2ZWYwODFmMDI4NmZkYzU3N2Y3ZTg0ZWE0ZTE2MmNmMQ.field.cGFydGljaXBhdGlvbl9jb2Rl.short_desc": {
           "source": "DHL participation code",
@@ -1344,8 +1344,8 @@
           "message": "Collect on delivery"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.YnlwYXNzX2FkZHJlc3NfdmFsaWRhdGlvbg.display_name": {
-          "source": "Bypass Address Validation",
-          "message": "Bypass Address Validation"
+          "source": "Bypass address validation",
+          "message": "Bypass address validation"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.YnlwYXNzX2FkZHJlc3NfdmFsaWRhdGlvbg.short_desc": {
           "source": "Skip address validation",
@@ -1356,8 +1356,8 @@
           "message": "Bypasses address validation (USPS, UPS, and LaserShip only)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.Y2FyYm9uX25ldXRyYWw.display_name": {
-          "source": "Carbon Neutral",
-          "message": "Carbon Neutral"
+          "source": "Carbon neutral",
+          "message": "Carbon neutral"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.Y2FyYm9uX25ldXRyYWw.short_desc": {
           "source": "Request carbon offsets",
@@ -1428,8 +1428,8 @@
           "message": "Reference text to be printed on the shipping label. Up to 40 characters"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.ZGFuZ2Vyb3VzX2dvb2RzX2NvZGU.display_name": {
-          "source": "Dangerous Goods Code",
-          "message": "Dangerous Goods Code"
+          "source": "Dangerous goods code",
+          "message": "Dangerous goods code"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.ZGFuZ2Vyb3VzX2dvb2RzX2NvZGU.short_desc": {
           "source": "DHL dangerous goods code",
@@ -1476,8 +1476,8 @@
           "message": "Category 09"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.ZGVsaXZlcnlfaW5zdHJ1Y3Rpb25z.display_name": {
-          "source": "Delivery Instructions",
-          "message": "Delivery Instructions"
+          "source": "Delivery instructions",
+          "message": "Delivery instructions"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.ZGVsaXZlcnlfaW5zdHJ1Y3Rpb25z.short_desc": {
           "source": "Delivery instructions",
@@ -1488,8 +1488,8 @@
           "message": "Delivery instructions (up to 500 characters, FedEx and OnTrac only)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.ZGVwdF9udW1iZXI.display_name": {
-          "source": "Department Number",
-          "message": "Department Number"
+          "source": "Department number",
+          "message": "Department number"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.ZGVwdF9udW1iZXI.short_desc": {
           "source": "Department number field",
@@ -1500,8 +1500,8 @@
           "message": "Department number field on the label (FedEx and UPS only). Contains `prefix`, `value`, and `ref_sort` keys"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.ZHJ5X2ljZQ.display_name": {
-          "source": "Dry Ice",
-          "message": "Dry Ice"
+          "source": "Dry ice",
+          "message": "Dry ice"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.ZHJ5X2ljZQ.short_desc": {
           "source": "Dry ice declaration",
@@ -1512,8 +1512,8 @@
           "message": "Dry ice details (FedEx, Veho, and UPS only)"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0RyeUljZURhdGFUeXBlOlNoaXBwb0RyeUljZURhdGFUeXBlIzIzMDg5NWNkMjI2MGRhYThmOTM1MzBhMDViZjlhMDAyOGM2YmNkN2QwNTUzNzUzZjQ4YmFjMGJjMmQ4OTFlZmI.field.Y29udGFpbnNfZHJ5X2ljZQ.display_name": {
-          "source": "Contains Dry Ice",
-          "message": "Contains Dry Ice"
+          "source": "Contains dry ice",
+          "message": "Contains dry ice"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0RyeUljZURhdGFUeXBlOlNoaXBwb0RyeUljZURhdGFUeXBlIzIzMDg5NWNkMjI2MGRhYThmOTM1MzBhMDViZjlhMDAyOGM2YmNkN2QwNTUzNzUzZjQ4YmFjMGJjMmQ4OTFlZmI.field.Y29udGFpbnNfZHJ5X2ljZQ.short_desc": {
           "source": "Package contains dry ice",
@@ -1584,8 +1584,8 @@
           "message": "Purchase order number field on the label (FedEx and UPS only). Contains `prefix`, `value`, and `ref_sort` keys"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.cXJfY29kZV9yZXF1ZXN0ZWQ.display_name": {
-          "source": "QR Code Requested",
-          "message": "QR Code Requested"
+          "source": "QR code requested",
+          "message": "QR code requested"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.cXJfY29kZV9yZXF1ZXN0ZWQ.short_desc": {
           "source": "Request QR code for label",
@@ -1620,8 +1620,8 @@
           "message": "Optional text (up to 50 characters) printed on the shipping label if supported by the carrier. For DHL eCommerce, can be used for billing reference"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.cmVxdWVzdF9yZXRhaWxfcmF0ZXM.display_name": {
-          "source": "Request Retail Rates",
-          "message": "Request Retail Rates"
+          "source": "Request retail rates",
+          "message": "Request retail rates"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.cmVxdWVzdF9yZXRhaWxfcmF0ZXM.short_desc": {
           "source": "Return retail rates",
@@ -1632,8 +1632,8 @@
           "message": "Returns retail rates instead of account-based rates (UPS and FedEx only)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.cm1hX251bWJlcg.display_name": {
-          "source": "RMA Number",
-          "message": "RMA Number"
+          "source": "RMA number",
+          "message": "RMA number"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.cm1hX251bWJlcg.short_desc": {
           "source": "Return authorization number",
@@ -1656,8 +1656,8 @@
           "message": "Marks shipment as to be delivered on a Saturday"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.c2lnbmF0dXJlX2NvbmZpcm1hdGlvbg.display_name": {
-          "source": "Signature Confirmation",
-          "message": "Signature Confirmation"
+          "source": "Signature confirmation",
+          "message": "Signature confirmation"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.c2lnbmF0dXJlX2NvbmZpcm1hdGlvbg.short_desc": {
           "source": "Signature required on delivery",
@@ -1688,8 +1688,8 @@
           "message": "Carrier confirmation (Deutsche Post only)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19kZWNsYXJhdGlvbg.display_name": {
-          "source": "Customs Declaration",
-          "message": "Customs Declaration"
+          "source": "Customs declaration",
+          "message": "Customs declaration"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19kZWNsYXJhdGlvbg.short_desc": {
           "source": "Customs declaration ID",
@@ -1896,8 +1896,8 @@
           "message": "Retrieve a list of shipping labels (transactions) from Shippo with optional filtering by creation date, status, or tracking status."
         },
         "app.U2hpcHBv.action.c2VhcmNoLXNoaXBwaW5nLWxhYmVscw.option.b2JqZWN0X3N0YXR1cw.display_name": {
-          "source": "Label Status",
-          "message": "Label Status"
+          "source": "Label status",
+          "message": "Label status"
         },
         "app.U2hpcHBv.action.c2VhcmNoLXNoaXBwaW5nLWxhYmVscw.option.b2JqZWN0X3N0YXR1cw.short_desc": {
           "source": "Filter by label status",
@@ -1924,8 +1924,8 @@
           "message": "Label has been refunded"
         },
         "app.U2hpcHBv.action.c2VhcmNoLXNoaXBwaW5nLWxhYmVscw.option.dHJhY2tpbmdfc3RhdHVz.display_name": {
-          "source": "Tracking Status",
-          "message": "Tracking Status"
+          "source": "Tracking status",
+          "message": "Tracking status"
         },
         "app.U2hpcHBv.action.c2VhcmNoLXNoaXBwaW5nLWxhYmVscw.option.dHJhY2tpbmdfc3RhdHVz.short_desc": {
           "source": "Filter by tracking status",
@@ -2068,8 +2068,8 @@
           "message": "Phone number including country code"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.c3RhdGU.display_name": {
-          "source": "State/Province",
-          "message": "State/Province"
+          "source": "State/province",
+          "message": "State/province"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.c3RhdGU.short_desc": {
           "source": "State or province code",
@@ -2128,8 +2128,8 @@
           "message": "Set to `True` to automatically validate the address"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP/Postal Code",
-          "message": "ZIP/Postal Code"
+          "source": "ZIP/postal code",
+          "message": "ZIP/postal code"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.emlw.short_desc": {
           "source": "Postal code",
@@ -2236,8 +2236,8 @@
           "message": "Phone number including country code"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.c3RhdGU.display_name": {
-          "source": "State/Province",
-          "message": "State/Province"
+          "source": "State/province",
+          "message": "State/province"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.c3RhdGU.short_desc": {
           "source": "State or province code",
@@ -2296,8 +2296,8 @@
           "message": "Set to `True` to automatically validate the address"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.emlw.display_name": {
-          "source": "ZIP/Postal Code",
-          "message": "ZIP/Postal Code"
+          "source": "ZIP/postal code",
+          "message": "ZIP/postal code"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.emlw.short_desc": {
           "source": "Postal code",
@@ -2356,8 +2356,8 @@
           "message": "Order was returned"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.cGxhY2VkX2F0.display_name": {
-          "source": "Placed At",
-          "message": "Placed At"
+          "source": "Placed at",
+          "message": "Placed at"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.cGxhY2VkX2F0.short_desc": {
           "source": "Order placement date",
@@ -2392,8 +2392,8 @@
           "message": "Three-letter ISO currency code"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.bWFudWZhY3R1cmVfY291bnRyeQ.display_name": {
-          "source": "Country of Manufacture",
-          "message": "Country of Manufacture"
+          "source": "Country of manufacture",
+          "message": "Country of manufacture"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.bWFudWZhY3R1cmVfY291bnRyeQ.short_desc": {
           "source": "Origin country",
@@ -2452,8 +2452,8 @@
           "message": "The title/name of the product"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.dG90YWxfcHJpY2U.display_name": {
-          "source": "Total Price",
-          "message": "Total Price"
+          "source": "Total price",
+          "message": "Total price"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.dG90YWxfcHJpY2U.short_desc": {
           "source": "Line item total",
@@ -2464,8 +2464,8 @@
           "message": "The total price for this line item"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.dmFyaWFudF90aXRsZQ.display_name": {
-          "source": "Variant Title",
-          "message": "Variant Title"
+          "source": "Variant title",
+          "message": "Variant title"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.dmFyaWFudF90aXRsZQ.short_desc": {
           "source": "Variant name",
@@ -2500,8 +2500,8 @@
           "message": "The unit of measurement for weight"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfY29zdA.display_name": {
-          "source": "Shipping Cost",
-          "message": "Shipping Cost"
+          "source": "Shipping cost",
+          "message": "Shipping cost"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfY29zdA.short_desc": {
           "source": "Customer shipping cost",
@@ -2512,8 +2512,8 @@
           "message": "The shipping cost charged to the customer"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfY29zdF9jdXJyZW5jeQ.display_name": {
-          "source": "Shipping Cost Currency",
-          "message": "Shipping Cost Currency"
+          "source": "Shipping cost currency",
+          "message": "Shipping cost currency"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfY29zdF9jdXJyZW5jeQ.short_desc": {
           "source": "Currency code",
@@ -2524,8 +2524,8 @@
           "message": "Three-letter ISO currency code for shipping cost"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfbWV0aG9k.display_name": {
-          "source": "Shipping Method",
-          "message": "Shipping Method"
+          "source": "Shipping method",
+          "message": "Shipping method"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfbWV0aG9k.short_desc": {
           "source": "Selected shipping method",
@@ -2548,8 +2548,8 @@
           "message": "The subtotal price of the order (before shipping and tax)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG90YWxfcHJpY2U.display_name": {
-          "source": "Total Price",
-          "message": "Total Price"
+          "source": "Total price",
+          "message": "Total price"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG90YWxfcHJpY2U.short_desc": {
           "source": "Order total",
@@ -2784,8 +2784,8 @@
           "message": "Name of the city"
         },
         "app.U2hpcHBv.action.dmFsaWRhdGUtYWRkcmVzcw.option.c3RhdGU.display_name": {
-          "source": "State/Province",
-          "message": "State/Province"
+          "source": "State/province",
+          "message": "State/province"
         },
         "app.U2hpcHBv.action.dmFsaWRhdGUtYWRkcmVzcw.option.c3RhdGU.short_desc": {
           "source": "State or province code",
@@ -2796,8 +2796,8 @@
           "message": "State, province, or region code (e.g., CA for California)"
         },
         "app.U2hpcHBv.action.dmFsaWRhdGUtYWRkcmVzcw.option.emlw.display_name": {
-          "source": "ZIP/Postal Code",
-          "message": "ZIP/Postal Code"
+          "source": "ZIP/postal code",
+          "message": "ZIP/postal code"
         },
         "app.U2hpcHBv.action.dmFsaWRhdGUtYWRkcmVzcw.option.emlw.short_desc": {
           "source": "Postal code",

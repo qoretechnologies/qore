@@ -54,13 +54,13 @@ public class InstantlyEmailDataType inherits HashDataType {
                 "desc": "The sender email address",
             },
             "to_address_email_list": {
-                "display_name": "To Address List",
+                "display_name": "To address list",
                 "short_desc": "Recipients (comma-separated)",
                 "type": StringOrNothingType,
                 "desc": "The recipient email addresses (comma-separated)",
             },
             "ue_type": {
-                "display_name": "Email Type",
+                "display_name": "Email type",
                 "short_desc": "Email type code",
                 "type": IntOrNothingType,
                 "desc": "The email type: `1` = Campaign, `2` = Received, `3` = Sent, `4` = Scheduled",
@@ -90,7 +90,7 @@ public class InstantlyEmailDataType inherits HashDataType {
                 "desc": "The server-assigned message ID",
             },
             "is_read": {
-                "display_name": "Is Read",
+                "display_name": "Is read",
                 "short_desc": "Read status",
                 "type": BoolOrNothingType,
                 "desc": "Whether the email has been read",

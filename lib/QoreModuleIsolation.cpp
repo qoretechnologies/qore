@@ -305,6 +305,14 @@ bool qore_scan_copy_relocs(const qore_exe_image& img, uintptr_t table, uintptr_t
         if (name && (!strcmp(name, "stdin") || !strcmp(name, "stdout") || !strcmp(name, "stderr"))) {
             continue;
         }
+        // the guard of the stack protector where it is a global variable (glibc on aarch64, for example; x86_64 keeps
+        // it in thread-local storage): the dynamic linker defines it in its RELRO segment and sets it before it
+        // relocates the executable, so the executable's copy has its value, and neither is written again, as the
+        // original is read-only once the relocations are done; an isolated module, which binds to the original, reads
+        // the same value (qore#8558)
+        if (name && !strcmp(name, "__stack_chk_guard")) {
+            continue;
+        }
         // other data copied into the executable (ex: QCS_DEFAULT of libqore, environ of the C library) is written
         // through the copy by the library that defines it, while an isolated module would bind to the library's
         // original, which keeps its initial value

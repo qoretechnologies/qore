@@ -49,19 +49,19 @@ public class CircleSpaceDataType inherits HashDataType {
             },
             "is_private": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Private",
+                "display_name": "Is private",
                 "short_desc": "Whether the space is private",
                 "desc": "Whether the space is private",
             },
             "is_hidden": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Hidden",
+                "display_name": "Is hidden",
                 "short_desc": "Whether the space is hidden",
                 "desc": "Whether the space is completely hidden",
             },
             "is_hidden_from_non_members": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Hidden from Non-Members",
+                "display_name": "Hidden from non-members",
                 "short_desc": "Whether the space is hidden from non-members",
                 "desc": "Whether the space is hidden from users who are not members of it",
             },
@@ -73,13 +73,13 @@ public class CircleSpaceDataType inherits HashDataType {
             },
             "space_type": {
                 "type": StringOrNothingType,
-                "display_name": "Space Type",
+                "display_name": "Space type",
                 "short_desc": "Type of space",
                 "desc": "The type of the space",
             },
             "is_post_disabled": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Posts Disabled",
+                "display_name": "Posts disabled",
                 "short_desc": "Whether posting is disabled",
                 "desc": "Whether member posting is disabled in this space",
             },

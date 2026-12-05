@@ -278,7 +278,7 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         #! Base constructor options shared by all analytics processors
         const hash<string, hash<DataProviderOptionInfo>> BaseConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Field Names",
+                "display_name": "Field names",
                 "short_desc": "Field names to analyze",
                 "desc": "A list of field names to compute analytics for; "
                     "each field must contain numeric values in the input records; "

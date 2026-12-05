@@ -79,7 +79,7 @@ public class LemlistContactDataType inherits HashDataType {
             },
             "isUnsubscribed": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Unsubscribed",
+                "display_name": "Is unsubscribed",
                 "short_desc": "Whether the contact has unsubscribed",
                 "desc": "`True` if the contact has unsubscribed from outreach",
             },

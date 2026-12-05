@@ -28,7 +28,7 @@
           "message": "FTP サーバーにアップロードされたファイルに反応します。アクション設定によって、イベントにファイルデータ自体が含まれるか、ローカルファイルシステム上のファイル場所へのリンクが含まれるかが決定されます。いずれの場合も、イベントはファイルデータがすでにダウンロードされ、ローカルで利用可能であることを示します。 処理後にリモートファイルを削除または移動するには、remote_file_disposition を DELETE または MOVE に設定します。NONE の場合は次のとおりです。 ハンドラーでファイルを移動、改名、または削除してください。そのまま残すと、次のポーリングで再び配信されます。"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.display_name": {
-          "source": "Glob Mask",
+          "source": "Glob mask",
           "message": "Globマスク"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.short_desc": {
@@ -40,7 +40,7 @@
           "message": "ポーリング対象のファイルにマッチさせるために使用するGlobマスク。`regex` が `true` の場合は正規表現として扱われます"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
-          "source": "Atomic File Transfer",
+          "source": "Atomic file transfer",
           "message": "アトミックファイル転送"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.short_desc": {
@@ -52,7 +52,7 @@
           "message": "`local_dir` を使用したアトミック転送メカニズムを使用します。リモートファイルはまず一時的な場所（`tempfile_template` で指定）に移動され、完全に転送された後に最終的な場所に移動されます。\n\nこれにより、完全に転送されるまでファイルが読み取られないことが保証されます"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.display_name": {
-          "source": "Local Directory",
+          "source": "Local directory",
           "message": "ローカルディレクトリ"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.short_desc": {
@@ -64,7 +64,7 @@
           "message": "ファイルの取得に使用するローカルディレクトリ"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWluYWdl.display_name": {
-          "source": "Minimum Polling Age",
+          "source": "Minimum polling age",
           "message": "最小ポーリング経過時間"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWluYWdl.short_desc": {
@@ -88,7 +88,7 @@
           "message": "ファイルをポーリングする間隔（秒）"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZXJyb3JfZGVsYXk.display_name": {
-          "source": "Error Retry Delay",
+          "source": "Error retry delay",
           "message": "エラー再試行遅延"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZXJyb3JfZGVsYXk.short_desc": {
@@ -100,7 +100,7 @@
           "message": "FTP エラーの発生後およびファイルが拒否された後に再ポーリングするまでの待機秒数。エラーは error レベルでログに記録され、この遅延の後にポーリングが継続されます。\n\nネットワークの中断やサーバーの再起動などの一時的な問題は FTP でよく発生します。値を小さくするとこのような問題から迅速に回復し、値を大きくすると継続的に障害が発生しているサーバーへの負荷が軽減されます。\n\n**注意**: この遅延が有効な間はファイルはポーリングされません"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVnZXg.display_name": {
-          "source": "Regular Expression Match",
+          "source": "Regular expression match",
           "message": "正規表現マッチ"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVnZXg.short_desc": {
@@ -112,7 +112,7 @@
           "message": "`true` の場合、`mask` はGlobパターンではなく正規表現として扱われます"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfZGlzcG9zaXRpb24.display_name": {
-          "source": "Remote File Disposition",
+          "source": "Remote file disposition",
           "message": "リモートファイルの処理方法"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfZGlzcG9zaXRpb24.short_desc": {
@@ -160,7 +160,7 @@
           "message": "処理後もファイルをそのまま残します。後処理中に手動で移動または削除しない限り、以降のポーリングにもファイルが表示されます"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfbW92ZV90YXJnZXQ.display_name": {
-          "source": "Remote File Move Target",
+          "source": "Remote file move target",
           "message": "リモートファイル移動先ターゲット"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfbW92ZV90YXJnZXQ.short_desc": {
@@ -172,7 +172,7 @@
           "message": "処理後のリモートファイルのターゲットテンプレート。元のファイル名には `%s` を使用します。このオプションは `remote_file_disposition` が `MOVE` の場合にのみ使用され、それ以外の場合は無視されます"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVvcHQ.display_name": {
-          "source": "Regular Expression Options",
+          "source": "Regular expression options",
           "message": "正規表現オプション"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVvcHQ.short_desc": {
@@ -184,7 +184,7 @@
           "message": "正規表現オプションのビットフィールド（`1` = 大文字/小文字を無視、`2` = 改行コードを通常の文字として扱う）。`regex` が `true` でない場合は無視されます"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF9kZXNj.display_name": {
-          "source": "Sort Descending",
+          "source": "Sort descending",
           "message": "降順ソート"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF9kZXNj.short_desc": {
@@ -208,7 +208,7 @@
           "message": "ソートに使用するデータを示す `name` または `date` のいずれか"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.dGVtcGZpbGVfdGVtcGxhdGU.display_name": {
-          "source": "Temporary Filename Template",
+          "source": "Temporary filename template",
           "message": "一時ファイル名テンプレート"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.dGVtcGZpbGVfdGVtcGxhdGU.short_desc": {

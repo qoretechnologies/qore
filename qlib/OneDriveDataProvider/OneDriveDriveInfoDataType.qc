@@ -35,14 +35,14 @@ public class OneDriveDriveInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "driveType": {
-                "display_name": "Drive Type",
+                "display_name": "Drive type",
                 "short_desc": "The type of drive",
                 "desc": "Describes the type of drive represented by this resource",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "personal", "display_name": "Personal"},
                     <AllowedValueInfo>{"value": "business", "display_name": "Business"},
-                    <AllowedValueInfo>{"value": "documentLibrary", "display_name": "Document Library"},
+                    <AllowedValueInfo>{"value": "documentLibrary", "display_name": "Document library"},
                 ),
             },
             "name": {
@@ -70,13 +70,13 @@ public class OneDriveDriveInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "createdDateTime": {
-                "display_name": "Created Date",
+                "display_name": "Created date",
                 "short_desc": "Date and time the drive was created",
                 "desc": "Date and time the drive was created",
                 "type": DateOrNothingType,
             },
             "lastModifiedDateTime": {
-                "display_name": "Last Modified Date",
+                "display_name": "Last modified date",
                 "short_desc": "Date and time the drive was last modified",
                 "desc": "Date and time the drive was last modified",
                 "type": DateOrNothingType,

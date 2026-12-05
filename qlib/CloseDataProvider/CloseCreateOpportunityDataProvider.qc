@@ -52,14 +52,14 @@ public class CloseCreateOpportunityRequestDataType inherits HashDataType {
             },
             "value_period": {
                 "type": StringOrNothingType,
-                "display_name": "Value Period",
+                "display_name": "Value period",
                 "short_desc": "The value period",
                 "desc": "The billing period for the opportunity value: `one_time`, `monthly`, or "
                     "`annual`",
                 "example_value": "one_time",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "One Time",
+                        "display_name": "One time",
                         "short_desc": "One-time payment",
                         "desc": "One-time billing period",
                         "value": "one_time",
@@ -99,7 +99,7 @@ public class CloseCreateOpportunityRequestDataType inherits HashDataType {
             },
             "value_currency": {
                 "type": StringOrNothingType,
-                "display_name": "Value Currency",
+                "display_name": "Value currency",
                 "short_desc": "The currency code",
                 "desc": "ISO 4217 currency code for the opportunity value (e.g., `USD`, `EUR`, `GBP`)",
                 "example_value": "USD",
@@ -112,14 +112,14 @@ public class CloseCreateOpportunityRequestDataType inherits HashDataType {
             },
             "date_won": {
                 "type": StringOrNothingType,
-                "display_name": "Date Won",
+                "display_name": "Date won",
                 "short_desc": "The date the opportunity was won",
                 "desc": "The date the opportunity was won in YYYY-MM-DD format",
                 "example_value": "2026-03-15",
             },
             "date_lost": {
                 "type": StringOrNothingType,
-                "display_name": "Date Lost",
+                "display_name": "Date lost",
                 "short_desc": "The date the opportunity was lost",
                 "desc": "The date the opportunity was lost in YYYY-MM-DD format",
                 "example_value": "2026-03-15",
