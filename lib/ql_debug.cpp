@@ -12707,8 +12707,10 @@ public:
 #endif
 
     //! Set by the hook of runConcurrentConnectRefused() when the first connection makes its first step
-    static inline std::mutex ccr_m;
-    static inline std::condition_variable ccr_cond;
+    static inline QoreNeverDestroyed<std::mutex> ccr_m_storage{};
+    static inline std::mutex& ccr_m = ccr_m_storage.value;
+    static inline QoreNeverDestroyed<std::condition_variable> ccr_cond_storage{};
+    static inline std::condition_variable& ccr_cond = ccr_cond_storage.value;
     static inline bool ccr_started = false;
 
     //! The hook of the first connection's first step: the connection has the socket
@@ -37681,15 +37683,18 @@ public:
 
 private:
     //! the calls of the callbacks: the tag of the callback and the reason
-    static inline std::vector<std::pair<int, int>> calls;
+    static inline QoreNeverDestroyed<std::vector<std::pair<int, int>>> calls_storage{};
+    static inline std::vector<std::pair<int, int>>& calls = calls_storage.value;
     static inline void* cbs = nullptr;
     static inline int64 self_id = 0;
     static inline int inside_rc = 0;
     static inline int64 inside_add = 0;
     static inline bool inside_run = true;
     static inline bool waiter_seen = false;
-    static inline std::mutex block_m;
-    static inline std::condition_variable block_c;
+    static inline QoreNeverDestroyed<std::mutex> block_m_storage{};
+    static inline std::mutex& block_m = block_m_storage.value;
+    static inline QoreNeverDestroyed<std::condition_variable> block_c_storage{};
+    static inline std::condition_variable& block_c = block_c_storage.value;
     static inline bool block_release = false;
 
     static void record(qore_process_end_e reason, void* arg) {

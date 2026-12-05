@@ -100,5 +100,25 @@ int sub late_run() {
     total += late_handlers(3);
     LateNum<int> n();
     total += n.twice(4);
+    # ThreadPool::wait_graph_mx locked in ThreadPool::waitStopped() (qore#8518);
+    # during normal script end, qore_cleanup() refuses new threads with THREAD-CREATION-FAILURE
+    try {
+        ThreadPool tp(1, 0, 1);
+        tp.stopWait();
+        total += 1;
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "THREAD-CREATION-FAILURE") {
+            rethrow;
+        }
+        total += 1;
+    }
+    # AbstractQoreZoneInfo::localtime_path_prefix (strips zoneinfo prefix to region name) & localtime_location (qore#8518)
+    if (is_file("/usr/share/zoneinfo/Etc/GMT+5")) {
+        TimeZone tz("/usr/share/zoneinfo/Etc/GMT+5");
+        if (tz.region() != "Etc/GMT+5") {
+            throw "LATE-TZ-ERROR", sprintf("expected 'Etc/GMT+5', got %y", tz.region());
+        }
+        total += 1;
+    }
     return total;
 }
