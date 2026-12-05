@@ -94,7 +94,8 @@ class GoRaceCommandLine inherits TestDebugCommandLine {
         #! delivered when a command that resumes a thread with a wait is sent, before its answer, as an event that the
         #! debug server sends meanwhile
         *hash<auto> goEvent;
-        #! gets \c "sent" when a command that resumes a thread with a wait has been sent
+        #! gets \c "resuming" when a command that resumes a thread starts, and \c "sent" when a command that resumes
+        #! a thread with a wait has been sent
         Queue goSignal();
         #! an event whose delivery waits at the gate after it has been shown
         *hash<auto> gatedEvent;
@@ -115,9 +116,7 @@ class GoRaceCommandLine inherits TestDebugCommandLine {
 
     #! Delivers an event of the debug server as qdbg, qdbg-remote and qdbg-mcp do
     deliver(hash<auto> data) {
-        printData(data);
-        processEvent(data);
-        eventReceived(data);
+        handleDebugEvent(data);
     }
 
     #! Lets the delivery of the gated event continue; can be called more than once
@@ -135,6 +134,13 @@ class GoRaceCommandLine inherits TestDebugCommandLine {
             shown.dec();
             gate.waitForZero();
         }
+    }
+
+    #! Signals \c "resuming" when a command that resumes a thread starts, before it waits for an event that the
+    #! debugger is processing
+    private list<string> beginResume(string pid, string tid) {
+        goSignal.push("resuming");
+        return TestDebugCommandLine::beginResume(pid, tid);
     }
 
     public *hash<auto> doCommandImpl(hash<auto> data) {
