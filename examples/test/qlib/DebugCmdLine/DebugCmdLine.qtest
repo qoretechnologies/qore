@@ -84,6 +84,85 @@ class StopRaceCommandLine inherits TestDebugCommandLine {
     }
 }
 
+#! a command line whose events are delivered as the debuggers deliver them, for the races of a command that resumes
+#! the current thread with the events of other threads (qore#8543)
+/** A command that resumes a thread with a wait starts the wait for its stop before it is sent, as \c qdbg does, but
+    returns at once; stopExpected() tells whether the stop is still waited for
+*/
+class GoRaceCommandLine inherits TestDebugCommandLine {
+    public {
+        #! delivered when a command that resumes a thread with a wait is sent, before its answer, as an event that the
+        #! debug server sends meanwhile
+        *hash<auto> goEvent;
+        #! gets \c "sent" when a command that resumes a thread with a wait has been sent
+        Queue goSignal();
+        #! an event whose delivery waits at the gate after it has been shown
+        *hash<auto> gatedEvent;
+        #! reaches zero when the gated event has been shown
+        Counter shown(1);
+        #! the delivery of the gated event waits until it reaches zero; see openGate()
+        Counter gate(1);
+    }
+
+    private {
+        #! True once the gate is open
+        bool open;
+    }
+
+    constructor() {
+        waitsForStops = True;
+    }
+
+    #! Delivers an event of the debug server as qdbg, qdbg-remote and qdbg-mcp do
+    deliver(hash<auto> data) {
+        printData(data);
+        processEvent(data);
+        eventReceived(data);
+    }
+
+    #! Lets the delivery of the gated event continue; can be called more than once
+    openGate() {
+        if (!open) {
+            open = True;
+            gate.dec();
+        }
+    }
+
+    public printData(auto data) {
+        DebugCommandLine::printData(data);
+        if (gatedEvent && data == gatedEvent) {
+            remove gatedEvent;
+            shown.dec();
+            gate.waitForZero();
+        }
+    }
+
+    public *hash<auto> doCommandImpl(hash<auto> data) {
+        bool resumes = resumesWithWait(data);
+        if (resumes) {
+            expectStop(data.tid);
+        }
+        *hash<auto> rv = TestDebugCommandLine::doCommandImpl(data);
+        if (resumes) {
+            # a command that the debug server refuses does not wait, as in qdbg
+            if (rv.type == DebugResponseType::Error) {
+                cancelStop();
+            }
+            if (goEvent) {
+                deliver(remove goEvent);
+            }
+            goSignal.push("sent");
+        }
+        return rv;
+    }
+
+    #! True if a stop is waited for
+    public bool stopExpected() {
+        AutoLock al(stopLock);
+        return stopPending;
+    }
+}
+
 #! a command line whose debug server answers each command by its name, for the watch command
 class WatchCommandLine inherits TestDebugCommandLine {
     public {
@@ -151,6 +230,9 @@ public class DebugCmdLineTest inherits QUnit::Test {
         addTestCase("the wait for the start of a program", \waitForStartTests());
         addTestCase("a thread that pauses or ends right after the wait for a stop timed out", \stopRaceTests());
         addTestCase("the watch command", \watchCommandTests());
+        addTestCase("a command that resumes the current thread while another thread pauses", \goRaceTests());
+        addTestCase("a command that resumes the current thread while a pause of another thread is shown",
+            \goShownPauseTests());
         addTestCase("data breakpoint events", \dataBreakpointEventTests());
         set_return_value(main());
     }
@@ -869,6 +951,101 @@ public class DebugCmdLineTest inherits QUnit::Test {
         assertThrows("GETOPT-ERROR", "cannot be negative", \dcl.init(), {"wait_timeout": -1});
         # without JSON output, results are not objects
         assertFalse(dcl.jsonOutput);
+    }
+
+    # a command that resumes the current thread, and the pause of another thread that the debugger is processing or
+    # that comes before the current thread continues (qore#8543)
+    goRaceTests() {
+        hash<auto> event = {"type": DebugResponseType::Event, "cmd": DebugEventCmd::Interrupt, "pgmid": 1,
+            "func": "step", "bkptid": 1, "file": "t.q", "line": 6};
+
+        # thread 3 pauses after the command that resumes thread 4, the current thread, is sent, and before thread 4
+        # continues: thread 3 becomes the current thread, as thread 4 runs
+        {
+            GoRaceCommandLine cl();
+            cl.deliver(event + {"tid": 4});
+            assertEq(4, cl.getContextValue("threadId"));
+            cl.goEvent = event + {"tid": 3};
+            cl.goThread({"cmd": "thread/go/run", "tid": 4}, "run");
+            assertEq(3, cl.getContextValue("threadId"), "the thread that paused is the current thread");
+            assertEq("Paused at breakpoint 1 at t.q:6 (thread 3, now the current thread)\n", cl.outputLines.last());
+            # the pause of thread 3 ended the wait of the command
+            assertFalse(cl.stopExpected());
+            # thread 4 continues: thread 3 stays the current thread, and the event is not shown
+            cl.deliver({"type": DebugResponseType::Event, "cmd": DebugEventCmd::Run, "runstate": "run", "pgmid": 1,
+                "tid": 4});
+            assertEq(3, cl.getContextValue("threadId"));
+            assertEq("Paused at breakpoint 1 at t.q:6 (thread 3, now the current thread)\n", cl.outputLines.last());
+        }
+
+        # negative: thread 3 pauses after the command, which the debug server refuses as thread 4 is not stopped:
+        # thread 4 stays the current thread, as it does not run
+        {
+            GoRaceCommandLine cl();
+            cl.deliver(event + {"tid": 4});
+            cl.commandResponse = {"type": DebugResponseType::Error, "result": {"err": "DEBUG-HANDLER-ERROR",
+                "desc": "threadId 4 is not stopped"}};
+            assertThrows("DEBUG-HANDLER-ERROR", \cl.goThread(), ({"cmd": "thread/go/run", "tid": 4}, "run"));
+            remove cl.commandResponse;
+            cl.deliver(event + {"tid": 3});
+            assertEq(4, cl.getContextValue("threadId"));
+            assertEq("Paused at breakpoint 1 at t.q:6 (thread 3)\n", cl.outputLines.last());
+        }
+
+    }
+
+    # a command that resumes the current thread while the debugger processes the pause of another thread, which it
+    # has shown (qore#8543)
+    goShownPauseTests() {
+        hash<auto> event = {"type": DebugResponseType::Event, "cmd": DebugEventCmd::Interrupt, "pgmid": 1,
+            "func": "step", "bkptid": 1, "file": "t.q", "line": 6};
+        # thread 3 pauses before the command, and the debugger shows the pause before the command and processes it
+        # after the command started: the pause does not end the wait of the command, and with stopall, thread 3
+        # continues with thread 4
+        foreach bool stop_all in ((False, True)) {
+            GoRaceCommandLine cl();
+            on_exit cl.openGate();
+            cl.stopAllThreads = stop_all;
+            cl.deliver(event + {"tid": 4});
+            cl.waitForStopRequests();
+            hash<auto> pause3 = event + {"tid": 3};
+            cl.gatedEvent = pause3;
+            Counter done(2);
+            on_exit {
+                cl.openGate();
+                done.waitForZero();
+            }
+            background DebugCmdLineTest::deliverInBackground(cl, pause3, done);
+            # the times are only limits for a failure
+            assertEq(0, cl.shown.waitForZero(60s), "the pause of thread 3 was shown");
+            background DebugCmdLineTest::goInBackground(cl, 4, done);
+            # the command was sent, or waits until the debugger has processed the event
+            assertTrue(inlist(cl.goSignal.get(60s), ("sent", "resuming")));
+            cl.openGate();
+            assertEq(0, done.waitForZero(60s), "the event was processed and the command was sent");
+            cl.waitForStopRequests();
+            assertTrue(cl.stopExpected(), sprintf("stopall %y: the command waits for a pause after it", stop_all));
+            list<hash<auto>> cmds = ();
+            while (cl.commands.size()) {
+                push cmds, cl.commands.get();
+            }
+            list<hash<auto>> resumed3 = select cmds, $1.cmd == "thread/go/run" && $1.tid == 3;
+            assertEq(stop_all ? 1 : 0, resumed3.size(), sprintf("stopall %y: thread 3 continues with thread 4",
+                stop_all));
+            cl.cancelStop();
+        }
+    }
+
+    #! Delivers an event in a background thread
+    static deliverInBackground(GoRaceCommandLine cl, hash<auto> data, Counter done) {
+        on_exit done.dec();
+        cl.deliver(data);
+    }
+
+    #! Resumes a thread in a background thread
+    static goInBackground(GoRaceCommandLine cl, int tid, Counter done) {
+        on_exit done.dec();
+        cl.goThread({"cmd": "thread/go/run", "tid": tid}, "run");
     }
 
     # a thread that starts runs, unless all threads of its program are stopped together; then it stays stopped
