@@ -129,8 +129,9 @@ measures cover that case:
     that hold ports for a bind (`qore_socket_cloexec_internal()`, `qore_accept_cloexec_internal()`), the inert socket
     of a UNIX socket path check, and the descriptors that the library opens and closes again while it works: time
     zone files and directories, the descriptors with which a sandbox policy pins or checks a path
-    (`lib/QoreSandboxManager.cpp`, `q_path_is_readable()`, `is_writable()`, the UNIX socket and DBI path pins), the files and directories of module loading, the certificate and key files, the AOT and
-    `qcc` files and the jobserver pipe, and `/dev/tty`.  `FILE` and `DIR` streams are opened through
+    (`lib/QoreSandboxManager.cpp`, `q_path_is_readable()`, `is_writable()`, the UNIX socket and DBI path pins), the
+    files and directories of module loading, the certificate and key files, the AOT and `qcc` files and the jobserver
+    pipe, and `/dev/tty`.  `FILE` and `DIR` streams are opened through
     `qore_fopen_internal()` and `qore_opendir_internal()`, which open the descriptor first and wrap the moved one, and
     the files that it reads whole are read with `qore_read_file_internal()` instead of `std::ifstream`, whose descriptor
     cannot be moved (the hosts file that a name lookup reads on an async I/O thread, for example).

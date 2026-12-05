@@ -210,8 +210,8 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
                 }
             }
             # a socket that is moved off the number would never take it
-            assertGt(0, lowest_taken, sprintf("closed %s none: the socket took the lowest closed standard descriptor in "
-                "at least one of the runs", closed));
+            assertGt(0, lowest_taken, sprintf("closed %s none: the socket took the lowest closed standard descriptor "
+                "in at least one of the runs", closed));
         }
     }
 

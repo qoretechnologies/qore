@@ -1679,10 +1679,11 @@ int cpp_api_wakeup_fd() {
     return cwh.fd();
 }
 
-//! returns the device and inode of the file that a descriptor is open on, or nothing if it is not open
+//! returns the device, inode, type and link count of the file that a descriptor is open on, or nothing if it is not open
 /** @param fd the descriptor
 
-    @return a hash with \c dev and \c inode, or nothing if \a fd is not an open descriptor
+    @return a hash with \c dev and \c inode, \c type (\c "regular", \c "directory", \c "char", \c "block", \c "fifo",
+    \c "socket", \c "link" or \c "other") and \c nlink, or nothing if \a fd is not an open descriptor
 */
 *hash<auto> cpp_api_fd_stat(int fd) [dom=FILESYSTEM] {
     if (fd < 0 || fd > INT_MAX) {
@@ -1695,6 +1696,11 @@ int cpp_api_wakeup_fd() {
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     rv->setKeyValue("dev", static_cast<int64>(st.st_dev), xsink);
     rv->setKeyValue("inode", static_cast<int64>(st.st_ino), xsink);
+    const char* type = S_ISREG(st.st_mode) ? "regular" : (S_ISDIR(st.st_mode) ? "directory"
+        : (S_ISCHR(st.st_mode) ? "char" : (S_ISBLK(st.st_mode) ? "block" : (S_ISFIFO(st.st_mode) ? "fifo"
+        : (S_ISSOCK(st.st_mode) ? "socket" : (S_ISLNK(st.st_mode) ? "link" : "other"))))));
+    rv->setKeyValue("type", new QoreStringNode(type), xsink);
+    rv->setKeyValue("nlink", static_cast<int64>(st.st_nlink), xsink);
     return rv.release();
 }
 

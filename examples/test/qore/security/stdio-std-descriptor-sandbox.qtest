@@ -131,9 +131,11 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
         assertGt(0, rv.size(), sprintf("fd %d %s/%s: the child reported", fd, ctx, mode));
         assertFalse(rv.hasKey("error -"), sprintf("fd %d %s/%s: the child had no error: %y", fd, ctx, mode,
             rv."error -"));
-        # the closed descriptor is free before the cases that use it
-        assertTrue(isFree(rv."setup -"), sprintf("fd %d %s/%s: the closed descriptor is free: %y", fd, ctx, mode,
-            rv."setup -"));
+        # the closed descriptor is free before the cases that use it; "null": a descriptor that the library created for
+        # itself on another thread meanwhile took the free number and was moved, and the null device was put on the
+        # number (qore#8540), which the probe closed again, so that it is free for the cases as well
+        assertTrue(isFree(rv."setup -") || rv."setup -" == "null", sprintf("fd %d %s/%s: the closed descriptor is free: "
+            "%y", fd, ctx, mode, rv."setup -"));
         # the File cases ran on a File of the host on the number, unless another thread held the number when the File
         # was opened (see std_fd_file() in the child)
         int cases;
@@ -148,6 +150,19 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
         }
         assertGt(0, cases - raced, sprintf("fd %d %s/%s: the File cases ran (%d of %d were not made)", fd, ctx, mode,
             raced, cases));
+        # the classification of the holders of a number (std_descriptor_holder() in the child) by identity: a
+        # descriptor of the kind that the cases create is never taken for another thread's transient file
+        string label = sprintf("fd %d %s/%s: the holder", fd, ctx, mode);
+        assertEq("case", rv."holder null", label + " of the null device");
+        assertEq("case", rv."holder pipe", label + " of a pipe");
+        assertEq("transient", rv."holder elsewhere", label + " of a regular file elsewhere");
+        assertEq("other", rv."holder socket", label + " of a socket");
+        if (!unnamed_unsupported) {
+            assertEq("case", rv."holder unnamed", label + " of an unnamed file");
+        }
+        # the closed number is free, unless another thread holds it with a file of the C library at that moment
+        assertTrue(isFree(rv."holder closed") || rv."holder closed" == "transient", sprintf("%s of the closed number: "
+            "%y", label, rv."holder closed"));
         return rv;
     }
 
