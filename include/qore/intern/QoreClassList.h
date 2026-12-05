@@ -207,6 +207,8 @@ public:
     //! releases the static variable values of the classes; \a pgm is the Program owning the list, if any
     DLLLOCAL void clear(ExceptionSink* xsink, const QoreProgram* pgm);
     DLLLOCAL void clearConstants(QoreListNode& l);
+    //! Appends references to the values of the constants of the classes whose constants clearConstants() would clear
+    DLLLOCAL void collectConstantValues(std::vector<QoreValue>& l) const;
     DLLLOCAL void clearConstants(ExceptionSink* xsink);
     //! releases the class data held by the Program whose namespace is deleted; see qore_class_private::deleteClassData()
     DLLLOCAL void deleteClassData(const QoreProgram* pgm, ExceptionSink* xsink);

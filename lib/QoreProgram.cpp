@@ -3217,30 +3217,16 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
     }
 
     if (need_cleanup) {
-        // the background JIT compiles of the Program's code read its data, which is deleted from here on, starting
-        // with its constants: they are drained (and no more are accepted) first (issue #8319).  This is done without
-        // the Program's lock: a compile does not take it, while the threads that enter the Program meanwhile do; they
-        // are waited for again below
+        // the background JIT compiles of the Program's code read its data, which is deleted from here on: they are
+        // drained (and no more are accepted) first (issue #8319).  This is done without the Program's lock: a compile
+        // does not take it, while the threads that enter the Program meanwhile do; they are waited for again below
         QoreJIT::instance().waitForBgCompileQueue(pgm);
 
-        ReferenceHolder<QoreListNode> l(xsink);
-        {
-            AutoLocker al(plock);
-            // threads could enter the Program while its compiles were drained
-            waitForAllThreadsToTerminateIntern();
-            if (!ns_const) {
-                l = new QoreListNode(autoTypeInfo);
-                qore_root_ns_private::clearConstants(*RootNS, **l);
-                ns_const = true;
-            }
-        }
-        // the objects of the Program's own classes that its constants hold, if anything else holds them, are deleted
-        // below, once only this thread can run code in the Program: the code can hold one of them past this point (a
-        // constant's value folded into it), and the release of the code comes after the Program has been closed to
-        // every thread (#6791)
-        if (*l) {
-            collectOwnedConstantObjects(**l);
-        }
+        AutoLocker al(plock);
+        // threads could enter the Program while its compiles were drained
+        waitForAllThreadsToTerminateIntern();
+        // the constants are cleared only after the variables, below: the destructors that releasing the variables
+        // runs can read them (qore#8590)
     }
 
     if (leave) {
@@ -3290,7 +3276,12 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
     }
 
     if (clr) {
-        // only this thread can run code in the Program now, and its code is intact (#6791)
+        // only this thread can run code in the Program now, and its code, its constants and its variables are intact:
+        // the objects of the Program's own classes that its constants hold are deleted now, so that their destructors
+        // run before any of its data is released (#6791)
+        if (!ns_const) {
+            collectOwnedConstantObjects();
+        }
         deleteOwnedConstantObjects(xsink);
     }
 
@@ -3351,6 +3342,18 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
 
         // delete all global variables, etc
         clearNamespaceData(xsink);
+
+        // the constants are cleared after the variables, whose destructors can read them, also through a reference
+        // to a constant compiled into the code (qore#8590); the values are released outside the lock, as releasing
+        // one can run a destructor
+        if (!ns_const) {
+            ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), xsink);
+            {
+                AutoLocker al(plock);
+                qore_root_ns_private::clearConstants(*RootNS, **l);
+                ns_const = true;
+            }
+        }
 
         // clear thread init code reference if any
         setThreadInit(nullptr, xsink);
@@ -3456,22 +3459,29 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
 }
 
 namespace {
-//! collects the objects of the Program's own classes in a value of a cleared constant, also in its lists and hashes
+//! collects the objects in a value of a constant, also in its lists and hashes, whose destructors run before the
+//! Program's variables are released: the objects that only the constant holds, of any class, and the objects of the
+//! Program's own classes that something else holds too (#6791, qore#8590)
 class QoreOwnedConstantObjectCollector {
 public:
-    QoreOwnedConstantObjectCollector(const QoreProgram* pgm, std::vector<QoreObject*>& objs)
-            : pgm(pgm), objs(objs) {
+    QoreOwnedConstantObjectCollector(const QoreProgram* pgm, std::vector<QoreObject*>& sole,
+            std::vector<QoreObject*>& objs) : pgm(pgm), sole(sole), objs(objs) {
     }
 
     void visit(QoreValue v) {
         switch (v.getType()) {
             case NT_OBJECT: {
                 QoreObject* o = v.get<QoreObject>();
-                // an object that only the constant holds is deleted when the list is released, also while the
-                // Program can run code
-                if (o->reference_count() > 1 && o->isValid()
-                        && qore_class_private::get(*o->getClass())->ownedByProgram(pgm)
-                        && seen.insert(o).second) {
+                if (!o->isValid() || !seen.insert(o).second) {
+                    break;
+                }
+                // an object that only the constant holds was destroyed when the constants were released, which comes
+                // after the variables now (qore#8590): it is deleted here, in the order of the constants, so that
+                // its destructor still runs before any data of the Program is released
+                if (o->reference_count() == 1) {
+                    o->ref();
+                    sole.push_back(o);
+                } else if (qore_class_private::get(*o->getClass())->ownedByProgram(pgm)) {
                     o->ref();
                     objs.push_back(o);
                 }
@@ -3506,18 +3516,28 @@ public:
 
 private:
     const QoreProgram* pgm;
+    //! the objects that only a constant holds
+    std::vector<QoreObject*>& sole;
+    //! the objects of the Program's own classes that something else holds too
     std::vector<QoreObject*>& objs;
     //! the containers and objects visited, which constant values can share
     std::unordered_set<const void*> seen;
 };
 }
 
-void qore_program_private::collectOwnedConstantObjects(const QoreListNode& l) {
-    QoreOwnedConstantObjectCollector c(pgm, owned_constant_objects);
-    ConstListIterator i(&l);
-    while (i.next()) {
-        c.visit(i.getValue());
+void qore_program_private::collectOwnedConstantObjects() {
+    // the values are visited without references: only this thread runs code in the Program, and the constants are
+    // not cleared meanwhile
+    std::vector<QoreValue> vals;
+    qore_root_ns_private::collectConstantValues(*RootNS, vals);
+    // the objects that only a constant holds are deleted first, in the order of the constants, as when releasing
+    // the constants destroyed them before the Program's variables; then the objects that something else holds too
+    std::vector<QoreObject*> shared;
+    QoreOwnedConstantObjectCollector c(pgm, owned_constant_objects, shared);
+    for (QoreValue v : vals) {
+        c.visit(v);
     }
+    owned_constant_objects.insert(owned_constant_objects.end(), shared.begin(), shared.end());
 }
 
 void qore_program_private::deleteOwnedConstantObjects(ExceptionSink* xsink) {
@@ -4728,17 +4748,21 @@ void qore_program_private::del(ExceptionSink* xsink) {
     dmap.clear();
 
     assert(RootNS);
+    // the objects of the Program's own classes that its constants hold are deleted first, while its data is intact;
+    // see waitForTerminationAndClear() (#6791)
+    if (!ns_const) {
+        collectOwnedConstantObjects();
+        deleteOwnedConstantObjects(xsink);
+    }
+
     // have to delete global variables first because of destructors.
     clearNamespaceData(xsink);
 
-    // clear constants if not already cleared
+    // clear constants if not already cleared, after the variables, whose destructors can read them (qore#8590)
     if (!ns_const) {
         ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), xsink);
         qore_root_ns_private::clearConstants(*RootNS, **l);
         ns_const = true;
-        // see waitForTerminationAndClear() (#6791)
-        collectOwnedConstantObjects(**l);
-        deleteOwnedConstantObjects(xsink);
         //printd(5, "qore_program_private::del() this: %p cleared constants\n", this);
     }
 

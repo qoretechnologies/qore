@@ -463,6 +463,14 @@ void QoreClassList::clearConstants(QoreListNode& l) {
     }
 }
 
+void QoreClassList::collectConstantValues(std::vector<QoreValue>& l) const {
+    for (auto& i : hm) {
+        if (i.second.consts) {
+            qore_class_private::get(*i.second.cls)->collectConstantValues(l);
+        }
+    }
+}
+
 void QoreClassList::clearConstants(ExceptionSink* xsink) {
     ns_const = true;
     for (auto& i : hm) {

@@ -3508,9 +3508,9 @@ public:
         on); with \a idle_only, also if a thread is counted in the Program: the rollback deletes code that such a
         thread could still run, so it is made once the threads of the Program have ended
     */
-    //! collects, with a reference, the objects of the Program's own classes that the values of its cleared constants
-    //! hold, if anything else holds them: they are deleted by deleteOwnedConstantObjects() (#6791)
-    DLLLOCAL void collectOwnedConstantObjects(const QoreListNode& l);
+    //! collects, with a reference, the objects of the Program's own classes that the values of its constants hold,
+    //! which are left intact: they are deleted by deleteOwnedConstantObjects() (#6791, qore#8590)
+    DLLLOCAL void collectOwnedConstantObjects();
 
     //! deletes the objects collected by collectOwnedConstantObjects(): their destructors must run while the Program
     //! can run code, and only the thread that deletes it can (#6791)

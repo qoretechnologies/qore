@@ -18,8 +18,21 @@ that use them, and where the teardown can still wait for ever.  The code is in `
    a class of the Program called from a Program sharing the class); no thread but this one can enter it afterwards,
    except a thread that is in it, whose nested calls into it the teardown waits for as well
    (`qore_program_private::canEnterIntern()`);
-4. deletes the data: thread resources, the exec-class object, saved objects, opaque targets, local and global
-   variables, the namespaces (which release the values of the static class variables, see below), the code.
+4. deletes the objects of the Program's own classes that its constants hold (#6791), while all of its data is there;
+5. deletes the data: thread resources, the exec-class object, saved objects, opaque targets, local and global
+   variables, then the constants, the namespaces (which release the values of the static class variables, see
+   below), the code.
+
+The constants outlive every destructor run by the release of the variables: the code refers to a constant whose
+value is made at run time (`RuntimeConstantRefNode`, which holds the `ConstantEntry`), and a destructor that read
+such a constant after the constants were cleared read a freed entry (qore#8590,
+`examples/test/qore/vars/constant-teardown-destructors.qtest`).  The objects held by the constants are deleted before
+the variables (`collectOwnedConstantObjects()` visits the values of the constants, which are left intact, and
+`deleteOwnedConstantObjects()` deletes them), so their destructors run in a Program whose data is all there: first
+the objects that only a constant holds, of any class and in the order of the constants (releasing the constants
+destroyed them at this point before), then the objects of the Program's own classes that something else holds too
+(#6791; `module-teardown.qtest` checks the order); the constants that hold them are released after the variables.  `del()` keeps the same order for a Program that never
+ran `waitForTerminationAndClear()`.
 
 A thread that deletes a Program it runs code in does not wait for itself: `deferDerefIfRunning()` keeps the
 reference, and the thread runs the teardown when it leaves the Program's code (`decThreadCount()`).
@@ -96,9 +109,9 @@ callees) in the compiler thread.  `QoreJIT::enqueueBgCompile()` accepts the work
 IR function is known (`QoreIRFunction::pgm` and `pgm_id`, or the Program of its variant and the ID recorded with it,
 `UserVariantBase::pgm_id`, for IR built by AOT code), still has a reference, and does not wait for its compiles (`qore_program_private::bg_compile_closed`, set by
 `QoreJIT::waitForBgCompileQueue(QoreProgram*)` under the queue lock before the Program's data is deleted).  The
-drain comes before the first of the Program's data is deleted, its constants: in
+drain comes before the first of the Program's data is deleted: in
 `qore_program_private::waitForTerminationAndClear()` once its threads have ended, without `plock` (a compile does not
-take it; the threads that enter the Program meanwhile are waited for again before the constants are cleared), and
+take it; the threads that enter the Program meanwhile are waited for again before any data is deleted), and
 again at the start of `del()`, which then normally finds nothing to wait for.  The lowering reads the Program's data,
 such as its constants and global variables, so they are deleted only after the drain
 (`constant-teardown-bg-compile.qtest` stops a compile at the start of its lowering, deletes the Program, and checks

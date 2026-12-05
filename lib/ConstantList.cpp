@@ -376,6 +376,19 @@ void ConstantEntry::del(QoreListNode& l) {
     }
 }
 
+void ConstantEntry::collectValue(std::vector<QoreValue>& l) {
+    // an entry that another Program shares is not deleted by the teardown of this one (see deref()), so the objects
+    // of its value are not its to delete
+    if (reference_count() != 1) {
+        return;
+    }
+    std::lock_guard<std::mutex> vl(runtimeValueLock());
+    QoreValue v = saved_val_set ? saved_val : val;
+    if (v.needsRef()) {
+        l.push_back(v);
+    }
+}
+
 void ConstantEntry::del(ExceptionSink* xsink) {
     delRuntimeRef();
     if (rt_retired) {
@@ -1073,6 +1086,14 @@ void ConstantList::clear(QoreListNode& l) {
     }
 
     cnemap.clear();
+}
+
+void ConstantList::collectValues(std::vector<QoreValue>& l) const {
+    for (auto& i : cnemap) {
+        if (i.second) {
+            i.second->collectValue(l);
+        }
+    }
 }
 
 // called at runtime

@@ -6135,6 +6135,17 @@ public:
         }
     }
 
+    //! Appends the values of the class's constants to \a l, leaving them as they are, if the caller holds the last
+    //! reference to them, so that clearConstants() will clear them (qore#8590)
+    /** The constants of a class that another Program shares are not cleared by the teardown of this one, so their
+        objects are not its to delete
+    */
+    DLLLOCAL void collectConstantValues(std::vector<QoreValue>& l) const {
+        if (const_refs.reference_count() == 1) {
+            constlist.collectValues(l);
+        }
+    }
+
     DLLLOCAL void clearConstants(ExceptionSink* xsink) {
         if (const_refs.ROdereference()) {
             constlist.deleteAll(xsink);

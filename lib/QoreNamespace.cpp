@@ -1743,6 +1743,12 @@ void QoreNamespaceList::clearConstants(QoreListNode& l) {
         i->second->priv->clearConstants(l);
 }
 
+void QoreNamespaceList::collectConstantValues(std::vector<QoreValue>& l) const {
+    for (auto& i : nsmap) {
+        i.second->priv->collectConstantValues(l);
+    }
+}
+
 void QoreNamespaceList::clearData(ExceptionSink* xsink) {
     for (nsmap_t::iterator i = nsmap.begin(), e = nsmap.end(); i != e; ++i)
         i->second->priv->clearData(xsink);
@@ -4276,6 +4282,22 @@ void qore_ns_private::clearConstants(QoreListNode& l) {
         }
     }
     kvmap.clear();
+}
+
+void qore_ns_private::collectConstantValues(std::vector<QoreValue>& l) const {
+    constant.collectValues(l);
+    classList.collectConstantValues(l);
+    nsl.collectConstantValues(l);
+    for (QoreNamespace* rns : retained_ns) {
+        rns->priv->collectConstantValues(l);
+    }
+    // namespace properties are cleared with the constants
+    AutoLocker al(kvlck);
+    for (auto& i : kvmap) {
+        if (i.second.needsRef()) {
+            l.push_back(i.second);
+        }
+    }
 }
 
 void qore_ns_private::clearData(ExceptionSink* xsink) {

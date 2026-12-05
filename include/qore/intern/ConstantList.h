@@ -533,6 +533,12 @@ protected:
     DLLLOCAL void del(ExceptionSink* xsink);
     DLLLOCAL void del(QoreListNode& l);
 
+    //! Appends this entry's value to \a l, leaving the entry as it is, if the caller holds its last reference
+    /** For the teardown of a Program, which finds the objects that its constants hold before it releases its variables
+        (qore#8590); see qore_program_private::waitForTerminationAndClear().
+    */
+    DLLLOCAL void collectValue(std::vector<QoreValue>& l);
+
     //! The lock that orders runtime changes to this entry's value with copies of it; a leaf lock
     /** Nothing else is acquired while it is held and no Qore code runs under it: a value it replaces is retired,
         not released, so no destructor can run.  Entries share a fixed set of locks by address.
@@ -687,6 +693,8 @@ public:
     DLLLOCAL QoreHashNode* getInfo();
     DLLLOCAL void parseDeleteAll();
     DLLLOCAL void clear(QoreListNode& l);
+    //! Appends the values of the constants whose entries the caller holds last to \a l, leaving them (qore#8590)
+    DLLLOCAL void collectValues(std::vector<QoreValue>& l) const;
     DLLLOCAL void deleteAll(ExceptionSink* xsink);
     DLLLOCAL void reset();
     //! Removes a specific constant by name (for selective rollback support)

@@ -560,6 +560,8 @@ public:
     }
 
     DLLLOCAL void clearConstants(QoreListNode& l);
+    //! Appends references to the values of the constants that clearConstants() would clear, leaving them (qore#8590)
+    DLLLOCAL void collectConstantValues(std::vector<QoreValue>& l) const;
     DLLLOCAL void clearData(ExceptionSink* xsink);
     DLLLOCAL void deleteData(ExceptionSink* xsink);
 
@@ -4169,6 +4171,11 @@ public:
     DLLLOCAL static void clearConstants(RootQoreNamespace& ns, QoreListNode& l) {
         ns.priv->clearConstants(l);
         ns.rpriv->cnmap.clear();
+    }
+
+    //! Appends references to the values of all constants of the namespace tree to \a l, leaving them (qore#8590)
+    DLLLOCAL static void collectConstantValues(const RootQoreNamespace& ns, std::vector<QoreValue>& l) {
+        ns.priv->collectConstantValues(l);
     }
 
     DLLLOCAL static void clearData(RootQoreNamespace& ns, ExceptionSink* xsink) {
