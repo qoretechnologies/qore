@@ -264,9 +264,13 @@ try {
             # null device is put on it; then descriptor 2 is freed (by the debug hook, as another thread can), and the
             # ring takes it: liburing cannot move a ring, so it is kept while another ring is set up, and released
             close_fd(1);
+            list<int> before = call_function("dbg_std_descriptor_move_counts");
             list<int> fds = call_function("dbg_internal_descriptors", "io-uring-race");
+            list<int> after = call_function("dbg_std_descriptor_move_counts");
             lines += sprintf("fds %s", fds ? (map $1.toString(), fds).join(" ") : "-");
             lines += sprintf("fd2 %s", fd_is(2));
+            lines += sprintf("moves-1 %d", after[1] - before[1]);
+            lines += sprintf("moves-2 %d", after[2] - before[2]);
             break;
         }
 

@@ -191,9 +191,9 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
 
     #! without a sandbox, a closed standard descriptor is left closed: the next descriptor takes its number, as before
     noSandboxTest() {
-        # the runs in which the socket took the lowest closed standard descriptor
-        int lowest_taken;
         foreach string closed in (Closed) {
+            # the runs in which the socket took the lowest closed standard descriptor
+            int lowest_taken;
             foreach string mode in (Modes) {
                 string label = sprintf("closed %s none/%s", closed, mode);
                 hash<string, string> r = runChild(closed, mode, "none");
@@ -209,9 +209,10 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
                         "descriptor or, when another descriptor holds it, one above 2: %y", label, r."pgm socket"));
                 }
             }
+            # a socket that is moved off the number would never take it
+            assertGt(0, lowest_taken, sprintf("closed %s none: the socket took the lowest closed standard descriptor in "
+                "at least one of the runs", closed));
         }
-        # a socket that is moved off the number would never take it
-        assertGt(0, lowest_taken, "the socket took the lowest closed standard descriptor in at least one of the runs");
     }
 
     failureTest() {
@@ -337,7 +338,8 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
             foreach string mode in (Modes) {
                 hash<string, string> r = runChild("1", mode, "transient", api);
                 string label = sprintf("closed 1 restricting/%s", mode);
-                # the thread puts its file on descriptor 1 with dup2(), so the number is never free before
+                # a precondition: the thread puts its file on descriptor 1 with dup2(), so the number is never free
+                # before it holds it
                 assertEq("1", r."transient fd", sprintf("%s %s: the other thread holds descriptor 1 across the "
                     "activation", label, api));
                 assertEq("closed", r."transient close", sprintf("%s %s: the other thread closes it with the sandbox "

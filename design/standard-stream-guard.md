@@ -101,8 +101,9 @@ measures cover that case:
     accepted: TCP, UDP and UNIX sockets, connect, bind, `accept()` and the accept poll operation, the HTTP/2
     connections (on a Socket) and the UDP sockets of HTTP/3 and QUIC.  The sockets that the library makes for itself
     are internal descriptors (below): those of the resolver (`QoreCaresSockets::asocket()` in `lib/QoreSocket.cpp`),
-    of a QUIC connection migration (`lib/QuicPollOperations.cpp`), and the probes of a port and the sockets that hold
-    ports for a bind (`qore_socket_cloexec_internal()`).
+    of a QUIC connection migration (`lib/QuicPollOperations.cpp`), the probes of a port and the sockets that hold
+    ports for a bind (`qore_socket_cloexec_internal()`), and the accepted end of the connection that holds a port for
+    a bind on macOS (`qore_accept_cloexec_internal()`).
   - Files: `qore_qf_private::moveFromStandardDescriptor()` moves the descriptor only when the caller is restricted, as
     Files are opened in the thread of their caller.  `qore_qf_private::openFd()` (every policy-checked open:
     File::open(), open2(), the reopening methods, the file streams, named pipes, `q_open_policy_checked()`),
@@ -125,11 +126,10 @@ measures cover that case:
     ring can be set up, io_uring is not used), the pipes that `qore_pipe_cloexec()` creates (the commands of
     `backquote()`, the wakeup pipes of the systems without eventfd and kqueue), the resolver's sockets
     (`QoreCaresSockets::asocket()`), the socket of a QUIC connection migration, the probes of a port and the sockets
-    that hold ports for a bind (`qore_socket_cloexec_internal()`), the inert socket of a UNIX socket path check, and
-    the descriptors that the library
-    opens and closes again while it works: time zone files and directories, the descriptors with which a sandbox
-    policy pins or checks a path (`lib/QoreSandboxManager.cpp`, `q_path_is_readable()`, `is_writable()`, the UNIX socket
-    and DBI path pins), the files and directories of module loading, the certificate and key files, the AOT and
+    that hold ports for a bind (`qore_socket_cloexec_internal()`, `qore_accept_cloexec_internal()`), the inert socket
+    of a UNIX socket path check, and the descriptors that the library opens and closes again while it works: time
+    zone files and directories, the descriptors with which a sandbox policy pins or checks a path
+    (`lib/QoreSandboxManager.cpp`, `q_path_is_readable()`, `is_writable()`, the UNIX socket and DBI path pins), the files and directories of module loading, the certificate and key files, the AOT and
     `qcc` files and the jobserver pipe, and `/dev/tty`.  `FILE` and `DIR` streams are opened through
     `qore_fopen_internal()` and `qore_opendir_internal()`, which open the descriptor first and wrap the moved one, and
     the files that it reads whole are read with `qore_read_file_internal()` instead of `std::ifstream`, whose descriptor

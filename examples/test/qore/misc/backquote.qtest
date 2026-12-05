@@ -316,6 +316,8 @@ string sub run_backquote_op() {
 
         Queue result();
         Queue written();
+        # the reader thread is released whatever happens in this thread, so that it never waits at the exit
+        on_exit written.push(True);
         background sub () {
             auto rv;
             try {

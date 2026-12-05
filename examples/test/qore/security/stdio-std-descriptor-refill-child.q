@@ -21,8 +21,9 @@
 #   of a concurrent change of the descriptor table or of a fault (debug builds)
 # - unauthorized: the code of a sandboxed Program tries to replace the manager of another Program, which is refused
 # - transient: another thread of the host puts a file on the standard descriptor (which is not closed before), holds
-#   it across the activation of a restricting manager and closes it afterwards; the code of the Program then creates one descriptor with the
-#   API given as the fourth argument, or the host creates a socket ("host-socket") (qore#8533)
+#   it across the activation of a restricting manager and closes it afterwards; the code of the Program then creates
+#   one descriptor with the API given as the fourth argument, or the host creates a socket ("host-socket")
+#   (qore#8533)
 
 %modern
 %no-child-restrictions

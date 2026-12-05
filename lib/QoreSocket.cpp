@@ -16445,7 +16445,7 @@ static int qore_socket_hold_port_by_connection(int lfd, int family, const struct
     }
     // reserved before the accept, so that adding the descriptors cannot fail (the caller reserves it in advance)
     held.reserve(held.size() + 2);
-    int afd = qore_accept_cloexec(lfd, nullptr, nullptr);
+    int afd = qore_accept_cloexec_internal(lfd, nullptr, nullptr);
     if (afd == QORE_INVALID_SOCKET) {
         return -1;
     }

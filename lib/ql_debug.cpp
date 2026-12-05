@@ -30024,6 +30024,11 @@ static QoreValue f_dbg_internal_descriptors(const QoreListNode* params, RuntimeC
         rv->push(u.getRingFd(), xsink);
         return rv.release();
     }
+#else
+    if (what && (!strcmp(what.c_str(), "io-uring") || !strcmp(what.c_str(), "io-uring-race"))) {
+        // io_uring is not built in: an empty list, as where it cannot be used
+        return rv.release();
+    }
 #endif
     return xsink->raiseException("DBG-INTERNAL-DESCRIPTORS-ERROR", "unknown object %s", what ? what.c_str() : "");
 }

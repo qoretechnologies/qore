@@ -215,45 +215,72 @@ File sub host_file() {
     return f;
 }
 
-#! returns a File of the host whose descriptor has the number of the closed standard descriptor
+#! returns a File of the host whose descriptor has the number of the closed standard descriptor, or nothing if
+#! another thread held the free number with a descriptor of its own when the File was opened
 /** A case that created a descriptor of the library while the number was free (the descriptor with which the policy of
-    a sandbox checks a path, for example) had the null device put on it (qore#8540): native code closes it again
+    a sandbox checks a path, for example) had the null device put on it (qore#8540): native code closes it again.
+
+    A File can only be given a number by an open, which takes the lowest free one; another thread of the process (the
+    C library's own files, such as the processor count that glibc's allocator reads at a new thread's first
+    allocation) can hold the number at that moment.  The number is free again afterwards then, while a descriptor that
+    keeps it (a case's) is an error.
 */
-File sub std_fd_file() {
+*File sub std_fd_file() {
     reclose();
     File f = host_file();
     if (f.getPollableDescriptor() != closed_fd) {
+        if (cpp_api_fd_flags(closed_fd) < 0) {
+            return;
+        }
         throw "SETUP-ERROR", sprintf("the File of the host has descriptor %d, not %d", f.getPollableDescriptor(),
             closed_fd);
     }
     return f;
 }
 
-#! returns a File of the host that was redirected onto the File whose descriptor is the standard descriptor
-File sub joined_std_fd() {
-    File h = std_fd_file();
+#! returns a File of the host that was redirected onto the File whose descriptor is the standard descriptor, or nothing
+#! (see std_fd_file())
+*File sub joined_std_fd() {
+    *File h = std_fd_file();
+    if (!h) {
+        return;
+    }
     File g = host_file();
     g.redirect(h);
     return g;
 }
 
-#! returns a File of the host that the File whose descriptor is the standard descriptor was redirected onto
-File sub replaced_std_fd() {
-    File h = std_fd_file();
+#! returns a File of the host that the File whose descriptor is the standard descriptor was redirected onto, or nothing
+#! (see std_fd_file())
+*File sub replaced_std_fd() {
+    *File h = std_fd_file();
+    if (!h) {
+        return;
+    }
     File x = host_file();
     h.redirect(x);
     return x;
 }
 
+#! runs a case on a File of the host (see std_fd_file()); "SETUP-RACE" if no such File could be made
+string sub run_std_case(string m, *File given) {
+    return given ? run("run_case", m, given) : "SETUP-RACE";
+}
+
 #! returns "free" if the closed standard descriptor is free (an open of the host takes it), "null" if the null device
 #! was put on it again as a standard descriptor (inherited by the programs that the process starts: not close-on-exec,
-#! as no File of a case is; qore#8540), which native code then closes again, else "taken"
+#! as no File of a case is; qore#8540), which native code then closes again, "transient" if another thread held the
+#! free number with a descriptor of its own when the host opened its File (the number is free again afterwards: see
+#! std_fd_file()), else "taken"
 string sub probe() {
     if (reclose()) {
         return "null";
     }
     File f = host_file();
-    return f.getPollableDescriptor() == closed_fd ? "free" : "taken";
+    if (f.getPollableDescriptor() == closed_fd) {
+        return "free";
+    }
+    return cpp_api_fd_flags(closed_fd) < 0 ? "transient" : "taken";
 }
 
 #! closes the standard descriptor again if the null device was put on it as a standard descriptor (not close-on-exec,
@@ -305,11 +332,11 @@ try {
     lines += sprintf("setup - %s", probe());
 
     foreach string m in (DescriptionMethods + DescriptorMethods + ObjectMethods + ("target", "self")) {
-        lines += sprintf("fd %s %s", m, run("run_case", m, std_fd_file()));
+        lines += sprintf("fd %s %s", m, run_std_case(m, std_fd_file()));
     }
     foreach string m in (DescriptionMethods + ("close", "open2")) {
-        lines += sprintf("joined %s %s", m, run("run_case", m, joined_std_fd()));
-        lines += sprintf("replaced %s %s", m, run("run_case", m, replaced_std_fd()));
+        lines += sprintf("joined %s %s", m, run_std_case(m, joined_std_fd()));
+        lines += sprintf("replaced %s %s", m, run_std_case(m, replaced_std_fd()));
     }
 } catch (hash<ExceptionInfo> ex) {
     lines += sprintf("error - %s", ex.err);

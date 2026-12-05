@@ -563,19 +563,33 @@ DLLLOCAL inline int qore_socket_cloexec_nonblock(int family, int type, int proto
     return fd2;
 }
 
-//! Accepts a connection on a socket as a close-on-exec socket; returns QORE_INVALID_SOCKET on error (errno set)
-DLLLOCAL inline int qore_accept_cloexec(int fd, struct sockaddr* addr, socklen_t* size) {
+//! Accepts a connection on a socket as a close-on-exec socket without moving it; QORE_INVALID_SOCKET on error
+DLLLOCAL inline int qore_accept_cloexec_unmoved(int fd, struct sockaddr* addr, socklen_t* size) {
 #if defined(__linux__) && defined(SOCK_CLOEXEC)
     int rc = ::accept4(fd, addr, size, SOCK_CLOEXEC);
     if (rc != QORE_INVALID_SOCKET || errno != ENOSYS) {
-        return qore_move_from_standard_descriptor(rc);
+        return rc;
     }
 #endif
     int rc2 = ::accept(fd, addr, size);
     if (rc2 != QORE_INVALID_SOCKET) {
         qore_set_cloexec(rc2);
     }
-    return qore_move_from_standard_descriptor(rc2);
+    return rc2;
+}
+
+//! Accepts a connection on a socket as a close-on-exec socket; returns QORE_INVALID_SOCKET on error (errno set)
+DLLLOCAL inline int qore_accept_cloexec(int fd, struct sockaddr* addr, socklen_t* size) {
+    return qore_move_from_standard_descriptor(qore_accept_cloexec_unmoved(fd, addr, size));
+}
+
+//! Accepts a connection that the library holds for itself as a close-on-exec socket; QORE_INVALID_SOCKET on error
+/** As qore_accept_cloexec(), for a connection that is never given to Qore code (the connection that holds a port for
+    a bind): it never takes a standard descriptor number, whether a sandbox was activated or not
+    (qore_move_internal_descriptor(); qore#8540)
+*/
+DLLLOCAL inline int qore_accept_cloexec_internal(int fd, struct sockaddr* addr, socklen_t* size) {
+    return qore_move_internal_descriptor(qore_accept_cloexec_unmoved(fd, addr, size));
 }
 
 //! Accepts a connection as a close-on-exec, non-blocking socket; returns QORE_INVALID_SOCKET on error (errno set)

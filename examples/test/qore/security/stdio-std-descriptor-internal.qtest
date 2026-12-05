@@ -250,20 +250,38 @@ class StdioStdDescriptorInternalTest inherits QUnit::Test {
         up, and the kept ring's number is then released as a moved descriptor's is, with the null device put on it
     */
     healIoUringTest() {
+        if (PlatformOS != "Linux") {
+            testSkip("io_uring is Linux only");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build (dbg_internal_descriptors())");
+        }
+        # the runs in which an io_uring was set up, and those in which the kept ring was moved off descriptor 2
+        int rings;
+        int ring_moves;
         foreach string mode in (Modes) {
             string label = sprintf("heal-io-uring/%s", mode);
             *hash<string, string> r = runChild("heal-io-uring", mode);
-            if (!r) {
+            if (!r || r.fds == "-") {
+                # no io_uring here (a build without it, or a kernel or container that refuses it)
                 continue;
             }
-            if (r.fds == "-") {
-                # no io_uring here (another system, or a kernel or container that refuses it)
-                continue;
-            }
+            ++rings;
             assertNotStandard(label, r.fds);
-            assertEq("null", r.stdout, label + ": descriptor 1 is the null device (the eventfd was moved)");
-            assertEq("null", r.fd2, label + ": descriptor 2 is the null device (the kept ring was released)");
+            # another thread of the child can hold a freed number with a descriptor of the C library when the eventfd
+            # or the ring is created, which is then created above 2 without a move; the record of the moves tells
+            if (r."moves-1".toInt() > 0) {
+                assertEq("null", r.stdout, label + ": descriptor 1 is the null device (the eventfd was moved)");
+            }
+            if (r."moves-2".toInt() > 0) {
+                assertEq("null", r.fd2, label + ": descriptor 2 is the null device (the kept ring was released)");
+                ++ring_moves;
+            }
         }
+        if (!rings) {
+            testSkip("io_uring cannot be used here (a build without it, or a kernel or container that refuses it)");
+        }
+        assertGt(0, ring_moves, "the kept ring was moved off descriptor 2 in at least one of the runs");
     }
 
     #! the socket that a QUIC connection migrates to never takes a standard descriptor without a sandbox either
