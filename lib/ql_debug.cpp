@@ -6338,9 +6338,9 @@ static void ut_policy_lookup_on_native_thread(UnitTestCounters& c) {
     released and before the socket forgets it, which is exactly where an unserialized racer would still read it.
 
     The hook gives the number to the other connection only if it is still free (F_DUPFD): a descriptor that another
-    thread opened meanwhile (ex: pthread_setname_np() opens /proc/self/task/<tid>/comm when a native cleanup worker is
-    started) can have taken it, and dup2() would then take that descriptor over, and the other thread's close of it
-    would close a descriptor of the test or of the next one.  The attempt is then inconclusive, and is made again.
+    thread opened meanwhile (ex: a file that a library reads in another thread) can have taken it, and dup2() would
+    then take that descriptor over, and the other thread's close of it would close a descriptor of the test or of the
+    next one.  The attempt is then inconclusive, and is made again.
 
     @return false if the attempt is inconclusive (another descriptor took the number), true if it was made; the
     assertions of an inconclusive attempt are made only if @p last is set
@@ -14805,10 +14805,9 @@ public:
 
         The number is never free: the new descriptor takes it over while it is open (dup2() replaces the open
         descriptor in one step).  A number that the test closed could be taken by a descriptor that another thread
-        opens meanwhile (ex: pthread_setname_np() opens /proc/self/task/<tid>/comm when a native cleanup worker is
-        started), which the test would then take over and close, and the other thread's close of its descriptor would
-        then close a descriptor that the next test made (seen as "connect close target is bound (closed);
-        getsockname() failed with errno 9").
+        opens meanwhile (ex: a file that a library reads in another thread), which the test would then take over and
+        close, and the other thread's close of its descriptor would then close a descriptor that the next test made
+        (seen as "connect close target is bound (closed); getsockname() failed with errno 9").
     */
     static void runReplaceDescriptorGeneration(UnitTestCounters& c) {
         QoreSocket qs;

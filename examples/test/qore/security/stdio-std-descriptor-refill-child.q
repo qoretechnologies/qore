@@ -231,11 +231,6 @@ foreach int fd in (run_ctx == "transient" ? () : closed) {
     }
 }
 
-#! returns the descriptor flags of the standard descriptors (-1: closed), space-separated
-string sub std_fd_flags() {
-    return foldl $1 + " " + $2, (map cpp_api_fd_flags($1).toString(), (0, 1, 2));
-}
-
 #! returns the result of running the reopening with a plan, as result lines
 list<string> sub run_branch(hash<auto> plan) {
     need_debug_build();
@@ -302,13 +297,9 @@ try {
     }
 
     if (run_ctx == "unauthorized") {
-        # a refused replacement changes nothing in the process: the standard descriptors and their flags are as they
-        # were
-        string before = std_fd_flags();
+        # a refused replacement reopens no standard descriptor: what they are open on is reported at the end ("is"
+        # lines), as a reopening would leave the null device on them
         lines += sprintf("unauthorized result %s", p.callFunction("replace_manager", p3));
-        string after = std_fd_flags();
-        lines += sprintf("unauthorized unchanged %y", before == after);
-        lines += sprintf("unauthorized flags %s -> %s", before, after);
     }
 
     if (run_ctx == "failure") {
@@ -323,6 +314,9 @@ try {
             lines += sprintf("activation qore %s", ex.err);
         }
         lines += sprintf("activation manager %s", exists p.getSandboxManager() ? "set" : "none");
+        # what each reopening found: it fails only if it finds a closed descriptor, which another thread of the
+        # process can hold for a moment (qore#8593)
+        lines += refill_record("refill-qore");
         # the C++ API variant that reports errors refuses it in the same way
         try {
             hash<auto> h = call_function("dbg_standard_refill_set_manager", p2, sm, "xsink", True);
@@ -331,6 +325,7 @@ try {
             lines += sprintf("activation cpp-xsink %s", ex.err);
         }
         lines += sprintf("activation cpp-xsink-manager %s", exists p2.getSandboxManager() ? "set" : "none");
+        lines += refill_record("refill-xsink");
         # the variant that reports no error sets the manager, and the code is also governed by the manager that
         # denies every policy access: it cannot open a socket or a file
         {
@@ -440,6 +435,23 @@ try {
             auto v = p.callFunction("open_case", api);
             held += v;
             lines += sprintf("pgm %s %s", api, descriptors(v));
+            if (api == "socket" && run_ctx == "none") {
+                # what holds the lowest closed number when the socket did not take it: another thread of the process
+                # (a library reading a file) can hold it for a moment (qore#8593); "free" if it is free again, "null"
+                # if it is open on the null device (a descriptor of the process's own), else "other"
+                int fd = closed[0];
+                string what;
+                if (descriptors(v) == fd.toString()) {
+                    what = "socket";
+                } else if (cpp_api_fd_flags(fd) < 0) {
+                    what = "free";
+                } else if (cpp_api_fd_write_and_close(fd, "/dev/null", "").same_file) {
+                    what = "null";
+                } else {
+                    what = "other";
+                }
+                lines += sprintf("pgm socket-lowest %s", what);
+            }
         }
 
         # the host's next descriptor
