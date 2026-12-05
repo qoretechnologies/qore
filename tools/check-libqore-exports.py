@@ -89,13 +89,20 @@ def parse_nm(output, fmt):
 
 
 def demangle(names):
-    """Returns the demangled names, in the same order (c++filt leaves a name that is not mangled as it is)"""
+    """Returns the demangled names, in the same order (c++filt leaves a name that is not mangled as it is)
+
+    The names have no platform underscore (parse_nm() removes the one of Mach-O), so c++filt runs with -n
+    (--no-strip-underscore): a c++filt that strips a leading underscore by default on its platform, as the
+    LLVM-based c++filt of older Xcode toolchains does on macOS, would otherwise turn "_Z..." into "Z..." and leave
+    every C++ name mangled, and the hooks among them would not be found.  GNU and LLVM c++filt both take -n.
+    """
     if not names:
         return []
     cxxfilt = shutil.which("c++filt")
     if not cxxfilt:
         raise ValueError("c++filt not found: the C++ names of the export list cannot be read")
-    out = subprocess.run([cxxfilt], input="\n".join(names) + "\n", capture_output=True, text=True, check=True).stdout
+    out = subprocess.run([cxxfilt, "-n"], input="\n".join(names) + "\n", capture_output=True, text=True,
+                         check=True).stdout
     result = out.splitlines()
     if len(result) != len(names):
         raise ValueError("c++filt returned %d names for %d" % (len(result), len(names)))
