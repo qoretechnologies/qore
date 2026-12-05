@@ -6452,7 +6452,9 @@ public class HttpAsyncSocketIoController {
             log(LoggerLevel::ERROR, "Failed to submit HTTP/3 handler for session=%d stream=%d: %s: %s",
                 session_id, stream_id, ex.err, ex.desc);
             try {
-                new_cinfo.target.cancelPreparedHttpRequest(conn_info);
+                # a deleted target has no preparation to cancel (see Priv::HttpTaskHandoff::callTarget())
+                Priv::HttpTaskHandoff::callTarget(new_cinfo.target,
+                    sub () { new_cinfo.target.cancelPreparedHttpRequest(conn_info); });
             } catch (hash<ExceptionInfo> cancel_ex) {
                 log(LoggerLevel::ERROR, "Failed to cancel HTTP/3 request preparation for session=%d "
                     "stream=%d: %s: %s", session_id, stream_id, cancel_ex.err,
@@ -8827,9 +8829,11 @@ public class HttpAsyncSocketIoController {
     private:internal static endOrphanedDispatch(*Counter dispatch_counter, *Socket sock, bool close_sock,
             *HttpAsyncTarget target, *hash<HttpConnectionInfo> conn_info) {
         Priv::running_dispatch = NOTHING;
-        if (target && conn_info) {
+        if (conn_info) {
+            # a deleted target has no preparation to cancel (see Priv::HttpTaskHandoff::callTarget()); any other
+            # error is ignored, as there is no controller to log it
             try {
-                target.cancelPreparedHttpRequest(conn_info);
+                Priv::HttpTaskHandoff::callTarget(target, sub () { target.cancelPreparedHttpRequest(conn_info); });
             } catch () {
             }
         }
@@ -8977,14 +8981,13 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Cancels the target's preparation of an HTTP/1.1 request that is not handled; an error is logged
-    /** A target that was deleted (qore#7996) is no value, and has no preparation to cancel
+    /** A target that was deleted (qore#7996), also during the call (qore#8600), has no preparation to cancel
     */
     private cancelPreparedRequest(string uh, *HttpAsyncTarget target, hash<HttpConnectionInfo> conn_info) {
-        if (!target) {
-            return;
-        }
         try {
-            target.cancelPreparedHttpRequest(conn_info);
+            # a target deleted before or during the call has no preparation to cancel, and no error is logged (see
+            # Priv::HttpTaskHandoff::callTarget())
+            Priv::HttpTaskHandoff::callTarget(target, sub () { target.cancelPreparedHttpRequest(conn_info); });
         } catch (hash<ExceptionInfo> cancel_ex) {
             try {
                 log(LoggerLevel::ERROR, "Failed to cancel request preparation for %y: %s: %s", uh, cancel_ex.err,
@@ -10524,7 +10527,9 @@ public class HttpAsyncSocketIoController {
                 log(LoggerLevel::ERROR, "Failed to submit HTTP/2 multiplexed handler for stream=%d "
                     "on %y: %s: %s", dispatch_stream_id, dispatch_uh, ex.err, ex.desc);
                 try {
-                    dispatch_target.cancelPreparedHttpRequest(conn_info);
+                    # a deleted target has no preparation to cancel (see Priv::HttpTaskHandoff::callTarget())
+                    Priv::HttpTaskHandoff::callTarget(dispatch_target,
+                        sub () { dispatch_target.cancelPreparedHttpRequest(conn_info); });
                 } catch (hash<ExceptionInfo> cancel_ex) {
                     log(LoggerLevel::ERROR, "Failed to cancel HTTP/2 request preparation for stream=%d "
                         "on %y: %s: %s", dispatch_stream_id, dispatch_uh,
@@ -10833,7 +10838,9 @@ public class HttpAsyncSocketIoController {
                 log(LoggerLevel::ERROR, "Failed to submit HTTP/2 extended CONNECT handler for stream=%d "
                     "on %y: %s: %s", dispatch_stream_id, dispatch_uh, ex.err, ex.desc);
                 try {
-                    dispatch_target.cancelPreparedHttpRequest(conn_info);
+                    # a deleted target has no preparation to cancel (see Priv::HttpTaskHandoff::callTarget())
+                    Priv::HttpTaskHandoff::callTarget(dispatch_target,
+                        sub () { dispatch_target.cancelPreparedHttpRequest(conn_info); });
                 } catch (hash<ExceptionInfo> cancel_ex) {
                     log(LoggerLevel::ERROR, "Failed to cancel HTTP/2 extended CONNECT preparation for stream=%d "
                         "on %y: %s: %s", dispatch_stream_id, dispatch_uh,
@@ -11459,10 +11466,12 @@ class HttpTaskHandoff {
         cancel: the caller goes on without it.  Any other exception, and \c OBJECT-ALREADY-DELETED while the target is
         still a value (raised for another object), is raised.
 
-        Every call of the restoreDispatchContext() and cancelPreparedHttpRequest() of a target whose task or request
-        can outlive it is made with it: HttpAsyncSocketIoController::abortMultiplexedRequest(),
-        HttpAsyncSocketIoController::runDispatchBody(), HttpAsyncSocketIoController::runHandlerBody() and
-        runAbortedItem(); so is the saveDispatchContext() call of runAbortedItem().  The saves of a task's run are not:
+        Every call of the restoreDispatchContext() and cancelPreparedHttpRequest() of a target is made with it: the
+        restores of HttpAsyncSocketIoController::runDispatchBody(), HttpAsyncSocketIoController::runHandlerBody() and
+        runAbortedItem(), and the cancels of HttpAsyncSocketIoController::abortMultiplexedRequest(),
+        HttpAsyncSocketIoController::endOrphanedDispatch(), HttpAsyncSocketIoController::cancelPreparedRequest() and
+        of an HTTP/2 or HTTP/3 request whose task could not be submitted; so is the saveDispatchContext() call of
+        runAbortedItem().  The saves of a task's run are not:
         a target deleted in the save of HttpAsyncSocketIoController::runDispatchBody() is handled there, as a refused
         request (qore#8091), and the exception of the save of HttpAsyncSocketIoController::runHandlerBody() is handled
         by the pool's task error callback, which runs the body of a deleted target (runForTaskError(), qore#8116).
