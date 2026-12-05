@@ -7184,30 +7184,20 @@ int SSLSocketHelper::dbgInvokeVerifyCallback(int preverify_ok, bool& has_callbac
         return preverify_ok;
     }
     has_callback = true;
-    X509* peer_cert = SSL_get_peer_certificate(ssl);
-    X509_STORE_CTX* x509_ctx = X509_STORE_CTX_new();
+    std::unique_ptr<X509, decltype(&X509_free)> peer_cert(SSL_get_peer_certificate(ssl), &X509_free);
+    std::unique_ptr<X509_STORE_CTX, decltype(&X509_STORE_CTX_free)> x509_ctx(
+        X509_STORE_CTX_new(), &X509_STORE_CTX_free);
     if (!x509_ctx) {
-        if (peer_cert) {
-            X509_free(peer_cert);
-        }
         xsink->raiseException("DEBUG-ERROR", "X509_STORE_CTX_new() failed");
         return -1;
     }
-    if (!X509_STORE_CTX_init(x509_ctx, nullptr, peer_cert, nullptr)) {
-        X509_STORE_CTX_free(x509_ctx);
-        if (peer_cert) {
-            X509_free(peer_cert);
-        }
+    if (!X509_STORE_CTX_init(x509_ctx.get(), nullptr, peer_cert.get(), nullptr)) {
         xsink->raiseException("DEBUG-ERROR", "X509_STORE_CTX_init() failed");
         return -1;
     }
-    X509_STORE_CTX_set_ex_data(x509_ctx, SSL_get_ex_data_X509_STORE_CTX_idx(), ssl);
-    int rv = cb(preverify_ok, x509_ctx);
-    out_error = X509_STORE_CTX_get_error(x509_ctx);
-    X509_STORE_CTX_free(x509_ctx);
-    if (peer_cert) {
-        X509_free(peer_cert);
-    }
+    X509_STORE_CTX_set_ex_data(x509_ctx.get(), SSL_get_ex_data_X509_STORE_CTX_idx(), ssl);
+    int rv = cb(preverify_ok, x509_ctx.get());
+    out_error = X509_STORE_CTX_get_error(x509_ctx.get());
     return rv;
 }
 #endif
