@@ -25,6 +25,9 @@ class DataFrameCsvAtomicWriteTest inherits QUnit::Test {
         #! the content of the file that exists before a write
         const Original = "orig\nkeep-1\nkeep-2\n";
 
+        #! the time limit of a wait for the data or the result of a writer of a FIFO
+        const FifoTimeout = 60s;
+
         #! the child script for a string that the default encoding (ISO-8859-1) cannot represent; it has only ASCII
         #! characters, so that it means the same in any default encoding
         const EncodingScript = "%modern
@@ -280,14 +283,17 @@ try {
                 result.push(ex.err + ": " + ex.desc);
             }
         }();
-        # the reader reads a few bytes and closes the FIFO, so that the writer has no reader any more
+        # the reader reads a few bytes and closes the FIFO, so that the writer has no reader any more; it opens the
+        # FIFO for reading and writing, which does not wait for the writer, so that the test does not block if the
+        # writer fails before it opens the FIFO, and each wait has a time limit
         {
-            ReadOnlyFile f(fifo);
-            *binary b = f.readBinary(16);
+            File f();
+            f.open2(fifo, O_RDWR);
+            *binary b = f.readBinary(16, FifoTimeout);
             assertTrue(exists b && b.size() > 0, "the reader reads the start of the file");
             f.close();
         }
-        string res = result.get();
+        string res = getResult(result);
         assertRegex("^DATAFRAME-IO-ERROR: .*" + strerror(EPIPE), res, "the write error of the FIFO is raised");
         assertEq("FIFO", hlstat(fifo).type, "the FIFO is kept");
         assertEq(("out.fifo",), getEntries(tmp.path), "no temporary file is made for a FIFO");
@@ -355,20 +361,27 @@ try {
         }();
         int total = 0;
         {
-            ReadOnlyFile f(fifo);
-            *binary b = f.readBinary(16);
+            # the FIFO is first opened for reading and writing, which does not wait for the writer, so that the test
+            # does not block if the writer fails before it opens the FIFO; each read has a time limit
+            File rw();
+            rw.open2(fifo, O_RDWR);
+            *binary b = rw.readBinary(16, FifoTimeout);
             assertTrue(exists b && b.size() > 0, "the reader reads the start of the file");
             total += b.size();
+            # the writer has opened the FIFO, so this open does not wait; the rest is read with this descriptor
+            # only, so that the read finds the end of the file when the writer closes the FIFO
+            ReadOnlyFile f(fifo);
+            rw.close();
             cancel_thread(writer);
             # the rest is read, so that the writer is never blocked by the reader, until the writer closes the FIFO
-            while (*binary chunk = f.readBinary(65536)) {
+            while (*binary chunk = f.readBinary(65536, FifoTimeout)) {
                 if (!chunk.size()) {
                     break;
                 }
                 total += chunk.size();
             }
         }
-        assertEq("THREAD-CANCELLED", result.get(), "the writer is cancelled in the write loop");
+        assertEq("THREAD-CANCELLED", getResult(result), "the writer is cancelled in the write loop");
         assertLt(1024 * 1024, total, "the writer stopped long before the end of the file");
         assertEq(("out.fifo",), getEntries(tmp.path), "no temporary file is made");
     }
@@ -446,6 +459,19 @@ sub write_csv(string path) {
             ("write_csv", path), "an existing file that the sandbox does not allow to delete is not replaced");
         assertEq(Original, ReadOnlyFile::readTextFile(path), "the file is unchanged");
         assertEq(("data.csv",), getEntries(dir), "no temporary file is left");
+    }
+
+    #! returns the result of a writer of a FIFO within the time limit
+    private string getResult(Queue result) {
+        try {
+            return result.get(FifoTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+        fail("the writer of the FIFO did not finish within the time limit");
+        return "";
     }
 
     #! returns a frame whose CSV text has about 37 bytes per row

@@ -1458,8 +1458,10 @@ static DataFrame DataFrame::readCSV(string path, *hash<CsvOptions> options) [dom
       the group that the process gives a new file; a new file has the mode 0666 less the umask; another hard link to
       an existing file keeps the old content, as the path then names a new file
     - a file that the process can write but that another user owns, in a directory with the sticky bit set (such as
-      \c /tmp), is not replaced: the rename fails with \c EPERM (\c DATAFRAME-IO-ERROR), as only the owner of a
-      file may remove it from such a directory, and the file is left unchanged (it was overwritten in place before)
+      \c /tmp), is not replaced by an unprivileged process: the rename fails with \c EPERM
+      (\c DATAFRAME-IO-ERROR), as only the owner of a file (or a privileged process, such as one of \c root or
+      with \c CAP_FOWNER) may remove it from such a directory, and the file is left unchanged (it was overwritten
+      in place before)
     - a symbolic link at the path is kept, and the file that it points to (at the end of its links, also a file that
       does not exist yet) is replaced, in the directory of that file
     - an existing path that is not a regular file (such as \c /dev/null or a FIFO) is written to directly, as it
