@@ -235,8 +235,11 @@ class MultiplexedWsHandler inherits WebSocketHandler {
 #! A plain-TCP loopback relay that aborts a TLS connection without sending a TLS close_notify alert
 /** Socket::shutdown() sends a TLS close_notify alert before ::shutdown() when no other thread
     holds the SSL object (qore_socket_private::shutdown_direct() -> sendTlsCloseNotifyLocked()).
-    Forwarding the TLS stream through a plain-TCP relay lets the test cut the upstream TCP socket
-    directly, guaranteeing that the server receives a bare TCP FIN with no TLS close_notify alert.
+    Forwarding the TLS stream through a plain-TCP relay lets the test close the upstream TCP socket
+    directly (delivering a TCP FIN when the receive buffer is empty, or a TCP RST if unread data
+    remains) with no TLS close_notify alert on the wire.  Note that Qore sets
+    \c SSL_OP_IGNORE_UNEXPECTED_EOF in \c lib/QoreSocket.cpp, so the server treats a bare TCP FIN
+    and a TLS \c close_notify alert identically as clean EOF.
 */
 class TcpAbortProxy {
     private {
@@ -247,9 +250,11 @@ class TcpAbortProxy {
         *Socket client_sock;
         *Socket upstream_sock;
         bool aborted = False;
+        bool abort_marked = False;
         bool stopped = False;
         int client_to_server_bytes = 0;
-        int bytes_at_abort = -1;
+        int post_abort_c2s_bytes = 0;
+        list<string> relay_errors = ();
         WaitGroup wg();
     }
 
@@ -271,45 +276,76 @@ class TcpAbortProxy {
         return client_to_server_bytes;
     }
 
-    int getBytesAtAbort() {
+    #! Marks the point after which every client-to-server byte read by the relay is counted as post-abort traffic
+    markAbortPoint() {
         AutoLock al(m);
-        return bytes_at_abort;
+        abort_marked = True;
+        post_abort_c2s_bytes = 0;
     }
 
-    #! Cuts both sides of the relayed plain-TCP connection without forwarding any TLS close_notify
+    #! Returns the number of client-to-server bytes received by the relay after @ref markAbortPoint()
+    int getPostAbortClientToServerBytes() {
+        AutoLock al(m);
+        return post_abort_c2s_bytes;
+    }
+
+    #! Returns any unexpected socket close errors recorded by the relay
+    list<string> getRelayErrors() {
+        AutoLock al(m);
+        return relay_errors;
+    }
+
+    #! Closes a socket without calling shutdown() (which fails when another thread is reading) and records errors
+    private closeSocket(Socket s, string label) {
+        if (!s.isOpen()) {
+            return;
+        }
+        try {
+            int rc = s.close();
+            if (rc) {
+                AutoLock al(m);
+                push relay_errors, sprintf("%s.close() returned %d: %s", label, rc, strerror());
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            AutoLock al(m);
+            push relay_errors, sprintf("%s.close() threw %s: %s", label, ex.err, ex.desc);
+        }
+    }
+
+    #! Cuts both sides of the relayed plain-TCP connection directly via close() without forwarding any TLS close_notify
+    /** Closing the plain-TCP socket directly delivers a TCP FIN when the receive buffer is empty, or a TCP RST if
+        unread bytes remain in the kernel receive buffer.  On the server side, Qore sets
+        \c SSL_OP_IGNORE_UNEXPECTED_EOF (lib/QoreSocket.cpp), so OpenSSL treats a bare TCP FIN and a TLS
+        \c close_notify alert identically as clean EOF; this relay guarantees no TLS \c close_notify bytes are sent
+        on the wire.
+    */
     bool abortPeer() {
         *Socket c;
         *Socket u;
         {
             AutoLock al(m);
-            if (!aborted) {
-                aborted = True;
-                bytes_at_abort = client_to_server_bytes;
+            if (!abort_marked) {
+                abort_marked = True;
+                post_abort_c2s_bytes = 0;
             }
+            aborted = True;
             c = client_sock;
             u = upstream_sock;
         }
+        # close() wakes any thread blocked in recvBinary() on the socket; shutdown() would fail with -1 while
+        # another thread holds the socket in recvBinary()
         if (u) {
-            try {
-                u.shutdown();
-            } catch () {
-            }
-            try {
-                u.close();
-            } catch () {
-            }
+            closeSocket(u, "upstream");
         }
         if (c) {
-            try {
-                c.shutdown();
-            } catch () {
-            }
-            try {
-                c.close();
-            } catch () {
-            }
+            closeSocket(c, "client");
         }
         return exists u;
+    }
+
+    #! Waits for the relay threads to finish naturally (e.g. after client EOF)
+    waitRelay() {
+        wg.wait();
     }
 
     #! Stops the relay and waits for all background relay threads to exit
@@ -319,14 +355,7 @@ class TcpAbortProxy {
             stopped = True;
         }
         abortPeer();
-        try {
-            listener.shutdown();
-        } catch () {
-        }
-        try {
-            listener.close();
-        } catch () {
-        }
+        closeSocket(listener, "listener");
         wg.wait();
     }
 
@@ -334,7 +363,8 @@ class TcpAbortProxy {
         on_exit wg.done();
         *Socket c;
         try {
-            c = listener.accept(30s);
+            # no timeout: listener.close() in stop() wakes a blocked accept() deterministically
+            c = listener.accept();
         } catch () {
             return;
         }
@@ -345,10 +375,7 @@ class TcpAbortProxy {
         try {
             u.connect(target, 10s);
         } catch () {
-            try {
-                c.close();
-            } catch () {
-            }
+            closeSocket(c, "client-connect-fail");
             return;
         }
         bool already_aborted;
@@ -359,22 +386,8 @@ class TcpAbortProxy {
             already_aborted = aborted || stopped;
         }
         if (already_aborted) {
-            try {
-                u.shutdown();
-            } catch () {
-            }
-            try {
-                u.close();
-            } catch () {
-            }
-            try {
-                c.shutdown();
-            } catch () {
-            }
-            try {
-                c.close();
-            } catch () {
-            }
+            closeSocket(u, "upstream-early");
+            closeSocket(c, "client-early");
             return;
         }
         wg.add(2);
@@ -387,24 +400,30 @@ class TcpAbortProxy {
         while (True) {
             *binary data;
             try {
-                data = src.recvBinary(0, 30s);
+                # no timeout: close() in abortPeer()/stop() wakes a blocked recvBinary() deterministically
+                data = src.recvBinary(0);
             } catch () {
                 break;
             }
             if (!data.size()) {
                 break;
             }
+            bool stop_forwarding;
             {
                 AutoLock al(m);
-                if (aborted || stopped) {
-                    break;
-                }
                 if (count_c2s) {
                     client_to_server_bytes += data.size();
+                    if (abort_marked) {
+                        post_abort_c2s_bytes += data.size();
+                    }
                 }
+                stop_forwarding = aborted || stopped;
+            }
+            if (stop_forwarding) {
+                break;
             }
             try {
-                dst.send(data, 10s);
+                dst.send(data);
             } catch () {
                 break;
             }
@@ -415,10 +434,10 @@ class TcpAbortProxy {
             was_aborted = aborted || stopped;
         }
         if (!was_aborted) {
-            try {
-                dst.shutdown();
-            } catch () {
-            }
+            # Forward EOF by closing dst (close() delivers a TCP FIN when the receive buffer is empty, or RST if
+            # unread data remains, and wakes the reverse relay thread; shutdown() would return -1 while the reverse
+            # relay thread is blocked in recvBinary() on dst).
+            closeSocket(dst, count_c2s ? "upstream-eof" : "client-eof");
         }
     }
 }
@@ -1248,9 +1267,12 @@ class HttpServerAsyncHttp2MultiplexedTest inherits QUnit::Test {
         }
 
         # Upgrade a second connection to a WebSocket through a plain-TCP relay and cut the upstream
-        # TCP socket directly so the server receives a bare TCP FIN with no TLS close_notify alert
-        # (Socket::shutdown() now sends close_notify first).  It has to be an upgraded connection:
-        # an idle one has no dedicated socket handler and so no handler task for stop() to wait on.
+        # TCP socket directly via close() so the server sees a TCP close (FIN if the receive buffer is
+        # empty, RST if unread data remains) with no TLS close_notify alert (Socket::shutdown() now
+        # sends close_notify first; note that Qore also sets SSL_OP_IGNORE_UNEXPECTED_EOF in
+        # lib/QoreSocket.cpp so the server treats a bare FIN and close_notify identically as EOF).
+        # It has to be an upgraded connection: an idle one has no dedicated socket handler and so no
+        # handler task for stop() to wait on.
         TcpAbortProxy raw_proxy(test_port);
         on_exit raw_proxy.stop();
         {
@@ -1265,24 +1287,23 @@ class HttpServerAsyncHttp2MultiplexedTest inherits QUnit::Test {
             });
             hash<auto> resp = raw.readHTTPHeader(10s);
             assertEq(101, resp.status_code, "the second connection upgraded to a WebSocket");
+            raw_proxy.markAbortPoint();
             assertTrue(raw_proxy.abortPeer(), "the upgraded connection was aborted at the TCP layer");
-            # even if the client attempts a TLS shutdown after abort, nothing reaches the server
-            try {
-                raw.shutdown();
-            } catch () {
-            }
             raw_proxy.stop();
-            assertTrue(raw_proxy.getBytesAtAbort() > 0, "HTTP/1.1 TLS traffic passed through the relay");
-            assertEq(raw_proxy.getBytesAtAbort(), raw_proxy.getClientToServerBytes(),
-                "no TLS close_notify bytes were forwarded to the server on the HTTP/1.1 TCP abort");
+            assertTrue(raw_proxy.getClientToServerBytes() > 0, "HTTP/1.1 TLS traffic passed through the relay");
+            assertEq(0, raw_proxy.getPostAbortClientToServerBytes(),
+                "no TLS close_notify bytes were sent by the client after the HTTP/1.1 abort point");
+            assertEq((), raw_proxy.getRelayErrors(), "HTTP/1.1 relay closed cleanly without errors");
         }
 
         # also abort the active HTTP/2 WebSocket's own connection at the TCP layer without close_notify
+        h2_proxy.markAbortPoint();
         assertTrue(h2_proxy.abortPeer(), "the active WebSocket's connection was aborted");
         h2_proxy.stop();
-        assertTrue(h2_proxy.getBytesAtAbort() > 0, "HTTP/2 TLS traffic passed through the relay");
-        assertEq(h2_proxy.getBytesAtAbort(), h2_proxy.getClientToServerBytes(),
-            "no TLS close_notify bytes were forwarded to the server on the HTTP/2 TCP abort");
+        assertTrue(h2_proxy.getClientToServerBytes() > 0, "HTTP/2 TLS traffic passed through the relay");
+        assertEq(0, h2_proxy.getPostAbortClientToServerBytes(),
+            "no TLS close_notify bytes were sent by the client after the HTTP/2 abort point");
+        assertEq((), h2_proxy.getRelayErrors(), "HTTP/2 relay closed cleanly without errors");
 
         Queue stopped();
         background sub () {
