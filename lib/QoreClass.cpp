@@ -10391,8 +10391,12 @@ void qore_class_private::finalizeBuiltinData() {
     if (linked) {
         return;
     }
-    // the parent classes are complete: if one of them was not when the class took its data, the class is completed now
+    // the parent classes are complete: if one of them was not when the class took its data, the class is completed now,
+    // with its data not final until r.complete() makes them final; a QoreBuiltinClass is not final since it was
+    // opened, but a plain QoreClass made a system class here is never opened, and its parent class can be completed
+    // by another thread between the import of its data (initializeBuiltin()) and this point (qore#7701, qore#7702)
     if (data_partial || !abstract_deferred.empty()) {
+        setDataFinal(false);
         completeBuiltinData();
     }
     r.complete(this);
@@ -10411,6 +10415,9 @@ void qore_class_private::completeBuiltinData() {
         ActiveHelper& operator=(const ActiveHelper&) = delete;
     } active;
 #endif
+    // the data of the class are not final while they are completed, and its accessor check says so (setDataFinal()),
+    // so that a reader of its members takes the accessor path until they are final (qore#7701, qore#7702)
+    assert(!dataFinal() && (member_accessor_check.load(std::memory_order_acquire) & MAC_NOT_FINAL));
     // the members imported from a parent class whose data were not final are not complete: the members of the class
     // are built again from its own members and those of its parent classes, as a build from scratch builds them
     if (data_partial) {
