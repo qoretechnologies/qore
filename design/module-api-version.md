@@ -110,7 +110,9 @@ before.  The declaration is a runtime-identity source, so such images require th
 (`qore/QoreEncoding.h`), and `QoreBreakpoint::lck_breakpoint`/`breakpointList` (`qore/QoreProgram.h`) are changed from
 `private` static data member objects to `private` `DLLLOCAL` static references to never-destroyed storage under API 2.4
 (#8518); all are `private` static members (no class layout, vtable, inline code, or exported API used by modules
-changes).
+changes).  `QoreBreakpoint::lck_breakpoint` and `QoreBreakpoint::breakpointList` previously lacked `DLLLOCAL` and so
+were emitted as exported data symbols despite being `private` and unreferenced by any inline header method or binary
+module; dropping those private exports requires no API bump.
 
 ## Guard
 

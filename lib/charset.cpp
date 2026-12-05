@@ -613,14 +613,10 @@ QoreEncodingManager::QoreEncodingManager() {
 };
 
 QoreEncodingManager::~QoreEncodingManager() {
-    AutoLocker al(mutex);
-    amap.clear();
-    encoding_map_t::iterator i;
-    while ((i = emap.begin()) != emap.end()) {
-        class QoreEncoding* qe = i->second;
-        emap.erase(i);
-        delete qe;
-    }
+    // Intentionally empty: emap, amap, and mutex live in QoreNeverDestroyed storage and must remain
+    // populated for code running at exit() after static destructors (qore#8518). Deleting encodings
+    // or clearing emap/amap here would leave QCS_* pointers dangling and cause QEM.findCreate("UTF-8")
+    // at exit to create a broken 1-byte fallback encoding.
 }
 
 void QoreEncodingManager::showEncodings() {

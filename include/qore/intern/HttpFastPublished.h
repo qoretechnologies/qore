@@ -33,6 +33,7 @@
 
 #include <array>
 #include <atomic>
+#include <type_traits>
 #include <cstddef>
 #include <memory>
 #include <mutex>

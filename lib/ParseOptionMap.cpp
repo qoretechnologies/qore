@@ -33,6 +33,7 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 #include <qore/ParseOptionMap.h>
 #include <qore/Restrictions.h>
+#include <type_traits>
 
 // never destroyed: code run at exit can use them (qore#8518)
 static QoreNeverDestroyed<opt_map_t> ParseOptionMap_map_storage;

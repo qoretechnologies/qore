@@ -32,25 +32,46 @@ class TeardownClassStaticsTest inherits QUnit::Test {
         string ext = PlatformOS == "Darwin" ? ".dylib" : ".so";
         probe_lib = build_dir + "/modules/teardownclassstatics/libteardownclassstaticsprobe" + ext;
 
-        addTestCase("class static data members remain usable after libqore static destructors", \atexitTest());
+        addTestCase("class static data members remain usable after libqore static destructors (after-cleanup)",
+            \afterCleanupTest());
+        addTestCase("class static data members remain usable after libqore static destructors (live runtime)",
+            \liveRuntimeTest());
         set_return_value(main());
     }
 
-    atexitTest() {
+    afterCleanupTest() {
         assertTrue(is_file(host_exe), sprintf("host executable exists: %s (build target teardown-class-statics-host)",
             host_exe));
         assertTrue(is_file(probe_lib), sprintf("probe library exists: %s (build target teardownclassstaticsprobe)",
             probe_lib));
 
-        string out_file = tmp_dir.path + "/out.log";
+        string out_file = tmp_dir.path + "/out-cleanup.log";
         on_exit unlink(out_file);
         string env = sprintf("LD_LIBRARY_PATH='%s' DYLD_LIBRARY_PATH='%s'", libqore_dir, libqore_dir);
         int rc = system(sprintf("%s '%s' '%s' >'%s' 2>&1", env, host_exe, probe_lib, out_file));
         string output = File::readTextFile(out_file);
         if (rc != 0) {
-            printf("--- host exited with rc=%d ---\n%s--- end ---\n", rc, output);
+            printf("--- host (after-cleanup) exited with rc=%d ---\n%s--- end ---\n", rc, output);
         }
-        assertEq(0, rc, "host executable exited cleanly after atexit checks");
-        assertRegex("teardown-class-statics: all checks passed", output, "all class static checks passed at exit");
+        assertEq(0, rc, "host executable (after-cleanup) exited cleanly after atexit checks");
+        assertRegex("teardown-class-statics: all checks passed \\(after-cleanup\\)", output,
+            "all after-cleanup class static checks passed at exit");
+    }
+
+    liveRuntimeTest() {
+        assertTrue(is_file(host_exe), sprintf("host executable exists: %s", host_exe));
+        assertTrue(is_file(probe_lib), sprintf("probe library exists: %s", probe_lib));
+
+        string out_file = tmp_dir.path + "/out-live.log";
+        on_exit unlink(out_file);
+        string env = sprintf("LD_LIBRARY_PATH='%s' DYLD_LIBRARY_PATH='%s'", libqore_dir, libqore_dir);
+        int rc = system(sprintf("%s '%s' --live '%s' >'%s' 2>&1", env, host_exe, probe_lib, out_file));
+        string output = File::readTextFile(out_file);
+        if (rc != 0) {
+            printf("--- host (live) exited with rc=%d ---\n%s--- end ---\n", rc, output);
+        }
+        assertEq(0, rc, "host executable (live) exited cleanly after atexit checks");
+        assertRegex("teardown-class-statics: all checks passed \\(live\\)", output,
+            "all live-runtime class static checks passed at exit");
     }
 }

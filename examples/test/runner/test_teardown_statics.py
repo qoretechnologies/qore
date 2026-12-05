@@ -421,24 +421,28 @@ def scan_namespace_scope():
 
 
 def scan_class_statics():
-    """Returns (path, line, declaration) for each out-of-line class static data member defined in lib/*.cpp that may
-    have a destructor (qore#8518)"""
+    """Returns (path, line, declaration) for each out-of-line class static data member defined in lib/*.cpp and
+    lib/*.qpp that may have a destructor (qore#8518)"""
     found = []
-    for path in sorted(ROOT.glob("lib/*.cpp")):
-        rel = path.relative_to(ROOT).as_posix()
-        if rel in NOT_LIBRARY:
-            continue
-        text = path.read_text(errors="replace")
-        trivial_types = trivially_destructible_types(text)
-        for line, decl in namespace_scope_objects(text):
-            head = re.split(r"\s*=|\(|\{", decl, maxsplit=1)[0]
-            while re.search(r"<[^<>]*>", head):
-                head = re.sub(r"<[^<>]*>", "", head)
-            tokens = re.findall(r"[A-Za-z_][\w:]*", head)
-            if not tokens or "::" not in tokens[-1]:
+    for pattern in ("lib/*.cpp", "lib/*.qpp"):
+        for path in sorted(ROOT.glob(pattern)):
+            rel = path.relative_to(ROOT).as_posix()
+            if rel in NOT_LIBRARY:
                 continue
-            if needs_review(decl, trivial_types):
-                found.append((rel, line, decl))
+            is_qpp = rel.endswith(".qpp")
+            text = path.read_text(errors="replace")
+            trivial_types = trivially_destructible_types(text)
+            for line, decl in namespace_scope_objects(text):
+                if is_qpp and (re.search(r"\)\s*\[", decl) or re.match(r"const\s+[A-Za-z_]\w*::", decl)):
+                    continue
+                head = re.split(r"\s*=|\(|\{", decl, maxsplit=1)[0]
+                while re.search(r"<[^<>]*>", head):
+                    head = re.sub(r"<[^<>]*>", "", head)
+                tokens = re.findall(r"[A-Za-z_][\w:]*", head)
+                if not tokens or "::" not in tokens[-1]:
+                    continue
+                if needs_review(decl, trivial_types):
+                    found.append((rel, line, decl))
     return found
 
 
@@ -665,6 +669,8 @@ class ScannerTest(unittest.TestCase):
         self.assertFalse(needs_review("opt_map_t& ParseOptionMap::ref_map = storage.value"))
         self.assertFalse(needs_review("Shard (&Holder::shards)[16] = shards_storage.value"))
         self.assertTrue(needs_review("std::string AbstractQoreZoneInfo::loc"))
+        self.assertTrue(needs_review("std::mutex ThreadPool::wait_graph_mx"))
+        self.assertFalse(needs_review("std::mutex& ThreadPool::wait_graph_mx = mx_storage.value"))
 
     def test_destructible(self):
         # destroyed before the static objects by the thread that calls exit()
