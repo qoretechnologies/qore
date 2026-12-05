@@ -759,10 +759,10 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
     }
 
     #! Drains queued frames inline under dispatch_mutex; caller must hold the mutex
-    /** Used by @ref setConnection() during the upgrade-handshake window, by
-        @ref onPollComplete()'s pre-completionContext fallback path and by
-        @ref finishCompletion() when no drainer can be submitted.  Does not
-        touch @ref dispatching — it is reserved for handler-pool drainers.
+    /** Used only by @ref setConnection() during the upgrade-handshake window and by
+        @ref onPollComplete()'s pre-completionContext fallback path, where no controller is set yet.  Frames are never
+        processed inline when a drainer cannot be submitted or the completion context is lost: they are dropped (see
+        @ref abortDrain(), qore#8484).  Does not touch @ref dispatching — it is reserved for handler-pool drainers.
     */
     private drainInlineLocked() {
         while (hasReceivedFrames()) {
@@ -854,7 +854,8 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
     }
 
     #! Finishes the operation after the last frame has been dispatched
-    /** Processes any frames that remain (only when no drainer could process them), clears the connection
+    /** Processes any frames that remain, unless @p drop_frames is set (a drainer whose task cannot run, or a lost
+        completion context: the frames are then dropped and never processed inline; qore#8484), clears the connection
         references, signals the handler thread's done counter exactly once across
         @ref onComplete() / @ref forceClose() / @ref setDone(), and reports the result to the controller.
 
