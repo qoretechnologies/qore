@@ -1061,6 +1061,39 @@ class MyDataProvider inherits AbstractDataProvider {
         return rv;
     }
 
+    #! Returns the UTF-8 bytes of a string, falling back to its native bytes if conversion fails
+    private:internal static binary utf8Bytes(string s) {
+        if (s.encoding() == "UTF-8") {
+            return binary(s);
+        }
+        try {
+            return binary(convert_encoding(s, "UTF-8"));
+        } catch () {
+            return binary(s);
+        }
+    }
+
+    #! Folds overlong 2-byte UTF-8 sequences (C0/C1 80-BF) to their corresponding ASCII byte
+    private:internal static binary foldOverlong(binary raw_bin) {
+        int n = raw_bin.size();
+        binary out = binary();
+        int i = 0;
+        while (i < n) {
+            int b0 = raw_bin[i];
+            if ((b0 == 0xC0 || b0 == 0xC1) && i + 1 < n) {
+                int b1 = raw_bin[i + 1];
+                if (b1 >= 0x80 && b1 <= 0xBF) {
+                    out += binary(chr(((b0 & 0x03) << 6) | (b1 & 0x3F)));
+                    i += 2;
+                    continue;
+                }
+            }
+            out += raw_bin.substr(i, 1);
+            ++i;
+        }
+        return out;
+    }
+
     #! Returns @ref True if a string equals or contains any sensitive value
     /** Normalizes strings to UTF-8 before comparing; fails closed (returns @ref True) if encoding conversion
         fails so info and redaction paths never throw.
@@ -1087,35 +1120,62 @@ class MyDataProvider inherits AbstractDataProvider {
         return False;
     }
 
-    #! Returns @ref True if raw decoded bytes equal or contain the bytes of any sensitive value
+    #! Returns @ref True if raw decoded bytes equal or contain the canonical bytes of any sensitive value
+    /** Compares raw bytes (and an overlong-UTF-8-folded copy) against each sensitive value's canonical UTF-8 bytes
+        and, when representable, its ISO-8859-1 bytes using the exact-match and @ref MinimumRedactedSecretLength
+        byte-threshold rule.
+    */
     private:internal static bool binaryMatchesSecret(binary raw_bin, list<string> sensitive_values) {
         string raw_iso = binary_to_string(raw_bin, "ISO-8859-1");
-        foreach string sv in (sensitive_values) {
-            binary sv_bin = binary(sv);
+        binary folded = foldOverlong(raw_bin);
+        *string folded_iso = folded != raw_bin ? binary_to_string(folded, "ISO-8859-1") : NOTHING;
+        code match_bytes = bool sub (binary sv_bin) {
+            if (!sv_bin.size()) {
+                return False;
+            }
             string sv_iso = binary_to_string(sv_bin, "ISO-8859-1");
-            if (raw_iso == sv_iso) {
+            if (raw_iso == sv_iso || (exists folded_iso && folded_iso == sv_iso)) {
                 return True;
             }
             # Byte threshold applies to each raw and derived form
-            if (sv_bin.size() >= MinimumRedactedSecretLength && raw_iso.find(sv_iso) >= 0) {
+            if (sv_bin.size() >= MinimumRedactedSecretLength
+                    && (raw_iso.find(sv_iso) >= 0 || (exists folded_iso && folded_iso.find(sv_iso) >= 0))) {
                 return True;
+            }
+            return False;
+        };
+        foreach string sv in (sensitive_values) {
+            binary sv_utf8 = utf8Bytes(sv);
+            if (match_bytes(sv_utf8)) {
+                return True;
+            }
+            try {
+                binary sv_lat1 = binary(convert_encoding(sv, "ISO-8859-1"));
+                if (sv_lat1 != sv_utf8 && match_bytes(sv_lat1)) {
+                    return True;
+                }
+            } catch () {
+                # secret contains characters outside ISO-8859-1
+            }
+            if (sv.encoding() != "UTF-8") {
+                binary sv_native = binary(sv);
+                if (sv_native != sv_utf8 && match_bytes(sv_native)) {
+                    return True;
+                }
             }
         }
         return False;
     }
 
-    #! Matches a string against sensitive values across up to 3 percent-decoding passes (plus raw-byte fallback)
+    #! Matches a string against sensitive values by percent-decoding until stable (plus raw-byte fallback)
     private:internal static bool matchesPercentDecodedSecret(string s, list<string> sensitive_values) {
         string cur = s;
-        for (int pass = 0; pass < 3; ++pass) {
-            if (cur.find("%") < 0) {
-                break;
-            }
+        while (cur.find("%") >= 0) {
             hash<auto> dec = decodeUrlComponentSafe(cur);
             if (dec.raw_bin && binaryMatchesSecret(dec.raw_bin, sensitive_values)) {
                 return True;
             }
-            if (!dec.decoded.val() || dec.decoded == cur) {
+            if (!dec.decoded.val() || dec.decoded == cur || dec.decoded.size() >= cur.size()) {
                 break;
             }
             cur = dec.decoded;
@@ -1130,8 +1190,9 @@ class MyDataProvider inherits AbstractDataProvider {
     }
 
     #! Returns @ref True if a header value equals or contains any sensitive value
-    /** Compares the raw value, a \c '+'-to-space copy, and up to 3 percent-decoded passes (plus a raw-byte
-        fallback when the value contains invalid UTF-8 percent-escapes) using the same exact-match and
+    /** Compares the raw value (including string forms of scalar values and raw bytes of binary values), a
+        \c '+'-to-space copy, and repeatedly percent-decoded copies until stable (plus canonical byte-domain and
+        overlong-UTF-8-folded matching when invalid UTF-8 escapes occur) using the same exact-match and
         @ref MinimumRedactedSecretLength substring threshold rule. Normalizes non-UTF-8 strings to UTF-8 and
         fails closed (returns @ref True) on encoding conversion failure so info and ping paths never throw.
     */
@@ -1139,7 +1200,8 @@ class MyDataProvider inherits AbstractDataProvider {
         if (!sensitive_values) {
             return False;
         }
-        if (val.typeCode() == NT_LIST) {
+        int tc = val.typeCode();
+        if (tc == NT_LIST) {
             foreach auto elem in (val) {
                 if (headerValueContainsSecret(elem, sensitive_values)) {
                     return True;
@@ -1147,10 +1209,20 @@ class MyDataProvider inherits AbstractDataProvider {
             }
             return False;
         }
-        if (val.typeCode() != NT_STRING || !val.val()) {
+        if (tc == NT_BINARY) {
+            return val.size() > 0 && binaryMatchesSecret(val, sensitive_values);
+        }
+        string s;
+        if (tc == NT_STRING) {
+            if (!val.val()) {
+                return False;
+            }
+            s = val;
+        } else if (tc == NT_INT || tc == NT_FLOAT || tc == NT_NUMBER || tc == NT_BOOLEAN) {
+            s = string(val);
+        } else {
             return False;
         }
-        string s = val;
         if (s.encoding() != "UTF-8") {
             try {
                 s = convert_encoding(s, "UTF-8");
@@ -1162,9 +1234,10 @@ class MyDataProvider inherits AbstractDataProvider {
         if (stringMatchesSecret(s, sensitive_values)) {
             return True;
         }
-        # Match against +-to-space and bounded multi-pass percent-decoded copies of the header value so any
-        # encoder spelling (JS encodeURIComponent, HTML form +, Python quote(), lower-case hex, double-encoded
-        # copies, or multibyte secrets alongside invalid UTF-8 escapes) is redacted without throwing.
+        # Match against +-to-space and percent-decoded copies until stable (plus canonical byte-domain matching)
+        # so any encoder spelling (JS encodeURIComponent, HTML form +, Python quote(), lower-case hex, multi-pass
+        # encoded copies, Latin-1 percent spellings, overlong UTF-8 escapes, or multibyte secrets alongside invalid
+        # UTF-8 escapes) is redacted without throwing.
         if (s.find("%") >= 0 && matchesPercentDecodedSecret(s, sensitive_values)) {
             return True;
         }
@@ -1281,19 +1354,20 @@ class MyDataProvider inherits AbstractDataProvider {
                 }
             }
             foreach string u in (usernames) {
+                binary ub = utf8Bytes(u);
                 foreach string p in (passwords) {
-                    add_b64(u + ":" + p);
+                    add_b64(ub + <3a> + utf8Bytes(p));
                 }
                 foreach binary rp in (raw_passwords) {
-                    add_b64(binary(u + ":") + rp);
+                    add_b64(ub + <3a> + rp);
                 }
             }
             foreach binary ru in (raw_usernames) {
                 foreach string p in (passwords) {
-                    add_b64(ru + binary(":" + p));
+                    add_b64(ru + <3a> + utf8Bytes(p));
                 }
                 foreach binary rp in (raw_passwords) {
-                    add_b64(ru + binary(":") + rp);
+                    add_b64(ru + <3a> + rp);
                 }
             }
         }

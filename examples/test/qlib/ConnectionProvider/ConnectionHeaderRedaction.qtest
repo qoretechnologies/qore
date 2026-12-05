@@ -61,10 +61,10 @@ class CustomSecretRestConnection inherits RestConnection {
                     "sensitive": True,
                 },
                 "threshold_secret": <ConnectionOptionInfo>{
-                    "display_name": "Boundary Secret",
-                    "short_desc": "A sensitive option for testing token-boundary redaction",
+                    "display_name": "Threshold Secret",
+                    "short_desc": "A sensitive option for testing byte-threshold redaction",
                     "type": "string",
-                    "desc": "A sensitive option for testing token-boundary redaction",
+                    "desc": "A sensitive option for testing byte-threshold redaction",
                     "sensitive": True,
                 },
             },
@@ -602,15 +602,20 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
         assertTrue(b64_slash_padded.find("/") >= 0, "precondition: standard base64 contains '/'");
         assertTrue(b64url_slash.find("_") >= 0, "precondition: base64url contains '_'");
 
-        string basic_user = "usr?>";
+        # Use a username whose "user:" length is not a multiple of 3 (7 bytes) so the password's own base64
+        # cannot appear as an aligned substring inside the Basic credential
+        string basic_user = "usr?>!";
         string basic_pw = "???pass99!";
         string b64_basic_padded = make_base64_string(basic_user + ":" + basic_pw);
         string b64_basic_unpadded = regex_subst(b64_basic_padded, "=+$", "");
         string b64url_basic = replace(replace(b64_basic_unpadded, "+", "-"), "/", "_");
+        string pw_b64_unpadded = regex_subst(make_base64_string(basic_pw), "=+$", "");
         assertTrue(b64_basic_padded.endsWith("="), "precondition: Basic base64 has padding");
         assertTrue(b64_basic_padded.find("+") >= 0 || b64_basic_padded.find("/") >= 0,
             "precondition: Basic base64 contains '+' or '/'");
         assertTrue(b64url_basic != b64_basic_unpadded, "precondition: Basic base64url differs from standard");
+        assertEq(-1, b64_basic_unpadded.find(pw_b64_unpadded),
+            "precondition: password base64 is not a substring of Basic u:p base64");
 
         RestConnection rc_slash_basic("enc-slash-basic-test", "test",
             sprintf("rest://%s:%s@127.0.0.1:%d", encode_url(basic_user, True), encode_url(basic_pw, True), port),
@@ -698,12 +703,18 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
         assertEq("<redacted>", trunc_info.opts.headers."X-Trunc");
         assertEq("ok", trunc_info.opts.headers."X-Safe");
 
-        # Invalid UTF-8 percent-encoding in URL username (%ff) must not throw and still redact Basic forms
-        string raw_user = "usr%40%ff";
+        # Invalid UTF-8 percent-encoding in URL username (%ff) with non-3-aligned "ru:" length (4 bytes)
+        # must not throw and must pin unpadded Basic ru:p and ru:rp forms independently
+        string raw_user = "us%ff";
         string ok_pw = "valid-pass-1234";
-        binary raw_user_bin = binary("usr@") + <ff>;
-        string b64_basic_raw_user = make_base64_string(raw_user_bin + binary(":" + ok_pw));
-        string b64_basic_best_user = make_base64_string("usr@%ff:" + ok_pw);
+        binary raw_user_bin = binary("us") + <ff>;
+        string b64_basic_raw_user = make_base64_string(raw_user_bin + <3a> + binary(ok_pw));
+        string b64_basic_raw_user_unpadded = regex_subst(b64_basic_raw_user, "=+$", "");
+        string b64_basic_best_user = make_base64_string("us%ff:" + ok_pw);
+        string ok_pw_b64_unpadded = regex_subst(make_base64_string(ok_pw), "=+$", "");
+        assertTrue(b64_basic_raw_user.endsWith("="), "precondition: Basic ru:p base64 has padding");
+        assertEq(-1, b64_basic_raw_user_unpadded.find(ok_pw_b64_unpadded),
+            "precondition: ok_pw base64 is not a substring of Basic ru:p base64");
 
         RestConnection rc_bad_user("bad-user-pct-test", "test",
             sprintf("rest://%s:%s@127.0.0.1:%d", raw_user, ok_pw, port), {}, {
@@ -711,6 +722,7 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
                 "ping_path": "/health",
                 "headers": {
                     "X-User-Bin-Basic": "Basic " + b64_basic_raw_user,
+                    "X-User-Bin-Basic-Unpadded": "Basic " + b64_basic_raw_user_unpadded,
                     "X-User-Best-Basic": "Basic " + b64_basic_best_user,
                     "X-Safe": "visible-u",
                 },
@@ -723,14 +735,38 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             rc_bad_user.getExtendedInfoAsData(),
         )) {
             assertEq("<redacted>", info.opts.headers."X-User-Bin-Basic");
+            assertEq("<redacted>", info.opts.headers."X-User-Bin-Basic-Unpadded");
             assertEq("<redacted>", info.opts.headers."X-User-Best-Basic");
             assertEq("visible-u", info.opts.headers."X-Safe");
         }
         hash<PingInfo> ping_user = rc_bad_user.ping();
         assertFalse(ping_user.ok, "ping() returns PingInfo instead of throwing from getSafeOptions()");
         assertEq("<redacted>", ping_user.opts.headers."X-User-Bin-Basic");
+        assertEq("<redacted>", ping_user.opts.headers."X-User-Bin-Basic-Unpadded");
         assertEq("<redacted>", ping_user.opts.headers."X-User-Best-Basic");
         assertEq("visible-u", ping_user.opts.headers."X-Safe");
+
+        # Invalid UTF-8 in BOTH URL username and password (Basic ru:rp unpadded)
+        string raw_pw2 = "sec%40ret1%ff";
+        binary raw_pw2_bin = binary("sec@ret1") + <ff>;
+        string b64_basic_rurp = make_base64_string(raw_user_bin + <3a> + raw_pw2_bin);
+        string b64_basic_rurp_unpadded = regex_subst(b64_basic_rurp, "=+$", "");
+        string raw_pw2_b64_unpadded = regex_subst(make_base64_string(raw_pw2_bin), "=+$", "");
+        assertTrue(b64_basic_rurp.endsWith("="), "precondition: Basic ru:rp base64 has padding");
+        assertEq(-1, b64_basic_rurp_unpadded.find(raw_pw2_b64_unpadded),
+            "precondition: raw_pw2 base64 is not a substring of Basic ru:rp base64");
+
+        RestConnection rc_rurp("bad-rurp-pct-test", "test",
+            sprintf("rest://%s:%s@127.0.0.1:%d", raw_user, raw_pw2, port), {}, {
+                "headers": {
+                    "X-RuRp-Basic-Unpadded": "Basic " + b64_basic_rurp_unpadded,
+                    "X-Safe": "visible-rurp",
+                },
+            });
+        hash<ConnectionInfo> info_rurp = rc_rurp.getInfo();
+        assertEq("<redacted>", info_rurp.opts.headers."X-RuRp-Basic-Unpadded",
+            "unpadded Basic ru:rp credential must be redacted");
+        assertEq("visible-rurp", info_rurp.opts.headers."X-Safe");
     }
 
     encodingSafetyAndMultiPassDecodeTest() {
@@ -839,6 +875,127 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
                 "double-encoded multibyte secret alongside %ff must be redacted");
             assertEq("plain%ff_no_secret", info.opts.headers."X-Bad-Utf8-Safe",
                 "invalid UTF-8 escape without secret must stay visible");
+        }
+
+        # ISO-8859-1 username option + password outside Latin-1 must never throw in getInfo* or ping()
+        RestConnection rc_iso_user("iso-user-emoji-pw", "test",
+            sprintf("rest://127.0.0.1:%d", port), {}, {
+                "username": convert_encoding("Jos\u00e9", "ISO-8859-1"),
+                "password": "\U0001f600abcd",
+                "ping_method": "GET",
+                "ping_path": "/health",
+                "headers": {
+                    "X-Plain": "visible-control",
+                },
+            });
+        foreach hash<auto> info in ((
+            rc_iso_user.getInfo(),
+            rc_iso_user.getInfoAsData(),
+            rc_iso_user.getExtendedInfo(),
+            rc_iso_user.getExtendedInfoAsData(),
+        )) {
+            assertEq("visible-control", info.opts.headers."X-Plain",
+                "ISO-8859-1 username + emoji password must not throw in getInfo*");
+        }
+        hash<PingInfo> ping_iso_user = rc_iso_user.ping();
+        assertTrue(exists ping_iso_user.opts, "ping() returns PingInfo instead of throwing ENCODING-CONVERSION-ERROR");
+        assertEq("visible-control", ping_iso_user.opts.headers."X-Plain");
+        assertFalse(ping_iso_user.opts.hasKey("password"), "password removed from ping() opts");
+
+        # Latin-1 percent spellings of UTF-8 secret (upper/lower hex and after %ff)
+        RestConnection rc_lat1("lat1-pct-test", "test",
+            sprintf("rest://127.0.0.1:%d", port), {}, {
+                "token": "p\u00e4ssw\u00f6rt_lat1",
+                "headers": {
+                    "X-Lat1-Upper": "v=p%E4ssw%F6rt_lat1",
+                    "X-Lat1-Lower": "v=p%e4ssw%f6rt_lat1",
+                    "X-Lat1-After-FF": "bad%ff;p%e4ssw%f6rt_lat1",
+                    "X-Safe": "visible",
+                },
+            });
+        foreach hash<auto> info in ((
+            rc_lat1.getInfo(),
+            rc_lat1.getInfoAsData(),
+            rc_lat1.getExtendedInfo(),
+            rc_lat1.getExtendedInfoAsData(),
+        )) {
+            assertEq("<redacted>", info.opts.headers."X-Lat1-Upper",
+                "Latin-1 upper-hex percent spelling must be redacted");
+            assertEq("<redacted>", info.opts.headers."X-Lat1-Lower",
+                "Latin-1 lower-hex percent spelling must be redacted");
+            assertEq("<redacted>", info.opts.headers."X-Lat1-After-FF",
+                "Latin-1 percent spelling after %ff must be redacted");
+            assertEq("visible", info.opts.headers."X-Safe");
+        }
+
+        # ISO-8859-1 secret next to %ff with lower-hex UTF-8 spelling
+        RestConnection rc_iso_ff("iso-secret-ff-test", "test",
+            sprintf("rest://127.0.0.1:%d", port), {}, {
+                "token": convert_encoding("p\u00e4ssw\u00f6rt_lat1", "ISO-8859-1"),
+                "headers": {
+                    "X-Iso-FF": "bad%ff_p%c3%a4ssw%c3%b6rt_lat1",
+                    "X-Safe": "visible",
+                },
+            });
+        hash<ConnectionInfo> info_iso_ff = rc_iso_ff.getInfo();
+        assertEq("<redacted>", info_iso_ff.opts.headers."X-Iso-FF",
+            "ISO-8859-1 secret in UTF-8 lower-hex spelling after %ff must be redacted");
+        assertEq("visible", info_iso_ff.opts.headers."X-Safe");
+
+        # Overlong 2-byte UTF-8 escapes (C0/C1 80-BF) of ASCII punctuation
+        RestConnection rc_overlong("overlong-utf8-test", "test",
+            sprintf("rest://127.0.0.1:%d", port), {}, {
+                "token": "Kx7 q/w@e123",
+                "headers": {
+                    "X-Overlong": "v=Kx7%C0%A0q%C0%AFw%C1%80e123",
+                    "X-Safe": "plain%C0%AFsafe",
+                },
+            });
+        hash<ConnectionInfo> info_ov = rc_overlong.getInfo();
+        assertEq("<redacted>", info_ov.opts.headers."X-Overlong",
+            "overlong UTF-8 escapes of secret punctuation must be redacted");
+        assertEq("plain%C0%AFsafe", info_ov.opts.headers."X-Safe",
+            "overlong UTF-8 escape without secret must stay visible");
+
+        # 4x and 5x percent-encoded secrets (unbounded decode until stable)
+        RestConnection rc_deep("deep-decode-test", "test",
+            sprintf("rest://127.0.0.1:%d", port), {}, {
+                "token": "#edgepass99!",
+                "headers": {
+                    "X-4x": "v=%25252523edgepass99!",
+                    "X-5x": "v=%2525252523edgepass99!",
+                    "X-Safe": "visible",
+                },
+            });
+        hash<ConnectionInfo> info_deep = rc_deep.getInfo();
+        assertEq("<redacted>", info_deep.opts.headers."X-4x", "4x-encoded secret must be redacted");
+        assertEq("<redacted>", info_deep.opts.headers."X-5x", "5x-encoded secret must be redacted");
+        assertEq("visible", info_deep.opts.headers."X-Safe");
+
+        # Non-string scalar (int) and binary header values containing a secret must be redacted
+        RestConnection rc_scalar_bin("scalar-bin-hdr-test", "test",
+            sprintf("rest://127.0.0.1:%d", port), {}, {
+                "token": "12345678",
+                "headers": {
+                    "X-Int-Secret": 12345678,
+                    "X-Int-Safe": 42,
+                    "X-Bin-Secret": binary("Bearer 12345678"),
+                    "X-Bin-Safe": binary("plain-bytes"),
+                },
+            });
+        foreach hash<auto> info in ((
+            rc_scalar_bin.getInfo(),
+            rc_scalar_bin.getInfoAsData(),
+            rc_scalar_bin.getExtendedInfo(),
+            rc_scalar_bin.getExtendedInfoAsData(),
+        )) {
+            assertEq("<redacted>", info.opts.headers."X-Int-Secret",
+                "numeric header value matching secret must be redacted");
+            assertEq(42, info.opts.headers."X-Int-Safe", "non-secret numeric header stays visible");
+            assertEq("<redacted>", info.opts.headers."X-Bin-Secret",
+                "binary header value containing secret must be redacted");
+            assertEq(binary("plain-bytes"), info.opts.headers."X-Bin-Safe",
+                "non-secret binary header stays visible");
         }
     }
 
