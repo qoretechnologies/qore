@@ -165,7 +165,7 @@ class ModuleIsolationTest inherits QUnit::Test {
                 rv{m[0]} = {"error": m[1]};
                 continue;
             }
-            m = line =~ x/^(isomod[a-e]) ([0-9]+) (True|False) (True|False|null) ([^ ]+) ([^ ]+)$/;
+            m = line =~ x/^(isomod[a-e]) ([0-9]+) (True|False) (True|False|null) ([^ ]+) ([^ ]+) ([a-z-]+)$/;
             if (!m) {
                 fail(sprintf("unexpected output of the worker: %y", line));
             }
@@ -175,7 +175,10 @@ class ModuleIsolationTest inherits QUnit::Test {
                 "expected": m[3] == "True",
                 "default_encoding": m[4],
                 "string_encoding": m[5],
+                "stack_guard": m[6],
             };
+            # every module reads the guard of the stack protector that the executable reads (qore#8558)
+            assertNeq("differs", m[6], sprintf("%s: the guard of the stack protector", m[0]));
             # every module sees the default encoding of the main program
             assertEq(worker_encoding, m[4], sprintf("%s: QCS_DEFAULT", m[0]));
             assertEq(worker_encoding, m[5], sprintf("%s: the encoding of a new string", m[0]));
@@ -361,17 +364,21 @@ class ModuleIsolationTest inherits QUnit::Test {
     }
 
     #! Checks the premise of a case that expects isolation in a host program: its only copy relocations are those of
-    #! the standard streams, the only ones that Qore accepts (see qore_find_executable() in lib/QoreModuleIsolation.cpp)
+    #! the standard streams and of the guard of the stack protector, the only ones that Qore accepts (see
+    #! qore_find_executable() in lib/QoreModuleIsolation.cpp)
     /** A build with a sanitizer (ex: -fsanitize=undefined) adds copy relocations of its runtime's data to the program
         (ex: __ubsan_vptr_type_cache), so Qore rightly does not isolate modules in it: the case is skipped.  Any other
         copy relocation fails the case.  Without readelf the premise is not checked, and the case runs as without the
         check.
+
+        @return True if the program has a copy relocation of the guard of the stack protector (where it is a global
+        variable, as with glibc on aarch64; qore#8558), False if not or if it was not checked
     */
-    private requireStandardStreamCopiesOnly(string program) {
+    private bool requireStandardStreamCopiesOnly(string program) {
         int rc;
         string out = backquote(sprintf("readelf -rW %s 2>&1", quote(program)), \rc);
         if (rc && !TestBuildTools::find_command("readelf")) {
-            return;
+            return False;
         }
         assertEq(0, rc, "readelf: " + out);
         list<string> copies = ();
@@ -381,9 +388,10 @@ class ModuleIsolationTest inherits QUnit::Test {
                 copies += m[0];
             }
         }
-        list<string> extra = select copies, !inlist($1, ("stdin", "stdout", "stderr"));
+        bool guard_copy = inlist("__stack_chk_guard", copies);
+        list<string> extra = select copies, !inlist($1, ("stdin", "stdout", "stderr", "__stack_chk_guard"));
         if (!extra) {
-            return;
+            return guard_copy;
         }
         list<string> other = select extra, !($1 =~ /^__(ubsan|asan|hwasan|tsan|msan|lsan|sanitizer)_/);
         if (!other) {
@@ -391,7 +399,8 @@ class ModuleIsolationTest inherits QUnit::Test {
                 "does not isolate modules in it", basename(program), extra.join(", ")));
         }
         assertEq((), other, sprintf("the only copy relocations of the host program %s are those of the standard "
-            "streams", basename(program)));
+            "streams and of the guard of the stack protector", basename(program)));
+        return guard_copy;
     }
 
     #! Skips the case if modules are not isolated in this process
@@ -432,11 +441,24 @@ class ModuleIsolationTest inherits QUnit::Test {
 
     testNonPieHost() {
         string h = host("isohost-nopie");
-        requireStandardStreamCopiesOnly(h);
+        bool guard_copy = requireStandardStreamCopiesOnly(h);
         requireIsolation();
         hash<string, hash<auto>> res = run(("isomoda", "isomodd", "isomodb"), NOTHING, h);
         assertTrue(host_plt, "the executable has a canonical PLT entry of free()");
         assertIsolatedInHost(res, "an executable with canonical PLT entries of the C library's allocation functions");
+        if (linux && !linux_no_glibc && PlatformCPU == "aarch64" && TestBuildTools::find_command("readelf")) {
+            # glibc on aarch64 keeps the guard in a global variable of the dynamic linker, and the host is built with
+            # the stack protector: the case must be exercised there
+            assertTrue(guard_copy, "the non-PIE host has a copy relocation of the guard of the stack protector");
+        }
+        if (guard_copy) {
+            # the executable, which the host programs' build protects with the stack protector, has a copy of the
+            # guard of the stack protector (glibc on aarch64): an isolated module is bound to the dynamic linker's
+            # original, which has the same value (qore#8558)
+            assertEq("same-value", res.isomodb.stack_guard, "isomodb reads the guard's original, with its value");
+            assertEq("same-value", res.isomodd.stack_guard, "isomodd reads the guard's original, with its value");
+            assertEq("same-copy", res.isomoda.stack_guard, "isomoda, not isolated, reads the executable's copy");
+        }
     }
 
     testNonPiePreloadHost() {
