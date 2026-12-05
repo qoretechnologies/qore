@@ -324,6 +324,19 @@ auto sub tenant_given() {
     return get_given();
 }
 
+# a builder of the tenant created in a detached call, which records no provenance: only the code of the tenant's
+# Program that it runs makes its value one that a sandbox governs
+code sub detached_given_builder() {
+    return SandboxManager::callDetached(code sub () { return auto sub () { return get_given(); }; });
+}
+
+# the same builder, which attaches a new object of its own to the host's object that it returns
+code sub detached_attach_builder() {
+    return SandboxManager::callDetached(code sub () {
+        return auto sub () { auto g = get_given(); g.v = new Model(); return g; };
+    });
+}
+
 string sub write(object m) {
     return run(sub () { m.v = 'tenant'; return 'written'; });
 }
@@ -1046,6 +1059,27 @@ string sub get_lazy(LazySharedValue v) {
             assertEq(given, o, f + ": the host's object");
             assertTrue(SandboxManager::isRegisteredObject(o), f + ": host object registered");
             assertFalse(SandboxManager::isSharedObject(o), f + ": host object not frozen");
+        }
+
+        # a builder that the tenant created in a detached call records no provenance: the code of the sandboxed
+        # Program that it runs alone makes its value governed (qore#7838), so the host's object is only registered
+        given = new Model();
+        {
+            LazySharedValue v(gp.callFunction("detached_given_builder"));
+            assertTrue(v.isProcessShared(), "detached builder: process-shared");
+            v.setPublicationClasses(Classes);
+            object o = v.get();
+            assertEq(given, o, "detached builder: the host's object");
+            assertTrue(SandboxManager::isRegisteredObject(o), "detached builder: host object registered");
+            assertFalse(SandboxManager::isSharedObject(o), "detached builder: host object not frozen");
+        }
+        # and what such a builder attaches to the host's object is checked in depth, with no classes set
+        given = new Model();
+        {
+            LazySharedValue v(gp.callFunction("detached_attach_builder"));
+            assertTrue(v.isProcessShared(), "detached attaching builder: process-shared");
+            assertEq("SHARED-INIT-ERROR", err(sub () { v.get(); }), "detached attaching builder: refused");
+            assertFalse(v.isBuilt(), "detached attaching builder: not built");
         }
 
         # the same value with a builder of the host freezes the object (the control)
