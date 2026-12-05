@@ -75,6 +75,28 @@ module OracleSqlUtil {
 
     @see @ref oraclesqlutilbaseintro for implementation information about this module
 
+    @subsection oracle_timestamp_migration Migrating populated timestamp columns
+
+    Oracle refuses changing the time-zone semantics of a populated timestamp with @c ORA-01439. SqlUtil
+    reports the affected column and row count before alignment. Use a staged migration for the native and JDBC
+    drivers. Capture constraints, indexes, defaults, comments, grants, triggers and dependent objects first.
+    Quiesce writes or use an online redefinition procedure that accounts for concurrent writes. Add a nullable
+    shadow column of the desired type and precision. For example, to migrate wall-clock values written in
+    New York to a @c TIMESTAMP @c WITH @c TIME @c ZONE column:
+    @code{.sql}
+ALTER TABLE orders ADD (placed_at_z TIMESTAMP(6) WITH TIME ZONE);
+UPDATE orders SET placed_at_z = FROM_TZ(placed_at, 'America/New_York');
+    @endcode
+    To materialize wall time in the opposite direction, use a plain timestamp shadow column:
+    @code{.sql}
+UPDATE orders SET placed_at_plain = CAST((placed_at_z AT TIME ZONE 'America/New_York') AS TIMESTAMP(6));
+    @endcode
+    For a @c WITH @c LOCAL @c TIME @c ZONE target, assign the zoned expression to that column.
+    Verify NULL counts and instants, including daylight-saving boundaries. Swap column names and restore and
+    validate the captured dependencies and permissions before resuming writers. Retain the old values until
+    verification is complete. Oracle DDL commits implicitly; record each completed step for recovery.
+    Automatic Oracle redefinition is tracked by Qore issue 8685.
+
     @section oraclesqlutil_relnotes Release Notes
 
     @subsection oraclesqlutil_v1_6 OracleSqlUtil v1.6

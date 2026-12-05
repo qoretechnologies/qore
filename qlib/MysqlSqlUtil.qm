@@ -663,6 +663,23 @@ public namespace MysqlSqlUtil {
 
     #! represents a MySQL-specific column
     public class MysqlColumn inherits SqlUtil::AbstractColumn {
+
+        #! MariaDB supports a time zone local to one ALTER statement
+        private bool supportsTimestampSourceZone(AbstractTable t) {
+            return t.getDatasource().selectRow("select version() as server_version").server_version =~ /MariaDB/i;
+        }
+
+        #! Classifies native timestamp types whose conversion changes the meaning of existing values
+        private *bool timestampHasZone() {
+            if (native_type =~ /^datetime(\([0-9]\))?$/i) {
+                return False;
+            }
+            if (native_type =~ /^timestamp(\([0-9]\))?$/i) {
+                return True;
+            }
+            return NOTHING;
+        }
+
         public {
             #! byte size of the column
             int byte_size;
@@ -759,7 +776,14 @@ list<auto> l = col.getModifySql(t, newcol);
             #printf("%y (%d) <=> %y (%d): L: %s\nXXXXXXXXXX\nR: %s\n",
             #    self.className(), size, c.className(), c.size, getCreateSql(t), ntd);
 
-            return sprintf("alter table %s modify %s", t.getSqlName(), ntd);
+            string alter = sprintf("alter table %s modify %s", t.getSqlName(), ntd);
+            if (changesTimestampZone(c)) {
+                *string zone = opt.timestamp_source_zones{t.getName()}{c.name};
+                if (exists zone && supportsTimestampSourceZone(t)) {
+                    alter = sprintf("set statement time_zone=%s for %s", t.getSqlValue(zone), alter);
+                }
+            }
+            return alter;
         }
 
         #! returns a string that can be used to rename the column

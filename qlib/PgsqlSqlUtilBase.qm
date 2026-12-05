@@ -1427,6 +1427,32 @@ public class PgsqlCheckConstraint inherits SqlUtil::AbstractCheckConstraint {
 
 #! represents a PostgreSQL-specific column
 public class PgsqlColumn inherits SqlUtil::AbstractColumn {
+
+    #! Classifies native timestamp types whose conversion changes the meaning of existing values
+    private *bool timestampHasZone() {
+        if (native_type =~ /^timestamp( without time zone)?$/i) {
+            return False;
+        }
+        if (native_type =~ /^(timestamptz|timestamp with time zone)$/i) {
+            return True;
+        }
+        return NOTHING;
+    }
+
+    private bool supportsTimestampSourceZone(AbstractTable t) {
+        return True;
+    }
+
+    private int countTimestampValues(AbstractTable t) {
+        if (pgsql_get_server_version_num(t.getDatasource()) >= 90500
+                && t.getDatasource().selectRow("select pg_catalog.row_security_active(%v::regclass) as active",
+                    t.getSqlName()).active) {
+            throw "TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.%s: row security prevents a complete timestamp count",
+                t.getName(), name);
+        }
+        return AbstractColumn::countTimestampValues(t);
+    }
+
     public {
         #! byte size of the column
         int byte_size;
@@ -1548,7 +1574,28 @@ list l = col.getModifySql(t, newcol);
             if (!(identity_driver && c.identity_driver) && def_val !== c.def_val)
                 l += sprintf("alter table %s alter %s drop default", t.getSqlName(), ddl_name);
 
-            l += sprintf("alter table %s alter %s type %s", t.getSqlName(), ddl_name, nts);
+            string alter = sprintf("alter table %s alter %s type %s", t.getSqlName(), ddl_name, nts);
+            if (changesTimestampZone(c)) {
+                *string zone = opt.timestamp_source_zones{t.getName()}{c.name};
+                if (exists zone) {
+                    alter += sprintf(" using %s at time zone %s", ddl_name, pgsql_get_string_literal(zone));
+                } else {
+                    # A returned plan can run later. Recheck under the same lock as ALTER to cover intervening inserts.
+                    string visibility = "";
+                    if (pgsql_get_server_version_num(t.getDatasource()) >= 90500) {
+                        visibility = sprintf("if pg_catalog.row_security_active(%s::regclass) then "
+                            + "raise exception using message = %s; end if; ", pgsql_get_string_literal(t.getSqlName()),
+                            pgsql_get_string_literal(t.getName() + "." + name + ": row security prevents a complete timestamp count"));
+                    }
+                    string body = sprintf("declare n bigint; begin lock table %s in access exclusive mode; %s"
+                        + "select count(%s) into n from %s; if n > 0 then raise exception using message = "
+                        + "%s || n || ' non-NULL timestamp row(s) require an explicit zone'; end if; execute %s; end;",
+                        t.getSqlName(), visibility, ddl_name, t.getSqlName(), pgsql_get_string_literal(t.getName() + "." + name
+                            + ": "), pgsql_get_string_literal(alter));
+                    alter = "do " + pgsql_get_string_literal(body);
+                }
+            }
+            l += alter;
 
             if (def_val !== c.def_val && exists c.def_val && c.def_val !== NULL)
                 l += sprintf("alter table %s alter %s set default %s", t.getSqlName(), ddl_name, c.def_val);

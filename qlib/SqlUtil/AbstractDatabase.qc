@@ -187,9 +187,11 @@ public class AbstractDatabase inherits AbstractSqlUtilBase {
 
         #! default generic schema description / alignment options
         /** Currently this option is identical to @ref AbstractDatabase::CreationOptions plus the following keys:
+            - @c timestamp_source_zones: target table and column zone map, see @ref sqlutil_timestamp_alignment
             - \c force: (\c bool_type) is @ref True "True" and supported by the underlying db driver, \c FORCE or \c CASCADE options are used when dropping or aligning objects
         */
         const AlignSchemaOptions = CreationOptions + (
+            "timestamp_source_zones": Type::Hash,
             "force": Type::Boolean,
         );
 
@@ -522,6 +524,14 @@ list l = db.getAlignSql(schema_hash);
                 opt.db_table_cache, renamed);
             # a template whose foreign constraint would not reference a unique key is refused before any SQL
             opt.foreign_constraint_alignment.checkTemplates();
+            foreach string dest in (keys schema_hash.tables) {
+                AbstractTable target = table_cache{dest};
+                *AbstractTable current = exists table_renames{dest} ? table_renames{dest}.getTable()
+                    : (opt.db_table_cache.hasKey(dest) ? opt.db_table_cache{dest} : NOTHING);
+                if (current) {
+                    current.prepareTimestampAlignments(target, opt + schema_hash.tables{dest}.rename);
+                }
+            }
         }
 
         # call driver-specific align schema sql function (start)

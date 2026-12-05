@@ -219,6 +219,8 @@ module SqlUtil {
 
 
     @section sqlutilv3_11_0 SqlUtil v3.11.0
+    - @ref sqlutil_timestamp_alignment "Timestamp alignment" requires a per-column time zone or an explicit
+      migration to change the time-zone semantics of stored values (issue #8684)
     - @ref sqlutil_identity_columns "Identity columns" can be read from one database and created on another
       with its native auto-increment mechanism (issue #7633)
     - @ref SqlUtil::AbstractDatabase::getSequence() "getSequence()" reports column ownership and the native
@@ -2322,6 +2324,33 @@ if (sh) {
     renaming.
     - Schemas (and other objects) can also be dropped based on a generic description (or descriptions derived from the database); see
     @ref SqlUtil::AbstractDatabase::getDropSchemaSql()
+
+    @subsection sqlutil_timestamp_alignment Aligning timestamp columns with different time-zone semantics
+
+    Changing a populated wall-clock timestamp to a zoned timestamp requires the time zone in which its values
+    were written. In the reverse direction, supply the zone whose wall time the new column should store.
+    Alignment raises @c TIMESTAMP-ZONE-ALIGNMENT-ERROR with the table, column, and number of non-NULL values
+    when a zone is missing. SQL callbacks run after this preflight. New columns, empty tables, all-NULL
+    columns, and changes of precision alone retain their usual driver behavior.
+
+    @code{.py}
+hash<auto> opt = {"timestamp_source_zones": {"orders": {"placed_at": "America/New_York"}}};
+list<auto> sql = live_orders.getAlignSql(template_orders, opt);
+    @endcode
+
+    The keys identify the destination table and column, including their names after an alignment rename.
+    PostgreSQL (native and JDBC) embeds the zone in a @c USING expression. A plan for an empty column
+    rechecks for values under the table lock when executed. MariaDB gives its ALTER statement a local
+    @c time_zone setting; named zones require the server's zone tables. Its session setting is preserved
+    after the statement. A maintenance window must cover planning and execution when returning standalone
+    DDL on other engines; a population check at planning time describes the data visible to that transaction.
+
+    Oracle and Firebird cannot change these populated columns with an ordinary ALTER. MySQL lacks MariaDB's
+    statement-scoped time-zone setting. On these drivers, a supplied zone for a populated column raises
+    @c TIMESTAMP-ZONE-ALIGNMENT-UNSUPPORTED; use an explicit column migration
+    (see @ref oracle_timestamp_migration for Oracle). The SQL Server drivers also refuse recognized
+    @c datetimeoffset transitions. SQL Server @c timestamp is a row version. SQLite has no native zoned
+    timestamp type.
 
     @section creating_new_objects Creating New Objects
 
@@ -10321,6 +10350,67 @@ list l = col.getModifySql(t, newcol);
             @return a list of sql strings that can be used to modify the column to the new definition; if the column definitions are identical then an empty list is returned
          */
         list<auto> getModifySql(AbstractTable t, AbstractColumn c, *hash<auto> opt) {
+            checkTimestampAlignment(t, c, opt, t.getName());
+            return getCheckedModifySql(t, c, opt);
+        }
+
+        #! Checks the live source before a rename, returning the generator to run under the final DDL names
+        code<list<auto>()> prepareTimestampAlignment(AbstractTable t, AbstractColumn target, *hash<auto> opt,
+                string target_table) {
+            checkTimestampAlignment(t, target, opt, target_table);
+            return list<auto> sub () { return getCheckedModifySql(t, target, opt); };
+        }
+
+        #! Whether the native type represents a timestamp with a zone; NOTHING for other types
+        private *bool timestampHasZone() {
+            return NOTHING;
+        }
+
+        #! Whether the driver can embed the chosen zone in the column's ALTER statement
+        private bool supportsTimestampSourceZone(AbstractTable t) {
+            return False;
+        }
+
+        #! True for a change between a wall clock and a timestamp representing an instant
+        bool changesTimestampZone(AbstractColumn target) {
+            *bool old_zone = timestampHasZone();
+            *bool new_zone = target.timestampHasZone();
+            return exists old_zone && exists new_zone && old_zone != new_zone;
+        }
+
+        #! Checks the catalog column before emitting DDL, using the destination names to select an explicit zone
+        private checkTimestampAlignment(AbstractTable t, AbstractColumn target, *hash<auto> opt, string target_table) {
+            if (!changesTimestampZone(target)) {
+                return;
+            }
+            auto zone = opt.timestamp_source_zones{target_table}{target.name};
+            if (exists zone) {
+                if (zone.typeCode() != NT_STRING || zone !~ /\S/) {
+                    throw "TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.%s requires a nonempty source zone",
+                        target_table, target.name);
+                }
+                if (supportsTimestampSourceZone(t)) {
+                    return;
+                }
+            }
+            if (!t.inDb() && !t.checkExistence()) {
+                return;
+            }
+            int rows = countTimestampValues(t);
+            if (rows) {
+                throw exists zone ? "TIMESTAMP-ZONE-ALIGNMENT-UNSUPPORTED" : "TIMESTAMP-ZONE-ALIGNMENT-ERROR",
+                    sprintf("%s.%s has %d non-NULL timestamp row(s); %s", t.getName(), name, rows,
+                        exists zone ? "this driver requires an explicit column migration; see the SqlUtil timestamp migration guide"
+                            : "set timestamp_source_zones for this table and column or migrate the values explicitly");
+            }
+        }
+
+        #! Counts the stored values that would acquire different time-zone semantics
+        private int countTimestampValues(AbstractTable t) {
+            return t.getDatasource().selectRow("select count(%s) n from %s", ddl_name, t.getSqlName()).n;
+        }
+
+        private list<auto> getCheckedModifySql(AbstractTable t, AbstractColumn c, *hash<auto> opt) {
             if (equal(c)) {
                 return ();
             }

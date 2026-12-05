@@ -1,0 +1,62 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires QUnit
+%requires MysqlTestIsolation
+%try-module mysql
+%define NoMysql
+%endtry
+%ifndef NoMysql
+%requires MysqlSqlUtil
+%endif
+%exec-class MysqlTimestampZoneAlignment
+
+class MysqlTimestampZoneAlignment inherits QUnit::Test {
+    constructor() : Test("MysqlTimestampZoneAlignment", "1.0", \ARGV) {
+        addTestCase("DATETIME and TIMESTAMP alignment accounts for the session zone", \conversion());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        MysqlRunDatabase::teardown();
+    }
+
+    private conversion() {
+%ifdef NoMysql
+        testSkip("mysql module unavailable");
+%else
+        if (!ENV.QORE_DB_CONNSTR_MYSQL) {
+            testSkip("QORE_DB_CONNSTR_MYSQL is unset");
+        }
+        Datasource ds(MysqlRunDatabase::getConnectionString(ENV.QORE_DB_CONNSTR_MYSQL, "MysqlTimestampZoneAlignment"));
+        string name = sprintf("tz_align_%d", getpid());
+        ds.execRaw("set time_zone='+00:00'");
+        ds.execRaw("create table " + name + " (stamp datetime null)");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name);
+            ds.commit();
+        }
+        ds.execRaw("insert into " + name + " values ('2026-07-14 12:00:00'), (null)");
+        ds.commit();
+        hash<auto> options = {"timestamp_source_zones": {name: {"stamp": "-04:00"}}};
+        foreach string target in (("timestamp", "datetime")) {
+            MysqlTable live(ds, name);
+            hash<auto> field = {"native_type": target};
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.*stamp.*1 non-NULL", name),
+                \live.getModifyColumnSql(), ("stamp", field));
+            if (ds.selectRow("select version() as v").v !~ /MariaDB/i) {
+                assertThrows("TIMESTAMP-ZONE-ALIGNMENT-UNSUPPORTED", \live.getModifyColumnSql(),
+                    ("stamp", field, True, options));
+                break;
+            }
+            map ds.execRaw($1), live.getModifyColumnSql("stamp", field, True, options);
+            assertEq("+00:00", ds.selectRow("select @@session.time_zone as tz").tz);
+            assertEq(target == "timestamp" ? "16:00" : "12:00",
+                ds.selectRow("select time_format(stamp, '%H:%i') as value from " + name + " where stamp is not null").value);
+        }
+%endif
+    }
+}

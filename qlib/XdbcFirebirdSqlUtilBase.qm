@@ -715,6 +715,18 @@ public namespace XdbcFirebirdSqlUtilBase {
 
     #! represents a XdbcFirebird-specific column
     public class XdbcFirebirdColumn inherits SqlUtil::AbstractColumn {
+
+        #! Classifies native timestamp types whose conversion changes the meaning of existing values
+        private *bool timestampHasZone() {
+            if (native_type =~ /^timestamp( without time zone)?$/i) {
+                return False;
+            }
+            if (native_type =~ /^timestamp with time zone$/i) {
+                return True;
+            }
+            return NOTHING;
+        }
+
         #! empty constructor for subclasses
         private constructor() {
         }
