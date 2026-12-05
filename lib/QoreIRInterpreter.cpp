@@ -22942,14 +22942,6 @@ load_local_done:
                     if (path_inst->unary_op != LVUnaryOp::Delete) {
                         return true;
                     }
-                    // nothing is deleted after the lvalue raised an exception, such as a removal that the commit
-                    // of a registered write refused when the lvalue ended (qore#7882): the value is only released,
-                    // as the AST interpreter does (LValueRemoveHelper)
-                    if (*xsink) {
-                        value.discard(xsink);
-                        value = QoreValue();
-                        return false;
-                    }
                     if (direct_list && value.getType() == NT_LIST) {
                         ListIterator li(value.get<QoreListNode>());
                         while (li.next()) {
@@ -23088,7 +23080,15 @@ load_local_done:
                         // thread.  ~LValueHelper() releases its locks before discarding its own temporaries for the
                         // same reason.
                         if (pending_delete_finish) {
-                            finish_delete_result(res, pending_delete_direct_list);
+                            // nothing is deleted after the lvalue raised an exception, such as a removal that the
+                            // commit of a registered write refused when the lvalue ended (qore#7882): the value is
+                            // only released, as the AST interpreter does (LValueRemoveHelper)
+                            if (*xsink && path_inst->unary_op == LVUnaryOp::Delete) {
+                                res.discard(xsink);
+                                res = QoreValue();
+                            } else {
+                                finish_delete_result(res, pending_delete_direct_list);
+                            }
                         }
                     } else if (is_remove) {
                         // Single-step path: navigate to the variable itself and clear.
