@@ -2227,8 +2227,8 @@ nothing parseURL() [flags=RUNTIME_NOOP] {
     @par Output pipe:
     The output of the command is read from a pipe whose ends are close-on-exec: a process that another thread starts
     while the command runs does not inherit it, so backquote() returns when its command ends, whatever other processes
-    run.  The flag is set atomically where the system has \c pipe2(); elsewhere (macOS) it is set right after the pipe
-    is created, and a process started by another thread in between still inherits the pipe.
+    run.  The flag is set atomically where the system has \c pipe2() (on macOS from macOS 27 on); elsewhere it is set
+    right after the pipe is created, and a process started by another thread in between still inherits the pipe.
 
     @par Example:
     @code{.py}

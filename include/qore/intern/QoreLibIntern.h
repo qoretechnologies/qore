@@ -1733,8 +1733,9 @@ DLLLOCAL int q_fstatvfs(const char* filepath, struct statvfs* buf);
 //! creates a pipe whose two ends are close-on-exec, so that no program that the process starts inherits them (qore#8641)
 /** A pipe end that a program started by another thread inherits stays open while that program runs: the reader of
     the pipe then sees no end of the input until that unrelated program ends.  Where the system has pipe2() the flag is
-    set atomically; elsewhere (macOS) it is set with fcntl() right after pipe(), and a program that another thread
-    starts between the two calls still inherits the ends: such a system has no call that closes the window.  A child
+    set atomically (on macOS from macOS 27 on; a build for an older deployment target does not find it and uses the
+    fallback); elsewhere it is set with fcntl() right after pipe(), and a program that another thread starts between the
+    two calls still inherits the ends: such a system has no call that closes the window.  A child
     that must get an end as a standard descriptor gets it with dup2(), which clears the flag on the copy.
 
     @param fds the descriptors of the pipe: [0] the end for reading, [1] the end for writing
