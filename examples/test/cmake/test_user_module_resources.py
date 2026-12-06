@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Verify source-only module resource installs with CMAKE_EXECUTABLE (or cmake).
 
+The docs-fast render uses Qore from QORE_TEST_BUILD_DIR (the checkout's build/ by default).
+
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
@@ -11,18 +13,23 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[3]
 CMAKE = os.environ.get("CMAKE_EXECUTABLE", "cmake")
+QORE_EXE = "qore.exe" if os.name == "nt" else "qore"
 
 
 class UserModuleResourcesTest(unittest.TestCase):
     def test_docs_fast_from_out_of_tree_build(self):
+        build_dir = Path(os.environ.get("QORE_TEST_BUILD_DIR") or ROOT / "build").resolve()
+        qore = build_dir / QORE_EXE
+        if not qore.is_file() or not os.access(qore, os.X_OK):
+            self.skipTest(f"No executable Qore in {build_dir}; build qore or set QORE_TEST_BUILD_DIR")
         doxygen = shutil.which("doxygen")
-        qore = shutil.which(os.environ.get("QORE_BINARY", "qore"))
-        if not doxygen or not qore:
-            self.skipTest("Rendering a module requires Doxygen and Qore with the qdx modules")
+        if not doxygen:
+            self.skipTest("Rendering a module requires Doxygen")
         with tempfile.TemporaryDirectory(prefix="qore-doc-assets-") as directory:
             root = Path(directory)
             source, build = root / "source tree", root / "separate build"
@@ -52,7 +59,7 @@ set(QORE_BUILD_AOT_MODULES OFF)
 include("{ROOT.as_posix()}/cmake/QoreMacros.cmake")
 set(DOXYGEN_FOUND TRUE)
 set(DOXYGEN_EXECUTABLE "{Path(doxygen).as_posix()}")
-set(QORE_QDX_COMMAND "{Path(qore).resolve().as_posix()}" "{ROOT.as_posix()}/doxygen/qdx")
+set(QORE_QDX_COMMAND "{qore.as_posix()}" "{ROOT.as_posix()}/doxygen/qdx")
 set(QORE_USER_MODULES_DIR share/qore-modules)
 foreach(target qore docs docs-lang docs-lib)
     add_custom_target(${{target}})
@@ -60,7 +67,6 @@ endforeach()
 qore_user_module("qlib/DocFixture" "extra file.txt")
 ''')
             env = os.environ.copy()
-            build_dir = Path(env.get("QORE_TEST_BUILD_DIR", Path(qore).resolve().parent))
             module_dirs = [ROOT / "qlib", *sorted((build_dir / "modules").glob("*/"))]
             if env.get("QORE_MODULE_DIR"):
                 module_dirs.extend(env["QORE_MODULE_DIR"].split(os.pathsep))
@@ -77,6 +83,19 @@ qore_user_module("qlib/DocFixture" "extra file.txt")
             for name in ("dox_qore.css", "Qore-Q.ico"):
                 self.assertEqual((assets / name).read_bytes(), (html / name).read_bytes())
             self.assertEqual("module asset\n", (html / "extra file.txt").read_text())
+
+    def test_docs_fast_skips_when_only_an_installed_qore_exists(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            installed = root / QORE_EXE
+            installed.touch(mode=0o755)
+            build = root / "empty build"
+            build.mkdir()
+            with patch.dict(os.environ, PATH=str(root), QORE_TEST_BUILD_DIR=str(build), QORE_BINARY=str(installed)):
+                self.assertIsNotNone(shutil.which("qore"))
+                with self.assertRaises(unittest.SkipTest) as skipped:
+                    self.test_docs_fast_from_out_of_tree_build()
+                self.assertIn(str(build), str(skipped.exception))
 
     def test_build_time_configuration_and_reciprocal_links(self):
         doxygen = shutil.which("doxygen")
