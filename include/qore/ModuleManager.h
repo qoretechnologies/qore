@@ -104,7 +104,18 @@
     qore_get_startup_environment() and qore_get_startup_environment_value() with their feature macro
     _QORE_HAS_STARTUP_ENVIRONMENT, the read-only copy of the environment at library initialization (#8215);
     QORE_MODULE_ISOLATED_DEPENDENCIES and qore_module_dependencies_isolated() with their feature macro
-    _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES, the isolation of the library dependencies of a module (#8402)
+    _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES, the isolation of the library dependencies of a module (#8402); the
+    restriction classes of uncontrolled APIs (QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS,
+    qore_uncontrolled_api_refused_options(), qore_program_refuses_uncontrolled_apis(),
+    qore_caller_uncontrolled_api_restricted_classes(), qore_class_uncontrolled_api_refused_classes(),
+    qore_variant_uncontrolled_api_refused_classes(), QoreCallerRestrictionSnapshot,
+    qore_module_declare_enforced_domains(), qore_module_get_enforced_domains(), QoreModuleEnforcementScope,
+    QoreModuleCommandRestrictions::getCallerRestrictions(int64), QoreClass::setEnforcedDomains() and
+    QoreClass::getEnforcedDomains()) with their feature macro QORE_HAVE_UNCONTROLLED_API_ENFORCEMENT, and
+    qore_sandbox_refuses_uncontrolled_api_classes() and QoreModuleCommandContext::getSandboxRestrictedClasses() (a
+    member added to a class that only %Qore creates) with their feature macro
+    QORE_HAVE_SANDBOX_UNCONTROLLED_API_CLASSES, and the option name QORE_OPT_UNCONTROLLED_API_RESTRICTION_CLASSES
+    (#7832)
 */
 #define QORE_MODULE_API_MINOR 4
 
@@ -374,6 +385,23 @@ public:
     */
     DLLEXPORT static QoreModuleCommandRestrictions getCallerRestrictions();
 
+    //! returns the restrictions of the code that is calling the module function that is running, for an uncontrolled
+    //! API whose runtime enforces the given restriction classes (qore#7832)
+    /** As getCallerRestrictions(), which is this function with \a enforced_domains 0, and with
+        \c PO_NO_UNCONTROLLED_APIS added if the calling code is restricted from a class of
+        @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS that is not in \a enforced_domains: a module that refuses an
+        uncontrolled operation to callers with \c PO_NO_UNCONTROLLED_APIS (hasAny()) refuses it to them as well.  The
+        restriction classes are those of the parse options and those that a sandbox that governs the calling code
+        restricts (its file-system policy: \c FILESYSTEM, its network policy: \c NETWORK; see
+        qore_sandbox_refuses_uncontrolled_api_classes()).
+
+        @param enforced_domains the restriction classes that the module's runtime enforces (see
+        qore_module_get_enforced_domains())
+
+        @since %Qore 3.0 (module API 2.4)
+    */
+    DLLEXPORT static QoreModuleCommandRestrictions getCallerRestrictions(int64 enforced_domains);
+
 protected:
     //! the restricting parse options of the issuing code
     QoreParseOptions po;
@@ -426,11 +454,22 @@ public:
     //! returns a copy of the restrictions that can be kept or given to another thread
     DLLEXPORT QoreModuleCommandRestrictions copy() const;
 
+    //! returns the restriction classes (bits of @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS) that the sandboxes
+    //! that govern the issuing code restrict (qore#7832)
+    /** A sandbox that allows uncontrolled APIs but restricts file-system or network access restricts the issuer from
+        these classes; %Qore adds \c PO_NO_UNCONTROLLED_APIS to the restrictions of the command if the module does
+        not enforce one of them, so a handler that refuses uncontrolled commands by \c PO_NO_UNCONTROLLED_APIS needs
+        nothing more.  A command that a handler issues while it handles a command keeps them.
+
+        @since %Qore 3.0 (module API 2.4)
+    */
+    DLLEXPORT int64 getSandboxRestrictedClasses() const;
+
     DLLEXPORT virtual ~QoreModuleCommandContext();
 
     //! not for module use: Qore creates the context
     DLLLOCAL QoreModuleCommandContext(Origin origin, const QoreProgram* issuer, const QoreProgram* target,
-        const QoreParseOptions& po, bool sandboxed);
+        const QoreParseOptions& po, bool sandboxed, int64 sandbox_classes);
 
     QoreModuleCommandContext(const QoreModuleCommandContext&) = delete;
     QoreModuleCommandContext& operator=(const QoreModuleCommandContext&) = delete;
@@ -439,6 +478,89 @@ private:
     Origin origin;
     const QoreProgram* issuer;
     const QoreProgram* target;
+    //! the restriction classes that the sandboxes that govern the issuer restrict
+    int64 sandbox_classes;
+};
+
+//! Declares the restriction classes that the runtime of the binary module being initialized enforces (qore#7832)
+/** An uncontrolled API (a builtin of the @ref QDOM_UNCONTROLLED_API functional domain) is refused to code restricted
+    from a class of @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS (for example \c PO_NO_FILESYSTEM) exactly as
+    \c PO_NO_UNCONTROLLED_APIS refuses it, unless the module declares that its runtime enforces that class itself (with
+    a QoreCallerRestrictionSnapshot and the checks of the code that enters it).
+
+    Call it once from the module's init function (QoreModuleInfo::init), before the function creates any class,
+    function or method: the declaration becomes the default of the builtin classes and builtin function variants that
+    the init function creates on its thread (not those of a module that it loads, which has a frame of its own, nor the
+    classes created with QoreBuiltinClass(QoreProgram*, ...), nor anything created after the init function returns:
+    see QoreModuleEnforcementScope and QoreClass::setEnforcedDomains()).  A module that declares must not create
+    another module's builtins from its init function: they would take its declaration.  A module that never calls it
+    enforces nothing: it fails closed.
+
+    @param domains the restriction classes that the module enforces: bits of
+    @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS only; 0 is allowed (and is the default)
+    @param xsink \c MODULE-ENFORCEMENT-ERROR is raised if the function is called outside a binary module's init
+    function, twice, after the init function created a builtin, or with bits outside the classes
+
+    @return 0 for success, -1 if an exception was raised
+
+    @since %Qore 3.0 (module API 2.4)
+*/
+DLLEXPORT int qore_module_declare_enforced_domains(int64 domains, ExceptionSink* xsink);
+
+//! Returns the restriction classes that a loaded binary module declared that its runtime enforces (qore#7832)
+/** @param module_name the name of the module (its feature name)
+
+    @return the classes (see qore_module_declare_enforced_domains()), or 0 if the module declared none, is not loaded or
+    is not a binary module
+
+    @since %Qore 3.0 (module API 2.4)
+*/
+DLLEXPORT int64 qore_module_get_enforced_domains(const char* module_name);
+
+//! Applies the declaration of a loaded binary module to the builtins created while the object exists (qore#7832)
+/** The default declared with qore_module_declare_enforced_domains() reaches only the builtins that the module's init
+    function creates.  A module that creates the builtins of its own API later (a deferred initialization, for example
+    one that a callback of a foreign runtime runs) creates them in this scope, on the thread that creates them.
+
+    Builtin classes created with QoreBuiltinClass(QoreProgram*, ...) are not given the declaration; nor is anything
+    created in a module initialization that runs in the scope (which has a frame of its own), nor what is created in
+    another module context than the one in which the scope was created (a user module that the code in the scope
+    loads, for example).  A module that declared nothing has no declaration to apply: it does not create a scope.
+
+    @par Example:
+    @code{.cpp}
+ExceptionSink xsink;
+QoreModuleEnforcementScope scope("mymodule", &xsink);
+// the builtins of the module's API created here enforce what "mymodule" declared; with an exception raised, they
+// enforce nothing (fail closed)
+    @endcode
+
+    @since %Qore 3.0 (module API 2.4)
+*/
+class QoreModuleEnforcementScope {
+public:
+    //! Applies the declaration of the binary module \a module_name on the current thread
+    /** @param module_name the name of a loaded binary module
+        @param xsink \c MODULE-ENFORCEMENT-ERROR is raised if the module is not a loaded binary module or declared
+        nothing; the scope then applies 0 (the builtins created in it enforce nothing)
+    */
+    DLLEXPORT QoreModuleEnforcementScope(const char* module_name, ExceptionSink* xsink);
+
+    //! Restores the default that applied before the object was created
+    DLLEXPORT ~QoreModuleEnforcementScope();
+
+    //! Returns the restriction classes that the scope applies
+    DLLEXPORT int64 getEnforcedDomains() const;
+
+private:
+    int64 enforced;
+    int64 old_enforced;
+    void* old_frame;
+    const char* old_context;
+    bool active;
+
+    QoreModuleEnforcementScope(const QoreModuleEnforcementScope&) = delete;
+    QoreModuleEnforcementScope& operator=(const QoreModuleEnforcementScope&) = delete;
 };
 
 //! manages the loading of Qore modules from feature or path names.  Also manages adding module changes into QoreProgram objects.

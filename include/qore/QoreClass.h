@@ -1132,6 +1132,41 @@ public:
     */
     DLLEXPORT int64 getDomain() const;
 
+    //! Sets the restriction classes that the runtime of the class's uncontrolled-API builtins enforces (qore#7832)
+    /** Overrides the default of the class (the declaration of the module whose init function created it, see
+        qore_module_declare_enforced_domains(), or 0): code restricted from a class of
+        @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS that the class's runtime does not enforce is refused the class and
+        its methods of the @ref QDOM_UNCONTROLLED_API domain, as with \c PO_NO_UNCONTROLLED_APIS.  A class that a module
+        creates outside its init function (the Java classes of jni, the Python classes of python) calls it explicitly,
+        before the class is added to a namespace and before any object of the class is created (the call returns -1
+        only once the class is in a namespace, so a class that is never added to one must set it before its first
+        object).  0 is allowed; the refusal follows the value set.
+
+        A builtin method that another module adds to the class in its own module context (its init function) is that
+        module's code: it enforces what that module declared, at most what the class enforces.  A module must not add
+        methods to another module's class outside a module context (at run time): such a method, and the copy method
+        and destructor of the class, are judged by the class.
+
+        The value belongs to the class's shared private data: the copies of the class (QoreClass(const QoreClass&),
+        copy(), the copy of a class imported into another Program) keep it, and it is set for them all.  A class that
+        inherits the class is refused what the class is refused, in addition to what its own runtime does not enforce.
+
+        @param domains bits of @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS only
+
+        @return 0 for success, -1 if the class has been added to a namespace or \a domains has other bits (nothing is
+        changed)
+
+        @since %Qore 3.0 (module API 2.4)
+    */
+    DLLEXPORT int setEnforcedDomains(int64 domains);
+
+    //! Returns the restriction classes that the runtime of the class's uncontrolled-API builtins enforces (qore#7832)
+    /** @see setEnforcedDomains()
+
+        @since %Qore 3.0 (module API 2.4)
+    */
+    DLLEXPORT int64 getEnforcedDomains() const;
+
     //! returns the class name
     DLLEXPORT const char* getName() const;
 

@@ -976,8 +976,19 @@ authenticate();
     at each open, so a host that changes it later is honored in both directions.  Code may choose a target if no
     sandbox governs it, or every sandbox that governs it allows raw datasources, and it is not restricted from the
     database domain (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE", also for the code that library code acts for); a
-    sandbox that allows uncontrolled APIs (see @ref sandbox_uncontrolled_api) allows raw datasources too, as
-    uncontrolled APIs reach any database.
+    sandbox that allows uncontrolled APIs (see @ref sandbox_uncontrolled_api) and restricts neither files nor the
+    network allows raw datasources too, as uncontrolled APIs reach any database.  A sandbox that restricts files or the
+    network refuses the uncontrolled APIs that do not enforce that class (see
+    @ref uncontrolled-api-restriction-classes), so its raw datasource policy applies; where several sandboxes govern
+    the code, uncontrolled APIs allow raw datasources only if every one of them allows uncontrolled APIs and none
+    restricts files or the network.  Code that its parse options restrict from files, the network or external
+    processes (@ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM", @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK",
+    @ref Qore::PO_NO_EXTERNAL_PROCESS "PO_NO_EXTERNAL_PROCESS"), and library code that acts for such code, is refused
+    the uncontrolled APIs that do not enforce the class as well, so the raw datasource policy of its sandbox applies
+    to it; a datasource records these restrictions of the code that chose its target, and its open is refused
+    accordingly whoever opens it.  The confinement of a call
+    (@ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()") is not such a
+    restriction: the code inside it keeps the raw datasources of its sandbox.
 
     The value setters and the option setters of code that may not choose a target are refused at once with
     \c DATASOURCE-ACCESS-DENIED, so that the error does not wait for the next connection: an option is refused only
@@ -3620,6 +3631,88 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS", @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK" or
     @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM") and has no @ref Qore::SandboxManager "SandboxManager" is not
     sandboxed for this rule; such a Program cannot use the \c jni module's Java classes itself.
+
+    @subsection uncontrolled-api-restriction-classes Restriction Classes of Uncontrolled APIs
+
+    The runtimes that uncontrolled APIs give access to do not apply the parse options of the code that uses them:
+    JavaScript code of the \c v8 module, Python code of the \c python module and Java code of the \c jni module can
+    read and write files, open connections and start processes whatever the restrictions of the %Qore code that runs
+    it.  Code whose parse options restrict one of the restriction classes of
+    @ref Qore::UNCONTROLLED_API_RESTRICTION_DOMAINS "UNCONTROLLED_API_RESTRICTION_DOMAINS" is therefore refused an
+    uncontrolled API exactly where and as @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" refuses it,
+    unless the module that provides the API declares that its runtime enforces that class itself:
+    |!Restriction class|!Parse option
+    |\c FILESYSTEM|@ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM"
+    |\c NETWORK|@ref Qore::PO_NO_NETWORK "PO_NO_NETWORK"
+    |\c EXTERNAL_PROCESS|@ref Qore::PO_NO_EXTERNAL_PROCESS "PO_NO_EXTERNAL_PROCESS"
+
+    The rule has the semantics of @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" in every respect:
+    - a restricted %Program that names an uncontrolled class or function is refused when it is parsed (a parse
+      error, or \c ILLEGAL-CLASS-INSTANTIATION), and a call or object creation resolved at run time is refused with
+      \c INVALID-FUNCTION-ACCESS or \c CREATE-OBJECT-ERROR, in every execution mode, as is the builtin code that
+      serves a member access of an object of an uncontrolled class (the fields of the Java classes of the \c jni
+      module) with \c INVALID-FUNCTION-ACCESS; the description of the error names the class and the restriction that
+      refuses it (qore#7832)
+    - a compiled (AOT) module that uses uncontrolled APIs is refused to a loader restricted from any of the classes
+      with \c AOT-MODULE-RESTRICTED, as its source is refused; its image records only that the module uses the
+      domain, so it is refused also when it uses only APIs whose modules enforce the class
+    - an object of an uncontrolled class that unrestricted code created and gave to restricted code is a capability
+      of its creator, and the methods of the host's own classes that use uncontrolled APIs are the host's code: both
+      work for restricted code, as for code with @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS"
+    - a library module whose header declares the \c UNCONTROLLED_API domain (see @ref sandbox_module_init) is trusted
+      with what uncontrolled APIs reach: its own code uses them also where its own %Program has a restriction class
+      (for example one that a @ref module_parse_option_masks "module parse option mask" adds), while the restrictions
+      that its callers impose on it still refuse them, also when the module's header declares the domain of the class
+      (\c FILESYSTEM, \c NETWORK or \c EXTERNAL_PROCESS), which relieves only the module's own builtin calls of that
+      domain; a module that does not declare it is refused them for the classes of its own %Program
+    - a module command that runs foreign code (the commands of the \c jni and \c python modules) is refused to an
+      issuer restricted from a class that the module does not enforce, as to an issuer with
+      @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS": the module sees \c PO_NO_UNCONTROLLED_APIS in
+      the restrictions of the command (also for a command that a compiled program replays, for which the
+      restrictions are computed again for the module that is loaded then)
+    - code with @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" (also through
+      @ref Qore::PO_NO_EXTERNAL_ACCESS "PO_NO_EXTERNAL_ACCESS", @ref Qore::PO_NO_IO "PO_NO_IO" and
+      @ref Qore::PO_LOCKDOWN "PO_LOCKDOWN") sees no change
+
+    Process control (@ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL") and thread control
+    (@ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL") are not restriction classes: code with only those
+    restrictions may use uncontrolled APIs, and their runtimes do not apply them (a known gap: they can exit the
+    process, change its current directory or signal other processes, and start threads).
+
+    @ref Qore::Option::HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES "HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES" is
+    @ref True in versions of %Qore that apply the restriction classes; code that must also run with earlier versions,
+    such as code that grants a restricted %Program a class that it needs for an uncontrolled API, tests it with
+    <tt>%%ifdef HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES</tt>.
+
+    A module declares the classes that its runtime enforces with \c qore_module_declare_enforced_domains() in its
+    initialization, or for each class with \c QoreClass::setEnforcedDomains(); a runtime that enforces a class
+    records the restrictions of the code that creates its programs or objects with
+    \c QoreCallerRestrictionSnapshot and checks each of its foreign operations against them, and against the code
+    that calls it.  The classes that a module enforces are in the \c enforced_domains key of its hash (see
+    get_module_hash()); no module of %Qore 3.0 declares any.  The C++ API is described in the \c QoreSandboxManager.h
+    and \c ModuleManager.h headers.
+
+    A sandbox that allows uncontrolled APIs (@ref Qore::SandboxManager::setUncontrolledApiPolicy()
+    "SandboxManager::setUncontrolledApiPolicy()") but whose file-system or network policy restricts the code that it
+    governs (@ref Qore::SandboxManager::filesystemRestricts() "filesystemRestricts()",
+    @ref Qore::SandboxManager::networkRestricts() "networkRestricts()") refuses an uncontrolled API whose module does
+    not enforce that class, at run time, with \c INVALID-FUNCTION-ACCESS, and the module commands of such a module:
+    its policy would not apply to the foreign runtime (the \c v8, \c python and \c jni modules and the device methods
+    of the \c ml module enforce neither class).  A new sandbox restricts files and the network, so a host that trusts
+    code with uncontrolled APIs opens both (@ref Qore::SandboxManager::setFilesystemDefaultPolicy()
+    "setFilesystemDefaultPolicy(True)", @ref Qore::SandboxManager::setNetworkDefaultPolicy()
+    "setNetworkDefaultPolicy(True)").  The sandbox is resolved as for the refusal of uncontrolled
+    APIs (see @ref sandbox_uncontrolled_api): a system-policy capability of trusted code
+    (@ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()") is not governed.
+    A module command sees \c PO_NO_UNCONTROLLED_APIS in its restrictions as above, also a command that a module
+    issues from a command that a sandbox restricts (\c QoreModuleCommandContext::getSandboxRestrictedClasses()); a
+    command that a compiled program records under such a sandbox records the classes that the sandbox restricts as
+    \c PO_NO_FILESYSTEM and \c PO_NO_NETWORK in its restrictions, so its replay is refused as well and the module
+    sees those classes as parse options then (and \c PO_NO_UNCONTROLLED_APIS, if the sandbox refuses uncontrolled
+    APIs), while a command that is issued in the sandbox sees only \c PO_NO_UNCONTROLLED_APIS (a compiled program
+    records only options; only unsandboxed code compiles a program, so no recorded command has them now).  A module that runs a foreign runtime checks the sandbox of the code
+    that calls it with \c qore_sandbox_refuses_uncontrolled_api_classes() (feature macro
+    \c QORE_HAVE_SANDBOX_UNCONTROLLED_API_CLASSES), which refuses on a thread that %Qore does not know.
 
     @subsection sandbox_uncontrolled_api Uncontrolled APIs and Trusted Code That a Sandbox Governs
 

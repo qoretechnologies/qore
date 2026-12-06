@@ -1,0 +1,781 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: parent - the module API, copy, snapshot and command checks run in the test's own process
+# test-platform: macos - binary test modules, module commands, AOT module loading and JIT code of builtin calls
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "uncontrolledprobe" and "uncontrolledenforce" test modules (uncontrolled-api/*-module.cpp) are built into the
+# build tree by examples/test/module-cpp-api/CMakeLists.txt and are not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires uncontrolledprobe
+%requires uncontrolledenforce
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class UncontrolledApiRestrictionClassesTest
+
+#! Tests the restriction classes of uncontrolled APIs (qore#7832)
+/** An uncontrolled API (a builtin of the UNCONTROLLED_API domain) whose module does not enforce a restriction class
+    (Qore::UNCONTROLLED_API_RESTRICTION_DOMAINS: FILESYSTEM, NETWORK, EXTERNAL_PROCESS) is refused to code restricted
+    from it exactly where and as PO_NO_UNCONTROLLED_APIS refuses it; a module that enforces the class is not.  The
+    equivalence matrix runs in every execution mode (uncontrolled-api-classes-matrix.q); the module API, the copies of
+    classes, the snapshot and the module commands are checked in the test's process.
+*/
+public class UncontrolledApiRestrictionClassesTest inherits QUnit::Test {
+    public {
+        #! the restriction classes, as options of the matrix
+        const Classes = ("filesystem", "network", "external-process");
+
+        #! the class options of the matrix by domain
+        const ClassDomains = {
+            "filesystem": DOM_FILESYSTEM,
+            "network": DOM_NETWORK,
+            "external-process": DOM_EXTERNAL_PROCESS,
+        };
+
+        #! the paths of the matrix that reach the builtins of the probe module, which enforces no class
+        const ProbePaths = ("parse-new", "parse-static", "parse-function", "parse-call-ref", "parse-inherit",
+            "parse-typed-method", "create-object", "call-function", "call-object-method", "dynamic-default",
+            "lent-object", "host-method", "closure", "background", "command-directive", "command-runtime",
+            "caller-restrictions", "library-module", "library-module-dynamic", "library-new-program");
+
+        #! the paths that reach a builtin whose runtime enforces FILESYSTEM only
+        const FsPaths = ("parse-fs-new", "fs-create-object", "dynamic-fs");
+
+        #! the paths that reach a builtin of the module that enforces FILESYSTEM and NETWORK
+        const EnfPaths = ("parse-enf-new", "parse-enf-function", "enf-create-object", "enf-call-function",
+            "scope-class", "enf-command-runtime", "caller-restrictions-enf");
+
+        #! the paths that the baseline refuses
+        const BaselineRefused = ("parse-new", "parse-static", "parse-function", "parse-call-ref", "parse-inherit",
+            "parse-typed-method", "create-object", "call-function", "call-object-method", "lent-object",
+            "dynamic-default", "closure", "background", "command-directive",
+            "command-runtime", "caller-restrictions", "parse-fs-new", "fs-create-object", "dynamic-fs",
+            "parse-enf-new", "parse-enf-function", "enf-create-object", "enf-call-function", "scope-class",
+            "enf-command-runtime", "caller-restrictions-enf");
+
+        #! the paths that the baseline allows: capabilities (the host's code and a library module that declares the
+        #! domain); a probe that the host lent is refused to a call resolved at run time, as for the baseline
+        const BaselineAllowed = ("host-method", "library-module", "library-module-dynamic");
+
+        #! the paths whose result depends on qore#7860: a Program that library code creates for restricted code takes
+        #! the restrictions of that code
+        const Depends7860 = ("library-new-program",);
+
+        #! the paths that the mapper case of Qorus (PO_LOCKDOWN without PO_NO_MODULES and PO_NO_UNCONTROLLED_APIS)
+        #! is refused, as the baseline, under the current set of classes (decision-dependent, qore#7832)
+        const MapperRefused = ("parse-new", "parse-function", "create-object", "call-function");
+    }
+
+    private {
+        #! the qore binary
+        string qore_bin;
+        #! the directory of the libqore library that it uses
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("uncontrolled-api-restriction-classes", "1.0") {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("constant and module hash", \constantTest());
+        addTestCase("feature option", \featureOptionTest());
+        addTestCase("module declarations", \declarationTest());
+        addTestCase("dynamic classes and scopes", \dynamicClassTest());
+        addTestCase("module API helpers", \helperTest());
+        addTestCase("copies of classes", \copyTest());
+        addTestCase("error descriptions", \errorTest());
+        addTestCase("reflection", \reflectionTest());
+        addTestCase("a method that another module adds", \addedMethodTest());
+        addTestCase("core uncontrolled APIs", \coreApiTest());
+        addTestCase("snapshot", \snapshotTest());
+        addTestCase("module command snapshot", \commandSnapshotTest());
+        addTestCase("compiled program replay", \replayTest());
+        addTestCase("matrix in every execution mode", \matrixTest());
+        addTestCase("AOT module load", \aotModuleTest());
+        set_return_value(main());
+    }
+
+    #! the constant is the one set of classes, and the module hash reports what a module enforces
+    constantTest() {
+        assertEq(DOM_FILESYSTEM | DOM_NETWORK | DOM_EXTERNAL_PROCESS, UNCONTROLLED_API_RESTRICTION_DOMAINS);
+        assertEq(0, UNCONTROLLED_API_RESTRICTION_DOMAINS & DOM_PROCESS_CONTROL, "process control is not a class");
+        assertEq(0, UNCONTROLLED_API_RESTRICTION_DOMAINS & DOM_THREAD_CONTROL, "thread control is not a class");
+        hash<auto> mods = map {$1.name: $1}, get_module_list();
+        assertEq(0, mods.uncontrolledprobe.enforced_domains);
+        assertEq(DOM_FILESYSTEM | DOM_NETWORK, mods.uncontrolledenforce.enforced_domains);
+        assertEq(DOM_FILESYSTEM | DOM_NETWORK, get_module_hash().uncontrolledenforce.enforced_domains);
+        assertEq(DOM_FILESYSTEM | DOM_NETWORK, UncontrolledProbe::moduleEnforced("uncontrolledenforce"));
+        assertEq(0, UncontrolledProbe::moduleEnforced("uncontrolledprobe"));
+        assertEq(0, UncontrolledProbe::moduleEnforced("no-such-module"));
+    }
+
+    #! the option that code tests for the restriction classes: a constant, an option entry and a parse define, also
+    #! in a Program restricted from every class
+    featureOptionTest() {
+        assertEq(True, Option::HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES);
+        hash<auto> opt = get_qore_option_hash().HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES;
+        assertEq("uncontrolled API restriction classes", opt.option);
+        assertEq("HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES", opt.constant);
+        assertEq("OPTION", opt.type);
+        assertEq(True, opt.value);
+        list<hash<auto>> l = select get_qore_option_list(), $1.constant == "HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES";
+        assertEq(1, l.size());
+        assertEq(opt, l[0]);
+
+        string defined = "none";
+%ifdef HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES
+        defined = "ifdef";
+%endif
+%ifndef HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES
+        defined = "ifndef";
+%endif
+        assertEq("ifdef", defined);
+
+        # a Program restricted from every class sees the define and the constant as unrestricted code does
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_PROCESS);
+        p.parse("string sub f() {
+%ifdef HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES
+    return sprintf(\"defined %y\", Option::HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES);
+%else
+    return \"undefined\";
+%endif
+}", "feature-option");
+        assertEq("defined True", p.callFunction("f"));
+    }
+
+    #! the declarations of the modules' init functions
+    declarationTest() {
+        hash<auto> enf = UncontrolledEnforce::initResults();
+        assertEq(-1, enf.invalid_rc, "a class outside the set is refused");
+        assertEq("MODULE-ENFORCEMENT-ERROR", enf.invalid_err);
+        assertEq(0, enf.declare_rc);
+        assertEq(-1, enf.twice_rc, "a second declaration is refused");
+        assertEq("MODULE-ENFORCEMENT-ERROR", enf.twice_err);
+        assertEq(DOM_FILESYSTEM | DOM_NETWORK, enf.class_enforced, "the class created in init takes the declaration");
+
+        hash<auto> probe = UncontrolledProbe::initResults();
+        assertEq(-1, probe.probe_set_invalid, "setEnforcedDomains() refuses a class outside the set");
+        assertEq(0, probe.fs_set_before_publish);
+        assertEq(-1, probe.fs_set_after_publish, "a class in a namespace cannot be changed");
+        assertEq("MODULE-ENFORCEMENT-ERROR", probe.late_declare_err, "no declaration after builtins were created");
+        assertEq(DOM_FILESYSTEM, UncontrolledProbe::classEnforced("UncontrolledProbe::FsProbe"));
+        assertEq(0, UncontrolledProbe::classEnforced("UncontrolledProbe::Probe"));
+
+        # outside a module's init function
+        assertThrows("MODULE-ENFORCEMENT-ERROR", \UncontrolledProbe::declareNow(), DOM_FILESYSTEM);
+    }
+
+    #! classes created at run time: by a module for a Program, and in a scope of a module
+    dynamicClassTest() {
+        hash<auto> h = UncontrolledProbe::dynamicClass("TestD0", -1);
+        assertEq(0, h.stamped, "a class created for a Program at run time enforces nothing by default");
+        assertEq(0, h.enforced);
+        assertEq(-1, h.set_after_publish);
+        h = UncontrolledProbe::dynamicClass("TestD1", DOM_FILESYSTEM);
+        assertEq(0, h.set);
+        assertEq(DOM_FILESYSTEM, h.enforced);
+        assertEq(DOM_FILESYSTEM, h.enforced_after, "a published class keeps its value");
+        h = UncontrolledProbe::dynamicClass("TestD2", DOM_PROCESS_CONTROL);
+        assertEq(-1, h.set, "a class outside the set is refused");
+        assertEq(0, h.enforced);
+        # 0 is allowed and overrides
+        h = UncontrolledProbe::dynamicClass("TestD3", 0);
+        assertEq(0, h.set);
+
+        assertEq(DOM_FILESYSTEM | DOM_NETWORK, UncontrolledEnforce::scopeClass("TestS0"),
+            "a class created in a scope of the module takes its declaration");
+        assertEq(0, UncontrolledEnforce::unscopedClassEnforced("TestU0"),
+            "a class created at run time outside a scope enforces nothing");
+        h = UncontrolledEnforce::scopeUnknown("TestS1");
+        assertEq(DOM_FILESYSTEM | DOM_NETWORK, h.outer);
+        assertEq("MODULE-ENFORCEMENT-ERROR", h.err);
+        assertEq(0, h.inner, "a scope of an unknown module applies 0");
+        assertEq(0, h.class_enforced, "also over the default of an enclosing scope");
+        assertEq("MODULE-ENFORCEMENT-ERROR", h.none_err, "a module that declared nothing");
+
+        # a user module that code in a scope loads creates its builtins in its own module context: they do not take
+        # the declaration of the scope (fail closed)
+        assertEq(DOM_FILESYSTEM | DOM_NETWORK, UncontrolledEnforce::scopeLoadModule("UncontrolledApiScopeUser",
+            "TestS2"), "a class created in the scope");
+        assertEq(0, call_function("uncontrolled_scope_user_enforced"),
+            "a class created by a user module loaded in the scope");
+    }
+
+    #! the module API helpers
+    helperTest() {
+        assertEq(0, UncontrolledProbe::refusedOptions(0, 0));
+        assertEq(PO_NO_UNCONTROLLED_APIS, UncontrolledProbe::refusedOptions(PO_NO_UNCONTROLLED_APIS,
+            UNCONTROLLED_API_RESTRICTION_DOMAINS));
+        assertEq(PO_NO_FILESYSTEM, UncontrolledProbe::refusedOptions(PO_NO_FILESYSTEM | PO_NO_PROCESS_CONTROL, 0));
+        assertEq(0, UncontrolledProbe::refusedOptions(PO_NO_FILESYSTEM, DOM_FILESYSTEM));
+        assertEq(PO_NO_NETWORK, UncontrolledProbe::refusedOptions(PO_NO_FILESYSTEM | PO_NO_NETWORK, DOM_FILESYSTEM));
+        assertEq(0, UncontrolledProbe::refusedOptions(PO_NO_PROCESS_CONTROL | PO_NO_THREAD_CONTROL, 0));
+        assertTrue(UncontrolledProbe::programRefusesNull(), "no Program: refused");
+        assertFalse(UncontrolledProbe::programRefuses(0), "the test's Program is not restricted");
+        assertEq(0, UncontrolledProbe::callerClasses());
+        assertFalse(UncontrolledProbe::callerRestrictions(0));
+        assertFalse(UncontrolledProbe::callerRestrictions(-1));
+
+        foreach hash<auto> i in (ClassDomains.pairIterator()) {
+            Program p(PO_NEW_STYLE | i.value);
+            p.parse("auto sub refuses(int e) { return UncontrolledProbe::programRefuses(e); }
+auto sub classes() { return UncontrolledProbe::callerClasses(); }
+auto sub caller(int e) { return UncontrolledProbe::callerRestrictions(e); }", "helper-" + i.key);
+            assertTrue(p.callFunction("refuses", 0), i.key);
+            assertFalse(p.callFunction("refuses", i.value), i.key + ": enforced");
+            assertEq(i.value, p.callFunction("classes"), i.key);
+            assertTrue(p.callFunction("caller", 0), i.key);
+            assertTrue(p.callFunction("caller", -1), i.key + ": getCallerRestrictions()");
+            assertFalse(p.callFunction("caller", i.value), i.key + ": enforced");
+        }
+        Program pc(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL | PO_NO_THREAD_CONTROL);
+        pc.parse("auto sub refuses() { return UncontrolledProbe::programRefuses(0); }
+auto sub caller() { return UncontrolledProbe::callerRestrictions(0); }", "helper-process-control");
+        assertFalse(pc.callFunction("refuses"), "process and thread control are not classes");
+        assertFalse(pc.callFunction("caller"));
+    }
+
+    #! the copies of a class in another Program (QoreClass(const QoreClass&)) and an imported class (copyImport())
+    #! keep the classes that it enforces, and the refusal
+    copyTest() {
+        # the class of the module copied into a child Program
+        Program child(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        child.parse("auto sub enforced(string c) { return UncontrolledProbe::classEnforced(c); }
+auto sub refused(string c) { return UncontrolledProbe::classRefused(c); }
+auto sub fs() { object o = create_object(\"UncontrolledProbe::FsProbe\"); return o.value(); }
+auto sub probe() { object o = create_object(\"UncontrolledProbe::Probe\"); return o.value(); }", "copy-child");
+        assertEq(DOM_FILESYSTEM, child.callFunction("enforced", "UncontrolledProbe::FsProbe"));
+        assertEq(DOM_NETWORK | DOM_EXTERNAL_PROCESS, child.callFunction("refused", "UncontrolledProbe::FsProbe"));
+        assertEq(UNCONTROLLED_API_RESTRICTION_DOMAINS, child.callFunction("refused", "UncontrolledProbe::Probe"));
+        assertEq(43, child.callFunction("fs"));
+        assertThrows("CREATE-OBJECT-ERROR", \child.callFunction(), "probe");
+
+        # classes created at run time in this Program: copied into a child Program created after them
+        # (QoreClass(const QoreClass&)), and imported into it under another name (copyImport())
+        UncontrolledProbe::dynamicClass("ImpD0", -1);
+        UncontrolledProbe::dynamicClass("ImpD1", DOM_FILESYSTEM);
+        Program imp(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        imp.importClass("UncontrolledDyn::ImpD0", "UncontrolledImp::ImpD0");
+        imp.importClass("UncontrolledDyn::ImpD1", "UncontrolledImp::ImpD1");
+        imp.parse("auto sub enforced(string c) { return UncontrolledProbe::classEnforced(c); }
+auto sub make(string c) { object o = create_object(c); return o.value(); }", "copy-import");
+        foreach string ns in ("UncontrolledDyn", "UncontrolledImp") {
+            assertEq(0, imp.callFunction("enforced", ns + "::ImpD0"), ns);
+            assertEq(DOM_FILESYSTEM, imp.callFunction("enforced", ns + "::ImpD1"), ns);
+            assertThrows("CREATE-OBJECT-ERROR", \imp.callFunction(), ("make", ns + "::ImpD0"), ns);
+            assertEq(44, imp.callFunction("make", ns + "::ImpD1"), ns);
+        }
+
+        # a class that inherits a class that enforces FILESYSTEM is refused what its parent is refused
+        assertEq(DOM_NETWORK | DOM_EXTERNAL_PROCESS, UncontrolledProbe::classRefused("FsChild"));
+        assertEq(UNCONTROLLED_API_RESTRICTION_DOMAINS, UncontrolledProbe::classRefused("ProbeChild"));
+        assertEq(0, UncontrolledProbe::classRefused("UncontrolledProbe::SideEffect"));
+    }
+
+    #! the error descriptions name the class and the restriction
+    errorTest() {
+        Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+        try {
+            p.parse("auto sub t() { return (new UncontrolledProbe::Probe()).value(); }", "error-parse");
+            fail("the parse must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("Probe", ex.desc);
+            assertRegex("NETWORK \\(PO_NO_NETWORK\\)", ex.desc);
+            assertRegex("qore#7832", ex.desc);
+        }
+        Program r(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+        r.parse("auto sub t() { return call_function(\"UncontrolledProbe::call\"); }
+auto sub n() { object o = create_object(\"UncontrolledProbe::Probe\"); return o.value(); }", "error-runtime");
+        try {
+            r.callFunction("t");
+            fail("the call must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("INVALID-FUNCTION-ACCESS", ex.err);
+            assertRegex("call", ex.desc);
+            assertRegex("EXTERNAL_PROCESS \\(PO_NO_EXTERNAL_PROCESS\\)", ex.desc);
+        }
+        try {
+            r.callFunction("n");
+            fail("the call must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("CREATE-OBJECT-ERROR", ex.err);
+            assertRegex("'Probe' class", ex.desc);
+            assertRegex("EXTERNAL_PROCESS", ex.desc);
+        }
+    }
+
+    #! reflection refuses an uncontrolled API for the classes that its runtime does not enforce, as the language does
+    reflectionTest() {
+        hash<string, int> opts = {
+            "uncontrolled": PO_NO_UNCONTROLLED_APIS,
+            "filesystem": PO_NO_FILESYSTEM,
+            "network": PO_NO_NETWORK,
+            "external-process": PO_NO_EXTERNAL_PROCESS,
+            "none": 0,
+        };
+        hash<string, hash<string, auto>> res;
+        foreach hash<auto> i in (opts.pairIterator()) {
+            Program p(PO_NEW_STYLE | i.value);
+            p.parse("%requires reflection
+auto sub run(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+auto sub cls(string c) { return run(auto sub () { return Reflection::Class::forName(c).newObject().value(); }); }
+auto sub func() {
+    return run(auto sub () { return Reflection::Function::forName(\"UncontrolledProbe::call\").call(); });
+}
+auto sub vcall() {
+    return run(auto sub () {
+        return Reflection::Function::forName(\"UncontrolledProbe::call\").getVariants()[0].call();
+    });
+}
+auto sub vcallargs() {
+    return run(auto sub () {
+        return Reflection::Function::forName(\"UncontrolledProbe::call\").getVariants()[0].callArgs();
+    });
+}
+", "reflection-" + i.key);
+            res{i.key} = {
+                "probe": p.callFunction("cls", "UncontrolledProbe::Probe"),
+                "fs": p.callFunction("cls", "UncontrolledProbe::FsProbe"),
+                "func": p.callFunction("func"),
+                # a fixed variant (FunctionVariant::call(), callArgs()) is checked as a call is (qore#7832)
+                "vcall": p.callFunction("vcall"),
+                "vcallargs": p.callFunction("vcallargs"),
+            };
+        }
+        assertEq({"probe": 42, "fs": 43, "func": 3, "vcall": 3, "vcallargs": 3}, res.none);
+        foreach string f in (("probe", "func", "vcall", "vcallargs")) {
+            assertRegex("^[A-Z-]+$", res.uncontrolled{f}, "baseline refuses " + f);
+            foreach string k in (("filesystem", "network", "external-process")) {
+                assertEq(res.uncontrolled{f}, res{k}{f}, k + " " + f + ": as PO_NO_UNCONTROLLED_APIS");
+            }
+        }
+        assertEq(43, res.filesystem.fs, "FsProbe enforces FILESYSTEM");
+        assertEq(res.uncontrolled.fs, res.network.fs, "FsProbe does not enforce NETWORK");
+    }
+
+    #! a method that another module adds to a class in its own module context is that module's code: it enforces what
+    #! that module enforces, at most what the class enforces (qore#7832)
+    addedMethodTest() {
+        load_module("uncontrolledaddmethod");
+        hash<string, hash<string, auto>> res;
+        foreach hash<auto> i in ({"filesystem": PO_NO_FILESYSTEM, "uncontrolled": PO_NO_UNCONTROLLED_APIS, "none": 0}
+                .pairIterator()) {
+            Program p(PO_NEW_STYLE | i.value);
+            p.parse("auto sub run(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+object sub make() { return create_object(\"UncontrolledEnforce::EnfProbe\"); }
+auto sub value() { return run(auto sub () { object o = make(); return o.value(); }); }
+auto sub added() { return run(auto sub () { object o = make(); return o.added(); }); }
+", "added-method-" + i.key);
+            res{i.key} = {"value": p.callFunction("value"), "added": p.callFunction("added")};
+        }
+        assertEq({"value": 45, "added": 46}, res.none);
+        assertEq(45, res.filesystem.value, "the class's own method: its module enforces FILESYSTEM");
+        assertEq("INVALID-FUNCTION-ACCESS", res.filesystem.added, "the added method: its module enforces nothing");
+        assertRegex("^[A-Z-]+$", res.uncontrolled.added, "the baseline refuses it");
+    }
+
+    #! the uncontrolled APIs of the library run no foreign code: they are not refused for the classes
+    coreApiTest() {
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_PROCESS);
+        p.parse("auto sub t() { return SandboxManager::isGoverned(); }", "core-api");
+        assertFalse(p.callFunction("t"));
+
+        # the destructor of a probe that restricted code holds runs
+        int before = UncontrolledProbe::SideEffect::probeDestructors();
+        Program d(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        d.parse("auto sub t(auto o) { delete o; return 1; }", "core-api-destructor");
+        assertEq(1, d.callFunction("t", new UncontrolledProbe::Probe()));
+        assertEq(before + 1, UncontrolledProbe::SideEffect::probeDestructors());
+    }
+
+    #! QoreCallerRestrictionSnapshot
+    snapshotTest() {
+        UncontrolledProbe::Snapshot s();
+        hash<auto> h = s.classes();
+        assertEq({"code": 0, "caller": 0, "lent_to": 0, "all": 0, "sandboxed": False, "capture": True, "copy_all": 0},
+            h, "unrestricted code");
+        assertTrue(s.checkFile("/tmp"));
+        assertEq(0, s.checkProcess(DOM_EXTERNAL_PROCESS));
+        assertThrows("INVALID-FUNCTION-ACCESS", \s.checkProcess(), DOM_PROCESS_CONTROL,
+            "process control is not a class");
+
+        foreach hash<auto> i in (ClassDomains.pairIterator()) {
+            Program p(PO_NEW_STYLE | i.value);
+            p.parse("auto sub snap() { return new UncontrolledProbe::Snapshot(); }", "snapshot-" + i.key);
+            object snap = p.callFunction("snap");
+            h = snap.classes();
+            assertEq(i.value, h.code, i.key);
+            assertEq(i.value, h.all, i.key);
+            assertEq(i.value, h.copy_all, i.key + ": copy");
+            assertTrue(snap.restricts(i.value), i.key);
+            assertFalse(snap.restricts(UNCONTROLLED_API_RESTRICTION_DOMAINS & ~i.value), i.key);
+            if (i.value == DOM_FILESYSTEM) {
+                assertThrows("FILESYSTEM-ACCESS-DENIED", "PO_NO_FILESYSTEM", \snap.checkFile(), "/tmp");
+            } else {
+                assertTrue(snap.checkFile("/tmp"), i.key);
+            }
+            if (i.value == DOM_EXTERNAL_PROCESS) {
+                assertThrows("INVALID-FUNCTION-ACCESS", "PO_NO_EXTERNAL_PROCESS", \snap.checkProcess(),
+                    DOM_EXTERNAL_PROCESS);
+            } else {
+                assertEq(0, snap.checkProcess(DOM_EXTERNAL_PROCESS), i.key);
+            }
+            # used on a thread that Qore does not know after the creating Program is deleted
+            delete p;
+            hash<auto> t = snap.allowsProcessOnThread(DOM_EXTERNAL_PROCESS);
+            assertTrue(t.restricts, i.key + ": on a foreign thread");
+            assertEq(i.value != DOM_EXTERNAL_PROCESS, t.allowed, i.key + ": on a foreign thread");
+            assertEq(i.value == DOM_EXTERNAL_PROCESS, t.reason.val(), i.key + ": reason");
+        }
+
+        # a thread that Qore does not know: every class (fail closed)
+        assertEq({"snapshot": UNCONTROLLED_API_RESTRICTION_DOMAINS, "sandboxed": True,
+            "caller": UNCONTROLLED_API_RESTRICTION_DOMAINS}, UncontrolledProbe::foreignThread());
+
+        # sandboxed code: the captured policy manager, and its later reconfiguration
+        TmpDir dir("qore-uncontrolled-snapshot-");
+        SandboxManager sm();
+        sm.addFilesystemAllowedPath(dir.path, QSEC_READ);
+        sm.setFilesystemDefaultPolicy(False);
+        Program sp(PO_NEW_STYLE);
+        sp.setSandboxManager(sm);
+        sp.parse("auto sub snap() { return new UncontrolledProbe::Snapshot(); }", "snapshot-sandboxed");
+        object snap = sp.callFunction("snap");
+        h = snap.classes();
+        assertTrue(h.sandboxed);
+        assertEq(0, h.all, "a sandbox adds no class to the snapshot");
+        assertTrue(snap.checkFile(dir.path));
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \snap.checkFile(), "/etc/hosts");
+        sm.addFilesystemDeniedPath(dir.path);
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \snap.checkFile(), dir.path, "the reconfiguration is seen");
+    }
+
+    #! a snapshot of the code that issued a module command
+    commandSnapshotTest() {
+        foreach hash<auto> i in (ClassDomains.pairIterator()) {
+            Program p(PO_NEW_STYLE | i.value);
+            p.parse("auto sub t() { Program::issueModuleCmd(\"uncontrolledprobe\", \"snapshot\"); }",
+                "command-snapshot-" + i.key);
+            p.callFunction("t");
+            hash<auto> h = UncontrolledProbe::commandResults();
+            assertEq(i.value, h.snapshot_classes, i.key);
+        }
+        Program::issueModuleCmd("uncontrolledprobe", "snapshot");
+        assertEq(0, UncontrolledProbe::commandResults().snapshot_classes);
+        # unrestricted code issues a command to a restricted Program: the snapshot is of the issuer, not of the target
+        Program target(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_PROCESS);
+        target.issueModuleCmd("uncontrolledprobe", "snapshot");
+        assertEq(0, UncontrolledProbe::commandResults().snapshot_classes, "the issuer, not the target");
+        # on a thread that Qore does not know: every class (fail closed)
+        Program::issueModuleCmd("uncontrolledprobe", "snapshot-thread");
+        hash<auto> th = UncontrolledProbe::commandResults();
+        assertEq(UNCONTROLLED_API_RESTRICTION_DOMAINS, th.snapshot_classes, "a foreign thread");
+        assertEq(1, th.snapshot_sandboxed, "a foreign thread");
+    }
+
+    #! a command of a compiled program is replayed with the restrictions of its directive, before the augmentation,
+    #! which is computed again for the module that is loaded then (qore#7832 decision D4)
+    replayTest() {
+        TmpDir dir("qore-uncontrolled-replay-");
+        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s",
+            libqore_dir, libqore_dir, libqore_dir, ENV.QORE_MODULE_DIR ?? "");
+        # module, directive, whether the command is allowed
+        list<list<auto>> cases = (
+            ("uncontrolledenforce", "%no-filesystem", True),
+            ("uncontrolledenforce", "%no-external-process", False),
+            ("uncontrolledprobe", "%no-filesystem", False),
+            ("uncontrolledprobe", "%no-process-control", True),
+        );
+        foreach list<auto> c in (cases) {
+            string label = c[0] + " " + c[1];
+            string src = sprintf("%s/replay-%d.q", dir.path, $#);
+            string bin = sprintf("%s/replay-%d.bin", dir.path, $#);
+            File f();
+            f.open2(src, O_WRONLY | O_CREAT | O_TRUNC);
+            f.printf("%%modern\n%s\n%%requires %s\n%%module-cmd(%s) uc\nprintf(\"ok\\n\");\n", c[1], c[0], c[0]);
+            f.close();
+            string src_out = backquote(sprintf("%s %s -b %s 2>&1", env, qore_bin, src));
+            if (c[2]) {
+                assertEq("ok\n", src_out, label + ": source");
+            } else {
+                assertRegex("COMMAND-ERROR", src_out, label + ": source");
+            }
+            string cout = backquote(sprintf("%s %s -b --compile --output %s %s 2>&1", env, qore_bin, bin, src));
+            if (!c[2]) {
+                # a refused directive fails the compilation as it fails the parse
+                assertFalse(is_file(bin), label + ": compile");
+                assertRegex("COMMAND-ERROR", cout, label + ": compile");
+                continue;
+            }
+            if (!is_executable(bin)) {
+                testSkip("the program could not be compiled (AOT compilation unavailable?): " + cout);
+            }
+            # the compiled program replays the directive with its restriction: allowed by the module that enforces it
+            hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", env, bin));
+            assertEq("ok\n", r.stdout, label + ": replay");
+        }
+    }
+
+    #! runs the matrix in an execution mode and returns its results by options and path
+    private hash<string, hash<string, string>> runMatrix(string mode) {
+        string module_path = sprintf("%s:%s", get_script_dir(), ENV.QORE_MODULE_DIR ?? "");
+        string cmd = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s --exec-mode=%s %s/%s %s",
+            libqore_dir, libqore_dir, module_path, qore_bin, mode, get_script_dir(),
+            "uncontrolled-api-classes-matrix.q", mode);
+        hash<ModeRunResult> r = ExecModeHarness::run_command(cmd);
+        ExecModeHarness::check_native(r, NativeCheck::None);
+        hash<string, hash<string, string>> rv();
+        foreach string line in (r.stdout.split("\n")) {
+            if (!line.val()) {
+                continue;
+            }
+            list<string> l = line.split("|");
+            if (l.size() != 3) {
+                fail(sprintf("%s: unexpected output: %y", mode, line));
+                continue;
+            }
+            rv{l[0]}{l[1]} = l[2];
+        }
+        if (!rv) {
+            fail(sprintf("%s: no output: %s", mode, r.out));
+        }
+        return rv;
+    }
+
+    #! the equivalence matrix in every execution mode
+    matrixTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<string, hash<string, string>> res = runMatrix(mode);
+            checkMatrix(mode, res);
+        }
+    }
+
+    #! checks the results of the matrix
+    private checkMatrix(string mode, hash<string, hash<string, string>> res) {
+        # the first loads of library modules
+        assertEq("42", res."first-load"."library-module", mode + ": a declaring library module loaded first by a "
+            "PO_NO_FILESYSTEM loader");
+        # an undeclared library module has its own options (qore#6874): it is not refused to a loader with a
+        # restriction class, as it is not to a PO_NO_UNCONTROLLED_APIS loader (below); a module that is not library
+        # code takes the restrictions of its first loader (see aotModuleTest())
+        assertEq("42", res."first-load"."undeclared-module-class", mode + ": library module with its own options");
+        # a library module loaded first by a PO_NO_EXTERNAL_PROCESS loader: its own Program's restriction refuses its
+        # code neither at parse time nor at run time (a call resolved at run time), for a caller that does not impose
+        # the restriction; for a sandboxed caller, the result is that of the baseline
+        assertEq("42", res."first-load"."library-module-ext", mode + ": PO_NO_EXTERNAL_PROCESS loader, parse");
+        assertEq("42", res."first-load"."library-module-ext-dynamic",
+            mode + ": PO_NO_EXTERNAL_PROCESS loader, run time, the loader calls it");
+        assertEq("42", res."first-load"."library-module-ext-dynamic-unrestricted",
+            mode + ": PO_NO_EXTERNAL_PROCESS loader, run time, unrestricted caller");
+        # code of restricted callers that a library loaded first by a PO_NO_FILESYSTEM loader parses in its own Program
+        # (with qore#7860) does not get the library's relief: refused with PROGRAM-ERROR as for the baseline; the code
+        # of an unrestricted caller keeps the library's behavior; in an evaluation Program of the library, as the
+        # baseline
+        assertEq("\"PROGRAM-ERROR\"", res."first-load"."library-parse-own-uncontrolled", mode + ": baseline parse");
+        assertEq("42", res."first-load"."library-parse-own-none", mode + ": unrestricted caller's code");
+        foreach string opt in (Classes) {
+            assertEq(res."first-load"."library-parse-own-uncontrolled", res."first-load"{"library-parse-own-" + opt},
+                mode + ": " + opt + " caller's code parsed in a trusted library's Program: as PO_NO_UNCONTROLLED_APIS");
+            assertEq(res."first-load"."library-parse-eval-uncontrolled", res."first-load"{"library-parse-eval-" + opt},
+                mode + ": " + opt + " caller's code in an evaluation Program of the library: as the baseline");
+        }
+        # sandboxed callers' code parsed in the trusted library's Program: refused (a sandbox that restricts the file
+        # system and the network, and one that refuses uncontrolled APIs)
+        foreach string sb in (("sandboxed-allowing", "sandboxed-refusing")) {
+            assertRegex("^\"", res."first-load"{"library-parse-own-" + sb},
+                mode + ": " + sb + " caller's code parsed in a trusted library's Program: refused");
+        }
+
+        # reflection objects bound to the Program of a library loaded first by restricted code: refused to that code
+        # as with the baseline
+        assertEq(res."first-load"."library-module-refl-baseline", res."first-load"."library-module-refl-filesystem",
+            mode + ": reflection objects of a library's Program: as PO_NO_UNCONTROLLED_APIS");
+        assertNRegex("\\b(3|42)\\b", res."first-load"."library-module-refl-filesystem",
+            mode + ": reflection objects of a library's Program: refused");
+        assertEq("[3, 3, 42]", res."first-load"."library-module-refl-none",
+            mode + ": reflection objects of a library's Program: allowed to unrestricted code");
+        foreach string sb in (("trusting", "refusing")) {
+            assertEq(res."first-load"{"library-module-ext-dynamic-sandboxed-baseline-" + sb},
+                res."first-load"{"library-module-ext-dynamic-sandboxed-" + sb},
+                mode + ": PO_NO_EXTERNAL_PROCESS loader, run time, " + sb + " sandbox: as PO_NO_UNCONTROLLED_APIS");
+        }
+        assertRegex("^\"[A-Z-]+\"$", res."first-load"."library-module-ext-dynamic-sandboxed-refusing",
+            mode + ": a refusing sandbox refuses");
+        # a library module that declares EXTERNAL_PROCESS as well as the uncontrolled-API domain, called by a
+        # sandboxed PO_NO_EXTERNAL_PROCESS caller: its declaration does not lift the class that the caller imposes from
+        # the uncontrolled APIs that it calls; each path gives what it gives for the module that declares only the
+        # uncontrolled-API domain (a call fixed when the module is parsed is checked with the module's own options at
+        # parse time, as for that module: the run-time check of such calls is qore#8624 part 1)
+        foreach string sb in (("trusting", "refusing")) {
+            foreach string path in (("call-function", "fixed")) {
+                assertEq(res."first-load"{"library-module-ext-" + path + "-sandboxed-" + sb},
+                    res."first-load"{"library-module-ext-decl-" + path + "-sandboxed-" + sb},
+                    mode + ": " + sb + " sandbox, " + path + ": a declared restriction class does not lift the "
+                    "caller's");
+            }
+            assertEq(res."first-load"{"library-module-ext-dynamic-sandboxed-" + sb},
+                res."first-load"{"library-module-ext-decl-dynamic-sandboxed-" + sb},
+                mode + ": " + sb + " sandbox, dynamic: a declared restriction class does not lift the caller's");
+        }
+        assertEq("\"INVALID-FUNCTION-ACCESS\"",
+            res."first-load"."library-module-ext-decl-call-function-sandboxed-trusting",
+            mode + ": the class that the caller imposes refuses the uncontrolled API that the declaring module calls");
+        # a call reference that the declaring module's code creates for the sandboxed caller and the host calls: the
+        # reference records the class that its creator's caller imposes; the module's declaration does not lift it
+        foreach string sb in (("trusting", "refusing")) {
+            assertEq(res."first-load"{"library-module-ext-ref-sandboxed-" + sb},
+                res."first-load"{"library-module-ext-decl-ref-sandboxed-" + sb},
+                mode + ": " + sb + " sandbox, call reference: a declared restriction class does not lift the "
+                "caller's");
+        }
+        assertEq("\"INVALID-FUNCTION-ACCESS\"", res."first-load"."library-module-ext-decl-ref-sandboxed-trusting",
+            mode + ": the class that the creator's caller imposes refuses the uncontrolled API that a call reference "
+            "of the declaring module calls");
+        assertEq(res."first-load"."undeclared-module-baseline", res."first-load"."undeclared-module-class",
+            mode + ": an undeclared library module loaded first by a PO_NO_NETWORK loader is treated as by a "
+            "PO_NO_UNCONTROLLED_APIS loader");
+
+        hash<string, string> base = res.uncontrolled;
+        hash<string, string> none = res.none;
+        foreach string path in (BaselineRefused) {
+            assertRegex("^\"[A-Z-]+\"$", base{path}, mode + ": baseline refuses " + path);
+            assertNeq(base{path}, none{path}, mode + ": no restriction allows " + path);
+            assertNRegex("ERROR|EXCEPTION|INSTANTIATION|INVALID", none{path}, mode + ": no restriction allows " + path);
+        }
+        foreach string path in (BaselineAllowed) {
+            assertEq(none{path}, base{path}, mode + ": baseline allows " + path);
+        }
+        # qore#7860: a Program that library code creates while restricted code is on the call stack takes the
+        # restrictions of that code, so the uncontrolled API in it is refused for each class as for the baseline
+        foreach string path in (Depends7860) {
+            assertRegex("^\"[A-Z-]+\"$", base{path}, mode + ": baseline refuses " + path);
+            assertEq("42", none{path}, mode + ": no restriction allows " + path);
+            foreach string opt in (Classes) {
+                assertEq(base{path}, res{opt}{path}, sprintf("%s: %s %s as PO_NO_UNCONTROLLED_APIS (qore#7860)",
+                    mode, opt, path));
+            }
+        }
+        foreach string opt in (Classes) {
+            # the probe module enforces nothing: each class gives the results of the baseline
+            foreach string path in (ProbePaths) {
+                assertEq(base{path}, res{opt}{path}, sprintf("%s: %s %s as PO_NO_UNCONTROLLED_APIS", mode, opt, path));
+            }
+            # FsProbe enforces FILESYSTEM
+            foreach string path in (FsPaths) {
+                assertEq(opt == "filesystem" ? none{path} : base{path}, res{opt}{path},
+                    sprintf("%s: %s %s (enforces FILESYSTEM)", mode, opt, path));
+            }
+            # the enforcing module enforces FILESYSTEM and NETWORK
+            foreach string path in (EnfPaths) {
+                assertEq(opt == "external-process" ? base{path} : none{path}, res{opt}{path},
+                    sprintf("%s: %s %s (enforces FILESYSTEM and NETWORK)", mode, opt, path));
+            }
+        }
+        # process and thread control are not classes (decision D1)
+        foreach string path in (keys none) {
+            assertEq(none{path}, res."process-control"{path}, mode + ": PO_NO_PROCESS_CONTROL " + path);
+            # a thread cannot be started with PO_NO_THREAD_CONTROL
+            if (path != "background") {
+                assertEq(none{path}, res."process-thread-control"{path},
+                    mode + ": PO_NO_PROCESS_CONTROL | PO_NO_THREAD_CONTROL " + path);
+            }
+        }
+        # the mapper Programs of Qorus: refused under the current set of classes (decision-dependent)
+        foreach string path in (MapperRefused) {
+            assertEq(base{path}, res."qorus-mapper"{path}, mode + ": the Qorus mapper case " + path);
+        }
+    }
+
+    #! a compiled (AOT) module that uses an uncontrolled API is refused to a loader restricted from a class, as its
+    #! source is (qore#7832); its image records the domain, not the classes, so every class refuses it
+    aotModuleTest() {
+        TmpDir dir("qore-uncontrolled-classes-aot-");
+        string source = dir.path + DirSep + "UncontrolledClassesAot.qm";
+        string qmod = dir.path + DirSep + "UncontrolledClassesAot.qmod";
+        File f();
+        f.open2(source, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write("%modern
+%requires uncontrolledprobe
+module UncontrolledClassesAot {
+    version = \"1.0\";
+    desc = \"test\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+public auto sub aot_value() { return (new UncontrolledProbe::Probe()).value(); }
+");
+        f.close();
+        string loader = dir.path + DirSep + "loader.q";
+        f.open2(loader, O_WRONLY | O_CREAT | O_TRUNC);
+        # the module's directory is prepended to the module path of the loader's Program, so the module is not library
+        # code and takes the restrictions of the Program that loads it first (qore#6874)
+        f.write("%modern\n%prepend-module-path " + dir.path + "\n");
+        f.write("Program p(PO_NEW_STYLE | ARGV[0].toInt());
+try {
+    p.parse(\"%requires UncontrolledClassesAot\nauto sub t() { return aot_value(); }\", \"loader\");
+    printf(\"%y\\n\", p.callFunction(\"t\"));
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"%s\\n\", ex.err);
+}
+");
+        f.close();
+        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s",
+            libqore_dir, libqore_dir, libqore_dir, ENV.QORE_MODULE_DIR ?? "");
+        hash<string, int> opts = {
+            "uncontrolled": PO_NO_UNCONTROLLED_APIS,
+            "filesystem": PO_NO_FILESYSTEM,
+            "network": PO_NO_NETWORK,
+            "external-process": PO_NO_EXTERNAL_PROCESS,
+            "process-control": PO_NO_PROCESS_CONTROL,
+            "none": 0,
+        };
+        # the source form
+        hash<string, string> src;
+        foreach hash<auto> i in (opts.pairIterator()) {
+            src{i.key} = trim(backquote(sprintf("%s %s -b %s %d 2>&1", env, qore_bin, loader, i.value)));
+        }
+        assertEq("42", src.none);
+        assertEq("42", src."process-control");
+        assertNeq("42", src.uncontrolled);
+        foreach string opt in (Classes) {
+            assertEq(src.uncontrolled, src{opt}, "source: " + opt);
+        }
+
+        string out = backquote(sprintf("%s %s -b --compile-module --strip-source --output %s %s 2>&1", env,
+            qore_bin, qmod, source));
+        if (!is_file(qmod)) {
+            testSkip("the module could not be compiled (AOT compilation unavailable?): " + out);
+        }
+        unlink(source);
+        hash<string, string> aot;
+        foreach hash<auto> i in (opts.pairIterator()) {
+            aot{i.key} = trim(backquote(sprintf("%s %s -b %s %d 2>&1", env, qore_bin, loader, i.value)));
+        }
+        assertEq("42", aot.none);
+        assertEq("42", aot."process-control");
+        # a PO_NO_UNCONTROLLED_APIS loader cannot load native code from outside the module path at all
+        # (LOAD-MODULE-ERROR); a loader with a restriction class may, and is refused the image, which uses the domain
+        assertNeq("42", aot.uncontrolled);
+        foreach string opt in (Classes) {
+            assertEq("AOT-MODULE-RESTRICTED", aot{opt}, "AOT: " + opt);
+        }
+    }
+}
+
+#! a %Qore class that inherits a builtin class that enforces FILESYSTEM
+class FsChild inherits UncontrolledProbe::FsProbe {
+}
+
+#! a %Qore class that inherits a builtin class that enforces nothing
+class ProbeChild inherits UncontrolledProbe::Probe {
+}

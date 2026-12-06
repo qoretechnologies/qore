@@ -613,26 +613,30 @@ static int check_background_creator(const ResolvedCallReferenceNodeIntern* r, Ex
 
 //! returns the effective parse options that a reference created now by the code of \a pgm, the thread's current
 //! Program, records as its creator's (see ResolvedCallReferenceNodeIntern::captureCreatorParseOptions())
-static QoreParseOptions qore_current_creator_parse_options(ThreadData* td, const QoreProgram* pgm) {
-    QoreParseOptions po = runtime_get_effective_parse_options_for(td, pgm);
+static QoreCallRefCreatorOptions qore_current_creator_parse_options(ThreadData* td, const QoreProgram* pgm) {
+    QoreCallRefCreatorOptions rv;
+    rv.po = rv.class_po = runtime_get_effective_parse_options_for(td, pgm);
     // a reference that module code creates while it runs with the restrictions of a sandboxed caller runs with the
     // permissions of that code, which uses the domains that its module declares (see
     // qore_relieve_module_declared_domains()); only module code runs with the module's override, so a reference that
     // the caller's code creates to the module's code is not relieved (the caller's code clears the module's
     // override); the Program running the code is tested, not the Program of the reference, which is the object's for
-    // a method reference
+    // a method reference.  The options before the relief are kept for the restriction classes of uncontrolled APIs,
+    // which a class that the module declares does not lift (qore#7832)
     if (pgm && runtime_get_module_call_program(td) == pgm) {
-        po = qore_relieve_module_declared_domains(po, pgm);
+        rv.po = qore_relieve_module_declared_domains(rv.po, pgm);
     }
-    return po;
+    return rv;
 }
 
 void ResolvedCallReferenceNodeIntern::captureCreatorParseOptions() {
     ThreadData* td = qore_get_thread_data();
     const QoreProgram* pgm = runtime_get_program(td);
-    creator_po = qore_current_creator_parse_options(td, pgm);
+    creator = qore_current_creator_parse_options(td, pgm);
     has_creator_po = true;
     creator_non_module = pgm && !qore_program_is_module_inline(pgm);
+    // only the code of a module's Program has the relief
+    assert(!creator_non_module || creator.po == creator.class_po);
     // the run-time call reference classes call this from their constructors, when the reference is complete: a
     // reference to library module code records the restrictions of the code that creates it (qore#6520)
     qore_capture_call_reference_origin(this, getOriginCodeProgram());
@@ -661,7 +665,7 @@ bool ResolvedCallReferenceNodeIntern::creatorContextIsCurrent(ThreadData* td, co
         return true;
     }
     return creator_non_module == (pgm && !qore_program_is_module_inline(pgm))
-        && creator_po == qore_current_creator_parse_options(td, pgm);
+        && creator == qore_current_creator_parse_options(td, pgm);
 }
 
 int ResolvedCallReferenceNodeIntern::checkBackgroundCreator(ExceptionSink* xsink) const {
@@ -935,12 +939,13 @@ static int check_call_reference_domain(const QoreProgramLocation* loc, QoreParse
         return 0;
     }
     QoreParseOptions denied = qore_program_private::parseDeniedDomains(parse_context.pgm, dom,
-        f->parseGetUniqueDeclaredDomain());
+        f->parseGetUniqueDeclaredDomain(), f->parseGetUniqueImpliedDomain());
     if (!denied) {
         return 0;
     }
-    parse_error(*loc, "parse options do not allow a call reference to method '%s::%s()'; functional domain: %s",
-        m->getClass()->getName(), m->getName(), qore_describe_source_domains(denied.getLo()).c_str());
+    parse_error(*loc, "parse options do not allow a call reference to method '%s::%s()'; functional domain: %s%s",
+        m->getClass()->getName(), m->getName(), qore_describe_source_domains(denied.getLo()).c_str(),
+        qore_uncontrolled_api_denial_note(denied.getLo() & ~dom).c_str());
     return -1;
 }
 
@@ -3182,9 +3187,10 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
     }
 
     // check class capabilities against parse options
-    if (qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain())) {
-        parse_error(*loc, "class '%s' implements capabilities that are not allowed by current parse options",
-            qc->getName());
+    if (QoreParseOptions denied = qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain(),
+            qore_class_private::get(*qc)->getUncontrolledApiImpliedDomain())) {
+        parse_error(*loc, "class '%s' implements capabilities that are not allowed by current parse options%s",
+            qc->getName(), qore_uncontrolled_api_denial_note(denied.getLo() & ~qc->getDomain()).c_str());
         return -1;
     }
 

@@ -18646,6 +18646,9 @@ bool QoreAOTBinaryDeserializer::deserializeClasses(std::string& error) {
         // by the namespace (QoreClass destructor is protected)
         QoreClass* qc = new QoreClass(name, path, domain);
         qore_class_private* priv = qore_class_private::get(*qc);
+        // a user class has the uncontrolled-API domain of the image only from its parent classes, which decide the
+        // restriction classes that it is refused (qore#7832)
+        priv->own_uncontrolled = false;
         priv->loc = getBlobLocation();
         // Older records and embedded foreign classes do not attest a declaration in this Program.
         priv->declaration_owner_known = (flags & QORE_AOT_CLASS_DECLARED_BY_PROGRAM) != 0;

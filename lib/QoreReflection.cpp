@@ -609,11 +609,30 @@ static QORE_INTERN_ALWAYS_INLINE QoreValue qore_reflection_function_impl(Lexical
     // Keep domain errors ahead of the Program-access error for a builtin that the caller already cannot use.
     bool caller_refused = false;
     int64 dom = variant ? variant->getDomain() : external.getDomain();
-    if (!caller.allowsDomain(dom, pgm, &caller_refused)) {
+    // a fixed variant of an uncontrolled API is refused for the restriction classes that its runtime does not enforce,
+    // as in a call (the evaluation does not check it again; a variant resolved at run time is checked when it is
+    // resolved, qore#7832): by the caller's options, and by the target Program as the builtins check the code of a
+    // Program (a library module's Program trusted with uncontrolled APIs does not refuse its own classes)
+    const int64 implied = variant ? qore_variant_uncontrolled_api_refused_classes(*variant) : 0;
+    bool allowed = caller.allowsDomain(dom, pgm, &caller_refused);
+    if (allowed && implied) {
+        if (!caller.allowsDomain(implied, nullptr)) {
+            allowed = false;
+            caller_refused = true;
+        } else if (pgm && qore_program_refuses_uncontrolled_apis(pgm,
+                QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & ~implied)) {
+            allowed = false;
+            caller_refused = false;
+        }
+    }
+    dom |= implied;
+    if (!allowed) {
+        const int64 denied = qore_reflection_denied_domains(caller, dom, pgm);
         xsink->raiseException("INVALID-FUNCTION-ACCESS", "%s do not allow access to function '%s(%s)'; "
-            "functional domain: %s", caller_refused ? "parse options" : "the parse options of the Program it was "
+            "functional domain: %s%s", caller_refused ? "parse options" : "the parse options of the Program it was "
             "found in", external.getName(), variant ? variant->getSignatureText() : "...",
-            qore_describe_source_domains(qore_reflection_denied_domains(caller, dom, pgm)).c_str());
+            qore_describe_source_domains(denied).c_str(),
+            qore_uncontrolled_api_denial_note(variant ? denied & ~variant->getDomain() : 0).c_str());
         return QoreValue();
     }
     // Builtins can enter user code or construct Programs as well (for example create_object()), so every call

@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Uncontrolled APIs Are Refused to Code Restricted From Files, the Network or External Processes
+    Code with \c PO_NO_FILESYSTEM, \c PO_NO_NETWORK or \c PO_NO_EXTERNAL_PROCESS, or under a sandbox that allows
+    uncontrolled APIs without opening both files and the network (a new sandbox restricts both), is refused the APIs and
+    module commands of \c v8, \c python, \c jni and the device methods of \c ml as with \c PO_NO_UNCONTROLLED_APIS (see
+    @ref uncontrolled-api-restriction-classes; <a href="https://github.com/qoretechnologies/qore/issues/7832">7832</a>).
+
     @par Multiplying the Result of a Function Named deprecated
     When a call to a function named \c deprecated takes a string literal and is multiplied by a variable, put the
     call in parentheses, as in <tt>(deprecated("text")) * n</tt>, to distinguish it from the
@@ -1835,6 +1841,12 @@
     The @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" serialization flag rejects an object anywhere in the value with
     \c SERIALIZATION-ERROR before any code of its class runs, so the data never represents an object (see
     @ref serializable_data_only; <a href="https://github.com/qoretechnologies/qore/issues/7973">issue 7973</a>).
+
+    @par Module API for Runtimes That Enforce Restriction Classes
+    A module declares the restriction classes that its runtime enforces (\c qore_module_declare_enforced_domains(),
+    \c QoreClass::setEnforcedDomains(), additive in module API 2.4, \c QORE_HAVE_UNCONTROLLED_API_ENFORCEMENT) and
+    records its callers with \c QoreCallerRestrictionSnapshot (see @ref uncontrolled-api-restriction-classes;
+    <a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>).
 
     @par Direct Module Requirements in the Module Hash
     @ref Qore::get_module_hash() "get_module_hash()" reports the direct requirements of each module as

@@ -424,6 +424,11 @@ public:
 
     DLLLOCAL virtual bool isBuiltin() const = 0;
     DLLLOCAL virtual bool isUser() const = 0;
+    //! returns the restriction classes that the module declared that its runtime enforces (qore#7832); 0 for a user
+    //! module and for a binary module that declared none
+    DLLLOCAL virtual int64 getEnforcedDomains() const {
+        return 0;
+    }
     DLLLOCAL virtual QoreHashNode* getHash(bool with_filename = true) const = 0;
     DLLLOCAL virtual void issueModuleCmd(const QoreProgramLocation* loc, const QoreString& cmd, ExceptionSink* xsink)
         = 0;
@@ -1885,6 +1890,15 @@ public:
 
     DLLLOCAL QoreHashNode* getHash(bool with_filename = true) const override;
 
+    DLLLOCAL int64 getEnforcedDomains() const override {
+        return enforced_dom;
+    }
+
+    //! records the restriction classes that the module declared in its init function (qore#7832)
+    DLLLOCAL void setEnforcedDomains(int64 dom) {
+        enforced_dom = dom;
+    }
+
     DLLLOCAL const void* getPtr() const {
         return dlptr;
     }
@@ -1914,6 +1928,9 @@ protected:
     //! true if the parse command handler honors the restrictions of the code that issues a command (see
     //! QoreModuleInfo::cmd_caller_aware)
     bool cmd_caller_aware;
+    //! the restriction classes that the module declared in its init function (qore_module_declare_enforced_domains(),
+    //! qore#7832); set once before the module is registered
+    int64 enforced_dom = 0;
     //! The sink outlives its metadata holder, including constructor failure cleanup.
     ExceptionSink info_xsink;
     ReferenceHolder<QoreHashNode> info;

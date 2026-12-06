@@ -2315,6 +2315,8 @@ static void mark_static_system_namespace_decls(QoreNamespace& ns) {
 
 // sets up the root namespace
 StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root_ns_private(this)) {
+    // the library's own builtins run no foreign code: they enforce every restriction class (qore#7832)
+    QoreModuleEnforcementDefaultHelper enforcement(QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS);
     // every write to a root namespace holds its runtime namespace write lock; no other thread exists yet, so it is
     // never contended here
     RuntimeNamespaceWriteLocker init_lock(*this);
@@ -4138,8 +4140,9 @@ AbstractCallReferenceNode* qore_root_ns_private::parseResolveCallReferenceIntern
             parseWarnAmbiguousFunctionCall(fr->loc, fname, fe);
         }
         // check parse options to see if access is allowed
-        QoreParseOptions denied = qore_program_private::parseDeniedDomains(getProgram(),
-            fe->getFunction()->parseGetUniqueFunctionality(), fe->getFunction()->parseGetUniqueDeclaredDomain());
+        const int64 fdom = fe->getFunction()->parseGetUniqueFunctionality();
+        QoreParseOptions denied = qore_program_private::parseDeniedDomains(getProgram(), fdom,
+            fe->getFunction()->parseGetUniqueDeclaredDomain(), fe->getFunction()->parseGetUniqueImpliedDomain());
         if (!denied) {
             ResolvedCallReferenceNode* ref = fe->makeCallReference(fr->loc);
             // the explicit type arguments of \f<T>() instantiate the function when the reference is called
@@ -4153,8 +4156,9 @@ AbstractCallReferenceNode* qore_root_ns_private::parseResolveCallReferenceIntern
             }
             return ref;
         }
-        parse_error(*fr->loc, "parse options do not allow access to function '%s'; functional domain: %s", fname,
-            qore_describe_source_domains(denied.getLo()).c_str());
+        parse_error(*fr->loc, "parse options do not allow access to function '%s'; functional domain: %s%s", fname,
+            qore_describe_source_domains(denied.getLo()).c_str(),
+            qore_uncontrolled_api_denial_note(denied.getLo() & ~fdom).c_str());
     } else { // cannot find function, throw exception
         parse_error(*fr->loc, "reference to function '%s()' cannot be resolved", fname);
     }

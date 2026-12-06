@@ -271,7 +271,12 @@ string sub caller_in(Program p, string func) {
 {
     Program a = make_program();
     SandboxManager sm();
+    # a sandbox that trusts the code with uncontrolled APIs also allows the file system and the
+    # network: a policy that restricts them refuses the uncontrolled APIs whose modules do not
+    # enforce them (qore#7832 step 1, David's decision of 2026-11-28)
     sm.setUncontrolledApiPolicy(True);
+    sm.setFilesystemDefaultPolicy(True);
+    sm.setNetworkDefaultPolicy(True);
     a.setSandboxManager(sm);
     printf("50 trusting sandbox, record:   %s | %s\n", issue_in(a, "cmdctxaware", "record"), history("cmdctxaware"));
     printf("51 trusting sandbox, code:     %s\n", issue_in(a, "cmdctxaware", "code"));
@@ -294,7 +299,12 @@ string sub child_of(*SandboxManager sm) {
 {
     printf("54 child of restricted code:     %s\n", child_of(new SandboxManager()));
     SandboxManager trusting();
+    # a sandbox that trusts the code with uncontrolled APIs also allows the file system and the
+    # network: a policy that restricts them refuses the uncontrolled APIs whose modules do not
+    # enforce them (qore#7832 step 1, David's decision of 2026-11-28)
     trusting.setUncontrolledApiPolicy(True);
+    trusting.setFilesystemDefaultPolicy(True);
+    trusting.setNetworkDefaultPolicy(True);
     printf("55 child of trusting sandbox:    %s\n", child_of(trusting));
 }
 
@@ -302,7 +312,12 @@ string sub child_of(*SandboxManager sm) {
 {
     Program n = make_program(PO_NO_UNCONTROLLED_APIS);
     SandboxManager sm();
+    # a sandbox that trusts the code with uncontrolled APIs also allows the file system and the
+    # network: a policy that restricts them refuses the uncontrolled APIs whose modules do not
+    # enforce them (qore#7832 step 1, David's decision of 2026-11-28)
     sm.setUncontrolledApiPolicy(True);
+    sm.setFilesystemDefaultPolicy(True);
+    sm.setNetworkDefaultPolicy(True);
     n.setSandboxManager(sm);
     printf("56 trusting sandbox, no-uncontrolled: %s | %s\n", issue_in(n, "cmdctxaware", "record"),
         history("cmdctxaware"));

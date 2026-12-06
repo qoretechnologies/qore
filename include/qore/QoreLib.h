@@ -774,6 +774,10 @@ DLLEXPORT const char* tz_get_region_name(const AbstractQoreZoneInfo* tz);
 #define QORE_OPT_UNIX_FILEMGT            "unix file management"
 //! options: deterministic garbage collection
 #define QORE_OPT_DETERMINISTIC_GC        "deterministic GC"
+//! option: code restricted from files, the network or external processes is refused uncontrolled APIs (qore#7832)
+/** @since %Qore 3.0
+*/
+#define QORE_OPT_UNCONTROLLED_API_RESTRICTION_CLASSES "uncontrolled API restriction classes"
 //! option: round() function available
 #define QORE_OPT_FUNC_ROUND              "round()"
 //! option: timegm() function available

@@ -1192,6 +1192,14 @@ int qore_program_private::checkCallerParseRestrictions(ExceptionSink* xsink) {
     if (!restrictions) {
         return 0;
     }
+    // the Program of a library module that its header trusts with uncontrolled APIs is relieved of the restriction
+    // classes of uncontrolled APIs that it has; code that restricted code has parsed in it would get that relief, so
+    // the classes of the calling code count as PO_NO_UNCONTROLLED_APIS, which such a Program does not have
+    // (qore#7832)
+    if ((module_trusted_dom & QDOM_UNCONTROLLED_API)
+            && (restrictions.getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)) {
+        restrictions |= QoreParseOptions(PO_NO_UNCONTROLLED_APIS);
+    }
     // the check and the lock are one step with the changes of the options that are checked against the lock: the
     // write lock before po_mutex (see po_mutex)
     std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());

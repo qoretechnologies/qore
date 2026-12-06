@@ -354,6 +354,11 @@ const qore_option_s qore_option_list_l[] = {
      QO_OPTION,
      true
    },
+   { QORE_OPT_UNCONTROLLED_API_RESTRICTION_CLASSES,
+     "HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES",
+     QO_OPTION,
+     true
+   },
    { QORE_OPT_SHA,
      "HAVE_SHA",
      QO_ALGORITHM,
