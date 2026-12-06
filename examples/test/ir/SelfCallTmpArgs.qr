@@ -1,0 +1,166 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# the self calls (m()) that the IR interpreter makes with the arguments it evaluated, without a copy of the call node
+# where it can (SelfFunctionCallNode::tryEvalTmpArgs(), #5578), and through a copy otherwise; the output must be the
+# AST interpreter's (SelfCallTmpArgs.qtest)
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%allow-weak-references
+
+class Item {
+    public {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    destructor() {
+        printf("dtor %s\n", name);
+    }
+}
+
+class Base {
+    public {
+        string tag = "base";
+    }
+
+    # an unqualified self call of a method that a derived class overrides: the object's class decides
+    string describe(int n) {
+        return sprintf("%s:%s:%d", tag, kind(n), depth(n));
+    }
+
+    string kind(int n) {
+        return "base-kind-" + n;
+    }
+
+    # a recursion of a method through self calls on an object of a derived class (the fast path declines)
+    int depth(int n) {
+        return n ? depth(n - 1) + 1 : 0;
+    }
+
+    # an inherited method that the derived class does not override
+    string inherited(string s) {
+        return helper(s, s.size());
+    }
+
+    private string helper(string s, int n) {
+        return sprintf("helper(%s,%d)", s, n);
+    }
+
+    # a method with variants matched at run time from the type of an untyped argument
+    string over(int i) {
+        return "int:" + i;
+    }
+
+    string over(string s) {
+        return "string:" + s;
+    }
+
+    string callOver(auto v) {
+        return over(v);
+    }
+
+    # a reference argument: the callee assigns the caller's variable
+    string byRef() {
+        string v = "old";
+        setRef(\v, "new");
+        return v;
+    }
+
+    setRef(reference<string> r, string val) {
+        r = val;
+    }
+
+    # the callee returns the object of a weak reference that it holds: the caller gets a strong reference (a method
+    # returns no weak reference itself; its return converts it)
+    *Item weakResult(Item strong) {
+        return keepWeak(strong);
+    }
+
+    *Item keepWeak(Item i) {
+        *Item w := i;
+        return w;
+    }
+
+    # an exception in the callee: the temporary arguments are released, and the error reaches the caller
+    string throwing() {
+        try {
+            raise(new Item("arg1"), "x");
+        } catch (hash<ExceptionInfo> ex) {
+            return "caught " + ex.err;
+        }
+        return "not caught";
+    }
+
+    raise(Item i, string s) {
+        throw "SELF-CALL-ERROR", sprintf("%s %s", i.name, s);
+    }
+
+    # a call of a method of the object after the object has been deleted, with a variant matched at run time (the IR
+    # interpreter raises the error before the call, in its check of the call's target)
+    string afterDelete() {
+        delete self;
+        auto v = 1;
+        try {
+            return over(v);
+        } catch (hash<ExceptionInfo> ex) {
+            return "deleted: " + ex.err;
+        }
+    }
+
+    # calls that only a copy of the node makes: copy(), a scoped call and a named call
+    string scoped(int n) {
+        return Base::kind(n);
+    }
+
+    string named() {
+        return helper(n: 7, s: "nm");
+    }
+
+    copy() {
+        tag = "copied";
+    }
+
+    Base dup() {
+        return copy();
+    }
+}
+
+class Derived inherits Base {
+    constructor() {
+        tag = "derived";
+    }
+
+    string kind(int n) {
+        return "derived-kind-" + n;
+    }
+}
+
+for (int i = 0; i < 3; ++i) {
+    Derived d();
+    printf("== round %d ==\n", i);
+    printf("%s\n", d.describe(i + 2));
+    printf("%s\n", d.inherited("abc"));
+    printf("%s %s\n", d.callOver(5), d.callOver("five"));
+    printf("%s\n", d.byRef());
+    Item it("w" + i);
+    *Item r = d.weakResult(it);
+    printf("weak %y\n", r.name);
+    delete r;
+    remove it;
+    printf("%s\n", d.throwing());
+    printf("%s\n", d.scoped(i));
+    printf("%s\n", d.named());
+    Base c = d.dup();
+    printf("dup %s %s\n", c.tag, c.className());
+    Base b();
+    printf("%s\n", b.describe(i));
+    printf("%s\n", d.afterDelete());
+    # an object of the class of the call
+    printf("%s\n", b.afterDelete());
+}
+printf("done\n");

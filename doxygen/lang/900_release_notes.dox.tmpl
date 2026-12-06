@@ -1682,6 +1682,11 @@
     @ref False "False" opts out (see @ref restclient_service_tls).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Pinned Paths for Binary Modules
+    Binary modules can pin a path checked with the sandbox filesystem policy and create, write, rename and remove files
+    through it, so that a link swapped into the path after the check is not followed (see
+    @ref interruptible_io_pinned_paths; <a href="https://github.com/qoretechnologies/qore/issues/8548">issue 8548</a>).
+
     @par Data Provider Request Observation
     @ref DataProvider::AbstractDataProvider::doRequestObserved() "Data providers" can report the effective request
     and outcome of a single call, with sensitive fields redacted.
@@ -1746,6 +1751,12 @@
     \c HASH-KEY-ERROR for a missing element instead of returning @ref nothing, and @ref <list>::get() "<list>::get()"
     and @ref <hash>::get() "<hash>::get()" return a default value instead (see @ref hash_key_presence;
     <a href="https://github.com/qoretechnologies/qore/issues/2703">issue 2703</a>).
+
+    @par Fail-Closed Attestation of the Host Context
+    Host services check with @ref Qore::HostAttestation "HostAttestation" that their caller runs for the host, and with
+    @ref Qore::SandboxManager::isCallChainFreeOfRestrictedCode() "SandboxManager::isCallChainFreeOfRestrictedCode()"
+    that no restricted code is on its call chain; for C++: \c qore_check_host_attestation(), \c qore/QoreEmbedding.h and
+    \c QoreForeignRuntimeFrameHelper (<a href="https://github.com/qoretechnologies/qore/issues/8257">issue 8257</a>).
 
     @par Integer Bit Length and Bit Count
     @ref <int>::bitLength() "<int>::bitLength()" and @ref <int>::bitCount() "<int>::bitCount()" return the minimal
@@ -2659,6 +2670,11 @@
     \c qore_module_dependencies_isolated() tells it whether it was (\c _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES;
     <a href="https://github.com/qoretechnologies/qore/issues/8402">issue 8402</a>).
 
+    @par Environment of the AOT Compile of a User Module
+    Projects that build user modules with the %Qore CMake macros can give the \c qcc compile of each module an
+    environment and dependencies of its own (@ref aot_module_compile_env;
+    <a href="https://github.com/qoretechnologies/qore/issues/8654">issue 8654</a>).
+
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
       @ref Qore::ParseOptions, which holds all 128 option bits; the constants of options beyond bit 63 are \c 0
@@ -2982,6 +2998,8 @@
       - a message can be logged as it is, with no formatting, with
         @ref Qore::Logger::Logger::logPreformatted() "Logger::logPreformatted()"
         (<a href="https://github.com/qoretechnologies/qore/issues/3420">issue 3420</a>)
+      - @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper" masks everything that it logs
+        (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
       - see @ref logger_v1_1 for all changes
 
     - @ref mailmessageintro "MailMessage" module
@@ -3118,6 +3136,10 @@
       - OAuth2 client credentials that trusted code supplies can be sealed into a client: they are used for its token
         requests but never given out (see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials";
         <a href="https://github.com/qoretechnologies/qore/issues/7248">issue 7248</a>)
+      - a client can mask secret URL path segments in its logs and exceptions
+        (@ref RestClient::RestClient::setUrlPathMask() "RestClient::setUrlPathMask()",
+        @ref RestClientIo::RestClientIo::setUrlPathMask() "RestClientIo::setUrlPathMask()";
+        <a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
       - see @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
@@ -3628,6 +3650,20 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - Server-Sent Events streams are always sent in UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the
+      \c Accept-Charset of the request; an HTTP/1.x stream whose event could not be converted to the socket's encoding
+      ended without an error (see @ref httpserverasyncio_sse_encoding)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8793">issue 8793</a>)
+
+    - a PostgreSQL foreign constraint that references a partitioned table was described with the rows that PostgreSQL
+      adds for the referenced partitions as foreign constraints of their own, so that aligning an unchanged table
+      dropped them (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8773">issue 8773</a>)
+
+    - a PostgreSQL <tt>UPDATE OF</tt> trigger was described with the columns of every trigger of its name in the
+      schema, such as its clones on partitions (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8775">issue 8775</a>)
+
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
       rejected (<a href="https://github.com/qoretechnologies/qore/issues/8610">issue 8610</a>)
@@ -3649,6 +3685,10 @@
       (<tt>--exec-mode =jit</tt>, see @ref cmdline_option_values) no longer aborts the process with an invalid free
       (<a href="https://github.com/qoretechnologies/qore/issues/8528">issue 8528</a>)
 
+    - the @ref serversenteventclientintro "ServerSentEventClient" module reads a response with \c Content-Encoding in
+      several field lines as one with the values joined in one line, where it raised \c RUNTIME-TYPE-ERROR (see
+      @ref httputil_message_fields; <a href="https://github.com/qoretechnologies/qore/issues/8720">issue 8720</a>)
+
     - long options after short options and blanks in one argument of the \c qore command line, as a \c #! line gives
       them, are recognized, and a word there that does not start with \c - (<tt>-b G</tt>, formerly read as
       <tt>-b -G</tt>) is an error (see @ref cmdline_grouped_options)
@@ -3665,10 +3705,10 @@
     - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
       path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
 
-    - @ref Qore::backquote() "backquote()" and the @ref backquote_operator "backquote operator" no longer hang when
-      another thread starts a process while the command runs: the pipe of the output and the other descriptors that
-      the library creates for its work are close-on-exec
-      (<a href="https://github.com/qoretechnologies/qore/issues/8641">issue 8641</a>)
+    - @ref Qore::backquote() "backquote()" and the @ref backquote_operator "backquote operator" no longer wait for
+      programs that other threads start while the command runs: the descriptors that the library creates are not
+      inherited (<a href="https://github.com/qoretechnologies/qore/issues/8567">issue 8567</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8641">issue 8641</a>)
 
     - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
       @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an

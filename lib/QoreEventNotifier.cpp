@@ -83,27 +83,28 @@ std::atomic<void (*)(QoreEventNotifier* notifier)> QoreEventNotifier::dbg_in_use
 std::atomic<void (*)(QoreEventNotifier* notifier)> QoreEventNotifier::dbg_close_wait_hook{nullptr};
 #endif
 
-#ifndef __linux__
+#ifdef DEBUG
+std::atomic<void (*)(int fd)> QoreEventNotifier::dbg_create_hook{nullptr};
+
+//! Calls the debug hook of the creation of a notifier's descriptor, before the descriptor is set up
+static void qore_event_notifier_dbg_created(int fd) {
+    if (void (*hook)(int) = QoreEventNotifier::dbg_create_hook.load(std::memory_order_acquire)) {
+        hook(fd);
+    }
+}
+#endif
+
+#if !defined(__linux__) && !defined(DARWIN)
 //! Creates a non-blocking, close-on-exec pipe; returns 0 on success, -1 on error (exception raised)
+/** The ends are close-on-exec from their creation where the system has \c pipe2() (qore#8568)
+*/
 static int qore_event_notifier_make_pipe(int (&fds)[2], ExceptionSink* xsink) {
-    // close-on-exec atomically where the system has pipe2() (q_pipe_cloexec(), qore#8641)
-    if (q_pipe_cloexec(fds) < 0) {
+    if (qore_pipe_cloexec(fds, true)) {
         xsink->raiseErrnoException("EVENT-NOTIFIER-ERROR", errno, "pipe() failed");
         return -1;
     }
-
-    for (int fd : fds) {
-        // Set both ends to non-blocking
-        int flags = fcntl(fd, F_GETFL);
-        if (flags >= 0) {
-            fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-        }
-        // Set close-on-exec
-        fcntl(fd, F_SETFD, FD_CLOEXEC);
-    }
-#ifdef DARWIN
-    // Prevent SIGPIPE on write to closed pipe (macOS-specific)
-    fcntl(fds[1], F_SETNOSIGPIPE, 1);
+#ifdef DEBUG
+    qore_event_notifier_dbg_created(fds[0]);
 #endif
     return 0;
 }
@@ -114,20 +115,46 @@ QoreEventNotifier::QoreEventNotifier(ExceptionSink* xsink) {
     // Linux: use eventfd for efficient signaling
     // EFD_NONBLOCK: non-blocking reads
     // EFD_CLOEXEC: close on exec (security best practice)
-    int nfd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    // never on a standard descriptor number (qore#8540)
+    int nfd = qore_move_internal_descriptor(eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC));
     if (nfd < 0) {
         xsink->raiseErrnoException("EVENT-NOTIFIER-ERROR", errno, "eventfd() failed");
         return;
     }
+#ifdef DEBUG
+    qore_event_notifier_dbg_created(nfd);
+#endif
     notify_fd.store(nfd, std::memory_order_release);
     initPollFdRef(nfd);
-#else
-#ifdef DARWIN
+#elif defined(DARWIN)
     // macOS: allocate unique identifier for EVFILT_USER optimization
     // The actual kqueue binding happens later via bindToKqueue()
     user_ident = next_ident.fetch_add(1, std::memory_order_relaxed);
+    // the notifier's own kqueue with an EVFILT_USER event, which is polled when the notifier is not bound to the
+    // kqueue of an event loop: unlike the ends of a pipe, which macOS can only make close-on-exec after it has created
+    // them, a kqueue is never inherited by the programs that another thread starts meanwhile (qore#8568)
+    // never on a standard descriptor number (qore#8540)
+    int kq = qore_move_internal_descriptor(kqueue());
+    if (kq < 0) {
+        xsink->raiseErrnoException("EVENT-NOTIFIER-ERROR", errno, "kqueue() failed");
+        return;
+    }
+#ifdef DEBUG
+    qore_event_notifier_dbg_created(kq);
 #endif
-    // a pipe: the fallback on macOS (used when not bound to kqueue), the mechanism on other platforms
+    struct kevent ev;
+    EV_SET(&ev, user_ident, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, nullptr);
+    struct timespec ts = {0, 0};
+    if (fcntl(kq, F_SETFD, FD_CLOEXEC) < 0 || kevent(kq, &ev, 1, nullptr, 0, &ts) < 0) {
+        int err = errno;
+        ::close(kq);
+        xsink->raiseErrnoException("EVENT-NOTIFIER-ERROR", err, "cannot set up the kqueue of the notifier");
+        return;
+    }
+    own_kq.store(kq, std::memory_order_release);
+    initPollFdRef(kq);
+#else
+    // a pipe on the other platforms
     int fds[2];
     if (qore_event_notifier_make_pipe(fds, xsink)) {
         return;
@@ -189,14 +216,17 @@ void QoreEventNotifier::closeFd() {
         polled = std::move(poll_fd_ref);
 #ifdef __linux__
         notify_fd.store(-1, std::memory_order_release);
+#elif defined(DARWIN)
+        own_kq.store(-1, std::memory_order_release);
 #else
         pipe_fd[0].store(-1, std::memory_order_release);
 #endif
     }
     polled.reset();
-#ifndef __linux__
-    // Note (macOS): we don't need to explicitly remove the EVFILT_USER from kqueue as the EventLoop will handle
-    // that, or it will be auto-cleaned if the kqueue is closed; notify() does nothing once the notifier is closed.
+    // Note (macOS): we don't need to explicitly remove the EVFILT_USER from the kqueue of an event loop as the
+    // EventLoop will handle that, or it will be auto-cleaned if the kqueue is closed; notify() does nothing once the
+    // notifier is closed.
+#if !defined(__linux__) && !defined(DARWIN)
     int wfd = pipe_fd[1].exchange(-1, std::memory_order_acq_rel);
     if (wfd >= 0) {
         ::close(wfd);
@@ -248,11 +278,22 @@ void QoreEventNotifier::notify() {
             if (rv >= 0) {
                 return;
             }
-            // kevent failed — fall through to pipe below
+            // kevent failed — fall through to the notifier's own kqueue below
         }
     }
-#endif
-    // pipe (the fallback path on macOS: not optimized, kq_fd not valid, or kevent failed): write a byte to signal
+    // the notifier's own kqueue (not optimized, kq_fd not valid, or kevent failed): trigger its EVFILT_USER event
+    int okq = own_kq.load(std::memory_order_acquire);
+    if (okq < 0) {
+        return;
+    }
+    struct kevent oev;
+    EV_SET(&oev, user_ident, EVFILT_USER, 0, NOTE_TRIGGER, 0, nullptr);
+    int orv;
+    do {
+        orv = kevent(okq, &oev, 1, nullptr, 0, nullptr);
+    } while (orv < 0 && errno == EINTR);
+#else
+    // pipe: write a byte to signal
     // If pipe is full, that's fine - there's already a pending notification
     int wfd = pipe_fd[1].load(std::memory_order_acquire);
     if (wfd < 0) {
@@ -264,6 +305,7 @@ void QoreEventNotifier::notify() {
         rc = ::write(wfd, &c, 1);
     } while (rc < 0 && errno == EINTR);
     // Ignore EAGAIN - pipe is full, notification is already pending
+#endif
 #endif
 }
 
@@ -301,7 +343,27 @@ void QoreEventNotifier::acknowledge(ExceptionSink* xsink) {
         // Nothing to do - the event is automatically acknowledged when returned from kevent()
         return;
     }
-#endif
+    int okq = own_kq.load(std::memory_order_acquire);
+    if (okq < 0) {
+        return;
+    }
+    // the notifier's own kqueue: receiving the EVFILT_USER event (EV_CLEAR) resets it
+    struct kevent oev[4];
+    struct timespec ts = {0, 0};
+    while (true) {
+        int orv = kevent(okq, nullptr, 0, oev, 4, &ts);
+        if (orv < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            xsink->raiseErrnoException("EVENT-NOTIFIER-ERROR", errno, "kevent() failed");
+            break;
+        }
+        if (orv < 4) {
+            break;
+        }
+    }
+#else
     int rfd = pipe_fd[0].load(std::memory_order_acquire);
     if (rfd < 0) {
         return;
@@ -324,6 +386,7 @@ void QoreEventNotifier::acknowledge(ExceptionSink* xsink) {
         }
         // Continue draining if we got data
     }
+#endif
 #endif
 }
 
@@ -352,7 +415,7 @@ int QoreEventNotifier::bindToKqueue(int kqueue_fd, ExceptionSink* xsink) {
     kq_fd.store(kqueue_fd, std::memory_order_relaxed);
     optimized.store(true, std::memory_order_release);
 
-    // Keep the fallback pipe open — notify() falls back to it if kevent() fails
+    // Keep the notifier's own kqueue — notify() falls back to it if kevent() fails
     // (e.g. during unbindFromKqueue race) or if kq_fd is momentarily stale.
 
     return 0;
@@ -365,7 +428,7 @@ void QoreEventNotifier::unbindFromKqueue() {
 
     // Set optimized to false first, then clear kq_fd - this ensures that
     // concurrent notify() calls will see optimized=false before kq_fd=-1
-    // and fall back to pipe (which we recreate below)
+    // and fall back to the notifier's own kqueue
     optimized.store(false, std::memory_order_release);
 
     int old_kq = kq_fd.exchange(-1, std::memory_order_relaxed);
@@ -380,7 +443,7 @@ void QoreEventNotifier::unbindFromKqueue() {
         kevent(old_kq, &ev, 1, nullptr, 0, &ts);
     }
 
-    // The fallback pipe is kept open for the lifetime of the notifier,
+    // The notifier's own kqueue is kept open for the lifetime of the notifier,
     // so no recreation is needed here.
 }
 #endif

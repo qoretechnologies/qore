@@ -256,6 +256,15 @@ public class AnthropicFileUploadDataProvider inherits AnthropicDataProviderCommo
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        # secret URL path segments of the client are masked in every exception that leaves this method, which sends
+        # its request through the connection manager rather than through the request methods of the client
+        # (qore#8799)
+        on_error {
+            *hash<ExceptionInfo> mex = rest ? rest.maskDiagnosticException($1) : NOTHING;
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         hash<auto> file = req.file;
         string filename = file.name ?? "upload";
         string mime_type = file.mime_type ?? "application/octet-stream";

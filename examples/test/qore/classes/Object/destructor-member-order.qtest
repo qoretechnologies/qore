@@ -33,7 +33,9 @@ class DestructorMemberOrderTest inherits QUnit::Test {
             + "exc-reassign-in-dtor: events=sentinel reassign-in-dtor,destructor reassign-in-dtor same_tid=True\n"
             + "exc-shared-before: events=destructor shared same_tid=True\n"
             + "exc-shared-after: events=sentinel shared same_tid=True\n"
-            + "exc-obj-cycle: premise=True count=2 sorted=destructor A,destructor B both_had_peer=True peer_alive_flags=True,False same_tid=True\n";
+            + "exc-obj-cycle: premise=True count=2 sorted=destructor A,destructor B both_had_peer=True "
+            + "peer_alive_flags=True,False same_tid=True\n"
+            + "inherit: events=destructor derived,destructor base,sentinel derived,sentinel base same_tid=True\n";
 
         const ExpectedJni =
             "jni-ok: hashCode_is_int=True\n"
@@ -76,7 +78,9 @@ class DestructorMemberOrderTest inherits QUnit::Test {
             assertEq(expected, out, sprintf("%s (%s)", tag, mode));
         }
         string ir_tier_cmd = sprintf("%s %s --exec-mode=tiered %s", lib_env, shQuote(qore_bin), shQuote(probe_path));
-        string ir_tier_out = ExecModeHarness::run_ir_tier(ir_tier_cmd);
+        # only stdout is compared, as in the modes above: the JVM of the jni probe writes a notice to stderr when
+        # JAVA_TOOL_OPTIONS is set, as the CI images set it
+        string ir_tier_out = ExecModeHarness::run_ir_tier_stdout(ir_tier_cmd);
         assertEq(expected, ir_tier_out, sprintf("%s (%s)", tag, ExecModeHarness::IRTierName));
     }
 

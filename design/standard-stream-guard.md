@@ -81,8 +81,15 @@ measures cover that case:
 - *At creation*: a descriptor that the library creates for restricted code never takes a standard number, and
   neither does a socket that it creates for any code once a sandbox was activated in the process.  Both helpers
   duplicate a descriptor numbered 0-2 above 2 (`F_DUPFD_CLOEXEC`, or `F_DUPFD` and `FD_CLOEXEC` where the system has
-  no `F_DUPFD_CLOEXEC`) and close the original; if the duplicate cannot be made, the original is closed too and the
-  creation fails (errno set), so they fail closed (`qore_move_from_standard_descriptor_intern()` in `lib/QoreFile.cpp`).
+  no `F_DUPFD_CLOEXEC`) and release the original; if the duplicate cannot be made, the original is closed and the
+  creation fails (errno set), so they fail closed (`q_std_move_dup()` in `lib/QoreFile.cpp`).  Once a sandbox was
+  activated in the process (`qore_standard_descriptors_reserved`), the standard number is not closed but given the
+  null device (`q_std_heal()`: the null device is opened, and `dup2()` puts it on the number, which the caller holds
+  until then, so that no other thread's descriptor can be replaced), as the activation does for a closed standard
+  descriptor; the descriptor is inherited by the programs that the process starts.  A standard descriptor that
+  became free after the activation (held across it by another thread, or closed by native code) is so filled again
+  by the next descriptor that the library creates on it, and no descriptor that a library or module creates
+  afterwards can take it.  If the null device cannot be put on it, the number is closed as before (qore#8540).
   - Sockets: `qore_move_from_standard_descriptor()` (`include/qore/intern/QoreLibIntern.h`) moves the descriptor when
     `qore_standard_descriptors_reserved` is set or the caller is restricted.  The flag is set when
     `qore_refill_standard_descriptors()` succeeds, and by `QoreProgram::setSandboxManager(sm)` when it sets the
@@ -91,22 +98,58 @@ measures cover that case:
     and so are the host's own sockets.  The callers are the socket helpers of
     `include/qore/intern/qore_socket_private.h` (`qore_socket_cloexec()`, `qore_socket_cloexec_nonblock()`,
     `qore_accept_cloexec()`, `qore_accept_nonblock()`), through which every socket of the library is created or
-    accepted: TCP, UDP and UNIX sockets, connect, bind and the port probes and reservations of a bind, `accept()` and
-    the accept poll operation, the HTTP/2 connections (on a Socket) and the UDP sockets of HTTP/3 and QUIC; the socket
-    of a QUIC connection migration (`lib/QuicPollOperations.cpp`) and the sockets of the resolver
-    (`QoreCaresSockets::asocket()` in `lib/QoreSocket.cpp`) call it directly.
+    accepted: TCP, UDP and UNIX sockets, connect, bind, `accept()` and the accept poll operation, the HTTP/2
+    connections (on a Socket) and the UDP sockets of HTTP/3 and QUIC.  The sockets that the library makes for itself
+    are internal descriptors (below): those of the resolver (`QoreCaresSockets::asocket()` in `lib/QoreSocket.cpp`),
+    of a QUIC connection migration (`lib/QuicPollOperations.cpp`), the probes of a port and the sockets that hold
+    ports for a bind (`qore_socket_cloexec_internal()`), and the accepted end of the connection that holds a port for
+    a bind on macOS (`qore_accept_cloexec_internal()`).
   - Files: `qore_qf_private::moveFromStandardDescriptor()` moves the descriptor only when the caller is restricted, as
     Files are opened in the thread of their caller.  `qore_qf_private::openFd()` (every policy-checked open:
     File::open(), open2(), the reopening methods, the file streams, named pipes, `q_open_policy_checked()`),
-    `qore_qf_private::openUnnamed()` (File::openUnnamed()) and `File::getPipe()` call it.  The duplicate shares the
+    `qore_qf_private::openUnnamed()` (File::openUnnamed()) and `File::getPipe()` call it (the pipe of
+    `File::getPipe()` is created with `q_pipe_cloexec()`, the same routine as `qore_pipe_cloexec()` without its
+    move: qore#8641).  The duplicate shares the
     open file description, so an unnamed file stays unnamed and File::linkUnnamed() links it through the moved
     descriptor.  Without it the File would be the process's standard stream for every Program from the moment it is
     opened (the standard I/O objects read and write that number), which no check of later method calls could undo.  A
     File of code that the rule allows keeps the lowest free descriptor, as before, also with a sandbox active: a host
     that puts a File on a standard number does so on purpose, and the File is refused to restricted code (*At call*).
+    Code under a manager opens a path after the policy has pinned it, and the descriptor of the pin, an internal
+    descriptor (below), takes a closed standard number first: once a sandbox was activated, it is moved and the null
+    device put on the number, so that such a File does not take it (qore#8540).
+  - Internal descriptors: `qore_move_internal_descriptor()` (`include/qore/intern/QoreLibIntern.h`) moves every
+    descriptor that the library creates for itself whenever it is numbered 0-2, whether a sandbox was activated or
+    not, as no such descriptor is ever meant to be a standard stream (qore#8540): the cancellation wakeup channels of
+    threads (`lib/thread.cpp`), the event notifiers (`lib/QoreEventNotifier.cpp`), the event loops' epoll and kqueue
+    descriptors (`lib/QoreEventLoop.cpp`), the eventfd and the ring of io_uring (`lib/QoreIoUring.cpp`: liburing
+    cannot give a ring another descriptor, so a ring created on a standard number is kept while another one is set up,
+    which then takes a higher number, and the kept ring's number is released as a moved descriptor's is; if no other
+    ring can be set up, io_uring is not used), the pipes that `qore_pipe_cloexec()` creates (the commands of
+    `backquote()`, the wakeup pipes of the systems without eventfd and kqueue), the resolver's sockets
+    (`QoreCaresSockets::asocket()`), the socket of a QUIC connection migration, the probes of a port and the sockets
+    that hold ports for a bind (`qore_socket_cloexec_internal()`, `qore_accept_cloexec_internal()`), the inert socket
+    of a UNIX socket path check, and the descriptors that the library opens and closes again while it works: time
+    zone files and directories, the descriptors with which a sandbox policy pins or checks a path
+    (`lib/QoreSandboxManager.cpp`, `q_path_is_readable()`, `is_writable()`, the UNIX socket and DBI path pins), parsed
+    source files and `%include` files (`qore_program_private::parseFile()`, `lib/scanner.lpp`), the files and
+    directories of module loading, the certificate and key files, the AOT and `qcc` files and the jobserver pipe, and
+    `/dev/tty`.  `FILE` and `DIR` streams are opened through
+    `qore_fopen_internal()` and `qore_opendir_internal()`, which open the descriptor first and wrap the moved one, and
+    the files that it reads whole are read with `qore_read_file_internal()` instead of `std::ifstream`, whose descriptor
+    cannot be moved (the hosts file that a name lookup reads on an async I/O thread, for example).
+    Moving them unconditionally also removes them as holders of a closed standard number across an activation: a
+    descriptor that a library thread creates on a closed number before the activation and closes after it would be
+    left to it by the reopening (it is open), and free the number with the sandbox active.  A binary module applies the
+    same rule to its own descriptors with the public `q_move_from_standard_descriptor()` (`include/qore/QoreLib.h`),
+    which the modules of this repository use for their own sockets, files and directories (mongodb, krb5, ml, i18n).
+    The module API for pinned paths moves the descriptors that it creates the same way: the directory that
+    `qore_pin_path()` holds and each descriptor that `qore_pinned_path_open()` returns (qore#8548), so a module that
+    writes files through a pinned path, as the dataframe module's `writeCSV()` and `writeParquet()` do (the target, a
+    FIFO or device written directly, and the temporary file), gets no standard number for them.
 
-  Code that the rule allows keeps the lowest free descriptor for its sockets while no sandbox was activated in the
-  process, as before.
+  Code that the rule allows keeps the lowest free descriptor for its sockets and Files while no sandbox was activated
+  in the process, as before.
 - *At call*: a File with a standard descriptor that other code created and lent to restricted code is refused as
   described above.
 
@@ -141,12 +184,23 @@ and can be disabled.
 
 - Opening a standard stream's file by path (`/dev/stdin`, `/dev/fd/N`, `/proc/self/fd/N`, `/dev/tty`) is a new open
   of a path, governed by the filesystem policy.
-- The descriptors that binary modules and the libraries they use create are not moved from standard numbers; they
-  are covered only by the reopening at activation, so a standard descriptor that native code closes after the
-  activation, or that another thread held at the activation and closed afterwards, can be given to one of them.
-- The library's internal descriptors that no restricted code gets (the wakeup channels of threads and of the event
-  notifiers, the event loops' epoll and kqueue descriptors, io_uring, the pipes of `backquote()` and `system()`) are
-  not moved either.
+- The descriptors that the C library and the third-party libraries create inside their own code are not moved
+  from standard numbers: the library cannot reach them where they are created.  This covers the files that the C
+  library opens for its own lookups (name resolution, user and group databases, character set conversion, the
+  naming of another thread, the processor count; the library names its threads only from the threads themselves,
+  which opens no file: qore#8598), the files and sockets of dynamic loading, TLS libraries, the resolver library's own
+  configuration reads, the JIT compiler, and the libraries that binary modules use (a database client library, for
+  example; the vendored line editor of the linenoise module is one).  The files that the dataframe module (CSV
+  reading) and the astparser module (reading a source file, writing a tree) open with the C++ standard library's
+  file streams (`std::ifstream`, `std::ofstream`) are in this class as well, as the descriptor of such a stream can
+  be neither reached nor moved; they are left for a planned change that opens them with a moved descriptor (the
+  dataframe module's writing opens its files through a pinned path, which moves them: see above).  Such a
+  descriptor can still take a closed standard number, and hold it across an activation; the reopening at activation
+  and the host descriptor table rule cover them.
+- The remaining direct opens of the library run only at process startup, before a sandbox can exist (the
+  relocation check of the `qore` command, `qore_ensure_standard_fds()`, the `/etc/TIMEZONE` read on Solaris), or on
+  Windows, or in debug test code (`lib/ql_debug.cpp`); the `popen()` fallback of `backquote()` is used only where
+  neither `posix_spawn()` nor `fork()` is available.
 - A descriptor that the host itself put on a closed standard number before the activation is open, so the reopening
   leaves it; it is the host's (a File that holds it is refused to restricted code as described above).
 - `check_terminal_io()` stays keyed on the object.

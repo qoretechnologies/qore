@@ -1464,8 +1464,8 @@ public:
     /** @param sm the sandbox manager of the calling program, if any
         @return 0 for success, -1 if an exception was raised
     */
-    DLLLOCAL int open(const std::string& path, QoreSandboxManager* sm, ExceptionSink* xsink) {
-        return file.open(path, sm, xsink);
+    DLLLOCAL int open(const std::string& path, ExceptionSink* xsink) {
+        return file.open(path, xsink);
     }
 
     //! Raises the error of a failed write, if any
@@ -1736,7 +1736,7 @@ void QoreDataFrame::writeCSV(const std::string& path,
     // the file is written to a temporary file that replaces the target only when it was written completely, so that
     // the target is left unchanged by any error (qore#8509)
     CsvOutputFile out;
-    if (out.open(path, smh.get(), xsink)) {
+    if (out.open(path, xsink)) {
         return;
     }
     std::ostream file(&out);

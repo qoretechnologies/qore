@@ -6331,7 +6331,7 @@ public class HttpAsyncSocketIoController {
 
         # Parse accept-encoding header
         *list<string> accept_encoding;
-        if (auto ae = http_get_field(hdr, "accept-encoding")) {
+        if (*string ae = http_get_list_field(hdr, "accept-encoding")) {
             accept_encoding = map trim($1.split(";")[0]), ae.split(",");
         }
 
@@ -8588,13 +8588,13 @@ public class HttpAsyncSocketIoController {
             # body that the handler does not expect, or none that it waits for; an invalid length is left to the
             # handler, which refuses the request
             *int content_length = HttpServer::http_parse_content_length(http_get_field(output.hdr, "content-length"));
-            bool has_expect = (http_get_field(output.hdr, "expect") =~ /100-continue/i);
+            bool has_expect = (http_get_list_field(output.hdr, "expect") =~ /100-continue/i);
             bool pre_read_body = (content_length > 0 && content_length <= HttpServer::DefaultBodyStreamThreshold);
 
             if (pre_read_body && !has_expect) {
                 try {
                     softint cl = content_length;
-                    bool conn_close = (http_get_field(output.hdr, "connection") =~ /close/i);
+                    bool conn_close = (http_get_list_field(output.hdr, "connection") =~ /close/i);
                     AbstractPollOperation body_op = dispatch_sock.startPollReadHttpBody(cl, False,
                         conn_close);
                     # Stay in controller tracking — socket is managed during body read
@@ -10384,7 +10384,7 @@ public class HttpAsyncSocketIoController {
 
         # Parse accept-encoding header for compression support
         *list<string> accept_encoding;
-        if (auto ae = http_get_field(hdr, "accept-encoding")) {
+        if (*string ae = http_get_list_field(hdr, "accept-encoding")) {
             accept_encoding = map trim($1.split(";")[0]), ae.split(",");
         }
 
@@ -10875,7 +10875,7 @@ public class HttpAsyncSocketIoController {
 
         # Parse accept-encoding header for compression support
         *list<string> accept_encoding;
-        if (auto ae = http_get_field(hdr, "accept-encoding")) {
+        if (*string ae = http_get_list_field(hdr, "accept-encoding")) {
             accept_encoding = map trim($1.split(";")[0]), ae.split(",");
         }
 
