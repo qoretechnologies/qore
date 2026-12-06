@@ -1,0 +1,73 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires QUnit
+%requires ./OracleTestIsolation.qm
+%requires OracleSqlUtilBase
+%try-module oracle
+%define NoOracle
+%endtry
+%exec-class OracleTimestampZoneAlignment
+
+class OracleTimestampZoneAlignment inherits QUnit::Test {
+    constructor() : Test("OracleTimestampZoneAlignment", "1.0", \ARGV) {
+        addTestCase("populated Oracle timestamp changes require an explicit migration", \transitions());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        OracleRunSchema::teardown();
+    }
+
+    private transitions() {
+%ifdef NoOracle
+        testSkip("oracle module unavailable");
+%endif
+        if (!ENV.QORE_DB_CONNSTR_ORACLE) {
+            testSkip("QORE_DB_CONNSTR_ORACLE is unset");
+        }
+        Datasource ds(OracleRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_ORACLE, "OracleTimestampZoneAlignment"));
+        string name = sprintf("tz_align_%d", getpid());
+        ds.execRaw(sprintf("create table %s (plain timestamp(6), aware timestamp(6) with time zone, "
+            + "local_stamp timestamp(6) with local time zone, wall_date date)", name));
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name);
+            ds.commit();
+        }
+        ds.execRaw(sprintf("insert into %s values (localtimestamp, current_timestamp, current_timestamp, date '2026-07-14')", name));
+        ds.commit();
+        OracleTable live(ds, name);
+        foreach hash<auto> change in (({"col": "plain", "type": "timestamp(6) with time zone"},
+                {"col": "plain", "type": "timestamp(6) with local time zone"},
+                {"col": "wall_date", "type": "timestamp(6) with local time zone"},
+                {"col": "wall_date", "type": "timestamp(6) with time zone"},
+                {"col": "local_stamp", "type": "date"}, {"col": "aware", "type": "date"},
+                {"col": "aware", "type": "timestamp(6)"}, {"col": "local_stamp", "type": "timestamp(6)"})) {
+            hash<auto> field = {"native_type": change.type};
+            string reason = sprintf("%s.*%s.*1 non-NULL", name, change.col);
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", reason, \live.getModifyColumnSql(), (change.col, field));
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", reason, \live.getModifyColumnSql(),
+                (change.col, field, True, {"timestamp_source_zones": {name: {change.col: "America/New_York"}}}));
+        }
+        # A regional spring-forward gap needs the recorded offset, as in the staged migration guide.
+        ds.execRaw("update " + name + " set plain = timestamp '2026-03-08 02:30:00'");
+        *string gap_error;
+        try {
+            ds.execRaw("update " + name + " set aware = from_tz(plain, 'America/New_York')");
+        } catch (hash<ExceptionInfo> ex) {
+            gap_error = ex.desc;
+        }
+        assertRegex("ORA-01878", gap_error ?? "");
+        ds.execRaw("update " + name + " set aware = from_tz(plain, '-05:00')");
+        assertEq("2026-03-08 07:30", ds.selectRow("select to_char(sys_extract_utc(aware), "
+            + "'YYYY-MM-DD HH24:MI') utc_time from " + name).utc_time);
+        ds.execRaw("delete from " + name);
+        ds.commit();
+        map ds.execRaw($1), live.getModifyColumnSql("plain", {"native_type": "timestamp(6) with time zone"});
+        assertEq("TIMESTAMP(6) WITH TIME ZONE", ds.selectRow("select data_type from user_tab_columns "
+            + "where table_name = upper(%v) and column_name = 'PLAIN'", name).data_type);
+    }
+}

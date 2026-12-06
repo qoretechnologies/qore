@@ -1,0 +1,1058 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-debugger
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires Diff
+%requires HttpUtil
+%requires HttpServerAsyncIo
+%requires WebSocketUtil
+%requires FileLocationHandler
+%requires FileDataProvider
+%requires WebUtil
+%requires HttpServer
+%requires Logger
+%requires DebugProgramControl
+%requires QoreRepl
+%requires ConfluenceRestClient
+%requires GitLabRestClient
+%requires RestClientIo
+%requires HttpClientIo
+%requires HttpClientStreamingIo
+%requires QoreTokenizerUtils
+%requires reflection
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+%ifndef NoSqlite3
+%requires Sqlite3SqlUtil
+%endif
+
+%try-module tokenizer
+%define NoTokenizer
+%endtry
+
+%exec-class QlibMultibyteOffsetsTest
+
+class TestDpc inherits DebugProgramControl::DebugProgramControl {
+    constructor(string server_name) : DebugProgramControl::DebugProgramControl(server_name) {
+    }
+
+    broadcastDataImpl(auto data) {
+    }
+
+    sendDataImpl(hash<auto> cx, auto data) {
+    }
+}
+
+class TestRepl inherits QoreRepl::QoreRepl {
+    constructor() : QoreRepl::QoreRepl() {
+    }
+
+    string testWrap(string code) {
+        return wrapExpressionIfNeeded(code);
+    }
+}
+
+class TestFileHandler inherits WebUtil::FileHandler {
+    constructor(string new_file_root, string url_root = "/", *hash<auto> opt)
+            : WebUtil::FileHandler(new_file_root, url_root, opt) {
+    }
+
+    string getFileRoot() {
+        return file_root;
+    }
+}
+
+class TestRestClientIo inherits RestClientIo::RestClientIo {
+    constructor() : RestClientIo::RestClientIo({"url": "http://127.0.0.1:1"}) {
+    }
+
+    string testAppendSseErrorBody(string buf, auto chunk, *reference<bool> capped) {
+        return appendSseErrorBodyChunk(buf, chunk, \capped);
+    }
+}
+
+class TestSseStartOp inherits RestClientIo::RestClientIoSseObservableStartOperation {
+    constructor(RestClientIo::RestClientIo rcio, HttpClientStreamingIo::SseObservable obs)
+            : RestClientIo::RestClientIoSseObservableStartOperation(rcio, obs, "GET", "/events", NOTHING, NOTHING,
+                NOTHING) {
+    }
+
+    resetErrorBody() {
+        error_body = "";
+        got_error_body = False;
+        error_body_truncated = False;
+    }
+
+    string testAppendErrorBody(auto chunk) {
+        resetErrorBody();
+        appendErrorBody(chunk);
+        return error_body;
+    }
+
+    bool testCaptureErrorBody(auto item) {
+        return captureErrorBody(item);
+    }
+
+    string getErrorBody() {
+        return error_body;
+    }
+}
+
+%ifndef NoTokenizer
+our int dc_conv_calls;
+
+string sub counting_convert_encoding(string s, string enc) {
+    ++dc_conv_calls;
+    return Qore::convert_encoding(s, enc);
+}
+
+class TestDocumentChunker inherits QoreTokenizerUtils::DocumentChunker {
+    constructor(auto tokenizer_config, *hash<auto> opts)
+            : QoreTokenizerUtils::DocumentChunker(tokenizer_config, opts) {
+    }
+
+    hash<auto> testBuildChunk(hash<auto> encoding, binary utf8_bytes, int idx) {
+        return buildChunk(encoding, utf8_bytes, idx);
+    }
+}
+%endif
+
+public class QlibMultibyteOffsetsTest inherits QUnit::Test {
+    constructor() : Test("QlibMultibyteOffsetsTest", "1.0") {
+        addTestCase("DataProviderActionCatalog::moduleNameFromPath non-ASCII module name",
+            \dataProviderActionCatalogTest());
+        addTestCase("DpqlTokenizer trailing dot and consecutive dots on non-ASCII field", \dpqlTokenizerTest());
+        addTestCase("DpqlCompletionProvider accessor completion after non-ASCII field",
+            \dpqlCompletionProviderTest());
+        addTestCase("DebugProgramControl define split with non-ASCII name (bindex -> index)",
+            \debugProgramControlDefineTest());
+        addTestCase("WebUtil FileHandler path confinement and trailing DirSep under non-ASCII root",
+            \webUtilNonAsciiRootTest());
+        addTestCase("Diff unified diff and patch apply on UTF-8 trailing newline and blank line",
+            \diffUtf8NewlineTest());
+        addTestCase("HttpServerAsyncIo SseEventFormat trailing newline on UTF-8 payload", \sseEventFormatUtf8Test());
+        addTestCase("FileLocationHandler getOptions splice with non-ASCII option value",
+            \fileLocationHandlerUtf8OptTest());
+        addTestCase("FileMkdirDataProvider trailing separator strip on non-ASCII path", \fileMkdirNonAsciiTest());
+        addTestCase("HttpUtil cookie domain_matches and path_matches on non-ASCII", \httpUtilCookieNonAsciiTest());
+        addTestCase("WebSocketUtil ws_parse_extensions unquoting non-ASCII param value", \wsExtensionsNonAsciiTest());
+        addTestCase("QoreRepl wrapExpressionIfNeeded trailing semicolon on non-ASCII", \qoreReplNonAsciiTest());
+        addTestCase("ConfluenceRestClient and GitLabRestClient trailing slash on non-ASCII URL",
+            \restClientNonAsciiUrlTest());
+        addTestCase("Sqlite3SqlUtil non-ASCII string column default unquoting", \sqlite3DefaultNonAsciiTest());
+        addTestCase("RestClientIo SSE error body byte budget on multi-byte UTF-8", \restClientIoSseByteBudgetTest());
+        addTestCase("RestClientIo append_to_byte_limit deterministic byte-wise fuzz (caps 1..8)",
+            \restClientIoByteLimitFuzzTest());
+        addTestCase("QoreTokenizerUtils DocumentChunker UTF-8 byte offset slicing", \documentChunkerUtf8Test());
+
+        set_return_value(main());
+    }
+
+    dataProviderActionCatalogTest() {
+        # registerApp() with a non-sandbox-allowed app records moduleNameFromPath(module_path) in
+        # external_io_module_apps; checkModuleSandboxAccess() for "café8606" throws APP-SANDBOX-ACCESS-DENIED
+        # ONLY when moduleNameFromPath("/nonexistent-qore-test/café8606.qm") strips ".qm" to "café8606" (not "café8606.")
+        string app_name = "CafeExternalIoApp8606";
+        DataProviderActionCatalog::registerPendingApp(app_name, sub () {
+            DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+                "name": app_name,
+                "display_name": "Cafe External IO Test",
+                "short_desc": "test",
+                "desc": "test",
+                "groups": (AppGroup::DataTransformation,),
+                "external_io": True,
+                "logo": "x",
+                "logo_file_name": "x.svg",
+                "logo_mime_type": "image/svg+xml",
+            });
+        }, "/nonexistent-qore-test/café8606.qm");
+        hash<DataProviderAppInfo> app_info = DataProviderActionCatalog::getAppEx(app_name);
+        assertEq(app_name, app_info.name, "pending app with non-ASCII module_context initialized cleanly");
+        assertThrows("APP-SANDBOX-ACCESS-DENIED", sub () {
+            DataProviderActionCatalog::checkModuleSandboxAccess("app", app_name, "café8606", True);
+        });
+    }
+
+    dpqlTokenizerTest() {
+        DataProvider::DpqlTokenizer tok("@café.");
+        list<hash<DataProvider::DpqlTokenInfo>> tokens = tok.getAllTokens();
+        assertEq(2, tokens.size(), "tokenized @café. into field token + dot token");
+        assertEq("@café", tokens[0].value, "non-ASCII field name has trailing dot stripped");
+        assertEq(".", tokens[1].value, "trailing dot is a separate token");
+
+        # Consecutive dots after non-ASCII character (DpqlTokenizer.qc:941)
+        DataProvider::DpqlTokenizer tok2("@é..c");
+        list<hash<DataProvider::DpqlTokenInfo>> tokens2 = tok2.getAllTokens();
+        assertEq(3, tokens2.size(), "@é..c splits into field, range '..', and identifier");
+        assertEq("@é", tokens2[0].value, "first token is @é");
+        assertEq("..", tokens2[1].value, "second token is ..");
+        assertEq("c", tokens2[2].value, "third token is c");
+    }
+
+    dpqlCompletionProviderTest() {
+        DataProvider::DpqlCompletionProvider prov();
+        list<hash<DataProvider::DpqlCompletionItem>> items = prov.getCompletions("@é[0]", 5, {});
+        hash<string, bool> labels = map {$1.label: True}, items;
+        assertTrue(labels{"["} ?? False, "accessor completion after @é[0] offers '['");
+        assertTrue(labels{"{"} ?? False, "accessor completion after @é[0] offers '{'");
+        assertTrue(labels{"."} ?? False, "accessor completion after @é[0] offers '.'");
+        assertFalse(labels{"$static:"} ?? False, "accessor completion after @é[0] does not fall back to generic start");
+
+        # DpqlCompletionProvider.qc:820: findEnclosingFunctionContext() must slice UTF-8 bytes after non-ASCII text
+        DataProvider::DpqlCompletionProvider fn_prov(DataProvider::AbstractDataProvider::GenericExpressions);
+        hash<string, DataProvider::AbstractDataField> fields = {
+            "items": new DataProvider::QoreDataField("items", "list field", DataProvider::AbstractDataProviderTypeMap."list"),
+        };
+        list<hash<DataProvider::DpqlCompletionItem>> ascii_fn_items = fn_prov.getCompletions("@a == sum(", 10, fields);
+        list<hash<DataProvider::DpqlCompletionItem>> utf8_fn_items = fn_prov.getCompletions("@é == sum(", 10, fields);
+        *list<string> ascii_details = (map $1.detail, ascii_fn_items, $1.detail.val());
+        *list<string> utf8_details = (map $1.detail, utf8_fn_items, $1.detail.val());
+        assertTrue(ascii_details.size() > 0, "premise: ASCII '@a == sum(' yields argument-type detail hints");
+        assertEq(ascii_details, utf8_details,
+            "non-ASCII '@é == sum(' preserves argument-type detail hints from findEnclosingFunctionContext()");
+    }
+
+    debugProgramControlDefineTest() {
+        TestDpc dpc("test-8606");
+        TmpDir td("qlib-mb-dpc-");
+        string script = td.path + DirSep + "t.q";
+        {
+            File f();
+            f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\nint sub main() { return 0; }\n");
+        }
+        # Program::define() rejects non-ASCII define names; with index() instead of bindex(), the split
+        # name is 'café' (without '='), whereas bindex() produced 'café='
+        string got_err = "";
+        string got_desc = "";
+        try {
+            dpc.createProgram(script, {"define": ("café=42",)}, ());
+        } catch (hash<ExceptionInfo> ex) {
+            got_err = ex.err;
+            got_desc = ex.desc;
+        }
+        assertEq("PARSE-EXCEPTION", got_err, "invalid non-ASCII define raises PARSE-EXCEPTION");
+        assertTrue(bindex(got_desc, "'café'") >= 0,
+            sprintf("define split at char index produces 'café' not 'café=' (got: %y)", got_desc));
+        assertEq(-1, bindex(got_desc, "'café='"),
+            sprintf("define split does not include '=' from byte-offset mismatch (got: %y)", got_desc));
+    }
+
+    webUtilNonAsciiRootTest() {
+        TmpDir td("qlib-mb-webutil-");
+        string root = td.path + DirSep + "café";
+        mkdir(root);
+        string idx = root + DirSep + "hello.txt";
+        {
+            File f();
+            f.open2(idx, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("bonjour");
+        }
+        assertTrue(is_file(idx), "premise: file exists under non-ASCII root");
+        Logger logger("webutil-mb-test", LoggerLevel::getLevelError());
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        SandboxManager sm();
+        sm.setWallTimeLimit(10000);
+        sm.setMemoryLimit(64 * 1024 * 1024);
+        TestFileHandler fh(root + DirSep, "", {"template_sandbox": sm});
+        assertEq(normalize_dir(root) + DirSep, fh.getFileRoot(),
+            "FileHandler constructor does not double-append DirSep on non-ASCII root");
+        server.setDefaultHandler("files", fh);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        on_exit server.stop();
+        HTTPClient client({"url": "http://127.0.0.1:" + port, "error_passthru": True, "timeout": 10s});
+        hash<auto> info;
+        string body = client.get("/hello.txt", NOTHING, \info);
+        assertEq(200, info."response-headers".status_code,
+            "FileHandler serves file under non-ASCII root directory with restrict_root=True");
+        assertEq("bonjour", body, "FileHandler returns expected file contents");
+    }
+
+    diffUtf8NewlineTest() {
+        string old_s = "café\n";
+        string new_s = "café2\n";
+        string udiff = Diff::diff_unified(old_s, new_s, "a", "b");
+        assertEq(-1, udiff.find("No newline at end of file"),
+            "diff_unified() detects trailing newline on UTF-8 strings");
+        string patched = Diff::patch_apply(old_s, udiff);
+        assertEq(new_s, patched, "patch_apply() preserves trailing newline on UTF-8 strings");
+
+        # Diff.qm:1082: patch_apply on UTF-8 content where joined output itself ends with "\n"
+        # must match ASCII behavior (reverted output[output.size()-1] indexes past length() on UTF-8)
+        string old_blank = "café\n\n";
+        string new_blank = "thé\n\n";
+        string udiff_blank = Diff::diff_unified(old_blank, new_blank, "a", "b");
+        string ascii_blank = Diff::patch_apply("a\n\n", Diff::diff_unified("a\n\n", "b\n\n", "a", "b"));
+        string utf8_blank = Diff::patch_apply(old_blank, udiff_blank);
+        assertEq(ascii_blank.size() - 1, utf8_blank.size() - "thé".size(),
+            "patch_apply() trailing-newline check matches ASCII behavior on multi-byte UTF-8 ending in blank line");
+    }
+
+    sseEventFormatUtf8Test() {
+        string formatted = HttpServerAsyncIo::SseEventFormat::formatEvent({"data": "café\n"});
+        assertEq("data: café\ndata: \n\n", formatted,
+            "SseEventFormat::format() preserves trailing empty data line for UTF-8 ending in newline");
+    }
+
+    fileLocationHandlerUtf8OptTest() {
+        TmpDir td("qlib-mb-flh-");
+        string fpath = td.path + DirSep + "sample.txt";
+        {
+            File f();
+            f.open2(fpath, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("hello-utf8");
+        }
+        assertTrue(is_file(fpath), "premise: sample file exists");
+        string loc = sprintf("file://%s{comment=\"café\"}", fpath);
+        string got_err = "";
+        string got_desc = "";
+        try {
+            FileLocationHandler::getTextFileFromLocation(loc);
+        } catch (hash<ExceptionInfo> ex) {
+            got_err = ex.err;
+            got_desc = ex.desc;
+        }
+        assertEq("LOCATION-ERROR", got_err, "unsupported option raises LOCATION-ERROR");
+        assertTrue(got_desc.find(fpath + "\"") >= 0,
+            sprintf("stripped location keeps full filename sample.txt (got: %y)", got_desc));
+    }
+
+    fileMkdirNonAsciiTest() {
+        TmpDir td("qlib-mb-mkdir-");
+        string dir_path = td.path + DirSep + "café" + DirSep;
+        FileDataProvider::FileMkdirDataProvider dp();
+        hash<auto> res1 = dp.doRequest({"path": dir_path, "exclusive": False});
+        assertTrue(res1.created, "first mkdir creates non-ASCII directory");
+        hash<auto> res2 = dp.doRequest({"path": dir_path, "exclusive": False});
+        assertFalse(res2.created, "second mkdir with trailing slash recognizes existing non-ASCII directory");
+    }
+
+    httpUtilCookieNonAsciiTest() {
+        assertTrue(HttpUtil::domain_matches("ü.example.com", "example.com"),
+            "domain_matches() matches non-ASCII subdomain against ASCII parent domain");
+        assertTrue(HttpUtil::domain_matches("sub.café.example", "café.example"),
+            "domain_matches() matches non-ASCII subdomain suffix");
+        assertTrue(HttpUtil::path_matches("/café/sub", "/café"),
+            "path_matches() matches non-ASCII cookie path without trailing slash");
+        assertTrue(HttpUtil::path_matches("/café/sub", "/café/"),
+            "path_matches() matches non-ASCII cookie path with trailing slash");
+    }
+
+    wsExtensionsNonAsciiTest() {
+        list<hash<WebSocketUtil::WsExtensionInfo>> exts =
+            WebSocketUtil::WebSocketExtensionRegistry::parseExtensionHeader("x-ext; label=\"café\"");
+        assertEq(1, exts.size(), "parsed one extension");
+        assertEq(1, exts[0].params.size(), "parsed one parameter");
+        assertEq("café", exts[0].params[0].value,
+            "parseExtensionHeader() strips quotes around non-ASCII parameter value");
+    }
+
+    qoreReplNonAsciiTest() {
+        TestRepl repl();
+        string wrapped = repl.testWrap("\"café\";");
+        assertEq("__REPL_EXPR__:\"café\"", wrapped,
+            "wrapExpressionIfNeeded() strips trailing semicolon on non-ASCII single expression");
+    }
+
+    restClientNonAsciiUrlTest() {
+        # Bound each call with a Counter so an infinite loop fails deterministically instead of hanging
+        Counter c1(1);
+        *string res1;
+        background sub () {
+            res1 = ConfluenceRestClient::ConfluenceRestClientBase::getUrlForSite(NOTHING, "https://café.example/");
+            c1.dec();
+        }();
+        assertEq(0, c1.waitForZero(5s), "ConfluenceRestClientBase::getUrlForSite() terminates without looping");
+        assertEq("https://café.example", res1,
+            "ConfluenceRestClientBase::getUrlForSite() strips trailing slash on non-ASCII URL");
+
+        Counter c2(1);
+        *string res2;
+        background sub () {
+            res2 = GitLabRestClient::GitLabRestClientBase::getUrlForHostname("https://café.example/");
+            c2.dec();
+        }();
+        assertEq(0, c2.waitForZero(5s), "GitLabRestClientBase::getUrlForHostname() terminates without looping");
+        assertEq("https://café.example", res2,
+            "GitLabRestClientBase::getUrlForHostname() strips trailing slash on non-ASCII URL");
+    }
+
+    sqlite3DefaultNonAsciiTest() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%else
+        TmpDir td("qlib-mb-sqlite3-");
+        Datasource ds("sqlite3:@" + td.path + DirSep + "test.db");
+        on_exit ds.close();
+        ds.exec("CREATE TABLE t8606 (id INTEGER PRIMARY KEY, label TEXT DEFAULT 'café')");
+        ds.commit();
+
+        Sqlite3SqlUtil::Sqlite3Table tbl(ds, "t8606");
+        auto col = tbl.describe(){"label"};
+        assertEq("'café'", col.def_val,
+            "Sqlite3Table::describe() strips closing quote from non-ASCII string default (not \"'café'''\")");
+%endif
+    }
+
+    restClientIoSseByteBudgetTest() {
+        TestRestClientIo client();
+        # 1 byte ('a') + 300,000 x 4-byte UTF-8 emoji = 1,200,001 bytes (> MaxSseErrorBodyBytes = 1,048,576 = 1 MiB)
+        # 1,048,576 - 1 = 1,048,575; 1,048,575 % 4 = 3, so a 4-byte emoji straddles the 1 MiB boundary and the
+        # exact longest valid UTF-8 prefix is 1 + 1,048,572 = 1,048,573 bytes.
+        int cap = RestClientIo::RestClientIo::MaxSseErrorBodyBytes;
+        int expected_bytes = 1 + ((cap - 1) / 4) * 4;
+        string chunk = "a" + strmul("😀", 300000);
+        assertGt(cap, chunk.size(), "premise: input exceeds MaxSseErrorBodyBytes (1 MiB)");
+
+        # Site 1: RestClientIo::appendSseErrorBodyChunk()
+        bool capped1 = False;
+        string truncated1 = client.testAppendSseErrorBody("", chunk, \capped1);
+        assertEq(expected_bytes, truncated1.size(),
+            sprintf("appendSseErrorBodyChunk() returns exact longest valid UTF-8 prefix (%d <= %d bytes)",
+                expected_bytes, cap));
+        assertTrue(capped1, "appendSseErrorBodyChunk() reports cap reached after straddling-character cut");
+        assertEq("a😀", truncated1.substr(0, 2), "appendSseErrorBodyChunk() preserves leading UTF-8 characters");
+        assertEq("😀", truncated1.substr(-1), "appendSseErrorBodyChunk() ends on a complete 4-byte UTF-8 character");
+
+        # Exact character-boundary and off-by-one cases (catches cut = max_bytes - 1)
+        string ascii_exact = client.testAppendSseErrorBody("", strmul("a", cap) + "b");
+        assertEq(cap, ascii_exact.size(), "exact ASCII boundary keeps all cap bytes (catches max_bytes - 1)");
+        # 2-byte UTF-8 ("é") at boundary: 1 byte into char drops it; exact 2 bytes keeps it
+        string utf8_2b_cut = client.testAppendSseErrorBody(strmul("a", cap - 1), "é");
+        assertEq(cap - 1, utf8_2b_cut.size(), "1 byte into 2-byte UTF-8 char drops incomplete sequence");
+        string utf8_2b_fit = client.testAppendSseErrorBody(strmul("a", cap - 2), "é");
+        assertEq(cap, utf8_2b_fit.size(), "exact 2-byte UTF-8 boundary keeps complete character");
+        # 3-byte UTF-8 ("€") at boundary: 1 and 2 bytes into char drop it; exact 3 bytes keeps it
+        string utf8_3b_cut1 = client.testAppendSseErrorBody(strmul("a", cap - 1), "€");
+        assertEq(cap - 1, utf8_3b_cut1.size(), "1 byte into 3-byte UTF-8 char drops incomplete sequence");
+        string utf8_3b_cut2 = client.testAppendSseErrorBody(strmul("a", cap - 2), "€");
+        assertEq(cap - 2, utf8_3b_cut2.size(), "2 bytes into 3-byte UTF-8 char drops incomplete sequence");
+        string utf8_3b_fit = client.testAppendSseErrorBody(strmul("a", cap - 3), "€");
+        assertEq(cap, utf8_3b_fit.size(), "exact 3-byte UTF-8 boundary keeps complete character");
+        # 4-byte UTF-8 ("😀") at boundary: 1, 2, 3 bytes into char drop it; exact 4 bytes keeps it
+        string utf8_4b_cut1 = client.testAppendSseErrorBody(strmul("a", cap - 1), "😀");
+        assertEq(cap - 1, utf8_4b_cut1.size(), "1 byte into 4-byte UTF-8 char drops incomplete sequence");
+        string utf8_4b_cut2 = client.testAppendSseErrorBody(strmul("a", cap - 2), "😀");
+        assertEq(cap - 2, utf8_4b_cut2.size(), "2 bytes into 4-byte UTF-8 char drops incomplete sequence");
+        string utf8_4b_cut3 = client.testAppendSseErrorBody(strmul("a", cap - 3), "😀");
+        assertEq(cap - 3, utf8_4b_cut3.size(), "3 bytes into 4-byte UTF-8 char drops incomplete sequence");
+        string utf8_4b_fit = client.testAppendSseErrorBody(strmul("a", cap - 4), "😀");
+        assertEq(cap, utf8_4b_fit.size(), "exact 4-byte UTF-8 boundary keeps complete character");
+
+        # Over-budget cuts landing right after a complete multi-byte character (exercises cut logic, not early return):
+        # kills walk-back limit 3 -> 2 (K5d), trim max_bytes - 1 (K3c), and orphan-continuation removal (K11)
+        bool cut_capped = False;
+        string cut_4b_str = client.testAppendSseErrorBody(strmul("a", cap - 5), "a😀b😀", \cut_capped);
+        assertEq(cap, cut_4b_str.size(), "over-budget string cut after 4-byte char keeps full 5 bytes (kills K5d)");
+        assertEq("a😀", cut_4b_str.substr(-2), "over-budget string cut ends cleanly on 4-byte emoji");
+        assertTrue(cut_capped, "over-budget 4-byte string cut reports cap reached");
+        assertEq(cut_4b_str, convert_encoding(convert_encoding(cut_4b_str, "UTF-16"), "UTF-8"),
+            "over-budget 4-byte string cut produces valid UTF-8");
+
+        cut_capped = False;
+        string cut_4b_bin = client.testAppendSseErrorBody(strmul("a", cap - 4), ("😀x").toBinary(), \cut_capped);
+        assertEq(cap, cut_4b_bin.size(), "over-budget binary cut after 4-byte char keeps full 4 bytes (kills K5d)");
+        assertEq("😀", cut_4b_bin.substr(-1), "over-budget binary cut ends cleanly on 4-byte emoji");
+        assertTrue(cut_capped, "over-budget 4-byte binary cut reports cap reached");
+
+        string cut_3b_str = client.testAppendSseErrorBody(strmul("a", cap - 3), "éaé");
+        assertEq(cap, cut_3b_str.size(), "over-budget UTF-8 string trim keeps exact 3 bytes (kills K3c)");
+        assertEq("éa", cut_3b_str.substr(-2), "over-budget UTF-8 string trim keeps 'éa'");
+
+        string cut_2b_str = client.testAppendSseErrorBody(strmul("a", cap - 2), "éé");
+        assertEq(cap, cut_2b_str.size(), "over-budget UTF-8 string trim keeps exact 2 bytes (kills K3c)");
+        assertEq("é", cut_2b_str.substr(-1), "over-budget UTF-8 string trim keeps 'é'");
+
+        cut_capped = False;
+        string cut_orphan_only = client.testAppendSseErrorBody(strmul("a", cap - 4), <8080808080>, \cut_capped);
+        assertEq(cap - 4, cut_orphan_only.size(),
+            "over-budget 4+ orphan continuation bytes are dropped (kills K11a)");
+        assertTrue(cut_capped, "over-budget orphan continuation chunk reports cap reached");
+
+        string cut_orphan_after_ascii = client.testAppendSseErrorBody(strmul("a", cap - 3),
+            ("a").toBinary() + <808080>);
+        assertEq(cap - 2, cut_orphan_after_ascii.size(),
+            "over-budget orphan continuation bytes after ASCII are dropped (kills K11b)");
+        assertEq("aa", cut_orphan_after_ascii.substr(-2),
+            "over-budget orphan continuation bytes after ASCII keep only valid prefix");
+
+        # Cross-chunk UTF-8 straddle at the cap (4-byte emoji split 2+2 across two network chunks):
+        # Case A: split emoji does NOT fit in cap (cap - 3 ASCII + <f09f> = cap - 1; next chunk <9880> + "tail")
+        # Must strip the dangling <f09f> from the buffer so the stored body is valid UTF-8 of length cap - 3.
+        {
+            binary split_c1 = strmul("a", cap - 3).toBinary() + <f09f>;
+            binary split_c2 = <9880> + ("tail").toBinary();
+            bool sc1 = False;
+            string sbuf = client.testAppendSseErrorBody("", split_c1, \sc1);
+            assertFalse(sc1, "Site 1 straddle A: chunk 1 under cap is not capped yet");
+            assertEq(cap - 1, sbuf.size(), "Site 1 straddle A: chunk 1 stored at cap - 1");
+            bool sc2 = False;
+            sbuf = client.testAppendSseErrorBody(sbuf, split_c2, \sc2);
+            assertTrue(sc2, "Site 1 straddle A: chunk 2 reaching cap sets capped");
+            assertEq(cap - 3, sbuf.size(),
+                "Site 1 straddle A: dangling <f09f> stripped across chunk boundary");
+            assertEq(sbuf, convert_encoding(convert_encoding(sbuf, "UTF-16"), "UTF-8"),
+                "Site 1 straddle A: resulting body is valid UTF-8");
+        }
+        # Case B: split emoji DOES fit exactly at cap (cap - 4 ASCII + <f09f> = cap - 2; next chunk <9880> + "tail")
+        # Must keep the completed 4-byte emoji at cap bytes (valid UTF-8).
+        {
+            binary split_c1 = strmul("a", cap - 4).toBinary() + <f09f>;
+            binary split_c2 = <9880> + ("tail").toBinary();
+            bool sc1 = False;
+            string sbuf = client.testAppendSseErrorBody("", split_c1, \sc1);
+            assertFalse(sc1, "Site 1 straddle B: chunk 1 under cap is not capped yet");
+            bool sc2 = False;
+            sbuf = client.testAppendSseErrorBody(sbuf, split_c2, \sc2);
+            assertTrue(sc2, "Site 1 straddle B: chunk 2 reaching cap sets capped");
+            assertEq(cap, sbuf.size(),
+                "Site 1 straddle B: split 4-byte emoji completed cleanly at exact cap");
+            assertEq("😀", sbuf.substr(-1), "Site 1 straddle B: ends with completed 4-byte emoji");
+            assertEq(sbuf, convert_encoding(convert_encoding(sbuf, "UTF-16"), "UTF-8"),
+                "Site 1 straddle B: resulting body is valid UTF-8");
+        }
+        # Case C: 3+1 split of a 4-byte emoji at the cap (kills buf window 3 -> 2 mutant M1):
+        # chunk 1 = cap - 4 ASCII + <f09f98> (= cap - 1, under cap); chunk 2 = <80> + "x" (completes emoji at cap)
+        {
+            binary split_c1 = strmul("a", cap - 4).toBinary() + <f09f98>;
+            binary split_c2 = <80> + ("x").toBinary();
+            bool sc1 = False;
+            string sbuf = client.testAppendSseErrorBody("", split_c1, \sc1);
+            assertFalse(sc1, "Site 1 straddle C (3+1): chunk 1 under cap is not capped yet");
+            assertEq(cap - 1, sbuf.size(), "Site 1 straddle C (3+1): chunk 1 stored at cap - 1");
+            bool sc2 = False;
+            sbuf = client.testAppendSseErrorBody(sbuf, split_c2, \sc2);
+            assertTrue(sc2, "Site 1 straddle C (3+1): chunk 2 reaching cap sets capped");
+            assertEq(cap, sbuf.size(), "Site 1 straddle C (3+1): 4-byte emoji completed at exact cap (kills M1)");
+            assertEq("😀", sbuf.substr(-1), "Site 1 straddle C (3+1): ends with completed 4-byte emoji");
+            assertEq(sbuf, convert_encoding(convert_encoding(sbuf, "UTF-16"), "UTF-8"),
+                "Site 1 straddle C (3+1): resulting body is valid UTF-8");
+        }
+        # Case D: single chunk ending in an incomplete lead sequence exactly at the cap (kills next_size <= cap mutant M3):
+        {
+            binary exact_lead = strmul("a", cap - 2).toBinary() + <f09f>;
+            bool sc = False;
+            string sbuf = client.testAppendSseErrorBody("", exact_lead, \sc);
+            assertTrue(sc, "Site 1 exact-cap lead: sets capped when chunk fills cap exactly (kills M3)");
+            assertEq(cap - 2, sbuf.size(),
+                "Site 1 exact-cap lead: trims trailing incomplete <f09f> at exact cap (kills M3)");
+            assertEq(sbuf, convert_encoding(convert_encoding(sbuf, "UTF-16"), "UTF-8"),
+                "Site 1 exact-cap lead: resulting body is valid UTF-8");
+        }
+        # Case E: valid 4-byte emoji followed by an orphan 0x80 continuation byte must NOT leave a dangling 0xF0 byte
+        # (both single-chunk at cap and cross-chunk across cap):
+        {
+            binary emoji_orphan = strmul("a", cap - 5).toBinary() + ("😀").toBinary() + <80>;
+            bool sc = False;
+            string sbuf = client.testAppendSseErrorBody("", emoji_orphan, \sc);
+            assertTrue(sc, "Site 1 emoji+orphan single: sets capped");
+            assertEq(cap - 1, sbuf.size(),
+                "Site 1 emoji+orphan single: drops only orphan 0x80, keeping complete 4-byte emoji");
+            assertEq("😀", sbuf.substr(-1), "Site 1 emoji+orphan single: ends on complete emoji (no dangling 0xF0)");
+            assertEq(sbuf, convert_encoding(convert_encoding(sbuf, "UTF-16"), "UTF-8"),
+                "Site 1 emoji+orphan single: resulting body is valid UTF-8");
+        }
+        {
+            binary c1 = strmul("a", cap - 5).toBinary() + ("😀").toBinary();
+            binary c2 = <80> + ("x").toBinary();
+            bool sc1 = False;
+            string sbuf = client.testAppendSseErrorBody("", c1, \sc1);
+            assertFalse(sc1, "Site 1 emoji+orphan cross-chunk: chunk 1 under cap is not capped");
+            bool sc2 = False;
+            sbuf = client.testAppendSseErrorBody(sbuf, c2, \sc2);
+            assertTrue(sc2, "Site 1 emoji+orphan cross-chunk: chunk 2 at cap sets capped");
+            assertEq(cap - 1, sbuf.size(),
+                "Site 1 emoji+orphan cross-chunk: drops only orphan 0x80, keeping complete 4-byte emoji");
+            assertEq("😀", sbuf.substr(-1),
+                "Site 1 emoji+orphan cross-chunk: ends on complete emoji (no dangling 0xF0)");
+            assertEq(sbuf, convert_encoding(convert_encoding(sbuf, "UTF-16"), "UTF-8"),
+                "Site 1 emoji+orphan cross-chunk: resulting body is valid UTF-8");
+        }
+        # Case F: split multi-byte character immediately following another non-ASCII character (2-, 3-, 4-byte):
+        # ensures tail window never starts mid-character before the split lead byte (regression from min_tail_start)
+        foreach hash<auto> row in ((
+            {"name": "2-byte before split (cap-1)", "prev": "é", "pad": cap - 4, "exp_len": cap - 2},
+            {"name": "3-byte before split (cap-1)", "prev": "€", "pad": cap - 5, "exp_len": cap - 2},
+            {"name": "4-byte before split (cap-1)", "prev": "😀", "pad": cap - 6, "exp_len": cap - 2},
+            {"name": "4-byte before split (cap-2)", "prev": "😀", "pad": cap - 7, "exp_len": cap - 3},
+            {"name": "3-byte before split (cap-2)", "prev": "€", "pad": cap - 6, "exp_len": cap - 3},
+        )) {
+            binary c1 = strmul("a", row.pad).toBinary() + row.prev.toBinary() + <f0>;
+            binary c2 = <9f9880>;
+            bool sc1 = False;
+            string sbuf = client.testAppendSseErrorBody("", c1, \sc1);
+            assertFalse(sc1, sprintf("Site 1 %s: chunk 1 under cap is not capped", row.name));
+            bool sc2 = False;
+            sbuf = client.testAppendSseErrorBody(sbuf, c2, \sc2);
+            assertTrue(sc2, sprintf("Site 1 %s: chunk 2 at cap sets capped", row.name));
+            assertEq(row.exp_len, sbuf.size(), sprintf("Site 1 %s: keeps full preceding non-ASCII char", row.name));
+            assertEq(row.prev, sbuf.substr(-1), sprintf("Site 1 %s: ends with %s", row.name, row.prev));
+            assertEq(sbuf, convert_encoding(convert_encoding(sbuf, "UTF-16"), "UTF-8"),
+                sprintf("Site 1 %s: resulting body is valid UTF-8", row.name));
+        }
+
+        # Binary chunk cut mid-character beyond the remaining budget must NOT throw INVALID-ENCODING
+        binary mid_cut_bin = strmul("é", 32768).toBinary().substr(0, 65535);
+        assertEq(65535, mid_cut_bin.size(), "premise: binary chunk ends mid-character on 0xC3 lead byte");
+        bool bin_capped1 = False;
+        string bin_res1 = client.testAppendSseErrorBody(strmul("a", cap - 100), mid_cut_bin, \bin_capped1);
+        assertEq(cap, bin_res1.size(),
+            "appendSseErrorBodyChunk() handles binary chunk cut mid-character beyond cap without throwing");
+        assertTrue(bin_capped1, "appendSseErrorBodyChunk() reports cap reached on mid-character binary chunk");
+
+        # Site 1 live read-loop termination (drainSseErrorBody): server streams cap - 3 ASCII bytes (leaving
+        # deterministically 3 bytes of budget regardless of TCP segmentation), then a 4-byte emoji chunk that
+        # cannot fit in 3 bytes (adds 0 bytes), and holds the connection open without EOF.
+        # The client must stop reading at the truncated chunk and raise REST-RESPONSE-ERROR instead of timing out.
+        {
+            Socket listener();
+            listener.bind("127.0.0.1:0");
+            listener.listen(1);
+            int port = listener.getSocketInfo().port;
+            Counter release_server(1);
+            Counter server_done(1);
+            background sub () {
+                on_exit {
+                    listener.close();
+                    server_done.dec();
+                }
+                *Socket srv = listener.accept(5s);
+                if (!srv) {
+                    return;
+                }
+                on_exit srv.close();
+                try {
+                    # Read HTTP request headers
+                    srv.readHTTPHeader(5s);
+                    binary c1 = strmul("a", cap - 3).toBinary();
+                    binary c2 = strmul("😀", 64).toBinary();
+                    srv.send("HTTP/1.1 500 Internal Server Error\r\n"
+                        + "Content-Type: text/plain\r\n"
+                        + "Transfer-Encoding: chunked\r\n\r\n");
+                    srv.send(sprintf("%x\r\n", c1.size()));
+                    srv.send(c1);
+                    srv.send("\r\n");
+                    # Keep streaming 4-byte emoji chunks (each adds 0 bytes when 3 bytes remain) until client closes
+                    binary c2_chunk = sprintf("%x\r\n", c2.size()).toBinary() + c2 + "\r\n".toBinary();
+                    while (release_server.getCount() > 0) {
+                        srv.send(c2_chunk, 15s);
+                    }
+                } catch () {
+                    # Client closes once the cap is reached
+                }
+            }();
+
+            RestClientIo::RestClientIo live_client({
+                "url": sprintf("http://127.0.0.1:%d", port),
+                "timeout": 15000,
+                "connect_timeout": 15000,
+            });
+            on_exit {
+                release_server.dec();
+                live_client.close();
+                server_done.waitForZero(15s);
+            }
+            string got_err = "";
+            *hash<auto> got_arg;
+            try {
+                live_client.restSseReaderWithTimeout("GET", "/events", NOTHING, NOTHING, 15000);
+            } catch (hash<ExceptionInfo> ex) {
+                got_err = ex.err;
+                got_arg = ex.arg;
+            }
+            assertEq("REST-RESPONSE-ERROR", got_err,
+                "drainSseErrorBody() stops reading once a chunk is truncated instead of waiting for EOF/timeout");
+            assertEq(500, got_arg.status_code, "drainSseErrorBody() preserves HTTP 500 status");
+            assertEq(cap - 3, got_arg.response_body_raw.size(),
+                "drainSseErrorBody() leaves buffer at cap - 3 when 4-byte char does not fit");
+        }
+
+        # Site 2: RestClientIoSseObservableStartOperation::appendErrorBody() and captureErrorBody()
+        HttpClientIo::HttpClientConnectionManager mgr();
+        HttpClientStreamingIo::SseObservable obs(mgr, "http://127.0.0.1:1", "GET", "/events");
+        TestSseStartOp op(client, obs);
+        string truncated2 = op.testAppendErrorBody(chunk);
+        assertEq(expected_bytes, truncated2.size(),
+            sprintf("SseObservableStartOperation::appendErrorBody() returns exact longest valid UTF-8 prefix (%d <= %d bytes)",
+                expected_bytes, cap));
+        assertEq("a😀", truncated2.substr(0, 2), "appendErrorBody() preserves leading UTF-8 characters");
+        assertEq("😀", truncated2.substr(-1), "appendErrorBody() ends on a complete 4-byte UTF-8 character");
+
+        # Site 2 cap termination on both hash branch (:7392) and raw chunk branch (:7395)
+        op.resetErrorBody();
+        assertTrue(op.testCaptureErrorBody({"body": chunk, "end_stream": False}),
+            "captureErrorBody(hash) returns True when straddling chunk is truncated below MaxSseErrorBodyBytes");
+        assertEq(expected_bytes, op.getErrorBody().size(),
+            "captureErrorBody(hash) keeps exact truncated byte size");
+        # A subsequent chunk after truncation must still report done and not append more bytes
+        assertTrue(op.testCaptureErrorBody({"body": "a", "end_stream": False}),
+            "captureErrorBody(hash) remains done on subsequent chunk after truncation");
+        assertEq(expected_bytes, op.getErrorBody().size(),
+            "captureErrorBody(hash) does not append after truncation");
+
+        op.resetErrorBody();
+        assertTrue(op.testCaptureErrorBody(chunk),
+            "captureErrorBody(raw) returns True when straddling chunk is truncated below MaxSseErrorBodyBytes");
+        assertEq(expected_bytes, op.getErrorBody().size(),
+            "captureErrorBody(raw) keeps exact truncated byte size");
+
+        # Two-chunk sequence: chunk 1 leaves 2 bytes remaining, chunk 2 starts with 4-byte emoji (adds 0 bytes)
+        op.resetErrorBody();
+        assertFalse(op.testCaptureErrorBody(strmul("a", cap - 2)),
+            "captureErrorBody() returns False while budget remains and no truncation occurred");
+        assertTrue(op.testCaptureErrorBody("😀"),
+            "captureErrorBody() returns True when next chunk adds 0 bytes due to UTF-8 boundary cut");
+        assertEq(cap - 2, op.getErrorBody().size(),
+            "captureErrorBody() leaves buffer at cap - 2 when 4-byte char does not fit");
+
+        # Site 2 mid-character binary chunk beyond cap must not throw INVALID-ENCODING
+        op.resetErrorBody();
+        assertFalse(op.testCaptureErrorBody(strmul("a", cap - 100)),
+            "captureErrorBody() accepts prefix before mid-character binary chunk");
+        assertTrue(op.testCaptureErrorBody(mid_cut_bin),
+            "captureErrorBody() handles binary chunk cut mid-character beyond cap without throwing");
+        assertEq(cap, op.getErrorBody().size(),
+            "captureErrorBody() fills exact cap from mid-character binary chunk");
+
+        # Site 2 cross-chunk UTF-8 straddle at the cap (4-byte emoji split 2+2 across chunks):
+        op.resetErrorBody();
+        assertFalse(op.testCaptureErrorBody(strmul("a", cap - 3).toBinary() + <f09f>),
+            "Site 2 straddle A: chunk 1 under cap returns False");
+        assertTrue(op.testCaptureErrorBody(<9880> + ("tail").toBinary()),
+            "Site 2 straddle A: chunk 2 at cap returns True");
+        assertEq(cap - 3, op.getErrorBody().size(),
+            "Site 2 straddle A: dangling <f09f> stripped across chunk boundary");
+        assertEq(op.getErrorBody(), convert_encoding(convert_encoding(op.getErrorBody(), "UTF-16"), "UTF-8"),
+            "Site 2 straddle A: resulting body is valid UTF-8");
+
+        op.resetErrorBody();
+        assertFalse(op.testCaptureErrorBody(strmul("a", cap - 4).toBinary() + <f09f>),
+            "Site 2 straddle B: chunk 1 under cap returns False");
+        assertTrue(op.testCaptureErrorBody(<9880> + ("tail").toBinary()),
+            "Site 2 straddle B: chunk 2 at cap returns True");
+        assertEq(cap, op.getErrorBody().size(),
+            "Site 2 straddle B: split 4-byte emoji completed cleanly at exact cap");
+        assertEq("😀", op.getErrorBody().substr(-1),
+            "Site 2 straddle B: ends with completed 4-byte emoji");
+
+        # Site 2 straddle C: 3+1 split of a 4-byte emoji at the cap (kills M1)
+        op.resetErrorBody();
+        assertFalse(op.testCaptureErrorBody(strmul("a", cap - 4).toBinary() + <f09f98>),
+            "Site 2 straddle C (3+1): chunk 1 under cap returns False");
+        assertTrue(op.testCaptureErrorBody(<80> + ("x").toBinary()),
+            "Site 2 straddle C (3+1): chunk 2 at cap returns True");
+        assertEq(cap, op.getErrorBody().size(),
+            "Site 2 straddle C (3+1): 4-byte emoji completed cleanly at exact cap (kills M1)");
+        assertEq("😀", op.getErrorBody().substr(-1),
+            "Site 2 straddle C (3+1): ends with completed 4-byte emoji");
+        assertEq(op.getErrorBody(), convert_encoding(convert_encoding(op.getErrorBody(), "UTF-16"), "UTF-8"),
+            "Site 2 straddle C (3+1): resulting body is valid UTF-8");
+
+        # Site 2 exact-cap single chunk ending in incomplete lead sequence (kills M3)
+        op.resetErrorBody();
+        assertTrue(op.testCaptureErrorBody(strmul("a", cap - 2).toBinary() + <f09f>),
+            "Site 2 exact-cap lead: returns True when chunk fills cap exactly (kills M3)");
+        assertEq(cap - 2, op.getErrorBody().size(),
+            "Site 2 exact-cap lead: trims trailing incomplete <f09f> at exact cap (kills M3)");
+        assertEq(op.getErrorBody(), convert_encoding(convert_encoding(op.getErrorBody(), "UTF-16"), "UTF-8"),
+            "Site 2 exact-cap lead: resulting body is valid UTF-8");
+
+        # Site 2 valid emoji + orphan 0x80 (single-chunk and cross-chunk) must not leave a dangling 0xF0 byte
+        op.resetErrorBody();
+        assertTrue(op.testCaptureErrorBody(strmul("a", cap - 5).toBinary() + ("😀").toBinary() + <80>),
+            "Site 2 emoji+orphan single: returns True at cap");
+        assertEq(cap - 1, op.getErrorBody().size(),
+            "Site 2 emoji+orphan single: drops only orphan 0x80, keeping complete 4-byte emoji");
+        assertEq("😀", op.getErrorBody().substr(-1),
+            "Site 2 emoji+orphan single: ends on complete emoji (no dangling 0xF0)");
+        assertEq(op.getErrorBody(), convert_encoding(convert_encoding(op.getErrorBody(), "UTF-16"), "UTF-8"),
+            "Site 2 emoji+orphan single: resulting body is valid UTF-8");
+
+        op.resetErrorBody();
+        assertFalse(op.testCaptureErrorBody(strmul("a", cap - 5).toBinary() + ("😀").toBinary()),
+            "Site 2 emoji+orphan cross-chunk: chunk 1 under cap returns False");
+        assertTrue(op.testCaptureErrorBody(<80> + ("x").toBinary()),
+            "Site 2 emoji+orphan cross-chunk: chunk 2 at cap returns True");
+        assertEq(cap - 1, op.getErrorBody().size(),
+            "Site 2 emoji+orphan cross-chunk: drops only orphan 0x80, keeping complete 4-byte emoji");
+        assertEq("😀", op.getErrorBody().substr(-1),
+            "Site 2 emoji+orphan cross-chunk: ends on complete emoji (no dangling 0xF0)");
+        assertEq(op.getErrorBody(), convert_encoding(convert_encoding(op.getErrorBody(), "UTF-16"), "UTF-8"),
+            "Site 2 emoji+orphan cross-chunk: resulting body is valid UTF-8");
+
+        # Site 2: split multi-byte character immediately following another non-ASCII character (2-, 3-, 4-byte)
+        foreach hash<auto> row in ((
+            {"name": "2-byte before split (cap-1)", "prev": "é", "pad": cap - 4, "exp_len": cap - 2},
+            {"name": "3-byte before split (cap-1)", "prev": "€", "pad": cap - 5, "exp_len": cap - 2},
+            {"name": "4-byte before split (cap-1)", "prev": "😀", "pad": cap - 6, "exp_len": cap - 2},
+            {"name": "4-byte before split (cap-2)", "prev": "😀", "pad": cap - 7, "exp_len": cap - 3},
+            {"name": "3-byte before split (cap-2)", "prev": "€", "pad": cap - 6, "exp_len": cap - 3},
+        )) {
+            op.resetErrorBody();
+            binary c1 = strmul("a", row.pad).toBinary() + row.prev.toBinary() + <f0>;
+            binary c2 = <9f9880>;
+            assertFalse(op.testCaptureErrorBody(c1),
+                sprintf("Site 2 %s: chunk 1 under cap returns False", row.name));
+            assertTrue(op.testCaptureErrorBody(c2),
+                sprintf("Site 2 %s: chunk 2 at cap returns True", row.name));
+            assertEq(row.exp_len, op.getErrorBody().size(),
+                sprintf("Site 2 %s: keeps full preceding non-ASCII char", row.name));
+            assertEq(row.prev, op.getErrorBody().substr(-1),
+                sprintf("Site 2 %s: ends with %s", row.name, row.prev));
+            assertEq(op.getErrorBody(), convert_encoding(convert_encoding(op.getErrorBody(), "UTF-16"), "UTF-8"),
+                sprintf("Site 2 %s: resulting body is valid UTF-8", row.name));
+        }
+    }
+
+    restClientIoByteLimitFuzzTest() {
+        # Extract the real UTF-8 byte-limit helpers verbatim from the repo source RestClientIo.qm (never
+        # from get_module_hash(), which resolves to the binary .qmod under AOT builds) so small caps (1..8)
+        # can be exhaustively byte-wise fuzzed against the reference longest-valid-UTF-8-prefix model.
+        string rc_path = get_script_dir() + "/../../../../qlib/RestClientIo.qm";
+        string rc_src = ReadOnlyFile::readTextFile(rc_path);
+        int start_idx = rc_src.find("int sub utf8_trailing_drop_bytes(");
+        assertTrue(start_idx >= 0, "found utf8_trailing_drop_bytes() in RestClientIo.qm");
+        int end_idx = rc_src.find("} # namespace RestClientIo", start_idx);
+        assertTrue(end_idx > start_idx, "found end of RestClientIo byte-limit helpers");
+        string helpers_src = rc_src.substr(start_idx, end_idx - start_idx);
+
+        Program fuzz_pgm(PO_NEW_STYLE);
+        fuzz_pgm.parse("%modern\n" + helpers_src + "\n"
+            "string sub feed_chunks(list<binary> chunks, int cap) {\n"
+            "    string buf = \"\";\n"
+            "    bool capped = False;\n"
+            "    foreach binary ch in (chunks) {\n"
+            "        if (capped) {\n"
+            "            break;\n"
+            "        }\n"
+            "        buf = append_to_byte_limit(buf, ch, cap, \\capped);\n"
+            "    }\n"
+            "    return buf;\n"
+            "}\n",
+            "RestClientIoByteLimitFuzz"
+        );
+
+        code<bool(string)> is_valid_utf8 = bool sub (string s) {
+            try {
+                return s == convert_encoding(convert_encoding(s, "UTF-16"), "UTF-8");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "ENCODING-CONVERSION-ERROR") {
+                    return False;
+                }
+                rethrow;
+            }
+        };
+
+        # Mixed 1-, 2-, 3-, and 4-byte UTF-8 inputs exercising every adjacent pair of sequence lengths
+        list<string> inputs = (
+            "a", "é", "€", "😀",
+            "ééééé", "€€€€", "😀😀😀",
+            "é😀", "€😀", "😀😀", "a€😀", "a😀😀",
+            "é€😀", "€é😀", "😀€é", "😀é€",
+            "aéa€a😀", "éa€a😀a", "€a😀aéa", "😀aéa€a",
+            "éé😀", "€€😀", "é€€😀", "aé€😀é",
+        );
+
+        int cases_checked = 0;
+        for (int cap = 1; cap <= 8; ++cap) {
+            foreach string s in (inputs) {
+                # Reference: longest valid UTF-8 prefix of s whose byte length <= cap
+                string expected = "";
+                for (int i = 0; i < s.length(); ++i) {
+                    string ch = s[i];
+                    if (expected.size() + ch.size() > cap) {
+                        break;
+                    }
+                    expected += ch;
+                }
+
+                binary b = s.toBinary();
+                # 1. Single-chunk feed
+                string res1 = fuzz_pgm.callFunction("feed_chunks", (b,), cap);
+                assertTrue(res1.size() <= cap, sprintf("cap=%d single %y size <= cap", cap, s));
+                assertTrue(is_valid_utf8(res1), sprintf("cap=%d single %y valid UTF-8", cap, s));
+                assertEq(expected, res1, sprintf("cap=%d single %y longest valid prefix", cap, s));
+                ++cases_checked;
+
+                # 2. Every 2-chunk byte split
+                for (int split = 1; split < b.size(); ++split) {
+                    list<binary> chunks = (b.substr(0, split), b.substr(split));
+                    string res2 = fuzz_pgm.callFunction("feed_chunks", chunks, cap);
+                    assertTrue(res2.size() <= cap,
+                        sprintf("cap=%d split=%d %y size <= cap", cap, split, s));
+                    assertTrue(is_valid_utf8(res2),
+                        sprintf("cap=%d split=%d %y valid UTF-8", cap, split, s));
+                    assertEq(expected, res2,
+                        sprintf("cap=%d split=%d %y longest valid prefix", cap, split, s));
+                    ++cases_checked;
+                }
+
+                # 3. 3-chunk splits across every pair of byte offsets (for inputs up to 10 bytes)
+                if (b.size() >= 3 && b.size() <= 10) {
+                    for (int s1 = 1; s1 < b.size() - 1; ++s1) {
+                        for (int s2 = s1 + 1; s2 < b.size(); ++s2) {
+                            list<binary> chunks3 = (
+                                b.substr(0, s1),
+                                b.substr(s1, s2 - s1),
+                                b.substr(s2),
+                            );
+                            string res3 = fuzz_pgm.callFunction("feed_chunks", chunks3, cap);
+                            assertTrue(res3.size() <= cap,
+                                sprintf("cap=%d split3=(%d,%d) %y size <= cap", cap, s1, s2, s));
+                            assertTrue(is_valid_utf8(res3),
+                                sprintf("cap=%d split3=(%d,%d) %y valid UTF-8", cap, s1, s2, s));
+                            assertEq(expected, res3,
+                                sprintf("cap=%d split3=(%d,%d) %y longest valid prefix", cap, s1, s2, s));
+                            ++cases_checked;
+                        }
+                    }
+                }
+
+                # 4. 1-byte-at-a-time streaming feed
+                list<binary> byte_chunks = ();
+                for (int i = 0; i < b.size(); ++i) {
+                    byte_chunks += b.substr(i, 1);
+                }
+                string res_by1 = fuzz_pgm.callFunction("feed_chunks", byte_chunks, cap);
+                assertTrue(res_by1.size() <= cap, sprintf("cap=%d 1-byte %y size <= cap", cap, s));
+                assertTrue(is_valid_utf8(res_by1), sprintf("cap=%d 1-byte %y valid UTF-8", cap, s));
+                assertEq(expected, res_by1, sprintf("cap=%d 1-byte %y longest valid prefix", cap, s));
+                ++cases_checked;
+            }
+
+            # Invalid UTF-8 byte inputs (stray continuations, overlong/invalid leads, truncated sequences,
+            # complete multibyte + orphan continuation): must never throw, never exceed cap, always return
+            # a prefix of the input, and never cut inside a complete valid leading character
+            list<hash<auto>> invalid_inputs = (
+                {"name": "orphan 0x80", "bin": <80>, "valid_prefix": ""},
+                {"name": "two orphans", "bin": <8080>, "valid_prefix": ""},
+                {"name": "lone lead F0", "bin": <f0>, "valid_prefix": ""},
+                {"name": "truncated F0 9F", "bin": <f09f>, "valid_prefix": ""},
+                {"name": "overlong C0 AF", "bin": <c0af>, "valid_prefix": ""},
+                {"name": "overlong E0 80 AF", "bin": <e080af>, "valid_prefix": ""},
+                {"name": "invalid F8 FF", "bin": <f8ff>, "valid_prefix": ""},
+                {"name": "C3 C3 A9", "bin": <c3c3a9>, "valid_prefix": ""},
+                {"name": "emoji+orphan", "bin": ("😀").toBinary() + <80>, "valid_prefix": "😀"},
+                {"name": "euro+orphan", "bin": ("€").toBinary() + <80>, "valid_prefix": "€"},
+                {"name": "2byte+orphan", "bin": ("é").toBinary() + <80>, "valid_prefix": "é"},
+                {"name": "a+emoji+orphan", "bin": ("a😀").toBinary() + <80>, "valid_prefix": "a😀"},
+            );
+            foreach hash<auto> row in (invalid_inputs) {
+                binary b = row.bin;
+                int min_valid = row.valid_prefix.size() <= cap ? row.valid_prefix.size() : 0;
+                list<list<binary>> splits = ((b,),);
+                for (int s1 = 1; s1 < b.size(); ++s1) {
+                    splits += ((b.substr(0, s1), b.substr(s1)),);
+                    for (int s2 = s1 + 1; s2 < b.size(); ++s2) {
+                        splits += ((b.substr(0, s1), b.substr(s1, s2 - s1), b.substr(s2)),);
+                    }
+                }
+                foreach list<binary> chunks in (splits) {
+                    string res = fuzz_pgm.callFunction("feed_chunks", chunks, cap);
+                    assertTrue(res.size() <= cap,
+                        sprintf("cap=%d invalid %s size <= cap", cap, row.name));
+                    assertEq(b.substr(0, res.size()), res.toBinary(),
+                        sprintf("cap=%d invalid %s result is input prefix", cap, row.name));
+                    if (min_valid > 0) {
+                        assertGe(min_valid, res.size(),
+                            sprintf("cap=%d invalid %s preserves complete valid prefix", cap, row.name));
+                    }
+                    ++cases_checked;
+                }
+            }
+        }
+        assertTrue(cases_checked > 4000, sprintf("checked %d deterministic byte-wise fuzz cases", cases_checked));
+    }
+
+    documentChunkerUtf8Test() {
+%ifdef NoTokenizer
+        testSkip("tokenizer module not available");
+%else
+        hash<auto> tok_cfg = {
+            "version": "1.0",
+            "model": {
+                "type": "WordPiece",
+                "vocab": {
+                    "[UNK]": 0,
+                    "café": 1,
+                    "résumé": 2,
+                    "naïve": 3,
+                    "world": 4,
+                },
+                "unk_token": "[UNK]",
+            },
+            "pre_tokenizer": {
+                "type": "WhitespaceSplit",
+            },
+        };
+        QoreTokenizerUtils::DocumentChunker chunker(tok_cfg, {
+            "chunk_size": 2,
+            "chunk_overlap": 0,
+        });
+        list<hash<auto>> chunks = chunker.chunkText("café résumé naïve world");
+        assertEq(2, chunks.size(), "DocumentChunker with chunk_size=2, chunk_overlap=0 produces 2 non-overlapping chunks");
+        assertEq("café résumé", chunks[0].text, "first chunk slices UTF-8 bytes accurately without right-shift");
+        assertEq("naïve world", chunks[1].text, "second chunk advances by chunk_size - chunk_overlap and slices UTF-8 bytes accurately");
+
+        # Structural check: buildChunk() receives only pre-converted UTF-8 binary bytes (no original_text string),
+        # so per-chunk O(n^2) convert_encoding(original_text, "UTF-8") is structurally impossible.
+        Reflection::Class dc_cls = Reflection::Class::forName("QoreTokenizerUtils::DocumentChunker");
+        list<Reflection::AbstractMethodVariant> variants = dc_cls.getMethod("buildChunk").getVariants();
+        assertEq(1, variants.size(), "DocumentChunker::buildChunk() has a single variant");
+        list<string> param_types = map $1.getName(), variants[0].getParamTypes();
+        assertEq(("hash<auto>", "binary", "int"), param_types,
+            "DocumentChunker::buildChunk() takes only (hash<auto>, binary, int) with no string original_text");
+
+        # Verify fallback path (empty offset_mapping) decodes utf8_bytes cleanly as UTF-8
+        TestDocumentChunker test_chunker(tok_cfg, {
+            "chunk_size": 2,
+            "chunk_overlap": 0,
+        });
+        hash<auto> fallback_chunk = test_chunker.testBuildChunk(
+            {"input_ids": (1, 2), "offset_mapping": ()},
+            convert_encoding("café résumé", "UTF-8").toBinary(),
+            0,
+        );
+        assertEq("café résumé", fallback_chunk.text,
+            "DocumentChunker::buildChunk() fallback decodes pre-converted utf8_bytes as UTF-8");
+
+        # Behavioral check (no timing): parse the real DocumentChunker.qc from the repo source tree (never
+        # from get_module_hash(), which resolves to the binary .qmod under AOT builds) in an isolated Program
+        # with PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS where convert_encoding() is imported as a counting wrapper.
+        # A per-chunk convert_encoding() inside chunkText()'s overflow loop (DocumentChunker.qc:163, mutant K9b)
+        # or inside buildChunk() increments dc_conv_calls once per chunk instead of once per document.
+        # Note: this relies on DocumentChunker.qc being standalone (depending only on Tokenizer and standard
+        # functions) and specifically counts convert_encoding() calls.
+        string dc_path = get_script_dir() + "/../../../../qlib/QoreTokenizerUtils/DocumentChunker.qc";
+        string dc_src = ReadOnlyFile::readTextFile(dc_path);
+        Program probe_pgm(PO_NEW_STYLE | PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS | PO_NO_INHERIT_USER_CLASSES);
+        probe_pgm.importFunction("counting_convert_encoding", "convert_encoding");
+        probe_pgm.importFunction("sprintf");
+        probe_pgm.parse("%modern\n%requires tokenizer\n" + dc_src + "\n"
+            "list<hash<auto>> sub run_probe(hash<auto> cfg, string text) {\n"
+            "    QoreTokenizerUtils::DocumentChunker c(cfg, {\"chunk_size\": 2, \"chunk_overlap\": 0});\n"
+            "    return c.chunkText(text);\n"
+            "}\n",
+            "DocumentChunkerConvProbe"
+        );
+        dc_conv_calls = 0;
+        list<hash<auto>> probe_chunks = probe_pgm.callFunction("run_probe", tok_cfg,
+            "café résumé naïve world café résumé");
+        assertGe(3, probe_chunks.size(),
+            "premise: behavioral probe produces at least 3 chunks (exercises overflow loop)");
+        assertEq(1, dc_conv_calls,
+            "DocumentChunker::chunkText() converts the document to UTF-8 once, not once per chunk (kills K9b)");
+%endif
+    }
+}

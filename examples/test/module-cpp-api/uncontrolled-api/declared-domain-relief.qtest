@@ -30,6 +30,19 @@
     sandboxed caller's call of the module's own code with a domain (qore#5803), while the same calls that the caller's
     code makes are refused.
 
+    create_object() and create_object_args() of a class of a declared domain (the module's own class that inherits a
+    builtin class of the domain, or the builtin class) in the module code are decided as \c new of the class is, also
+    for a sandboxed caller; the module without the domain and the caller's own create_object() are still refused
+    (qore#8643).  The reflection module's equivalents (Class::newObject(), Class::newObjectArgs() and the read of a
+    member with NormalMember::getValue()) are decided the same way.  The relief covers builtin code only: the
+    module's own code that declares the domain is still refused for a restricted caller when the module's code
+    reaches it with create_object(), Class::newObject() or Function::call() (qore#6337).  Object creation on a thread
+    that the module code starts is relieved as well; the caller's own references to object creation (a reference to
+    create_object() or to Class::newObject()) that module code calls, and a module loaded by its path, which is not
+    library code, are refused.  Reflection's Function::call() of a builtin function of the declared domain (and of
+    create_object()) in the module code is relieved as well, while the caller's own reflection call and a reflection
+    Function of the caller's Program that the module code calls are refused (qore#8656).
+
     Each case runs the same script with the source module and with the module AOT-compiled with \c -O0 and \c -O3, in
     the default execution mode and in every execution mode, with and without a SandboxManager, and expects the same
     output.  Before qore#8523 the sandboxed caller's case failed; the restricted caller's case passed already and
@@ -73,6 +86,36 @@ mod_ret_undeclared_ref: INVALID-FUNCTION-ACCESS: builtin function 'get_async_io_
 caller_mod_cls_method_ref: INVALID-FUNCTION-ACCESS: builtin method '::Qore::SSLTrustStore::getStoreCount()'; functional domain: EXTERNAL_INFO
 caller_obj_method_ref: INVALID-FUNCTION-ACCESS: builtin method '::Qore::GetOpt::parse3(softlist<auto> arguments)'; functional domain: PROCESS_CONTROL
 caller_member: INVALID-FUNCTION-ACCESS: builtin member '::UncontrolledProbe::InfoFieldProbe::field'; functional domain: EXTERNAL_INFO
+create_own: 1
+create_builtin: 1
+create_own_args: 1
+new_own: 1
+nodom_create: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'InfoFieldProbe' class; functional domain: EXTERNAL_INFO
+caller_create_own: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
+refl_create_own: 1
+refl_create_builtin: 1
+refl_member: 1
+nodom_refl_create: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'InfoFieldProbe' class; functional domain: EXTERNAL_INFO
+caller_refl_create: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
+caller_refl_member: REFLECTION-ACCESS-ERROR: current Program sandboxing restrictions do not allow access to the members and constants of the 'OwnProbe' class
+own_tagged_create: INVALID-FUNCTION-ACCESS: method '::InfoRelief::Tagged::constructor()'; functional domain: EXTERNAL_INFO
+own_tagged_refl_create: INVALID-FUNCTION-ACCESS: method '::InfoRelief::Tagged::constructor()'; functional domain: EXTERNAL_INFO
+own_tagged_refl_call: INVALID-FUNCTION-ACCESS: function 'tagged()'; functional domain: EXTERNAL_INFO
+thread_create_own: 1
+refl_call_create: 1
+bypath_create: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'InfoFieldProbe' class; functional domain: EXTERNAL_INFO
+caller_newobject_ref_to_mod_call: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
+caller_create_ref_to_mod_call: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
+mod_ret_create_ref: OwnProbe
+refl_static_call: int
+refl_fn_call: int
+caller_refl_fn_call: INVALID-FUNCTION-ACCESS: function 'getuid(...)'; functional domain: EXTERNAL_INFO
+caller_refl_fn_to_mod_call: INVALID-FUNCTION-ACCESS: function 'getuid(...)'; functional domain: EXTERNAL_INFO
+refl_fn_undeclared: INVALID-FUNCTION-ACCESS: function 'get_async_io_logger(...)'; functional domain: PROCESS_CONTROL
+nodom_refl_fn_call: INVALID-FUNCTION-ACCESS: function 'getuid(...)'; functional domain: EXTERNAL_INFO
+caller_call_mod_refl_fn: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
+caller_mod_refl_fn_to_mod_call: int
+caller_closure_mod_refl_fn: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
 ";
 
         #! the output of the cases for a restricted caller without a SandboxManager (library modules run with their own
@@ -97,6 +140,36 @@ mod_ret_undeclared_ref: nothing
 caller_mod_cls_method_ref: INVALID-FUNCTION-ACCESS: builtin method '::Qore::SSLTrustStore::getStoreCount()'; functional domain: EXTERNAL_INFO
 caller_obj_method_ref: INVALID-FUNCTION-ACCESS: builtin method '::Qore::GetOpt::parse3(softlist<auto> arguments)'; functional domain: PROCESS_CONTROL
 caller_member: INVALID-FUNCTION-ACCESS: builtin member '::UncontrolledProbe::InfoFieldProbe::field'; functional domain: EXTERNAL_INFO
+create_own: 1
+create_builtin: 1
+create_own_args: 1
+new_own: 1
+nodom_create: 1
+caller_create_own: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
+refl_create_own: 1
+refl_create_builtin: 1
+refl_member: 1
+nodom_refl_create: 1
+caller_refl_create: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
+caller_refl_member: REFLECTION-ACCESS-ERROR: current Program sandboxing restrictions do not allow access to the members and constants of the 'OwnProbe' class
+own_tagged_create: INVALID-FUNCTION-ACCESS: method '::InfoRelief::Tagged::constructor()'; functional domain: EXTERNAL_INFO
+own_tagged_refl_create: INVALID-FUNCTION-ACCESS: method '::InfoRelief::Tagged::constructor()'; functional domain: EXTERNAL_INFO
+own_tagged_refl_call: INVALID-FUNCTION-ACCESS: function 'tagged()'; functional domain: EXTERNAL_INFO
+thread_create_own: 1
+refl_call_create: 1
+bypath_create: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'InfoFieldProbe' class; functional domain: EXTERNAL_INFO
+caller_newobject_ref_to_mod_call: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
+caller_create_ref_to_mod_call: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
+mod_ret_create_ref: OwnProbe
+refl_static_call: int
+refl_fn_call: int
+caller_refl_fn_call: INVALID-FUNCTION-ACCESS: function 'getuid(...)'; functional domain: EXTERNAL_INFO
+caller_refl_fn_to_mod_call: INVALID-FUNCTION-ACCESS: the parse options of the Program it was found in do not allow access to function 'getuid(...)'; functional domain: EXTERNAL_INFO
+refl_fn_undeclared: nothing
+nodom_refl_fn_call: int
+caller_call_mod_refl_fn: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
+caller_mod_refl_fn_to_mod_call: int
+caller_closure_mod_refl_fn: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
 ";
 
         #! the output of the cases of module code that a restricted tenant's code calls while it runs in a Program of
@@ -131,6 +204,36 @@ mod_ret_undeclared_ref: nothing
 caller_mod_cls_method_ref: int
 caller_obj_method_ref: hash
 caller_member: 1
+create_own: 1
+create_builtin: 1
+create_own_args: 1
+new_own: 1
+nodom_create: 1
+caller_create_own: 1
+refl_create_own: 1
+refl_create_builtin: 1
+refl_member: 1
+nodom_refl_create: 1
+caller_refl_create: 1
+caller_refl_member: 1
+own_tagged_create: Tagged
+own_tagged_refl_create: Tagged
+own_tagged_refl_call: 1
+thread_create_own: 1
+refl_call_create: 1
+bypath_create: 1
+caller_newobject_ref_to_mod_call: 1
+caller_create_ref_to_mod_call: 1
+mod_ret_create_ref: OwnProbe
+refl_static_call: int
+refl_fn_call: int
+caller_refl_fn_call: int
+caller_refl_fn_to_mod_call: int
+refl_fn_undeclared: nothing
+nodom_refl_fn_call: int
+caller_call_mod_refl_fn: int
+caller_mod_refl_fn_to_mod_call: int
+caller_closure_mod_refl_fn: int
 ";
     }
 
@@ -193,6 +296,7 @@ caller_member: 1
     private string moduleCode() {
         return "%modern
 %requires uncontrolledprobe
+%requires reflection
 
 module InfoRelief {
     version = \"1.0\";
@@ -242,6 +346,12 @@ public code sub return_method_ref() {
     return \\Qore::SSLTrustStore::getStoreCount();
 }
 
+# returns a reference to create_object() that the module code creates: it keeps the module's relief for any code that
+# calls it, which is why a module should not hand one out (qore#8643)
+public code sub return_create_ref() {
+    return \\create_object();
+}
+
 # a builtin call reference outside the module's declared domains (PROCESS_CONTROL not declared)
 public code sub return_undeclared_ref() {
     return \\Qore::get_async_io_logger();
@@ -250,6 +360,18 @@ public code sub return_undeclared_ref() {
 # calls a caller-supplied reference inside module code (must not relieve caller's restrictions)
 public auto sub call_given(code r) {
     return r();
+}
+
+# calls a caller-supplied reflection Function inside module code: its target is the caller's Program, so the call is
+# checked against the caller's restrictions (qore#8656)
+public string sub call_given_refl_fn(Function f) {
+    return f.call().typeCode() == NT_INT ? \"int\" : \"not int\";
+}
+
+# calls a caller-supplied reference with a class name inside module code (must not relieve caller's restrictions;
+# qore#8643)
+public auto sub call_given_class(code r, string cls) {
+    return r(cls).field;
 }
 
 # returns a caller-supplied reference unchanged (must not relieve caller's restrictions)
@@ -280,6 +402,120 @@ public auto sub member_write() {
     o.field = 5;
     return o.field;
 }
+
+# a Qore class of the module that inherits a builtin class of the declared domain (qore#8643)
+public class OwnProbe inherits UncontrolledProbe::InfoFieldProbe {
+}
+
+# create_object() of the module's own class of the declared domain (qore#8643)
+public auto sub create_own() {
+    return create_object(\"InfoRelief::OwnProbe\").field;
+}
+
+# create_object() of the builtin class of the declared domain (qore#8643)
+public auto sub create_builtin() {
+    return create_object(\"UncontrolledProbe::InfoFieldProbe\").field;
+}
+
+# create_object_args() of the module's own class of the declared domain (qore#8643)
+public auto sub create_own_args() {
+    return create_object_args(\"InfoRelief::OwnProbe\", ()).field;
+}
+
+# new of the module's own class of the declared domain, which create_object() is decided as (qore#8643)
+public auto sub new_own() {
+    return (new OwnProbe()).field;
+}
+
+# an object of the module's own class of the declared domain (qore#8643)
+public object sub make_own() {
+    return new OwnProbe();
+}
+
+# a reflection Class::newObject() of the module's own class of the declared domain (qore#8643)
+public auto sub refl_create_own() {
+    return Class::forName(\"InfoRelief::OwnProbe\").newObject().field;
+}
+
+# a reflection Class::newObjectArgs() of the builtin class of the declared domain (qore#8643)
+public auto sub refl_create_builtin() {
+    return Class::forName(\"UncontrolledProbe::InfoFieldProbe\").newObjectArgs().field;
+}
+
+# a reflection read of a member of the module's own class of the declared domain (qore#8643)
+public auto sub refl_member() {
+    return cast<NormalMember>(Class::forName(\"InfoRelief::OwnProbe\").getMember(\"field\")).getValue(
+        new OwnProbe());
+}
+
+# the module's own code that declares the domain: the relief covers builtin code only, so this code is checked
+# against the code that calls the module when it is entered, also when the module's code reaches it by name or with
+# reflection (qore#6337, qore#8643)
+public int sub tagged() [dom=EXTERNAL_INFO] {
+    return 1;
+}
+
+public class Tagged {
+    constructor() [dom=EXTERNAL_INFO] {
+    }
+}
+
+# create_object() of the module's class with a constructor that declares the domain
+public auto sub own_tagged_create() {
+    return create_object(\"InfoRelief::Tagged\").className();
+}
+
+# a reflection Class::newObject() of the module's class with a constructor that declares the domain
+public auto sub own_tagged_refl_create() {
+    return Class::forName(\"InfoRelief::Tagged\").newObject().className();
+}
+
+# a reflection Function::call() of the module's function that declares the domain
+public auto sub own_tagged_refl_call() {
+    return Function::forName(\"InfoRelief::tagged\").call();
+}
+
+# create_object() of the module's own class of the declared domain on a thread that the module code starts
+# (qore#8643)
+public auto sub thread_create_own() {
+    Queue q();
+    background sub () {
+        try {
+            q.push(create_object(\"InfoRelief::OwnProbe\").field);
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex.err);
+        }
+    }();
+    return q.get();
+}
+
+# a reflection StaticMethod::call() of a builtin static method of the declared domain in the module code (qore#8643)
+public string sub refl_static_call() {
+    return Class::forName(\"Qore::SSLTrustStore\").getStaticMethod(\"getStoreCount\").call().typeCode() == NT_INT
+        ? \"int\" : \"not int\";
+}
+
+# a reflection Function::call() of a builtin function of a domain that the module does not declare (PROCESS_CONTROL)
+# in the module code: the caller's restriction still applies (qore#8656)
+public string sub refl_fn_undeclared() {
+    return exists Function::forName(\"Qore::get_async_io_logger\").call() ? \"value\" : \"nothing\";
+}
+
+# a reflection Function of the module's Program that the module code returns to its caller, who calls it: the caller's
+# own call, checked against its restrictions (qore#8656)
+public Function sub return_refl_fn() {
+    return Function::forName(\"Qore::getuid\");
+}
+
+# a reflection Function::call() of a builtin function of the declared domain in the module code (qore#8656)
+public string sub refl_fn_call() {
+    return Function::forName(\"Qore::getuid\").call().typeCode() == NT_INT ? \"int\" : \"not int\";
+}
+
+# create_object() called with a reflection Function::call() in the module code (qore#8643, qore#8656)
+public auto sub refl_call_create() {
+    return Function::forName(\"Qore::create_object\").call(\"InfoRelief::OwnProbe\").field;
+}
 }
 ";
     }
@@ -287,6 +523,8 @@ public auto sub member_write() {
     #! a library module that does not declare EXTERNAL_INFO
     private string noDomModuleCode() {
         return "%modern
+%requires uncontrolledprobe
+%requires reflection
 
 module NoDomRelief {
     version = \"1.0\";
@@ -298,6 +536,21 @@ module NoDomRelief {
 public namespace NoDomRelief {
 public code sub return_fn_ref() {
     return \\Qore::getuid();
+}
+
+# create_object() of a builtin class of a domain that the module does not declare (qore#8643)
+public auto sub create_builtin() {
+    return create_object(\"UncontrolledProbe::InfoFieldProbe\").field;
+}
+
+# a reflection Class::newObject() of a builtin class of a domain that the module does not declare (qore#8643)
+public auto sub refl_create_builtin() {
+    return Class::forName(\"UncontrolledProbe::InfoFieldProbe\").newObject().field;
+}
+
+# a reflection Function::call() of a builtin function of a domain that the module does not declare (qore#8656)
+public string sub refl_fn_call() {
+    return Function::forName(\"Qore::getuid\").call().typeCode() == NT_INT ? \"int\" : \"not int\";
 }
 }
 ";
@@ -338,6 +591,7 @@ public ProcGetOpt sub make_getopt() {
     #! a module loaded by path (not library code, so its domains header does not relieve caller restrictions)
     private string byPathModuleCode() {
         return "%modern
+%requires uncontrolledprobe
 
 module ByPathRelief {
     version = \"1.0\";
@@ -351,13 +605,19 @@ public namespace ByPathRelief {
 public code sub return_fn_ref() {
     return get_call_reference(\"Qore::getuid\");
 }
+
+# create_object() of the builtin class of the declared domain in a module that is not library code (qore#8643)
+public auto sub create_builtin() {
+    return create_object(\"UncontrolledProbe::InfoFieldProbe\").field;
+}
 }
 ";
     }
 
     #! the cases, run in a Program restricted with PO_NO_EXTERNAL_INFO | PO_NO_PROCESS_CONTROL
     private string casesCode() {
-        return sprintf("%%requires InfoRelief
+        return sprintf("%%requires reflection
+%%requires InfoRelief
 %%requires NoDomRelief
 %%requires ProcRelief
 %%requires %s/ByPathRelief.qm
@@ -439,6 +699,66 @@ auto sub caller_obj_method_ref() {
     return v.typeCode() == NT_HASH ? \"hash\" : v;
 }
 auto sub caller_member() { auto o = InfoRelief::make(); return o.field; }
+auto sub create_own() { return InfoRelief::create_own(); }
+auto sub create_builtin() { return InfoRelief::create_builtin(); }
+auto sub create_own_args() { return InfoRelief::create_own_args(); }
+auto sub new_own() { return InfoRelief::new_own(); }
+auto sub nodom_create() { return NoDomRelief::create_builtin(); }
+# the caller's own create_object() of the module's class is checked against its own restrictions (qore#8643)
+auto sub caller_create_own() { return create_object(\"InfoRelief::OwnProbe\").field; }
+auto sub refl_create_own() { return InfoRelief::refl_create_own(); }
+auto sub refl_create_builtin() { return InfoRelief::refl_create_builtin(); }
+auto sub refl_member() { return InfoRelief::refl_member(); }
+auto sub nodom_refl_create() { return NoDomRelief::refl_create_builtin(); }
+# the caller's own reflection calls are checked against its own restrictions (qore#8643)
+auto sub caller_refl_create() { return Class::forName(\"InfoRelief::OwnProbe\").newObject().field; }
+auto sub caller_refl_member() {
+    return cast<NormalMember>(Class::forName(\"InfoRelief::OwnProbe\").getMember(\"field\")).getValue(
+        InfoRelief::make_own());
+}
+auto sub own_tagged_create() { return InfoRelief::own_tagged_create(); }
+auto sub own_tagged_refl_create() { return InfoRelief::own_tagged_refl_create(); }
+auto sub own_tagged_refl_call() { return InfoRelief::own_tagged_refl_call(); }
+auto sub thread_create_own() { return InfoRelief::thread_create_own(); }
+auto sub refl_call_create() { return InfoRelief::refl_call_create(); }
+auto sub refl_static_call() { return InfoRelief::refl_static_call(); }
+auto sub refl_fn_call() { return InfoRelief::refl_fn_call(); }
+# the caller's own reflection call, and a reflection Function of the caller's Program that module code calls, are
+# checked against the caller's restrictions (qore#8656)
+auto sub caller_refl_fn_call() {
+    return Function::forName(\"Qore::getuid\").call().typeCode() == NT_INT ? \"int\" : \"not int\";
+}
+auto sub refl_fn_undeclared() { return InfoRelief::refl_fn_undeclared(); }
+auto sub nodom_refl_fn_call() { return NoDomRelief::refl_fn_call(); }
+auto sub caller_call_mod_refl_fn() {
+    return InfoRelief::return_refl_fn().call().typeCode() == NT_INT ? \"int\" : \"not int\";
+}
+# a reflection Function of the module's Program that the caller gives back to the module, which calls it: relieved,
+# as call_function() with a name that the caller gives is (qore#8656)
+auto sub caller_mod_refl_fn_to_mod_call() { return InfoRelief::call_given_refl_fn(InfoRelief::return_refl_fn()); }
+# the caller's closure that the module code calls back calls a reflection Function of the module's Program: the
+# closure is the caller's code, so its call is checked against the caller's restrictions (qore#8656)
+auto sub caller_closure_mod_refl_fn() {
+    return InfoRelief::call_given(string sub () {
+        return InfoRelief::return_refl_fn().call().typeCode() == NT_INT ? \"int\" : \"not int\";
+    });
+}
+auto sub caller_refl_fn_to_mod_call() { return InfoRelief::call_given_refl_fn(Function::forName(\"Qore::getuid\")); }
+auto sub bypath_create() { return ByPathRelief::create_builtin(); }
+auto sub mod_ret_create_ref() {
+    code r = InfoRelief::return_create_ref();
+    # checks the creation only: the caller's own read of the builtin member would be refused
+    return r(\"InfoRelief::OwnProbe\").className();
+}
+# the caller's own references to object creation that module code calls are checked against the caller's restrictions
+# (qore#8643)
+auto sub caller_newobject_ref_to_mod_call() {
+    Class c = Class::forName(\"InfoRelief::OwnProbe\");
+    return InfoRelief::call_given(\\c.newObject()).field;
+}
+auto sub caller_create_ref_to_mod_call() {
+    return InfoRelief::call_given_class(\\create_object(), \"InfoRelief::OwnProbe\");
+}
 ", bypath_dir);
     }
 
@@ -479,7 +799,15 @@ foreach string f in ((\"fn_cf\", \"fn_ref\", \"mod_ret_ref\", \"mod_ret_cached_r
         \"mod_ret_method_ref\", \"mod_ret_obj_method_ref\", \"member_read\", \"member_write\", \"caller_cf\",
         \"caller_ref\", \"caller_ref_to_mod_call\", \"caller_ref_to_mod_ret\", \"caller_closure_ref\",
         \"nodom_ret_ref\", \"bypath_ret_ref\", \"mod_ret_undeclared_ref\", \"caller_mod_cls_method_ref\",
-        \"caller_obj_method_ref\", \"caller_member\")) {
+        \"caller_obj_method_ref\", \"caller_member\", \"create_own\", \"create_builtin\", \"create_own_args\",
+        \"new_own\", \"nodom_create\", \"caller_create_own\", \"refl_create_own\", \"refl_create_builtin\",
+        \"refl_member\", \"nodom_refl_create\", \"caller_refl_create\", \"caller_refl_member\",
+        \"own_tagged_create\", \"own_tagged_refl_create\", \"own_tagged_refl_call\", \"thread_create_own\",
+        \"refl_call_create\", \"bypath_create\", \"caller_newobject_ref_to_mod_call\",
+        \"caller_create_ref_to_mod_call\", \"mod_ret_create_ref\", \"refl_static_call\", \"refl_fn_call\",
+        \"caller_refl_fn_call\", \"caller_refl_fn_to_mod_call\",
+        \"refl_fn_undeclared\", \"nodom_refl_fn_call\", \"caller_call_mod_refl_fn\",
+        \"caller_mod_refl_fn_to_mod_call\", \"caller_closure_mod_refl_fn\")) {
     try {
         printf(\"%%s: %%s\\n\", f, p.callFunction(f));
     } catch (hash<ExceptionInfo> ex) {

@@ -754,8 +754,8 @@ public class LlmBackend {
             return regex_subst(content, "(?:\\r?\\n)?[ \\t]*```$", "");
         }
         if (lines.size() == 1 && candidate.startsWith("```")
-                && candidate.endsWith("```") && candidate.size() >= 6) {
-            string content = candidate.substr(3, candidate.size() - 6);
+                && candidate.endsWith("```") && candidate.length() >= 6) {
+            string content = candidate.substr(3, candidate.length() - 6);
             if (content.find("```") < 0) {
                 return content;
             }
