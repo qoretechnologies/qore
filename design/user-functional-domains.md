@@ -112,9 +112,9 @@ rest (class domain, builtins) is checked as before.
   domain is still refused
   for a restricted caller through reflection (`Function::call()`, `Class::newObject()`): it is checked against the
   code that calls the module when it is entered (qore#6337, `declared-domain-relief.qtest`).  The run-time domain check
-  of a builtin constant (`ConstantEntry::checkRuntimeDomain()` and `runtimeAllowsDomain()`, for a constant whose value
-  is read in the process that the code runs in, such as `BuildHost`) relieves the module's own code in the same way
-  (qore#8712), so that a direct read is decided as the read with reflection is.  An AOT image binds variants at
+  of a builtin constant that has a functional domain, such as `BuildHost` (`ConstantEntry::checkRuntimeDomain()` and
+  `runtimeAllowsDomain()`), relieves the module's own code in the same way (qore#8712), so that a direct read is
+  decided as the read with reflection is.  An AOT image binds variants at
   load time without a domain check (`qore_aot_resolve_variant_from_arg_type_signature()` falls back to
   `parseFindVariantNoDiagnostics()`); the image-level `FUNCTIONAL_DOMAIN` check governs there, so the current Program
   passed by `checkVariantDomain()` does not matter for it; the creator relief tests `::getProgram()`, the Program

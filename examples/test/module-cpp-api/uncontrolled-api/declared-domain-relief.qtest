@@ -132,6 +132,7 @@ refl_const_read: string
 thread_const_read: string
 nodom_const_read: INVALID-CONSTANT-ACCESS: constant 'BuildHost' (functional domain: EXTERNAL_INFO
 caller_refl_const_read: REFLECTION-ACCESS-ERROR: constant 'BuildHost' (functional domain: EXTERNAL_INFO
+caller_closure_const_read: REFLECTION-ACCESS-ERROR: constant 'BuildHost' (functional domain: EXTERNAL_INFO
 ";
 
         #! the output of the cases for a restricted caller without a SandboxManager (library modules run with their own
@@ -191,6 +192,7 @@ refl_const_read: string
 thread_const_read: string
 nodom_const_read: string
 caller_refl_const_read: REFLECTION-ACCESS-ERROR: constant 'BuildHost' (functional domain: EXTERNAL_INFO
+caller_closure_const_read: REFLECTION-ACCESS-ERROR: constant 'BuildHost' (functional domain: EXTERNAL_INFO
 ";
 
         #! the output of the cases of module code that a restricted tenant's code calls while it runs in a Program of
@@ -274,6 +276,7 @@ refl_const_read: string
 thread_const_read: string
 nodom_const_read: string
 caller_refl_const_read: string
+caller_closure_const_read: string
 ";
     }
 
@@ -859,6 +862,13 @@ auto sub nodom_const_read() { return NoDomRelief::const_read(); }
 auto sub caller_refl_const_read() {
     return Constant::forName(\"Qore::BuildHost\").getValue().typeCode() == NT_STRING ? \"string\" : \"not string\";
 }
+# the caller's closure that the module code calls back reads the constant with reflection: the closure is the
+# caller's code, so its read is checked against the caller's restrictions (qore#8712)
+auto sub caller_closure_const_read() {
+    return InfoRelief::call_given(string sub () {
+        return Constant::forName(\"Qore::BuildHost\").getValue().typeCode() == NT_STRING ? \"string\" : \"not string\";
+    });
+}
 auto sub caller_call_mod_refl_fn() {
     return InfoRelief::return_refl_fn().call().typeCode() == NT_INT ? \"int\" : \"not int\";
 }
@@ -937,7 +947,8 @@ foreach string f in ((\"fn_cf\", \"fn_ref\", \"mod_ret_ref\", \"mod_ret_cached_r
         \"caller_refl_fn_call\", \"caller_refl_fn_to_mod_call\",
         \"refl_fn_undeclared\", \"nodom_refl_fn_call\", \"caller_call_mod_refl_fn\",
         \"caller_mod_refl_fn_to_mod_call\", \"caller_closure_mod_refl_fn\", \"const_read\", \"refl_const_read\",
-        \"thread_const_read\", \"nodom_const_read\", \"caller_refl_const_read\")) {
+        \"thread_const_read\", \"nodom_const_read\", \"caller_refl_const_read\",
+        \"caller_closure_const_read\")) {
     try {
         printf(\"%%s: %%s\\n\", f, p.callFunction(f));
     } catch (hash<ExceptionInfo> ex) {

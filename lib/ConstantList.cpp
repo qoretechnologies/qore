@@ -297,8 +297,9 @@ QoreValue ConstantEntry::getParseValue(const QoreProgramLocation* consumer_loc) 
 // the runtime parse options of the running code, without the domains that its module declares for the module's own
 // code, as for its calls of builtin code (qore#8712)
 static QoreParseOptions constant_runtime_options() {
-    return qore_relieve_running_module_code_declared_domains(runtime_get_parse_options(), qore_get_thread_data(),
-        getProgram());
+    ThreadData* td = qore_get_thread_data();
+    return qore_relieve_running_module_code_declared_domains(runtime_get_parse_options(), td,
+        runtime_get_program(td));
 }
 
 bool ConstantEntry::runtimeAllowsDomain() const {
