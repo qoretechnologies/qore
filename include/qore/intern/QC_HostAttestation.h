@@ -128,6 +128,8 @@ enum QoreAttestationCreationStage : int {
     QACS_LOOKUP_NOTED = 1,
     //! the allowed Programs have the bit; captures do not compute origins yet (qore_host_attestation_used)
     QACS_MASKS_SET = 2,
+    //! the owner of the index is published and captures compute origins; the attestation is not allocated yet
+    QACS_USED_SET = 3,
 };
 
 //! Makes the next creation of a host attestation call \a call at \a stage on the creating thread (debug builds, for

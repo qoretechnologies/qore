@@ -1686,10 +1686,10 @@
     <a href="https://github.com/qoretechnologies/qore/issues/2703">issue 2703</a>).
 
     @par Fail-Closed Attestation of the Host Context
-    Host services check with @ref Qore::HostAttestation "HostAttestation" (also from C++, \c qore_check_host_attestation())
-    that their caller runs for the host, and with @ref Qore::SandboxManager::isCallChainFreeOfRestrictedCode()
-    "SandboxManager::isCallChainFreeOfRestrictedCode()" that no restricted code supplied its call chain
-    (<a href="https://github.com/qoretechnologies/qore/issues/8257">issue 8257</a>).
+    Host services check with @ref Qore::HostAttestation "HostAttestation" that their caller runs for the host, and with
+    @ref Qore::SandboxManager::isCallChainFreeOfRestrictedCode() "SandboxManager::isCallChainFreeOfRestrictedCode()"
+    that no restricted code is on its call chain; for C++: \c qore_check_host_attestation(), \c qore/QoreEmbedding.h and
+    \c QoreForeignRuntimeFrameHelper (<a href="https://github.com/qoretechnologies/qore/issues/8257">issue 8257</a>).
 
     @par Integer Bit Length and Bit Count
     @ref <int>::bitLength() "<int>::bitLength()" and @ref <int>::bitCount() "<int>::bitCount()" return the minimal

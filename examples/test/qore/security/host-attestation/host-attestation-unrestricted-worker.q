@@ -77,6 +77,10 @@ made."pre-u-thread-closure-cap" = SandboxManager::createSystemPolicyCall(made."p
 made."pre-u-thread-closure-cap-again" = SandboxManager::createSystemPolicyCall(made."pre-u-thread-closure-cap");
 
 %ifdef QoreDebug
+# an embedder's mark of a thread that the library started, before the first attestation, where the origin of the
+# thread's root is still unknown: refused only because the thread is not foreign
+int pre_mark_library_thread = call_function("dbg_attest_mark_library_thread_clean");
+
 # the state of the publication of the attestation at the stage of the creation given: whether the lookup gives a
 # closure that the tenant's thread made before the tag, the attestation mask of this Program, and whether captures
 # compute origins yet; each order of the steps of the publication other than its own gives another state at a stage
@@ -103,6 +107,7 @@ made."post-u-ref" = u.callFunction("t_ref");
 hash<string, auto> results;
 %ifdef QoreDebug
 results."publication-state" = publication_state ?? "none";
+results."pre-embedder-mark-library-thread" = pre_mark_library_thread;
 %endif
 foreach hash<auto> i in (made.pairIterator()) {
     # the host calls each one on its main thread, on a thread of its own, and through a binding made now

@@ -42,8 +42,8 @@
 // the number of host attestations created in the process: the next index (qore#8257)
 static std::atomic<unsigned> qore_host_attestation_count{0};
 
-// the ID of the owner Program of each host attestation by its index, set once it is created; 0 for an index whose
-// creation did not complete (qore#8257)
+// the ID of the owner Program of each host attestation by its index, set before qore_host_attestation_used; 0 for an
+// index whose creation failed before its owner was published (qore#8257)
 static std::atomic<qore_program_id_t> qore_host_attestation_owner[QORE_MAX_HOST_ATTESTATIONS];
 
 // returns true if an attestation that exists attests the calling code, whose Program is owner (qore#8257): once an
@@ -212,22 +212,25 @@ QoreObject* qore_create_host_attestation_object(const QoreListNode* also_trusted
         qore_program_private::get(*pgm)->attestation_mask.fetch_or(bit, std::memory_order_release);
     }
     QORE_DBG_ATTEST_CREATION_STAGE(QACS_MASKS_SET);
+    const qore_program_id_t owner_id = allowed[0];
+    // its owner may create more from now on, also if the rest of this creation fails: the owner is published before
+    // the flag, so that code that sees the flag also sees the owner of every index whose creation got this far, and a
+    // creation that fails after the flag is set does not leave the process without a creator that is attested
+    qore_host_attestation_owner[index].store(owner_id, std::memory_order_release);
     if (!qore_host_attestation_used.load(std::memory_order_relaxed)) {
         qore_host_attestation_used.store(true, std::memory_order_release);
     }
+    QORE_DBG_ATTEST_CREATION_STAGE(QACS_USED_SET);
     QoreHostAttestation* a = nullptr;
     try {
-        const qore_program_id_t owner_id = allowed[0];
         a = new QoreHostAttestation(index, owner_id, std::move(allowed));
-        QoreObject* rv = new QoreObject(QC_HOSTATTESTATION, getProgram(), a);
-        // its owner may create more now
-        qore_host_attestation_owner[index].store(owner_id, std::memory_order_release);
-        return rv;
+        return new QoreObject(QC_HOSTATTESTATION, getProgram(), a);
     } catch (std::bad_alloc&) {
         if (a) {
             a->deref(xsink);
         }
-        // the index stays used, and the masks keep its bit: nothing can be attested with it
+        // the index stays used, and the masks keep its bit: nothing can be attested with it; it attests only another
+        // creation by its owner
         xsink->outOfMemory();
         return nullptr;
     }
@@ -321,6 +324,17 @@ const QoreHostAttestation* qore_get_host_attestation(const QoreObject* obj) {
     - Objects of a host class that untrusted code created carry no record of their creator for the attestation: a
       method of such an object that the host calls later on a clean thread is attested (see "covers who supplied the
       code, not the data" above).
+
+    @par Embedding applications and binary modules
+    - C++ host code checks an attestation with \c qore_check_host_attestation() on the object that
+      \c qore_get_host_attestation() returns (\c qore/QoreSandboxManager.h).
+    - A thread of the embedding application that the library did not start has an unknown root, and so is never
+      attested, unless the application marks it with \c qore_embedder_mark_thread_clean() (\c qore/QoreEmbedding.h)
+      before any Qore code runs on it; a thread that the library started is never marked.
+    - A binary module that runs foreign-language code (Python, Java, JavaScript) records each such frame with a
+      \c QoreForeignRuntimeFrameHelper (\c qore/QoreSandboxManager.h), so that check() sees it.
+    - @ref Qore::SandboxManager::isCallChainFreeOfRestrictedCode() "SandboxManager::isCallChainFreeOfRestrictedCode()"
+      answers the weaker question whether any restricted or sandboxed code supplied the call chain.
 
     @par Sandboxing
     The class is in no functional domain: an object grants nothing.  Objects are created only by

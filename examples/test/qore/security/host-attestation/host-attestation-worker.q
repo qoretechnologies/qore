@@ -183,6 +183,20 @@ background (auto sub () {
     early_done.push(q.get());
 })();
 
+%ifdef QoreDebug
+# a host closure that a sandbox manager governs the creation of on the thread of an unrestricted tenant, before the
+# attestation exists: it has a provenance entry and the unclean origin of the thread; the lookup tags the entry
+# (refused for its provenance in any case)
+code governed_closure;
+{
+    Program gu = tenant(0, NOTHING, mode);
+    Program gs = tenant(0, trusting(), mode);
+    governed_closure = gu.callFunction("t_thread", code sub () {
+        return SandboxManager::callGoverned(\svc_make(), gs);
+    });
+}
+%endif
+
 # library code creates an attestation before the host does
 string module_create_before = AttLib::create_attestation();
 
@@ -483,6 +497,15 @@ results."foreign-runtime-frame-unknown" = call_function("dbg_attest_call_with_fo
             auto sub () { return call_function("dbg_attest_mark_library_thread_clean"); });
     }
 }
+# a sandboxed caller that the switch of a parse or module load in another Program hides: no frame of the chain is the
+# caller's, only the record of the sandboxed caller
+{
+    Program p = tenant(0, new SandboxManager(), mode);
+    results."sandboxed-caller-hidden" = call_function("dbg_call_with_sandboxed_caller_record", p, \svc());
+}
+# the governed host closure made before the attestation: refused, and its provenance entry is tagged
+results."governed-closure-tagged" = sprintf("%s,tagged:%y", governed_closure(),
+    call_function("dbg_attest_publication_state", governed_closure).tagged);
 %endif
 
 foreach hash<auto> i in (results.pairIterator()) {

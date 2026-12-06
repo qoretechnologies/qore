@@ -262,6 +262,7 @@ class HostAttestationTest inherits QUnit::Test {
 %ifdef QoreDebug
         #! the output of the cases of that worker that need the debug hooks of a debug build
         const ExpectedUnrestrictedDebug = (
+            "pre-embedder-mark-library-thread=-1",
             "staged-host-thread-closure=TAINTED-PROVENANCE",
             "staged-host-thread-closure-bound-now=TAINTED-PROVENANCE",
             "staged-host-thread-closure-host-thread=TAINTED-PROVENANCE",
@@ -336,6 +337,18 @@ class HostAttestationTest inherits QUnit::Test {
             "embedder-mark-from-qore=-1",
             "embedder-mark-library-thread=-1",
             "embedder-mark-library-thread-tenant=-1",
+            "sandboxed-caller-hidden=UNTRUSTED-FRAME",
+            "governed-closure-tagged=TAINTED-PROVENANCE,tagged:True",
+        );
+
+        #! the output of the worker of a first creation that fails after captures compute origins (a debug build)
+        const ExpectedCreationFailure = (
+            "first-creation=TEST-CREATION-FAILURE",
+            "first-creation-object=False",
+            "used-after-failure=True",
+            "retry=created",
+            "retry-check=OK",
+            "tenant-create=HOST-ATTESTATION-ERROR:NOT-OWNER",
         );
 %else
         const ExpectedDebug = ();
@@ -353,6 +366,7 @@ class HostAttestationTest inherits QUnit::Test {
         addTestCase("each execution mode", \testModes());
         addTestCase("process without restricted code", \testUnrestrictedOnly());
         addTestCase("other paths", \testPaths());
+        addTestCase("failed first creation", \testCreationFailure());
         addTestCase("qcc executables", \testCompiled());
         set_return_value(main());
     }
@@ -391,6 +405,10 @@ class HostAttestationTest inherits QUnit::Test {
         }
         if (Option::HAVE_FORK) {
             lines += ExpectedPathsFork;
+%ifdef QoreDebug
+            # the worker reaps the child with a debug hook
+            lines += "fork-child-exit=0";
+%endif
         }
         return (map $1 + "\n", sort(lines), !no_debugger || !$1.equalPartial("debugger-")).join("");
     }
@@ -444,6 +462,22 @@ class HostAttestationTest inherits QUnit::Test {
         # a debugged Program runs on the AST interpreter: the IR tier run leaves out the debugger's case
         assertEq(expectedPaths(True), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
             + " -b --enable-debug --exec-mode=tiered " + worker + " ir no-debugger"), ExecModeHarness::IRTierName);
+    }
+
+    #! a first creation that fails after captures compute origins (as on an allocation failure): its owner can create
+    #! the attestation again, a tenant cannot (a debug build: the failure is made by a debug hook)
+    testCreationFailure() {
+%ifdef QoreDebug
+        string prefix = makePrefix(dir + DirSep + "lib");
+        string worker = quote(dir + DirSep + "host-attestation-creation-failure-worker.q");
+        string expected = (map $1 + "\n", ExpectedCreationFailure).join("");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected, ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + worker + " " + mode, ExecModeHarness::NativeCheck::None), mode);
+        }
+%else
+        testSkip("the failure is made by a debug hook of a debug build");
+%endif
     }
 
     #! the worker compiled with qcc

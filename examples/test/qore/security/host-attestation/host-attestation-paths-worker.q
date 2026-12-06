@@ -287,6 +287,10 @@ if (Option::HAVE_FORK) {
     p.write.close();
     # the child closes its end of the pipe when it exits: read to the end
     results."fork-child" = p.read.read(-1) ?? "none";
+%ifdef QoreDebug
+    # reaped here; without the debug hook, it is reaped when this process ends
+    results."fork-child-exit" = call_function("dbg_waitpid", pid);
+%endif
 }
 
 # sorted, as the lines are compared

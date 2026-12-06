@@ -475,7 +475,10 @@ QoreSandboxContext* qore_get_call_reference_provenance(const ResolvedCallReferen
         if (i != registry.contexts.end()) {
             // the context recorded for it gets the tag (monotonic, so concurrent lookups agree); the context can also
             // be the provenance of an object (qore_sandbox_owned_creation_context() returns the owner's), which then
-            // carries the tag as well, which fails closed: it only makes an attestation refuse more
+            // carries the tag as well, which fails closed: it only makes an attestation refuse more.  A reference
+            // with the unclean-origin flag gets an entry only where a sandbox manager governed its creation, whose
+            // context the attestation refuses in any case (qore_sandbox_context_is_untrusted()); the tag keeps the
+            // context's attestation state the reference's, should a context without a manager ever get here
             if (attest && !i->second->attest_untrusted.load(std::memory_order_relaxed)
                     && qore_call_reference_attest_unclean_origin(ref)) {
                 i->second->attest_untrusted.store(true, std::memory_order_relaxed);

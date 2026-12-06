@@ -55,16 +55,21 @@ walk cannot deadlock on it.
   created.  Indices are never reused (at most 64 attestations per process), so a capture made for one attestation
   never matches another, and a deleted Program in an allowed set is inert (Program IDs are never reused either).
 - The creation (`qore_create_host_attestation_object()` in `lib/QC_HostAttestation.qpp`) reserves the index, makes the
-  lookup of call references count the flag of an unclean origin (below), sets the bits of the allowed Programs, and
-  only then sets `qore_host_attestation_used`, so that a capture that sees the flag sees the masks.  The creator must be
+  lookup of call references count the flag of an unclean origin (below), sets the bits of the allowed Programs,
+  publishes the index's owner in `qore_host_attestation_owner`, and only then sets `qore_host_attestation_used`, so
+  that a capture that sees the flag sees the masks, and a creation that sees it sees the owner of every index whose
+  creation got that far.  If the allocation of the object then fails, the index attests nothing, but it still attests
+  a later creation by its owner, so that a failed first creation does not leave the process without a creator that is
+  attested (and a concurrent creation by the owner is not refused for want of the owner).  The creator must be
   host code on a known chain free of untrusted code; once an attestation exists, it must also be attested by an
   existing one (its owner, on a chain clean for its allowed set: `qore_host_attestation_owner` keeps the owner of each
   index), so that a tenant, also an unrestricted Program outside every allowed set, cannot use up the 64 indices.  A
   tenant that runs before the host creates its first attestation can create the first one itself: the host creates its
   attestation before it runs tenant code, which the API docs require.
 - The debug hook `dbg_attest_set_creation_hook()` runs code at a stage of the next creation (after the index is
-  reserved, after the lookup counts the flag, after the masks are set), on the creating thread, so that the tests
-  create closures and references between the steps of the creation deterministically.
+  reserved, after the lookup counts the flag, after the masks are set, after the flag is set), on the creating
+  thread, so that the tests create closures and references between the steps of the creation deterministically; an
+  exception that the hook raises makes the creation fail at that stage, as a failed allocation would.
 
 ## The call-reference and closure tag
 
@@ -92,8 +97,8 @@ reference and closure call in every execution mode; it has two legs:
 When a tagged value is called, the existing call path pushes its provenance frame, which the walk counts; the other
 rules see a context that restricts nothing (`QoreSandboxContext::isAttestTagOnly()`).  Copies of a value share its
 node; the bindings of `SandboxManager::bindCall()` and the capabilities keep the tag or the flag of the callback or of a
-binding that they unwrap (a binding of a flagged value gets the tag in the registry, as a binding has no flag of its
-own).  `HostAttestation::untrusted()` returns a binding with the tag.
+binding that they unwrap (a binding reports the flag of the callback that it binds, and gets no entry in the
+registry).  `HostAttestation::untrusted()` returns a binding with the tag.
 
 For identity, a reference to the code of a Program that is in an allowed set records, besides, the Program whose code
 created it when that Program is not in every allowed set that the code's Program is in
