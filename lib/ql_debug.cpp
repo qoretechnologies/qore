@@ -26539,6 +26539,72 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
         }
         xsink.clear();
     }
+
+    // the authority ends at the first '/', '?' or '#' (RFC 3986 section 3.2): an '@' or a colon after it is part of
+    // the path, the query or the fragment and is accepted (qore#8674)
+    {
+        struct {
+            const char* url;
+            const char* host;
+            int port;
+        } ok_cases[] = {
+            {"http://proxy.example.com:3128/a@b", "proxy.example.com", 3128},
+            {"http://proxy.example.com:3128?u=a@b", "proxy.example.com", 3128},
+            {"http://proxy.example.com:3128#a@b", "proxy.example.com", 3128},
+            {"http://proxy.example.com/p?x=a@b:1", "proxy.example.com", 80},
+            {"http://proxy.example.com?x=1", "proxy.example.com", 80},
+            {"https://proxy.example.com#f", "proxy.example.com", 443},
+            {"https://[::1]:3128/path@x", "::1", 3128},
+            {"http://[::1]?a=b@c", "::1", 80},
+            {"proxy.example.com:3128", "proxy.example.com", 3128},
+            {"http://proxy.example.com:65535", "proxy.example.com", 65535},
+            // a "://" after the authority of a URL without a scheme is not a scheme separator
+            {"proxy.example.com:3128/a://b", "proxy.example.com", 3128},
+            {"proxy.example.com?u=http://x", "proxy.example.com", 80},
+        };
+        for (auto& tc : ok_cases) {
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = tc.url;
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, !xsink, "a proxy URL with '@' or ':' only after its authority parses");
+            UT_ASSERT(c, mgr->hasProxy(), "a proxy URL with '@' or ':' only after its authority gives a proxy");
+            if (!xsink && mgr->hasProxy()) {
+                UT_ASSERT(c, mgr->proxyHost() == tc.host, "the proxy host ends at the end of the authority");
+                UT_ASSERT(c, mgr->proxyPort() == tc.port, "the proxy port ends at the end of the authority");
+            }
+            xsink.clear();
+        }
+    }
+
+    // user information in the authority (also an empty one), an unbracketed IPv6 address, an empty host and a
+    // port that is not a decimal number from 1 to 65535 are refused, and the message does not give the password
+    // (qore#8674)
+    for (const char* url : {"http://user:secret@[::1]:3128", "http://user:secret@proxy.example.com:3128",
+            "https://user@proxy.example.com", "http://@proxy.example.com", "http://@[::1]:3128",
+            "user:secret@proxy.example.com:3128", "http://proxy.example.com@other.example.com/",
+            "http://::1", "http://::1:3128", "http://2001:db8::1", "https://fe80::1:443/path", "::1",
+            "http://:3128", "http://:3128/", "http://[::1]:31:28", "http://proxy.example.com:3128x",
+            "http://proxy.example.com:+80", "http://proxy.example.com:-1", "http://proxy.example.com: 80",
+            "http://proxy.example.com:0", "http://proxy.example.com:65536",
+            "http://proxy.example.com:99999999999999999999", "user:secret@proxy.example.com:3128/x://y",
+            "user:secret@proxy.example.com?u=http://x"}) {
+        HttpClientConnectionManagerBase::Options opts;
+        opts.proxy_url = url;
+        ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+        UT_ASSERT(c, xsink.isException(), "a malformed proxy URL authority is refused");
+        if (xsink) {
+            QoreStringValueHelper err(xsink.getExceptionErr());
+            UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                "a malformed proxy URL authority raises HTTPCLIENT-OPTION-ERROR");
+            QoreStringValueHelper desc(xsink.getExceptionDesc());
+            UT_ASSERT(c, !strstr(desc->c_str(), "secret"),
+                "the error for a malformed proxy URL authority does not give the password");
+        } else if (mgr->hasProxy()) {
+            fprintf(stderr, "proxy URL '%s' gave the host '%s' and the port %d\n", url, mgr->proxyHost().c_str(),
+                mgr->proxyPort());
+        }
+        xsink.clear();
+    }
 }
 
 //! Test that manager with proxy creates connections that connect to the proxy

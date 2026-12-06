@@ -110,12 +110,23 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
         return;
     }
 
-    // Parse proxy URL if provided.  Format: scheme://host[:port]
-    // (matching Qore's parse_url for the basics — full RFC 3986 parsing
-    // can wait until a downstream caller actually needs auth-in-URL etc.)
+    // Parse proxy URL if provided.  Format: [scheme://]host[:port][/path][?query][#fragment], where the host is
+    // a host name, an IPv4 address or an IPv6 address literal in brackets, and the port is a decimal number from 1
+    // to 65535.  User information ("user:pass@") is not supported: the proxy credentials are given separately in
+    // Options::proxy_authorization (qore#8674)
     if (!opts_.proxy_url.empty()) {
         const char* url = opts_.proxy_url.c_str();
-        const char* scheme_end = strstr(url, "://");
+        // a scheme is a letter followed by letters, digits, '+', '-' or '.' (RFC 3986 section 3.1); a "://" later in
+        // the URL, as in a URL without a scheme with "://" in its path or query, is no scheme separator, and the
+        // text before it, which can contain the password for the proxy, is no scheme to give in an error
+        // (qore#8674)
+        const char* scheme_end = nullptr;
+        if ((*url >= 'a' && *url <= 'z') || (*url >= 'A' && *url <= 'Z')) {
+            size_t scheme_len = strspn(url, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-.");
+            if (!strncmp(url + scheme_len, "://", 3)) {
+                scheme_end = url + scheme_len;
+            }
+        }
         bool ssl = false;
         const char* host_start;
         if (scheme_end) {
@@ -133,16 +144,19 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
             host_start = url;
         }
 
-        // Strip any path/query — proxy connections don't use them
-        const char* path_start = strchr(host_start, '/');
-        std::string hostport;
-        if (path_start) {
-            hostport.assign(host_start, path_start - host_start);
-        } else {
-            hostport = host_start;
-        }
+        // the authority ends at the first '/', '?' or '#' (RFC 3986 section 3.2); the path, the query and the
+        // fragment are not used for a proxy connection, and an '@' or a ':' in them is not part of the authority
+        std::string hostport(host_start, strcspn(host_start, "/?#"));
         if (hostport.empty()) {
             xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL has no host");
+            return;
+        }
+        // user information, also an empty one ("http://@host"), would otherwise be taken as part of the host; the
+        // proxy credentials are given separately (qore#8674)
+        if (hostport.find('@') != std::string::npos) {
+            // the proxy URL is not given in errors, since it can contain the password for the proxy
+            xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL has user information, which is not "
+                "supported; the proxy credentials are given separately");
             return;
         }
 
@@ -165,7 +179,13 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
                 has_port = true;
             }
         } else {
-            size_t colon = hostport.rfind(':');
+            size_t colon = hostport.find(':');
+            // an IPv6 address literal without brackets cannot be told from a host and a port (qore#8674)
+            if (colon != std::string::npos && hostport.find(':', colon + 1) != std::string::npos) {
+                xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "an IPv6 address literal in the proxy URL must be "
+                    "enclosed in brackets");
+                return;
+            }
             if (colon != std::string::npos) {
                 proxy_host = hostport.substr(0, colon);
                 port_str = hostport.substr(colon + 1);
@@ -174,13 +194,31 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
                 proxy_host = hostport;
             }
         }
+        if (proxy_host.empty()) {
+            xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL has no host");
+            return;
+        }
         if (has_port) {
-            try {
-                proxy_port = std::stoi(port_str);
-            } catch (...) {
+            // the port is only decimal digits, from 1 to 65535: std::stoi() would accept a sign, leading white space
+            // and trailing characters, so "[::1]:31:28" would give the port 31 (qore#8674)
+            int port = 0;
+            bool port_ok = !port_str.empty();
+            for (char ch : port_str) {
+                if (ch < '0' || ch > '9') {
+                    port_ok = false;
+                    break;
+                }
+                port = port * 10 + (ch - '0');
+                if (port > 65535) {
+                    port_ok = false;
+                    break;
+                }
+            }
+            if (!port_ok || !port) {
                 xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "invalid proxy port '%s'", port_str.c_str());
                 return;
             }
+            proxy_port = port;
         }
 
         proxy_info_.reset(new ProxyInfo{std::move(proxy_host), proxy_port, ssl});
