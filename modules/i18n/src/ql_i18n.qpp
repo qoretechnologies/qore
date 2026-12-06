@@ -1032,7 +1032,7 @@ static bool i18n_append_catalog_fragment_files(std::vector<std::string>& files, 
     }
 
     DIR* raw_dir = nullptr;
-    while (!(raw_dir = opendir(path.c_str()))) {
+    while (!(raw_dir = i18n_opendir(path.c_str()))) {
         int err = errno;
         if (err == ENOENT || err == ENOTDIR) {
             // A locale normally has no fragment directory.
