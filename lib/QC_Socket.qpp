@@ -7861,6 +7861,107 @@ nothing Socket::setSslTrustStore(*SSLTrustStore[QoreSSLTrustStore] store) {
     qore_socket_object_private(s).setSslTrustStore(store ? *store : nullptr, xsink);
 }
 
+//! Sets or clears the certificate pinned for the TLS client connections of the socket
+/** A TLS client connection of a socket with a pinned certificate accepts the server if and only if the server's leaf
+    certificate is the pinned certificate: the two certificates must have the same DER encoding.  No certificate
+    chain and no host name is verified, so a pinned certificate is accepted whatever its issuer, also a self-signed
+    certificate, and for any host name or address that the socket connects to; any other certificate is refused, also
+    one that is valid for its CA and the host name.
+
+    The pin takes precedence over the verification settings of the socket
+    (@ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()",
+    @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()" and the trust settings) and over the
+    process-wide TLS verification mode (see set_global_tls_verify_mode()); a connection without a target host name
+    (ex: @ref Qore::Socket::connectUNIXSSL() "Socket::connectUNIXSSL()") is accepted with a pin under
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict" as well, as no host name is verified.
+
+    A TLS handshake with a server whose certificate is not the pinned certificate fails with a
+    \c SOCKET-SSL-ERROR exception whose description says that the certificate of the peer does not match the pinned
+    certificate, without the contents of either certificate, and whose argument is a hash with the key
+    \c ssl_verify_error set to \c 50 (\c X509_V_ERR_APPLICATION_VERIFICATION).
+
+    The pin applies to the TLS client connections set up afterwards, including a TLS connection to a target server
+    that is carried by the TLS connection to an HTTPS proxy; it does not apply to the TLS connection to an HTTPS proxy
+    made by the HTTP clients, nor to server connections (@ref Qore::Socket::acceptSSL() "Socket::acceptSSL()", for
+    example).
+
+    @par Example:
+    @code{.py}
+sock.setSslPinnedCertificate(new SSLCertificate(ReadOnlyFile::readTextFile("/etc/pki/server.pem")));
+sock.connectSSL("server.example.com:8443");
+    @endcode
+
+    @param cert the certificate to pin; @ref nothing (or no argument) clears the pin, and the connections are then
+    verified as without it
+
+    @see
+    - @ref Qore::Socket::getSslPinnedCertificate() "Socket::getSslPinnedCertificate()"
+    - @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()"
+    - set_global_tls_verify_mode()
+
+    @since %Qore 3.0
+*/
+nothing Socket::setSslPinnedCertificate(*SSLCertificate[QoreSSLCertificate] cert) [flags=NAMED_ARGS] {
+    std::string der;
+    if (cert && q_ssl_get_cert_der((*cert)->getData(), der)) {
+        xsink->raiseException("SOCKET-SSL-ERROR", "Socket::setSslPinnedCertificate(): the SSLCertificate object has "
+            "no valid certificate");
+        return QoreValue();
+    }
+    qore_socket_object_private(s).setSslPinnedCert(std::move(der), xsink);
+}
+
+//! Sets the certificate pinned for the TLS client connections of the socket from a certificate in PEM format
+/** See @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate(*SSLCertificate)"
+    for the effect of a pinned certificate
+
+    @par Example:
+    @code{.py}
+sock.setSslPinnedCertificate(ReadOnlyFile::readTextFile("/etc/pki/server.pem"));
+    @endcode
+
+    @param pem the certificate to pin in PEM format; if the string has more than one certificate, the first one is
+    pinned
+
+    @throw SOCKET-SSL-ERROR the string is not an X.509 certificate in PEM format; the pin of the socket is not changed,
+    and the exception does not show the string
+
+    @since %Qore 3.0
+*/
+nothing Socket::setSslPinnedCertificate(string pem) [flags=NAMED_ARGS] {
+    std::string der;
+    if (q_ssl_get_pinned_cert_der(QoreValue(const_cast<QoreStringNode*>(pem)), der, "SOCKET-SSL-ERROR",
+            "Socket::setSslPinnedCertificate()", xsink)) {
+        return QoreValue();
+    }
+    qore_socket_object_private(s).setSslPinnedCert(std::move(der), xsink);
+}
+
+//! Returns the certificate pinned for the TLS client connections of the socket, if any
+/** @par Example:
+    @code{.py}
+*SSLCertificate cert = sock.getSslPinnedCertificate();
+    @endcode
+
+    @return a new @ref Qore::SSLCertificate "SSLCertificate" object with the pinned certificate, or @ref nothing if
+    no certificate is pinned
+
+    @see @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate()"
+
+    @since %Qore 3.0
+*/
+*SSLCertificate Socket::getSslPinnedCertificate() [flags=RET_VALUE_ONLY] {
+    SimpleRefHolder<BinaryNode> der(qore_socket_object_private(s).getSslPinnedCertDer(xsink));
+    if (*xsink || !der) {
+        return QoreValue();
+    }
+    SimpleRefHolder<QoreSSLCertificate> cert(new QoreSSLCertificate(*der, xsink));
+    if (*xsink) {
+        return QoreValue();
+    }
+    return new QoreObject(QC_SSLCERTIFICATE, getProgram(), cert.release());
+}
+
 //! Sets the flag for capturing remote X.509 certificates; by default no capture of remote certificates is performed
 /** @par Example:
     @code{.py}

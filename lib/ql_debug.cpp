@@ -67,6 +67,7 @@
 #include "qore/intern/QC_Http2PollOperationBase.h"
 #include "qore/intern/QC_Http1ClientPollOperationBase.h"
 #include "qore/intern/QuicSession.h"
+#include "qore/intern/QuicSessionTicketCache.h"
 #include "qore/intern/SocketSyncPoll.h"
 #include "qore/intern/QoreDatagramDispatcher.h"
 #include "qore/intern/QoreTimeZoneManager.h"
@@ -29903,6 +29904,17 @@ static QoreValue f_dbg_quic_query_abort_values(const QoreListNode* params, Runti
     return qore_socket_object_private(sock).dbgQuicQueryAbortValues(xsink);
 }
 
+/** The keys of the QUIC session tickets cached by the clients of the process (qore#8723).  DEBUG builds only.
+*/
+static QoreValue f_dbg_quic_ticket_cache_keys(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    std::vector<std::string> keys = QuicSessionTicketCache::instance().keys();
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), xsink);
+    for (const std::string& key : keys) {
+        rv->push(new QoreStringNode(key), xsink);
+    }
+    return rv.release();
+}
+
 namespace {
 //! the number of RST_STREAM submissions of ended HTTP/2 response bodies that fail, set by dbg_h2_fail_rst_submits()
 std::atomic<int64_t> dbg_h2_rst_submit_failures{0};
@@ -52279,6 +52291,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_query_abort_values", f_dbg_quic_query_abort_values,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_quic_ticket_cache_keys", f_dbg_quic_ticket_cache_keys,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, listTypeInfo, 0);
     qns.addBuiltinVariant("dbg_detach_async_io_socket", f_dbg_detach_async_io_socket,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");

@@ -6236,9 +6236,9 @@ SSLSocketHelper::~SSLSocketHelper() {
     }
 }
 
-int SSLSocketHelper::getClientVerifyMode(ExceptionSink* xsink, const char* mname) const {
+int SSLSocketHelper::getClientVerifyMode(ExceptionSink* xsink, const char* mname, bool use_pin) const {
     bool from_global;
-    int mode = qs.getClientSslVerifyMode(from_global);
+    int mode = qs.getClientSslVerifyMode(from_global, use_pin);
     assert(mode >= 0);
     // a connection that verifies the peer because of TlsVerifyMode::Strict must also verify the host name, which
     // needs the name of the host (qore#8721)
@@ -6265,6 +6265,11 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
         sslError(xsink, mname, "SSL_CTX_new", true, SslCall::Setup);
         assert(*xsink);
         return -1;
+    }
+    if (!pinned_cert_der.empty()) {
+        // a client connection with a pinned certificate: the check of the pin replaces the verification of the
+        // certificate chain and of the host name; the connection's own context is not shared (qore#8723)
+        SSL_CTX_set_cert_verify_callback(ctx, pinnedCertVerifyCallback, this);
     }
     if (cert) {
         if (!SSL_CTX_use_certificate(ctx, cert->getData())) {
@@ -6323,7 +6328,12 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
     SSL_set_options(ssl, SSL_OP_IGNORE_UNEXPECTED_EOF);
 
     // set verification mode
-    if (verify_mode != SSL_VERIFY_NONE) {
+    if (!pinned_cert_der.empty()) {
+        // the handshake fails if the certificate of the peer is not the pinned one (see pinnedCertVerifyCallback()),
+        // whatever the verification settings of the socket and the process-wide TLS verification mode (qore#8723)
+        assert(verify_mode == SSL_VERIFY_PEER);
+        SSL_set_verify(ssl, SSL_VERIFY_PEER, nullptr);
+    } else if (verify_mode != SSL_VERIFY_NONE) {
         if (applyVerifyMode(xsink, mname, verify_mode, qs.ssl_accept_all_certs, verify_host)) {
             return -1;
         }
@@ -6347,8 +6357,13 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
 }
 
 int SSLSocketHelper::setClient(ExceptionSink* xsink, const char* mname, const char* sni_target_host, int sd,
-        QoreSSLCertificate* cert, QoreSSLPrivateKey* pkey) {
-    int verify_mode = getClientVerifyMode(xsink, mname);
+        QoreSSLCertificate* cert, QoreSSLPrivateKey* pkey, bool to_target) {
+    // a certificate pinned on the socket applies to the connection to the target server only (qore#8723)
+    assert(pinned_cert_der.empty());
+    if (to_target) {
+        pinned_cert_der = qs.ssl_pinned_cert_der;
+    }
+    int verify_mode = getClientVerifyMode(xsink, mname, to_target);
     if (verify_mode < 0) {
         return -1;
     }
@@ -6376,7 +6391,11 @@ int SSLSocketHelper::setLayeredClient(ExceptionSink* xsink, const char* mname, c
     assert(outer_conn && outer_conn->ssl);
     // the reference is released by the destructor in any case
     outer = outer_conn;
-    int verify_mode = getClientVerifyMode(xsink, mname);
+    // the connection carried by the connection to a proxy is the connection to the target server, which a pinned
+    // certificate applies to (qore#8723)
+    assert(pinned_cert_der.empty());
+    pinned_cert_der = qs.ssl_pinned_cert_der;
+    int verify_mode = getClientVerifyMode(xsink, mname, true);
     if (verify_mode < 0) {
         return -1;
     }
@@ -7085,6 +7104,152 @@ static int q_ssl_verify_accept_default(int preverify_ok, X509_STORE_CTX* x509_ct
     return preverify_ok;
 }
 
+bool q_ssl_cert_matches_der(X509* cert, const std::string& der) {
+    if (!cert || der.empty()) {
+        return false;
+    }
+    int len = i2d_X509(cert, nullptr);
+    if (len <= 0 || static_cast<size_t>(len) != der.size()) {
+        return false;
+    }
+    std::vector<unsigned char> buf(static_cast<size_t>(len));
+    unsigned char* p = buf.data();
+    if (i2d_X509(cert, &p) != len) {
+        return false;
+    }
+    return !memcmp(buf.data(), der.data(), buf.size());
+}
+
+int q_ssl_get_cert_der(X509* cert, std::string& der) {
+    if (!cert) {
+        return -1;
+    }
+    QoreOpenSSLErrorScope err_scope;
+    int len = i2d_X509(cert, nullptr);
+    if (len <= 0) {
+        return -1;
+    }
+    std::string rv(static_cast<size_t>(len), '\0');
+    unsigned char* p = reinterpret_cast<unsigned char*>(&rv[0]);
+    if (i2d_X509(cert, &p) != len) {
+        return -1;
+    }
+    der.swap(rv);
+    return 0;
+}
+
+QoreStringNode* q_ssl_get_cert_pem(const std::string& der) {
+    SimpleRefHolder<BinaryNode> bin(new BinaryNode);
+    bin->append(der.data(), der.size());
+    ExceptionSink xsink;
+    SimpleRefHolder<QoreSSLCertificate> cert(new QoreSSLCertificate(*bin, &xsink));
+    if (xsink || !cert->getData()) {
+        xsink.clear();
+        return nullptr;
+    }
+    QoreStringNode* rv = cert->getPEM(&xsink);
+    if (xsink) {
+        xsink.clear();
+        if (rv) {
+            rv->deref();
+        }
+        return nullptr;
+    }
+    return rv;
+}
+
+int q_ssl_get_pinned_cert_der(const QoreValue& v, std::string& der, const char* err, const char* what,
+        ExceptionSink* xsink) {
+    assert(err && what);
+    switch (v.getType()) {
+        case NT_OBJECT: {
+            const QoreObject* obj = v.get<const QoreObject>();
+            if (!obj->getClass(CID_SSLCERTIFICATE)) {
+                break;
+            }
+            ExceptionSink xsink2;
+            SimpleRefHolder<QoreSSLCertificate> cert(reinterpret_cast<QoreSSLCertificate*>(
+                const_cast<QoreObject*>(obj)->getReferencedPrivateData(CID_SSLCERTIFICATE, &xsink2)));
+            if (xsink2 || !cert || q_ssl_get_cert_der(cert->getData(), der)) {
+                xsink->assimilate(xsink2);
+                if (!*xsink) {
+                    xsink->raiseException(err, "%s: the SSLCertificate object given as the pinned certificate has no "
+                        "valid certificate", what);
+                }
+                return -1;
+            }
+            return 0;
+        }
+        case NT_STRING: {
+            // the value is not shown in the exception: it can be any text, such as a private key given by mistake
+            ExceptionSink xsink2;
+            // the value can be an inline short string, which has no node (issue #7038)
+            QoreStringValueHelper str(v);
+            SimpleRefHolder<QoreSSLCertificate> cert(new QoreSSLCertificate(*str, &xsink2));
+            if (xsink2 || q_ssl_get_cert_der(cert->getData(), der)) {
+                xsink2.clear();
+                xsink->raiseException(err, "%s: the string given as the pinned certificate is not an X.509 "
+                    "certificate in PEM format", what);
+                return -1;
+            }
+            return 0;
+        }
+        case NT_BINARY: {
+            ExceptionSink xsink2;
+            SimpleRefHolder<QoreSSLCertificate> cert(new QoreSSLCertificate(v.get<const BinaryNode>(), &xsink2));
+            if (xsink2 || q_ssl_get_cert_der(cert->getData(), der)) {
+                xsink2.clear();
+                xsink->raiseException(err, "%s: the binary value given as the pinned certificate is not an X.509 "
+                    "certificate in DER format", what);
+                return -1;
+            }
+            return 0;
+        }
+        default:
+            break;
+    }
+    xsink->raiseException(err, "%s: expecting an SSLCertificate object or a certificate in PEM format (string) or "
+        "DER format (binary) for the pinned certificate; got type \"%s\" instead", what, v.getFullTypeName());
+    return -1;
+}
+
+int q_ssl_check_pinned_cert(X509_STORE_CTX* x509_ctx, const std::string& der) {
+    assert(x509_ctx);
+    assert(!der.empty());
+    // called from OpenSSL (C code): no C++ exception may propagate; a failure refuses the peer
+    bool match = false;
+    try {
+        match = q_ssl_cert_matches_der(X509_STORE_CTX_get0_cert(x509_ctx), der);
+    } catch (...) {
+        match = false;
+    }
+    // no certificate chain and no host name is verified: the pin is the only check (qore#8723)
+    X509_STORE_CTX_set_error(x509_ctx, match ? X509_V_OK : X509_V_ERR_APPLICATION_VERIFICATION);
+    return match ? 1 : 0;
+}
+
+int SSLSocketHelper::pinnedCertVerifyCallback(X509_STORE_CTX* x509_ctx, void* arg) {
+    SSLSocketHelper* helper = static_cast<SSLSocketHelper*>(arg);
+    assert(helper);
+    // called from OpenSSL (C code): no C++ exception may propagate
+    try {
+        // issue #3512: get the remote certificate if applicable; the store context has no current certificate here
+        qore_socket_private::captureRemoteCert(X509_STORE_CTX_get0_cert(x509_ctx));
+    } catch (...) {
+        // the certificate is captured for information only
+    }
+    int rc = q_ssl_check_pinned_cert(x509_ctx, helper->pinned_cert_der);
+    if (!rc) {
+        try {
+            // the reason, without the contents of either certificate, is added to the exception of the handshake
+            helper->qs.setSslErrorString(new QoreStringNode(QORE_SSL_PINNED_CERT_MISMATCH));
+        } catch (...) {
+            // the verification result still gives the refusal
+        }
+    }
+    return rc;
+}
+
 static int q_ssl_verify_reject_setup_error(int preverify_ok, X509_STORE_CTX* x509_ctx) {
     printd(5, "q_ssl_verify_reject_setup_error() preverify_ok: %d x509_ctx: %p\n", preverify_ok, x509_ctx);
 
@@ -7133,6 +7298,12 @@ QoreStringNode* q_ssl_get_verify_error_desc(X509_STORE_CTX* x509_ctx) {
 int SSLSocketHelper::setVerifyMode(int mode, bool accept_all_certs, const std::string& target) {
     printd(5, "SSLSocketHelper::setVerifyMode() mode: %d accept_all_certs: %d target: %s\n", mode,
         (int)accept_all_certs, target.c_str());
+    if (!pinned_cert_der.empty()) {
+        // the pinned certificate takes precedence over the verification settings of the socket; the verification
+        // set up for it (see setIntern()) is not changed (qore#8723)
+        verify_setup_failed.store(false, std::memory_order_release);
+        return 0;
+    }
     int rc = 0;
     if (mode != SSL_VERIFY_NONE && !accept_all_certs) {
         if (QoreSSLTrustStore* ts = qs.getEffectiveTrustStore()) {
@@ -10859,7 +11030,7 @@ int SocketConnectUnixPollState::checkConnection(ExceptionSink* xsink) {
 #endif
 
 SocketConnectSslPollState::SocketConnectSslPollState(ExceptionSink* xsink, qore_socket_private* sock,
-        QoreSSLCertificate* cert, QoreSSLPrivateKey* pkey, bool use_alpn) : pending_ssl(sock, false) {
+        QoreSSLCertificate* cert, QoreSSLPrivateKey* pkey, bool to_target) : pending_ssl(sock, false) {
     assert(sock->sock);
     assert(!sock->ssl);
     SSLSocketHelperHelper sshh(sock, true);
@@ -10881,14 +11052,15 @@ SocketConnectSslPollState::SocketConnectSslPollState(ExceptionSink* xsink, qore_
         pending_ssl.clear();
         return;
     }
-    if (sshh.get()->setClient(xsink, "connectSsl", sni_target_host, io_use.getDescriptor(), cert, pkey)) {
+    if (sshh.get()->setClient(xsink, "connectSsl", sni_target_host, io_use.getDescriptor(), cert, pkey,
+            to_target)) {
         pending_ssl.clear();
         return;
     }
 
     // Set ALPN protocols if configured (for HTTP/2 support).
     // This must match the async SSL poll setup paths.
-    if (use_alpn && !sock->alpn_protocols.empty()) {
+    if (to_target && !sock->alpn_protocols.empty()) {
         sshh.get()->setAlpnProtocols(sock->alpn_protocols);
     }
 }
@@ -12093,6 +12265,13 @@ void qore_socket_private::captureRemoteCert(X509_STORE_CTX* x509_ctx) {
 
     X509* x509 = X509_STORE_CTX_get_current_cert(x509_ctx);
     assert(x509);
+    captureRemoteCert(x509);
+}
+
+void qore_socket_private::captureRemoteCert(X509* x509) {
+    if (!current_socket || !x509) {
+        return;
+    }
     // issue #3665: deref any current client cert before assigning
     if (current_socket->remote_cert) {
         current_socket->remote_cert->deref(nullptr);
