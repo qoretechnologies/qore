@@ -100,6 +100,12 @@ type has no exception specification (it was `noexcept` in the first #8285 header
 and mangled the setter differently); the change was recorded without an API increment because no released module
 uses the interface, and a module built against those interim headers must be rebuilt.
 
+`QoreExternalProgramContextHelper` records an entry into a Program that code restricted from external information
+makes as a lent Program call (#8670) in the library, so that every binary module that enters another Program with it
+makes the record, also one built before #8670 (a record made by the module would fail open with such a module); its
+private data pointer names a class of the library's own (`QoreExternalProgramContextPriv`), with no
+change of the class's layout or of a mangled name, so the API stays 2.4.
+
 `DateTime::formatErrorInput()` adds an exported function under API 2.4 (#8427); no existing declaration or layout
 changes, and a module built with the previous headers does not use it.
 
