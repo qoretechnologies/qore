@@ -475,8 +475,9 @@ log("started listener on %s", lh.desc);
 
     @section http1_7 HttpServer 1.7
     - a listener whose accepts the async I/O controller stopped on its own (its async target or its listening
-      socket was deleted, or its listening socket is no longer open) is stopped by the server, which no longer lists
-      it; a later stop of the listener by the application does nothing (see
+      socket was deleted, its listening socket is no longer open, or an accept operation of it could not be submitted
+      again) is stopped by the server, which no longer lists it; a later stop of the listener by the application
+      does nothing (see
       @ref HttpServer::HttpListener::controllerStoppedAccepting() "HttpListener::controllerStoppedAccepting()",
       issue #8666)
     - the request targets that the server logs, and the arguments that handlers log, have the query values of a broad
@@ -1838,8 +1839,9 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         hash<string, bool> controller_stopped = {};
 
         #! The names and bind addresses of the listeners in #controller_stopped: a later stopListener() with one of them
-        #! returns without error; an entry is removed when a listener is added with that name or bind address, which
-        #! then names the new listener; protected by lm (qore#8666)
+        #! returns without error; an entry is removed when a listener is added with that bind address, which then names
+        #! the new listener, once its addition has succeeded (the name of a listener ends with its ID, and is never
+        #! reused); protected by lm (qore#8666)
         hash<string, bool> controller_stopped_binds = {};
 
         #! The IDs of the listeners whose stop has started (stopListenerAccepting()) and has not ended
@@ -2856,8 +2858,6 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             AutoGate ag(lm_pin);
             listeners{lid} = http_listener;
             nmap{lname} = lid;
-            # the name now names this listener, not one that the async I/O controller stopped (qore#8666)
-            remove controller_stopped_binds{lname};
         }
         # NOTE: QUIC listeners are not added to smap (bind-address map) because
         # they use UDP sockets with a different address format than TCP listeners.
@@ -3332,8 +3332,11 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             background controllerStopThread(l, reason);
         } catch (hash<ExceptionInfo> ex) {
             controller_stop_threads.dec();
-            logError("listener %d (%y) could not be stopped after the async I/O controller stopped accepting on it: "
-                "%s: %s", l.getID(), l.getName(), ex.err, ex.desc);
+            try {
+                logError("listener %d (%y) could not be stopped after the async I/O controller stopped accepting on "
+                    "it: %s: %s", l.getID(), l.getName(), ex.err, ex.desc);
+            } catch () {
+            }
         }
     }
     #! @endcond
@@ -3411,8 +3414,13 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             *Counter in_progress;
             sl = reserveListenerStopUnlocked(id, \in_progress, True);
         }
-        log("listener %d (%y) is stopped: the async I/O controller stopped accepting on it: %s", id, l.getName(),
-            reason);
+        # the stop has been reserved: a logger that fails does not keep it from being started, which ends the
+        # reservation (qore#8699)
+        try {
+            log("listener %d (%y) is stopped: the async I/O controller stopped accepting on it: %s", id, l.getName(),
+                reason);
+        } catch () {
+        }
         if (sl) {
             # the background thread does not hold the server, as with stopListenerIDNoWait(); the reservation ends in
             # listenerStopped()
@@ -3421,7 +3429,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             } catch (hash<ExceptionInfo> ex) {
                 # no thread was started: the reservation ends here
                 endListenerStopReservation(id);
-                logError("listener %d (%y) could not be stopped: %s: %s", id, l.getName(), ex.err, ex.desc);
+                try {
+                    logError("listener %d (%y) could not be stopped: %s: %s", id, l.getName(), ex.err, ex.desc);
+                } catch () {
+                }
             }
         }
     }
@@ -6101,11 +6112,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 effective_sock = sprintf("%s:%s", info.node ?? "*", port);
                 smap{effective_sock} = remove smap{sock};
             }
-            # the bind address and the name now name this listener, not one that the async I/O controller stopped
-            # (qore#8666)
-            remove controller_stopped_binds{sock};
-            remove controller_stopped_binds{effective_sock};
-            remove controller_stopped_binds{info.name};
 
             # Auto-create the paired QUIC listener and populate the per-listener
             # Alt-Svc entry BEFORE the TCP listener starts accepting connections.
@@ -6260,6 +6266,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 removeFailedListener(l, id, effective_sock, info.name);
                 rethrow;
             }
+            # the bind address now names this listener, not one that the async I/O controller stopped (qore#8666): its
+            # entries are removed only once the addition can no longer fail, so that a failed addition leaves a later
+            # stop of the stopped listener by the address doing nothing; a stop of this listener by the controller,
+            # which records its address, waits for lm, which the addition holds.  The name of a listener is never
+            # reused (it ends with its ID)
+            remove controller_stopped_binds{sock};
+            remove controller_stopped_binds{effective_sock};
 
             # Notify that the listener is now accepting connections.  With the
             # event-driven async I/O model there are no per-listener threads, so
