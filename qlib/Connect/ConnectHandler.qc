@@ -662,13 +662,14 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         *int session_id = cx."header-info".session_id;
 
         # Negotiate compression
-        *string recv_encoding = http_get_field(hdr, ConnectContentEncodingHeader);
+        # list fields: the values of several field lines are joined (RFC 9110 section 5.3)
+        *string recv_encoding = http_get_list_field(hdr, ConnectContentEncodingHeader);
         if (recv_encoding && !ConnectCompression::isSupported(recv_encoding)) {
             return makeErrorResponse(400, CONNECT_ERROR_INVALID_ARGUMENT,
                 sprintf("unsupported connect-content-encoding: %y", recv_encoding));
         }
         *string send_encoding =
-            ConnectCompression::negotiateEncoding(http_get_field(hdr, ConnectAcceptEncodingHeader));
+            ConnectCompression::negotiateEncoding(http_get_list_field(hdr, ConnectAcceptEncodingHeader));
 
         # Deserialize request from streaming frames
         auto request;
@@ -780,13 +781,14 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         *int session_id = cx."header-info".session_id;
 
         # Negotiate compression
-        *string recv_encoding = http_get_field(hdr, ConnectContentEncodingHeader);
+        # list fields: the values of several field lines are joined (RFC 9110 section 5.3)
+        *string recv_encoding = http_get_list_field(hdr, ConnectContentEncodingHeader);
         if (recv_encoding && !ConnectCompression::isSupported(recv_encoding)) {
             return makeErrorResponse(400, CONNECT_ERROR_INVALID_ARGUMENT,
                 sprintf("unsupported connect-content-encoding: %y", recv_encoding));
         }
         *string send_encoding =
-            ConnectCompression::negotiateEncoding(http_get_field(hdr, ConnectAcceptEncodingHeader));
+            ConnectCompression::negotiateEncoding(http_get_list_field(hdr, ConnectAcceptEncodingHeader));
 
         # Parse all client messages from the buffered body
         list<auto> messages = parseStreamMessages(body, codec, recv_encoding);
@@ -883,13 +885,14 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         *int session_id = cx."header-info".session_id;
 
         # Negotiate compression
-        *string recv_encoding = http_get_field(hdr, ConnectContentEncodingHeader);
+        # list fields: the values of several field lines are joined (RFC 9110 section 5.3)
+        *string recv_encoding = http_get_list_field(hdr, ConnectContentEncodingHeader);
         if (recv_encoding && !ConnectCompression::isSupported(recv_encoding)) {
             return makeErrorResponse(400, CONNECT_ERROR_INVALID_ARGUMENT,
                 sprintf("unsupported connect-content-encoding: %y", recv_encoding));
         }
         *string send_encoding =
-            ConnectCompression::negotiateEncoding(http_get_field(hdr, ConnectAcceptEncodingHeader));
+            ConnectCompression::negotiateEncoding(http_get_list_field(hdr, ConnectAcceptEncodingHeader));
 
         # Parse all client messages from the buffered body
         list<auto> messages = parseStreamMessages(body, codec, recv_encoding);

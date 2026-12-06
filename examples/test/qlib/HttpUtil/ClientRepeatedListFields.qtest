@@ -1,0 +1,249 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# The list fields of a response (Content-Encoding, Transfer-Encoding, Sec-WebSocket-Extensions) in several field
+# lines mean the same as one line with their values joined with commas (RFC 9110 section 5.3): the clients that read
+# them give both forms the same result (qore#8720)
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpUtil
+%requires HttpStreamClient
+%requires RestClientIo
+%requires ServerSentEventClient
+%requires WebSocketClient
+
+%exec-class ClientRepeatedListFieldsTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+#! a raw HTTP/1.1 server for one connection, which it answers with the response that the test gives
+/** it listens on a port of its own, so that a connection of another case is never taken for its own
+*/
+class RawServer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket listener();
+        #! the end of the server's thread: NOTHING or the exception that it raised
+        Queue result();
+        #! released by the test when the connection can be closed
+        Counter release(1);
+    }
+
+    #! serves one connection on a thread of its own: \a respond writes the response for the request header given
+    /** the connection stays open until the test releases it with finish()
+    */
+    constructor(code<nothing(Socket, hash<auto>)> respond) {
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background sub () {
+            *hash<ExceptionInfo> err;
+            try {
+                *Socket s = listener.accept(HangGuard);
+                if (!s) {
+                    throw "TEST-ERROR", "no connection";
+                }
+                on_exit s.close();
+                hash<auto> hdr = s.readHTTPHeader(HangGuard);
+                respond(s, hdr);
+                if (release.waitForZero(HangGuard)) {
+                    throw "TEST-ERROR", "the connection was not released";
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            result.push(err);
+        }();
+    }
+
+    string getUrl(string scheme = "http") {
+        return sprintf("%s://127.0.0.1:%d", scheme, port);
+    }
+
+    #! releases the connection and returns the end of the server's thread
+    *hash<ExceptionInfo> finish() {
+        release.dec();
+        return result.get(HangGuard);
+    }
+}
+
+#! gives the notifications of a client in a queue
+class QueueObserver inherits Observer {
+    private {
+        Queue q();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        q.push({"id": event_id, "data": data_});
+    }
+
+    #! returns the data of the next notification with the given ID
+    hash<auto> waitFor(string event_id) {
+        while (True) {
+            hash<auto> h = q.get(HangGuard);
+            if (h.id == event_id) {
+                return h.data;
+            }
+        }
+    }
+}
+
+class ClientRepeatedListFieldsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("Clients: list fields of a response in several field lines", "1.0", \ARGV) {
+        addTestCase("HttpStreamClient: Content-Encoding", \streamClientTest());
+        addTestCase("HttpStreamClient: Transfer-Encoding", \streamClientTransferEncodingTest());
+        addTestCase("RestClientIo SSE reader: Content-Encoding", \restSseTest());
+        addTestCase("ServerSentEventClient: Content-Encoding", \sseClientTest());
+        addTestCase("WebSocketClient: Sec-WebSocket-Extensions", \webSocketTest());
+        set_return_value(main());
+    }
+
+    #! returns the field lines of a field with the given values in several lines, or in one line
+    private static string lines(string name, list<string> values, bool repeat) {
+        return repeat
+            ? (foldl $1 + $2, (map sprintf("%s: %s\r\n", name, $1), values))
+            : sprintf("%s: %s\r\n", name, values.join(", "));
+    }
+
+    #! runs \a call with the URL of a server that answers with the given head (without its terminating empty line)
+    #! and body
+    /** @return the result of the call, or the code and description of the exception that it raised
+    */
+    private auto run(string head, binary body, code<auto(string)> call) {
+        RawServer server(sub (Socket s, hash<auto> hdr) {
+            s.send(head + "\r\n");
+            s.send(body);
+        });
+        auto rv;
+        try {
+            rv = call(server.getUrl());
+        } catch (hash<ExceptionInfo> ex) {
+            rv = {"err": ex.err, "desc": ex.desc};
+        }
+        assertEq(NOTHING, server.finish(), sprintf("server: %y", rv));
+        return rv;
+    }
+
+    #! runs \a call for the field in several lines and in one line; returns both results
+    private list<auto> both(string head, string name, list<string> values, binary body, code<auto(string)> call) {
+        return map run(head + lines(name, values, $1), body, call), (True, False);
+    }
+
+    streamClientTest() {
+        foreach list<string> values in (("gzip", "deflate"), ("GZip", "identity")) {
+            list<auto> rv = both("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 0\r\n",
+                "Content-Encoding", values, binary(), auto sub (string url) {
+                    HTTPClient client({"url": url});
+                    HTTPResponseStream stream = HttpStreamClient::sendAndStream(client, "GET", "/");
+                    on_exit stream.close();
+                    return stream.getInfo().content_encoding;
+                });
+            # the joined value, lower-case
+            assertEq(values.join(", ").lwr(), rv[0], sprintf("%y", values));
+            assertEq(rv[1], rv[0], sprintf("%y", values));
+        }
+    }
+
+    streamClientTransferEncodingTest() {
+        # a transfer coding other than chunked last: not a chunked body, in both forms
+        list<auto> rv = both("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n",
+            "Transfer-Encoding", ("gzip", "chunked"), binary(), auto sub (string url) {
+                HTTPClient client({"url": url});
+                HTTPResponseStream stream = HttpStreamClient::sendAndStream(client, "GET", "/");
+                on_exit stream.close();
+                return stream.getInfo().chunked;
+            });
+        assertEq(False, rv[0], sprintf("%y", rv[0]));
+        assertEq(rv[1], rv[0]);
+    }
+
+    restSseTest() {
+        # a supported coding with an empty element (ignored, RFC 9110 section 5.6.1): the stream is decoded in both
+        # forms
+        list<auto> ok = both("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n",
+            "Content-Encoding", ("gzip", ""), gzip("data: one\n\n"), auto sub (string url) {
+                RestClientIo rest({"url": url});
+                HttpClientStreamingIo::SseStreamReader reader = rest.restSseReader("GET", "/sse");
+                on_exit reader.cancel();
+                return reader.readEvent(HangGuard).data;
+            });
+        assertEq("one", ok[0], sprintf("%y", ok[0]));
+        assertEq(ok[1], ok[0]);
+
+        list<auto> rv = both("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n",
+            "Content-Encoding", ("gzip", "gzip"), binary("data: one\n\n"), auto sub (string url) {
+                RestClientIo rest({"url": url});
+                HttpClientStreamingIo::SseStreamReader reader = rest.restSseReader("GET", "/sse");
+                on_exit reader.cancel();
+                return reader.readEvent(HangGuard);
+            });
+        # the joined value is a list of codings, which is not supported: refused in both forms in the same way
+        assertEq("ENCODING-ERROR", rv[0].err, sprintf("%y", rv[0]));
+        assertRegex("gzip, gzip", rv[0].desc);
+        assertEq(rv[1], rv[0]);
+    }
+
+    sseClientTest() {
+        # a supported coding with an empty element (ignored, RFC 9110 section 5.6.1): the stream is decoded in both
+        # forms; the chunked body is not ended, so the stream stays open until the client disconnects
+        binary gz = gzip("data: one\n\n");
+        list<auto> ok = both("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n",
+            "Content-Encoding", ("gzip", ""), binary(sprintf("%x\r\n", gz.size())) + gz + binary("\r\n"),
+            auto sub (string url) {
+                ServerSentEventClient client({"url": "sse" + url.substr(4), "data": "none"});
+                QueueObserver observer();
+                client.registerObserver(observer);
+                client.observersReady();
+                on_exit client.disconnect();
+                return observer.waitFor(EVENT_SSE_DATA).data;
+            });
+        assertEq("one", ok[0], sprintf("%y", ok[0]));
+        assertEq(ok[1], ok[0]);
+
+        list<auto> rv = both("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n",
+            "Content-Encoding", ("gzip", "gzip"), binary(), auto sub (string url) {
+                # the client's scheme for HTTP
+                ServerSentEventClient client({"url": "sse" + url.substr(4)});
+                on_exit client.disconnect();
+                return client.connect();
+            });
+        # the joined value is a list of codings, which is not supported: refused in both forms in the same way
+        assertEq("ENCODING-ERROR", rv[0].err, sprintf("%y", rv[0]));
+        assertRegex("gzip, gzip", rv[0].desc);
+        assertEq(rv[1], rv[0]);
+    }
+
+    webSocketTest() {
+        foreach bool repeat in ((True, False)) {
+            RawServer server(sub (Socket s, hash<auto> hdr) {
+                s.send("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    + sprintf("Sec-WebSocket-Accept: %s\r\n", ws_get_response_key(hdr."sec-websocket-key"))
+                    # the extension offered, with the parameter that the client offers, and an empty line, which
+                    # is an empty list element and is ignored (RFC 9110 section 5.6.1)
+                    + lines("Sec-WebSocket-Extensions", ("permessage-deflate; server_no_context_takeover", ""),
+                        repeat)
+                    + "\r\n");
+            });
+            WebSocketClient wsc(sub (*data msg) {}, {
+                "url": server.getUrl("ws") + "/",
+                "http_version": "1.1",
+                "timeout": HangGuard,
+                "extensions": (new PerMessageDeflateExtension(),),
+            });
+            {
+                # the connection is closed by the server first: it does not answer the close frame of the client
+                on_exit wsc.disconnect();
+                on_exit assertEq(NOTHING, server.finish());
+                wsc.connect();
+                # the offered extension is active in both forms
+                assertEq(("permessage-deflate",), wsc.getActiveExtensions(), sprintf("repeat: %y", repeat));
+            }
+        }
+    }
+}

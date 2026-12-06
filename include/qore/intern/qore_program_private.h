@@ -8578,6 +8578,23 @@ public:
         return pgm.priv->module_trusted_dom.load(std::memory_order_acquire);
     }
 
+    //! Returns the domains of getModuleTrustedDomains() with a relaxed load, for a decision taken on the value alone
+    /** For the capture of the code making a call (qore_caller_code_program(), qore#8634): it reads no data that the
+        store of the domains publishes, so the acquire of getModuleTrustedDomains() would order nothing, while it keeps
+        the compiler from reusing the Program's private data that the options of the call load next.
+
+        The decision and the relief that follows it (qore_relieve_module_declared_domains()) are separate loads of the
+        same variable, which only grows (setModuleOwnDomainsIntern()); they observe the same value unless the domains
+        are applied between them.  A module's own Program gets them while its header is parsed, before any of its
+        code, or code of another Program, can run in it, so the two loads cannot differ there.  A Program container
+        that trusted code loads a library module into (Program::loadApplyToUserModule()) can already run code: a call
+        made by code of another Program in it whose options are taken before the domains are applied and checked
+        after it is relieved by them; the container's own code gets them from then on in any case
+    */
+    DLLLOCAL static QORE_INTERN_ALWAYS_INLINE int64 getModuleTrustedDomainsForDecision(const QoreProgram& pgm) {
+        return pgm.priv->module_trusted_dom.load(std::memory_order_relaxed);
+    }
+
     //! Returns the lock that serializes the changes to the parse options of the Program (issue #6078)
     /** Hold it across a read of the options and the change computed from them, so that no other change is lost
         between them; it is recursive, and the changes take it again.

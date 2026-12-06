@@ -28,6 +28,8 @@
 
 %allow-weak-references
 
+%requires HttpUtil
+
 module HttpStreamClient {
     version = "1.0";
     desc = "user module for HTTP streaming support";
@@ -451,6 +453,10 @@ stream.close();
             if (resp."content-length".val()) {
                 cl = int(resp."content-length");
             }
+            # the fields of the response: the "headers" key of the hash given holds those of the request
+            hash<auto> fields = resp."response-headers" ?? (resp - "headers");
+            # list fields: several lines mean the same as one line with their values joined (RFC 9110 section 5.3)
+            *string ce = http_get_list_field(fields, "content-encoding");
             info = <HTTPResponseStreamInfo>{
                 "status_code": resp.status_code,
                 "status_message": resp.status_message,
@@ -459,10 +465,8 @@ stream.close();
                 "headers_raw": resp."response-headers-raw",
                 "content_type": normalizeContentType(resp."content-type"),
                 "charset": resp.charset,
-                "content_encoding": resp."content-encoding".val()
-                    ? tolower(resp."content-encoding")
-                    : NOTHING,
-                "chunked": tolower(resp."transfer-encoding" ?? "") == "chunked",
+                "content_encoding": ce ? ce.lwr() : NOTHING,
+                "chunked": (http_get_list_field(fields, "transfer-encoding") ?? "").lwr() == "chunked",
                 "content_length": cl,
             };
         }

@@ -1685,7 +1685,8 @@ public namespace RestHandler {
 
         #! Returns @ref True if the given content encoding header of the request names an encoding other than identity
         private:internal static bool encodedBody(hash<auto> hdr, string field) {
-            *string ce = http_get_field(hdr, field);
+            # a list field: the values of several field lines are joined
+            *string ce = http_get_list_field(hdr, field);
             return ce.val() && ce.lwr() != "identity";
         }
 

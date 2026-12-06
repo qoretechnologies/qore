@@ -3367,7 +3367,7 @@ handler.setCloseTimeout(2s);
                 set_limit(max_message_size);
             }
             # Negotiate extensions if supported
-            *hash<auto> ext_result = negotiateExtensions(http_get_field(hdr, "sec-websocket-extensions"));
+            *hash<auto> ext_result = negotiateExtensions(http_get_list_field(hdr, "sec-websocket-extensions"));
             # HTTP/2 and HTTP/3 header field names must be lowercase
             hash<auto> rhdr = {};
             if (http_get_field(hdr, "sec-websocket-key")) {
@@ -3421,7 +3421,7 @@ handler.setCloseTimeout(2s);
         };
 
         # Negotiate extensions if supported
-        *hash<auto> ext_result = negotiateExtensions(http_get_field(hdr, "sec-websocket-extensions"));
+        *hash<auto> ext_result = negotiateExtensions(http_get_list_field(hdr, "sec-websocket-extensions"));
         if (ext_result.response_header) {
             rhdr."Sec-WebSocket-Extensions" = ext_result.response_header;
         }

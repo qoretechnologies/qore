@@ -1353,7 +1353,9 @@ sse.setEventQueue();
                 rh."content-length");
         }
         # the encoding of each connection is set from its response
-        content_encoding = rh."content-encoding".val() ? rh."content-encoding".lwr() : NOTHING;
+        # a list field: several lines mean the same as one line with their values joined (RFC 9110 section 5.3)
+        *string ce = http_get_list_field(rh, "content-encoding");
+        content_encoding = ce ? ce.lwr() : NOTHING;
         switch (content_encoding) {
             case "deflate":
             case "x-deflate":

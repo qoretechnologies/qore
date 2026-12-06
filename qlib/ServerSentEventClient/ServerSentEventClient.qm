@@ -41,6 +41,7 @@
 %requires(reexport) DataProvider
 %requires(reexport) Logger
 %requires Mime
+%requires HttpUtil
 %requires HttpClientIo
 %requires RestClientIo
 %requires HttpClientStreamingIo
@@ -165,6 +166,9 @@ sse.observersReady();
       none of the \c event, \c id, \c retry and \c comment fields that is validated against an AsyncAPI schema
       also raised \c RUNTIME-TYPE-ERROR
     - the connect log message gives the URL without its password
+    - a response with \c Content-Encoding in several field lines is read as one with the values joined in one line
+      (see @ref httputil_message_fields); it raised \c RUNTIME-TYPE-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8720">issue 8720</a>)
     - @ref ServerSentEventClient::ServerSentEventClientDataProvider "ServerSentEventClientDataProvider" receives
       events with @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo"; a synchronous client
       given in the \c sseclient option is converted, and a new constructor accepts an asynchronous client; the data

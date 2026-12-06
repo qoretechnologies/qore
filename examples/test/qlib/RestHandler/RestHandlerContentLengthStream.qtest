@@ -32,6 +32,8 @@
     - a DataStream v1 body with compressed records is given whole
     - a REST method without a stream handler gets the body whole
     - chunked bodies, the maximum request body size, and keep-alive
+    - the list fields DataStream-Accept, Content-Encoding and DataStream-Content-Encoding in several field lines are
+      read as the joined line (qore#8720)
 */
 
 %modern
@@ -207,6 +209,7 @@ class RestHandlerContentLengthStreamTest inherits QUnit::Test {
         addTestCase("chunked body still streams", \chunkedTest());
         addTestCase("maximum request body size", \limitTest());
         addTestCase("keep-alive after streamed bodies", \keepAliveTest());
+        addTestCase("list fields in several field lines", \repeatedFieldsTest());
         set_return_value(main());
     }
 
@@ -318,7 +321,12 @@ class RestHandlerContentLengthStreamTest inherits QUnit::Test {
     static sendHead(Socket s, string path, int content_length, hash<auto> hdrs) {
         string head = sprintf("POST %s HTTP/1.1\r\nHost: localhost\r\nAccept: application/json\r\n"
             "Content-Length: %d\r\n", path, content_length);
-        map head += sprintf("%s: %s\r\n", $1.key, $1.value), hdrs.pairIterator();
+        foreach hash<auto> i in (hdrs.pairIterator()) {
+            # a list value is sent in several field lines
+            foreach auto v in (i.value) {
+                head += sprintf("%s: %s\r\n", i.key, v);
+            }
+        }
         s.send(head + "\r\n");
     }
 
@@ -628,6 +636,101 @@ class RestHandlerContentLengthStreamTest inherits QUnit::Test {
             if (req.path == "/records") {
                 checkStreamed(recorder.records.get(Timeout), body, records, label);
             }
+        }
+    }
+
+    repeatedFieldsTest() {
+        reset();
+        # DataStream-Accept in several lines: a YAML media type in any of them is accepted, as in the joined line
+        list<string> accept = (MimeTypeJson, "application/yaml");
+        foreach bool repeat in ((True, False)) {
+            string label = sprintf("DataStream-Accept %s", repeat ? "repeated" : "joined");
+            list<auto> records;
+            binary body = makeBody(False, 5000, \records);
+            hash<auto> resp = post(port, "/records", body, requestHeaders(False,
+                {"DataStream-Accept": repeat ? accept : accept.join(", ")}));
+            assertEq(200, resp.status_code, respText(resp, label));
+            hash<StreamRecord> rec = recorder.records.get(Timeout);
+            assertEq(NOTHING, rec.error, label);
+            assertEq(records, rec.records, label);
+        }
+
+        # a comma in a quoted string of DataStream-Accept does not separate media types: a YAML type in a quoted
+        # parameter is not accepted, in one line or in several
+        foreach list<string> lines in (
+                ("text/plain;x=\"a, application/yaml;y=1\"",),
+                (MimeTypeJson, "text/plain;x=\"a, application/yaml\""),
+            ) {
+            string label = sprintf("quoted DataStream-Accept %y", lines);
+            list<auto> records;
+            binary body = makeBody(False, 50, \records);
+            hash<auto> resp = post(port, "/records", body, requestHeaders(False, {"DataStream-Accept": lines}));
+            assertEq(406, resp.status_code, respText(resp, label));
+            # the handler records the refusal
+            assertEq(406, recorder.records.get(Timeout).error.code, label);
+        }
+        # a quoted string before a YAML type does not hide it
+        {
+            list<auto> records;
+            binary body = makeBody(False, 50, \records);
+            hash<auto> resp = post(port, "/records", body, requestHeaders(False,
+                {"DataStream-Accept": "text/plain;x=\"a, b\", application/yaml"}));
+            assertEq(200, resp.status_code, respText(resp, "quoted string before a YAML type"));
+            hash<StreamRecord> rec = recorder.records.get(Timeout);
+            assertEq(NOTHING, rec.error);
+            assertEq(records, rec.records);
+        }
+
+        # Content-Encoding and DataStream-Content-Encoding in several lines, with a body of a length and a chunked
+        # one: the joined value, a list of codings that is refused in both forms in the same way
+        foreach string field in (("DataStream-Content-Encoding", "Content-Encoding")) {
+            foreach bool chunked in ((False, True)) {
+                list<hash<auto>> resps = ();
+                foreach bool repeat in ((True, False)) {
+                    hash<auto> hdrs = requestHeaders(False, {field: repeat ? ("gzip", "gzip") : "gzip, gzip"});
+                    binary body = binary(gzip(make_yaml(makeRecord(0, "x"))));
+                    if (!chunked) {
+                        resps += post(port, "/records", body, hdrs);
+                        continue;
+                    }
+                    Socket s = openSocket(port);
+                    on_exit s.close();
+                    string head = "POST /records HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n";
+                    foreach hash<auto> i in (hdrs.pairIterator()) {
+                        foreach auto v in (i.value) {
+                            head += sprintf("%s: %s\r\n", i.key, v);
+                        }
+                    }
+                    s.send(head + "\r\n");
+                    s.send(sprintf("%x\r\n", body.size()));
+                    s.send(body);
+                    s.send("\r\n0\r\n\r\n");
+                    resps += readResponse(s);
+                }
+                string label = sprintf("%s %s", field, chunked ? "chunked" : "with a length");
+                assertEq(resps[1].status_code, resps[0].status_code, respText(resps[0], label));
+                assertNeq(200, resps[0].status_code, respText(resps[0], label));
+                # the error names the joined value
+                assertRegex("gzip, gzip", resps[0].body.toString(), label);
+                assertEq(resps[1].body, resps[0].body, label);
+            }
+        }
+
+        # Connect-Content-Encoding of a Connect request in several lines: the receive callback of Connect mode
+        # (connect_get_recv()) reads the joined value, a list of codings that is refused in both forms in the same way
+        {
+            list<hash<auto>> resps = ();
+            code compress = ds_get_content_encode("gzip");
+            binary body = encodeRecord(True, makeRecord(0, "x"), compress);
+            foreach bool repeat in ((True, False)) {
+                resps += post(port, "/records", body, requestHeaders(True,
+                    {"Connect-Content-Encoding": repeat ? ("gzip", "gzip") : "gzip, gzip"}));
+            }
+            string label = "Connect-Content-Encoding";
+            assertEq(resps[1].status_code, resps[0].status_code, respText(resps[0], label));
+            assertNeq(200, resps[0].status_code, respText(resps[0], label));
+            assertRegex("gzip, gzip", resps[0].body.toString(), label);
+            assertEq(resps[1].body, resps[0].body, label);
         }
     }
 }

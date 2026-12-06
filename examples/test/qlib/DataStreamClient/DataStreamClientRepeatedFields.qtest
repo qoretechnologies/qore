@@ -1,0 +1,200 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# The content coding fields of a response (Content-Encoding, Connect-Content-Encoding) are lists: in several field
+# lines they mean the same as one line with their values joined with commas (RFC 9110 section 5.3), and the
+# DataStream clients give both forms the same result, never a type error (qore#8720)
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataStreamUtil
+%requires DataStreamClient
+%requires DataStreamClientIo
+%requires yaml
+
+%exec-class DataStreamClientRepeatedFieldsTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+#! one connection of the raw server
+class RawConnection {
+    public {
+        #! the end of the connection's thread: NOTHING or the exception that it raised
+        Queue result();
+        #! released by the test when the connection can be closed
+        Counter release(1);
+    }
+}
+
+#! a raw HTTP/1.1 server that answers each connection with the response that the test gives
+class RawServer {
+    private {
+        Socket listener();
+    }
+
+    public {
+        int port;
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+    }
+
+    #! serves one connection on a thread of its own: reads the request and writes \a response
+    /** the connection stays open until the test releases it
+    */
+    RawConnection serve(binary response) {
+        RawConnection rc();
+        background sub () {
+            *hash<ExceptionInfo> err;
+            try {
+                *Socket s = listener.accept(HangGuard);
+                if (!s) {
+                    throw "TEST-ERROR", "no connection";
+                }
+                on_exit s.close();
+                hash<auto> hdr = s.readHTTPHeader(HangGuard);
+                if (hdr."transfer-encoding" == "chunked") {
+                    s.readHTTPChunkedBodyBinary(HangGuard);
+                } else if (hdr."content-length") {
+                    s.recvBinary(hdr."content-length".toInt(), HangGuard);
+                }
+                s.send(response);
+                if (rc.release.waitForZero(HangGuard)) {
+                    throw "TEST-ERROR", "the connection was not released";
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            rc.result.push(err);
+        }();
+        return rc;
+    }
+}
+
+class DataStreamClientRepeatedFieldsTest inherits QUnit::Test {
+    private {
+        RawServer server();
+        string url;
+        #! a Connect response body: a compressed message and the end of the stream
+        binary connect_frames;
+    }
+
+    constructor() : QUnit::Test("DataStream clients: content codings in several field lines", "1.0", \ARGV) {
+        url = sprintf("http://127.0.0.1:%d", server.port);
+        connect_frames = connect_frame_message(gzip(make_yaml({"a": 1})), CONNECT_FLAG_COMPRESSED)
+            + connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM);
+        addTestCase("DataStreamClientIo::getRawStream(): Content-Encoding", \rawStreamTest());
+        addTestCase("DataStreamClientIo Connect stream: Connect-Content-Encoding", \clientIoConnectTest(),
+            ("Connect-Content-Encoding",));
+        addTestCase("DataStreamClientIo Connect stream: Content-Encoding", \clientIoConnectTest(),
+            ("Content-Encoding",));
+        addTestCase("DataStreamClient Connect response: Connect-Content-Encoding", \clientConnectTest());
+        set_return_value(main());
+    }
+
+    #! returns a response with the given head (without its terminating empty line) and body
+    private static binary response(string head, binary body) {
+        return binary(sprintf("%sContent-Length: %d\r\nConnection: close\r\n\r\n", head, body.size())) + body;
+    }
+
+    #! runs \a call against \a response
+    /** @return the result of the call, or the code and description of the exception that it raised
+    */
+    private auto run(binary response, code call) {
+        RawConnection rc = server.serve(response);
+        auto rv;
+        try {
+            rv = call();
+        } catch (hash<ExceptionInfo> ex) {
+            rv = {"err": ex.err, "desc": ex.desc};
+        }
+        rc.release.dec();
+        assertEq(NOTHING, rc.result.get(HangGuard));
+        return rv;
+    }
+
+    #! runs \a call with the field \a name in a line for each of \a values, and in one line with \a joined
+    /** @return the results of both forms: the field in several lines, then in one line
+    */
+    private list<auto> both(string head, string name, list<string> values, string joined, binary body,
+            code call) {
+        string several = foldl $1 + $2, (map sprintf("%s: %s\r\n", name, $1), values);
+        return (
+            run(response(head + several, body), call),
+            run(response(head + sprintf("%s: %s\r\n", name, joined), body), call),
+        );
+    }
+
+    #! checks the results of both forms of a field whose joined value is a list of two codings, which no client
+    #! supports: both are refused in the same way, not with a type error
+    private checkRefused(list<auto> rv, string label) {
+        assertEq("DESERIALIZATION-ERROR", rv[0].err, label + sprintf(": %y", rv[0]));
+        assertRegex("unknown content-encoding \"gzip, gzip\"", rv[0].desc, label);
+        assertEq(rv[0], rv[1], label);
+    }
+
+    #! site: DataStreamClientIo::shouldDeliverBodyAsString()
+    rawStreamTest() {
+        binary body = gzip("body text");
+        code call = auto sub () {
+            DataStreamClientIo client({"url": url});
+            list<auto> chunks = ();
+            client.getRawStream(sub (hash<auto> h) {
+                if (exists h."data") {
+                    push chunks, h."data";
+                }
+            }, "GET", "/raw", NOTHING, HangGuard);
+            return chunks;
+        };
+        string head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n";
+        # without a content coding the body is delivered as a string
+        assertEq(("body text",), run(response(head, binary("body text")), call));
+        # with a content coding, in both forms, the body is delivered as received, as binary data
+        list<auto> rv = both(head, "Content-Encoding", ("gzip", "gzip"), "gzip, gzip", body, call);
+        assertEq((body,), rv[0], sprintf("%y", rv[0]));
+        assertEq(rv[0], rv[1]);
+    }
+
+    #! site: DataStreamClientIo::readConnectStream()
+    clientIoConnectTest(string name) {
+        code call = auto sub () {
+            DataStreamClientIo client({"url": url, "protocol": "connect"});
+            list<auto> received = ();
+            *string eod_err;
+            client.recvDataStream(sub (auto d) { push received, d; }, sub (*string err) { eod_err = err; },
+                "POST", "/connect", {"x": 1}, HangGuard);
+            return {"received": received, "eod": eod_err};
+        };
+        connectCheck(call, "DataStreamClientIo", name);
+    }
+
+    #! site: DataStreamUtil::connect_get_recv(), which DataStreamClient uses for a Connect response
+    clientConnectTest() {
+        code call = auto sub () {
+            DataStreamClient client({"url": url, "http_version": "1.1"});
+            # the body of a response that is not a stream is its message
+            return {"received": (client.get("/connect").body,)};
+        };
+        # Connect-Content-Encoding only: HTTPClient decodes a body with a Content-Encoding itself, before the frames
+        # are read
+        connectCheck(call, "DataStreamClient", "Connect-Content-Encoding");
+    }
+
+    #! checks a Connect response with the field \a name (Connect-Content-Encoding or, without it,
+    #! Content-Encoding) in both forms
+    private connectCheck(code call, string client, string name) {
+        string head = "HTTP/1.1 200 OK\r\nContent-Type: application/connect+yaml\r\n";
+        string label = sprintf("%s: %s", client, name);
+        # an empty element of a list is ignored (RFC 9110 section 5.6.1): "gzip" and an empty line mean "gzip", and
+        # the compressed message is decoded in both forms
+        list<auto> rv = both(head, name, ("gzip", ""), "gzip", connect_frames, call);
+        assertEq(({"a": 1},), rv[0].received, label + sprintf(": %y", rv[0]));
+        assertEq(rv[0], rv[1], label);
+        checkRefused(both(head, name, ("gzip", "gzip"), "gzip, gzip", connect_frames, call), label);
+    }
+}

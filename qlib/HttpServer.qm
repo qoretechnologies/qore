@@ -480,6 +480,12 @@ log("started listener on %s", lh.desc);
       does nothing (see
       @ref HttpServer::HttpListener::controllerStoppedAccepting() "HttpListener::controllerStoppedAccepting()",
       issue #8666)
+    - a request with a field whose value is a list (\c Accept-Encoding, \c Accept, \c Content-Encoding, \c Expect)
+      in several field lines, as the HTTP client sends a list value of its header options, is served as the request
+      with the values joined in one line (RFC 9110 section 5.3): a repeated \c Accept-Encoding got no response (the
+      HTTP/1.1 connection was closed), a repeated \c Expect got none until the client sent the body, and a repeated
+      \c Accept did not select an HTML error body
+      (<a href="https://github.com/qoretechnologies/qore/issues/8720">issue 8720</a>)
     - the request targets that the server logs, and the arguments that handlers log, have the query values of a broad
       list of sensitive names masked, and
       the new options @ref HttpServer::HttpServerOptionInfo::request_query_log_masking "request_query_log_masking"
@@ -5139,7 +5145,7 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
     }
 
     static bool acceptsHtml(hash<auto> cx) {
-        auto accept = http_get_field(cx.hdr, "accept");
+        *string accept = http_get_list_field(cx.hdr, "accept");
         if (!accept.val() || accept =~ /\btext\/html\b/i || accept =~ /\b\*\/\*\b/ || accept =~ /\btext\/\*\b/i) {
             return True;
         }
@@ -7087,7 +7093,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
         # Protocol header parsers expose encoding names but discard their q-values. Select
         # once from the original header so HTTP/1, HTTP/2, and HTTP/3 all honor exclusions.
-        hash<Priv::ContentEncodingInfo> encoding_info = getContentEncodingInfo(http_get_field(hdr,
+        hash<Priv::ContentEncodingInfo> encoding_info = getContentEncodingInfo(http_get_list_field(hdr,
             "accept-encoding"));
         cx."identity-acceptable" = encoding_info.identity_acceptable;
         if (!cx.encoding && encoding_info.encoding) {
@@ -7242,8 +7248,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # kept (qore#7303)
             remove request_helper.platform_changes;
 
-            if (handler && http_get_field(hdr, "expect")) {
-                if (http_get_field(hdr, "expect") == "100-continue") {
+            *string expect = handler ? http_get_list_field(hdr, "expect") : NOTHING;
+            if (expect) {
+                if (expect == "100-continue") {
                     hash<HttpResponseInfo> resp = restricted_handler
                         ? handler.handleExpectHeader(handler.withholdCredentialsForDispatch(cx, hdr).cx,
                             handler.withholdCredentialsForDispatch(cx, hdr).hdr)
@@ -7273,7 +7280,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         return;
                     }
                 } else {
-                    string etxt = sprintf("unrecognized 'Expect' header: %y", http_get_field(hdr, "expect"));
+                    string etxt = sprintf("unrecognized 'Expect' header: %y", expect);
                     string str = sprintf("%s: received from %s via %s (header: %y)", etxt,
                         cx."peer-info".address_desc, cx."socket-info".address_desc, maskLogValue(hdr));
                     listener.logError("%s", str);
@@ -7436,7 +7443,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     # which is answered with 413, and text that is not valid in its encoding
                     # HTTP-BODY-ENCODING-ERROR, which is answered with 400
                     auto content_encoding = body && handler.decompress
-                        ? http_get_field(hdr, "content-encoding")
+                        ? http_get_list_field(hdr, "content-encoding")
                         : NOTHING;
                     if (content_encoding) {
                         # the decompressed octets are text in the charset of the request, decoded as an
