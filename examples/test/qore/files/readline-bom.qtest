@@ -287,16 +287,21 @@ class ReadLineBomTest inherits QUnit::Test {
                 w.write(data);
                 w.close();
             } catch (hash<ExceptionInfo> ex) {
-                # the reader failed and opened the pipe only to end the writer's open
+                # the reader's open waits for a writer: an open for reading and writing is one, and the reader then
+                # reads the end of the pipe, which the assertion below reports
+                File u();
+                u.open2(path, O_RDWR);
+                u.close();
+                rethrow;
             }
         }();
         bool opened;
         on_exit {
-            # the writer's open waits for a reader
+            # the writer's open waits for a reader, before or after this point: an open for reading and writing is
+            # one, which it finds whenever it opens, and which keeps the data it writes until it ends
+            File u();
             if (!opened) {
-                File u();
-                u.open2(path, O_RDONLY | O_NONBLOCK);
-                u.close();
+                u.open2(path, O_RDWR);
             }
             done.waitForZero();
         }
