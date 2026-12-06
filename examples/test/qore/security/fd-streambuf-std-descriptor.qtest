@@ -64,7 +64,7 @@ class FdStreambufStdDescriptorTest inherits QUnit::Test {
             assertEq("1", r.write_cloexec, label + ": write_fd has FD_CLOEXEC");
             assertEq("1", r.read_cloexec, label + ": read_fd has FD_CLOEXEC");
             assertEq("1", r.write_stdout_ebadf, label + ": write(1) gets EBADF while QoreFdOStream is open");
-            assertEq("1", r.tell_unsupported, label + ": tellg()/tellp() return -1");
+            assertEq("1", r.tell_unsupported, label + ": tellp() returns -1 and read tellg()/seekg() work");
             assertEq("1", r.write_ok, label + ": write_ok");
             assertEq("1", r.putback_ok, label + ": putback_ok");
             assertEq("1", r.content_eq, label + ": round-trip content matches");
@@ -88,7 +88,7 @@ class FdStreambufStdDescriptorTest inherits QUnit::Test {
             assertGt(2, r.read_fd.toInt(), label + ": read_fd > 2");
             assertEq("1", r.write_cloexec, label + ": write_fd has FD_CLOEXEC");
             assertEq("1", r.read_cloexec, label + ": read_fd has FD_CLOEXEC");
-            assertEq("1", r.tell_unsupported, label + ": tellg()/tellp() return -1");
+            assertEq("1", r.tell_unsupported, label + ": tellp() returns -1 and read tellg()/seekg() work");
             assertEq("1", r.write_ok, label + ": write_ok");
             assertEq("1", r.putback_ok, label + ": putback_ok");
             assertEq("1", r.content_eq, label + ": round-trip content matches");

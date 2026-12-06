@@ -11,6 +11,7 @@
 #include "df_csv.h"
 #include "df_atomic_file.h"
 
+#include <qore/QoreFdStreambuf.h>
 #include <qore/QoreSandboxManager.h>
 
 #include <cassert>
@@ -385,7 +386,7 @@ public:
     //! so a record with millions of small/empty fields cannot grow memory without bound (qore#8507)
     static constexpr size_t MaxRecordSize = 128 * 1024 * 1024;
 
-    CsvRecordReader(std::ifstream& stream, const std::string& path, char sep, char quote)
+    CsvRecordReader(std::istream& stream, const std::string& path, char sep, char quote)
             : stream(&stream), path(path), sep(sep), quote(quote), buf(std::make_unique<char[]>(BufSize)),
               buf_ptr(buf.get()) {
     }
@@ -699,7 +700,7 @@ private:
         return true;
     }
 
-    std::ifstream* stream;
+    std::istream* stream;
     const std::string& path;
     char sep;
     char quote;
@@ -1152,11 +1153,12 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
         return nullptr;
     }
 
-    // Open file in binary mode so embedded CR/CRLF inside quoted fields are preserved verbatim
-    std::ifstream file(path, std::ios::binary);
+    // Open file with O_CLOEXEC and moved off standard descriptors 0-2 (qore#8639);
+    // QoreFdIStream opens in binary mode on Windows, preserving embedded CR/CRLF verbatim.
+    QoreFdIStream file(path);
     if (!file.is_open()) {
         xsink->raiseException("DATAFRAME-IO-ERROR",
-            "cannot open file '%s': %s", path.c_str(), strerror(errno));
+            "cannot open file '%s': %s", path.c_str(), strerror(file.getErrno()));
         return nullptr;
     }
 

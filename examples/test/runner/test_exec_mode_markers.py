@@ -471,7 +471,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "modules/dataframe/test/dataframe-inline-mask-subscript.qtest",
                                  "modules/dataframe/test/parquet-memory-pool.qtest",
                                  "modules/dataframe/test/short-string-access.qtest",
-                                 "modules/dataframe/test/dataframe-std-descriptor.qtest",
+                                 "modules/dataframe/test/dataframe-read-std-descriptor.qtest",
                                  "modules/astparser/test/astparser-std-descriptor.qtest",
                                  "examples/test/qore/security/fd-streambuf-std-descriptor.qtest",
                                  "modules/i18n/test/short-string-access.qtest",

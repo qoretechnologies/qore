@@ -298,6 +298,58 @@ int QoreFdStreambuf::sync() {
     return 0;
 }
 
+QoreFdStreambuf::pos_type QoreFdStreambuf::seekoff(off_type off, std::ios_base::seekdir dir,
+        std::ios_base::openmode which) {
+    if (priv->fd < 0 || priv->writable || !(which & std::ios_base::in)) {
+        return pos_type(off_type(-1));
+    }
+    int whence;
+    if (dir == std::ios_base::beg) {
+        whence = SEEK_SET;
+    } else if (dir == std::ios_base::cur) {
+        whence = SEEK_CUR;
+    } else if (dir == std::ios_base::end) {
+        whence = SEEK_END;
+    } else {
+        return pos_type(off_type(-1));
+    }
+
+    off_type unread = static_cast<off_type>(egptr() - gptr());
+    if (whence == SEEK_CUR && off == 0) {
+#ifdef _WIN32
+        __int64 os_pos = ::_lseeki64(priv->fd, 0, SEEK_CUR);
+#else
+        off_t os_pos = ::lseek(priv->fd, 0, SEEK_CUR);
+#endif
+        if (os_pos < 0) {
+            priv->last_errno = errno;
+            return pos_type(off_type(-1));
+        }
+        return pos_type(static_cast<off_type>(os_pos) - unread);
+    }
+
+    off_type target = off;
+    if (whence == SEEK_CUR) {
+        target -= unread;
+    }
+#ifdef _WIN32
+    __int64 new_pos = ::_lseeki64(priv->fd, static_cast<__int64>(target), whence);
+#else
+    off_t new_pos = ::lseek(priv->fd, static_cast<off_t>(target), whence);
+#endif
+    if (new_pos < 0) {
+        priv->last_errno = errno;
+        return pos_type(off_type(-1));
+    }
+    char* base = priv->in_buf.get() + Priv::PutbackSize;
+    setg(base, base, base);
+    return pos_type(static_cast<off_type>(new_pos));
+}
+
+QoreFdStreambuf::pos_type QoreFdStreambuf::seekpos(pos_type pos, std::ios_base::openmode which) {
+    return seekoff(off_type(pos), std::ios_base::beg, which);
+}
+
 QoreFdStreamBase::QoreFdStreamBase() = default;
 QoreFdStreamBase::~QoreFdStreamBase() = default;
 

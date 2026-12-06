@@ -57,7 +57,8 @@
       invalid access modes with EINVAL); QoreFdIStream always opens with O_RDONLY, and QoreFdOStream::open()
       accepts only O_WRONLY (rejecting O_RDONLY, O_RDWR, and O_WRONLY | O_RDWR with EINVAL without creating or
       truncating the target).
-    - Seeking is not supported: seekoff() and seekpos() are not overridden (tellg() / tellp() return -1).
+    - Seeking is supported on read-only streams via lseek() (tellg() / seekg() return -1 on non-seekable
+      descriptors such as pipes and FIFOs); output seeking is not supported (tellp() returns -1).
     - Non-copyable and non-movable.
     - The destructor calls close() (noexcept); write/flush errors during destruction are swallowed.
       Callers writing to a QoreFdOStream should call close() explicitly and check the stream state.
@@ -108,6 +109,10 @@ protected:
     int_type overflow(int_type ch = traits_type::eof()) override;
     std::streamsize xsputn(const char* s, std::streamsize count) override;
     int sync() override;
+    pos_type seekoff(off_type off, std::ios_base::seekdir dir,
+        std::ios_base::openmode which = std::ios_base::in | std::ios_base::out) override;
+    pos_type seekpos(pos_type pos,
+        std::ios_base::openmode which = std::ios_base::in | std::ios_base::out) override;
 
 private:
     struct Priv;
@@ -135,7 +140,8 @@ struct DLLEXPORT QoreFdStreamBase {
 };
 
 //! Input stream backed by QoreFdStreambuf (O_CLOEXEC + moved off standard descriptors 0-2)
-/** Non-copyable and non-movable; seeking is unsupported (tellg() returns -1).
+/** Non-copyable and non-movable; seeking (tellg()/seekg()) is supported on seekable descriptors and returns -1 on
+    non-seekable descriptors such as pipes and FIFOs.
 
     @since %Qore 3.0 (additive in module API 2.4)
 */

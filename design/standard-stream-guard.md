@@ -143,10 +143,10 @@ measures cover that case:
     left to it by the reopening (it is open), and free the number with the sandbox active.  A binary module applies the
     same rule to its own descriptors with the public `q_move_from_standard_descriptor()` (`include/qore/QoreLib.h`),
     which the modules of this repository use for their own sockets, files and directories (mongodb, krb5, ml, i18n, and
-    dataframe's Parquet I/O via Arrow's descriptor-taking `Open(int fd)`), and with `QoreFdIStream`/`QoreFdOStream`
+    dataframe's Parquet reading via Arrow's descriptor-taking `Open(int fd)`), and with `QoreFdIStream`/`QoreFdOStream`
     (`include/qore/QoreFdStreambuf.h`, `_QORE_HAS_FD_STREAMBUF`, qore#8639), which open C++ file streams with
-    `O_CLOEXEC` and move descriptors off 0-2 (used by dataframe's CSV I/O and astparser's file parsing and tree
-    printing).
+    `O_CLOEXEC` and move descriptors off 0-2 (used by dataframe's CSV reading and astparser's file parsing and tree
+    printing; dataframe's CSV/Parquet writing goes through the atomic/pinned path).
 
   Code that the rule allows keeps the lowest free descriptor for its sockets and Files while no sandbox was activated
   in the process, as before.

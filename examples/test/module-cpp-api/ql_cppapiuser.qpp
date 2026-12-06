@@ -3594,7 +3594,7 @@ hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
 #else
         read_cloexec = true;
 #endif
-        tell_unsupported = tell_unsupported && (ifs.tellg() == std::istream::pos_type(-1));
+        bool read_seek_ok = (ifs.tellg() == std::istream::pos_type(0));
         if (content->size() > 0) {
             int first = ifs.get();
             ifs.unget();
@@ -3605,6 +3605,10 @@ hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
             putback_ok = true;
         }
         read_back.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        ifs.clear();
+        ifs.seekg(0, std::ios::beg);
+        read_seek_ok = read_seek_ok && static_cast<bool>(ifs) && (ifs.tellg() == std::istream::pos_type(0));
+        tell_unsupported = tell_unsupported && read_seek_ok;
         ifs.close();
     }
 
