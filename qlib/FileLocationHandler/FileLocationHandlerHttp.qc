@@ -901,11 +901,13 @@ class HttpIoSupport {
         }
         hash<auto> mgr_opts = {
             "protocol": protocol,
-            # like HTTPClient, server certificates are only verified if requested
-            "ssl_verify_mode": opts.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE,
             "redirect_passthru": True,
             "enable_cookies": False,
         };
+        # like HTTPClient, without ssl_verify_cert the process-wide TLS verification mode applies (qore#8721)
+        if (exists opts.ssl_verify_cert) {
+            mgr_opts.ssl_verify_mode = opts.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
+        }
         if (opts.connect_timeout) {
             mgr_opts.connect_timeout = opts.connect_timeout;
         }

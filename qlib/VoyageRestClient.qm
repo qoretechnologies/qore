@@ -95,7 +95,8 @@ printf("%Y\n", ans.body);
     \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store option.  An explicit opt-out in the client's own options
     (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
     \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
-    of a connection, whose default for it is @ref True "True".
+    of a connection; a client or connection that does not set verification itself follows the process-wide TLS
+    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.
 
     @section VoyageRestClientRelnotes Release Notes
 

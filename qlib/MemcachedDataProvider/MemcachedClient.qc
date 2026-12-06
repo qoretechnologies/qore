@@ -131,6 +131,9 @@ public class MemcachedClient {
         #! SSL/TLS mode
         bool ssl = False;
 
+        #! The TLS verification setting; NOTHING = the process-wide TLS verification mode applies (qore#8721)
+        *bool ssl_verify_cert;
+
         #! Connected flag
         bool connected = False;
 
@@ -146,6 +149,11 @@ public class MemcachedClient {
         - \c connect_timeout: (timeout) connection timeout (default: 30s)
         - \c io_timeout: (timeout) I/O timeout (default: 15s)
         - \c ssl: (bool) use SSL/TLS (default: False)
+        - \c ssl_verify_cert: (bool) @ref True "True": verify the certificate chain and the host name of the server
+          in TLS connections; @ref False "False": do not verify the server; if not given, the process-wide TLS
+          verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default
+
+        @throw MEMCACHED-OPTION-ERROR the \c ssl_verify_cert option is not a boolean
 
         @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
             the network cannot create the client; a client that the host created and lent connects for the code that
@@ -169,6 +177,22 @@ public class MemcachedClient {
         if (opts.io_timeout) {
             io_timeout = opts.io_timeout;
         }
+        if (exists opts.ssl_verify_cert) {
+            if (opts.ssl_verify_cert.typeCode() != NT_BOOLEAN) {
+                throw "MEMCACHED-OPTION-ERROR", sprintf("the ssl_verify_cert option must be a boolean; got type %y",
+                    opts.ssl_verify_cert.type());
+            }
+            ssl_verify_cert = opts.ssl_verify_cert;
+            sock.setSslVerifyMode(ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
+        }
+    }
+
+    #! Returns the verification setting of the server in TLS connections
+    /** @return @ref True "True" if the server is verified, @ref False "False" if not, or @ref nothing if the
+        process-wide TLS verification mode applies (see set_global_tls_verify_mode())
+    */
+    *bool getSslVerifyCert() {
+        return ssl_verify_cert;
     }
 
     #! Destructor - closes connection

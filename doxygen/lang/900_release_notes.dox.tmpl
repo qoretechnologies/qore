@@ -1675,7 +1675,30 @@
     server's TLS certificate and host name with the configured or system CA certificates; \c ssl_verify_cert set to
     @ref False "False" opts out (see @ref restclient_service_tls).
 
+    @par TLS Client Connections Verify the Server by Default
+    A TLS client connection that does not set verification itself verifies the certificate chain and the host name of
+    the server and fails if they are not valid; @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"
+    with @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" restores the previous behavior for such connections
+    (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
+
+    @par A TLS Client Connection Without a Target Host Name Must Set Verification
+    With @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict", a TLS client connection that has no target host name (over a
+    UNIX domain socket, for example) and does not set verification itself is refused with \c SOCKET-SSL-ERROR (see
+    @ref Qore::TlsVerifyMode "TlsVerifyMode"; <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
+
+    @par HTTPClient Honors ssl_verify_cert False
+    The \c ssl_verify_cert option of @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" set to
+    @ref False "False" turns the verification of the server off, also under the process-wide TLS verification mode,
+    and is kept in a serialized client; it was ignored before
+    (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Per-Connection TLS Verification Settings
+    @ref Qore::FtpClient::setSslVerifyCert() "FtpClient::setSslVerifyCert()", the \c ssl_verify_cert option of the
+    Pop3Client, ImapClient, RedisClient, MemcachedClient, MllpClient and FtpClientIo clients, and
+    @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()" set the verification of the server (see
+    @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"; <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
+
     @par Data Provider Request Observation
     @ref DataProvider::AbstractDataProvider::doRequestObserved() "Data providers" can report the effective request
     and outcome of a single call, with sensitive fields redacted.
@@ -3606,6 +3629,9 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - fixed TLS client connections without a target host name, such as
+      @ref Qore::Socket::connectUNIXSSL() "Socket::connectUNIXSSL()", which always failed because an empty server
+      name was sent (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
       rejected (<a href="https://github.com/qoretechnologies/qore/issues/8610">issue 8610</a>)
