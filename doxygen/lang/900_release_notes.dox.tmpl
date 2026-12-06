@@ -1932,6 +1932,16 @@
     the standard modules, which check them (@ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()")
     (@ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/7745">issue 7745</a>, <a href="https://github.com/qoretechnologies/qore/issues/7838">issue 7838</a>).
 
+    @par Registered Objects
+    The objects of the values of process-wide registrations are marked as registered: code that a sandbox governs
+    changes them only with plain data or registered objects, also through a reference that it kept (@ref sandbox_registered_objects; <a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>).
+
+    @par Published Objects
+    @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()" and
+    @ref Qore::Thread::LazySharedValue::setPublicationClasses() "LazySharedValue::setPublicationClasses()" publish a
+    value process-wide without waiting for a lock and freeze the objects of the given classes for restricted code;
+    @ref Qore::SandboxManager::checkPublication() "SandboxManager::checkPublication()" checks a value as they do, marking nothing (@ref sandbox_published_objects; <a href="https://github.com/qoretechnologies/qore/issues/6945">issue 6945</a>, <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>).
+
     @par Configurable Exception Report Limit
     @ref exception_report_limit "QORE_EXCEPTION_REPORT_LIMIT" controls how many chained exceptions appear in an
     unhandled text report, including the errors from a syntax check (issue #2311).
@@ -3660,6 +3670,11 @@
       (<a href="https://github.com/qoretechnologies/qore/issues/8155">issue 8155</a>)
     - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
       path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
+
+    - @ref Qore::backquote() "backquote()" and the @ref backquote_operator "backquote operator" no longer hang when
+      another thread starts a process while the command runs: the pipe of the output and the other descriptors that
+      the library creates for its work are close-on-exec
+      (<a href="https://github.com/qoretechnologies/qore/issues/8641">issue 8641</a>)
 
     - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
       @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an
