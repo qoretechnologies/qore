@@ -297,15 +297,23 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
 
         #! The most work that the redaction of the header options of one call (see redactHeaderOptions()) may take
         /** Each header name, value and list element that is checked counts one unit and one per byte of its text,
-            and the search of a text for each long form of the sensitive values that fits in it one per byte of the
-            text (the search of the shorter forms is one native pass over the text, see headerTextShown()); whatever
-            the budget does not cover is redacted without being looked at
+            the text of its hexadecimal digits without their separators (see headerTextShown()) one unit and one per
+            byte, and the search of a text for each long form of the sensitive values that fits in it one per byte of
+            the text (the search of the shorter forms is one native pass over the text); whatever the budget does not
+            cover is redacted without being looked at.
+
+            The work of a call is bounded by this budget, and, once for each state of the sensitive values of the
+            connection, by the building of their forms, which @ref MaximumHeaderRedactionFormBytes bounds
         */
         const int MaximumHeaderRedactionWork = 65536;
 
         #! The most bytes of the forms of the sensitive values of a connection (see collectHeaderRedactionContext())
         /** The forms are built once for each state of the sensitive values of the connection and kept with it; the
-            header options of a connection whose secrets have more forms are redacted as a whole
+            header options of a connection whose secrets have more forms are redacted as a whole.
+
+            The limit bounds the bytes of the forms, not the memory that they take: each form is kept as the key of a
+            hash and in the compiled search, so the forms of a connection take up to about twice the limit (about
+            2 MiB), which is freed with the connection or when its sensitive values change
         */
         const int MaximumHeaderRedactionFormBytes = 1048576;
 
@@ -485,6 +493,13 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
 
         #! When set, the forms of the sensitive values cannot be built (see dbgSetHeaderRedactionContextFault())
         static bool dbg_redaction_context_fault;
+
+        #! The number of builds of the forms that fail with an unexpected error (see
+        #! dbgSetHeaderRedactionBuildFault())
+        static int dbg_redaction_build_fault = 0;
+
+        #! The number of builds of the forms that were started (see dbgTakeHeaderRedactionBuilds())
+        static int dbg_redaction_builds = 0;
 %endif
     }
 
@@ -1120,9 +1135,9 @@ class MyDataProvider inherits AbstractDataProvider {
     }
 
     #! @cond nodoc
-    #! Returns the work that the redaction of header values took since the last call, and resets the count; a debug build only
-    /** For tests: the count is process-wide; it counts the units of @ref MaximumHeaderRedactionWork that the checks
-        took and the steps of the searches of their texts
+    #! Returns the work that the redaction of header values took since the last call, and resets the count
+    /** A debug build only.  For tests: the count is process-wide; it counts the units of
+        @ref MaximumHeaderRedactionWork that the checks took and the steps of the searches of their texts
     */
     static int dbgTakeHeaderRedactionOps() {
         AutoLock al(dbg_redaction_ops_lock);
@@ -1131,8 +1146,8 @@ class MyDataProvider inherits AbstractDataProvider {
         return rv;
     }
 
-    #! Makes the building of the forms of the sensitive values for header redaction fail, or succeed again; a debug build only
-    /** For tests: the header options are then redacted as a whole (see redactHeaderOptions())
+    #! Makes the building of the forms of the sensitive values for header redaction fail, or succeed again
+    /** A debug build only.  For tests: the header options are then redacted as a whole (see redactHeaderOptions())
     */
     static dbgSetHeaderRedactionContextFault(bool fault) {
         AutoLock al(dbg_redaction_ops_lock);
@@ -1147,6 +1162,27 @@ class MyDataProvider inherits AbstractDataProvider {
         AutoLock al(dbg_redaction_ops_lock);
         int rv = dbg_redaction_build_work;
         dbg_redaction_build_work = 0;
+        return rv;
+    }
+
+    #! Makes the next builds of the forms of the sensitive values fail with an unexpected error
+    /** A debug build only.  For tests: an unexpected error is not kept with the connection, unlike the limit of the
+        forms and a sensitive value of a type that has none (see getHeaderRedactionContext())
+
+        @param count the number of builds that fail
+    */
+    static dbgSetHeaderRedactionBuildFault(int count) {
+        AutoLock al(dbg_redaction_ops_lock);
+        dbg_redaction_build_fault = count;
+    }
+
+    #! Returns the number of builds of the forms of the sensitive values started since the last call, and resets it
+    /** A debug build only.  For tests: the count is process-wide; it includes the builds that fail
+    */
+    static int dbgTakeHeaderRedactionBuilds() {
+        AutoLock al(dbg_redaction_ops_lock);
+        int rv = dbg_redaction_builds;
+        dbg_redaction_builds = 0;
         return rv;
     }
     #! @endcond
@@ -1214,13 +1250,69 @@ class MyDataProvider inherits AbstractDataProvider {
         return True;
     }
 
+    #! Returns @ref True if a text is in the safe set of header redaction
+    /** The safe set is the printable ASCII text without the characters and sequences that introduce an escape or an
+        encoding: \c '%' (percent escapes), backslash (JSON and other escapes), \c '&' and \c '#' (HTML and XML
+        character references), \c '+' (UTF-7 and HTML form spaces), and \c '=' followed by two hexadecimal digits or
+        \c '?' (quoted-printable and RFC 2047 encoded words); a \c '=' that starts neither, as in \c "charset=utf-8"
+        or a base64 padding, and a \c ';', which ends a character reference only after a \c '&', are in the safe set
+    */
+    private:internal static bool textInSafeSet(string t) {
+        return t =~ /^[\x20-\x22\x24\x27-\x2a\x2c-\x5b\x5d-\x7e]*\z/ && t !~ /=([0-9A-Fa-f]{2}|\?)/;
+    }
+
+    #! Returns the hexadecimal digits of a text joined without the separators and \c "0x" prefixes of their pairs
+    /** A run of hexadecimal digit pairs with one of \c '-', \c '.', \c ',', \c ';', \c ':', \c ' ', \c ": " or
+        \c ", " between them, each pair optionally with a \c "0x" prefix, is the hexadecimal form of bytes, which the
+        forms of the sensitive values have without separators (see collectHeaderRedactionContext())
+
+        @return the text with the separators and prefixes of its runs removed, or @ref nothing if it has no such run
+    */
+    private:internal static *string joinedHexText(string u) {
+        if (u !~ /(0[xX])?[0-9a-fA-F]{2}(: |, |[-.,;: ])(0[xX])?[0-9a-fA-F]{2}/) {
+            return;
+        }
+        string j = regex_subst(u, "(^|[-.,;: ])0[xX](?=[0-9a-fA-F]{2})", "$1", RE_Global);
+        j = regex_subst(j, "(?<=[0-9a-fA-F])(?:: |, |[-.,;: ])(?=[0-9a-fA-F]{2})", "", RE_Global);
+        return j != u ? j : NOTHING;
+    }
+
+    #! Returns @ref True if a text equals or holds a form of a sensitive value, or if the budget does not cover its
+    #! search (see headerTextShown())
+    private:internal static bool textHoldsForm(string u, hash<auto> ctx, reference<int> budget,
+            reference<int> work) {
+        string lower = u.lwr();
+        if (ctx.eq{lower}) {
+            return True;
+        }
+        if (ctx.re) {
+            # one native pass over the text, whose cost per byte grows with the number of forms in the search,
+            # which MaximumRedactionRegexPatternSize bounds
+            work += u.size();
+            if (ctx.re.match(u)) {
+                return True;
+            }
+        }
+        # the long forms, in the order of their size: only those that fit in the text are searched for
+        foreach string f in (ctx.long) {
+            if (f.size() > lower.size()) {
+                break;
+            }
+            if (!AbstractConnection::chargeRedactionWork(\budget, \work, lower.size())) {
+                return True;
+            }
+            if (lower.find(f) >= 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+
     #! Returns @ref True if a text of a header (a name, or a value or element as text) may be shown
     /** A text is shown only if the budget covers it (one unit and one per byte), and:
-        - if the connection has sensitive values: if every byte of it is in the safe set, printable ASCII without
-          the characters that introduce an escape or an encoding (\c '%', backslash, \c '=', \c '&', \c '#' and
-          \c '+': percent and JSON escapes, quoted-printable and RFC 2047 encoded words, HTML and XML character
-          references, UTF-7 and HTML form spaces), and if it neither equals nor holds a form of a
-          sensitive value (see collectHeaderRedactionContext()), compared without regard to case;
+        - if the connection has sensitive values: if it is in the safe set (see textInSafeSet()), and if neither it
+          nor the text of its hexadecimal digits without their separators (see joinedHexText()) equals or holds a
+          form of a sensitive value (see collectHeaderRedactionContext()), compared without regard to case;
         - if the connection has none: if it is printable ASCII without \c '%' and backslash escapes.
 
         Never throws.
@@ -1236,34 +1328,15 @@ class MyDataProvider inherits AbstractDataProvider {
                 # printable ASCII only, without '%' (0x25) and backslash (0x5c) escapes
                 return u =~ /^[\x20-\x24\x26-\x5b\x5d-\x7e]*\z/;
             }
-            # the safe set: printable ASCII without '#', '%', '&', '+', '=' and backslash (a ';' ends a character
-            # reference only after a '&')
-            if (u !~ /^[\x20-\x22\x24\x27-\x2a\x2c-\x3c\x3e-\x5b\x5d-\x7e]*\z/) {
+            if (!AbstractConnection::textInSafeSet(u)
+                    || AbstractConnection::textHoldsForm(u, ctx, \budget, \work)) {
                 return False;
             }
-            string lower = u.lwr();
-            if (ctx.eq{lower}) {
+            # the hexadecimal form of a secret with separators or prefixes between its bytes
+            *string joined = AbstractConnection::joinedHexText(u);
+            if (joined && (!AbstractConnection::chargeRedactionWork(\budget, \work, joined.size() + 1)
+                    || AbstractConnection::textHoldsForm(joined, ctx, \budget, \work))) {
                 return False;
-            }
-            if (ctx.re) {
-                # one native pass over the text, whose cost per byte grows with the number of forms in the search,
-                # which MaximumRedactionRegexPatternSize bounds
-                work += u.size();
-                if (ctx.re.match(u)) {
-                    return False;
-                }
-            }
-            # the long forms, in the order of their size: only those that fit in the text are searched for
-            foreach string f in (ctx.long) {
-                if (f.size() > lower.size()) {
-                    break;
-                }
-                if (!AbstractConnection::chargeRedactionWork(\budget, \work, lower.size())) {
-                    return False;
-                }
-                if (lower.find(f) >= 0) {
-                    return False;
-                }
             }
             return True;
         } catch () {
@@ -1432,8 +1505,10 @@ class MyDataProvider inherits AbstractDataProvider {
     /** The forms of each secret are built from each of its byte forms (see canonicalForms(): the native, UTF-8 and
         ISO-8859-1 bytes, and the UTF-16LE and UTF-16BE bytes with and without a byte order mark): the bytes
         themselves, their standard and URL-safe base64 forms without padding, at each alignment (the base64 of the
-        bytes after one and two other bytes, and before others, without the characters that depend on them) and
-        their hexadecimal form, plain and with \c ':' and \c ' ' between the bytes; for each password, the same
+        bytes after one and two other bytes, and before others, without the characters that depend on them), with
+        padding for a secret too short to be searched for in a text, and their hexadecimal form (which a text is
+        also compared with without the separators between its bytes, see joinedHexText()); for each password, the
+        same
         forms of \c "user:password" for each pair of a username form and a password form (as the \c Authorization
         header of Basic authentication holds them), from the option and URL values and from the bytes of their
         percent-decoded URL values, and of \c "client_id:client_secret" for the OAuth2 client credentials, also
@@ -1454,6 +1529,16 @@ class MyDataProvider inherits AbstractDataProvider {
         of the extra sensitive headers
     */
     private:internal static hash<auto> collectHeaderRedactionContext(hash<auto> sources) {
+%ifdef QoreDebug
+        {
+            AutoLock al(dbg_redaction_ops_lock);
+            ++dbg_redaction_builds;
+            if (dbg_redaction_build_fault > 0) {
+                --dbg_redaction_build_fault;
+                throw "HEADER-REDACTION-TEST-BUILD-FAULT", "an unexpected error while the forms are built";
+            }
+        }
+%endif
         hash<string, bool> eq = {};
         hash<string, bool> found = {};
         int form_bytes = 0;
@@ -1472,7 +1557,7 @@ class MyDataProvider inherits AbstractDataProvider {
         };
         code add_text = sub (string t, bool sub_ok) {
             # only forms in the safe set can be in a text that is shown
-            if (!t.size() || t !~ /^[\x20-\x22\x24\x27-\x2a\x2c-\x3c\x3e-\x5b\x5d-\x7e]*\z/) {
+            if (!t.size() || !AbstractConnection::textInSafeSet(t)) {
                 return;
             }
             string l = t.lwr();
@@ -1485,10 +1570,17 @@ class MyDataProvider inherits AbstractDataProvider {
             }
         };
         code add_b64 = sub (binary b, bool sub_ok) {
-            string unpadded = regex_subst(make_base64_string(b), "=+$", "");
+            string padded = make_base64_string(b);
+            string unpadded = regex_subst(padded, "=+$", "");
             add_text(unpadded, sub_ok);
             add_text(replace(replace(unpadded, "+", "-"), "/", "_"), sub_ok);
             if (!sub_ok) {
+                # a form that is only compared with whole texts: also with its padding, which a text in the safe set
+                # can hold
+                if (padded != unpadded) {
+                    add_text(padded, False);
+                    add_text(replace(replace(padded, "+", "-"), "/", "_"), False);
+                }
                 return;
             }
             # the base64 of the bytes after 0, 1 and 2 other bytes and before others: without the characters that
@@ -1513,13 +1605,8 @@ class MyDataProvider inherits AbstractDataProvider {
             charge(b.size());
             add_text(byteString(b), sub_ok);
             add_b64(b, sub_ok);
-            string hex = make_hex_string(b);
-            add_text(hex, sub_ok);
-            if (sub_ok) {
-                # the hexadecimal form with a separator between the bytes
-                add_text(regex_subst(hex, "(..)(?!$)", "$1:", RE_Global), True);
-                add_text(regex_subst(hex, "(..)(?!$)", "$1 ", RE_Global), True);
-            }
+            # a hexadecimal form with separators between its bytes is compared without them (see joinedHexText())
+            add_text(make_hex_string(b), sub_ok);
         };
         code add_canonical = sub (hash<auto> cf) {
             foreach binary b in (cf.eight) {
@@ -1655,7 +1742,9 @@ class MyDataProvider inherits AbstractDataProvider {
     #! Returns the forms of the sensitive values of the connection for header redaction
     /** The forms are built when the sensitive values change and kept with the connection (see
         collectHeaderRedactionContext()), with the header options that were last redacted with them; raises an
-        exception if they cannot be built, and the header options are then redacted as a whole
+        exception if they cannot be built, and the header options are then redacted as a whole.  A failure that the
+        values cause (the limit of the forms, or a value of a type that has none) is kept with the forms, so that the
+        same values are not built again; after any other error, the forms are built again on the next call
 
         @param sensitive the names of the sensitive options of the connection scheme
         @param opts the options
@@ -1697,8 +1786,12 @@ class MyDataProvider inherits AbstractDataProvider {
         try {
             ctx = AbstractConnection::collectHeaderRedactionContext(sources);
         } catch (hash<ExceptionInfo> ex) {
-            AutoLock al(redaction_cache_lock);
-            redaction_cache = {"sources": sources, "failed": True};
+            # only a failure that the values themselves cause is kept: the same values fail in the same way; after
+            # an unexpected error, the forms are built again on the next call
+            if (ex.err == "HEADER-REDACTION-FORM-LIMIT" || ex.err == "HEADER-REDACTION-UNSUPPORTED-VALUE") {
+                AutoLock al(redaction_cache_lock);
+                redaction_cache = {"sources": sources, "failed": True};
+            }
             rethrow;
         }
         AutoLock al(redaction_cache_lock);
@@ -1760,13 +1853,12 @@ class MyDataProvider inherits AbstractDataProvider {
     #! Redacts credential values carried in header options declared by the connection scheme
     /** Fails closed: a header value is shown only if it is \c NOTHING or \c NULL, or a boolean, integer, float, date or
         string, or a list of them, whose text headerTextShown() shows: for a connection with sensitive values, text
-        in the safe set (printable ASCII without \c '%', backslash, \c '=', \c '&', \c '#' and \c '+')
-        that neither equals nor holds a form of a sensitive value (see collectHeaderRedactionContext()); any other
-        value (binary, number, hash, object, a list in a list, text with other characters) is redacted without being
-        looked at.  The
-        work of one call has a fixed budget (@ref MaximumHeaderRedactionWork) that all the options, names, values and
-        elements share: a value that the budget does not cover is redacted, and an option whose names it does not
-        cover is redacted as a whole.  Never throws: an option whose check fails is redacted as a whole.
+        in the safe set (see textInSafeSet()) that neither equals nor holds a form of a sensitive value (see
+        collectHeaderRedactionContext()); any other value (binary, number, hash, object, a list in a list, text with
+        other characters) is redacted without being looked at.  The work of one call has a fixed budget
+        (@ref MaximumHeaderRedactionWork) that all the options, names, values and elements share: a value that the
+        budget does not cover is redacted, and an option whose names it does not cover is redacted as a whole.
+        Never throws: an option whose check fails is redacted as a whole.
 
         @param opts the options
         @param header_opts the header options present in \a opts

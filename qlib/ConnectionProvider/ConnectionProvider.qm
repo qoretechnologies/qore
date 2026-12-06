@@ -309,7 +309,9 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       and @ref ConnectionProvider::AbstractConnection::isSensitiveHeader() "AbstractConnection::isSensitiveHeader()";
       a header value is shown only if it is plain printable ASCII text without escapes (or a boolean, integer, float
       or date, or a list of such values) that holds no form of a sensitive value, and only as far as a fixed amount
-      of work covers it; every other value is shown as \c "<redacted>"
+      of work covers it; for a connection with sensitive values, text with \c '%', a backslash, \c '&', \c '#',
+      \c '+', or \c '=' followed by two hexadecimal digits or \c '?' is not shown either; every other value is
+      shown as \c "<redacted>"
       (<a href="https://github.com/qoretechnologies/qore/issues/8619">issue 8619</a>)
     - added @ref ConnectionProvider::AbstractConnection::setPostProcessing() "AbstractConnection::setPostProcessing()"
       and @ref ConnectionProvider::AbstractConnection::getPostProcessing() "AbstractConnection::getPostProcessing()",
