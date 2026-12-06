@@ -7700,7 +7700,9 @@ static std::string qoreAOTClassLocationPath(const AOTSerializeState& state, cons
             return i->second;
         }
     }
-    if (!priv.ns || !priv.cls || !strcmp(qoreAOTLastPathComponent(priv.path.c_str()), priv.name.c_str())) {
+    // the serializer holds the Program, so its namespace tree (and the declaring namespace) stays alive (qore#8155)
+    if (!priv.getDeclaringNamespace() || !priv.cls
+        || !strcmp(qoreAOTLastPathComponent(priv.path.c_str()), priv.name.c_str())) {
         return priv.path;
     }
     return priv.cls->getNamespacePath(true);
@@ -18841,7 +18843,7 @@ bool QoreAOTBinaryDeserializer::deserializeClasses(std::string& error) {
             // Link the class back to its owning namespace. `classList.add`
             // only puts the pointer in the map — it does NOT update the
             // class's own ns pointer. Without this, QoreClass::getNamespacePath
-            // returns an empty string (priv->ns is null), breaking
+            // returns an empty string (no declaring namespace), breaking
             // Serializable::serialize (it writes "" as _class, then
             // deserialize fails with "Cannot find class ''").
             qore_class_private::get(*qc)->setNamespaceConditional(ns_list[ns_idx]);
