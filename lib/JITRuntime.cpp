@@ -16039,6 +16039,14 @@ static QORE_INTERN_NOINLINE QoreValue qore_rt_exec_deopt_body(StatementBlock* st
 //! qore#7394); defined in the main unit of the JIT runtime, and used by its copies in the units of the calls that give
 //! their arguments (JITRuntimeGivenArgs.cpp, JITRuntimeTakeOver.cpp) as well
 DLLLOCAL bool qore_dbg_jit_force_deopt_enabled();
+#ifdef DEBUG
+//! the deletes through an lvalue path of two or more steps that the JIT runtime finished
+//! (dbg_jit_lv_path_delete_count(); qore#7882)
+DLLLOCAL extern std::atomic<int64> qore_dbg_jit_lv_path_delete_count;
+#ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
+std::atomic<int64> qore_dbg_jit_lv_path_delete_count{0};
+#endif
+#endif
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 //! forces the AST retry of the bodies of the fast calls of the thread (dbg_jit_force_deopt())
 static thread_local bool qore_dbg_jit_force_deopt_flag = false;
@@ -23648,6 +23656,17 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_unary(
         if (inst->unary_op != LVUnaryOp::Delete) {
             return true;
         }
+#ifdef DEBUG
+        qore_dbg_jit_lv_path_delete_count.fetch_add(1, std::memory_order_relaxed);
+#endif
+        // nothing is deleted after the lvalue raised an exception, such as a removal that the commit of a registered
+        // write refused when the lvalue ended (qore#7882): the value is only released, as the AST interpreter does
+        // (LValueRemoveHelper)
+        if (*xsink) {
+            value.discard(xsink);
+            value = QoreValue();
+            return false;
+        }
         if (direct_list && value.getType() == NT_LIST) {
             ListIterator li(value.get<QoreListNode>());
             while (li.next()) {
@@ -23899,9 +23918,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_unary(
                 if (o->isSystemObject()) {
                     xsink->raiseException("SYSTEM-OBJECT-ERROR", "cannot delete a system constant object (class '%s')",
                         o->getClassName());
-                } else {
+                } else if (!*xsink) {
                     // refused for a shared object (qore#6843), then for one that the code's sandbox does not own
-                    // (qore#6842), in qore_operator_delete_object()
+                    // (qore#6842), in qore_operator_delete_object(); not after the lvalue raised an exception, such
+                    // as a removal that the commit of a registered write refused (qore#7882), as the AST interpreter
+                    // deletes nothing then (LValueRemoveHelper)
                     qore_operator_delete_object(o, xsink);
                 }
             }

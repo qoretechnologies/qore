@@ -359,7 +359,9 @@ nothing ReadOnlyFile::open(string path, *string encoding) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "ReadOnlyFile::open", xsink))
         return QoreValue();
 
-    if (check_standard_descriptor_change(self, *f, "ReadOnlyFile::open", xsink))
+    // the standard-descriptor check of qore#8347 and the attach-class check of a registered file (qore#7882)
+    if (check_standard_descriptor_change(self, *f, "ReadOnlyFile::open", xsink)
+        || check_system_object_attach(self, "ReadOnlyFile::open", xsink))
         return QoreValue();
 
     if (q_check_path(*path, "READONLYFILE-OPEN-ERROR", xsink)) {
@@ -1022,7 +1024,9 @@ int ReadOnlyFile::setPos(int position = 0) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "ReadOnlyFile::setPos", xsink))
         return QoreValue();
 
-    if (check_standard_stream_change(self, *f, "ReadOnlyFile::setPos", xsink))
+    if (check_system_object_change(self, "ReadOnlyFile::setPos", xsink)
+        // the registered-object check of qore#7882 and the standard-stream check of qore#8338
+        || check_standard_stream_change(self, *f, "ReadOnlyFile::setPos", xsink))
         return QoreValue();
 
     return f->setPos(position, xsink);
@@ -1134,13 +1138,43 @@ nothing ReadOnlyFile::setEventQueue(Queue[Queue] queue, auto argument, *bool wit
     if (check_system_object_change(self, "ReadOnlyFile::setEventQueue", xsink))
         return QoreValue();
 
+    // the event queue and its argument, for a file that a process-wide registration accepted (qore#7882)
+    if (check_registered_file_attach(self, obj_queue, "set the event queue of", xsink)
+            || qore_check_registered_object_change(self, QRCK_DATA, &argument, 1, "set the event argument of", xsink)) {
+        return QoreValue();
+    }
+
     if (queue->getMax() != -1)
         return xsink->raiseException("QUEUE-ERROR", "the Queue object passed as a maximum size of " QLLD " entr%s, "
             "which could cause internal I/O to freeze in the File object if used; use a Queue object with no maximum "
             "size for I/O monitoring", (int64)queue->getMax(), queue->getMax() == 1 ? "y" : "ies");
 
-    // pass reference from QoreObject::getReferencedPrivateData() to function
-    qore_file_ops(f).setEventQueue(xsink, queue.release(), argument.refSelf(), with_data);
+    // the event queue and its argument that code sets on a file that a process-wide registration accepted are part of
+    // its graph: they are marked before the file stores them, and again if the file was registered meanwhile
+    // (qore#7882)
+    while (true) {
+        bool was_registered = qore_object_is_registered(self);
+        QoreValue marked[2] = {QoreValue(const_cast<QoreObject*>(obj_queue)), argument};
+        for (const QoreValue& v : marked) {
+            if (qore_registered_object_mark_store(self, v, xsink)) {
+                return QoreValue();
+            }
+        }
+#ifdef DEBUG
+        // a test registers the file here, after its values were marked and before it stores them
+        qore_dbg_run_registration_mark_hook(xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+#endif
+        // pass reference from QoreObject::getReferencedPrivateData() to function
+        QoreValue arg = argument.refSelf();
+        if (!qore_file_ops(f).setEventQueueMarked(xsink, *queue, arg, with_data, self, was_registered)) {
+            queue.release();
+            break;
+        }
+        arg.discard(xsink);
+    }
 }
 
 //! Removes any @ref Qore::Thread::Queue "Queue" object from the %ReadOnlyFile object so that @ref file_events "file events" are no longer added to the @ref Qore::Thread::Queue "Queue"
@@ -1160,7 +1194,24 @@ nothing ReadOnlyFile::setEventQueue() {
     if (check_system_object_change(self, "ReadOnlyFile::setEventQueue", xsink))
         return QoreValue();
 
-    qore_file_ops(f).setEventQueue(xsink, nullptr, QoreValue(), false);
+    // removes the event queue of a file that a process-wide registration accepted (qore#7882): checked again, under
+    // the lock of the event queue, if a registration accepted the file since the check
+    while (true) {
+        bool was_registered = qore_object_is_registered(self);
+        if (check_registered_file_attach(self, nullptr, "remove the event queue of", xsink)) {
+            return QoreValue();
+        }
+#ifdef DEBUG
+        // a test registers the file here, after the check and before the event queue is removed
+        qore_dbg_run_registration_mark_hook(xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+#endif
+        if (!qore_file_ops(f).setEventQueueMarked(xsink, nullptr, QoreValue(), false, self, was_registered)) {
+            break;
+        }
+    }
 }
 
 //! Returns a @ref stat_list about the file's status or throws an exception if any errors occur

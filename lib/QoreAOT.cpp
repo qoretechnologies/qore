@@ -25851,14 +25851,16 @@ class AOTBatchWakeup {
 public:
     AOTBatchWakeup() {
         int p[2];
-        if (pipe(p)) {
+        // close-on-exec atomically where the system has pipe2(): the workers start compiler processes meanwhile
+        // (q_pipe_cloexec(), qore#8641)
+        if (q_pipe_cloexec(p)) {
             return;
         }
         fds[0] = p[0];
         fds[1] = p[1];
         for (int fd : p) {
             int fl = fcntl(fd, F_GETFL);
-            if (fl == -1 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) == -1 || fcntl(fd, F_SETFD, FD_CLOEXEC) == -1) {
+            if (fl == -1 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) == -1) {
                 closeFds();
                 return;
             }

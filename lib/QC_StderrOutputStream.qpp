@@ -52,7 +52,8 @@
 
     @since %Qore 0.8.13
  */
-qclass StderrOutputStream [dom=TERMINAL_IO; arg=StderrOutputStream* os; ns=Qore; vparent=OutputStream; flags=final];
+qclass StderrOutputStream [dom=TERMINAL_IO; arg=StderrOutputStream* os; ns=Qore; vparent=OutputStream;
+    flags=final,noQoreValues];
 
 //! Creates the StderrOutputStream.
 /**

@@ -1,0 +1,116 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxRegisteredPrivateDataTest
+
+#! the builders of the host, which the tenant registers the values of
+WaitGroup sub host_WaitGroup() { return new WaitGroup(); }
+GetOpt sub host_GetOpt() { return new GetOpt({}); }
+TermIOS sub host_TermIOS() { return new TermIOS(); }
+ParseOptions sub host_ParseOptions() { return new ParseOptions(); }
+SendRateMonitor sub host_SendRateMonitor() { return new SendRateMonitor(1, 1000); }
+Socket sub host_Socket() { return new Socket(); }
+hash<auto> sub host_socket_hash() { return {"socket": new Socket()}; }
+
+#! The private data of builtin classes in the process-wide registrations of governed code (qore#7882)
+/** An object of a builtin class whose private data holds no Qore objects, closures or call references (the qpp class
+    flag noQoreValues) is accepted; an object of a class whose private data holds such values and has no visitor is
+    refused, with an exception that names the class and says that its private data cannot be walked; a registration of
+    code that no sandbox governs accepts both, as before.
+*/
+class SandboxRegisteredPrivateDataTest inherits QUnit::Test {
+    private {
+        #! the keys of the application registry that the test set
+        hash<string, bool> reg_keys;
+    }
+
+    public {
+        const TenantSource = "
+string sub register(string key, string func) {
+    try {
+        auto v = SandboxManager::callDetached(sub () { return call_function(func); });
+        set_app_registry(key, v);
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+";
+
+        #! classes whose private data holds no Qore objects, closures or call references
+        const ValueFree = ("WaitGroup", "GetOpt", "TermIOS", "ParseOptions", "SendRateMonitor");
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredPrivateDataTest", "1.0", \ARGV) {
+        addTestCase("objects whose private data holds scalar values only", \valueFreeTest());
+        addTestCase("objects whose private data cannot be walked", \notWalkedTest());
+        addTestCase("a registration of host code", \hostTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    private string key(string name) {
+        string k = sprintf("q7882p-%s-%d", name, getpid());
+        reg_keys{k} = True;
+        return k;
+    }
+
+    #! a tenant that can call the builders of the host
+    private static Program tenant() {
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        foreach string f in (map "host_" + $1, ValueFree + ("Socket", "socket_hash")) {
+            p.importFunction(f);
+        }
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    valueFreeTest() {
+        Program p = tenant();
+        foreach string cls in (ValueFree) {
+            string k = key(cls);
+            assertEq("registered", p.callFunction("register", k, "host_" + cls), cls);
+            assertTrue(SandboxManager::isRegisteredObject(get_app_registry(k)), cls + ": marked");
+        }
+    }
+
+    notWalkedTest() {
+        Program p = tenant();
+        string k = key("Socket");
+        string rv = p.callFunction("register", k, "host_Socket");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", rv);
+        assertRegex("class 'Socket'", rv, "the exception names the class");
+        assertRegex("private data cannot be walked", rv, "the exception says why");
+        assertNothing(get_app_registry(k));
+        # inside a value
+        string k2 = key("Socket-in-hash");
+        rv = p.callFunction("register", k2, "host_socket_hash");
+        assertRegex("class 'Socket'.*private data cannot be walked", rv);
+        assertNothing(get_app_registry(k2));
+    }
+
+    hostTest() {
+        string k = key("host-Socket");
+        Socket s();
+        set_app_registry(k, s);
+        assertTrue(get_app_registry(k) == s, "a registration of host code accepts it");
+        assertTrue(SandboxManager::isRegisteredObject(s));
+    }
+}

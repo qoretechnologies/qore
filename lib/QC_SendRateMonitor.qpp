@@ -46,7 +46,7 @@ SendRateMonitor monitor(1024, 60s);
 
     @since %Qore 3.0
 */
-qclass SendRateMonitor [arg=QoreSendRateMonitor* m; ns=Qore];
+qclass SendRateMonitor [arg=QoreSendRateMonitor* m; ns=Qore; flags=noQoreValues];
 
 //! Creates the object
 /** @param min_rate the minimum average rate in bytes per second; 0 disables the check
