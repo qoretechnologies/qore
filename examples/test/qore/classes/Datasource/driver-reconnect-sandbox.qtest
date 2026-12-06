@@ -10,6 +10,7 @@
 %requires QUnit
 %requires FsUtil
 %requires dbitest
+%requires ../../../TestSocketDir.qm
 
 %exec-class DriverReconnectSandboxTest
 
@@ -218,8 +219,13 @@ class DriverReconnectSandboxTest inherits QUnit::Test {
     }
 
     testSocketDenied() {
-        TmpDir tmp("qore-driver-reconnect-");
+        # a short directory under /tmp, not under $TMPDIR, which can be too long for a socket path: a path longer than
+        # sockaddr_un.sun_path is refused as too long (SOCKET-CONNECT-ERROR) when the destination is checked,
+        # at the open already
+        TestSocketDir tmp();
         string sock = tmp.path + "/db.sock";
+        # the smallest limit of the platforms (macOS: 104 bytes with the terminator)
+        assertLt(104, sock.size(), "the socket path fits sockaddr_un.sun_path: " + sock);
         SandboxManager sm = DriverReconnectSandboxTest::restricting();
         Datasource ds = DriverReconnectSandboxTest::open(sm, "dbitestnet:u/p@db%" + sock);
         on_exit ds.close();

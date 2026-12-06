@@ -176,7 +176,9 @@ public int sub add_loopback_listeners(HttpServer server, hash<auto> opts) {
     for (int attempt = 1; ; ++attempt) {
         hash<auto> v6;
         try {
-            v6 = server.addListener(cast<hash<HttpListenerOptionInfo>>(opts + {"node": "::1", "service": 0}));
+            hash<HttpListenerOptionInfo> listener = cast<hash<HttpListenerOptionInfo>>(opts + {"service": 0});
+            listener.node = "::1";
+            v6 = server.addListener(listener);
         } catch (hash<ExceptionInfo> ex) {
             if (loopback_ipv6_unavailable(ex)) {
                 # without IPv6 on the loopback interface, no server can listen on ::1
@@ -188,8 +190,9 @@ public int sub add_loopback_listeners(HttpServer server, hash<auto> opts) {
             continue;
         }
         try {
-            server.addListener(cast<hash<HttpListenerOptionInfo>>(opts + {"node": "127.0.0.1",
-                "service": v6.port}));
+            hash<HttpListenerOptionInfo> listener = cast<hash<HttpListenerOptionInfo>>(opts + {"service": v6.port});
+            listener.node = "127.0.0.1";
+            server.addListener(listener);
             return v6.port;
         } catch (hash<ExceptionInfo> ex) {
             server.stopListenerID(v6.id);
@@ -205,8 +208,9 @@ public int sub add_loopback_listeners(HttpServer server, hash<auto> opts) {
 int sub add_ipv4_loopback_listener(HttpServer server, hash<auto> opts) {
     for (int attempt = 1; ; ++attempt) {
         try {
-            return server.addListener(cast<hash<HttpListenerOptionInfo>>(opts + {"node": "127.0.0.1",
-                "service": 0})).port;
+            hash<HttpListenerOptionInfo> listener = cast<hash<HttpListenerOptionInfo>>(opts + {"service": 0});
+            listener.node = "127.0.0.1";
+            return server.addListener(listener).port;
         } catch (hash<ExceptionInfo> ex) {
             if (!loopback_address_in_use(ex) || attempt == 20) {
                 rethrow;
