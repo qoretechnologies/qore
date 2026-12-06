@@ -5222,6 +5222,11 @@ public class HttpAsyncSocketIoController {
             if (!open) {
                 logAcceptSafe(LoggerLevel::ERROR, "the listener socket of owner=%s is not open: it accepts no "
                     "connections: %s: %s", owner, result.ex.err, result.ex.desc);
+                # the listener's accepts are stopped, so that it does not stay registered while it accepts nothing
+                # (qore#8666); the result of an earlier registration, or of a listener without an entry, stops nothing
+                if (has_listener) {
+                    stopAcceptingOfClosedSocket(owner, registration);
+                }
                 return;
             }
         }
@@ -5376,9 +5381,9 @@ public class HttpAsyncSocketIoController {
     #! Refuses a connection that a listener whose async target or listening socket was deleted has accepted
     /** A deleted object is no value for its class type (qore#7760): the listener's connections cannot be served
         (qore#8011), and a deleted listening socket accepts none (qore#8017).  The first such accept stops the
-        listener's accepts (see stopAcceptingOfDeleted()), and the accepted connection is closed.  The stop of the
-        listener or of the server removes the listener as for any other.  Raises no exception: the accepted connection
-        is closed also if the stop raises one.
+        listener's accepts (see stopAcceptingOfDeleted()), and the accepted connection is closed.  The listener is
+        told (see notifyStoppedAccepting()), and the HttpServer that owns it stops it and removes it (qore#8666).
+        Raises no exception: the accepted connection is closed also if the stop raises one.
 
         @param result the result of the accept operation, which was not canceled
         @param owner the hash that the listener is registered with
@@ -5408,7 +5413,8 @@ public class HttpAsyncSocketIoController {
     /** Through the stop path of the listener (stopAccepting()): a TCP listener's accept operations are canceled and
         its listening socket is closed, so that a client that connects later is refused at once; an HTTP/3 listener
         refuses new sessions and sends its sessions a \c GOAWAY notice.  Only the call that stops the accepts logs the
-        error (qore#8011, qore#8016, qore#8017).  Raises no exception.
+        error (qore#8011, qore#8016, qore#8017) and tells the listener (see notifyStoppedAccepting(), qore#8666).
+        Raises no exception.
 
         @param owner the hash that the listener is registered with
         @param what what was deleted, for the log message
@@ -5424,8 +5430,10 @@ public class HttpAsyncSocketIoController {
             } catch (hash<ExceptionInfo> ex) {
             }
         }
+        bool stopped;
         try {
-            if (stopAcceptingIntern(owner, registration)) {
+            stopped = stopAcceptingIntern(owner, registration);
+            if (stopped) {
                 log(LoggerLevel::ERROR, "the %s of listener %y was deleted: the listener accepts no new connections",
                     what, owner);
             }
@@ -5435,6 +5443,77 @@ public class HttpAsyncSocketIoController {
                     what, owner, ex.err, ex.desc);
             } catch () {
             }
+        }
+        if (stopped) {
+            notifyStoppedAccepting(owner, sprintf("its %s was deleted", what));
+        }
+    }
+
+    #! Stops the accepts of a listener whose listening socket is not open, and logs it once (qore#8666)
+    /** An accept on a listening socket that is not open fails at once, and is not submitted again (qore#7011): the
+        listener can accept no more, and its accepts are stopped as for a deleted listening socket (see
+        stopAcceptingOfDeleted()).  Raises no exception.
+
+        @param owner the hash that the listener is registered with
+        @param registration the registration of the listener that the result of the accept was matched to
+    */
+    private:internal stopAcceptingOfClosedSocket(string owner, int registration) {
+        bool stopped;
+        try {
+            stopped = stopAcceptingIntern(owner, registration);
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                log(LoggerLevel::ERROR, "the listening socket of listener %y is not open, and its accepts cannot be "
+                    "stopped: %s: %s", owner, ex.err, ex.desc);
+            } catch () {
+            }
+        }
+        if (stopped) {
+            notifyStoppedAccepting(owner, "its listening socket is not open");
+        }
+    }
+
+    #! Tells the listener that the controller stopped its accepts on its own (qore#8666)
+    /** Called outside the controller's locks after a stop that this controller decided (see stopAcceptingOfDeleted()
+        and stopAcceptingOfClosedSocket()), so that the owner of the listener (an HttpServer) stops it and no longer
+        lists it (see HttpServer::HttpListenerInterface::controllerStoppedAccepting()).  A listener that was deleted,
+        or that is no longer registered, is not told.  Raises no exception: an error is logged.
+
+        @param owner the hash that the listener is registered with
+        @param reason why the accepts were stopped, for the listener's log
+    */
+    private:internal notifyStoppedAccepting(string owner, string reason) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        try {
+            *hash<HttpListenerInfo> linfo;
+            {
+                AutoReadLock al(m_pin);
+                linfo = listeners{owner};
+            }
+            # a deleted listener is no value for the parameter's class type (qore#7760)
+            tellStoppedAccepting(linfo.http_listener, reason);
+        } catch (hash<ExceptionInfo> ex) {
+            # a listener whose deletion is in progress is stopped by its owner
+            if (ex.err == "OBJECT-ALREADY-DELETED") {
+                return;
+            }
+            try {
+                log(LoggerLevel::ERROR, "listener %y could not be told that its accepts were stopped: %s: %s: %s",
+                    owner, get_ex_pos(ex), ex.err, ex.desc);
+            } catch () {
+            }
+        }
+    }
+
+    #! Tells a listener that the controller stopped its accepts on its own (see notifyStoppedAccepting())
+    /** @param l the listener; one that was deleted is no value for the parameter's class type (qore#7760), and is not
+        told
+        @param reason why the accepts were stopped
+    */
+    private:internal static tellStoppedAccepting(*HttpServer::HttpListenerInterface l, string reason) {
+        if (l) {
+            l.controllerStoppedAccepting(reason);
         }
     }
 
