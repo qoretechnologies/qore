@@ -2393,6 +2393,12 @@ private:
         if (!ce->checkRuntimeDomain(xsink)) {
             return QoreValue();
         }
+        // the values of the constants of a Program at its teardown were released: a destructor run then that reads
+        // the constant gets no value, and the initializer of a constant that was never read does not run, as for a
+        // reference to the constant itself (RuntimeConstantRefNode::evalImpl(), qore#8590, qore#8741)
+        if (ce->released) {
+            return QoreValue();
+        }
         if (!ce->hasValue()) {
             // Match RuntimeConstantRefNode's first-read recovery for a reference
             // to the constant itself.  A nested value path can be captured by
@@ -2485,6 +2491,69 @@ public:
         return "AOT constant path reference";
     }
 };
+
+#ifdef DEBUG
+static ConstantEntry* aot_resolve_constant_by_fqn(QoreProgram* pgm, const char* fqn);
+
+QoreValue qore_dbg_read_constant_path(const char* base, const QoreListNode* keys, ExceptionSink* xsink) {
+    QoreProgram* pgm = getProgram();
+    ConstantEntry* ce = aot_resolve_constant_by_fqn(pgm, base);
+    if (!ce) {
+        xsink->raiseException("DBG-CONSTANT-PATH-ERROR", "constant '%s' not found in the current Program", base);
+        return QoreValue();
+    }
+    std::string path = aot_encode_constant_path_root(base);
+    size_t tail_pos = path.size();
+    ConstListIterator li(keys);
+    while (li.next()) {
+        QoreValue key = li.getValue();
+        if (key.getType() == NT_STRING) {
+            path = aot_append_constant_hash_key_path(path, key.get<const QoreStringNode>()->c_str());
+        } else if (key.getType() == NT_INT && key.getAsBigInt() >= 0) {
+            path = aot_append_constant_list_index_path(path, (size_t)key.getAsBigInt());
+        } else {
+            xsink->raiseException("DBG-CONSTANT-PATH-ERROR", "the keys of the path are strings (hash keys) or "
+                "non-negative integers (list indexes); got type '%s'", key.getFullTypeName());
+            return QoreValue();
+        }
+    }
+    ReferenceHolder<RuntimeConstantPathRefNode> node(new RuntimeConstantPathRefNode(&loc_builtin, ce, path,
+        tail_pos), xsink);
+    return node->eval(xsink);
+}
+
+QoreValue qore_dbg_read_constant_as_strings(const char* name, ExceptionSink* xsink) {
+    ConstantEntry* ce = aot_resolve_constant_by_fqn(getProgram(), name);
+    if (!ce) {
+        xsink->raiseException("DBG-CONSTANT-PATH-ERROR", "constant '%s' not found in the current Program", name);
+        return QoreValue();
+    }
+    ReferenceHolder<RuntimeConstantRefNode> node(new RuntimeConstantRefNode(&loc_builtin, ce, true), xsink);
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), xsink);
+    // the conversion that appends to a string
+    {
+        QoreStringNode* str = new QoreStringNode;
+        SimpleRefHolder<QoreStringNode> holder(str);
+        if (node->getAsString(static_cast<QoreString&>(*str), 0, xsink)) {
+            return QoreValue();
+        }
+        rv->push(holder.release(), xsink);
+    }
+    // the conversion that returns a string
+    {
+        bool del = false;
+        QoreString* str = node->getAsString(del, 0, xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        rv->push(new QoreStringNode(str ? str->c_str() : ""), xsink);
+        if (del) {
+            delete str;
+        }
+    }
+    return rv.release();
+}
+#endif
 
 static void aot_add_constant_value_reverse_mappings_impl(AOTConstantReverseMap& crm,
         const QoreValue& v, const std::string& path, uint64_t init_seq,

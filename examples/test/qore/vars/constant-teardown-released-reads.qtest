@@ -1,0 +1,105 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+# test-platform: macos - Program teardown order and AOT executables with deferred constant initialization
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class ConstantTeardownReleasedReadsTest
+
+#! qore#8741: a constant read at a Program's teardown, after the values of the constants were released
+/** At the teardown of a Program the values of its constants are released before their entries are deleted
+    (qore#8590), and a destructor run by their release that reads a constant finds an entry that is marked as
+    released: the read gives no value, and the initializer of a constant that was never read does not run.  In the
+    execution modes every constant has its value before the teardown; an AOT executable whose constants are
+    initialized on their first read (QORE_AOT_TEST_DEFER_CONSTANT_INIT, the only deterministic way to leave a
+    constant uninitialized) has constants that were never initialized, which only the guards keep from running
+    their initializers then.
+
+    The script next to the test (constant-teardown-released-reads/released.q) reads a constant directly, as a
+    string, through a constant path reference into the value of another one, and through a reference to a constant
+    that was not initialized yet converted to a string in both ways (the last two with debug hooks, which make the
+    references as AOT code compiled with a reference to a constant that was not initialized yet holds them), from a
+    destructor run by the release of the constants' values.
+*/
+class ConstantTeardownReleasedReadsTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string env;
+        #! the output of the destructor
+        string teardown_line;
+    }
+
+    constructor() : QUnit::Test("constant teardown released reads", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+        teardown_line = sprintf("teardown: constant null, as a string \"\", path %s, reference as strings %s",
+            Option::HAVE_LIBRARY_DEBUGGING ? "null" : "\"no debug hook\"",
+            Option::HAVE_LIBRARY_DEBUGGING ? "[\"\", \"\"]" : "\"no debug hook\"");
+        # the script has only top-level code and destructors, which tiered execution does not compile
+        ExecModeHarness::set_default_check(NativeCheck::Jit);
+
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    #! runs the script in every execution mode and on the IR tier
+    private modesTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkTeardown(ExecModeHarness::run_stdout(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode,
+                scriptPath())), mode);
+        }
+        checkTeardown(ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin,
+            scriptPath())), ExecModeHarness::IRTierName);
+    }
+
+    #! compiles the script with qcc -O0 and -O3 and runs the executables with the constants initialized at load and
+    #! on their first read
+    private aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("constant-teardown-released-reads-aot-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = sprintf("%s/released%s", dir.path, opt);
+            string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe,
+                scriptPath()));
+            assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
+            foreach string init in ("", "QORE_AOT_TEST_DEFER_CONSTANT_INIT=1") {
+                string what = sprintf("AOT %s%s", opt, init ? " with the initialization deferred" : "");
+                hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s %s", env, init, exe));
+                assertEq(0, r.rc, sprintf("%s: exit status; stderr: %s", what, r.stderr));
+                checkTeardown(r.stdout, what);
+                if (init) {
+                    # the constants that the script reads only at its teardown were never initialized
+                    assertEq(-1, r.stdout.find("init: "), what + ": no initializer ran");
+                }
+            }
+        }
+    }
+
+    #! checks that the destructor got no value and that no initializer ran at the teardown
+    private checkTeardown(string out, string what) {
+        int i = out.find("main done\n");
+        assertGt(-1, i, sprintf("%s: the script ran: %s", what, out));
+        list<string> after = select out.substr(i + 10).split("\n"), $1 != "";
+        assertEq((teardown_line,), after, what + ": the output at the teardown");
+    }
+
+    #! returns the path of the script
+    private string scriptPath() {
+        return get_script_dir() + "/constant-teardown-released-reads/released.q";
+    }
+}

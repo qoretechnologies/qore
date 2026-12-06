@@ -47790,6 +47790,27 @@ static QoreValue f_dbg_background_start_failures(const QoreListNode* params, Run
     return h.release();
 }
 
+//! Reads a value of a constant of the current Program through a constant path reference (qore#8741)
+/** constant: the name of the constant; keys: the path in its value, strings for hash keys and non-negative integers
+    for list indexes.  AOT code holds such a reference when it was compiled with a reference into the value of a
+    constant whose initializer had not run yet; a test reads one at the teardown of a Program, when the values of
+    its constants were released (qore_dbg_read_constant_path())
+*/
+static QoreValue f_dbg_read_constant_path(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreStringNode* name = get_param_value(params, 0).get<const QoreStringNode>();
+    const QoreListNode* keys = HARD_QORE_VALUE_LIST(params, 1);
+    return qore_dbg_read_constant_path(name->c_str(), keys, xsink);
+}
+
+//! Converts a constant of the current Program to a string, in both ways, through a reference to a constant that was
+//! not initialized yet, as AOT code holds one (qore#8741)
+/** constant: the name of the constant; returns a list of the two strings (qore_dbg_read_constant_as_strings())
+*/
+static QoreValue f_dbg_read_constant_as_strings(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_read_constant_as_strings(get_param_value(params, 0).get<const QoreStringNode>()->c_str(), xsink);
+}
+
 //! Makes the n-th instantiation of a local variable in the current thread fail with std::bad_alloc (qore#8447)
 /** n: the instantiation that fails from now on, 1 for the next one; 0 disarms the hook.  The instantiations of local
     and closure-bound variables are counted (LocalVar::instantiate()), as when the thread's stack of local or closure
@@ -48971,6 +48992,10 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "site", bigIntTypeInfo, QoreValue((int64)1), "n");
     qns.addBuiltinVariant("dbg_background_start_failures", f_dbg_background_start_failures, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_read_constant_path", f_dbg_read_constant_path, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        autoTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "constant", listTypeInfo, QORE_PARAM_NO_ARG, "keys");
+    qns.addBuiltinVariant("dbg_read_constant_as_strings", f_dbg_read_constant_as_strings, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, listTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "constant");
     qns.addBuiltinVariant("dbg_fail_local_var_instantiation", f_dbg_fail_local_var_instantiation,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     qns.addBuiltinVariant("dbg_local_var_instantiation_failures", f_dbg_local_var_instantiation_failures,
