@@ -28312,18 +28312,82 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
         xsink.clear();
     }
 
-    // Invalid proxy port
+    // a port that is not a decimal number from 1 to 65535 is refused; std::stoi() took a number at the start of the
+    // port and ignored the rest, and took a negative number or one too large for a port (qore#8705)
     {
-        HttpClientConnectionManagerBase::Options opts;
-        opts.proxy_url = "http://proxy.example.com:port";
-        ReferenceHolder<HttpClientConnectionManagerBase> mgr(
-            new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
-        UT_ASSERT(c, xsink.isException(), "invalid proxy port rejected");
-        if (xsink) {
-            QoreStringValueHelper desc(xsink.getExceptionDesc());
-            UT_ASSERT(c, strstr(desc->c_str(), "port 'port'"), "invalid proxy port message gives the port");
+        struct {
+            const char* url;
+            //! the port text given in the message: only a number out of range is given
+            const char* port_text;
+        } bad_cases[] = {
+            {"http://proxy.example.com:port", nullptr},
+            {"http://proxy.example.com:3128abc", nullptr},
+            {"http://proxy.example.com:3128 ", nullptr},
+            {"http://proxy.example.com: 3128", nullptr},
+            {"http://proxy.example.com:+3128", nullptr},
+            {"http://proxy.example.com:-1", nullptr},
+            {"http://proxy.example.com:-3128", nullptr},
+            {"http://proxy.example.com:", nullptr},
+            {"http://proxy.example.com:0x50", nullptr},
+            {"http://proxy.example.com:0", "port '0'"},
+            {"http://proxy.example.com:65536", "port '65536'"},
+            {"http://proxy.example.com:99999999999999999999", "port '99999999999999999999'"},
+            {"http://[::1]:3128abc", nullptr},
+            {"http://[::1]:70000", "port '70000'"},
+            {"http://[::1]:-80", nullptr},
+            {"https://user:secret@proxy.example.com", nullptr},
+        };
+        for (auto& tc : bad_cases) {
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = tc.url;
+            ReferenceHolder<HttpClientConnectionManagerBase> mgr(
+                new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
+            UT_ASSERT(c, xsink.isException(), "an invalid proxy port is refused");
+            if (xsink) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                    "an invalid proxy port raises HTTPCLIENT-OPTION-ERROR");
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                UT_ASSERT(c, strstr(desc->c_str(), "1 to 65535"), "an invalid proxy port message gives the range");
+                if (tc.port_text) {
+                    UT_ASSERT(c, strstr(desc->c_str(), tc.port_text),
+                        "a proxy port out of range is given in the message");
+                } else {
+                    // the port text can contain the password of the proxy URL
+                    UT_ASSERT(c, !strstr(desc->c_str(), "'"), "other proxy port text is not given in the message");
+                    UT_ASSERT(c, !strstr(desc->c_str(), "secret"), "the proxy password is not given in the message");
+                }
+            }
+            xsink.clear();
         }
-        xsink.clear();
+    }
+
+    // a valid port of a host name or an IPv6 address literal, at the ends of the range
+    {
+        struct {
+            const char* url;
+            const char* host;
+            int port;
+        } ok_cases[] = {
+            {"http://proxy.example.com:1", "proxy.example.com", 1},
+            {"http://proxy.example.com:65535", "proxy.example.com", 65535},
+            {"http://proxy.example.com:03128", "proxy.example.com", 3128},
+            {"https://proxy.example.com:8443/path", "proxy.example.com", 8443},
+            {"http://[::1]:65535", "::1", 65535},
+            {"https://[2001:db8::1]:1", "2001:db8::1", 1},
+        };
+        for (auto& tc : ok_cases) {
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = tc.url;
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, !xsink, "a valid proxy port is accepted");
+            UT_ASSERT(c, mgr->hasProxy(), "a proxy URL with a valid port gives a proxy");
+            if (!xsink && mgr->hasProxy()) {
+                UT_ASSERT(c, mgr->proxyHost() == tc.host, "the proxy host is kept");
+                UT_ASSERT(c, mgr->proxyPort() == tc.port, "the proxy port is the given port");
+            }
+            xsink.clear();
+        }
     }
 }
 
