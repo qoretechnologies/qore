@@ -117,8 +117,8 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
                 "display_name": "Accept all certs",
                 "short_desc": "Accept all TLS certificates",
                 "type": "bool",
-                "desc": "Accept all server TLS certificates without validation (default: True); if False, the "
-                    "server is verified according to the process-wide TLS verification mode",
+                "desc": "Accept all server TLS certificates without validation (for testing only; "
+                    "default: True)",
                 "default_value": True,
             },
             "use_discovery": <ConnectionOptionInfo>{
