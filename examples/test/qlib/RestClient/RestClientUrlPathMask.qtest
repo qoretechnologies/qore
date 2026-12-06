@@ -347,36 +347,6 @@ public class RestClientUrlPathMaskTest inherits QUnit::Test {
             assertTrue(after_logs.find("<masked>") >= 0, "reused pooled connection logs contain <masked>");
         }
 
-        # 5. B3c + S10: RestClientUrlMaskingLogger masks debug(), error(), logPreformatted(), logEvent()
-        #    and skips masking when target level is disabled
-        {
-            CaptureLogAppender app();
-            app.open();
-            Logger lg("b3c-wrap", LoggerLevel::getLevelInfo());
-            lg.addAppender(app);
-            int mask_calls = 0;
-            RestClientIo::RestClientIo rcio_w({
-                "url": sprintf("http://127.0.0.1:%d%s", port, base_path),
-                "logger": lg,
-            });
-            rcio_w.setUrlPathMask(string sub (string t) {
-                ++mask_calls;
-                return replace(t, sec, "<masked>");
-            });
-            LoggerInterface w = rcio_w.getConnectionManager().getLogger();
-            # DEBUG is disabled on INFO logger -> mask_fn must NOT be called
-            w.debug("GET /links/%s/ok", sec);
-            assertEq(0, mask_calls, "disabled level must skip masking callback");
-            # ERROR, logPreformatted, and logEvent at INFO/WARN/ERROR must mask
-            w.error("stream error on /links/%s/fail", sec);
-            w.logPreformatted(LoggerLevel::INFO, sprintf("preformatted /links/%s/info", sec));
-            w.logEvent(new LoggerEvent(lg, LoggerLevel::getLevelWarn(), sprintf("event /links/%s/warn", sec)));
-            string logs = app.getMessages().join("\n");
-            assertEq(3, app.getMessages().size(), "3 enabled messages logged");
-            assertEq(-1, logs.find(sec), "debug/error/logPreformatted/logEvent must not contain secret");
-            assertTrue(logs.find("<masked>") >= 0, "wrapper masked messages contain <masked>");
-        }
-
         # 6. S8: Poll operation getGoal(), poll DEBUG log (QM12), ping-start DEBUG (QM11), and REST-PING-ERROR (QM10)
         {
             CaptureLogAppender app();

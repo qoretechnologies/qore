@@ -144,11 +144,6 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
     #! Returns the protocol identifier: "h1", "h2", or "h3"
     abstract string getProtocol();
 
-    #! Updates the logger used by this connection
-    setLogger(*LoggerInterface logger) {
-        self.logger = logger;
-    }
-
     #! Sets the owner of the connection, once (qore#7544)
     /** Called by the constructor of a protocol's connection with the result of its caller check
         (HttpClientCallerExemption::check()): the owner of the connection manager that creates it, or the Program of
