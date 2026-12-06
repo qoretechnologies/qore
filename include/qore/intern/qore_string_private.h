@@ -1248,10 +1248,11 @@ public:
             }
         }
         // the number of bytes in the characters up to and including the one at pos; the default position (-1, the
-        // last character) needs no second scan
+        // last character) needs no second scan; use getByteLenFrom() so UTF-8 strings use the cached ASCII prefix
+        size_t target_chars = (size_t)pos < len ? (size_t)pos + 1 : len;
         size_t blen = (clen && (size_t)pos + 1 == clen)
             ? len
-            : getEncoding()->getByteLen(b, b + len, (size_t)pos + 1, xsink);
+            : getByteLenFrom(b, 0, target_chars, xsink);
         if (*xsink) {
             return -1;
         }
@@ -1264,9 +1265,32 @@ public:
 
         // calculate character position from byte position
         if (ind && ind != -1) {
+            if (getEncoding() == QCS_UTF8) {
+                size_t uind = static_cast<size_t>(ind);
+                size_t prefix = getAsciiPrefix(b, uind);
+                if (uind <= prefix) {
+                    return ind;
+                }
+                // When we know the exact character offset at blen (clen > 0 from pos < 0, or blen < len so
+                // target_chars ended before len), count backward over [ind, blen) if that tail is shorter than
+                // re-scanning [prefix, ind). b[0..blen) was already validated above.
+                if ((clen > 0 || blen < len) && (blen - uind) < (uind - prefix)) {
+                    size_t char_end = static_cast<size_t>(pos) + 1;
+                    bool invalid = false;
+                    QORE_DBG_STRING_SCAN(blen - uind);
+                    size_t tail_chars = QCS_UTF8->getCharPos(b + uind, b + blen, invalid);
+                    if (invalid) {
+                        raiseInvalidEncoding(xsink);
+                        return -1;
+                    }
+                    assert(tail_chars <= char_end);
+                    return static_cast<qore_offset_t>(char_end - tail_chars);
+                }
+            }
             ind = getCharPosTo(b, ind, xsink);
-            if (*xsink)
-                return 0;
+            if (*xsink) {
+                return -1;
+            }
         }
 
         return ind;
