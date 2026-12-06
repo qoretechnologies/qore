@@ -24194,6 +24194,141 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             bool may_hold_temp = (self_incoming || is_loop_header) ? phi_may_hold_temporary(phi) : false;
             qv_phis.push_back({phi, base_temps, self_incoming, is_loop_header, may_hold_temp});
         }
+        // Borrowing Phis (#5578): a Phi whose every incoming value is a value borrowed from a variable that keeps it
+        // to the Phi's last use, a constant, or another borrowing Phi, and that no call takes as its argument, is
+        // neither consumable nor owning: it gets no cleanup slot and is a plain LLVM PHI of the borrowed values, as
+        // the receiver of a.m() is the borrowed read itself.  Otherwise each evaluation of (c ? a : b).m() took a
+        // reference to the Phi's value in its slot and released it at the next evaluation.  A read is borrowed
+        // until its last use (borrowed_read) when it is:
+        // - a plain local read (qore_ir_is_plain_local_read()): not closure-bound (a closure called in the statement
+        //   can assign it) nor top-level, and not of a reference type; a read through a reference that the local
+        //   holds owns its value in its read slot (reference_read_slots)
+        // - not overwritten before its last use (overwritten_local_reads): a write between the read and a use of the
+        //   Phi (o.m(o = new T())) gives the read a reference of its own, as the analysis counts a use of a Phi as a
+        //   use of the reads that it can be, and in a function that creates a reference (\x) it counts every call as
+        //   a write to every variable
+        // - not of a weak-assigned local nor of an IR-only foreach element local: the hold of a weak reference's
+        //   object for the call (weak_receiver_holds) is set up only when the read itself is the receiver
+        //   (receiver_value_ids), which is the Phi here
+        // A Phi with a use that consumes or releases its value (a call argument, CopyCallArg, Decref, directly or
+        // through a guard), a loop header's Phi and a Phi among its own incoming values keep their classification,
+        // and so does a Phi used by a Phi that is not borrowing (pruned below), so that the outer Phi of
+        // g(x ? f() : (y ? a : b)) stays consumable (qore#8312) and releases the value of f() when g() returns.
+        // A function with opaque AST local access, whose writes the analysis cannot see, has no borrowing Phis.
+        std::unordered_set<uint32_t> borrowing_phis;
+        if (!func.has_opaque_ast_local_access && !QORE_ENV_IS_SET("QORE_DISABLE_JIT_BORROWING_PHIS")) {
+            // the values that a use consumes or releases, and the guards that forward a value to such a use
+            std::unordered_set<uint32_t> consumed_values;
+            std::vector<std::pair<uint32_t, uint32_t>> guard_forwards;
+            for (const auto& block : func.blocks) {
+                for (const auto& inst_ptr : block->instructions) {
+                    const QoreIRInstruction* inst = inst_ptr.get();
+                    switch (inst->opcode) {
+                        case QoreIROpcode::CopyCallArg:
+                        case QoreIROpcode::Decref:
+                        case QoreIROpcode::DecrefNoThrow:
+                            for (const auto& op : inst->operands) {
+                                consumed_values.insert(op.id);
+                            }
+                            continue;
+                        case QoreIROpcode::GuardType:
+                        case QoreIROpcode::GuardNotNothing:
+                            if (!inst->operands.empty() && inst->result.isValid()) {
+                                guard_forwards.emplace_back(inst->result.id, inst->operands[0].id);
+                            }
+                            continue;
+                        default:
+                            break;
+                    }
+                    int arg_start = qore_ir_call_arg_start(inst);
+                    if (arg_start >= 0) {
+                        for (size_t i = static_cast<size_t>(arg_start); i < inst->operands.size(); ++i) {
+                            consumed_values.insert(inst->operands[i].id);
+                        }
+                    }
+                }
+            }
+            for (bool fwd_changed = true; fwd_changed;) {
+                fwd_changed = false;
+                for (const auto& [guard_id, source_id] : guard_forwards) {
+                    if (consumed_values.count(guard_id) && consumed_values.insert(source_id).second) {
+                        fwd_changed = true;
+                    }
+                }
+            }
+            auto borrowed_read = [&](uint32_t id) -> bool {
+                auto def_it = value_definitions.find(id);
+                if (def_it == value_definitions.end() || !def_it->second) {
+                    return false;
+                }
+                const QoreIRInstruction* def = def_it->second;
+                switch (def->opcode) {
+                    case QoreIROpcode::ConstBool:
+                    case QoreIROpcode::ConstDate:
+                    case QoreIROpcode::ConstEnum:
+                    case QoreIROpcode::ConstFloat:
+                    case QoreIROpcode::ConstInt:
+                    case QoreIROpcode::ConstNothing:
+                    case QoreIROpcode::ConstNull:
+                    case QoreIROpcode::ConstString:
+                    case QoreIROpcode::LoadConstant:
+                        return true;
+                    case QoreIROpcode::LoadLocal: {
+                        const auto* load = static_cast<const QoreIRLocalInstruction*>(def);
+                        if (!qore_ir_is_plain_local_read(*load) || load->local->isWeakAssigned()
+                                || overwritten_local_reads.count(id)) {
+                            return false;
+                        }
+                        const void* key = reinterpret_cast<const void*>(load->local);
+                        return !weak_assigned_locals.count(key) && !ir_only_element_locals.count(key);
+                    }
+                    default:
+                        return false;
+                }
+            };
+            // least fixed point: a Phi qualifies when every non-self incoming value is a borrowed read or a
+            // borrowing Phi
+            for (bool b_changed = true; b_changed;) {
+                b_changed = false;
+                for (const PhiClassInfo& info : qv_phis) {
+                    uint32_t id = info.phi->result.id;
+                    if (info.self_incoming || info.is_loop_header || borrowing_phis.count(id)
+                            || consumed_values.count(id)) {
+                        continue;
+                    }
+                    bool all_borrowed = true;
+                    for (const auto& inc : info.phi->incoming) {
+                        if (!borrowing_phis.count(inc.value.id) && !borrowed_read(inc.value.id)) {
+                            all_borrowed = false;
+                            break;
+                        }
+                    }
+                    if (all_borrowed) {
+                        borrowing_phis.insert(id);
+                        b_changed = true;
+                    }
+                }
+            }
+            // a borrowing Phi that is an incoming value of a Phi keeps its classification unless that Phi borrows too
+            for (bool p_changed = true; p_changed;) {
+                p_changed = false;
+                for (auto it = borrowing_phis.begin(); it != borrowing_phis.end();) {
+                    auto uses_it = phi_uses.find(*it);
+                    bool keep = true;
+                    if (uses_it != phi_uses.end() && uses_it->second) {
+                        auto user_it = phi_users.find(*it);
+                        keep = uses_it->second == 1 && user_it != phi_users.end()
+                            && borrowing_phis.count(user_it->second);
+                    }
+                    if (keep) {
+                        ++it;
+                    } else {
+                        it = borrowing_phis.erase(it);
+                        p_changed = true;
+                    }
+                }
+            }
+        }
         // Seed owning_phis with loop-header and self-incoming Phis that can hold a temporary (qore#5883):
         // - a loop header's Phi that can hold a temporary owns its value, which the loop otherwise released under it
         // - a Phi among its own incoming values that holds no temporary borrows its value, as it always did
@@ -24209,7 +24344,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             changed = false;
             for (const PhiClassInfo& info : qv_phis) {
                 uint32_t id = info.phi->result.id;
-                if (!info.base_temps || consumable_phis.count(id)) {
+                // a borrowing Phi takes no reference to its values (see borrowing_phis)
+                if (!info.base_temps || consumable_phis.count(id) || borrowing_phis.count(id)) {
                     continue;
                 }
                 if (info.self_incoming && !info.may_hold_temp) {
@@ -24246,7 +24382,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             for (const PhiClassInfo& info : qv_phis) {
                 const QoreIRPhiInstruction* phi = info.phi;
                 if (consumable_phis.count(phi->result.id) || owning_phis.count(phi->result.id)
-                        || !single_use_phi_incoming.count(phi->result.id)) {
+                        || borrowing_phis.count(phi->result.id) || !single_use_phi_incoming.count(phi->result.id)) {
                     continue;
                 }
                 auto user_it = phi_users.find(phi->result.id);
