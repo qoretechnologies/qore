@@ -5773,6 +5773,20 @@ public:
         setNamespaceIntern(n);
     }
 
+    //! Moves the class of \a qc to the namespace \a n that its namespace is merged into, unless \a qc is a copy that
+    //! shares the data of a class declared in another namespace (qore#8592)
+    /** Only the namespace that declared the class holds the wrapper that created it (cls); a copy (an imported class,
+        or a class of a copy of a namespace) leaves the class in the namespace that declared it, which clears it when
+        it is destroyed (QoreClassList::namespaceDeleted()): the namespace that a copy is merged into belongs to
+        another Program, which can be deleted before the class
+    */
+    DLLLOCAL static void move_namespace(QoreClass& qc, qore_ns_private& n) {
+        qore_class_private* p = get(qc);
+        if (&qc == p->cls) {
+            p->updateNamespace(&n);
+        }
+    }
+
     //! Called when the namespace tree of the class has been attached to another namespace
     //! (qore_ns_private::addCommitNamespaceIntern()): the Program that owns it is looked up again (qore#8155)
     DLLLOCAL void namespaceOwnerChanged() {
