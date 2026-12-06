@@ -45,8 +45,13 @@ class JITCleanupFrameExitSlotsTest inherits QUnit::Test {
 
         #! the environment that makes the exits of big() release all of its temporaries and locals inline, without
         #! tables, so that it has no cleanup frame of its own
+        /** Every limit of the inline releases is lifted: their count (the caps), their code and the PHI operands of
+            the cleanup values (\c QORE_JIT_CLEANUP_PHI_BUDGET) and of the temporaries released inline at the exits
+            (\c QORE_JIT_EXIT_CLEANUP_PHI_INPUTS, qore#8143), whose budget otherwise leaves most of the temporaries of
+            big() to an exit table, which is read from a frame of its own
+        */
         const InlineEnv = "QORE_JIT_EXIT_CLEANUP_INLINE_CAP=100000 QORE_JIT_TEMP_RELEASE_INLINE_TEMPS=100000 "
-            "QORE_JIT_TEMP_CODE_BUDGET=0 QORE_JIT_CLEANUP_PHI_BUDGET=0";
+            "QORE_JIT_TEMP_CODE_BUDGET=0 QORE_JIT_CLEANUP_PHI_BUDGET=0 QORE_JIT_EXIT_CLEANUP_PHI_INPUTS=0";
     }
 
     private {
@@ -212,6 +217,12 @@ class JITCleanupFrameExitSlotsTest inherits QUnit::Test {
     testNewFrame() {
         string code = getCode(Large);
         string ast = runAst(code);
+        # the premise: with the move turned off, big() has no frame of its own, and the PHIs of its merged exit go over
+        # the threshold
+        hash<auto> off = runJit(code, InlineEnv + " QORE_DUMP_LLVM_IR=1 QORE_JIT_EXIT_FRAME_SLOT_EDGES=0");
+        assertEq(ast, off.stdout, "turned off: the output of the AST");
+        assertEq((), getAllStats(off.stderr, "big@"), "turned off: no frame");
+        assertGt(Threshold, getLargestPhi(off.stderr), "turned off: a PHI over the threshold");
         foreach bool intrinsic in ((True, False)) {
             string lbl = intrinsic ? "intrinsic" : "alloca";
             hash<auto> r = runJit(code, InlineEnv + " QORE_DUMP_LLVM_IR=1"
@@ -226,11 +237,6 @@ class JITCleanupFrameExitSlotsTest inherits QUnit::Test {
             assertEq(s.slots + 1, s.frame_users, lbl + ": the users of the frame: " + s.line);
             assertLe(Threshold, getLargestPhi(r.stderr), lbl + ": no PHI over the threshold in the final module");
         }
-        # negative: turned off, the function has no frame and PHIs over the threshold
-        hash<auto> off = runJit(code, InlineEnv + " QORE_DUMP_LLVM_IR=1 QORE_JIT_EXIT_FRAME_SLOT_EDGES=0");
-        assertEq(ast, off.stdout, "turned off: the output of the AST");
-        assertEq((), getAllStats(off.stderr, "big@"), "turned off: no frame");
-        assertGt(Threshold, getLargestPhi(off.stderr), "turned off: a PHI over the threshold");
     }
 
     #! qcc: big() has a merged exit above the threshold; with its optimization (--big-fn-threshold=0) its exit slots
