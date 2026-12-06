@@ -294,7 +294,7 @@ sub parse_schema_name(string nname, reference<string> schema, reference<string> 
     *string sstr = (nname =~ x/^(\w+)\.\w+/)[0];
     if (sstr) {
         schema = sstr;
-        splice nname, 0, schema.size() + 1;
+        splice nname, 0, schema.length() + 1;
         name = nname;
     } else {
         schema = default_schema;
@@ -720,6 +720,18 @@ public class MssqlCheckConstraint inherits SqlUtil::AbstractCheckConstraint {
 
 #! represents a Mssql-specific column
 public class MssqlColumn inherits SqlUtil::AbstractColumn {
+
+    #! Classifies native timestamp types whose conversion changes the meaning of existing values
+    private *bool timestampHasZone() {
+        if (native_type =~ /^\s*(date|(smalldatetime|datetime2?|time)(\s*\(\s*[0-9]\s*\))?)\s*$/i) {
+            return False;
+        }
+        if (native_type =~ /^\s*datetimeoffset(\s*\(\s*[0-9]\s*\))?\s*$/i) {
+            return True;
+        }
+        return NOTHING;
+    }
+
     public {
         #! byte size of the column
         int byte_size;
@@ -2132,6 +2144,7 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
             "smallmoney": ("qore": Type::Number,),
 
             "datetime2": ("qore": Type::Date,),
+            "datetimeoffset": ("qore": Type::Date,),
             "datetime": ("qore": Type::Date,),
             "smalldatetime": ("qore": Type::Date,),
             "date": ("qore": Type::Date,),

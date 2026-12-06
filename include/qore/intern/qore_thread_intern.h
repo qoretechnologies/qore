@@ -2373,6 +2373,11 @@ DLLLOCAL void qore_dbg_release_thread_finish_hold();
     (qore#6433)
 */
 DLLLOCAL bool qore_dbg_wait_thread_counter_at_most(int count, int timeout_ms);
+//! Waits until every native thread reaper that was started has named itself; returns false on timeout (qore#8598)
+/** The reapers name themselves when they start, so that the library does not name another thread, which opens a
+    file of the thread on Linux
+*/
+DLLLOCAL bool qore_dbg_wait_thread_reapers_named(int timeout_ms);
 //! Holds the next thread that is started, before it registers, for up to \a ms milliseconds or until
 //! qore_dbg_release_thread_start() (qore#6469)
 DLLLOCAL void qore_dbg_hold_next_thread_start(int ms);
@@ -2967,6 +2972,21 @@ public:
         restrictions keeps their generation otherwise
     */
     DLLLOCAL void set(ThreadData* td, const QoreCallParseOptionsOverride& o, bool new_gen = false);
+
+    //! sets the override of a reflection call into another Program for a helper created without one; may be called
+    //! once
+    /** Sets \a mask and \a value, the restrictions of the reflection caller, as the override, and keeps the state of a
+        sandboxed caller that the thread has: the sandboxed flag, the caller's application, the restrictions of the
+        caller (and their generation) and the Program of foreign code; the code that the call runs is not the code of
+        the module whose call set that state, so the module call state (the module Program, the Program of the override
+        and the replacement of the module's own options) is cleared, and with it the relief of the module's declared
+        domains (qore#8670)
+
+        The restrictions of the caller are then kept without a module Program: they count as restrictions of the
+        calling code (qore_get_calling_code_restrictions()), and the checks of the module's own code, which need the
+        module Program, do not apply them.
+    */
+    DLLLOCAL void setReflectionCall(const QoreParseOptions& mask, const QoreParseOptions& value);
 
     //! clears the override of the caller for a call, as set() with an empty override does; may be called once
     DLLLOCAL void setCleared();

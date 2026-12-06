@@ -523,10 +523,25 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
             Counter chunk_sent(1);
             Counter cancel_issued(1);
             background sub () {
-                on_exit writer_done.dec();
+                bool opened = False;
+                on_exit {
+                    if (!opened) {
+                        try {
+                            File wake();
+                            wake.open2(fifo, O_WRONLY);
+                            wake.close();
+                        } catch () {
+                        }
+                    }
+                    if (chunk_sent.getCount()) {
+                        chunk_sent.dec();
+                    }
+                    writer_done.dec();
+                }
                 try {
                     File f();
                     f.open2(fifo, O_WRONLY);
+                    opened = True;
                     # Write 256 KiB (exceeds Linux 64 KiB pipe buffer, so reader must have consumed chunks)
                     string chunk = strmul("h", 65536);
                     f.write("\"");
@@ -540,9 +555,6 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
                     f.write("h");
                     f.close();
                 } catch (hash<ExceptionInfo> ex) {
-                    if (chunk_sent.getCount()) {
-                        chunk_sent.dec();
-                    }
                     if (ex.err != "FILE-WRITE-ERROR" || ex.arg != EPIPE) {
                         writer_err.push(ex);
                     }
@@ -577,10 +589,25 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
             Counter chunk_sent(1);
             Counter cancel_issued(1);
             background sub () {
-                on_exit writer_done.dec();
+                bool opened = False;
+                on_exit {
+                    if (!opened) {
+                        try {
+                            File wake();
+                            wake.open2(fifo, O_WRONLY);
+                            wake.close();
+                        } catch () {
+                        }
+                    }
+                    if (chunk_sent.getCount()) {
+                        chunk_sent.dec();
+                    }
+                    writer_done.dec();
+                }
                 try {
                     File f();
                     f.open2(fifo, O_WRONLY);
+                    opened = True;
                     f.write("a,b\n1,\"");
                     string chunk = strmul("x", 65536);
                     for (int i = 0; i < 4; ++i) {
@@ -591,9 +618,6 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
                     f.write("x");
                     f.close();
                 } catch (hash<ExceptionInfo> ex) {
-                    if (chunk_sent.getCount()) {
-                        chunk_sent.dec();
-                    }
                     if (ex.err != "FILE-WRITE-ERROR" || ex.arg != EPIPE) {
                         writer_err.push(ex);
                     }

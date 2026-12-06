@@ -64,16 +64,9 @@ public hash<string, int> sub cpuSnapshot() {
             if (isJitCompileThread(path)) {
                 continue;
             }
-            string str;
-            try {
-                str = (new ReadOnlyFile(path)).read(-1);
-            } catch (hash<ExceptionInfo> ex) {
-                # the thread ended
-                continue;
-            }
-            *string ns = (str =~ x/^([0-9]+)/)[0];
-            if (ns) {
-                rv{path} = ns.toInt();
+            *int ns = readSchedstatNs(path);
+            if (exists ns) {
+                rv{path} = ns;
             }
         }
         if (rv) {
@@ -83,22 +76,9 @@ public hash<string, int> sub cpuSnapshot() {
             if (isJitCompileThread(path)) {
                 continue;
             }
-            string str;
-            try {
-                str = (new ReadOnlyFile(path)).read(-1);
-            } catch (hash<ExceptionInfo> ex) {
-                # the thread ended
-                continue;
-            }
-            # the fields after the command name, which is in parentheses and can contain spaces: utime and stime are
-            # the 14th and 15th fields of the line, the 12th and 13th after the name
-            int i = str.rfind(")");
-            if (i < 0) {
-                continue;
-            }
-            list<string> fields = trim(str.substr(i + 1)).split(" ");
-            if (fields.size() > 12) {
-                rv{path} = (fields[11].toInt() + fields[12].toInt()) * 10000000;
+            *int ns = readStatNs(path);
+            if (exists ns) {
+                rv{path} = ns;
             }
         }
         if (rv) {
@@ -106,6 +86,62 @@ public hash<string, int> sub cpuSnapshot() {
         }
     }
     return {"ps": psCpuTimeNs()};
+}
+
+#! Returns the current thread's CPU time in nanoseconds on Linux
+/** Reads @c /proc/thread-self/schedstat, falling back to @c /proc/thread-self/stat.
+
+    @throw CPU-TIME-ERROR the current thread's CPU time cannot be read
+*/
+public int sub currentThreadCpuTimeNs() {
+    if (is_readable("/proc/thread-self/schedstat")) {
+        *int ns = readSchedstatNs("/proc/thread-self/schedstat");
+        if (exists ns) {
+            return ns;
+        }
+    }
+    if (is_readable("/proc/thread-self/stat")) {
+        *int ns = readStatNs("/proc/thread-self/stat");
+        if (exists ns) {
+            return ns;
+        }
+    }
+    throw "CPU-TIME-ERROR", "cannot read current thread CPU time from /proc/thread-self/{schedstat,stat}";
+}
+
+#! Parses a Linux /proc/.../schedstat file and returns CPU time in nanoseconds, or @ref nothing if unreadable
+*int sub readSchedstatNs(string path) {
+    string str;
+    try {
+        str = (new ReadOnlyFile(path)).read(-1);
+    } catch (hash<ExceptionInfo> ex) {
+        # the thread ended or the file is unreadable
+        return NOTHING;
+    }
+    *string ns = (str =~ x/^([0-9]+)/)[0];
+    return exists ns ? ns.toInt() : NOTHING;
+}
+
+#! Parses a Linux /proc/.../stat file and returns utime+stime in nanoseconds, or @ref nothing if unreadable
+*int sub readStatNs(string path) {
+    string str;
+    try {
+        str = (new ReadOnlyFile(path)).read(-1);
+    } catch (hash<ExceptionInfo> ex) {
+        # the thread ended or the file is unreadable
+        return NOTHING;
+    }
+    # the fields after the command name, which is in parentheses and can contain spaces: utime and stime are
+    # the 14th and 15th fields of the line, the 12th and 13th after the name
+    int i = str.rfind(")");
+    if (i < 0) {
+        return NOTHING;
+    }
+    list<string> fields = trim(str.substr(i + 1)).split(" ");
+    if (fields.size() > 12) {
+        return (fields[11].toInt() + fields[12].toInt()) * 10000000;
+    }
+    return NOTHING;
 }
 
 #! Returns the CPU time in seconds that the process has used since the snapshot
