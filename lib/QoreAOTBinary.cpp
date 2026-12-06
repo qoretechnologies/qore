@@ -7700,8 +7700,8 @@ static std::string qoreAOTClassLocationPath(const AOTSerializeState& state, cons
             return i->second;
         }
     }
-    // the serializer holds the Program, so its namespace tree (and the declaring namespace) stays alive (qore#8155)
-    if (!priv.getDeclaringNamespace() || !priv.cls
+    // only whether the class has a declaring namespace matters here; it is not dereferenced (qore#8155)
+    if (!priv.hasNamespace() || !priv.cls
         || !strcmp(qoreAOTLastPathComponent(priv.path.c_str()), priv.name.c_str())) {
         return priv.path;
     }
