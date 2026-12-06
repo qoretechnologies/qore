@@ -26780,6 +26780,8 @@ public:
         }
         ExceptionSink xsink;
         QoreSocket socket;
+        // the peer's certificate is not verified: the test is not about peer verification (qore#8721)
+        socket.setSslVerifyMode(SSL_VERIFY_NONE);
         if (socket.connectINETSSL(&xsink, "127.0.0.1", peer.port, 5000)) {
             UT_ASSERT(c, false, "connect to loopback TLS peer");
             xsink.clear();
@@ -26877,6 +26879,8 @@ static void ut_tls_close_sends_close_notify(UnitTestCounters& c) {
             }
             ExceptionSink xsink;
             QoreSocket qs;
+            // the peer's certificate is not verified: the test is not about peer verification (qore#8721)
+            qs.setSslVerifyMode(SSL_VERIFY_NONE);
             int rc = qs.connectINETSSL(&xsink, "127.0.0.1", peer.port, 5000);
             UT_ASSERT(c, !rc && !xsink.isException(), (label + "the TLS connection is made").c_str());
             if (rc || xsink.isException()) {
@@ -26919,6 +26923,8 @@ static void ut_tls_close_full_send_buffer(UnitTestCounters& c) {
     }
     ExceptionSink xsink;
     QoreSocket qs;
+    // the peer's certificate is not verified: the test is not about peer verification (qore#8721)
+    qs.setSslVerifyMode(SSL_VERIFY_NONE);
     int rc = qs.connectINETSSL(&xsink, "127.0.0.1", peer.port, 5000);
     UT_ASSERT(c, !rc && !xsink.isException(), "the TLS connection is made");
     if (rc || xsink.isException()) {
