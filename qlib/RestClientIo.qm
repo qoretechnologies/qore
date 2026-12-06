@@ -35,6 +35,7 @@
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
 %requires Mime >= 1.7
+%requires HttpUtil
 %requires FileLocationHandler
 
 %requires yaml
@@ -2614,7 +2615,7 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                     int max_size = stream.getMaxResponseBodySize();
                     # its errors are masked as those of the client (setUrlPathMask())
                     return new RestClientIoSseStreamReader(self, stream,
-                        response.headers."content-encoding", initial_data, max_size > 0 ? max_size : 0);
+                        http_get_list_field(response, "content-encoding"), initial_data, max_size > 0 ? max_size : 0);
                 } catch (hash<ExceptionInfo> ex) {
                     stream.cancel();
                     rethrow;
