@@ -175,10 +175,29 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
             }
         }
         if (has_port) {
-            try {
-                proxy_port = std::stoi(port_str);
-            } catch (...) {
-                xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "invalid proxy port '%s'", port_str.c_str());
+            // the whole port is a decimal number from 1 to 65535; std::stoi() took a number at the start of the text
+            // and ignored the rest ("3128abc"), and took a negative number or one too large for a port (qore#8705)
+            bool digits = !port_str.empty();
+            proxy_port = 0;
+            for (char ch : port_str) {
+                if (ch < '0' || ch > '9') {
+                    digits = false;
+                    break;
+                }
+                // stops growing once too large, so that it cannot overflow
+                if (proxy_port <= 65535) {
+                    proxy_port = proxy_port * 10 + (ch - '0');
+                }
+            }
+            if (!digits || proxy_port < 1 || proxy_port > 65535) {
+                // other port text is not given, since the proxy URL can contain the password for the proxy
+                if (digits) {
+                    xsink->raiseException("HTTPCLIENT-OPTION-ERROR",
+                        "invalid proxy port '%s'; must be from 1 to 65535", port_str.c_str());
+                } else {
+                    xsink->raiseException("HTTPCLIENT-OPTION-ERROR",
+                        "invalid proxy port; must be a decimal number from 1 to 65535");
+                }
                 return;
             }
         }
