@@ -33,7 +33,11 @@ auto sub t_thread(code c) {
 
     #! the facts of the calling thread
     private static hash<auto> facts() {
+%ifdef QoreDebug
         return call_function("dbg_thread_origin_facts");
+%else
+        return {};
+%endif
     }
 
     private static Program tenant(int po, *SandboxManager sm) {
@@ -46,9 +50,7 @@ auto sub t_thread(code c) {
     }
 
     testFacts() {
-%ifndef QoreDebug
-        testSkip("dbg_thread_origin_facts() is only in a debug build of the library");
-%endif
+%ifdef QoreDebug
         code f = \ThreadOriginFactsTest::facts();
         hash<auto> none = {
             "untrusted_context": False,
@@ -82,5 +84,8 @@ auto sub t_thread(code c) {
         assertEq(none + {"caller_restrictions": True}, options.callFunction("t_thread", f), "parse options");
         # the main thread, which no other code started
         assertEq(none, facts(), "main thread");
+%else
+        testSkip("dbg_thread_origin_facts() is only in a debug build of the library");
+%endif
     }
 }
