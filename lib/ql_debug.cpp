@@ -47965,7 +47965,7 @@ static const char* dbg_pin_file_type(mode_t m) {
     which is then closed), "read" (open: the file is read), "sink" (default True: a denial is raised; False: errno)
 
     @return a hash: "rc", "errno" for an error, "data" (read), "type", "dev", "ino" and "size" (stat, and of the file
-    opened), "leaf"
+    opened), "leaf", "fd" (open: the descriptor, closed when the function returns; dirfd: the descriptor held)
 */
 static QoreValue f_dbg_pinned_path_op(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64 id = get_param_value(params, 0).getAsBigInt();
@@ -48022,6 +48022,7 @@ static QoreValue f_dbg_pinned_path_op(const QoreListNode* params, RuntimeConfig&
         rv = fd < 0 ? -1 : 0;
         if (fd >= 0) {
             ON_BLOCK_EXIT(close, fd);
+            h->setKeyValue("fd", (int64)fd, xsink);
             struct stat sbuf;
             if (!fstat(fd, &sbuf)) {
                 add_stat(sbuf);
@@ -48074,7 +48075,11 @@ static QoreValue f_dbg_pinned_path_op(const QoreListNode* params, RuntimeConfig&
             add_stat(sbuf);
         }
     } else if (op == "dirfd") {
-        rv = qore_pinned_path_dirfd(pin) >= 0 ? 0 : -1;
+        int dfd = qore_pinned_path_dirfd(pin);
+        rv = dfd >= 0 ? 0 : -1;
+        if (dfd >= 0) {
+            h->setKeyValue("fd", (int64)dfd, xsink);
+        }
     } else if (op == "leaf") {
         h->setKeyValue("leaf", new QoreStringNode(qore_pinned_path_leaf(pin)), xsink);
         rv = 0;

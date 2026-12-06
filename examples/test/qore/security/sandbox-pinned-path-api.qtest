@@ -136,6 +136,7 @@ hash<auto> sub pool_check(string path) {
         addTestCase("a link at the path that reaches a file without a sandbox", \stdoutFileTest());
         addTestCase("a FIFO at the path", \fifoTest());
         addTestCase("a file that gets the new name of a rename after the check", \renameRaceTest());
+        addTestCase("no descriptor takes a closed standard descriptor number", \stdDescriptorTest());
         set_return_value(main());
     }
 
@@ -597,6 +598,77 @@ hash<auto> sub pool_check(string path) {
         checkStdoutLink(res, "link");
         checkStdoutLink(res, "sandbox-link");
         assertEq(("DATA resolve", "DATA sandbox-resolve"), data, "the data is written to the file");
+    }
+
+    #! neither the directory descriptor of a pinned path nor a descriptor that an open returns keeps the number of a
+    #! closed standard descriptor, without a sandbox and in a sandbox (the file would be the standard output of the
+    #! process): the descriptor that gets the number is moved above 2 (sandbox-pinned-path-api-std-child.q)
+    stdDescriptorTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("descriptors are moved from the standard numbers on POSIX only");
+        }
+        # without a sandbox in the process, the number is left closed after a move; once a sandbox was activated, the
+        # null device is put on it
+        foreach string ctx in ("plain", "sandbox") {
+            string std = ctx == "plain" ? "closed" : "null";
+            hash<string, string> res = runStdChild(ctx);
+            assertEq("null", res.closed, ctx + ": descriptor 1 is the null device before the child closes it");
+            foreach string key in ("warmup-pin", "held-pin", "new-pin") {
+                assertEq("0", res{key}, sprintf("%s: %s: the path is pinned", ctx, key));
+            }
+            foreach string key in ("warmup-open", "warmup-sibling", "new-dirfd", "new-open", "new-sibling",
+                    "held-open", "held-sibling") {
+                assertRegex("^[0-9]+$", res{key}, sprintf("%s: %s: a descriptor", ctx, key));
+                assertGt(2, res{key}.toInt(), sprintf("%s: %s: not a standard descriptor", ctx, key));
+            }
+            # the first descriptor created after descriptor 1 was closed gets the number, and is moved
+            assertEq("1", res."new-pin-moved", ctx + ": the directory descriptor of the pin is moved from 1");
+            assertEq("1", res."held-open-moved", ctx + ": the descriptor of an open is moved from 1");
+            # without a sandbox, the number stays free, so every descriptor gets it and is moved
+            string later = ctx == "plain" ? "1" : "-1";
+            foreach string key in ("new-open-moved", "new-sibling-moved", "held-sibling-moved") {
+                assertEq(later, res{key}, sprintf("%s: %s", ctx, key));
+            }
+            assertEq(std, res."new-after", ctx + ": descriptor 1 after the pin and the opens");
+            assertEq(std, res."held-after", ctx + ": descriptor 1 after the opens");
+            foreach string c in ("new", "held") {
+                assertEq(c + " data\n", ReadOnlyFile::readTextFile(dir + DirSep + "std-" + ctx + DirSep + c
+                    + ".txt"), sprintf("%s: %s: the file of the path is written", ctx, c));
+                assertEq(c + " sibling\n", ReadOnlyFile::readTextFile(dir + DirSep + "std-" + ctx + DirSep + c
+                    + "-sibling.txt"), sprintf("%s: %s: the other file is written", ctx, c));
+            }
+        }
+    }
+
+    #! runs the child of stdDescriptorTest() in the context given and returns its results
+    private hash<string, string> runStdChild(string ctx) {
+        string sub_dir = dir + DirSep + "std-" + ctx;
+        mkdir(sub_dir);
+        string out = dir + DirSep + "std-child-" + ctx + ".txt";
+        string err = dir + DirSep + "std-child-" + ctx + ".err";
+        on_exit {
+            unlink(out);
+            unlink(err);
+        }
+        string script = get_script_dir() + "sandbox-pinned-path-api-std-child.q";
+        # the interpreter, never the running executable (see runStdoutChild()); the child closes descriptor 1, which
+        # is /dev/null, as are the others: no output can reach a terminal
+        string cmd = sprintf("%s %s %s %s %s </dev/null >/dev/null 2>%s",
+            shellQuote(TestInterpreter::qore_interpreter()), shellQuote(script), shellQuote(sub_dir), shellQuote(out),
+            ctx, shellQuote(err));
+        int rc = system(cmd);
+        string stderr = ReadOnlyFile::readTextFile(err);
+        assertEq(0, rc, ctx + ": the child process ends normally: " + stderr);
+        assertEq("", stderr, ctx + ": the child process writes no error");
+        hash<string, string> res;
+        foreach string line in (ReadOnlyFile::readTextFile(out).split("\n")) {
+            if (line) {
+                *list<*string> w = line =~ x/^([^ ]+) (.*)$/;
+                assertTrue(exists w, sprintf("%s: a result line: %y", ctx, line));
+                res{w[0]} = w[1];
+            }
+        }
+        return res;
     }
 
     #! checks the results of a pin of /dev/stdout without resolving the link: the link is pinned and not followed

@@ -8038,6 +8038,8 @@ int qore_pinned_path_open(const QorePinnedPath* pin, const char* name, int flags
     if (fd < 0 && !pin->by_name && q_pinned_link_errno(errno)) {
         return pin->linkError(name, xsink);
     }
+    // the module's file never takes a standard descriptor number (qore#8548)
+    fd = q_move_from_standard_descriptor(fd);
 #else
     fd = ::open(q_pinned_by_name(pin, name).c_str(), flags, mode);
 #endif

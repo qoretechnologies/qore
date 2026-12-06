@@ -2159,6 +2159,10 @@ struct stat;
     QorePinnedPathHolder), or nullptr if an exception was raised or \c errno is set (\c EINVAL for an invalid
     argument)
 
+    @note on POSIX, neither the directory descriptor that the pinned path holds (see qore_pinned_path_dirfd()) nor a
+    descriptor that qore_pinned_path_open() returns is ever 0, 1 or 2, so that the files of a module never become
+    standard streams of the process while a standard descriptor is closed
+
     @note on Windows the path is checked but not pinned: the operations use it by its name, and another file of the
     directory is checked with the policy by its name (the directory part of the path as given, split at \c '/' and
     \c '\\', or after the drive of a drive-relative path such as \c "C:x.csv", and the name)
@@ -2197,7 +2201,9 @@ DLLEXPORT int qore_pinned_path_check(const QorePinnedPath* pin, const char* name
     not pinned for or that the policy denies, or a file that is a link, such as one that replaced the file after it
     was checked); otherwise a denial sets \c errno to \c EACCES (\c ELOOP for a link)
 
-    @return the descriptor, or -1 for an error (an exception is raised, or \c errno is set)
+    @return the descriptor, or -1 for an error (an exception is raised, or \c errno is set); on POSIX the descriptor is
+    never 0, 1 or 2: one created on a closed standard descriptor number is moved above 2 with
+    q_move_from_standard_descriptor(), so that the file never becomes a standard stream of the process
 
     @since %Qore 3.0
 */

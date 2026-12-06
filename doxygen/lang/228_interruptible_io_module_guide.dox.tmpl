@@ -267,6 +267,9 @@ while (true) {
     - A denial is raised in the \c ExceptionSink given to an operation; without one, the operation sets \c errno to
       \c EACCES (\c ELOOP for a link).  Errors of the operating system set \c errno, so that the module raises its
       own error with the text of \c strerror().
+    - On POSIX, neither the directory descriptor that a pinned path holds nor a descriptor that
+      <tt>qore_pinned_path_open()</tt> returns is ever 0, 1 or 2: one created on a closed standard descriptor number is
+      moved above 2 (see @ref interruptible_io_descriptors), so the module need not move it itself.
     - \c QorePinnedPathHolder frees the pinned path when it goes out of scope.
 
     An atomic write, which replaces the file only when the new one was written completely:

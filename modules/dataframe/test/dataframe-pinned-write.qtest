@@ -14,6 +14,8 @@
 %requires FsUtil
 %requires Util
 
+%requires ../../../examples/test/TestInterpreter.qm
+
 %requires dataframe
 
 %exec-class DataFramePinnedWriteTest
@@ -53,7 +55,62 @@ sub write_file(string fmt, string path) {
             addTestCase(fmt + ": a FIFO that no process reads is an error", sub () { fifoNoReaderTest(fmt); });
             addTestCase(fmt + ": a policy that allows the file only", sub () { exactFileTest(fmt); });
         }
+        addTestCase("no descriptor of a write takes a closed standard descriptor number", \stdDescriptorTest());
         set_return_value(main());
+    }
+
+    #! with descriptor 1 closed, no descriptor of a write takes its number, for a FIFO (checked while the writer
+    #! writes), a new file and an existing file (dataframe-std-descriptor-child.q); otherwise the file would be the
+    #! standard output of the process while it is written
+    stdDescriptorTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("descriptors are moved from the standard numbers on POSIX only");
+        }
+        TmpDir tmp("dataframe-pinned-std");
+        string out = tmp.path + DirSep + "result.txt";
+        string err = tmp.path + DirSep + "child.err";
+        string files = tmp.path + DirSep + "files";
+        mkdir(files);
+        # the interpreter, never the running executable: compiled with qcc, the test is its own executable; the
+        # child closes descriptor 1, which is /dev/null, as are the others
+        string cmd = sprintf("%s %s %s %s </dev/null >/dev/null 2>%s", quote(TestInterpreter::qore_interpreter()),
+            quote(get_script_dir() + "dataframe-std-descriptor-child.q"), quote(files), quote(out), quote(err));
+        int rc = system(cmd);
+        string stderr = ReadOnlyFile::readTextFile(err);
+        assertEq(0, rc, "the child process ends normally: " + stderr);
+        assertEq("", stderr, "the child process writes no error");
+        hash<string, string> res;
+        foreach string line in (ReadOnlyFile::readTextFile(out).split("\n")) {
+            if (line) {
+                *list<*string> w = line =~ x/^([^ ]+) (.*)$/;
+                assertTrue(exists w, sprintf("a result line: %y", line));
+                res{w[0]} = w[1];
+            }
+        }
+        assertEq("-1", res.closed, "descriptor 1 is closed");
+        foreach string fmt in ("csv", "parquet") {
+            # far more than a pipe holds, so that the writer of the FIFO waits for the reader while it writes
+            assertGt(1024 * 1024, res{fmt + "-ref-size"}.toInt(), fmt + ": the file is larger than a pipe holds");
+            assertEq("-1", res{fmt + "-fifo-during"}, fmt + ": descriptor 1 is closed while the FIFO is written");
+            assertEq("none", res{fmt + "-fifo-result"}, fmt + ": the FIFO is written");
+            assertEq("True", res{fmt + "-fifo-data"}, fmt + ": the data read from the FIFO is the file");
+            assertEq("-1", res{fmt + "-fifo-after"}, fmt + ": descriptor 1 is closed after the FIFO is written");
+            foreach string name in ("new", "existing") {
+                string pfx = fmt + "-" + name;
+                assertEq("none", res{pfx + "-write"}, pfx + ": the file is written");
+                assertEq("True", res{pfx + "-data"}, pfx + ": the file has the data");
+                assertEq("-1", res{pfx + "-after"}, pfx + ": descriptor 1 is closed after the write");
+            }
+        }
+        # no temporary file is left
+        list<string> names = sort(getEntries(files));
+        assertEq(sort(("ref.csv", "ref.parquet", "existing.csv", "existing.parquet", "new.csv", "new.parquet",
+            "out.csv.fifo", "out.parquet.fifo")), names, "no temporary file is left");
+    }
+
+    #! quotes a string for the shell
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
     }
 
     #! the file at the path replaced by a link to a file outside after the check, in and outside of a sandbox
