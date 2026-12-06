@@ -6944,6 +6944,13 @@ static void ut_module_trust_relieves_own_code_only_cases(UnitTestCounters& c, Ex
         UT_ASSERT(c, caller_code_pgm() == host, "module relief: a callback for another Program is that Program's");
         UT_ASSERT(c, qore_relieve_module_declared_domains(fs, caller_code_pgm()).hasAny(fs),
             "module relief: a callback for another Program is not relieved by the module's domains");
+        // the capture that the callback's call takes (and consumes) gives the same Program
+        const QoreProgram* code_pgm = nullptr;
+        runtime_take_call_caller_parse_options(code_pgm);
+        UT_ASSERT(c, code_pgm == host, "module relief: a callback's call for another Program is taken for that "
+            "Program");
+        UT_ASSERT(c, qore_relieve_module_declared_domains(fs, code_pgm).hasAny(fs),
+            "module relief: a callback's call for another Program is not relieved by the module's domains");
     }
 }
 
