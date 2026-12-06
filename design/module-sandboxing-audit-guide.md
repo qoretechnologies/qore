@@ -714,6 +714,15 @@ registers the value with the same admission, without waiting for any lock (`SAND
 retryable), and sets the shared mark on every object of the selected classes that the value reaches; a child that it
 attaches later to a published object is published first (see `design/sandbox-published-objects.md`).
 
+Every definition that changes a process-wide registry, makes one of these checks (directly or through a helper of its
+module), or hands a registered value out is listed in `examples/test/runner/process-wide-registries.txt` with its
+kind (entry, getter, helper, gate) and the class of the registry: `data-only`, `never-handed-out`,
+`frozen-on-publish`, `copied-on-hand-out`, or `handed-out-live:<g>` until step `<g>` of qore#8245 moves it to one of
+the others, with `+code` when it stores code.  `test_process_wide_registry_inventory.py` scans `lib`,
+`modules/*/src` and `qlib` and fails for a definition that the list does not have; a new registry is classified when
+it is added.  A getter that makes no check and does not mark what it hands out cannot be found by the scan, so the
+getters of a new or changed registry are added to the list by hand.
+
 #### Objects that a registration accepted
 
 A value-aware registration check (`qore_check_process_wide_registration_of()`, and so

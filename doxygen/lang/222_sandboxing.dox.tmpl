@@ -1270,6 +1270,12 @@ authenticate();
       member is deprecated in favor of a setter and a getter that refuse sandboxed code, such as
       \c AbstractConnection::post_processing, which \c AbstractConnection::setPostProcessing() replaces
 
+    Every function and method of the library, of its binary modules and of the standard modules that changes a
+    process-wide registry, makes this check for one, or hands a registered value out is listed with what the registry
+    stores and how its getters hand it out; a check of the sources
+    (\c examples/test/runner/test_process_wide_registry_inventory.py) fails for one that the list does not have
+    (qore#8245).
+
     @since %Qore 3.0
 
     @subsection sandbox_object_ownership Objects That Other Code Created
