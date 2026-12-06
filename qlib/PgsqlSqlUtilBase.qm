@@ -242,6 +242,8 @@ $function$
 
 
     @section pgsqlsqlutilbasev119 PgsqlSqlUtilBase v1.19
+    - fixed multi-byte UTF-8 character offset handling when parsing PostgreSQL trigger sources
+      (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - implemented the \c "nowait" and \c "skip_locked" modes of the SqlUtil
       @ref select_option_lock_wait "lock_wait" select option (PostgreSQL 9.5 and later), and the
       classification of the lock-not-available error (SQLSTATE \c 55P03), also with the \c jdbc driver
@@ -2735,7 +2737,7 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         if (src =~ / as /i) {
             *string type = (src =~ x/(stable|volatile|immutable)$/)[0];
             if (type)
-                splice src, -(type.size() + 1);
+                splice src, -(type.length() + 1);
 
             # only a language declaration at the end is moved; "language (.*)$" also matched one before the body
             # when the body is on the same line, and removed the body with it
@@ -6149,7 +6151,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 if (!px)
                     throw "PGSQL-TRIGGER-ERROR", sprintf("cannot find beginning of trigger source: %s",
                         trigger_src);
-                splice trigger_src, px.size(), 0, " or " + row.event_manipulation;
+                splice trigger_src, px.length(), 0, " or " + row.event_manipulation;
                 trigger_sources{row.trigger_name} = trigger_src;
                 continue;
             }

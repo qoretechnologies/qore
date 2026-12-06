@@ -3625,6 +3625,10 @@
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
       rejected (<a href="https://github.com/qoretechnologies/qore/issues/8610">issue 8610</a>)
+    - fixed multi-byte UTF-8 string offset bugs in \c FileLocationHandler (option stripping), \c HttpServerUtil
+      (relative paths), \c OracleSqlUtilBase (database links), \c PgsqlSqlUtilBase (trigger sources), and
+      \c MysqlSqlUtil / \c Sqlite3SqlUtil / \c XdbcFirebirdSqlUtilBase (non-ASCII string defaults and MySQL column
+      comments kept their closing quote) (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
 
     - security fix: @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" and
       @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()" on an established TLS connection now

@@ -95,8 +95,8 @@ public bool sub is_valid_qore_file(string path) [dom=FILESYSTEM] {
             prefix = prefix.substr(0, eol);
         }
         string line = prefix.toString("UTF-8");
-        if (line.size() && line[line.size() - 1] == "\r") {
-            line = line.substr(0, line.size() - 1);
+        if (line.size() && line[-1] == "\r") {
+            line = line.substr(0, line.length() - 1);
         }
         return (line =~ /^#!\/usr\/bin\/env qore/)
             || (line =~ /^#![^ ]+\/qore($| )/);
@@ -144,7 +144,7 @@ public *string sub glob_list_to_regex(list<string> patterns) {
     list<string> alternatives = ();
     foreach string pattern in (patterns) {
         string re;
-        for (int i = 0; i < pattern.size(); ++i) {
+        for (int i = 0; i < pattern.length(); ++i) {
             string c = pattern[i];
             switch (c) {
                 case "*":
@@ -190,7 +190,7 @@ public bool sub is_excluded_path(string path, string root, hash<FileScanOptions>
     string rel = path;
     string prefix = root + DirSep;
     if (path.equalPartial(prefix)) {
-        rel = path.substr(prefix.size());
+        rel = path.substr(prefix.length());
     }
     list<string> components = rel.split(DirSep);
     # the last component is the file name

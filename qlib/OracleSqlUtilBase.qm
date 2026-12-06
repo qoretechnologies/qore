@@ -392,6 +392,8 @@ hash schema = (
 /** @page ora_relnotes Release Notes
 
     @section oracle17 OracleSqlUtilBase v1.7
+    - fixed multi-byte UTF-8 character offset handling when parsing Oracle database link names
+      (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - @ref OracleSqlUtilBase::OracleDatabase::OracleDatabaseOptions "base_tables_only" limits table listings and
       lookups to directly named base tables (<a href="https://github.com/qoretechnologies/qore/issues/1681">issue 1681</a>)
     - @ref OracleSqlUtilBase::OracleIndex "OracleIndex" supports creating, describing, and aligning reverse-key
@@ -2343,7 +2345,7 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
         *string sstr = (name =~ x/^(\w+)\.\w+/)[0];
         if (sstr) {
             schema = sstr;
-            splice name, 0, schema.size() + 1;
+            splice name, 0, schema.length() + 1;
         }
         else
             schema = ds.getUserName();
@@ -2584,7 +2586,7 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
                 type, name, type, src.substr(0, 50));
 
         # remove the type name from the beginning of the string
-        splice src, 0, type.size() + 1;
+        splice src, 0, type.length() + 1;
 
         checkSource(type, name, \src);
         return src;
@@ -4244,7 +4246,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         if (dbl) {
             # the database link is part of SQL without quotes
             dblink = oracle_check_dblink(dbl.upr());
-            splice nname, nname.size() - (dbl.size() + 1);
+            splice nname, nname.length() - (dbl.length() + 1);
             name = nname;
             setDblinkSchema();
         } else {
@@ -4252,7 +4254,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
             *string sstr = (nname =~ x/^(\w+)\.\w+/)[0];
             if (sstr) {
                 schema = sstr;
-                splice nname, 0, schema.size() + 1;
+                splice nname, 0, schema.length() + 1;
                 name = nname;
             } else {
                 schema = ds.getUserName();
