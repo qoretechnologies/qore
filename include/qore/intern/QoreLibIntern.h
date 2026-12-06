@@ -3670,4 +3670,15 @@ private:
 // private data of lists and hashes is complete here (qore#7760)
 #include "qore/intern/QoreContainerFreed.h"
 
+//! The stack check of AbstractQoreNode::eval() for the evaluation of \a node (see eval_check_stack() there)
+/** For code that evaluates a node as AbstractQoreNode::eval() does without calling it
+
+    @return -1 if an exception was raised, 0 if not
+*/
+DLLLOCAL int qore_eval_check_stack(const AbstractQoreNode& node, ExceptionSink* xsink);
+
+//! The value of the result \a rv of an evaluation as AbstractQoreNode::eval() returns it: the target of a weak
+//! reference, the value itself otherwise (\a needs_deref: whether \a rv is a reference of the caller's own)
+DLLLOCAL QoreValue qore_eval_resolve_weakref(QoreValue rv, bool needs_deref, ExceptionSink* xsink);
+
 #endif
