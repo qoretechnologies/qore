@@ -1663,6 +1663,11 @@ void Http3ClientPollOperationPriv::cleanupDispatchOnException(int64_t stream_id,
         }
     }
 
+    // the dispatch owner always finds one of them: only cancelStream() takes a mid-dispatch action from
+    // stream_actions, and it hands it to the dispatch in cancelled_action; notifyPendingStreams() keeps the action of
+    // a stream with an active dispatch, the I/O thread queues a stream's outputs behind its dispatch, and cleanup(),
+    // which takes everything, runs only from the destructor, while the dispatching thread holds a reference
+    assert(cancelled_action || released_action);
     // a cancellation took the action from stream_actions when it handed it to this dispatch
     assert(!cancelled_action || !released_action);
     // the terminal result is delivered with its own ExceptionSink, as *xsink holds the delivery's exception

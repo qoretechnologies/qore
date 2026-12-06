@@ -692,8 +692,8 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! the operation's object (qore#8552)
     Http2IoDispatch,
     //! an HTTP/3 client poll operation read the end of a stream whose request has ended already (with an error or a
-    //! cancellation), so that no action takes it, and released the stream (the I/O thread; armed with a release
-    //! Counter of 0, the point only reports it; qore#8527)
+    //! cancellation), so that no action takes it, and released the stream (the polling thread, within its poll pass:
+    //! dbg_http_hold_at() accepts only a release Counter of 0, so the point only reports it; qore#8527)
     Http3EndUnclaimed,
     //! the number of hold points
     Count,
