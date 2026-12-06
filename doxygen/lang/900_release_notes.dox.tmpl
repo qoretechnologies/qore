@@ -2982,6 +2982,8 @@
       - a message can be logged as it is, with no formatting, with
         @ref Qore::Logger::Logger::logPreformatted() "Logger::logPreformatted()"
         (<a href="https://github.com/qoretechnologies/qore/issues/3420">issue 3420</a>)
+      - @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper" masks everything that it logs
+        (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
       - see @ref logger_v1_1 for all changes
 
     - @ref mailmessageintro "MailMessage" module
@@ -3118,6 +3120,10 @@
       - OAuth2 client credentials that trusted code supplies can be sealed into a client: they are used for its token
         requests but never given out (see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials";
         <a href="https://github.com/qoretechnologies/qore/issues/7248">issue 7248</a>)
+      - a client can mask secret URL path segments in its logs and exceptions
+        (@ref RestClient::RestClient::setUrlPathMask() "RestClient::setUrlPathMask()",
+        @ref RestClientIo::RestClientIo::setUrlPathMask() "RestClientIo::setUrlPathMask()";
+        <a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
       - see @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
@@ -3633,6 +3639,15 @@
       mark and in its byte order (see @ref utf16_byte_order)
       (<a href="https://github.com/qoretechnologies/qore/issues/8709">issue 8709</a>)
 
+    - a PostgreSQL foreign constraint that references a partitioned table was described with the rows that PostgreSQL
+      adds for the referenced partitions as foreign constraints of their own, so that aligning an unchanged table
+      dropped them (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8773">issue 8773</a>)
+
+    - a PostgreSQL <tt>UPDATE OF</tt> trigger was described with the columns of every trigger of its name in the
+      schema, such as its clones on partitions (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8775">issue 8775</a>)
+
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
       rejected (<a href="https://github.com/qoretechnologies/qore/issues/8610">issue 8610</a>)
@@ -3654,6 +3669,10 @@
       (<tt>--exec-mode =jit</tt>, see @ref cmdline_option_values) no longer aborts the process with an invalid free
       (<a href="https://github.com/qoretechnologies/qore/issues/8528">issue 8528</a>)
 
+    - the @ref serversenteventclientintro "ServerSentEventClient" module reads a response with \c Content-Encoding in
+      several field lines as one with the values joined in one line, where it raised \c RUNTIME-TYPE-ERROR (see
+      @ref httputil_message_fields; <a href="https://github.com/qoretechnologies/qore/issues/8720">issue 8720</a>)
+
     - long options after short options and blanks in one argument of the \c qore command line, as a \c #! line gives
       them, are recognized, and a word there that does not start with \c - (<tt>-b G</tt>, formerly read as
       <tt>-b -G</tt>) is an error (see @ref cmdline_grouped_options)
@@ -3670,10 +3689,10 @@
     - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
       path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
 
-    - @ref Qore::backquote() "backquote()" and the @ref backquote_operator "backquote operator" no longer hang when
-      another thread starts a process while the command runs: the pipe of the output and the other descriptors that
-      the library creates for its work are close-on-exec
-      (<a href="https://github.com/qoretechnologies/qore/issues/8641">issue 8641</a>)
+    - @ref Qore::backquote() "backquote()" and the @ref backquote_operator "backquote operator" no longer wait for
+      programs that other threads start while the command runs: the descriptors that the library creates are not
+      inherited (<a href="https://github.com/qoretechnologies/qore/issues/8567">issue 8567</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8641">issue 8641</a>)
 
     - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
       @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an

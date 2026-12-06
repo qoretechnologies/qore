@@ -136,11 +136,12 @@ report("held-after", main_tid);
     Counter worker_dropped(1);
     Counter done(1);
     int worker_tid = -1;
+    int pushed_rc = 0;
     background sub () {
         on_exit done.dec();
         worker_tid = gettid();
         *code wh = q.get(30s);
-        pushed.waitForZero(30s);
+        pushed_rc = pushed.waitForZero(30s);
         wh = NOTHING;
         worker_dropped.dec();
     }();
@@ -152,9 +153,12 @@ report("held-after", main_tid);
     q.push(remove xh);
     pushed.dec();
     # Hold main until after the worker has dropped its reference, proving main holds no reference.
-    worker_dropped.waitForZero(30s);
-    done.waitForZero(30s);
-    if (worker_tid == main_tid) {
+    int wd_rc = worker_dropped.waitForZero(30s);
+    int done_rc = done.waitForZero(30s);
+    if (pushed_rc != 0 || wd_rc != 0 || done_rc != 0) {
+        printf("xthread: ERROR waitForZero timeout pushed=%d worker_dropped=%d done=%d\n",
+            pushed_rc, wd_rc, done_rc);
+    } else if (worker_tid == main_tid) {
         printf("xthread: ERROR worker_tid == main_tid\n");
     } else {
         report("xthread", worker_tid);
@@ -188,7 +192,8 @@ class DeleteInDtorSvc {
 }
 report("exc-delete-in-dtor", main_tid);
 
-# 7b. Documented exception 1b: enclosing destructor() reassigns its solely-held member -> member destructor runs inside it
+# 7b. Documented exception 1b: enclosing destructor() reassigns its solely-held member -> member destructor runs
+# inside it
 class ReassignInDtorSvc {
     private {
         *Sentinel s;
@@ -285,3 +290,37 @@ class CycleNode {
     printf("exc-obj-cycle: premise=%y count=%d sorted=%s both_had_peer=%y peer_alive_flags=%s same_tid=%y\n",
         premise, r.events.size(), sorted.join(","), both_had_peer, flags, same_tid);
 }
+
+# 10. Inheritance: derived and base destructors both return before either class's members are destroyed
+class BaseSvc {
+    private {
+        Sentinel base_s;
+    }
+
+    constructor() {
+        base_s = new Sentinel("sentinel base");
+    }
+
+    destructor() {
+        Log::record("destructor base");
+    }
+}
+
+class DerivedSvc inherits BaseSvc {
+    private {
+        Sentinel derived_s;
+    }
+
+    constructor() : BaseSvc() {
+        derived_s = new Sentinel("sentinel derived");
+    }
+
+    destructor() {
+        Log::record("destructor derived");
+    }
+}
+
+{
+    DerivedSvc d();
+}
+report("inherit", main_tid);
