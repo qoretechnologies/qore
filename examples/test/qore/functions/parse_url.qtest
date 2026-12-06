@@ -198,6 +198,9 @@ public class parseUrlTest inherits QUnit::Test {
         });
         assertThrows("PARSE-URL-ERROR", "non-numeric", sub () { parse_url("http://[::1]:80,garbage:81/"); });
         assertThrows("PARSE-URL-ERROR", "non-numeric", sub () { parse_url("http://[::1]:80:81/"); });
+        # two ":" after the address: the ":" left is the port (was accepted as a URL without a port)
+        assertThrows("PARSE-URL-ERROR", "non-numeric", sub () { parse_url("http://[::1]::"); });
+        assertThrows("PARSE-URL-ERROR", "non-numeric", sub () { parse_url("http://[::1]::80/p"); });
         assertThrows("PARSE-URL-ERROR", "non-numeric", sub () { parse_url("http://[2001:db8::1]:8a"); });
         assertThrows("PARSE-URL-ERROR", "empty port", sub () { parse_url("http://[::1]:/p"); });
         assertEq(("protocol": "http", "host": "2001:db8::1", "port": 1), parse_url("http://[2001:db8::1]:1"));

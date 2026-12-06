@@ -1,0 +1,141 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes whose caller Programs set their own execution modes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class ReflectionSandboxedOverrideTest
+
+#! Tests that a call through the reflection API into another Program is decided as a call with a call method of the
+#! Program object (qore#8670)
+/** The library module RsoM creates a helper Program at load time, which loads the library module RsoB, and calls into
+    it for a caller Program that a SandboxManager governs, that is restricted from external information without one,
+    or that is not restricted; each call is made with a call method of the Program object (Program::callFunction(),
+    Program::callStaticMethod(), or the helper Program's own code) and with the reflection API, and both must give the
+    same result.
+
+    - the code of RsoB, called through the reflection API, runs with the restrictions of the sandboxed caller as it
+      does in a call with Program::callFunction(): the module's own options (its relief of the domains that RsoM
+      declares, and the restrictions that RsoM takes off for its own code) are not given to it.  Before qore#8670, the
+      reflection call kept the module call state of RsoM, and the code of RsoB read external information that the
+      direct call refused (\c b-* cases)
+    - the code of the helper Program, called through each entry of the reflection API that runs code (functions and
+      their variants, static, normal, constructor, copy and destructor methods and their variants, the constructor
+      calls of Class, the default value of a member, and the casts of a typed hash), answers the questions of external
+      information for the restricted caller, as a call with Program::callFunction() has it answer (qore#7678): before
+      qore#8670, the reflection call was not recorded as a lent Program call, and the code read the user and the
+      environment and gave no temporary directory of the caller.  The record is made in the library, by the entry
+      into the Program (QoreExternalProgramContextHelper), not by the reflection module, which makes none of its own
+    - the same calls made by RsoM's code on a thread and in a timer that RsoM starts (\c thread-* and
+      \c module-timer-* cases), where no Program of the caller is on the stack: the reflection call is recorded as a
+      lent Program call with a borrower that is not known, as the direct call is; before the fix of the review of
+      qore#8670, the call Program context of the reflection object's method (its Program, the helper Program) was
+      taken for the caller, the call was taken for one of the helper Program's own code, and its code read the user
+      and the environment
+    - a timer that the helper Program's code adds in the call, and one that the reflection API adds directly with the
+      builtin method of the helper Program, run with the caller's restrictions; the second carries the restrictions
+      of the sandboxed caller that the reflection call keeps without a module Program (the assertion of the
+      restrictions of a module call failed in its thread before qore#8670)
+
+    The module's own code, called through the reflection API of its own Program, keeps the override of the module
+    call and with it the restrictions of a sandboxed caller, as in a direct call (\c own-* cases, qore#8656).
+
+    For a sandboxed caller, the reflection API refuses some calls before they run (a method of an object of RsoB,
+    whose code has fewer privileges than the helper Program; the destructor of an object that the sandbox does not
+    own; the casts of a typed hash of the helper Program), as it did before; the restricted caller's cases cover them.
+
+    Each case runs the same script with the source modules and with the modules AOT-compiled with \c -O0 and \c -O3, in
+    the default execution mode and in every execution mode, and expects the output in
+    reflection-sandboxed-override/expected-<caller>.txt, where \c "<caller-tmp>" is the caller's temporary directory.
+*/
+class ReflectionSandboxedOverrideTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string qlib_dir;
+        #! the directory with the source modules, the script and the expected output
+        string src_dir;
+
+        #! holds the AOT modules and the caller's temporary directory
+        TmpDir tmp("qore-reflection-sandboxed-override-");
+
+        #! the directories with the AOT modules, by optimization level
+        hash<string, string> qmod_dirs;
+        #! the caller's temporary directory
+        string caller_tmp;
+    }
+
+    constructor() : QUnit::Test("ReflectionSandboxedOverrideTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        src_dir = get_script_dir() + "/reflection-sandboxed-override";
+        foreach string opt in ("O0", "O3") {
+            qmod_dirs{opt} = tmp.path + "/qmod-" + opt;
+            mkdir(qmod_dirs{opt});
+        }
+        caller_tmp = tmp.path + "/caller-tmp";
+        mkdir(caller_tmp);
+
+        addTestCase("a sandboxed restricted caller", \callerTest(), "sandboxed");
+        addTestCase("a restricted caller", \callerTest(), "restricted");
+        addTestCase("a caller without restrictions", \callerTest(), "unrestricted");
+        set_return_value(main());
+    }
+
+    #! runs the script for the given kind of caller in every mode with each build of the modules
+    callerTest(string kind) {
+        # RsoM gives the caller's temporary directory as "<caller-tmp>"
+        string expected = ReadOnlyFile::readTextFile(src_dir + "/expected-" + kind + ".txt");
+        compileModules("O0");
+        compileModules("O3");
+        hash<string, string> dirs = {"source": src_dir} + (map {"AOT -" + $1.key: $1.value}, qmod_dirs.pairIterator());
+        foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+            foreach hash<auto> i in (dirs.pairIterator()) {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(i.value, kind, mode));
+                string desc = sprintf("%s, %s modules, %s", kind, i.key, mode);
+                assertEq(expected, r.stdout, sprintf("%s (stderr: %s)", desc, r.stderr));
+                assertEq("", r.stderr, desc + ": stderr");
+                assertEq((), r.loader_warnings, desc + ": loader warnings");
+            }
+        }
+    }
+
+    #! the module path of a child: \a dir with the modules, the repository's qlib and the module path of this test
+    private string modulePath(string dir) {
+        *string env_dir = ENV.QORE_MODULE_DIR;
+        return env_dir ? dir + ":" + qlib_dir + ":" + env_dir : dir + ":" + qlib_dir;
+    }
+
+    #! AOT-compiles the modules with the given optimization level
+    private compileModules(string opt) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string mod in (("RsoB", "RsoM")) {
+            string qmod = qmod_dirs{opt} + "/" + mod + ".qmod";
+            if (is_file(qmod)) {
+                continue;
+            }
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s --module -%s --output %s %s", libqore_dir,
+                libqore_dir, libqore_dir, modulePath(src_dir), qcc_bin, opt, qmod, src_dir + "/" + mod + ".qm"));
+            assertTrue(is_file(qmod), sprintf("compiled %s.qmod -%s: %s%s", mod, opt, r.out, r.stderr));
+        }
+    }
+
+    #! the command that runs the script for \a kind in \a mode (the default execution mode if \c "default") with the
+    #! modules in \a dir
+    private string command(string dir, string kind, string mode) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s -b --enable-debug "
+            "%s %s %s %s %s", libqore_dir, libqore_dir, libqore_dir, modulePath(dir), qore_bin,
+            mode == "default" ? "" : "--exec-mode=" + mode, src_dir + "/cases.q", kind, mode, caller_tmp);
+    }
+}

@@ -24,6 +24,7 @@ public class ParseUrlTest inherits QUnit::Test {
 
     constructor() : Test("ParseUrlTest", "1.0") {
         addTestCase("test parseURL()", \parseUrlTest(), NOTHING);
+        addTestCase("parseURL() IPv6 port", \parseUrlIpv6PortTest(), NOTHING);
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
@@ -31,5 +32,19 @@ public class ParseUrlTest inherits QUnit::Test {
 
     parseUrlTest() {
         testAssertion("parseURL() call", \parseURL(), (url,), new TestResultValue(uh));
+    }
+
+    #! all that follows the ":" after an IPv6 address in brackets is its port: a URL with anything else there cannot
+    #! be parsed, and parseURL() returns NOTHING, as parse_url() raises PARSE-URL-ERROR (qore#8673)
+    parseUrlIpv6PortTest() {
+        foreach string bad_url in ("mongodb://[::1]:27017,[::2]:27018/db", "http://[::1]:80,garbage:81/",
+                "http://[::1]:80:81/", "http://[::1]::", "http://[::1]::80/p", "http://[2001:db8::1]:8a",
+                "http://[::1]:/p", "http://[::1]x:80/path") {
+            assertNothing(parseURL(bad_url), bad_url);
+        }
+        assertEq({"protocol": "http", "host": "::1", "port": 8080, "path": "/p"}, parseURL("http://[::1]:8080/p"));
+        assertEq({"protocol": "http", "host": "[::1]", "port": 8080}, parseURL("http://[::1]:8080", True));
+        assertEq({"protocol": "http", "username": "u", "password": "p", "host": "::1", "port": 80, "path": "/a:b"},
+            parseURL("http://u:p@[::1]:80/a:b"));
     }
 }

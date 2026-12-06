@@ -326,6 +326,17 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       does not declare reimplements (issue #7017, issue #7070), and their safe URL through the new private method
       \c AbstractConnection::getShownUrl(), which a connection whose safe URL can change after its creation
       reimplements (issue #7275)
+    - \c AbstractConnection::getSafeOptions() now redacts credential header values in \c headers and \c ping_headers
+      for any connection whose scheme declares those options, using the new public constants
+      @ref ConnectionProvider::AbstractConnection::SensitiveHeaders "AbstractConnection::SensitiveHeaders" and
+      @ref ConnectionProvider::AbstractConnection::SensitiveHeaderPattern "AbstractConnection::SensitiveHeaderPattern"
+      and @ref ConnectionProvider::AbstractConnection::isSensitiveHeader() "AbstractConnection::isSensitiveHeader()";
+      a header value is shown only if it is plain printable ASCII text without escapes (or a boolean, integer, float
+      or date, or a list of such values) that holds no form of a sensitive value, and only as far as a fixed amount
+      of work covers it; for a connection with sensitive values, text with \c '%', a backslash, \c '&', \c '#',
+      \c '+', or \c '=' followed by two hexadecimal digits or \c '?' is not shown either; every other value is
+      shown as \c "<redacted>"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8619">issue 8619</a>)
     - added @ref ConnectionProvider::AbstractConnection::setPostProcessing() "AbstractConnection::setPostProcessing()"
       and @ref ConnectionProvider::AbstractConnection::getPostProcessing() "AbstractConnection::getPostProcessing()",
       which refuse sandboxed code; the public static member

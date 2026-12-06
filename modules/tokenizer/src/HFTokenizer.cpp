@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <climits>
 #include <limits>
 #include <mutex>
 #include <string_view>
@@ -564,11 +565,17 @@ QoreHashNode* QoreHFTokenizer::encodeAdvancedIntern(const QoreStringNode* text,
     }
     bool is_pretokenized = options
         ? options->getKeyValue("is_pretokenized").getAsBool() : false;
-    int stride = options
-        ? (int)options->getKeyValue("stride").getAsBigInt() : 0;
+    int64 stride_val = options
+        ? options->getKeyValue("stride").getAsBigInt() : 0;
     if (options && options->getKeyValue("stride").isNullOrNothing()) {
-        stride = 0;
+        stride_val = 0;
     }
+    if (stride_val < 0) {
+        xsink->raiseException("TOKENIZER-ERROR",
+            "%s: invalid stride " QLLD "; stride must be >= 0", where, stride_val);
+        return nullptr;
+    }
+    int stride = stride_val > INT_MAX ? INT_MAX : (int)stride_val;
     bool return_overflowing = options
         ? options->getKeyValue("return_overflowing_tokens").getAsBool() : false;
 
@@ -657,18 +664,31 @@ QoreHashNode* QoreHFTokenizer::encodeAdvancedIntern(const QoreStringNode* text,
 
     // Apply truncation BEFORE post-processing
     if (max_length > 0 && !truncation.empty()) {
-        if (post_processor && add_special) {
-            num_special = post_processor->numAddedTokens(has_pair);
+        if (add_special) {
+            num_special = numAddedTokens(has_pair);
         }
         available = max_length - num_special;
         if (available < 0) {
             available = 0;
         }
 
+        if (return_overflowing && available > 0) {
+            int window = available - (int)enc_b.ids.size();
+            if (window <= 0) {
+                window = available;
+            }
+            if (stride >= window) {
+                xsink->raiseException("TOKENIZER-ERROR",
+                    "%s: invalid stride %d; stride must be less than the effective window size %d",
+                    where, stride, window);
+                return nullptr;
+            }
+        }
+
         int total = (int)enc_a.ids.size() + (int)enc_b.ids.size();
         if (total > available) {
             // Save full encodings for overflow
-            if (return_overflowing && stride > 0) {
+            if (return_overflowing) {
                 enc_a_full = enc_a;
                 enc_b_full = enc_b;
             }
@@ -787,7 +807,7 @@ QoreHashNode* QoreHFTokenizer::encodeAdvancedIntern(const QoreStringNode* text,
     }
 
     // Generate overflow chunks if sliding window is requested
-    if (return_overflowing && stride > 0 && truncated && available > 0) {
+    if (return_overflowing && truncated && available > 0) {
         ReferenceHolder<QoreListNode> overflow_list(new QoreListNode(autoTypeInfo), xsink);
 
         // Sliding window over sequence A (the primary truncation target)
@@ -795,10 +815,9 @@ QoreHashNode* QoreHFTokenizer::encodeAdvancedIntern(const QoreStringNode* text,
         if (window <= 0) {
             window = available;
         }
+        assert(stride >= 0 && stride < window);
         int step = window - stride;
-        if (step <= 0) {
-            step = 1;
-        }
+        assert(step > 0);
 
         int total_a = (int)enc_a_full.ids.size();
         // Start from the second window (first window is the primary encoding)
@@ -826,6 +845,9 @@ QoreHashNode* QoreHFTokenizer::encodeAdvancedIntern(const QoreStringNode* text,
                 return nullptr;
             }
             overflow_list->push(chunk_hash, xsink);
+            if (end == total_a) {
+                break;
+            }
         }
 
         if (overflow_list->size() > 0) {
@@ -1050,7 +1072,7 @@ int QoreHFTokenizer::encodeForModelIntern(const QoreStringNode* text, const Qore
     }
 
     if (max_length > 0 && !truncation.empty()) {
-        int num_special = (post_processor && add_special) ? post_processor->numAddedTokens(has_pair) : 0;
+        int num_special = add_special ? numAddedTokens(has_pair) : 0;
         int available = max_length - num_special;
         if (available < 0) {
             available = 0;

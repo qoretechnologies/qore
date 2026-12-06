@@ -348,6 +348,12 @@
     Restricted Programs now get a parse error when explicitly loading standard module sources outside the
     process-wide module path if the source needs a denied @ref function_domains "functional domain".
 
+    @par SqlUtil Requires a Zone When Aligning Populated Date and Time Columns Across Zone Semantics
+    Aligning a populated date or time column to or from a zone-aware type now raises
+    @c TIMESTAMP-ZONE-ALIGNMENT-ERROR unless the @c timestamp_source_zones option gives the zone to convert with;
+    see @ref sqlutil_timestamp_alignment and
+    <a href="https://github.com/qoretechnologies/qore/issues/8684">issue 8684</a>.
+
     @par Serialized SqlUtil Objects Keep No Datasource Credentials
     Serialized @ref sqlutilintro "SqlUtil" objects keep the connection name or the masked configuration of their
     datasource instead of its credentials; a registered deserializer gets an empty string for such data, and a
@@ -1700,6 +1706,12 @@
     @ref Qore::Reflection::AbstractVariant::getDeprecationMessage() "getDeprecationMessage()"
     (<a href="https://github.com/qoretechnologies/qore/issues/96">issue 96</a>).
 
+    @par Hashdecls Created at Runtime from Field Metadata
+    @ref Qore::Reflection::TypedHash::create() "TypedHash::create()" builds an unnamed, sealed hashdecl from field
+    metadata for code that learns a record's shape only at runtime (SQL projections, SOAP types); create one for each
+    schema, not for each row
+    (<a href="https://github.com/qoretechnologies/qore/issues/2152">issue 2152</a>).
+
     @par Data Breakpoints
     A @ref debugging_data_breakpoints "data breakpoint" stops the thread that changes a global, local, closure-bound or
     \c thread_local variable, a member of an object or an element of its value, with conditions and hit conditions
@@ -1908,6 +1920,16 @@
     @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" in the registries of the library and of
     the standard modules, which check them (@ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()")
     (@ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/7745">issue 7745</a>, <a href="https://github.com/qoretechnologies/qore/issues/7838">issue 7838</a>).
+
+    @par Registered Objects
+    The objects of the values of process-wide registrations are marked as registered: code that a sandbox governs
+    changes them only with plain data or registered objects, also through a reference that it kept (@ref sandbox_registered_objects; <a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>).
+
+    @par Published Objects
+    @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()" and
+    @ref Qore::Thread::LazySharedValue::setPublicationClasses() "LazySharedValue::setPublicationClasses()" publish a
+    value process-wide without waiting for a lock and freeze the objects of the given classes for restricted code;
+    @ref Qore::SandboxManager::checkPublication() "SandboxManager::checkPublication()" checks a value as they do, marking nothing (@ref sandbox_published_objects; <a href="https://github.com/qoretechnologies/qore/issues/6945">issue 6945</a>, <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>).
 
     @par Configurable Exception Report Limit
     @ref exception_report_limit "QORE_EXCEPTION_REPORT_LIMIT" controls how many chained exceptions appear in an
@@ -2960,6 +2982,8 @@
       - a message can be logged as it is, with no formatting, with
         @ref Qore::Logger::Logger::logPreformatted() "Logger::logPreformatted()"
         (<a href="https://github.com/qoretechnologies/qore/issues/3420">issue 3420</a>)
+      - @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper" masks everything that it logs
+        (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
       - see @ref logger_v1_1 for all changes
 
     - @ref mailmessageintro "MailMessage" module
@@ -3096,6 +3120,10 @@
       - OAuth2 client credentials that trusted code supplies can be sealed into a client: they are used for its token
         requests but never given out (see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials";
         <a href="https://github.com/qoretechnologies/qore/issues/7248">issue 7248</a>)
+      - a client can mask secret URL path segments in its logs and exceptions
+        (@ref RestClient::RestClient::setUrlPathMask() "RestClient::setUrlPathMask()",
+        @ref RestClientIo::RestClientIo::setUrlPathMask() "RestClientIo::setUrlPathMask()";
+        <a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
       - see @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
@@ -3609,6 +3637,14 @@
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
       rejected (<a href="https://github.com/qoretechnologies/qore/issues/8610">issue 8610</a>)
+    - fixed multi-byte UTF-8 string offset bugs in \c FileLocationHandler (option stripping), \c HttpServerUtil
+      (relative paths), \c OracleSqlUtilBase (database links), \c PgsqlSqlUtilBase (trigger sources), and
+      \c MysqlSqlUtil / \c Sqlite3SqlUtil / \c XdbcFirebirdSqlUtilBase (non-ASCII string defaults and MySQL column
+      comments kept their closing quote) (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
+    - security fix: @ref ConnectionProvider::AbstractConnection "AbstractConnection" now redacts credential header
+      values in \c headers and \c ping_headers in connection information and ping results for all HTTP-based and
+      header-declaring connections while still sending them on requests
+      (<a href="https://github.com/qoretechnologies/qore/issues/8619">issue 8619</a>)
 
     - security fix: @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" and
       @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()" on an established TLS connection now
@@ -3634,6 +3670,11 @@
       (<a href="https://github.com/qoretechnologies/qore/issues/8155">issue 8155</a>)
     - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
       path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
+
+    - @ref Qore::backquote() "backquote()" and the @ref backquote_operator "backquote operator" no longer wait for
+      programs that other threads start while the command runs: the descriptors that the library creates are not
+      inherited (<a href="https://github.com/qoretechnologies/qore/issues/8567">issue 8567</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8641">issue 8641</a>)
 
     - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
       @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an
