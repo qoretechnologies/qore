@@ -92,11 +92,11 @@ string ct = http_get_field(hdr, "content-type") ?? MimeTypeText;
 *string accept = http_get_list_field(hdr, "accept");
     @endcode
 
-    @ref HttpUtil::http_split_list() "http_split_list()" gives the elements of such a value, splitting it only on the
-    commas that are not in a quoted string:
+    @ref HttpUtil::http_get_list_field_elements() "http_get_list_field_elements()" gives the elements of such a field,
+    splitting each field line on its own on the commas that are not in a quoted string:
 
     @code{.py}
-list<string> types = http_split_list(http_get_list_field(hdr, "accept"));
+list<string> types = http_get_list_field_elements(hdr, "accept");
     @endcode
 
     @section httputilrelnotes Release Notes
@@ -170,19 +170,43 @@ public auto sub http_get_field(*hash<auto> msg, string name) {
 
     @note do not use this for a field that is not a list (ex: \c Content-Length or \c Content-Type), which a valid
     message has only once, nor for \c Cookie, whose HTTP/2 and HTTP/3 field lines are joined with <tt>"; "</tt>
-    (RFC 9113 section 8.2.3), or \c Set-Cookie, whose field lines cannot be joined (RFC 9110 section 5.3)
+    (RFC 9113 section 8.2.3), or \c Set-Cookie, whose field lines cannot be joined (RFC 9110 section 5.3).
+    Each field line is split on its own before joining with <tt>", "</tt>, so an unterminated quoted string in one
+    line remains unclosed in the joined string; to get the list elements without an unterminated quote crossing a
+    line boundary, call @ref http_get_list_field_elements() instead of re-splitting the joined string.
 
-    @see @ref httputil_message_fields
+    @see @ref httputil_message_fields, @ref http_get_list_field_elements()
 */
 public *string sub http_get_list_field(*hash<auto> msg, string name) {
+    list<string> parts = http_get_list_field_elements(msg, name);
+    return parts ? parts.join(", ") : NOTHING;
+}
+
+#! Returns the elements of an HTTP list field, splitting each field line independently
+/** Splits each field line on its own with @ref http_split_list(), so empty elements are dropped and an unterminated
+    quoted string on one field line never swallows elements on a subsequent field line (RFC 9110 sections 5.3 and
+    5.6.1).
+
+    @param msg a message hash (with \c "headers" or \c "hdr") or a header hash; see @ref http_get_field()
+    @param name the field name, in lower case
+
+    @return the elements of the list across all field lines; an empty list if the field is absent or has no elements
+
+    @par Example:
+    @code{.py}
+list<string> types = http_get_list_field_elements(hdr, "accept");
+    @endcode
+
+    @see @ref http_get_list_field(), @ref http_split_list()
+*/
+public list<string> sub http_get_list_field_elements(*hash<auto> msg, string name) {
     auto value = http_get_field(msg, name);
-    list<string> parts;
+    list<string> parts = ();
     switch (value.typeCode()) {
         case NT_STRING:
             parts = http_split_list(value);
             break;
         case NT_LIST:
-            # each field line is split on its own: a quoted string does not continue in the next line
             foreach auto line in (value) {
                 if (line.typeCode() == NT_STRING) {
                     parts += http_split_list(line);
@@ -190,7 +214,7 @@ public *string sub http_get_list_field(*hash<auto> msg, string name) {
             }
             break;
     }
-    return parts ? parts.join(", ") : NOTHING;
+    return parts;
 }
 
 #! Returns the elements of the value of an HTTP field that is a comma-separated list
@@ -206,8 +230,11 @@ public *string sub http_get_list_field(*hash<auto> msg, string name) {
 
     @par Example:
     @code{.py}
-list<string> types = http_split_list(http_get_list_field(hdr, "accept"));
+list<string> types = http_split_list("text/html;level=1, text/plain;q=0.5");
     @endcode
+
+    @note To split a message header that may arrive in several field lines without an unterminated quoted string
+    crossing a line boundary, use @ref http_get_list_field_elements().
 
     @see @ref httputil_message_fields
 */
