@@ -395,7 +395,7 @@ class DataFrameCsvTypeInferenceTest inherits QUnit::Test {
     }
 
     private DataFrame::DataFrame readFromFifo(string body, *hash<DataFrame::CsvOptions> opts,
-            *reference<bool> epipe_seen) {
+            *reference<bool> epipe_seen, *code before_open_hook) {
         string fifo = join_paths(tmp.path, sprintf("pipe%d.fifo", ++n));
         mkfifo(fifo, 0600);
         if (exists epipe_seen) {
@@ -409,11 +409,23 @@ class DataFrameCsvTypeInferenceTest inherits QUnit::Test {
             bool signaled_open = False;
             on_exit {
                 if (!signaled_open) {
+                    # Writer failed before open2(O_WRONLY) paired with the reader: pair with readCSV()'s
+                    # blocking open(O_RDONLY) (or main's catch O_RDONLY|O_NONBLOCK unblock) and close immediately
+                    # so readCSV() receives EOF instead of blocking forever in wait_for_partner.
+                    try {
+                        File wake();
+                        wake.open2(fifo, O_WRONLY);
+                        wake.close();
+                    } catch () {
+                    }
                     writer_opened.dec();
                 }
                 done.dec();
             }
             try {
+                if (exists before_open_hook) {
+                    before_open_hook();
+                }
                 File f();
                 # Blocking O_WRONLY open waits until readCSV() opens the FIFO for reading (or the catch
                 # path below opens a temporary non-blocking reader to unblock it), preventing the writer
@@ -518,6 +530,15 @@ class DataFrameCsvTypeInferenceTest inherits QUnit::Test {
             assertThrows("DATAFRAME-OPTION-ERROR", "separator",
                 \readFromFifo(), (body, <DataFrame::CsvOptions>{"separator": "\n"}),
                 "FIFO writer unblocks cleanly when readCSV throws before opening FIFO");
+        }
+
+        # Case 5: writer fails before open2() — readCSV() must receive EOF and propagate the writer error, not hang
+        {
+            assertThrows("FORCED-WRITER-FAIL", "writer failed before open2", sub () {
+                readFromFifo("a\n1\n", NOTHING, NOTHING, sub () {
+                    throw "FORCED-WRITER-FAIL", "writer failed before open2";
+                });
+            }, NOTHING, "FIFO reader unblocks cleanly when writer fails before open2()");
         }
     }
 

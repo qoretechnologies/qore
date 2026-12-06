@@ -3295,4 +3295,85 @@ nothing cpp_api_parse_change_options(Program[QoreProgram] program, int po, bool 
     }
 }
 
+//! exercises the runtime hashdecl API (qore#2152) through the exported C++ interface
+/** For the test of the seal and the ownership of TypedHashDecl::createRuntime(): every refusal is recorded by the name
+    of its exception, every acceptance by \c "ok"
+
+    @return a hash of what happened, by step
+*/
+hash<auto> cpp_api_runtime_hashdecl() [flags=RET_VALUE_ONLY] {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    // records the outcome of one step: "ok", or the name of the exception that it raised
+    auto record = [&](const char* step, int rc, ExceptionSink& e) {
+        std::string res = "ok";
+        if (rc) {
+            // the exception owns the value of its err member: borrow it, do not release it
+            QoreValue err = e.getExceptionErr();
+            res = err.getType() == NT_STRING ? err.get<const QoreStringNode>()->c_str() : "exception";
+        }
+        e.clear();
+        rv->setKeyValue(step, new QoreStringNode(res), xsink);
+    };
+    const uint64_t base = TypedHashDecl::getRuntimeCount();
+
+    TypedHashDecl* thd = TypedHashDecl::createRuntime("probe");
+    rv->setKeyValue("created", (int64)(TypedHashDecl::getRuntimeCount() - base), xsink);
+    rv->setKeyValue("is_runtime", thd->isRuntime(), xsink);
+    {
+        ExceptionSink e;
+        record("add_a", thd->addRuntimeMember("a", bigIntTypeInfo, &e), e);
+    }
+    {
+        ExceptionSink e;
+        record("add_duplicate", thd->addRuntimeMember("a", stringTypeInfo, &e), e);
+    }
+    {
+        ExceptionSink e;
+        record("add_empty", thd->addRuntimeMember("", bigIntTypeInfo, &e), e);
+    }
+    // the old method refuses a runtime hashdecl in every build, also before it is sealed
+    thd->addMember("legacy_open", bigIntTypeInfo, QoreValue());
+    rv->setKeyValue("legacy_open_added", thd->findLocalMember("legacy_open") != nullptr, xsink);
+    {
+        ExceptionSink e;
+        record("seal", thd->sealRuntime(&e), e);
+    }
+    {
+        ExceptionSink e;
+        record("seal_twice", thd->sealRuntime(&e), e);
+    }
+    {
+        ExceptionSink e;
+        record("add_sealed", thd->addRuntimeMember("b", bigIntTypeInfo, &e), e);
+    }
+    rv->setKeyValue("b_added", thd->findLocalMember("b") != nullptr, xsink);
+    thd->addMember("legacy_sealed", bigIntTypeInfo, QoreValue());
+    rv->setKeyValue("legacy_sealed_added", thd->findLocalMember("legacy_sealed") != nullptr, xsink);
+    rv->setKeyValue("a_kept", thd->findLocalMember("a") != nullptr, xsink);
+
+    // a hashdecl that is not a runtime hashdecl
+    const TypedHashDecl* sys = getProgram()->getQoreNS()->findLocalTypedHash("StatInfo");
+    if (sys) {
+        TypedHashDecl* t = const_cast<TypedHashDecl*>(sys);
+        ExceptionSink e;
+        record("add_not_runtime", t->addRuntimeMember("zzz", bigIntTypeInfo, &e), e);
+        ExceptionSink e2;
+        record("seal_not_runtime", t->sealRuntime(&e2), e2);
+        rv->setKeyValue("zzz_added", t->findLocalMember("zzz") != nullptr, xsink);
+    }
+
+    // a second declaration with the same label and members
+    TypedHashDecl* other = TypedHashDecl::createRuntime("probe");
+    {
+        ExceptionSink e;
+        other->addRuntimeMember("a", bigIntTypeInfo, &e);
+        other->sealRuntime(&e);
+    }
+    other->deref();
+    rv->setKeyValue("after_one_deref", (int64)(TypedHashDecl::getRuntimeCount() - base), xsink);
+    thd->deref();
+    rv->setKeyValue("after_all_deref", (int64)(TypedHashDecl::getRuntimeCount() - base), xsink);
+    return rv.release();
+}
+
 ///@}

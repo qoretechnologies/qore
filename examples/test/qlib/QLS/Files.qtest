@@ -214,16 +214,23 @@ printf(\"x\\n\");\n");
         assertEq((tmp3.path + "/build-debug/qlib-qmod", tmp3.path + "/qlib"),
             QLS::Files::get_std_module_dirs(tmp3.path + "/build-debug/qlib-qmod/Util.qmod", NOTHING, NOTHING));
 
-        # a build outside the source tree: the qmod's dependency file names its source (qore#8697); a space and a
-        # dollar sign in a path are escaped in it
-        TmpDir src("qls-files-test-src-");
-        TmpDir bld("qls-files test bld$-");
+        # a module in a directory of its own name without a dependency file: the directory of the standard modules,
+        # as with one (qore#8719)
+        assertEq(0, mkdir(tmp3.path + "/build-debug/qlib-qmod/QLS"));
+        assertEq(0, mkdir(tmp3.path + "/qlib/QLS"));
+        assertEq((tmp3.path + "/build-debug/qlib-qmod/QLS", tmp3.path + "/qlib"),
+            QLS::Files::get_std_module_dirs(tmp3.path + "/build-debug/qlib-qmod/QLS/QLS.qmod", NOTHING, NOTHING));
+
+        # a build outside the source tree: the qmod's dependency file names its source (qore#8697); qcc escapes a
+        # space and a backslash in a path with a backslash, and nothing else, not a dollar sign (qore#8719)
+        TmpDir src("qls-files src\\$$x-");
+        TmpDir bld("qls-files test\\bld$-");
         assertEq(0, mkdir(src.path + "/qlib"));
         assertEq(0, mkdir(src.path + "/qlib/QLS"));
         assertEq(0, mkdir(bld.path + "/qlib-qmod"));
         assertEq(0, mkdir(bld.path + "/qlib-qmod/QLS"));
-        string esc_bld = replace(replace(bld.path, "$", "$$"), " ", "\\ ");
-        string esc_src = replace(replace(src.path, "$", "$$"), " ", "\\ ");
+        string esc_bld = escapeDepPath(bld.path);
+        string esc_src = escapeDepPath(src.path);
         writeFile(bld.path + "/qlib-qmod", "Util.qmod.d", sprintf("%s/qlib-qmod/Util.qmod: \\\n    %s/qlib/Util.qm \\\n"
             + "    %s/modules/json-api-2.3.qmod\n", esc_bld, esc_src, esc_bld));
         assertEq(src.path + "/qlib", QLS::Files::get_qmod_source_dir(bld.path + "/qlib-qmod/Util.qmod"));
@@ -234,12 +241,55 @@ printf(\"x\\n\");\n");
         writeFile(bld.path + "/qlib-qmod/QLS", "QLS.qmod.d", sprintf("%s/qlib-qmod/QLS/QLS.qmod: \\\n"
             + "    %s/qlib/QLS/Document.qc \\\n    %s/qlib/QLS/QLS.qm\n", esc_bld, esc_src, esc_src));
         assertEq(src.path + "/qlib", QLS::Files::get_qmod_source_dir(bld.path + "/qlib-qmod/QLS/QLS.qmod"));
+
+        # each escaped character of a path, as the module loader reads the file: a backslash before any character
+        # stands for that character, including an escaped colon in the target, and a line break also separates
+        # prerequisites
+        list<string> escaped_paths = (
+            "/s p/a\\b/c$d/e$$f/qlib/Util.qm",
+            "/x\\\\y/qlib/Util.qm",
+            "/x y\\/qlib/Util.qm",
+        );
+        foreach string path in (escaped_paths) {
+            writeFile(bld.path + "/qlib-qmod", "Util.qmod.d", sprintf("%s/qlib-qmod/Util.qmod: \\\n    %s\n",
+                esc_bld, escapeDepPath(path)));
+            assertEq(dirname(path), QLS::Files::get_qmod_source_dir(bld.path + "/qlib-qmod/Util.qmod"), path);
+        }
+        writeFile(bld.path + "/qlib-qmod", "Util.qmod.d", "a\\:b\\ c.qmod :\t/p/x.qc\n  /p\\#q/\\U\\til.qm\n");
+        assertEq("/p#q", QLS::Files::get_qmod_source_dir(bld.path + "/qlib-qmod/Util.qmod"));
+        # the prerequisites of a rule on one line
+        writeFile(bld.path + "/qlib-qmod", "Util.qmod.d", "t.qmod:/p\\ 1/Util.qm");
+        assertEq("/p 1", QLS::Files::get_qmod_source_dir(bld.path + "/qlib-qmod/Util.qmod"));
+        # Windows line breaks, a tab between prerequisites
+        writeFile(bld.path + "/qlib-qmod", "Util.qmod.d", "t.qmod: \\\r\n  /p/x.qc\t/p\\\t2/Util.qm\r\n");
+        assertEq("/p\t2", QLS::Files::get_qmod_source_dir(bld.path + "/qlib-qmod/Util.qmod"));
+        # a backslash at the end of the file is part of the path; one before the last line break continues the rule
+        writeFile(bld.path + "/qlib-qmod", "Util.qmod.d", "t.qmod: /p/Util.qm\\");
+        assertEq(NOTHING, QLS::Files::get_qmod_source_dir(bld.path + "/qlib-qmod/Util.qmod"));
+        writeFile(bld.path + "/qlib-qmod", "Util.qmod.d", "t.qmod: /p/Util.qm\\\n");
+        assertEq("/p", QLS::Files::get_qmod_source_dir(bld.path + "/qlib-qmod/Util.qmod"));
+        # a path that is not valid UTF-8, which a Linux file name can hold
+        writeFile(bld.path + "/qlib-qmod", "Util.qmod.d", binary("t.qmod: /p") + <ff> + binary("/Util.qm\n"));
+        assertEq(NOTHING, QLS::Files::get_qmod_source_dir(bld.path + "/qlib-qmod/Util.qmod"));
+        # no rule: a target that is continued on the next line, a line without a colon, no target, or a blank in
+        # the target
+        foreach string text in ("t\\\n.qmod: /p/Util.qm\n", "t.qmod\n: /p/Util.qm\n", ": /p/Util.qm\n",
+                "t u.qmod: /p/Util.qm\n") {
+            writeFile(bld.path + "/qlib-qmod", "Util.qmod.d", text);
+            assertEq(NOTHING, QLS::Files::get_qmod_source_dir(bld.path + "/qlib-qmod/Util.qmod"), text);
+        }
+
         # no dependency file, or one that does not name the module's source, or not a qmod
         assertEq(NOTHING, QLS::Files::get_qmod_source_dir(bld.path + "/qlib-qmod/Other.qmod"));
         writeFile(bld.path + "/qlib-qmod", "Other.qmod.d", sprintf("%s/qlib-qmod/Other.qmod: %s/qlib/Util.qm\n",
             esc_bld, esc_src));
         assertEq(NOTHING, QLS::Files::get_qmod_source_dir(bld.path + "/qlib-qmod/Other.qmod"));
         assertEq(NOTHING, QLS::Files::get_qmod_source_dir(src.path + "/qlib/Util.qm"));
+    }
+
+    #! Escapes a path as qcc writes it in a dependency file (escapeMakeDepPath() in lib/QoreAOT.cpp)
+    private static string escapeDepPath(string path) {
+        return replace(replace(path, "\\", "\\\\"), " ", "\\ ");
     }
 
     testFindStdModules() {
