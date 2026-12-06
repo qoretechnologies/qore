@@ -162,7 +162,7 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
     dataProviderActionCatalogTest() {
         # registerApp() with a non-sandbox-allowed app records moduleNameFromPath(module_path) in
         # external_io_module_apps; checkModuleSandboxAccess() for "café8606" throws APP-SANDBOX-ACCESS-DENIED
-        # ONLY when moduleNameFromPath("/tmp/café8606.qm") strips ".qm" to "café8606" (not "café8606.")
+        # ONLY when moduleNameFromPath("/nonexistent-qore-test/café8606.qm") strips ".qm" to "café8606" (not "café8606.")
         string app_name = "CafeExternalIoApp8606";
         DataProviderActionCatalog::registerPendingApp(app_name, sub () {
             DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
@@ -176,7 +176,7 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
                 "logo_file_name": "x.svg",
                 "logo_mime_type": "image/svg+xml",
             });
-        }, "/tmp/café8606.qm");
+        }, "/nonexistent-qore-test/café8606.qm");
         hash<DataProviderAppInfo> app_info = DataProviderActionCatalog::getAppEx(app_name);
         assertEq(app_name, app_info.name, "pending app with non-ASCII module_context initialized cleanly");
         assertThrows("APP-SANDBOX-ACCESS-DENIED", sub () {
@@ -932,25 +932,108 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
             }
 
             # Invalid UTF-8 byte inputs (stray continuations, overlong/invalid leads, truncated sequences,
-            # complete multibyte + orphan continuation): must never throw, never exceed cap, always return
-            # a prefix of the input, and never cut inside a complete valid leading character
+            # complete multibyte + orphan continuation, ASCII/invalid lead + orphan continuation):
+            # must never throw, never exceed cap, and produce the exact expected prefix for every cap and split
+            # (when cap > b.size(), append_to_byte_limit stays strictly under the cap and keeps b unchanged;
+            # when cap <= b.size(), utf8_trailing_drop_bytes drops trailing incomplete sequences and orphan
+            # continuation bytes).
+            binary b_a = ("a").toBinary();
+            binary b_e = ("é").toBinary();
+            binary b_euro = ("€").toBinary();
+            binary b_emoji = ("😀").toBinary();
+            binary b_a_emoji = ("a😀").toBinary();
             list<hash<auto>> invalid_inputs = (
-                {"name": "orphan 0x80", "bin": <80>, "valid_prefix": ""},
-                {"name": "two orphans", "bin": <8080>, "valid_prefix": ""},
-                {"name": "lone lead F0", "bin": <f0>, "valid_prefix": ""},
-                {"name": "truncated F0 9F", "bin": <f09f>, "valid_prefix": ""},
-                {"name": "overlong C0 AF", "bin": <c0af>, "valid_prefix": ""},
-                {"name": "overlong E0 80 AF", "bin": <e080af>, "valid_prefix": ""},
-                {"name": "invalid F8 FF", "bin": <f8ff>, "valid_prefix": ""},
-                {"name": "C3 C3 A9", "bin": <c3c3a9>, "valid_prefix": ""},
-                {"name": "emoji+orphan", "bin": ("😀").toBinary() + <80>, "valid_prefix": "😀"},
-                {"name": "euro+orphan", "bin": ("€").toBinary() + <80>, "valid_prefix": "€"},
-                {"name": "2byte+orphan", "bin": ("é").toBinary() + <80>, "valid_prefix": "é"},
-                {"name": "a+emoji+orphan", "bin": ("a😀").toBinary() + <80>, "valid_prefix": "a😀"},
+                {
+                    "name": "orphan 0x80",
+                    "bin": <80>,
+                    "expected": {"1": binary()},
+                },
+                {
+                    "name": "two orphans",
+                    "bin": <8080>,
+                    "expected": {"1": binary(), "2": binary()},
+                },
+                {
+                    "name": "three orphans",
+                    "bin": <808080>,
+                    "expected": {"1": binary(), "2": binary(), "3": binary()},
+                },
+                {
+                    "name": "lone lead F0",
+                    "bin": <f0>,
+                    "expected": {"1": binary()},
+                },
+                {
+                    "name": "truncated F0 9F",
+                    "bin": <f09f>,
+                    "expected": {"1": binary(), "2": binary()},
+                },
+                {
+                    "name": "overlong C0 AF",
+                    "bin": <c0af>,
+                    "expected": {"1": binary(), "2": <c0af>},
+                },
+                {
+                    "name": "overlong E0 80 AF",
+                    "bin": <e080af>,
+                    "expected": {"1": binary(), "2": binary(), "3": <e080af>},
+                },
+                {
+                    "name": "invalid F8 FF",
+                    "bin": <f8ff>,
+                    "expected": {"1": <f8>, "2": <f8ff>},
+                },
+                {
+                    "name": "invalid F8+orphan",
+                    "bin": <f880>,
+                    "expected": {"1": <f8>, "2": <f8>},
+                },
+                {
+                    "name": "ASCII+orphan",
+                    "bin": b_a + <80>,
+                    "expected": {"1": b_a, "2": b_a},
+                },
+                {
+                    "name": "C3 C3 A9",
+                    "bin": <c3c3a9>,
+                    "expected": {"1": binary(), "2": binary(), "3": <c3c3a9>},
+                },
+                {
+                    "name": "emoji+orphan",
+                    "bin": b_emoji + <80>,
+                    "expected": {
+                        "1": binary(), "2": binary(), "3": binary(),
+                        "4": b_emoji, "5": b_emoji,
+                    },
+                },
+                {
+                    "name": "euro+orphan",
+                    "bin": b_euro + <80>,
+                    "expected": {
+                        "1": binary(), "2": binary(),
+                        "3": b_euro, "4": b_euro,
+                    },
+                },
+                {
+                    "name": "2byte+orphan",
+                    "bin": b_e + <80>,
+                    "expected": {
+                        "1": binary(),
+                        "2": b_e, "3": b_e,
+                    },
+                },
+                {
+                    "name": "a+emoji+orphan",
+                    "bin": b_a_emoji + <80>,
+                    "expected": {
+                        "1": b_a, "2": b_a, "3": b_a, "4": b_a,
+                        "5": b_a_emoji, "6": b_a_emoji,
+                    },
+                },
             );
             foreach hash<auto> row in (invalid_inputs) {
                 binary b = row.bin;
-                int min_valid = row.valid_prefix.size() <= cap ? row.valid_prefix.size() : 0;
+                binary expected_bin = cap <= b.size() ? row.expected{string(cap)} : b;
                 list<list<binary>> splits = ((b,),);
                 for (int s1 = 1; s1 < b.size(); ++s1) {
                     splits += ((b.substr(0, s1), b.substr(s1)),);
@@ -962,16 +1045,27 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
                     string res = fuzz_pgm.callFunction("feed_chunks", chunks, cap);
                     assertTrue(res.size() <= cap,
                         sprintf("cap=%d invalid %s size <= cap", cap, row.name));
-                    assertEq(b.substr(0, res.size()), res.toBinary(),
-                        sprintf("cap=%d invalid %s result is input prefix", cap, row.name));
-                    if (min_valid > 0) {
-                        assertGe(min_valid, res.size(),
-                            sprintf("cap=%d invalid %s preserves complete valid prefix", cap, row.name));
-                    }
+                    assertEq(expected_bin, res.toBinary(),
+                        sprintf("cap=%d invalid %s exact expected prefix", cap, row.name));
                     ++cases_checked;
                 }
             }
         }
+        # Direct unit checks on utf8_trailing_drop_bytes() covering all-orphans (cut = 0),
+        # complete-seq + orphan (have > seq_len), non-lead + orphan (pos < cut - 1), and non-lead stop
+        assertEq(1, fuzz_pgm.callFunction("utf8_trailing_drop_bytes", <80>), "all-orphans 1 byte");
+        assertEq(2, fuzz_pgm.callFunction("utf8_trailing_drop_bytes", <8080>), "all-orphans 2 bytes");
+        assertEq(3, fuzz_pgm.callFunction("utf8_trailing_drop_bytes", <808080>), "all-orphans 3 bytes");
+        assertEq(1, fuzz_pgm.callFunction("utf8_trailing_drop_bytes", ("😀").toBinary() + <80>),
+            "4-byte char + 1 orphan");
+        assertEq(2, fuzz_pgm.callFunction("utf8_trailing_drop_bytes", ("€").toBinary() + <8080>),
+            "3-byte char + 2 orphans");
+        assertEq(1, fuzz_pgm.callFunction("utf8_trailing_drop_bytes", ("a").toBinary() + <80>),
+            "ASCII + 1 orphan");
+        assertEq(1, fuzz_pgm.callFunction("utf8_trailing_drop_bytes", <f880>),
+            "invalid lead + 1 orphan");
+        assertEq(0, fuzz_pgm.callFunction("utf8_trailing_drop_bytes", <f8ff>),
+            "invalid leads without trailing continuation");
         assertTrue(cases_checked > 4000, sprintf("checked %d deterministic byte-wise fuzz cases", cases_checked));
     }
 

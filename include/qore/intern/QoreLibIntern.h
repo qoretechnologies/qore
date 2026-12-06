@@ -38,6 +38,8 @@
 #include <string>
 #include <vector>
 #include <type_traits>
+#include <cstdio>
+#include <dirent.h>
 
 class MethodVariantBase;
 class RuntimeConfig;
@@ -1756,25 +1758,18 @@ DLLLOCAL int q_fstatvfs(const char* filepath, struct statvfs* buf);
 //! creates a pipe whose two ends are close-on-exec, so that no program that the process starts inherits them
 //! (qore#8641)
 /** A pipe end that a program started by another thread inherits stays open while that program runs: the reader of
-    the pipe then sees no end of the input until that unrelated program ends.  Where the running system has pipe2()
-    the flag is set atomically; elsewhere it is set with fcntl() right after pipe(), and a program that another thread
-    starts between the two calls still inherits the ends: such a system has no call that closes the window.  A child
-    that must get an end as a standard descriptor gets it with dup2(), which clears the flag on the copy.
-
-    On macOS, pipe2() exists from macOS 27 on; the configure check finds it in the SDK of the build host, so a library
-    built with such an SDK for a lower deployment target (CMAKE_OSX_DEPLOYMENT_TARGET or -mmacosx-version-min) links it
-    weakly and checks at run time that the system has it before calling it.
+    the pipe then sees no end of the input until that unrelated program ends.  The pipe is created as by
+    qore_pipe_cloexec() (pipe2() where the running system has it, which is checked at run time on macOS; elsewhere
+    pipe() and fcntl() within the close-on-exec window that fork() and the library's own program starts wait for,
+    qore#8595), but its ends are not moved off the standard descriptor numbers: the caller applies the rule that fits
+    them (File::getPipe() applies the File rule, qore#8347).  A child that must get an end as a standard descriptor
+    gets it with dup2(), which clears the flag on the copy.
 
     @param fds the descriptors of the pipe: [0] the end for reading, [1] the end for writing
 
     @return 0 for OK, -1 for an error (errno is set, and no descriptor is left open)
 */
 DLLLOCAL int q_pipe_cloexec(int fds[2]);
-
-#ifdef DEBUG
-//! when true, q_pipe_cloexec() creates pipes as on a system without pipe2() (debug builds, for tests; qore#8641)
-DLLLOCAL extern std::atomic<bool> qore_dbg_pipe2_fallback;
-#endif
 #endif
 
 //! the fopen() mode flag that makes the stream's descriptor close-on-exec atomically, where the C library has it
@@ -2035,7 +2030,8 @@ DLLLOCAL int qore_move_from_standard_descriptor_intern(int fd, bool reserved);
     process for every Program and for the programs that the process starts.  Once a sandbox was activated in the
     process (qore_standard_descriptors_reserved), whatever thread creates it, or when the code that it is created for
     is restricted by the rule of the standard I/O objects, such a descriptor is duplicated above 2 (close-on-exec) and
-    closed.  The reopening at activation (qore_refill_standard_descriptors()) cannot cover a descriptor that another
+    the standard number is released: once a sandbox was activated, the null device is put on it, as the activation
+    does for a closed standard descriptor (qore#8540), otherwise it is closed.  The reopening at activation (qore_refill_standard_descriptors()) cannot cover a descriptor that another
     thread holds on a closed standard number at that moment and closes afterwards, which leaves the number free with
     the sandbox active; this covers the sockets that the library creates at the time they are created.  The
     descriptors of Files use qore_qf_private::moveFromStandardDescriptor(), which applies only the second condition.
@@ -2057,6 +2053,137 @@ DLLLOCAL inline int qore_move_from_standard_descriptor(int fd) {
     return qore_move_from_standard_descriptor_intern(fd, true);
 #endif
 }
+
+//! Moves a descriptor that the library has just created for its own use off the standard descriptor numbers
+//! (qore#8540)
+/** The descriptors that the library creates for itself (wakeup channels, event notifiers and loops, the pipes of
+    commands, the resolver's sockets, and the files and directories that it opens and closes again while it works) are
+    never meant to be standard streams, so a descriptor numbered 0, 1 or 2 is moved above 2 whether a sandbox was
+    activated in the process or not (q_move_from_standard_descriptor_intern(): duplicated close-on-exec, and the
+    original released: closed, or, once a sandbox was activated in the process, replaced by the null device).  Such a descriptor therefore neither becomes a standard stream of the process nor holds a
+    closed standard number across the activation of a sandbox (qore_refill_standard_descriptors() leaves an open
+    descriptor to its thread, which would free the number with the sandbox active when it closes it).
+
+    The common case costs one comparison.  POSIX only: does nothing on Windows.
+
+    @param fd the descriptor just created, or a negative number, which is returned as it is with errno unchanged
+
+    @return the descriptor to use; -1 if it could not be duplicated, with errno set and \a fd closed (fails closed)
+*/
+DLLLOCAL inline int qore_move_internal_descriptor(int fd) {
+#ifdef _Q_WINDOWS
+    return fd;
+#else
+    // one comparison: a negative number is above 2 as unsigned
+    if (static_cast<unsigned>(fd) > 2u) {
+        return fd;
+    }
+    return q_move_from_standard_descriptor_intern(fd);
+#endif
+}
+
+#ifndef _Q_WINDOWS
+//! Creates a pipe whose ends are close-on-exec, so that the programs that the process starts do not inherit them
+//! (qore#8567), and that never takes a standard descriptor number (qore#8540)
+/** With \c pipe2() the flags are set when the pipe is created.  Where the running system has no \c pipe2() (macOS
+    before 27: it is checked at run time, as the build host can have it), they are set right after \c pipe(), within
+    the close-on-exec window, which fork() and the library's own program starts wait for (qore#8595, see
+    QoreCloexecWindowSpawnHelper); a program that other code starts with posix_spawn(), vfork() or system() in
+    between can still inherit the ends.  The ends are moved off the standard descriptor numbers as with
+    qore_move_internal_descriptor(): the pipes that it creates are the library's own.
+
+    @param fds the read end and the write end
+    @param nonblock true if both ends are made non-blocking as well
+
+    @return 0 on success; -1 with errno set and no descriptor open on failure
+*/
+DLLLOCAL int qore_pipe_cloexec(int (&fds)[2], bool nonblock);
+
+//! Holds the close-on-exec window of the pipes exclusively while the library starts a program (qore#8595)
+/** Where the system has no pipe2() (macOS before 27), qore_pipe_cloexec() makes the ends of a pipe close-on-exec
+    right after pipe(), holding the window shared in between; a program started then would inherit the ends.  fork()
+    waits for the window through a fork handler; the library's posix_spawn() and exec() calls, which run no fork
+    handler, hold this helper around the call, after the environment lock (see QFLR_CLOEXEC_WINDOW).  The programs
+    that other code starts with posix_spawn(), vfork() or the C library's system() cannot wait for it.
+*/
+class QoreCloexecWindowSpawnHelper {
+public:
+    DLLLOCAL QoreCloexecWindowSpawnHelper() noexcept;
+    DLLLOCAL ~QoreCloexecWindowSpawnHelper() noexcept;
+
+    QoreCloexecWindowSpawnHelper(const QoreCloexecWindowSpawnHelper&) = delete;
+    QoreCloexecWindowSpawnHelper& operator=(const QoreCloexecWindowSpawnHelper&) = delete;
+};
+
+#ifdef DEBUG
+//! debug builds, tests: true to make qore_pipe_cloexec() create pipes as on a system without pipe2() (pipe() and then
+//! fcntl()), as on macOS before 27 (qore#8540)
+DLLLOCAL extern std::atomic<bool> qore_dbg_pipe2_fallback;
+
+//! debug builds, tests: called with the ends of a pipe inside the close-on-exec window, before they are made
+//! close-on-exec (qore#8595); it must not take a lock that a thread starting a program can hold
+DLLLOCAL extern std::atomic<void (*)(const int* fds)> qore_dbg_cloexec_window_hook;
+
+//! debug builds, tests: called when a thread starts waiting for the close-on-exec window exclusively (fork() or a
+//! program start of the library) and when it has it (qore#8595)
+DLLLOCAL extern std::atomic<void (*)(bool waiting)> qore_dbg_cloexec_window_wait_hook;
+#endif
+#endif
+
+//! Opens a stream on a file that the library reads or writes for itself, never on a standard descriptor number
+//! (qore#8540)
+/** As \c fopen() with \a mode (\c "r", \c "rb", \c "re", \c "w", \c "wb"; the stream's descriptor is always
+    close-on-exec), with the descriptor moved as with qore_move_internal_descriptor() before the stream is created
+    (POSIX; on Windows \c fopen()).
+
+    @return the stream, or nullptr with errno set
+*/
+DLLLOCAL FILE* qore_fopen_internal(const char* path, const char* mode);
+
+//! Opens a directory stream that the library reads for itself, never on a standard descriptor number (qore#8540)
+/** As \c opendir(), with the descriptor of the directory moved as with qore_move_internal_descriptor() before the
+    stream is created (POSIX; on Windows \c opendir()).
+
+    @return the stream, or nullptr with errno set
+*/
+DLLLOCAL DIR* qore_opendir_internal(const char* path);
+
+//! Reads a whole file that the library reads for itself, opened with qore_fopen_internal() (qore#8540)
+/** The C++ streams of the standard library open files with descriptors that cannot be moved, so the library reads
+    files with this function instead of \c std::ifstream.
+
+    @param path the file
+    @param contents the contents of the file (replaced)
+
+    @return true if the file was read, false if it could not be opened or read (errno set)
+
+    @throw std::bad_alloc the contents could not be allocated (the file is closed)
+*/
+DLLLOCAL bool qore_read_file_internal(const char* path, std::string& contents);
+
+#ifdef DEBUG
+//! The moves of standard descriptors made in a thread (debug builds, tests; qore#8540)
+struct QoreDbgStdMoveRecord {
+    //! the number of moves
+    unsigned count = 0;
+    //! the standard descriptor that the last move freed, or -1
+    int from = -1;
+    //! the descriptor that the last move gave, or -1 if it failed
+    int to = -1;
+};
+
+//! Returns the moves of standard descriptors made in this thread since the last call, and resets the record
+DLLLOCAL QoreDbgStdMoveRecord qore_dbg_std_move_take();
+
+//! The number of moves of a descriptor off each standard descriptor number in the process (debug builds, tests;
+//! qore#8540)
+DLLLOCAL extern std::atomic<unsigned> qore_dbg_std_move_counts[3];
+
+//! When true, the null device is not put on a standard descriptor that a move frees after a sandbox activation: the
+//! number is closed as before an activation (debug builds, tests: a descriptor that code opens then gets the number,
+//! so that the rule that moves it is seen; qore#8540)
+DLLLOCAL extern std::atomic<bool> qore_dbg_std_heal_off;
+#endif
 
 #ifdef DEBUG
 //! The faults and the concurrent changes of the descriptor table that qore_refill_standard_descriptors() meets in

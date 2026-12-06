@@ -1,0 +1,651 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+
+%exec-class MaskingLoggerWrapperTest
+
+hashdecl MaskTestInfo {
+    string text;
+    list<string> items;
+}
+
+#! records the level and the throwable of each event that it formats
+class CaptureLayout inherits LoggerLayout {
+    private {
+        Mutex m();
+        list<hash<auto>> events = ();
+    }
+
+    string format(LoggerEvent event) {
+        AutoLock al(m);
+        push events, {"level": event.getLevel().getStr(), "throwable": event.getThrowableInfo()};
+        return event.getMessage();
+    }
+
+    list<hash<auto>> getEvents() {
+        AutoLock al(m);
+        return events;
+    }
+}
+
+class CaptureAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> messages = ();
+        CaptureLayout capture_layout;
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new CaptureLayout()) {
+        capture_layout = cast<CaptureLayout>(getLayout());
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params;
+        }
+    }
+
+    list<string> getMessages() {
+        AutoLock al(m);
+        return messages;
+    }
+
+    list<hash<auto>> getEvents() {
+        return capture_layout.getEvents();
+    }
+}
+
+#! records the method through which each message arrives, with the message as the logger would format it
+class MethodRecorder inherits LoggerWrapper {
+    private {
+        Mutex m();
+        list<hash<auto>> calls = ();
+    }
+
+    constructor() : LoggerWrapper() {
+    }
+
+    bool isEnabledFor(LoggerLevel level) {
+        return True;
+    }
+
+    bool isEnabledFor(int level) {
+        return True;
+    }
+
+    bool isEnabledFor(string level) {
+        return True;
+    }
+
+    log(LoggerLevel level, string message, ...) {
+        record("log(LoggerLevel)", message, argv);
+    }
+
+    log(int level, string message, ...) {
+        record("log(int)", message, argv);
+    }
+
+    log(string level, string message, ...) {
+        record("log(string)", message, argv);
+    }
+
+    logArgs(LoggerLevel level, string message, *softlist<auto> args) {
+        record("logArgs(LoggerLevel)", message, args);
+    }
+
+    logArgs(int level, string message, *softlist<auto> args) {
+        record("logArgs(int)", message, args);
+    }
+
+    logArgs(string level, string message, *softlist<auto> args) {
+        record("logArgs(string)", message, args);
+    }
+
+    logPreformatted(LoggerLevel level, string message) {
+        recordText("logPreformatted(LoggerLevel)", message);
+    }
+
+    logPreformatted(int level, string message) {
+        recordText("logPreformatted(int)", message);
+    }
+
+    logPreformatted(string level, string message) {
+        recordText("logPreformatted(string)", message);
+    }
+
+    logEvent(LoggerEvent event) {
+        AutoLock al(m);
+        push calls, {
+            "method": "logEvent",
+            "text": event.getMessage(),
+            "throwable": event.getThrowableInfo(),
+            "category": event.getCategoryName(),
+            "level": event.getLevel().getStr(),
+            "thread": event.getThreadId(),
+            "time": event.getTimeStamp(),
+            "location": event.getLocationInfo(),
+        };
+    }
+
+    trace(string message, ...) {
+        record("trace", message, argv);
+    }
+
+    debug(string message, ...) {
+        record("debug", message, argv);
+    }
+
+    detail(string message, ...) {
+        record("detail", message, argv);
+    }
+
+    info(string message, ...) {
+        record("info", message, argv);
+    }
+
+    warn(string message, ...) {
+        record("warn", message, argv);
+    }
+
+    error(string message, ...) {
+        record("error", message, argv);
+    }
+
+    fatal(string message, ...) {
+        record("fatal", message, argv);
+    }
+
+    assertLog(bool assertion, string message, ...) {
+        record(assertion ? "assertLog(True)" : "assertLog(False)", message, argv);
+    }
+
+    traceVar(string var_name, auto value) {
+        recordText("traceVar", sprintf("%s: %y", var_name, value));
+    }
+
+    debugVar(string var_name, auto value) {
+        recordText("debugVar", sprintf("%s: %y", var_name, value));
+    }
+
+    list<hash<auto>> getCalls() {
+        AutoLock al(m);
+        return calls;
+    }
+
+    private record(string method, string message, *list<auto> args) {
+        *hash<ExceptionInfo> throwable;
+        if (args && args.last().fullType() == "hash<ExceptionInfo>") {
+            throwable = args.last();
+        }
+        AutoLock al(m);
+        push calls, {"method": method, "text": vsprintf(message, args), "throwable": throwable, "argc": args.size()};
+    }
+
+    private recordText(string method, string text) {
+        AutoLock al(m);
+        push calls, {"method": method, "text": text};
+    }
+}
+
+public class MaskingLoggerWrapperTest inherits QUnit::Test {
+    private {
+        const Sec = "mlw-secret";
+        const Masked = "<m>";
+
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+    }
+
+    constructor() : Test("MaskingLoggerWrapperTest", "1.0") {
+        addTestCase("every logging method is masked", \allMethodsTest());
+        addTestCase("throwables: description, argument and chained exceptions", \throwableTest());
+        addTestCase("a disabled level does not call the masks", \disabledLevelTest());
+        addTestCase("without masks the arguments are passed unchanged", \noMaskTest());
+        addTestCase("a mask that raises an exception fails closed", \failClosedTest());
+        addTestCase("several masks are applied in order", \orderTest());
+        addTestCase("maskValue() keeps the types of containers", \maskValueTest());
+        addTestCase("binary values are masked as text", \maskBinaryTest());
+        addTestCase("descriptions that are not strings are masked", \nonStringDescriptionTest());
+        addTestCase("messages are formatted as Logger formats them", \formatTest());
+        addTestCase("each method calls the same method of the logger", \sameMethodTest());
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            addTestCase("only the owner changes the masks, " + m, sub () { sandboxTest(m); });
+        }
+        set_return_value(main());
+    }
+
+    #! returns a thrown exception: Logger takes an exception with a call stack as the throwable of a message
+    static hash<ExceptionInfo> getException(string desc, auto arg) {
+        try {
+            throw "E", desc, arg;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    code<string(string)> getMask() {
+        return string sub (string t) {
+            return replace(t, Sec, Masked);
+        };
+    }
+
+    allMethodsTest() {
+        CaptureAppender app();
+        app.open();
+        Logger lg("all", LoggerLevel::getLevelAll());
+        lg.addAppender(app);
+        MaskingLoggerWrapper w(lg, (getMask(),));
+
+        string p = "/a/" + Sec + "/b";
+        w.log(LoggerLevel::getLevelInfo(), "log(LoggerLevel) %s", p);
+        w.log(LoggerLevel::INFO, "log(int) %s", p);
+        w.log("INFO", "log(string) %s", p);
+        w.logArgs(LoggerLevel::getLevelInfo(), "logArgs(LoggerLevel) %s", p);
+        w.logArgs(LoggerLevel::INFO, "logArgs(int) %s", p);
+        w.logArgs("INFO", "logArgs(string) %s", p);
+        w.logPreformatted(LoggerLevel::getLevelInfo(), "logPreformatted(LoggerLevel) %s " + p);
+        w.logPreformatted(LoggerLevel::INFO, "logPreformatted(int) %s " + p);
+        w.logPreformatted("INFO", "logPreformatted(string) %s " + p);
+        w.logEvent(new LoggerEvent(lg, LoggerLevel::getLevelWarn(), "logEvent " + p));
+        w.trace("trace %s", p);
+        w.debug("debug %s", p);
+        w.detail("detail %s", p);
+        w.info("info %s", p);
+        w.warn("warn %s", p);
+        w.error("error %s", p);
+        w.fatal("fatal %s", p);
+        w.assertLog(False, "assertLog %s", p);
+        w.assertLog(True, "assertLog not logged %s", p);
+        w.traceVar("traceVar", {"p": p});
+        w.debugVar("debugVar", (p,));
+
+        list<string> msgs = app.getMessages();
+        list<string> expected = (
+            "log(LoggerLevel) /a/<m>/b",
+            "log(int) /a/<m>/b",
+            "log(string) /a/<m>/b",
+            "logArgs(LoggerLevel) /a/<m>/b",
+            "logArgs(int) /a/<m>/b",
+            "logArgs(string) /a/<m>/b",
+            # a preformatted message is not formatted
+            "logPreformatted(LoggerLevel) %s /a/<m>/b",
+            "logPreformatted(int) %s /a/<m>/b",
+            "logPreformatted(string) %s /a/<m>/b",
+            "logEvent /a/<m>/b",
+            "trace /a/<m>/b",
+            "debug /a/<m>/b",
+            "detail /a/<m>/b",
+            "info /a/<m>/b",
+            "warn /a/<m>/b",
+            "error /a/<m>/b",
+            "fatal /a/<m>/b",
+            "assertLog /a/<m>/b",
+            # as Logger::traceVar() and Logger::debugVar()
+            sprintf("traceVar: %y", {"p": "/a/<m>/b"}),
+            sprintf("debugVar: %y", ("/a/<m>/b",)),
+        );
+        assertEq(expected, msgs);
+        list<string> levels = map $1.level, app.getEvents();
+        assertEq(("INFO", "INFO", "INFO", "INFO", "INFO", "INFO", "INFO", "INFO", "INFO", "WARN", "TRACE", "DEBUG",
+            "DETAIL", "INFO", "WARN", "ERROR", "FATAL", "ERROR", "TRACE", "DEBUG"), levels, "the levels are kept");
+    }
+
+    throwableTest() {
+        CaptureAppender app();
+        app.open();
+        Logger lg("ex", LoggerLevel::getLevelAll());
+        lg.addAppender(app);
+        MaskingLoggerWrapper w(lg, (getMask(),));
+
+        hash<ExceptionInfo> ex;
+        try {
+            throw "ERR", "desc /a/" + Sec, {"path": "/a/" + Sec, "list": ("/b/" + Sec,)};
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        ex.next = <ExceptionInfo>{"err": "NEXT", "desc": "next /c/" + Sec, "arg": "/d/" + Sec};
+
+        w.error("failed: %s", "/e/" + Sec, ex);
+        w.logArgs("ERROR", "logArgs failed: %s", ("/e/" + Sec, ex));
+        w.logEvent(new LoggerEvent(lg, LoggerLevel::getLevelError(), "event /f/" + Sec, NOTHING, NOTHING, NOTHING, NOTHING, ex));
+
+        assertEq(("failed: /e/<m>", "logArgs failed: /e/<m>", "event /f/<m>"), app.getMessages());
+        foreach hash<auto> event in (app.getEvents()) {
+            hash<ExceptionInfo> t = event.throwable;
+            assertEq("ERR", t.err);
+            assertEq("desc /a/<m>", t.desc, "the description is masked");
+            assertEq({"path": "/a/<m>", "list": ("/b/<m>",)}, t.arg, "the argument is masked at any depth");
+            assertEq("next /c/<m>", t.next.desc, "the chained exception is masked");
+            assertEq("/d/<m>", t.next.arg);
+            assertEq(ex.callstack, t.callstack, "the call stack is kept");
+            assertEq("hash<ExceptionInfo>", t.fullType(), "the type is kept");
+        }
+
+        hash<ExceptionInfo> mex = MaskingLoggerWrapper::maskException(ex, (getMask(),));
+        assertEq("desc /a/<m>", mex.desc);
+        assertEq("/d/<m>", mex.next.arg);
+        assertEq("desc /a/" + Sec, ex.desc, "the exception given is not changed");
+    }
+
+    disabledLevelTest() {
+        CaptureAppender app();
+        app.open();
+        Logger lg("lvl", LoggerLevel::getLevelInfo());
+        lg.addAppender(app);
+        int calls = 0;
+        MaskingLoggerWrapper w(lg, (string sub (string t) {
+            ++calls;
+            return replace(t, Sec, Masked);
+        },));
+        w.debug("debug %s", Sec);
+        w.trace("trace %s", Sec);
+        w.logPreformatted("DEBUG", Sec);
+        w.logEvent(new LoggerEvent(lg, LoggerLevel::getLevelDebug(), Sec));
+        w.debugVar("v", Sec);
+        w.traceVar("v", Sec);
+        assertEq(0, calls, "the masks are not called for a disabled level");
+        assertEq((), app.getMessages(), "nothing is logged at a disabled level");
+        w.info("info %s", Sec);
+        assertEq(1, calls, "the masks are called for an enabled level");
+        assertEq(("info <m>",), app.getMessages());
+    }
+
+    #! calls every logging method of a wrapper of a MethodRecorder and returns the calls that the recorder received
+    static list<hash<auto>> callEveryMethod(*list<code<string(string)>> masks, hash<ExceptionInfo> ex,
+            LoggerEvent event) {
+        MethodRecorder rec();
+        MaskingLoggerWrapper w(rec, masks);
+        string p = "/a/" + Sec + "/b";
+        w.log(LoggerLevel::getLevelInfo(), "log %s", p);
+        w.log(LoggerLevel::INFO, "log %s", p);
+        w.log("INFO", "log %s", p);
+        w.logArgs(LoggerLevel::getLevelInfo(), "logArgs %s", p);
+        w.logArgs(LoggerLevel::INFO, "logArgs %s", p);
+        w.logArgs("INFO", "logArgs %s", (p,));
+        w.logPreformatted(LoggerLevel::getLevelInfo(), "pre " + p);
+        w.logPreformatted(LoggerLevel::INFO, "pre " + p);
+        w.logPreformatted("INFO", "pre " + p);
+        w.trace("trace %s", p);
+        w.debug("debug %s", p);
+        w.detail("detail %s", p);
+        w.info("info %s", p);
+        w.warn("warn %s", p);
+        w.error("error %s", p, ex);
+        w.fatal("fatal %s", p);
+        w.assertLog(False, "assertLog %s", p);
+        w.assertLog(True, "not logged %s", p);
+        w.traceVar("v", p);
+        w.debugVar("v", p);
+        w.logEvent(event);
+        # calls without format arguments
+        w.log(LoggerLevel::INFO, "no args");
+        w.debug("no args");
+        w.assertLog(False, "no args");
+        return rec.getCalls();
+    }
+
+    sameMethodTest() {
+        hash<ExceptionInfo> ex = getException(Sec, Sec);
+        hash<CallStackInfo> loc = get_thread_call_stack()[0];
+        LoggerEvent event("fqcn", "cat", LoggerLevel::getLevelWarn(), "event %s", ("/a/" + Sec + "/b",), loc,
+            12345, 2026-01-02T03:04:05, ex);
+
+        list<hash<auto>> calls = callEveryMethod(NOTHING, ex, event);
+        string p = "/a/" + Sec + "/b";
+        assertEq((
+            "log(LoggerLevel)", "log(int)", "log(string)", "logArgs(LoggerLevel)", "logArgs(int)", "logArgs(string)",
+            "logPreformatted(LoggerLevel)", "logPreformatted(int)", "logPreformatted(string)", "trace", "debug",
+            "detail", "info", "warn", "error", "fatal", "assertLog(False)", "traceVar", "debugVar", "logEvent",
+            "log(int)", "debug", "assertLog(False)",
+        ), (map $1.method, calls), "without masks, each method calls the same method of the logger");
+        assertEq((
+            "log " + p, "log " + p, "log " + p, "logArgs " + p, "logArgs " + p, "logArgs " + p, "pre " + p,
+            "pre " + p, "pre " + p, "trace " + p, "debug " + p, "detail " + p, "info " + p, "warn " + p,
+            "error " + p, "fatal " + p, "assertLog " + p, sprintf("v: %y", p), sprintf("v: %y", p), "event " + p,
+            "no args", "no args", "no args",
+        ), (map $1.text, calls), "without masks, the messages are unchanged");
+        # a call without format arguments passes none
+        assertEq((0, 0, 0), (map $1.argc, calls[20..22]), "without masks, a call without arguments passes none");
+        assertEq(ex{"err", "desc", "arg"}, calls[14].throwable{"err", "desc", "arg"},
+            "without masks, the throwable is unchanged");
+
+        calls = callEveryMethod((getMask(),), ex, event);
+        string mp = "/a/" + Masked + "/b";
+        # traceVar() and debugVar() are passed on with trace() and debug(), which format the masked text
+        assertEq((
+            "log(LoggerLevel)", "log(int)", "log(string)", "logArgs(LoggerLevel)", "logArgs(int)", "logArgs(string)",
+            "logPreformatted(LoggerLevel)", "logPreformatted(int)", "logPreformatted(string)", "trace", "debug",
+            "detail", "info", "warn", "error", "fatal", "assertLog(False)", "trace", "debug", "logEvent",
+            "log(int)", "debug", "assertLog(False)",
+        ), (map $1.method, calls), "with masks, each method calls the same method of the logger");
+        assertEq((
+            "log " + mp, "log " + mp, "log " + mp, "logArgs " + mp, "logArgs " + mp, "logArgs " + mp, "pre " + mp,
+            "pre " + mp, "pre " + mp, "trace " + mp, "debug " + mp, "detail " + mp, "info " + mp, "warn " + mp,
+            "error " + mp, "fatal " + mp, "assertLog " + mp, sprintf("v: %y", mp), sprintf("v: %y", mp),
+            "event " + mp, "no args", "no args", "no args",
+        ), (map $1.text, calls), "with masks, the messages are masked");
+        # with masks, the masked text is the only argument of a "%s" format
+        assertEq((1, 1, 1), (map $1.argc, calls[20..22]), "with masks, the text is the only argument");
+        assertEq(("E", Masked, Masked), calls[14].throwable{"err", "desc", "arg"}.values(),
+            "with masks, the throwable of a message is masked");
+
+        # the event passed on keeps the values of the event, with the masked text and throwable
+        hash<auto> ev = calls[19];
+        assertEq(("cat", "WARN", 12345, 2026-01-02T03:04:05), ev{"category", "level", "thread", "time"}.values(),
+            "the event keeps its category, level, thread and time");
+        assertEq(loc, ev.location, "the event keeps its location");
+        assertEq(("E", Masked, Masked), ev.throwable{"err", "desc", "arg"}.values(),
+            "the throwable of the event is masked");
+        assertEq(ex.callstack, ev.throwable.callstack, "the call stack of the throwable is kept");
+    }
+
+    noMaskTest() {
+        CaptureAppender app();
+        app.open();
+        Logger lg("none", LoggerLevel::getLevelAll());
+        lg.addAppender(app);
+        MaskingLoggerWrapper w(lg);
+        assertFalse(w.hasMasks());
+        hash<ExceptionInfo> ex = getException(Sec);
+        w.error("e %s", Sec, ex);
+        w.debugVar("v", Sec);
+        w.logPreformatted("INFO", "%s " + Sec);
+        assertEq(("e " + Sec, sprintf("v: %y", Sec), "%s " + Sec), app.getMessages());
+        assertEq(ex{"err", "desc"}, app.getEvents()[0].throwable{"err", "desc"}, "the throwable is passed unchanged");
+
+        w.setMasks((getMask(),));
+        assertTrue(w.hasMasks());
+        w.info("%s", Sec);
+        w.setMasks();
+        w.info("%s", Sec);
+        assertEq((Masked, Sec), app.getMessages()[3..], "the masks are replaced");
+
+        # without a logger, nothing is logged and nothing fails
+        MaskingLoggerWrapper empty(NOTHING, (getMask(),));
+        empty.info("%s", Sec);
+        empty.assertLog(False, "%s", Sec);
+        empty.debugVar("v", Sec);
+        empty.logEvent(new LoggerEvent(lg, LoggerLevel::getLevelInfo(), Sec));
+        assertEq(5, app.getMessages().size(), "a wrapper without a logger logs nothing");
+    }
+
+    failClosedTest() {
+        CaptureAppender app();
+        app.open();
+        Logger lg("fail", LoggerLevel::getLevelAll());
+        lg.addAppender(app);
+        MaskingLoggerWrapper w(lg, (string sub (string t) { throw "MASK-ERROR", "boom"; },));
+        w.info("info %s", Sec);
+        w.logPreformatted("INFO", Sec);
+        w.debugVar("v", Sec);
+        hash<ExceptionInfo> ex = getException(Sec, Sec);
+        w.error("%s", Sec, ex);
+        assertEq(("<masked>", "<masked>", "<masked>", "<masked>"), app.getMessages(), "a failing mask fails closed");
+        hash<ExceptionInfo> t = app.getEvents()[3].throwable;
+        assertEq("<masked>", t.desc);
+        assertEq("<masked>", t.arg);
+        assertEq("E", t.err, "the error code is not masked");
+        assertEq("<masked>", MaskingLoggerWrapper::maskText(Sec, (string sub (string t) { throw "X"; },)));
+    }
+
+    orderTest() {
+        list<code<string(string)>> masks = (
+            string sub (string t) { return replace(t, "a", "b"); },
+            string sub (string t) { return replace(t, "b", "c"); },
+        );
+        assertEq("ccc", MaskingLoggerWrapper::maskText("abc", masks), "the masks are applied in order");
+        assertEq("abc", MaskingLoggerWrapper::maskText("abc", NOTHING), "no masks: unchanged");
+    }
+
+    maskValueTest() {
+        list<code<string(string)>> m = (getMask(),);
+        hash<MaskTestInfo> h = <MaskTestInfo>{"text": Sec, "items": (Sec, "x")};
+        auto v = MaskingLoggerWrapper::maskValue(h, m);
+        assertEq("hash<MaskTestInfo>", v.fullType(), "the hashdecl is kept");
+        assertEq(Masked, v.text);
+        assertEq((Masked, "x"), v.items);
+        assertEq("list<string>", v.items.fullType(), "the type of a list is kept");
+        list<int> li = (1, 2);
+        assertEq("list<int>", MaskingLoggerWrapper::maskValue(li, m).fullType());
+        assertEq(1, MaskingLoggerWrapper::maskValue(1, m), "other values are unchanged");
+        assertEq(Sec, MaskingLoggerWrapper::maskValue(Sec, NOTHING), "no masks: unchanged");
+    }
+
+    maskBinaryTest() {
+        list<code<string(string)>> m = (getMask(),);
+        # a raw response body, such as response_body_raw in the argument of a REST error
+        binary body = binary("{\"error\": \"Cannot GET /a/" + Sec + "\"}");
+        auto v = MaskingLoggerWrapper::maskValue(body, m);
+        assertEq(NT_BINARY, v.typeCode(), "a binary value stays binary");
+        assertEq(binary("{\"error\": \"Cannot GET /a/<m>\"}"), v, "the text in a binary value is masked");
+        assertEq({"raw": binary("x <m> y")}, MaskingLoggerWrapper::maskValue({"raw": binary("x " + Sec + " y")}, m),
+            "a binary value in a hash is masked");
+        # octets that are not valid UTF-8 are masked as ISO-8859-1 text, and keep their values
+        binary latin1 = <ff00fe> + binary(" /a/" + Sec + " ") + <80>;
+        assertEq(<ff00fe> + binary(" /a/<m> ") + <80>, MaskingLoggerWrapper::maskBinary(latin1, m),
+            "invalid UTF-8: the other octets are kept");
+        # valid UTF-8 text is masked as UTF-8
+        binary utf8 = binary("č /a/" + Sec + " ž");
+        assertEq(binary("č /a/<m> ž"), MaskingLoggerWrapper::maskBinary(utf8, m), "UTF-8 text is masked");
+        binary plain = binary("nothing to mask");
+        assertEq(plain, MaskingLoggerWrapper::maskBinary(plain, m), "a value with nothing to mask is unchanged");
+        assertEq(binary(), MaskingLoggerWrapper::maskBinary(binary(), m), "an empty value is unchanged");
+        assertEq(body, MaskingLoggerWrapper::maskBinary(body, NOTHING), "no masks: unchanged");
+        # a mask that raises an exception fails closed
+        assertEq(binary("<masked>"), MaskingLoggerWrapper::maskBinary(body,
+            (string sub (string t) { throw "MASK-ERROR"; },)), "a failing mask fails closed");
+    }
+
+    nonStringDescriptionTest() {
+        list<code<string(string)>> m = (getMask(),);
+        # the description of an exception can be any value, e.g. an error that a server sent
+        hash<ExceptionInfo> ex = getException("x", NOTHING);
+        ex.desc = {"message": "Cannot GET /a/" + Sec, "paths": ("/b/" + Sec,)};
+        hash<ExceptionInfo> mex = MaskingLoggerWrapper::maskException(ex, m);
+        assertEq({"message": "Cannot GET /a/<m>", "paths": ("/b/<m>",)}, mex.desc, "a hash description is masked");
+        ex.desc = binary("/c/" + Sec);
+        assertEq(binary("/c/<m>"), MaskingLoggerWrapper::maskException(ex, m).desc, "a binary description is masked");
+
+        CaptureAppender app();
+        app.open();
+        Logger lg("desc", LoggerLevel::getLevelAll());
+        lg.addAppender(app);
+        MaskingLoggerWrapper w(lg, m);
+        ex.desc = {"message": "/a/" + Sec};
+        w.error("failed", ex);
+        assertEq({"message": "/a/<m>"}, app.getEvents()[0].throwable.desc, "the logged description is masked");
+    }
+
+    #! logs the same calls with a Logger and with a wrapper of a Logger, and returns both messages
+    list<list<string>> logBoth(code c, *list<code<string(string)>> masks) {
+        CaptureAppender app1();
+        app1.open();
+        Logger lg1("plain", LoggerLevel::getLevelAll());
+        lg1.addAppender(app1);
+        c(lg1);
+        CaptureAppender app2();
+        app2.open();
+        Logger lg2("wrapped", LoggerLevel::getLevelAll());
+        lg2.addAppender(app2);
+        c(new MaskingLoggerWrapper(lg2, masks ?? (getMask(),)));
+        return (app1.getMessages(), app2.getMessages());
+    }
+
+    formatTest() {
+        hash<ExceptionInfo> ex = getException("ex-desc", "ex-arg");
+        # with masks that change nothing, the messages are those of Logger
+        list<list<string>> r = logBoth(sub (LoggerInterface l) {
+            # a message without arguments is a format string too
+            l.info("100%% done");
+            # the throwable is also a format argument
+            l.error("failed: %y", ex);
+            l.error("failed: %s %s", "a", ex);
+            # a LoggerEventParameter is evaluated
+            l.info("param: %s", new LoggerEventParameter(string sub (string s) { return "value " + s; }, "x"));
+            l.logArgs("INFO", "logArgs %d%%", (5,));
+            l.log("INFO", "log %s", "y");
+        });
+        assertEq(6, r[0].size(), "premise: Logger logged every message");
+        assertEq(r[0], r[1], "the messages are formatted as Logger formats them");
+        assertEq("100% done", r[1][0]);
+        assertEq("param: value x", r[1][3]);
+
+        # a LoggerEventParameter whose call raises an exception is formatted as its exception, as Logger formats it
+        # (the call stacks differ: the exception is caught in another place)
+        r = logBoth(sub (LoggerInterface l) {
+            l.info("param error: %y", new LoggerEventParameter(sub () { throw "PARAM-ERROR", "param failed"; }));
+        });
+        foreach list<string> msgs in (r) {
+            assertEq(1, msgs.size());
+            assertRegex("^param error: .*PARAM-ERROR.*param failed", msgs[0], "the exception of the call is formatted");
+        }
+
+        # a secret with a percent sign is masked after the message is formatted
+        string psec = "mlw%secret";
+        r = logBoth(sub (LoggerInterface l) {
+            # a message whose percent signs are doubled, as a message that is not to be formatted further
+            l.info("path /a/" + replace(psec, "%", "%%"));
+            # the throwable is formatted into the message, and masked there too
+            l.error("failed: %y", getException("/b/" + psec, NOTHING));
+            # the value of a LoggerEventParameter is masked
+            l.info("param: %s", new LoggerEventParameter(string sub () { return "/c/" + psec; }));
+        }, (string sub (string t) { return replace(t, psec, Masked); },));
+        assertEq("path /a/" + psec, r[0][0], "premise: Logger renders the secret");
+        assertEq("path /a/<m>", r[1][0], "the formatted message is masked");
+        assertNeq(-1, r[0][1].find(psec), "premise: Logger formats the throwable into the message");
+        assertEq(-1, r[1][1].find(psec), "the formatted throwable is masked");
+        assertNeq(-1, r[1][1].find("/b/<m>"), "the formatted throwable has the masked path");
+        assertEq("param: /c/<m>", r[1][2], "the value of a LoggerEventParameter is masked");
+    }
+
+    sandboxTest(string mode) {
+        MaskingLoggerWrapper w(NOTHING, (getMask(),));
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setExecMode(Modes{mode});
+        p.setSandboxManager(new SandboxManager());
+        p.parse("%modern
+%requires Logger
+string sub set_masks(object w) {
+    try {
+        w.setMasks();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "tenant");
+        # a tenant cannot remove the masks of a wrapper of the host
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("set_masks", w), mode);
+        assertTrue(w.hasMasks(), "the masks are kept, " + mode);
+    }
+}
