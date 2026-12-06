@@ -1165,6 +1165,9 @@ private:
     restriction override (QoreReflectionCaller::getCallRestrictionOverride()), so the functional domain of a builtin method variant selected for
     the arguments of a call made through reflection is checked against the caller and the target Program.
 
+    A call that runs code of another Program is also recorded as a lent Program call by the entry into the Program
+    (QoreExternalProgramContextHelper), which must be created before the call runs code there.
+
     @since %Qore 3.0
 */
 class DLLEXPORT QoreReflectionCallCheckHelper {

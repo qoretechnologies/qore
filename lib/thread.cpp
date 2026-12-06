@@ -13107,7 +13107,7 @@ QoreParseOptions qore_get_caller_restricted_domains() {
     result is never less restricted than qore_get_calling_code_restrictions() (qore#7262)
 */
 static const QoreProgram* qore_get_nearest_non_module_program(ThreadData* td,
-        const ThreadData::ModuleInitBarrier* mib);
+        const ThreadData::ModuleInitBarrier* mib, bool call_ctx = true);
 
 //! returns the lent-to restrictions of the code that submitted the work that the thread runs for it (qore#6844)
 /** Work continued on another thread (QoreSandboxCaptureHelper) runs with the calling code's restrictions of its
@@ -13632,8 +13632,11 @@ bool qore_caller_may_receive_host_secrets() {
 //! returns the nearest Program on the call stack that is not a module's, as qore_get_caller_domain_restrictions()
 //! walks to it, or nullptr if there is none (only module code is on the stack, or the walk stops at the barrier of
 //! the initialization of library code, or of a trusted build)
+/** @param call_ctx if false, the thread's call Program context is not taken when no Program on the stack is found: it
+    can name the Program of an object whose builtin method runs (CodeContextHelperBase), whose code is not on the stack
+*/
 static const QoreProgram* qore_get_nearest_non_module_program(ThreadData* td,
-        const ThreadData::ModuleInitBarrier* mib) {
+        const ThreadData::ModuleInitBarrier* mib, bool call_ctx) {
     const QoreProgram* pgm = td->current_pgm;
     if (pgm && (!mib || mib->build || td->current_pgm_ctx != mib->ctx || pgm != mib->pgm)) {
         if (!qore_program_is_module_inline(pgm)) {
@@ -13649,7 +13652,7 @@ static const QoreProgram* qore_get_nearest_non_module_program(ThreadData* td,
             return old_pgm;
         }
     }
-    if (!mib && td->call_program_context && !qore_program_is_module_inline(td->call_program_context)) {
+    if (call_ctx && !mib && td->call_program_context && !qore_program_is_module_inline(td->call_program_context)) {
         return td->call_program_context;
     }
     return nullptr;
@@ -14012,7 +14015,16 @@ void QoreLentProgramInfoHelper::init(QoreProgram* target, ExceptionSink* xsink) 
     // recorded all the same, and gives no Program's information (fails closed)
     const QoreProgram* borrower = qore_get_information_calling_program();
     if (borrower && borrower == target) {
-        return;
+        // the code of the target calls it: no lent call.  Unless the borrower is the borrower of a lent call, the
+        // target's code must be on the stack: the call Program context alone names the Program of an object whose
+        // builtin method makes the call (a reflection object of the target, made in module code on a thread that it
+        // started, where no Program of the borrower is on the stack), which is not the target's code; the borrower
+        // is then not known, and the call is recorded without one (fails closed; qore#8670)
+        if (qore_lent_program_record(t) || qore_get_nearest_non_module_program(t,
+                qore_get_caller_module_init_barrier(t), false) == target) {
+            return;
+        }
+        borrower = nullptr;
     }
     try {
         t->lent_program_info.push_back({target, borrower});
@@ -18506,6 +18518,24 @@ void RuntimeParseOptionsOverrideHelper::set(ThreadData* td, const QoreCallParseO
     state->po = apply_runtime_po_override(td, state->po);
 }
 
+void RuntimeParseOptionsOverrideHelper::setReflectionCall(const QoreParseOptions& mask,
+        const QoreParseOptions& value) {
+    ThreadData* td = thread_data.get();
+    assert(!state);
+    state = &td->runtime_po_state;
+    old = *state;
+    state->override_mask = mask;
+    state->override_value = value;
+    // the code called is not the module's own: the module call state, which lifts the module's own options and its
+    // declared domains, is cleared; the state of a sandboxed caller (sandboxed, app_pgm_id, caller_restrictions and
+    // their generation, code_pgm) is kept, so that the module code that the called code calls in turn inherits the
+    // caller's restrictions as it does in a direct call (qore#8670)
+    state->override_replace = false;
+    state->module_pgm = nullptr;
+    state->override_pgm = nullptr;
+    state->po = apply_runtime_po_override(td, state->po);
+}
+
 void RuntimeParseOptionsOverrideHelper::setCleared() {
     setCleared(thread_data.get());
 }
@@ -18625,7 +18655,11 @@ QoreThreadRuntimeParseOptions QoreThreadRuntimeParseOptions::capture() {
     rv.override.value = td->runtime_po_state.override_value;
     rv.override.replace = td->runtime_po_state.override_replace
         ? QoreParseOptions(QORE_MODULE_OWN_ACCESS_OPTIONS) : QoreParseOptions();
-    rv.override.caller_restrictions = td->runtime_po_state.caller_restrictions;
+    // the caller restrictions of the override apply to the code of its module Program only: those that a reflection
+    // call keeps without one (RuntimeParseOptionsOverrideHelper::setReflectionCall(), qore#8670) are restrictions of
+    // the calling code, which caller_domain_restrictions below carries to the thread
+    rv.override.caller_restrictions = td->runtime_po_state.module_pgm
+        ? td->runtime_po_state.caller_restrictions : QoreParseOptions();
     rv.override.module_pgm = td->runtime_po_state.module_pgm;
     rv.override.app_pgm_id = td->runtime_po_state.app_pgm_id;
     rv.override.sandboxed = td->runtime_po_state.sandboxed;
@@ -18637,7 +18671,11 @@ QoreThreadRuntimeParseOptions QoreThreadRuntimeParseOptions::capture() {
     // the code that loads it; one that the code of an object or call reference that restricted code created starts
     // runs for that code (qore#6520); one that trusted code starts in a host grant does not run for the code that
     // established it in the lent domains
-    rv.caller_domain_restrictions = qore_get_calling_code_restrictions(td, false);
+    // the restrictions of a sandboxed caller that a reflection call keeps without a module Program (qore#8670) are not
+    // in the override above: they are counted here, with the rule of host grants that the checks of the calling code
+    // apply to them
+    rv.caller_domain_restrictions = qore_get_calling_code_restrictions(td,
+        !td->runtime_po_state.module_pgm && td->runtime_po_state.caller_restrictions);
     // and as the checks that a lent object's method does not lend see them: a thread that such a method starts runs
     // for the borrower there (qore#6844)
     rv.lent_to_domain_restrictions = qore_get_lent_to_restrictions(td);

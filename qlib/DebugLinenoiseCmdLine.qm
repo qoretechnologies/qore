@@ -225,7 +225,7 @@ public namespace DebugLinenoiseCmdLine {
                     int cmdEnd = h.pos[0].end;
                     string cmdText = input.substr(cmdStart, cmdEnd - cmdStart);
                     string prefix = cmdStart > 0 ? input.substr(0, cmdStart) : "";
-                    string suffix = cmdEnd < input.size() ? input.substr(cmdEnd) : "";
+                    string suffix = cmdEnd < input.length() ? input.substr(cmdEnd) : "";
                     if (cmd.cmd) {
                         return prefix + tc.success(cmdText) + suffix;
                     } else {
