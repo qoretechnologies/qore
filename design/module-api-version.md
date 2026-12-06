@@ -150,6 +150,9 @@ verification off as before.
 pinned for the servers, is appended to the struct under API 2.4 (#8723): it changes the size of the struct, which no
 binary module creates or embeds (the in-tree modules do not use the manager), and the offsets of its other members are
 unchanged.
+Checked on 2026-12-06 before keeping 2.4: no binary module includes `qore/HttpClientConnectionManager.h` or uses
+`HttpClientConnectionManagerBase` or its `Options` (by value, `sizeof`, aggregate initialization or a subclass) in the
+Qorus repository or in any of the 42 `qoretechnologies` module repositories (GitHub code search and local clones): module-amqp, module-cairo, module-easyexif, module-fsevent, module-geos, module-git, module-grpc, module-imagemagick, module-jni, module-json, module-kalman, module-krb5, module-linenoise, module-magic, module-markdown, module-msgpack, module-mysql, module-nats, module-ncurses, module-odbc, module-openldap, module-oracle, module-pdf, module-pgsql, module-process, module-proj, module-python, module-sqlite3, module-ssh, module-ssh2, module-sybase, module-sysconf, module-tar, module-treesitter, module-uuid, module-v8, module-vss, module-xml, module-xmlsec, module-yaml, module-zip, module-zmq.
 
 ## Guard
 
