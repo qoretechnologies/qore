@@ -41,6 +41,7 @@ class ServiceTlsPolicyTest inherits QUnit::Test {
         addTestCase("the connection option of the cloud and AI schemes", \connectionOptionTest());
         addTestCase("RestClient and RestClientIo follow the policy in TLS handshakes", \handshakeTest());
         addTestCase("RestClientIo follows the policy over HTTP/3", \http3Test());
+        addTestCase("a synchronous client with accept_all_certs connects under Strict", \syncAcceptAllCertsTest());
         set_return_value(main());
     }
 
@@ -222,6 +223,35 @@ class ServiceTlsPolicyTest inherits QUnit::Test {
         assertFalse(base.hasKey("default_value") && exists base.default_value);
         assertEq(base, opt);
         assertEq(("ssl_verify_cert",), keys ServiceTlsConnectionOptions);
+    }
+
+    syncAcceptAllCertsTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        TlsVerifyMode saved = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(saved);
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+
+        int hits;
+        *hash<ExceptionInfo> ex;
+        # a service-style synchronous RestClient: accept_all_certs, which RestClient and HTTPClient do not take, is
+        # the opt-out of the service options; rest_service_tls_options() adds ssl_verify_cert False for it
+        hash<auto> opts = rest_service_tls_options({"url": ep.unknown.url, "accept_all_certs": True});
+        assertEq(False, opts.ssl_verify_cert);
+        (hits, ex) = request("sync", ep.unknown, opts);
+        assertEq(1, hits, ex ? tls_error_text(ex) : "no request");
+        assertNothing(ex);
+
+        # without the option, the self-signed server is refused under the process-wide Strict mode
+        (hits, ex) = request("sync", ep.unknown, rest_service_tls_options({"url": ep.unknown.url}));
+        assertEq(0, hits);
+        assertEq(TlsVerifySelfSigned, ex ? tls_verify_error(ex) : NOTHING);
+        # and a false accept_all_certs is no opt-out
+        (hits, ex) = request("sync", ep.unknown, rest_service_tls_options({"url": ep.unknown.url,
+            "accept_all_certs": False}));
+        assertEq(0, hits);
+        assertEq(TlsVerifySelfSigned, ex ? tls_verify_error(ex) : NOTHING);
     }
 
     #! Makes a request with a client; returns the hits of the endpoint and the exception, if any
