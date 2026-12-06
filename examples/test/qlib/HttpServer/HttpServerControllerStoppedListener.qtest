@@ -32,6 +32,8 @@ class StopCapture inherits LoggerAppenderWithLayout {
         Queue controller_stops();
         #! the server's errors of the stop of a listener whose accepts the controller stopped
         Queue stop_errors();
+        #! the server's errors when starting the background listener stop thread in stopListenerStoppedByController()
+        Queue listener_stop_errors();
         #! the controller's messages about the stop of a listener whose accept operation could not be submitted
         Queue submit_stops();
         #! when set, a message that matches this regular expression raises an error after it was captured, as an
@@ -53,6 +55,8 @@ class StopCapture inherits LoggerAppenderWithLayout {
             controller_stops.push(params);
         } else if (params =~ /could not be stopped after the async I\/O controller stopped accepting on it/) {
             stop_errors.push(params);
+        } else if (params =~ /listener \d+ .* could not be stopped: /) {
+            listener_stop_errors.push(params);
         } else if (params =~ /^FAILED to submit accept op for owner=.*: the listener accepts no new connections$/) {
             submit_stops.push(params);
         }
@@ -163,6 +167,11 @@ class TargetDroppingServer inherits HttpServer {
             "ex": <ExceptionInfo>{"err": "OBJECT-ALREADY-DELETED", "desc": "the listening socket was deleted"},
         }, l, asyncTarget, False, NOTHING, NOTHING, HttpVersionMode::Auto, l.uniqueHash());
     }
+
+    #! invokes startControllerStop() directly for the listener with the given ID
+    triggerStartControllerStop(int id, string reason) {
+        startControllerStop(listeners{id}, reason);
+    }
 }
 
 class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
@@ -197,6 +206,10 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
             "controller", \serverStopRaceTest(), True);
         addTestCase("an error of the thread that stops a listener stopped by the controller is logged",
             \stopErrorTest());
+        addTestCase("failed background thread start in startControllerStop() decrements counter and does not hang stop",
+            \startControllerStopBgFailTest());
+        addTestCase("failed background thread start in stopListenerStoppedByController() releases reservation and "
+            "does not hang stopListenerID", \stopListenerBgFailTest());
         set_return_value(main());
     }
 
@@ -287,7 +300,7 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
         assertRegex("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
         assertEq(1, cap.submit_stops.size(), "the controller logs the stop once");
-        assertRegex("ASYNC-IO-ERROR: cannot submit task", cap.submit_stops.get(), "with the error of the submission");
+        assertRegex("ASYNC-IO-ERROR: cannot submit task", cap.submit_stops.get(HangGuard), "with the error of the submission");
         assertEq(0, cap.controller_stops.size(), "no object of the listener was deleted");
         assertEq(0, cap.server_stops.size(), "the server logs the stop once");
 
@@ -536,6 +549,144 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         assertFalse(srv.getListeners().hasKey(id), "the application stopped the listener");
         assertEq(0, cap.server_stops.size(), "the server did not stop the listener");
         assertEq(0, cap.stop_errors.size(), "the error is logged once");
+    }
+
+    #! when starting the background thread in startControllerStop() fails and the logger also raises,
+    #! controller_stop_threads is still decremented, no logger error escapes, and server.stop() completes without
+    #! hanging (qore#8749)
+    startControllerStopBgFailTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the case needs the test hooks of a debug build of the library");
+        }
+        hash<auto> s = startServer(False, 2);
+        TargetDroppingServer srv = s.server;
+        Queue stop_waits();
+        # Register the wait hook before on_exit srv.stop() so it stays active during cleanup if an earlier step
+        # throws; returning True when n != 0 skips the unbounded wait so regressions fail immediately instead of
+        # hanging the process (qore#8749).
+        call_static_method("HttpServer::HttpServer", "dbgSetControllerStopWaitHook",
+            *bool sub (HttpServer hs, int n) {
+                if (hs.uniqueHash() == srv.uniqueHash()) {
+                    stop_waits.push(n);
+                    return n != 0;
+                }
+            });
+        on_exit call_static_method("HttpServer::HttpServer", "dbgSetControllerStopWaitHook");
+        bool server_stopped = False;
+        on_exit {
+            if (!server_stopped) {
+                srv.stop();
+            }
+        }
+        StopCapture cap = s.capture;
+        int id = s.ids[0];
+        assertEq("HTTP/1.1 200 OK", get(s.ports[0]), "the listener serves before simulated bg start failure");
+
+        call_static_method("HttpServer::HttpServer", "dbgSetControllerStopBgFailHook",
+            sub (HttpServer hs, int lid, string site) {
+                if (hs.uniqueHash() == srv.uniqueHash() && site == "controller_stop_thread") {
+                    throw "THREAD-CREATION-FAILURE", "simulated controllerStopThread background start failure";
+                }
+            });
+        on_exit call_static_method("HttpServer::HttpServer", "dbgSetControllerStopBgFailHook");
+
+        # logger raises on the error message inside startControllerStop()'s catch
+        cap.raise_on = "could not be stopped after the async I/O controller stopped accepting on it";
+        # calling startControllerStop() directly must not propagate the logger's APPENDER-ERROR
+        srv.triggerStartControllerStop(id, "simulated controller stop");
+        string stop_err_msg = cap.stop_errors.get(HangGuard);
+        *list<*string> err_parts = (stop_err_msg =~ x/listener ([0-9]+) .*: ([A-Z0-9_-]+): (.+)$/);
+        assertEq(id, err_parts[0].toInt(), "the logged error names the listener ID");
+        assertEq("THREAD-CREATION-FAILURE", err_parts[1], "the logged error carries the injected error code");
+        assertEq("simulated controllerStopThread background start failure", err_parts[2],
+            "the logged error carries the injected description");
+        cap.raise_on = NOTHING;
+
+        # the listener was not stopped by the failed background start; the application can stop it cleanly
+        assertTrue(srv.getListeners().hasKey(id), "the server still lists the listener");
+        Queue app_stopped();
+        background sub () {
+            try {
+                srv.stopListenerID(id);
+                app_stopped.push(True);
+            } catch (hash<ExceptionInfo> ex) {
+                app_stopped.push(ex);
+            }
+        }();
+        assertEq(True, app_stopped.get(HangGuard), "stopListenerID() completes without hanging");
+        assertFalse(srv.getListeners().hasKey(id), "the application stopped the listener");
+
+        # srv.stop() must observe controller_stop_threads == 0 and complete without hanging
+        Queue srv_stopped();
+        background sub () {
+            try {
+                srv.stop();
+                srv_stopped.push("stopped");
+            } catch (hash<ExceptionInfo> ex) {
+                srv_stopped.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        assertEq(0, stop_waits.get(HangGuard), "controller_stop_threads was decremented to 0");
+        assertEq("stopped", srv_stopped.get(HangGuard), "server.stop() completes without hanging");
+        server_stopped = True;
+        assertEq(0, cap.stop_errors.size(), "no extra error was logged");
+    }
+
+    #! when starting the background sl.stop() thread in stopListenerStoppedByController() fails and the logger also
+    #! raises, endListenerStopReservation() still runs before logging, no logger error escapes to
+    #! controllerStopThread(), and stopListenerID() completes without hanging (qore#8749)
+    stopListenerBgFailTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the case needs the test hooks of a debug build of the library");
+        }
+        hash<auto> s = startServer(False, 2);
+        TargetDroppingServer srv = s.server;
+        on_exit srv.stop();
+        StopCapture cap = s.capture;
+        int id = s.ids[0];
+        assertEq("HTTP/1.1 200 OK", get(s.ports[0]), "the listener serves before simulated listener stop bg failure");
+
+        call_static_method("HttpServer::HttpServer", "dbgSetControllerStopBgFailHook",
+            sub (HttpServer hs, int lid, string site) {
+                if (hs.uniqueHash() == srv.uniqueHash() && site == "listener_stop") {
+                    throw "THREAD-CREATION-FAILURE", "simulated listener stop background start failure";
+                }
+            });
+        on_exit call_static_method("HttpServer::HttpServer", "dbgSetControllerStopBgFailHook");
+
+        # logger raises on the error message inside stopListenerStoppedByController()'s catch
+        cap.raise_on = "could not be stopped:";
+        srv.failAcceptAsDeleted(id);
+        assertRegex(sprintf("listener %d .*: its listening socket was deleted", id), cap.server_stops.get(HangGuard),
+            "the server logs the controller stop");
+        string lstop_err_msg = cap.listener_stop_errors.get(HangGuard);
+        *list<*string> lerr_parts = (lstop_err_msg =~ x/listener ([0-9]+) .* could not be stopped: ([A-Z0-9_-]+): (.+)$/);
+        assertEq(id, lerr_parts[0].toInt(), "the listener stop error names the listener ID");
+        assertEq("THREAD-CREATION-FAILURE", lerr_parts[1], "the listener stop error carries the injected error code");
+        assertEq("simulated listener stop background start failure", lerr_parts[2],
+            "the listener stop error carries the injected description");
+        cap.raise_on = NOTHING;
+
+        # the reservation must have been released; stopListenerID() must complete without hanging
+        Queue app_stopped();
+        background sub () {
+            try {
+                srv.stopListenerID(id);
+                app_stopped.push(True);
+            } catch (hash<ExceptionInfo> ex) {
+                app_stopped.push(ex);
+            }
+        }();
+        assertEq(True, app_stopped.get(HangGuard), "stopListenerID() completes without hanging after reservation release");
+        assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
+        assertRegex("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
+        # no APPENDER-ERROR escaped stopListenerStoppedByController() into controllerStopThread()'s catch
+        assertEq(0, cap.stop_errors.size(), "no logger error escaped to controllerStopThread()");
+        assertEq(0, cap.listener_stop_errors.size(), "the listener stop error is logged once");
+
+        # the other listener serves on
+        assertTrue(srv.getListeners().hasKey(s.ids[1]), "the other listener is still listed");
+        assertEq("HTTP/1.1 200 OK", get(s.ports[1]), "the other listener serves on");
     }
 
     #! checks the stop of a listener by the controller and the server
