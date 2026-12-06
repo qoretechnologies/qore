@@ -132,6 +132,18 @@ AzureOpenAiLlmProvider p(<LlmBackendConfig>{
 hash<ChatResponse> r = p.chat((<ChatMessage>{"role": "user", "content": "hi"},));
     @endcode
 
+    @section azureopenairestclient_tls_verification TLS Verification
+
+    The clients of this module verify the TLS certificate chain and the host name of their server by default (see
+    @ref restclient_service_tls): with the system's CA certificates, or with a private CA given with the
+    \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store option.  An explicit opt-out in the client's own options
+    (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
+    \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
+    of a connection, whose default for it is @ref True "True".
+
+    The Microsoft Entra token exchange of the \c entra_client_credentials mode verifies the token endpoint with the
+    trust options of the client (or of the provider's \c provider_options); it has no opt-out.
+
     @section azureopenairestclientrelnotes Release Notes
 
     @subsection azureopenairestclient_v1_0 AzureOpenAiRestClient v1.0
@@ -173,6 +185,9 @@ public class AzureOpenAiRestClientBase {
         #! Immutable authentication and deployment configuration
         hash<auto> azure_options;
 
+        #! The trust options that verify the Entra token endpoint, if any
+        *hash<auto> tls_trust;
+
         #! Default audience for this client's endpoint; recalculated when a client is copied to another URL
         string default_entra_scope;
     }
@@ -181,6 +196,7 @@ public class AzureOpenAiRestClientBase {
     /** @param options Azure client options */
     constructor(hash<auto> options) {
         azure_options = options{AzureOptions};
+        tls_trust = options{RestClient::ServiceTlsTrustOptions};
         default_entra_scope = options.url.val() && AzureOpenAiRestClientBase::getProjectPath(options.url).val()
             ? DefaultFoundryEntraScope : DefaultEntraScope;
     }
@@ -237,7 +253,7 @@ public class AzureOpenAiRestClientBase {
         rv.headers = {"accept": MimeTypeJson} + rv.headers;
         # Authentication is applied per request, independently of generic OAuth2/token options.
         rv -= ("token", "token_type", "token_api_key_header", "oauth2_grant_type");
-        return rv;
+        return RestClient::rest_service_tls_options(rv);
     }
 
     #! Returns the authentication header for the next request
@@ -253,7 +269,7 @@ public class AzureOpenAiRestClientBase {
         string token;
         if (mode == AuthModeEntraClientCredentials) {
             token = AzureAuth::getEntraTokenClientCredentials(azure_options.azure_tenant_id,
-                azure_options.azure_client_id, azure_options.azure_client_secret, scope);
+                azure_options.azure_client_id, azure_options.azure_client_secret, scope, NOTHING, tls_trust);
         } else {
             string resource = scope;
             resource =~ s/\/\.default$//;
@@ -345,7 +361,7 @@ public class AzureOpenAiRestConnection inherits RestClient::RestConnection {
             "cls": Class::forName("AzureOpenAiRestConnection"),
             "schemes": {"azure-openai": True},
             "base_scheme_map": {"https": "azure-openai"},
-            "options": RestConnection::ConnectionScheme.options + {
+            "options": RestConnection::ConnectionScheme.options + RestClient::ServiceTlsConnectionOptions + {
                 "azure_deployment": <ConnectionOptionInfo>{
                     "display_name": "Default model deployment",
                     "short_desc": "Azure OpenAI deployment name",
@@ -755,7 +771,8 @@ public class AzureOpenAiLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider
                 return {"api-key": getConfig().api_key};
             case AzureOpenAiRestClient::AuthModeEntraClientCredentials: {
                 string token = AzureAuth::getEntraTokenClientCredentials(
-                    tenant_id, client_id, client_secret, entra_scope);
+                    tenant_id, client_id, client_secret, entra_scope, NOTHING,
+                    getConfig().provider_options{RestClient::ServiceTlsTrustOptions});
                 return {"Authorization": "Bearer " + token};
             }
             case AzureOpenAiRestClient::AuthModeEntraManagedIdentity: {

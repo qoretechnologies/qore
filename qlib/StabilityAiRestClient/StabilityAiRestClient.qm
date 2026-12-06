@@ -100,6 +100,12 @@ f.open2("/tmp/out.png", O_CREAT | O_WRONLY | O_TRUNC);
 f.write(r.image);
     @endcode
 
+    @section stabilityairestclient_tls_verification TLS Verification
+
+    The clients of this module always verify the TLS certificate chain and the host name of an \c https server (see
+    @ref restclient_service_tls): with the system's CA certificates, or with a private CA given with the
+    \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store option; an opt-out in the options is not honored.
+
     @section StabilityAiRestClientRelnotes Release Notes
 
     @subsection StabilityAiRestClientv1_1 StabilityAiRestClient v1.1
@@ -171,7 +177,8 @@ public class StabilityAiRestClientBase {
             throw "STABILITYAI-CONFIG-ERROR", "organization must be a nonempty organization ID";
         }
         rv.url = normalizeEndpoint(rv.url);
-        if (rv.url =~ /^https:/) { rv.ssl_verify_cert = True; }
+        # an https endpoint always verifies its TLS peer; no opt-out is honored
+        rv = RestClient::rest_service_tls_options(rv, NOTHING, rv.url =~ /^https:/);
         rv.token_type = "Bearer";
         rv.max_redirects = 0;
         rv.redirect_passthru = False;
@@ -355,7 +362,7 @@ public class StabilityAiRestConnection inherits RestClient::RestConnection {
             "auto_url": True,
             "schemes": {"stability-ai": True},
             "base_scheme_map": {"https": "stability-ai"},
-            "options": RestConnection::ConnectionScheme.options + {
+            "options": RestConnection::ConnectionScheme.options + RestClient::ServiceTlsConnectionOptions + {
                 "apikey": <ConnectionOptionInfo>{
                     "display_name": "API key",
                     "short_desc": "Stability AI API key (Bearer token)",

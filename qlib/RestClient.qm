@@ -152,6 +152,39 @@ printf("%Y\n", ans.body);
     semantics for restDoRawRequest(). The explicit raw target API makes body serialization independent of
     path mode. startPollRequestTarget() offers the same explicit modes to caller-driven polling code.
 
+    @section restclient_service_tls TLS Verification of Cloud and AI Service Clients
+
+    The clients of the cloud and AI service modules (ex: OpenAI, Anthropic, AWS, Google Cloud, Azure, the vector
+    databases, and the embedding, reranking and OCR gateways) verify the TLS certificate chain and the host name of
+    their server by default, while the generic @ref RestClient::RestClient "RestClient",
+    @ref restclientiointro "RestClientIo" and @ref RestClient::RestConnection "RestConnection" keep their own
+    defaults.  The policy is applied by @ref RestClient::rest_service_tls_options() "rest_service_tls_options()":
+    - the server's certificate is verified with the trust options of the client: \c ssl_trust_store (an in-memory
+      @ref Qore::SSLTrustStore "SSLTrustStore"), else \c ssl_ca_file and \c ssl_ca_path (CA certificates in PEM
+      format), else the system's default CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR
+      environment variables; a private CA is configured with one of these options
+    - the host name of the URL must match the certificate
+    - an explicit opt-out in the client's own options turns verification off: \c ssl_verify_cert
+      @ref False "False", \c accept_all_certs @ref True "True", or \c ssl_verify_mode \c SSL_VERIFY_NONE; it is
+      never taken from another source, such as the options of the client that a token exchange is made for
+    - the connection schemes of these modules have the \c ssl_verify_cert option with the default
+      @ref True "True" (@ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"); a connection
+      that sets it to @ref False "False" opts out
+    - token exchanges (GCP service-account and user credentials, Microsoft Entra client credentials, AWS STS
+      \c AssumeRole) take only the trust options of the client and are always verified
+    - a client that uses a caller's shared
+      @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager", or a client object supplied by
+      the caller (ex: a \c restclient option), keeps its own TLS settings
+
+    @par Example:
+    @code{.py}
+%requires OpenAiRestClient
+
+# a self-hosted OpenAI-compatible server with a certificate of a private CA
+OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": api_key,
+    "ssl_ca_file": "/etc/pki/internal-ca.pem"});
+    @endcode
+
     @section rest-info-output REST Info Output
 
     The \c info output hash to REST methods has the following format:
@@ -177,6 +210,9 @@ printf("%Y\n", ans.body);
 
 
     @section restclientv2_7 RestClient v2.7
+    - added @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and its option constants,
+      the TLS verification policy of the cloud and AI service clients, which verify their TLS peers by default (see
+      @ref restclient_service_tls)
     - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
       path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
     - @ref RestClient::RestClient::getLogger() "RestClient::getLogger()" returns @ref nothing "NOTHING" to code that is
@@ -764,6 +800,123 @@ public string sub rest_request_path(hash<RestRequestTarget> target, *string root
         return prefix.val() ? prefix : "/";
     }
     return (prefix.val() ? prefix : "") + (path[0] == "?" && prefix.val() ? "" : "/") + path;
+}
+
+#! The options that give the CA certificates that verify the TLS peer of a cloud or AI service client
+/** @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" copies these options from its trust
+    source into the client options when the client options do not give them
+
+    @since RestClient 2.7
+*/
+public const ServiceTlsTrustOptions = ("ssl_trust_store", "ssl_ca_file", "ssl_ca_path");
+
+#! The options that select whether a cloud or AI service client verifies its TLS peer
+/** An explicit value of one of these options in the caller's own options is the caller's choice and is kept by
+    @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" (unless it is called with
+    \a force = @ref True "True")
+
+    @since RestClient 2.7
+*/
+public const ServiceTlsVerifyOptions = ("ssl_verify_cert", "ssl_verify_mode", "accept_all_certs");
+
+#! All the TLS options of a cloud or AI service client that a caller can give
+/** @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions" and
+    @ref RestClient::ServiceTlsVerifyOptions "ServiceTlsVerifyOptions"; a client that a provider, embedder, reranker or
+    vector store creates takes these options from the caller's configuration when it documents them
+
+    @since RestClient 2.7
+*/
+public const ServiceTlsOptions = ServiceTlsTrustOptions + ServiceTlsVerifyOptions;
+
+#! The connection options of a cloud or AI service connection scheme for the verification of its TLS peer
+/** The \c ssl_verify_cert option of @ref RestClient::RestConnection "RestConnection" with the default value
+    @ref True "True"; a cloud or AI service connection scheme adds it to its options, so that a connection that does
+    not give the option verifies the server's certificate and host name, while an explicit
+    <tt>ssl_verify_cert=false</tt> in the connection's URL or options remains the documented opt-out
+
+    @par Example:
+    @code{.py}
+"options": RestConnection::ConnectionScheme.options + ServiceTlsConnectionOptions + {
+    # ... the options of the scheme
+},
+    @endcode
+
+    @since RestClient 2.7
+*/
+public const ServiceTlsConnectionOptions = {
+    "ssl_verify_cert": connection_option_override(RestConnection::ConnectionScheme.options.ssl_verify_cert, {
+        "default_value": True,
+    }),
+};
+
+#! Returns the options of a cloud or AI service client with the verification of its TLS peer
+/** Cloud and AI service clients verify the certificate chain and the host name of the TLS server they connect to by
+    default; this function applies that policy to the options of such a client, for both
+    @ref RestClient::RestClient "RestClient" and @ref restclientiointro "RestClientIo":
+    - if \a opts gives none of the trust options (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions":
+      \c ssl_trust_store, \c ssl_ca_file and \c ssl_ca_path), those of \a trust_src are copied, so that a client
+      that a service client creates for another request (a token endpoint, for example) trusts the same private CA;
+      if \a opts gives any of them, none is taken from \a trust_src, so that the caller's trust is never combined
+      with another source's (a trust store takes precedence over CA files)
+    - if \a opts gives none of \c ssl_verify_cert, \c ssl_verify_mode and a true \c accept_all_certs,
+      \c ssl_verify_cert is set to @ref True "True": the server's certificate is verified with the trust options,
+      or with the system's default CA certificates when no trust option is given (OpenSSL's default verify paths,
+      which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment variables), and its host name is checked
+    - if \a opts gives \c ssl_verify_mode but not \c ssl_verify_cert, \c ssl_verify_cert is set to whether the mode
+      is not \c SSL_VERIFY_NONE, so that the synchronous client, which does not take \c ssl_verify_mode, follows it
+    - an explicit opt-out in \a opts is kept: \c ssl_verify_cert @ref False "False", \c ssl_verify_mode
+      \c SSL_VERIFY_NONE, or \c accept_all_certs @ref True "True"; it is never taken from \a trust_src
+    - with \a force, verification is required: \c ssl_verify_cert is set to @ref True "True", \c accept_all_certs to
+      @ref False "False", and \c ssl_verify_mode is removed
+
+    The function never adds \c ssl_verify_mode, since @ref RestClient::RestClient "RestClient" passes its options to
+    @ref Qore::HTTPClient "HTTPClient", and it is idempotent: applying it to its own result returns the same options.
+
+    @param opts the client options
+    @param trust_src the options to take the trust options from when \a opts gives none, if any; only the
+    @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions" are read from it
+    @param force if @ref True "True", verification is required and an opt-out in \a opts is overridden
+
+    @return the client options with the TLS verification policy applied
+
+    @par Example:
+    @code{.py}
+# the client verifies the server with the private CA of the caller's options
+hash<auto> opts = rest_service_tls_options({"url": "https://llm.example.com"}, {"ssl_ca_file": "/etc/pki/ca.pem"});
+# opts == {"url": "https://llm.example.com", "ssl_ca_file": "/etc/pki/ca.pem", "ssl_verify_cert": True}
+
+# an explicit opt-out is kept
+opts = rest_service_tls_options({"url": "https://localhost:8443", "ssl_verify_cert": False});
+# opts.ssl_verify_cert == False
+    @endcode
+
+    @note A client that uses a shared @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager"
+    verifies its server with the TLS settings of the manager, and a client object supplied by the caller (ex: a
+    \c restclient option) keeps its own settings
+
+    @since RestClient 2.7
+*/
+public hash<auto> sub rest_service_tls_options(hash<auto> opts, *hash<auto> trust_src, bool force = False) {
+    # the caller's options may be narrowed (ex: hash<string, string>), and a bool value is added
+    hash<auto!> rv = opts;
+    # the trust of the source is taken as a whole, and only when the caller gives none: a trust option of the caller
+    # is never combined with one of the source, which could take precedence over it (a trust store over a CA file)
+    # a trust option counts only with a value: a key without one gives no trust
+    if (trust_src && !(select ServiceTlsTrustOptions, exists rv{$1})) {
+        rv += map {$1: trust_src{$1}}, ServiceTlsTrustOptions, exists trust_src{$1};
+    }
+    if (force) {
+        rv.ssl_verify_cert = True;
+        rv.accept_all_certs = False;
+        remove rv.ssl_verify_mode;
+    } else if (!exists rv.ssl_verify_cert) {
+        if (exists rv.ssl_verify_mode) {
+            rv.ssl_verify_cert = rv.ssl_verify_mode.toInt() != SSL_VERIFY_NONE;
+        } else if (!rv.accept_all_certs) {
+            rv.ssl_verify_cert = True;
+        }
+    }
+    return rv;
 }
 
 #! Hash to use for generating authorization code requests

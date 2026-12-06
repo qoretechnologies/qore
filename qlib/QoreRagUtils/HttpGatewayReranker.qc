@@ -211,10 +211,11 @@ public class HttpGatewayReranker inherits AbstractReranker {
             init_mutex.lock();
             on_exit init_mutex.unlock();
             if (!rest_client) {
-                rest_client = new RestClientIo::RestClientIo({
+                # the server's TLS certificate and host name are verified unless the options opt out
+                rest_client = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({
                     "url": config.url,
                     "data": "json",
-                });
+                } + config.options{RestClient::ServiceTlsOptions}));
             }
         }
     }

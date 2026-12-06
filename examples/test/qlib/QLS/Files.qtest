@@ -113,7 +113,12 @@ class FilesTest inherits QUnit::Test {
 
     #! Writes a file with the given content to the given directory and returns its path
     private string writeFile(TmpDir tmp, string name, data content) {
-        string path = tmp.path + DirSep + name;
+        return writeFile(tmp.path, name, content);
+    }
+
+    #! Writes a file with the given content to the given directory and returns its path
+    private string writeFile(string dir, string name, data content) {
+        string path = dir + DirSep + name;
         File f();
         f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
         f.write(content);
@@ -200,6 +205,41 @@ printf(\"x\\n\");\n");
         assertEq(0, mkdir(tmp2.path + "/build/qlib-qmod"));
         assertEq((tmp2.path + "/build/qlib-qmod",),
             QLS::Files::get_std_module_dirs(tmp2.path + "/build/qlib-qmod/Util.qmod", NOTHING, NOTHING));
+
+        # an in-tree build directory of another name (qore#8697)
+        TmpDir tmp3("qls-files-test-");
+        assertEq(0, mkdir(tmp3.path + "/build-debug"));
+        assertEq(0, mkdir(tmp3.path + "/build-debug/qlib-qmod"));
+        assertEq(0, mkdir(tmp3.path + "/qlib"));
+        assertEq((tmp3.path + "/build-debug/qlib-qmod", tmp3.path + "/qlib"),
+            QLS::Files::get_std_module_dirs(tmp3.path + "/build-debug/qlib-qmod/Util.qmod", NOTHING, NOTHING));
+
+        # a build outside the source tree: the qmod's dependency file names its source (qore#8697); a space and a
+        # dollar sign in a path are escaped in it
+        TmpDir src("qls-files-test-src-");
+        TmpDir bld("qls-files test bld$-");
+        assertEq(0, mkdir(src.path + "/qlib"));
+        assertEq(0, mkdir(src.path + "/qlib/QLS"));
+        assertEq(0, mkdir(bld.path + "/qlib-qmod"));
+        assertEq(0, mkdir(bld.path + "/qlib-qmod/QLS"));
+        string esc_bld = replace(replace(bld.path, "$", "$$"), " ", "\\ ");
+        string esc_src = replace(replace(src.path, "$", "$$"), " ", "\\ ");
+        writeFile(bld.path + "/qlib-qmod", "Util.qmod.d", sprintf("%s/qlib-qmod/Util.qmod: \\\n    %s/qlib/Util.qm \\\n"
+            + "    %s/modules/json-api-2.3.qmod\n", esc_bld, esc_src, esc_bld));
+        assertEq(src.path + "/qlib", QLS::Files::get_qmod_source_dir(bld.path + "/qlib-qmod/Util.qmod"));
+        assertEq((bld.path + "/qlib-qmod", src.path + "/qlib", "/usr/share/qore-modules/3.0.0"),
+            QLS::Files::get_std_module_dirs(bld.path + "/qlib-qmod/Util.qmod", "/usr/share/qore-modules/3.0.0",
+                NOTHING));
+        # a module in a directory of its own name, whose other sources come first in the dependency file
+        writeFile(bld.path + "/qlib-qmod/QLS", "QLS.qmod.d", sprintf("%s/qlib-qmod/QLS/QLS.qmod: \\\n"
+            + "    %s/qlib/QLS/Document.qc \\\n    %s/qlib/QLS/QLS.qm\n", esc_bld, esc_src, esc_src));
+        assertEq(src.path + "/qlib", QLS::Files::get_qmod_source_dir(bld.path + "/qlib-qmod/QLS/QLS.qmod"));
+        # no dependency file, or one that does not name the module's source, or not a qmod
+        assertEq(NOTHING, QLS::Files::get_qmod_source_dir(bld.path + "/qlib-qmod/Other.qmod"));
+        writeFile(bld.path + "/qlib-qmod", "Other.qmod.d", sprintf("%s/qlib-qmod/Other.qmod: %s/qlib/Util.qm\n",
+            esc_bld, esc_src));
+        assertEq(NOTHING, QLS::Files::get_qmod_source_dir(bld.path + "/qlib-qmod/Other.qmod"));
+        assertEq(NOTHING, QLS::Files::get_qmod_source_dir(src.path + "/qlib/Util.qm"));
     }
 
     testFindStdModules() {

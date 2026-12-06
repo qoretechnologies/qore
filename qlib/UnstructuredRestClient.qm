@@ -154,6 +154,15 @@ printf("%y\n", result.extracted_data[0].data);
     @c "unstructured" chunker strategy) wraps <tt>partitionText()</tt> and
     collapses the returned element tree into flat <tt>ChunkInfo</tt> records.
 
+    @section unstructuredrestclient_tls_verification TLS Verification
+
+    The clients of this module verify the TLS certificate chain and the host name of their server by default (see
+    @ref restclient_service_tls): with the system's CA certificates, or with a private CA given with the
+    \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store option.  An explicit opt-out in the client's own options
+    (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
+    \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
+    of a connection, whose default for it is @ref True "True".
+
     @section UnstructuredRestClientRelnotes Release Notes
 
     @subsection UnstructuredRestClientv1_0 UnstructuredRestClient v1.0
@@ -225,7 +234,7 @@ public class UnstructuredRestClientBase {
             rv.headers = dh;
             delete rv.apikey;
         }
-        return rv;
+        return RestClient::rest_service_tls_options(rv);
     }
 }
 
@@ -1163,7 +1172,7 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
             "auto_url": True,
             "schemes": {"unstructured": True},
             "base_scheme_map": {"http": "unstructured", "https": "unstructured"},
-            "options": RestConnection::ConnectionScheme.options + {
+            "options": RestConnection::ConnectionScheme.options + RestClient::ServiceTlsConnectionOptions + {
                 "apikey": <ConnectionOptionInfo>{
                     "display_name": "API key",
                     "short_desc": "Unstructured.io API key",

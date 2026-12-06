@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "locales": {
+    "ja": {
+      "messages": {
+        "connection.T3BlblNlYXJjaERhdGFQcm92aWRlcg.scheme.T3BlblNlYXJjaFJlc3RDb25uZWN0aW9u.desc": {
+          "source": "A connection to an OpenSearch server",
+          "message": "OpenSearch サーバーへの接続"
+        },
+        "connection.T3BlblNlYXJjaERhdGFQcm92aWRlcg.scheme.T3BlblNlYXJjaFJlc3RDb25uZWN0aW9u.display_name": {
+          "source": "OpenSearch REST connection",
+          "message": "OpenSearch REST 接続"
+        },
+        "connection.T3BlblNlYXJjaERhdGFQcm92aWRlcg.scheme.T3BlblNlYXJjaFJlc3RDb25uZWN0aW9u.short_desc": {
+          "source": "A connection to an OpenSearch server",
+          "message": "OpenSearch サーバーへの接続"
+        }
+      }
+    }
+  }
+}
