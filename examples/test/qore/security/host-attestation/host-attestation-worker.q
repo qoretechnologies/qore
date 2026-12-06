@@ -503,6 +503,17 @@ results."foreign-runtime-frame-unknown" = call_function("dbg_attest_call_with_fo
     Program p = tenant(0, new SandboxManager(), mode);
     results."sandboxed-caller-hidden" = call_function("dbg_call_with_sandboxed_caller_record", p, \svc());
 }
+# the code of a class that restricted code committed, with no frame of the restricted Program in the chain (the
+# calling class of the attestation's check: qore_calling_class_is_restricted()); a class of the host: attested
+{
+    Program p = tenant(PO_NO_NETWORK, NOTHING, mode);
+    results."class-restricted" = call_function("dbg_call_in_class_context", p, "TenantDtor", \A.checkReason());
+}
+{
+    Program p = tenant(0, new SandboxManager(), mode);
+    results."class-sandboxed" = call_function("dbg_call_in_class_context", p, "TenantDtor", \A.checkReason());
+}
+results."class-host" = call_function("dbg_call_in_class_context", NOTHING, "HostJob", \A.checkReason());
 # the governed host closure made before the attestation: refused, and its provenance entry is tagged
 results."governed-closure-tagged" = sprintf("%s,tagged:%y", governed_closure(),
     call_function("dbg_attest_publication_state", governed_closure).tagged);

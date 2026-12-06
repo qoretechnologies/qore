@@ -14,7 +14,9 @@ supplied.  `HostAttestation` answers that question and fails closed on anything 
    library code);
 2. every frame of the thread's chain is the code of a Program in the allowed set (the owner and the Programs given at
    creation) or of a library module; no frame is the code of an untrusted Program (sandboxed, or with a restricting
-   parse option: `qore_program_code_is_untrusted()`);
+   parse option: `qore_program_code_is_untrusted()`); the code of the calling class counts as a frame of its source
+   Program, also where no frame of that Program is on the chain, and a class that sandboxed code declared
+   (`qore_calling_class_is_restricted()`, which also covers a class whose sandboxed Program was released) is untrusted;
 3. no provenance frame (a closure, call reference or object called with a recorded origin) is on the thread, no code
    compiled in an untrusted Program runs in another Program on it, and no foreign-language code is on it;
 4. the thread's inherited state is clean (the facts of `qore_get_thread_origin_facts()`, shared with

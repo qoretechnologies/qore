@@ -14079,6 +14079,22 @@ static void qore_walk_call_chain(ThreadData* td, QoreChainWalk& w) {
         w.fail(QAR_UNTRUSTED_FRAME, true);
         return;
     }
+    // the code of the calling class counts as the code of its source Program, also where no frame of that Program is
+    // on the chain: qore_calling_class_is_restricted() counts sandboxed code only, while a frame of a Program with
+    // restrictions is untrusted as well (qore_program_code_is_untrusted())
+    {
+        const qore_class_private* cls = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
+            : runtime_get_class();
+        if (cls && !cls->sys) {
+            // a reference, as the class's Program can be another than the current one; nullptr for a released
+            // Program, whose sandboxed state qore_calling_class_is_restricted() has tested
+            SimpleRefHolder<QoreProgram> spgm(cls->getReferencedSourceProgram());
+            w.frame(*spgm);
+            if (w.reason != QAR_OK) {
+                return;
+            }
+        }
+    }
     // code compiled in another Program than the one it runs in (qore#7202): the code of the Program that compiled it
     for (const QoreProgram* pgm : td->foreign_code_entries) {
         if (qore_program_code_is_untrusted(pgm)) {

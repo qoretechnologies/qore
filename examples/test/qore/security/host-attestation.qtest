@@ -338,6 +338,9 @@ class HostAttestationTest inherits QUnit::Test {
             "embedder-mark-library-thread=-1",
             "embedder-mark-library-thread-tenant=-1",
             "sandboxed-caller-hidden=UNTRUSTED-FRAME",
+            "class-restricted=UNTRUSTED-FRAME",
+            "class-sandboxed=UNTRUSTED-FRAME",
+            "class-host=OK",
             "governed-closure-tagged=TAINTED-PROVENANCE,tagged:True",
         );
 

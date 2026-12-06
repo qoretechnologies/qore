@@ -51234,6 +51234,38 @@ static QoreValue f_dbg_call_with_sandboxed_caller_record(const QoreListNode* par
     return call->invoke(nullptr, xsink);
 }
 
+//! Runs a call in the code context of a class of another Program, while the thread's Program stays the current one
+//! (qore#8257)
+/** Enters the user code context of class \a cls of Program \a p (the current Program if not given), as code of the
+    class does (its current class), without a switch of the Program, so that no frame of the call chain is \a p's,
+    and invokes \a call there: a builtin method that \a call references then has the class as its calling class
+    (qore_calling_class_is_restricted()).  Qore code cannot reach this state with a class of another Program (the code
+    of a class runs in its source Program, qore#7202); it pins the check of the calling class in the host
+    attestation's walk of the call chain.  DEBUG builds only.
+*/
+static QoreValue f_dbg_call_in_class_context(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    // no Program: the current Program
+    const QoreObject* pgm_obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(pgm_obj
+        ? static_cast<QoreProgram*>(pgm_obj->getReferencedPrivateData(CID_PROGRAM, xsink))
+        : getProgram()->programRefSelf(), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    const QoreStringNode* name = get_param_value(params, 1).get<const QoreStringNode>();
+    const QoreClass* cls = pgm->findClass(name->c_str(), xsink);
+    if (!cls) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-CALL-IN-CLASS-CONTEXT-ERROR", "class '%s' not found", name->c_str());
+        }
+        return QoreValue();
+    }
+    const ResolvedCallReferenceNode* call = get_param_value(params, 2).get<const ResolvedCallReferenceNode>();
+    CodeContextHelper class_context(xsink, CT_USER, "dbg_call_in_class_context", nullptr,
+        qore_class_private::get(*cls));
+    return call->invoke(nullptr, xsink);
+}
+
 //! Observes a live policy change of a test-owned sandbox while two library initializers are active.
 static QoreValue f_dbg_native_load_init_revocation(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     ReferenceHolder<QoreSandboxManager> manager(new QoreSandboxManager, nullptr);
@@ -51955,6 +51987,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "target");
     qns.addBuiltinVariant("dbg_call_with_sandboxed_caller_record", f_dbg_call_with_sandboxed_caller_record,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, autoTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "caller",
+        codeTypeInfo, QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_call_in_class_context", f_dbg_call_in_class_context, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        autoTypeInfo, 3, QC_PROGRAM->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG, "cls",
         codeTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_inherited_member_initializer", f_dbg_inherited_member_initializer, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "resolve");
