@@ -4533,8 +4533,10 @@ static FILE* qore_registered_mark_trace_open() {
     // created readable and writable by the owner only, whatever the umask: it names the classes and members of the
     // host.  A symbolic link is not followed (also /dev/stderr and /dev/fd/N, which are links: only "1" and "stderr"
     // log to the standard error output), and the file is opened without waiting, so that a FIFO cannot block the
-    // initialization of the library; anything but a regular file is refused
-    int fd = open(v, O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+    // initialization of the library; anything but a regular file is refused.  The file is the library's own: never on
+    // a standard descriptor number (qore#8540)
+    int fd = qore_move_internal_descriptor(open(v, O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK,
+        0600));
     if (fd < 0) {
         if (errno == ELOOP) {
             fprintf(stderr, "QORE_REGISTERED_MARK_TRACE: refused: '%s' is a symbolic link: the mark trace is off\n",
