@@ -27,6 +27,7 @@ class LocalLookupCacheTest inherits QUnit::Test {
         addTestCase("closures capturing loop locals", \closures());
         addTestCase("threads", \threads());
         addTestCase("entries of released instances reused", \reusedEntries());
+        addTestCase("instances below the cached entry of the caller", \ownInstances());
         set_return_value(main());
     }
 
@@ -256,29 +257,31 @@ class LocalLookupCacheTest inherits QUnit::Test {
     #! The lookup of a local whose cache entry gives the entry of an instance that a call made and released, which the
     #! locals declared after the call reuse (more of them than findMaybe() tries at the top of the stack)
     /** A cache that accepted such an entry without checking that it is still the variable's would read another local
-        here in the AST interpreter.  The compiled modes keep the locals of a frame in native storage and look up on
-        the stack only the parameters at the start of a frame (at its top), so that the case runs there without a
-        lookup through the cache; a debug build checks every hit of the cache against a search of the stack in all
-        modes.
+        here.  The locals are strings, which every execution mode reads from the stack in the AST interpreter, and
+        each read of \c a has more than four entries of the stack above it (findMaybe() tries the top four before the
+        cache), so that the reads go through the lookup cache in a release build too.  The compiled modes keep the
+        locals of a frame in native storage and look up on the stack only the parameters at the start of a frame (at
+        its top), so that the case runs there without a lookup through the cache; a debug build checks every hit of the
+        cache against a search of the stack in all modes.
     */
-    static int reuse(int n) {
-        int a = n * 100;
+    static string reuse(int n) {
+        string a = sprintf("a%d", n);
         {
             # a lookup past the top entries of the stack, which creates the lookup cache if it does not exist yet
-            int w1 = 1; int w2 = 2; int w3 = 3; int w4 = 4; int w5 = 5;
-            if (a != n * 100 || w1 + w2 + w3 + w4 + w5 != 15) {
-                throw "BAD-LOCAL", sprintf("level %d: a: %d", n, a);
+            string w1 = "1"; string w2 = "2"; string w3 = "3"; string w4 = "4"; string w5 = "5";
+            if (a != sprintf("a%d", n) || w1 + w2 + w3 + w4 + w5 != "12345") {
+                throw "BAD-LOCAL", sprintf("level %d: a: %y", n, a);
             }
         }
         if (n > 0) {
             LocalLookupCacheTest::reuse(n - 1);
-            if (n > -1) {
+            {
                 # the entries of the locals of the call that returned, among them its "a"
-                int y1 = 7; int y2 = 8; int y3 = 9; int y4 = 10; int y5 = 11; int y6 = 12;
-                if (a != n * 100) {
-                    throw "BAD-LOCAL", sprintf("level %d: a: %d", n, a);
+                string y1 = "7"; string y2 = "8"; string y3 = "9"; string y4 = "10"; string y5 = "11"; string y6 = "12";
+                if (a != sprintf("a%d", n)) {
+                    throw "BAD-LOCAL", sprintf("level %d: a: %y", n, a);
                 }
-                if (y1 + y2 + y3 + y4 + y5 + y6 != 57) {
+                if (y1 + y2 + y3 + y4 + y5 + y6 != "789101112") {
                     throw "BAD-LOCAL", sprintf("level %d: y1..y6: %y", n, (y1, y2, y3, y4, y5, y6));
                 }
             }
@@ -286,12 +289,38 @@ class LocalLookupCacheTest inherits QUnit::Test {
         return a;
     }
 
+    #! The lookup of a local of a call below the entry of the instance of the calling frame that the cache holds
+    /** Each level reads its own \c a past the top entries of the stack after the level that called it has read its
+        \c a the same way: the cache holds the caller's entry, which is still on the stack and the variable's, below
+        the entry of the new instance.  A cache that kept that entry after the new instance (with no record of the
+        instantiation, or a frame check that accepts the caller's frame) would read the caller's \c a here.  The
+        locals are strings for the same reason as in reuse().
+    */
+    static string ownInstance(int n) {
+        string a = sprintf("a%d", n);
+        string w1 = "1"; string w2 = "2"; string w3 = "3"; string w4 = "4"; string w5 = "5";
+        auto got = a;
+        if (got != sprintf("a%d", n)) {
+            throw "BAD-LOCAL", sprintf("level %d: a: %y", n, got);
+        }
+        if (n > 0) {
+            string rv = LocalLookupCacheTest::ownInstance(n - 1);
+            # this level's "a" again, after the call
+            got = a;
+            if (got != sprintf("a%d", n)) {
+                throw "BAD-LOCAL", sprintf("level %d after the call: a: %y", n, got);
+            }
+            return rv;
+        }
+        return w1 + w2 + w3 + w4 + w5;
+    }
+
     #! Calls \a f below \a pad frames of one local each, so that the block boundaries of the stack fall in turn at each
     #! position of the frames that \a f makes
-    static int padCall(int pad, code f) {
+    static auto padCall(int pad, code f) {
         int p = pad;
         if (pad > 0) {
-            int rv = LocalLookupCacheTest::padCall(pad - 1, f);
+            auto rv = LocalLookupCacheTest::padCall(pad - 1, f);
             if (p != pad) {
                 throw "BAD-LOCAL", sprintf("pad %d: p: %d", pad, p);
             }
@@ -303,8 +332,18 @@ class LocalLookupCacheTest inherits QUnit::Test {
     reusedEntries() {
         for (int pad = 0; pad < 70; ++pad) {
             for (int n = 1; n < 4; ++n) {
-                assertEq(n * 100, LocalLookupCacheTest::padCall(pad, int sub () {
+                assertEq(sprintf("a%d", n), LocalLookupCacheTest::padCall(pad, string sub () {
                     return LocalLookupCacheTest::reuse(n);
+                }), sprintf("pad %d n %d", pad, n));
+            }
+        }
+    }
+
+    ownInstances() {
+        for (int pad = 0; pad < 70; ++pad) {
+            for (int n = 1; n < 5; ++n) {
+                assertEq("12345", LocalLookupCacheTest::padCall(pad, string sub () {
+                    return LocalLookupCacheTest::ownInstance(n);
                 }), sprintf("pad %d n %d", pad, n));
             }
         }
