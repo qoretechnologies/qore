@@ -589,7 +589,20 @@ protected:
     //! the parse define value of a runtime-dependent builtin in code compiled ahead of time
     QoreValue runtime_compiled_define{};
 
+#ifdef DEBUG
+    //! the value of dbg_live while the entry exists
+    static constexpr uint64_t DbgLive = 0x436f6e7374456e74ULL;
+    //! DbgLive while the entry exists: a reference that reads the entry after it was deleted fails an assertion
+    //! (RuntimeConstantRefNode::assertLive()), also when its memory has not been reused (qore#8590); the last member,
+    //! so that the allocator's bookkeeping in a freed block does not overwrite it
+    uint64_t dbg_live = DbgLive;
+#endif
+
     DLLLOCAL ~ConstantEntry() {
+#ifdef DEBUG
+        // a volatile store: it must not be removed as a store to an object that is being deleted
+        *static_cast<volatile uint64_t*>(&dbg_live) = 0;
+#endif
         assert(!rt_retired);
         assert(saved_val.isNothing());
         assert(aot_init_expr.isNothing());
@@ -889,6 +902,7 @@ protected:
     }
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
+        assertLive();
         if (ce->getDomain() && !ce->checkRuntimeDomain(xsink)) {
             return QoreValue();
         }
@@ -989,6 +1003,11 @@ protected:
     DLLLOCAL ~RuntimeConstantRefNode() {
     }
 
+    //! a debug build checks that the entry still exists when the reference is read (qore#8590)
+    DLLLOCAL void assertLive() const {
+        assert(ce->dbg_live == ConstantEntry::DbgLive);
+    }
+
 public:
     DLLLOCAL RuntimeConstantRefNode(const QoreProgramLocation* loc, ConstantEntry* n_ce) : ParseNode(loc,
             NT_RTCONSTREF, true, false), ce(n_ce) {
@@ -1009,6 +1028,7 @@ public:
     }
 
     DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const {
+        assertLive();
         if (ce->saved_val_set) {
             ConstantEntry::acquireRuntimeValue();
             return ce->saved_val.getAsString(str, foff, xsink);
@@ -1041,6 +1061,7 @@ public:
     }
 
     DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const {
+        assertLive();
         if (ce->saved_val_set) {
             ConstantEntry::acquireRuntimeValue();
             return ce->saved_val.getAsString(del, foff, xsink);

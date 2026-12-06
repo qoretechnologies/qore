@@ -1129,7 +1129,10 @@ void ConstantReleaseList::retire(ConstantEntry* ce) {
         entries.push_back(ce);
     } catch (std::bad_alloc&) {
         // the entry has no values any more; deleting it now only exposes it to a destructor run by the release of
-        // the values, which is the order before qore#8590
+        // the values, which is the order before qore#8590; it is not found by name any more (no allocation)
+        released.erase(std::remove_if(released.begin(), released.end(),
+            [ce](const std::pair<const ConstantList*, ConstantEntry*>& i) { return i.second == ce; }),
+            released.end());
         delete ce;
     }
 }

@@ -18,9 +18,9 @@ that use them, and where the teardown can still wait for ever.  The code is in `
    a class of the Program called from a Program sharing the class); no thread but this one can enter it afterwards,
    except a thread that is in it, whose nested calls into it the teardown waits for as well
    (`qore_program_private::canEnterIntern()`);
-4. deletes the objects that its constants hold (#6791, qore#8590), while all of its data is there; this comes after
-   the cleanup callback and after `ptid` is set, so only this thread runs then (before qore#8590, the objects that
-   only a constant held were destroyed with the constants, before the callback);
+4. deletes the objects of its own classes that its constants hold and that something else holds too (#6791), while
+   all of its data is there; this comes after the cleanup callback and after `ptid` is set, so only this thread runs
+   then;
 5. deletes the data: thread resources, the exec-class object, saved objects, opaque targets, local and global
    variables, then the constants, the namespaces (which release the values of the static class variables, see
    below), the code.
@@ -32,19 +32,22 @@ constants hold do not run then either (before qore#8590, the constants were clea
 The constants outlive every destructor run by the release of the variables: the code refers to a constant whose
 value is made at run time (`RuntimeConstantRefNode`, which holds the `ConstantEntry`), and a destructor that read
 such a constant after the constants were cleared read a freed entry (qore#8590,
-`examples/test/qore/vars/constant-teardown-destructors.qtest`).  The objects held by the constants are deleted before
-the variables (`collectOwnedConstantObjects()` visits the values of the constants, which are left intact: their lists,
-hashes and closures, whose captured variables and receiver it visits, and `deleteOwnedConstantObjects()` deletes
-them), so their destructors run in a Program whose data is all there: first the objects that only a constant holds,
-of any class and in the order of the constants (releasing the constants destroyed them at this point before), then
-the objects of the Program's own classes that something else holds too (#6791; `module-teardown.qtest` checks the
-order); the constants that hold them are released after the variables.  `del()` keeps the same order for a Program
-that never ran `waitForTerminationAndClear()`.
+`examples/test/qore/vars/constant-teardown-destructors.qtest`).  The constants' values are released after the
+variables like any other value: releasing a constant drops its reference and deletes no object, so an object that only
+a constant holds is destroyed then (before qore#8590, with the constants, before the cleanup callback), and an object
+that a variable holds too, directly or through a list, hash or closure that a constant shares with a variable, stays
+until the variable is released.  The reference count of an object cannot tell that only a constant holds it, so no
+object is deleted for that reason (`teardown.q` has an object in a constant's list held by a global, the receiver of
+a constant's closure held by a class static variable, and a captured variable that a constant's closure shares with
+a closure held by a global, whose destructors run after a top-level local reads them).  Only the objects of the
+Program's own classes that the constants hold and that something else holds too are deleted before the variables
+(#6791; `collectOwnedConstantObjects()` visits the constants' lists and hashes, and `deleteOwnedConstantObjects()`
+deletes them, so their destructors run in a Program whose data is all there; `module-teardown.qtest` checks the
+order).  `del()` keeps the same order for a Program that never ran `waitForTerminationAndClear()`.
 
-Releasing the constants can still run destructors: of the objects that the collection does not see (an object in a
-queue or in another builtin object, a value that a constant retired, an object that a variable's destructor stored
-in a constant's value) or that something else held until the variables were released.  Such a destructor can read a
-constant as well, also one released before it, so the entries of the constants are deleted only after all of their
+Releasing the constants runs the destructors of the objects whose last reference they hold: the objects that only
+the constants hold, of any class, and those that something else held until the variables were released.  Such a
+destructor can read a constant as well, also one released before it, so the entries of the constants are deleted only after all of their
 values are released (`ConstantReleaseList`, which `ConstantList::clear()` moves the values and the entries to): a
 constant released before reads as no value (`ConstantEntry::released`; no initializer runs for it, such as the first
 read of a lazily initialized AOT constant), never as a freed entry.  Code compiled ahead of time resolves a

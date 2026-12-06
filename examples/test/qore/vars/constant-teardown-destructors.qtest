@@ -32,9 +32,12 @@ class ConstantTeardownDestructorsTest inherits QUnit::Test {
     public {
         #! the lines that the script prints, sorted (the variables are released in no fixed order)
         const Expected = (
+            "captured variable shared with a global's closure: captured",
             "child global: ok",
             "class static: ok",
+            "closure receiver held by a static: receiver",
             "constant closure: ok",
+            "constant list held by a global: list",
             "constant object: ok",
             "constant queue: ok",
             "first read: class constant released, namespace constant released, top-level constant released, "

@@ -88,10 +88,83 @@ class FirstReader {
 # a constant with a value made at parse time
 const Literal = (1, "two");
 
-# returns a closure that holds an object whose destructor reads a constant
+# a constant's list whose object a global variable holds too, through the same list
+const ProbeList = (new Probe("list"),);
+# a constant's closure bound to an object that a class static variable holds
+const Bound = make_bound();
+# a constant's closure whose captured variable a closure held by a global variable shares
+const SharedCapture = make_shared_capture();
+
+# returns a closure that holds an object whose destructor reads a constant when the constants' values are released
 code sub make_closure() {
-    Reporter r("constant closure", \Ledger::path());
+    LateReader r("constant closure");
     return string sub () { return r ? "held" : "none"; };
+}
+
+# an object that the variables below hold through a constant's value; a destructor of a top-level local uses it
+class Probe {
+    private {
+        string what;
+    }
+
+    constructor(string what) {
+        self.what = what;
+    }
+
+    string name() {
+        return what;
+    }
+
+    # returns a closure bound to this object, which it holds with a weak reference
+    code getClosure() {
+        return string sub () { return what; };
+    }
+}
+
+# prints what a check returns when the object is destroyed: a top-level local, released before the constants
+class Checker {
+    private {
+        string what;
+        code check;
+    }
+
+    constructor(string what, code check) {
+        self.what = what;
+        self.check = check;
+    }
+
+    destructor() {
+        string r;
+        try {
+            r = check();
+        } catch (hash<ExceptionInfo> ex) {
+            r = ex.err;
+        }
+        printf("%s: %s\n", what, r);
+    }
+}
+
+class Shared {
+    public {
+        # holds the object that a constant's closure is bound to
+        static *Probe Receiver;
+    }
+}
+
+# holds a closure that shares a captured variable with a constant's closure
+our *code SharedGet;
+
+# returns a closure bound to an object that a class static variable holds
+code sub make_bound() {
+    Shared::Receiver = new Probe("receiver");
+    return Shared::Receiver.getClosure();
+}
+
+# returns a closure whose captured variable a closure held by a global variable shares
+code sub make_shared_capture() {
+    Probe p("captured");
+    SharedGet = string sub () { return p.name(); };
+    return string sub () { return p.name(); };
 }
 
 # returns a builtin object holding an object whose destructor reads a constant: the objects in the queue are not seen
@@ -109,10 +182,10 @@ class Holder {
         static Reporter Static = new Reporter("class static", \Ledger::path());
         # a constant that holds an object whose destructor reads constants (#6791)
         const Held = new Reporter("constant object", string sub () { return Ledger::path() + TopName; });
-        # a constant that is the only holder of an object whose destructor reads constants
-        # its destructor runs before the variables are released
+        # a constant that is the only holder of an object: it is destroyed when the constants' values are released,
+        # after the variables (qore#8590)
         const Sole = new Reporter("sole constant object", string sub () {
-            return exists Global ? Ledger::path() + TopName : "the variables were released";
+            return exists Global ? "wrong: before the variables" : "after the variables-ok";
         });
         # a constant holding a closure that holds an object whose destructor reads a constant
         const Closure = make_closure();
@@ -135,6 +208,19 @@ our Reporter HeldRef = Holder::Held;
 
 # the queue is held by the constant and by this variable, so it is released with the constants' values
 our Queue QueueRef = Holder::Q;
+
+# holds the constant's list, and so its object
+our list<Probe> ProbeListRef = ProbeList;
+
+# the closures are called once: code compiled ahead of time can make a constant's value when it is first read
+Bound();
+SharedCapture();
+
+# top-level locals whose destructors use objects that variables hold through constants' values: they are released
+# before the global and static variables, which still hold the objects then (qore#8590)
+Checker c_list("constant list held by a global", string sub () { return ProbeListRef[0].name(); });
+Checker c_recv("closure receiver held by a static", string sub () { return Shared::Receiver.name(); });
+Checker c_cvv("captured variable shared with a global's closure", string sub () { return SharedGet(); });
 
 # a child Program, deleted here, whose global's destructor reads its constants
 {

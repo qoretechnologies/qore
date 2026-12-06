@@ -3460,28 +3460,26 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
 }
 
 namespace {
-//! collects the objects in a value of a constant, also in its lists, hashes and closures, whose destructors run
-//! before the Program's variables are released: the objects that only the constant holds, of any class, and the
-//! objects of the Program's own classes that something else holds too (#6791, qore#8590)
+//! collects the objects of the Program's own classes in a value of a constant, also in its lists and hashes, that
+//! something else holds too: they are deleted before the Program's variables are released (#6791)
+/** An object that only the constants hold is not deleted: it is destroyed when the constants' values are released,
+    after the variables, like any other value whose last reference is released then; its reference count cannot tell
+    whether only a constant holds it, as a list, hash or closure that holds it can be held by a variable too
+    (qore#8590)
+*/
 class QoreOwnedConstantObjectCollector {
 public:
-    QoreOwnedConstantObjectCollector(const QoreProgram* pgm, std::vector<QoreObject*>& sole,
-            std::vector<QoreObject*>& objs) : pgm(pgm), sole(sole), objs(objs) {
+    QoreOwnedConstantObjectCollector(const QoreProgram* pgm, std::vector<QoreObject*>& objs)
+            : pgm(pgm), objs(objs) {
     }
 
     void visit(QoreValue v) {
         switch (v.getType()) {
             case NT_OBJECT: {
                 QoreObject* o = v.get<QoreObject>();
-                if (!o->isValid() || !seen.insert(o).second) {
-                    break;
-                }
-                // an object that only the constant holds was destroyed when the constants were released, which comes
-                // after the variables now (qore#8590): it is deleted here, in the order of the constants, so that
-                // its destructor still runs before any data of the Program is released
-                if (o->reference_count() == 1) {
-                    sole.push_back(o);
-                } else if (qore_class_private::get(*o->getClass())->ownedByProgram(pgm)) {
+                if (o->reference_count() > 1 && o->isValid()
+                        && qore_class_private::get(*o->getClass())->ownedByProgram(pgm)
+                        && seen.insert(o).second) {
                     objs.push_back(o);
                 }
                 break;
@@ -3508,22 +3506,6 @@ public:
                 }
                 break;
             }
-            case NT_RUNTIME_CLOSURE: {
-                // the objects that a closure holds: its captured variables' and its receiver (qore#8590)
-                const QoreClosureBase* c = v.get<const QoreClosureBase>();
-                if (!seen.insert(c).second) {
-                    break;
-                }
-                if (QoreObject* o = c->getObject()) {
-                    visit(o);
-                }
-                if (cvv_vec_t* cvec = c->getCvec()) {
-                    for (ClosureVarValue* cvv : *cvec) {
-                        visit(cvv->val.getValue());
-                    }
-                }
-                break;
-            }
             default:
                 break;
         }
@@ -3531,8 +3513,6 @@ public:
 
 private:
     const QoreProgram* pgm;
-    //! the objects that only a constant holds
-    std::vector<QoreObject*>& sole;
     //! the objects of the Program's own classes that something else holds too
     std::vector<QoreObject*>& objs;
     //! the containers and objects visited, which constant values can share
@@ -3545,21 +3525,18 @@ void qore_program_private::collectOwnedConstantObjects() {
     // not cleared meanwhile
     std::vector<QoreValue> vals;
     qore_root_ns_private::collectConstantValues(*RootNS, vals);
-    // the objects that only a constant holds are deleted first, in the order of the constants, as when releasing
-    // the constants destroyed them before the Program's variables; then the objects that something else holds too
-    std::vector<QoreObject*> sole, shared;
-    QoreOwnedConstantObjectCollector c(pgm, sole, shared);
+    std::vector<QoreObject*> objs;
+    QoreOwnedConstantObjectCollector c(pgm, objs);
     for (QoreValue v : vals) {
         c.visit(v);
     }
-    sole.insert(sole.end(), shared.begin(), shared.end());
     // the references are taken only once nothing can fail (no allocation follows), so that none is lost if an
     // allocation above fails; the constants keep the objects meanwhile
-    for (QoreObject* o : sole) {
+    for (QoreObject* o : objs) {
         o->ref();
     }
     assert(owned_constant_objects.empty());
-    owned_constant_objects.swap(sole);
+    owned_constant_objects.swap(objs);
 }
 
 void qore_program_private::deleteOwnedConstantObjects(ExceptionSink* xsink) {
