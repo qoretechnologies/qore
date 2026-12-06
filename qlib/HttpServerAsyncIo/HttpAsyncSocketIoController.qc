@@ -1166,9 +1166,14 @@ public class HttpAsyncSocketIoController {
             } catch (hash<ExceptionInfo> ex) {
             }
         }
-        log(LoggerLevel::INFO, "Async HTTP drain started: %d connection(s) to drain, %d HTTP/2, %d idle, %d HTTP/3 "
-            "listener(s)", drain_conns.getCount(), snap.h2ops.size(), snap.idle_socks.size() + snap.fused_socks.size(),
-            h3_socks.size());
+        # the drain has started: a logger that fails does not keep it from stopping the accepts and draining the
+        # connections (qore#8731)
+        try {
+            log(LoggerLevel::INFO, "Async HTTP drain started: %d connection(s) to drain, %d HTTP/2, %d idle, %d HTTP/3 "
+                "listener(s)", drain_conns.getCount(), snap.h2ops.size(),
+                snap.idle_socks.size() + snap.fused_socks.size(), h3_socks.size());
+        } catch () {
+        }
         # stop accepting: the accept operations of the TCP listeners are canceled, and none is submitted again; then
         # the listening sockets are closed, so that a client that connects now is refused at once instead of waiting
         # in the backlog for the end of the drain (the listener's own stop closes it again, which does nothing)
@@ -2128,7 +2133,12 @@ public class HttpAsyncSocketIoController {
         }
         # released outside the lock: their destructors decrement the Counters of the drains
         h3_listener_tokens = ();
-        log(LoggerLevel::INFO, "Async HTTP controller stopping: closing %d connection(s)", conn_keys.size());
+        # the stop has been claimed and the listeners and connections removed: a logger that fails does not keep it
+        # from canceling the operations and closing the connections (qore#8731)
+        try {
+            log(LoggerLevel::INFO, "Async HTTP controller stopping: closing %d connection(s)", conn_keys.size());
+        } catch () {
+        }
         foreach int timer_id in (delayed_response_timer_ids) {
             try {
                 controller.cancelTimer(timer_id);
@@ -4115,8 +4125,13 @@ public class HttpAsyncSocketIoController {
                 snap = takeDrainSnapshotUnlocked(lds, lds.drain_conns);
             }
         }
-        log(LoggerLevel::INFO, "Async HTTP drain of listener %y started: %d connection(s) to drain", lhash,
-            h3 ? 1 : snap.keys.size());
+        # the drain of the listener has started: a logger that fails does not keep it from draining the listener's
+        # connections (qore#8731)
+        try {
+            log(LoggerLevel::INFO, "Async HTTP drain of listener %y started: %d connection(s) to drain", lhash,
+                h3 ? 1 : snap.keys.size());
+        } catch () {
+        }
         if (snap) {
             startSnapshotDrain(snap);
         }
@@ -4322,7 +4337,11 @@ public class HttpAsyncSocketIoController {
                 remove conn_states{uh};
             }
         }
-        log(LoggerLevel::INFO, "Async HTTP listener %y: closing %d connection(s)", lhash, conns.size());
+        # the connections have been removed: a logger that fails does not keep them from being closed (qore#8731)
+        try {
+            log(LoggerLevel::INFO, "Async HTTP listener %y: closing %d connection(s)", lhash, conns.size());
+        } catch () {
+        }
         bool h3 = (linfo.http_version == HttpVersionMode::H3);
         # the operation of an HTTP/3 listener, which has its sessions
         if (h3 && linfo.h3op) {

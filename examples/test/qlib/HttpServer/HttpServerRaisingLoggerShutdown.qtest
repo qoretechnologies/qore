@@ -1,0 +1,289 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+/*  qore#8731: a logger that raises an exception on the async I/O controller's message of a drain or a stop does not
+    cut the drain or the stop off part-way: the logger's error is dropped, and the drain or the stop runs to completion
+    (the accepts are canceled, the listening sockets and the connections are closed, the drain ends), for:
+    - the drain of the server (HttpAsyncSocketIoController::startDrain())
+    - the stop of the controller (HttpAsyncSocketIoController::stop())
+    - the drain of a listener (HttpAsyncSocketIoController::startListenerDrain())
+    - the close of the connections of a listener (HttpAsyncSocketIoController::closeListenerConnections())
+*/
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%exec-class HttpServerRaisingLoggerShutdownTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! an appender that raises an error on the messages that match a pattern, after it has recorded them, as an
+#! application's appender that fails can
+class RaisingCapture inherits LoggerAppenderWithLayout {
+    public {
+        #! the pattern of the messages on which the appender raises; none: it raises on no message
+        *string raise_pattern;
+        #! the messages on which the appender raised
+        Queue raised();
+        #! the other messages
+        Queue messages();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        *string pattern = raise_pattern;
+        if (pattern && regex(params, pattern)) {
+            raised.push(params);
+            throw "APPENDER-ERROR", "the appender fails";
+        }
+        messages.push(params);
+    }
+
+    #! returns the messages other than those on which the appender raised that match the given pattern
+    list<string> getMessages(string pattern) {
+        list<string> rv = ();
+        while (!messages.empty()) {
+            string msg = messages.get();
+            if (regex(msg, pattern)) {
+                push rv, msg;
+            }
+        }
+        return rv;
+    }
+}
+
+#! answers every request
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+#! a server that gives the test the async I/O controller's drain of a listener
+class DrainServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    #! starts the drain of the listener with the given ID with the async I/O controller; see
+    #! HttpAsyncSocketIoController::startListenerDrain()
+    bool startListenerDrain(int id) {
+        return asyncIo.startListenerDrain(listeners{id}, HangGuard);
+    }
+
+    #! waits for the drain of the listener with the given ID; see HttpAsyncSocketIoController::waitListenerDrain()
+    bool waitListenerDrain(int id) {
+        return asyncIo.waitListenerDrain(listeners{id});
+    }
+}
+
+class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpServerRaisingLoggerShutdown", "1.0") {
+        addTestCase("a logger that fails on the message of the server's drain does not cut the drain or the stop off",
+            \serverDrainTest());
+        addTestCase("a logger that fails on the message of the controller's stop does not cut the stop off",
+            \controllerStopTest());
+        addTestCase("a logger that fails on the message of a listener's drain does not cut the drain off",
+            \listenerDrainTest());
+        addTestCase("a logger that fails on the message of the close of a listener's connections does not keep "
+            "them open", \listenerCloseTest());
+        set_return_value(main());
+    }
+
+    #! the drain of the server: stop() drains the connections, closes the listening sockets and returns without an
+    #! error (qore#8731)
+    serverDrainTest() {
+        hash<auto> s = startServer(2, HangGuard);
+        DrainServer srv = s.server;
+        RaisingCapture cap = s.capture;
+        on_exit {
+            remove cap.raise_pattern;
+            srv.stopImmediate();
+        }
+        Socket idle = openIdle(s.ports[0]);
+
+        cap.raise_pattern = "^Async HTTP drain started:";
+        *hash<ExceptionInfo> err;
+        try {
+            srv.stop();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", err ? sprintf("%s: %s", err.err, err.desc) : "", "stop() returns without an error");
+        assertEq(1, cap.raised.size(), "the logger was called on the drain's message, and raised");
+        assertRegex("^Async HTTP drain started:", cap.raised.get(), "the logger raised on the drain's message");
+        assertEq({}, srv.getListeners(), "the server lists no listener");
+        assertEq("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the first listening socket is closed");
+        assertEq("SOCKET-CONNECT-ERROR", get(s.ports[1]), "the second listening socket is closed");
+        assertRegex("^SOCKET-(CLOSED|RECV-ERROR)$", readError(idle), "the idle connection is closed");
+        assertEq((), cap.getMessages("APPENDER-ERROR"), "the logger's error is not logged as an error of the stop");
+    }
+
+    #! the stop of the async I/O controller: stopImmediate() closes the connections, and returns (qore#8731)
+    controllerStopTest() {
+        hash<auto> s = startServer(2, 0s);
+        DrainServer srv = s.server;
+        RaisingCapture cap = s.capture;
+        on_exit {
+            remove cap.raise_pattern;
+            srv.stopImmediate();
+        }
+        Socket idle = openIdle(s.ports[0]);
+
+        cap.raise_pattern = "^Async HTTP controller stopping:";
+        *hash<ExceptionInfo> err;
+        try {
+            srv.stopImmediate();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", err ? sprintf("%s: %s", err.err, err.desc) : "", "stopImmediate() returns without an error");
+        assertEq(1, cap.raised.size(), "the logger was called on the stop's message, and raised");
+        assertRegex("^Async HTTP controller stopping: closing 1 connection", cap.raised.get(),
+            "the logger raised on the stop's message");
+        assertEq({}, srv.getListeners(), "the server lists no listener");
+        assertEq("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the first listening socket is closed");
+        assertEq("SOCKET-CONNECT-ERROR", get(s.ports[1]), "the second listening socket is closed");
+        assertRegex("^SOCKET-(CLOSED|RECV-ERROR)$", readError(idle), "the idle connection is closed");
+        assertEq((), cap.getMessages("APPENDER-ERROR"), "the logger's error is not logged as an error of the stop");
+    }
+
+    #! the drain of a listener: the drain starts, closes the listener's idle connection and ends; the listener's stop
+    #! then removes it, and the other listener serves on (qore#8731)
+    listenerDrainTest() {
+        hash<auto> s = startServer(2, HangGuard);
+        DrainServer srv = s.server;
+        RaisingCapture cap = s.capture;
+        on_exit {
+            remove cap.raise_pattern;
+            srv.stopImmediate();
+        }
+        int id = s.ids[0];
+        Socket idle = openIdle(s.ports[0]);
+
+        cap.raise_pattern = "^Async HTTP drain of listener ";
+        *hash<ExceptionInfo> err;
+        bool started;
+        try {
+            started = srv.startListenerDrain(id);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", err ? sprintf("%s: %s", err.err, err.desc) : "",
+            "the drain of the listener starts without an error");
+        assertTrue(started, "the drain of the listener runs");
+        assertEq(1, cap.raised.size(), "the logger was called on the drain's message, and raised");
+        assertRegex("^Async HTTP drain of listener .* started: 1 connection", cap.raised.get(),
+            "the logger raised on the drain's message");
+        # the drain closes the idle connection at once: the drain ends (the hang guard is the drain timeout only)
+        assertRegex("^SOCKET-(CLOSED|RECV-ERROR)$", readError(idle), "the drain closes the idle connection");
+        assertTrue(srv.waitListenerDrain(id), "the drain of the listener ends");
+        remove cap.raise_pattern;
+
+        srv.stopListenerID(id);
+        assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
+        assertEq("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
+        assertEq((), cap.getMessages("APPENDER-ERROR|error starting the drain"),
+            "no error of the drain is logged");
+        assertTrue(srv.getListeners().hasKey(s.ids[1]), "the other listener is still listed");
+        assertEq("HTTP/1.1 200 OK", get(s.ports[1]), "the other listener serves on");
+    }
+
+    #! the close of the connections of a listener that is stopped without a drain: its idle connection is closed, the
+    #! listener is removed, and the other listener serves on (qore#8731)
+    listenerCloseTest() {
+        hash<auto> s = startServer(2, 0s);
+        DrainServer srv = s.server;
+        RaisingCapture cap = s.capture;
+        on_exit {
+            remove cap.raise_pattern;
+            srv.stopImmediate();
+        }
+        int id = s.ids[0];
+        Socket idle = openIdle(s.ports[0]);
+
+        cap.raise_pattern = "^Async HTTP listener .*: closing \\d+ connection";
+        *hash<ExceptionInfo> err;
+        try {
+            srv.stopListenerID(id);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", err ? sprintf("%s: %s", err.err, err.desc) : "",
+            "the stop of the listener returns without an error");
+        # the stop closes the listener's connections, and again after the requests whose handlers still run
+        assertGt(0, cap.raised.size(), "the logger was called on the close's message, and raised");
+        assertRegex("^Async HTTP listener .*: closing 1 connection", cap.raised.get(),
+            "the logger raised on the close's message");
+        assertRegex("^SOCKET-(CLOSED|RECV-ERROR)$", readError(idle), "the idle connection is closed");
+        remove cap.raise_pattern;
+        assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
+        assertEq("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
+        assertEq((), cap.getMessages("APPENDER-ERROR|error closing the connections"),
+            "no error of the close is logged");
+        assertTrue(srv.getListeners().hasKey(s.ids[1]), "the other listener is still listed");
+        assertEq("HTTP/1.1 200 OK", get(s.ports[1]), "the other listener serves on");
+    }
+
+    private hash<auto> startServer(int n, timeout drain_timeout) {
+        RaisingCapture cap();
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        logger.addAppender(cap);
+        DrainServer srv(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": drain_timeout});
+        srv.setDefaultHandler("ok", new OkHandler());
+        srv.waitForAsyncIo();
+        list<int> ids;
+        list<int> ports;
+        for (int i = 0; i < n; ++i) {
+            hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+            ids += h.id;
+            ports += h.port;
+        }
+        srv.waitForAsyncIo();
+        return {"server": srv, "capture": cap, "ids": ids, "ports": ports};
+    }
+
+    #! returns a keep-alive connection to the given port that has been answered a request, and is idle
+    private Socket openIdle(int port) {
+        Socket s();
+        s.connect(sprintf("127.0.0.1:%d", port), HangGuard);
+        s.sendHTTPMessage("GET", "/", "1.1", {"Host": "localhost"});
+        hash<auto> resp = s.readHTTPHeader(HangGuard);
+        assertEq(200, resp.status_code, "the request on the keep-alive connection is answered");
+        assertEq("ok", s.recv(resp."content-length".toInt(), HangGuard), "the response body is received");
+        return s;
+    }
+
+    #! returns the error of a read of a connection that the server closed (the timeout is a hang guard only)
+    private string readError(Socket s) {
+        try {
+            string r = s.recv(1, HangGuard);
+            return sprintf("DATA: %y", r);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! returns the start of the response to a request, or the error of the connection
+    private string get(int port) {
+        Socket s();
+        try {
+            s.connect(sprintf("127.0.0.1:%d", port), HangGuard);
+            s.send("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+            # a closed connection ends the read (hang guard only)
+            string r = s.recv(-1, HangGuard);
+            return r.substr(0, 15);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
