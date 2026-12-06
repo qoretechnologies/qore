@@ -19,14 +19,14 @@
 /** In the JIT, big() and flat() have more edges into their merged exits than the threshold
     (QoreIRToLLVM::DefaultExitFrameSlotEdges), so the allocas that their merged exits read are slots of their cleanup
     frames (QoreIRToLLVM::finalizeExitFrameSlots()): a few in big(), whose exits release most of what they hold
-    through the tables of its handlers, and the temporaries that flat()'s exits release inline (flat() has no handler and few exits, so its exits release its temporaries inline rather
-    than through tables); with qcc, flat() does when it is optimized (--big-fn-threshold=0).  They throw from
-    statements whose temporaries are released inline, from a call given a local by reference and from a call given a
-    boxed float; big() also from an object local's block and from a try block whose catch block rethrows, and it
-    returns from a block with an \c on_exit handler and through its own \c on_exit, \c on_error and \c on_success
-    handlers; flat() returns from its middle with an object local.  Objects log their destruction: the output, the
-    order of the destructors included, is that of the AST interpreter in every execution mode and with qcc -O0 and
-    -O3.
+    through the tables of its handlers, and the temporaries that flat()'s exits release inline (flat() has no
+    handler and few exits, so its exits release its temporaries inline rather than through tables); with qcc,
+    flat() does when it is optimized (--big-fn-threshold=0).  They throw from statements whose temporaries are
+    released inline, from a call given a local by reference and from a call given a boxed float; big() also from an
+    object local's block and from a try block whose catch block rethrows, and it returns from a block with an
+    \c on_exit handler and through its own \c on_exit, \c on_error and \c on_success handlers; flat() returns from
+    its middle with an object local.  Objects log their destruction: the output, the order of the destructors
+    included, is that of the AST interpreter in every execution mode and with qcc -O0 and -O3.
 */
 class JITCleanupFrameExitSlotsUnwindTest inherits QUnit::Test {
     public {

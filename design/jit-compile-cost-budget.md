@@ -263,9 +263,10 @@ alloca.
 Every exception check of a function branches to its merged exit, which releases the temporaries released inline at
 the exits and the boxed-local cleanup values. As allocas, SROA promoted them into PHIs with an incoming value for each
 edge of the exit (PHI incoming values, one per predecessor of the optimized exit, nearly all the constant 0: 2063
-to 8063 in the rtstack functions of 200 to 800 statements, 999 to 3999 in the calls functions), and x86-64's register coalescer is quadratic in those: for each copy of the constant that PHI
-elimination puts in a predecessor, `reMaterializeTrivialDef()` calls `updateRegDefsUses()`, which walks every def and
-use of the PHI's register (65092 calls and 525 million operand visits, 44.6% of llc's instructions for rtstack-800).
+to 8063 in the rtstack functions of 200 to 800 statements, 999 to 3999 in the calls functions), and x86-64's register
+coalescer is quadratic in those: for each copy of the constant that PHI elimination puts in a predecessor,
+`reMaterializeTrivialDef()` calls `updateRegDefsUses()`, which walks every def and use of the PHI's register (65092
+calls and 525 million operand visits, 44.6% of llc's instructions for rtstack-800).
 aarch64 copies zero from `xzr`, which is not rematerialized. Above `DefaultExitFrameSlotEdges` (256) edges into the
 merged exit, those allocas are slots of the cleanup frame (`QoreIRToLLVM::finalizeExitFrameSlots()`, see the cleanup
 frame in [`qore-jit-aot-current-state.md`](qore-jit-aot-current-state.md)), which the optimizer does not promote, so
