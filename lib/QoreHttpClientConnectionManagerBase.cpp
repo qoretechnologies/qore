@@ -184,31 +184,19 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
                 return;
             }
             proxy_host = hostport.substr(1, close - 1);
-            // the address must be an IPv6 address; a zone is given after "%25" (RFC 6874) or after a raw '%', as
-            // format_url_host() writes it, and it is kept in the host after a single '%' ("fe80::1%eth0"); it must
-            // not be empty (qore#8674)
+            // the address must be an IPv6 address; a zone after the first '%' is taken verbatim and kept in the host
+            // ("fe80::1%eth0"), as parse_url() and format_url_host() take it, and it must not be empty; the RFC 6874
+            // "%25" delimiter is not decoded, since "%251" is the zone "251" for them (qore#8789) (qore#8674)
             {
                 size_t pct = proxy_host.find('%');
                 std::string addr = proxy_host.substr(0, pct);
-                std::string zone;
-                bool ok = true;
-                if (pct != std::string::npos) {
-                    size_t zone_start = pct + 1;
-                    if (!proxy_host.compare(zone_start, 2, "25")) {
-                        zone_start += 2;
-                    }
-                    zone = proxy_host.substr(zone_start);
-                    // the characters of a zone are not checked: it only reaches getaddrinfo(), which fails cleanly
-                    ok = !zone.empty();
-                }
+                // the characters of a zone are not checked: it only reaches getaddrinfo(), which fails cleanly
+                bool ok = pct == std::string::npos || pct + 1 < proxy_host.size();
                 struct in6_addr in6;
                 if (!ok || inet_pton(AF_INET6, addr.c_str(), &in6) != 1) {
                     xsink->raiseException("HTTPCLIENT-OPTION-ERROR",
                         "invalid IPv6 address literal in the proxy URL");
                     return;
-                }
-                if (pct != std::string::npos) {
-                    proxy_host = addr + '%' + zone;
                 }
             }
             if (close + 1 < hostport.size()) {

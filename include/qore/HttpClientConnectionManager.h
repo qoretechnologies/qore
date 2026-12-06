@@ -185,10 +185,11 @@ public:
         //!
         //! The form is [scheme://]host[:port][/path][?query][#fragment]: the scheme is http or https (case
         //! insensitive); without one, the proxy is reached with plain HTTP.  An IPv6 address literal is given in
-        //! brackets ("http://[::1]:3128"), optionally with a zone after "%25" (RFC 6874: "http://[fe80::1%25eth0]") or
-        //! after a raw '%' ("http://[fe80::1%eth0]", as Util::format_url_host() writes it); both are kept in the host
-        //! as "fe80::1%eth0".  The port defaults to 80 for http and 443 for https, and the path, query and fragment are
-        //! ignored.  User information ("user:pass@") is not accepted; the proxy credentials are given in
+        //! brackets ("http://[::1]:3128"), optionally with a zone after a single '%' delimiter
+        //! ("http://[fe80::1%eth0]"), which is taken verbatim and kept in the host, as parse_url() and
+        //! Util::format_url_host() take it; the RFC 6874 "%25" delimiter is not decoded ("[fe80::1%25eth0]" gives the
+        //! zone "25eth0"; see qore#8789).  The port defaults to 80 for http and 443 for https, and the path, query and
+        //! fragment are ignored.  User information ("user:pass@") is not accepted; the proxy credentials are given in
         //! proxy_authorization.  The constructor raises HTTPCLIENT-OPTION-ERROR for a scheme other than http or https,
         //! an '@' in the authority, an empty host, brackets that do not hold an IPv6 address (checked with inet_pton())
         //! or that hold an empty zone, a host with more than one colon outside brackets (an IPv6 address without

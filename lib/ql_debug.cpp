@@ -28248,13 +28248,15 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             {"http://[::1]", "::1", 80},
             {"https://[2001:db8::1]", "2001:db8::1", 443},
             {"http://[2001:db8::1]:8080/path", "2001:db8::1", 8080},
-            // a zone after "%25" (RFC 6874) or after a raw '%' (as format_url_host() writes it) is kept in the
-            // host after a single '%' (qore#8674)
-            {"http://[fe80::1%25eth0]:3128", "fe80::1%eth0", 3128},
+            // a zone after the first '%' is taken verbatim, as parse_url() and format_url_host() take it: the RFC
+            // 6874 "%25" delimiter is not decoded, since "%251" is the numeric zone 251 for them (qore#8789,
+            // qore#8674)
             {"http://[fe80::1%eth0]:3128", "fe80::1%eth0", 3128},
-            {"https://[fe80::1%25en0]/p", "fe80::1%en0", 443},
             {"http://[fe80::1%2]", "fe80::1%2", 80},
-            {"http://[fe80::1%252]", "fe80::1%2", 80},
+            {"http://[fe80::1%251]", "fe80::1%251", 80},
+            {"http://[fe80::1%25]:3128", "fe80::1%25", 3128},
+            {"https://[fe80::1%25eth0]/p", "fe80::1%25eth0", 443},
+            {"http://[fe80::1%eth%0]", "fe80::1%eth%0", 80},
         };
         int i = 0;
         for (auto& tc : ok_cases) {
@@ -28286,8 +28288,9 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             {"http://[::1]3128", "invalid IPv6 address literal"},
             {"http://[]:3128", "invalid IPv6 address literal"},
             {"http://[]", "invalid IPv6 address literal"},
-            {"http://[fe80::1%25]", "invalid IPv6 address literal"},
-            {"http://[fe80::1%25]:3128", "invalid IPv6 address literal"},
+            {"http://[fe80::1%]", "invalid IPv6 address literal"},
+            {"http://[fe80::1%]:3128", "invalid IPv6 address literal"},
+            {"http://[%eth0]", "invalid IPv6 address literal"},
             {"http://[::1]:", "has an invalid port"},
         };
         int i = 0;
