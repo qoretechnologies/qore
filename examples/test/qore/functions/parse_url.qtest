@@ -16,6 +16,7 @@ public class parseUrlTest inherits QUnit::Test {
         addTestCase("slash test", \slashTest());
         addTestCase("Test 1", \test());
         addTestCase("port test", \portTest());
+        addTestCase("high-byte (>= 0x80) URL components test", \highByteComponentsTest());
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
@@ -299,5 +300,104 @@ public class parseUrlTest inherits QUnit::Test {
             assertEq("PARSE-URL-ERROR", ex.err);
             assertRegex("invalid port.*between.*0.*65535", ex.desc);
         }
+    }
+
+    private highByteComponentsTest() {
+        # Issue #8733: bytes >= 0x80 in every URL component must not trigger <ctype.h> signed-char UB
+        # 1. High bytes in host, userinfo, path, query, fragment (UTF-8 and raw ISO-8859-1 0x80..0xff)
+        list<hash<auto>> valid_cases = (
+            {
+                "name": "UTF-8 host with port and path",
+                "url": "http://m\u00fcnchen.example.com:8080/path",
+                "exp": <UrlInfo>{"protocol": "http", "host": "m\u00fcnchen.example.com", "port": 8080, "path": "/path"},
+            },
+            {
+                "name": "UTF-8 userinfo, host, path, query, fragment",
+                "url": "https://\u00fcser:p\u00e4ss@caf\u00e9.example:8443/na\u00efve?q=\u00fcber#s\u00e9ct",
+                "exp": <UrlInfo>{
+                    "protocol": "https",
+                    "username": "\u00fcser",
+                    "password": "p\u00e4ss",
+                    "host": "caf\u00e9.example",
+                    "port": 8443,
+                    "path": "/na\u00efve?q=\u00fcber#s\u00e9ct",
+                },
+            },
+            {
+                "name": "raw 0x80 and 0xff bytes in host (ISO-8859-1)",
+                "url": ("http://" + <80ff>.toString("ISO-8859-1") + ".example:80/p"),
+                "exp": <UrlInfo>{
+                    "protocol": "http",
+                    "host": <80ff>.toString("ISO-8859-1") + ".example",
+                    "port": 80,
+                    "path": "/p",
+                },
+            },
+            {
+                "name": "file:/// with high-byte drive candidate (line 193 isalpha)",
+                "url": "file:///\u00e9:/dir/file",
+                "exp": <UrlInfo>{"protocol": "file", "path": "/\u00e9:/dir/file"},
+            },
+            {
+                "name": "file:///c: followed by high byte (line 193 isdigit)",
+                "url": "file:///c:\u00e9/dir",
+                "exp": <UrlInfo>{"protocol": "file", "path": "c:\u00e9/dir"},
+            },
+            {
+                "name": "schemeless c: followed by high byte (line 207 isdigit)",
+                "url": "c:\u00e9/dir",
+                "exp": <UrlInfo>{"path": "c:\u00e9/dir"},
+            },
+            {
+                "name": "high-byte scheme",
+                "url": "h\u00e9llo://host:80/p",
+                "exp": <UrlInfo>{"protocol": "h\u00e9llo", "host": "host", "port": 80, "path": "/p"},
+            },
+        );
+        foreach hash<auto> c in (valid_cases) {
+            assertEq(c.exp, parse_url(c.url), c.name);
+        }
+
+        # Schemeless high-byte drive candidate (line 207 isalpha): not a Windows drive letter, so ':' starts an empty port
+        {
+            bool threw = False;
+            try {
+                parse_url("\u00e9:/dir");
+            } catch (hash<ExceptionInfo> ex) {
+                threw = True;
+                assertEq("PARSE-URL-ERROR", ex.err, "schemeless high-byte drive candidate error code");
+                assertRegex("invalid empty port specification", ex.desc, "schemeless high-byte drive candidate desc");
+            }
+            assertTrue(threw, "schemeless high-byte drive candidate threw");
+        }
+
+        # 2. High bytes in port (line 330 isdigit) — must raise PARSE-URL-ERROR cleanly
+        list<hash<auto>> bad_port_cases = (
+            {"name": "UTF-8 byte in port", "url": "http://localhost:80\u00e9"},
+            {"name": "leading UTF-8 byte in port", "url": "http://localhost:\u00e9"},
+            {"name": "raw 0x80 in port (ISO-8859-1)", "url": "http://localhost:80" + <80>.toString("ISO-8859-1")},
+            {"name": "raw 0xfe in port (ISO-8859-1)", "url": "http://localhost:80" + <fe>.toString("ISO-8859-1")},
+            {"name": "raw 0xff (EOF) in port (ISO-8859-1)", "url": "http://localhost:80" + <ff>.toString("ISO-8859-1")},
+            {"name": "UTF-8 host and high-byte port", "url": "http://m\u00fcnchen.example:80\u00e9/path"},
+        );
+        foreach hash<auto> c in (bad_port_cases) {
+            bool threw = False;
+            try {
+                parse_url(c.url);
+            } catch (hash<ExceptionInfo> ex) {
+                threw = True;
+                assertEq("PARSE-URL-ERROR", ex.err, c.name + " error code");
+                assertTrue(ex.desc.find("invalid non-numeric character in the port specification") >= 0,
+                    c.name + " desc");
+            }
+            assertTrue(threw, c.name + " threw");
+        }
+
+        # 3. Legacy parseURL() wrapper with high-byte host and invalid high-byte port
+        hash<auto> legacy_ok = parseURL("http://m\u00fcnchen.example.com:8080/path");
+        assertEq("m\u00fcnchen.example.com", legacy_ok.host);
+        assertEq(8080, legacy_ok.port);
+        # Legacy parseURL() returns NOTHING on invalid high-byte port (does not throw)
+        assertNothing(parseURL("http://localhost:80\u00e9"));
     }
 }
