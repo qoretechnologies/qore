@@ -48522,16 +48522,16 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     header or a part of its body, or for HTTP/1.1 the end of the response of a protocol switch, after which the
     connection keeps the request) and released its lock, before it delivers it (qore#8552);
     \c "h3-end-unclaimed": an HTTP/3 client poll operation read the end of a stream whose request has ended already
-    (with an error or a cancellation) and released the stream (with a release Counter of 0, it only reports it;
-    qore#8527)
+    (with an error or a cancellation) and released the stream (the polling thread, within its poll pass: to be armed
+    only with a release Counter of 0, so that it only reports it; qore#8527)
     @param reached decremented when a thread reaches the point
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
-    \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read" and
-    \c "stream-end-dispatched", \c "stream-end-close" and \c "continue-poll" points, and the server poll operation
-    of the \c "server-abort-inner", \c "server-abort-wait" and \c "server-shutdown-notice" points, and the client
-    poll operation of the \c "h1-io-dispatch" and \c "h2-io-dispatch" points (the object is compared, not
-    referenced)
+    \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read",
+    \c "stream-end-dispatched", \c "stream-end-close", \c "continue-poll" and \c "h3-end-unclaimed" points, the
+    server poll operation of the \c "server-abort-inner", \c "server-abort-wait" and \c "server-shutdown-notice"
+    points, and the client poll operation of the \c "h1-io-dispatch" and \c "h2-io-dispatch" points (the object is
+    compared, not referenced)
 
     @throw DBG-ARGUMENT-ERROR unknown point, or the point is already armed
 */
@@ -48635,7 +48635,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     // report-only points run on the I/O thread or under a lock and must never block
     if ((point == static_cast<int>(QoreDbgHttpHoldPoint::CreateWait)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::ConnectionClosed)
-            || point == static_cast<int>(QoreDbgHttpHoldPoint::ClientStreamClosed))
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::ClientStreamClosed)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::Http3EndUnclaimed))
             && release->getCount()) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): point '%s' can only report: its release "
             "Counter must be 0", name->c_str());
