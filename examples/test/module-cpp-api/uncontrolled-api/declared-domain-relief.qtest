@@ -862,8 +862,11 @@ auto sub nodom_const_read() { return NoDomRelief::const_read(); }
 auto sub caller_refl_const_read() {
     return Constant::forName(\"Qore::BuildHost\").getValue().typeCode() == NT_STRING ? \"string\" : \"not string\";
 }
-# the caller's closure that the module code calls back reads the constant with reflection: the closure is the
-# caller's code, so its read is checked against the caller's restrictions (qore#8712)
+# the caller's closure that the module code calls back reads the constant with reflection: the closure runs as the
+# caller's code, in the caller's Program, so its read is refused (qore#8712); a relief that reached the caller's code
+# would still be refused here by the check of the constant's Program, the caller's, as a reflective read of a
+# constant of the module's Program is refused by the access rule of Program values first, and a direct read by the
+# caller's parse: no read of the caller's code can show such a relief
 auto sub caller_closure_const_read() {
     return InfoRelief::call_given(string sub () {
         return Constant::forName(\"Qore::BuildHost\").getValue().typeCode() == NT_STRING ? \"string\" : \"not string\";
