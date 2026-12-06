@@ -91,6 +91,11 @@ LoggerPattern::constructor(string pattern) {
     whose pattern code restricted from external information sets are empty (see @ref sandbox_ambient_host_data)
 */
 LoggerPattern::setPattern(string pattern) {
+    // a data change of a pattern that a process-wide registration accepted (qore#7882)
+    QoreValue pv(pattern);
+    if (qore_check_registered_object_change(self, QRCK_DATA, &pv, 1, "change the pattern of", xsink)) {
+        return QoreValue();
+    }
     if (pat->setPattern(pattern, xsink)) {
         return QoreValue();
     }

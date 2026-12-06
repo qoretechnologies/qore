@@ -43,10 +43,20 @@ The stop never happens inside a store, which holds the lvalue locks.
   bit (one load and branch): the only exception to +0.
 - A write of a member of an object that is not watched: +0.  The watched bit (`WG_WATCHED`) is folded into
   `qore_object_private::write_gate`, the byte that was the `shared_object` flag, beside `WG_SHARED` and
-  `WG_PROCESS_CONSTANT` (include/qore/intern/QoreObjectIntern.h).  `checkSharedChange()`, which every member write
-  runs, tests `WG_SHARED | WG_WATCHED` with one test, as it tested the flag; `setValueIntern()` tests
-  `WG_PROCESS_CONSTANT | WG_WATCHED` with one test, as it tested `process_constant` (which stays the flag that is
-  read elsewhere; `qore_object_mark_process_constant()` sets both).  Only when a bit is set do they continue in the
+  `WG_PROCESS_CONSTANT` and the registration bits `WG_REGISTERED` and `WG_REGISTERED_PENDING`
+  (include/qore/intern/QoreObjectIntern.h).  `checkSharedChange()`, which every member write runs, tests
+  `WG_MEMBER_WRITE` (the shared, watched and registration bits) with one test, as it tested the flag;
+  `setValueIntern()` tests `WG_PROCESS_CONSTANT | WG_MEMBER_WRITE` with one test, as it tested `process_constant`
+  (which stays the flag that is read elsewhere; `qore_object_mark_process_constant()` sets both).  A write of a
+  watched member of a shared or registered object is noted first and then decided by the rules of a shared or
+  registered object; the end of a watch clears only `WG_WATCHED`.  What host code stores in a registered object is
+  marked by a walk between the note and the store, with no lock held (`setValueIntern()`, the merges); code that the
+  walk runs (a destructor of a value whose last reference it released) can have a debugger event that compares the
+  noted watches before the store, so the write is noted again for the writing thread after the walk
+  (`noteWatchedWriteAfterWalk()`; the record for the other Programs is made once, from the first note).  The write
+  of an lvalue walks with the object's lock held, where no code runs.  A change of governed code of a registered
+  object whose contents are still to be read reads it first with no lock held (`completePendingForGoverned()`, for a
+  member write and for a merge), and is noted again after the read in the same way.  Only when a bit is set do they continue in the
   cold paths, which note the write (`qore_data_watch_note_object_write_pre()`) and arrange its record for the other
   Programs after the member is stored.  `takeMember()` with the C++ API makes the same test before it continues in the
   path that arranges the record.

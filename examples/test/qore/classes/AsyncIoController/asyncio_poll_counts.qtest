@@ -1,0 +1,89 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The poll counts of the I/O threads in AsyncIoController::getInfo(): the keys polls and immediate_polls of each
+# thread (qoretechnologies/qore#7641)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class AsyncIoPollCountsTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! The number of timers that the test runs one after another
+const TimerCount = 5;
+
+class AsyncIoPollCountsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("AsyncIoPollCounts", "1.0") {
+        addTestCase("the keys of the poll counts", \testKeys());
+        addTestCase("an idle I/O thread polls at most once for each getInfo()", \testIdle());
+        addTestCase("each timer adds a poll", \testTimers());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the I/O threads run once a timer has run
+        Queue q();
+        AsyncIoController::addTimerDelay(0s, sub () { q.push(True); });
+        assertEq(True, q.get(HangGuard), "the controller runs");
+        # the release of the timer's callback and any other work of the start are done before the test cases
+        AsyncIoController::flushCallbacks();
+        assertTrue(AsyncIoController::waitForProcessing(HangGuard), "the controller processed its commands");
+    }
+
+    testKeys() {
+        list<auto> threads = AsyncIoController::getInfo().threads;
+        assertGt(0, threads.size(), "an I/O thread runs");
+        foreach hash<auto> t in (threads) {
+            assertEq(Type::Int, t.polls.type(), "polls is an integer");
+            assertEq(Type::Int, t.immediate_polls.type(), "immediate_polls is an integer");
+            assertGe(0, t.polls, "polls is not negative");
+            assertGe(t.immediate_polls, t.polls, "the immediate polls are some of the polls");
+            assertGe(0, t.immediate_polls, "immediate_polls is not negative");
+        }
+    }
+
+    testIdle() {
+        hash<string, list<int>> start = getPollCounts();
+        hash<string, list<int>> end = getPollCounts();
+        assertEq(keys start, keys end, "the same I/O threads run");
+        foreach string idx in (keys end) {
+            # the thread answered the first getInfo() and polled again, unless the command of the second came first,
+            # then answered the second
+            int polls = end{idx}[0] - start{idx}[0];
+            assertGe(0, polls, "thread " + idx + " polls: not negative");
+            assertLe(1, polls, "thread " + idx + " polled at most once for the first getInfo()");
+            assertEq(start{idx}[1], end{idx}[1], "thread " + idx + " made no immediate poll");
+        }
+    }
+
+    testTimers() {
+        hash<string, list<int>> start = getPollCounts();
+        for (int i = 0; i < TimerCount; ++i) {
+            Queue q();
+            AsyncIoController::addTimerDelay(0s, sub () { q.push(True); });
+            assertEq(True, q.get(HangGuard), "timer " + i + " ran");
+        }
+        hash<string, list<int>> end = getPollCounts();
+        int polls = 0;
+        foreach string idx in (keys end) {
+            polls += end{idx}[0] - (start{idx}[0] ?? 0);
+        }
+        # the expiry of each timer is an event that a poll returns
+        assertGe(TimerCount, polls, "each timer adds a poll");
+    }
+
+    #! Returns the poll counts of the I/O threads by thread index: [polls, immediate_polls]
+    private static hash<string, list<int>> getPollCounts() {
+        hash<string, list<int>> rv();
+        foreach hash<auto> t in (AsyncIoController::getInfo().threads) {
+            rv{t.index} = (t.polls, t.immediate_polls);
+        }
+        return rv;
+    }
+}
