@@ -1,0 +1,309 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# changes strings and binaries in loops; run by string-splice-in-place.qtest
+
+/** Each check changes a string or a binary that a sandbox made, and prints "name=how|value": "how" is "in-place" if
+    the value was changed in its own buffer, or "copied" if an operation copied it, and "value" describes the value
+    the operations made.
+
+    A value that code governed by a memory-limited sandbox allocates is charged to the sandbox until it is freed
+    (qore#5665); a copy that the host makes is not charged to the sandbox, and the sandbox's value is freed when the
+    variable releases it.  So after the operations, the sandbox's memory usage is at least the size of the value if
+    and only if every operation was made in place (see string-append-in-place-worker.qr, qore#6266).
+
+    The checks are made in a function and in the program's top-level code, which the IR runs without the optimization
+    passes of a function (qore#8695).
+*/
+
+%no-child-restrictions
+
+const SandboxCode = "%new-style
+string sub make_string(int n) {
+    return strmul(\"x\", n);
+}
+binary sub make_binary(int n) {
+    return binary(strmul(\"x\", n));
+}
+";
+
+#! the size of the value that the sandbox makes
+const Start = 10000;
+#! the number of operations of each check
+const Ops = 2000;
+
+#! a sandbox and its program
+class Sandbox {
+    public {
+        SandboxManager sm();
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+    }
+
+    constructor() {
+        sm.setMemoryLimit(64 * 1024 * 1024);
+        p.setSandboxManager(sm);
+        p.parse(SandboxCode, "sandbox");
+    }
+
+    #! returns a string that the sandbox made, which is charged to it
+    string makeString() {
+        return p.callFunction("make_string", Start);
+    }
+
+    #! returns a binary that the sandbox made, which is charged to it
+    binary makeBinary() {
+        return p.callFunction("make_binary", Start);
+    }
+
+    #! returns how the operations on a string or a binary of the sandbox were made and describes the value
+    string result(data v) {
+        string tail = v.typeCode() == NT_STRING ? v.substr(-6) : v.toString().substr(-6);
+        return sprintf("%s|%d:%s", sm.getMemoryUsage() >= v.size() ? "in-place" : "copied", v.size(), tail);
+    }
+}
+
+# splice of the end of the string, whose position the statement reads from the string (qore#8695)
+string sub check_splice_read() {
+    Sandbox sb();
+    string s = sb.makeString();
+    for (int i = 0; i < Ops; ++i) {
+        splice s, s.size() - 1;
+    }
+    return sb.result(s);
+}
+
+# the shape of qore#8695: a splice of the end of the string, then an append
+string sub check_splice_append() {
+    Sandbox sb();
+    string s = sb.makeString();
+    for (int i = 0; i < Ops; ++i) {
+        splice s, s.size() - 2;
+        s += "b";
+    }
+    return sb.result(s);
+}
+
+# a splice that replaces a character
+string sub check_splice_replace() {
+    Sandbox sb();
+    string s = sb.makeString();
+    for (int i = 0; i < Ops; ++i) {
+        splice s, s.size() - 2, 1, "c";
+    }
+    return sb.result(s);
+}
+
+string sub check_extract_read() {
+    Sandbox sb();
+    string s = sb.makeString();
+    string removed;
+    for (int i = 0; i < Ops; ++i) {
+        removed += extract s, s.size() - 1;
+    }
+    return sb.result(s) + ":" + removed.size();
+}
+
+string sub check_binary_splice_read() {
+    Sandbox sb();
+    binary b = sb.makeBinary();
+    for (int i = 0; i < Ops; ++i) {
+        splice b, b.size() - 1;
+    }
+    return sb.result(b);
+}
+
+# a variable that can hold a string or no value
+string sub check_optional_splice_read() {
+    Sandbox sb();
+    *string s = sb.makeString();
+    for (int i = 0; i < Ops; ++i) {
+        splice s, s.size() - 1;
+    }
+    return sb.result(s);
+}
+
+# a variable that can hold a string or a binary
+string sub check_data_splice_read() {
+    Sandbox sb();
+    data s = sb.makeString();
+    for (int i = 0; i < Ops; ++i) {
+        splice s, s.size() - 1;
+    }
+    return sb.result(s);
+}
+
+string sub check_softstring_append() {
+    Sandbox sb();
+    softstring s = sb.makeString();
+    for (int i = 0; i < Ops; ++i) {
+        s += "ab";
+    }
+    return sb.result(s);
+}
+
+# a softstring appended a value of another type, which is appended as its string
+string sub check_softstring_append_int() {
+    Sandbox sb();
+    softstring s = sb.makeString();
+    for (int i = 0; i < Ops; ++i) {
+        s += i % 10;
+    }
+    return sb.result(s);
+}
+
+# another variable that holds the string keeps its value
+string sub check_shared() {
+    Sandbox sb();
+    string s = sb.makeString();
+    string original = s;
+    for (int i = 0; i < Ops; ++i) {
+        splice s, s.size() - 1;
+    }
+    return sprintf("%d:%d", s.size(), original.size());
+}
+
+# a read of the string that is used after the statement changes it keeps the value it read
+string sub check_live_read() {
+    Sandbox sb();
+    string s = sb.makeString();
+    hash<auto> h;
+    for (int i = 0; i < Ops; ++i) {
+        h = {"before": s, "removed": extract s, s.size() - 1};
+    }
+    return sprintf("%d:%d:%d", h.before.size(), h.removed.size(), s.size());
+}
+
+#! returns the sizes of its arguments
+string sub sizes(string before, int size, string removed) {
+    return sprintf("%d:%d:%d", before.size(), size, removed.size());
+}
+
+# a read of the string that is passed to a call with the result of the change keeps the value it read
+string sub check_live_arg() {
+    Sandbox sb();
+    string s = sb.makeString();
+    string r;
+    for (int i = 0; i < Ops; ++i) {
+        r = sizes(s, s.size(), extract s, s.size() - 1);
+    }
+    return sprintf("%s:%d", r, s.size());
+}
+
+hash<string, code<string()>> checks = {
+    "splice-read": \check_splice_read(),
+    "splice-append": \check_splice_append(),
+    "splice-replace": \check_splice_replace(),
+    "extract-read": \check_extract_read(),
+    "binary-splice-read": \check_binary_splice_read(),
+    "optional-splice-read": \check_optional_splice_read(),
+    "data-splice-read": \check_data_splice_read(),
+    "softstring-append": \check_softstring_append(),
+    "softstring-append-int": \check_softstring_append_int(),
+    "shared": \check_shared(),
+    "live-read": \check_live_read(),
+    "live-arg": \check_live_arg(),
+};
+
+# each check is made twice: the second run of a function in tiered mode can be the IR's or native code's
+foreach hash<auto> i in (checks.pairIterator()) {
+    printf("%s=%s\n", i.key, i.value());
+    printf("%s-again=%s\n", i.key, i.value());
+}
+
+# the same checks in top-level code (qore#8695), each made twice as well
+for (int round = 0; round < 2; ++round) {
+    string suffix = round ? "-again" : "";
+    {
+        Sandbox sb();
+        string s = sb.makeString();
+        for (int i = 0; i < Ops; ++i) {
+            s += "ab";
+        }
+        printf("top-append%s=%s\n", suffix, sb.result(s));
+    }
+    {
+        Sandbox sb();
+        string s = sb.makeString();
+        for (int i = 0; i < Ops; ++i) {
+            splice s, s.size() - 1;
+        }
+        printf("top-splice-read%s=%s\n", suffix, sb.result(s));
+    }
+    {
+        Sandbox sb();
+        string s = sb.makeString();
+        for (int i = 0; i < Ops; ++i) {
+            splice s, s.size() - 2;
+            s += "b";
+        }
+        printf("top-splice-append%s=%s\n", suffix, sb.result(s));
+    }
+    {
+        Sandbox sb();
+        string s = sb.makeString();
+        string removed;
+        for (int i = 0; i < Ops; ++i) {
+            removed += extract s, s.size() - 1;
+        }
+        printf("top-extract-read%s=%s:%d\n", suffix, sb.result(s), removed.size());
+    }
+    {
+        Sandbox sb();
+        binary b = sb.makeBinary();
+        for (int i = 0; i < Ops; ++i) {
+            splice b, b.size() - 1;
+        }
+        printf("top-binary-splice-read%s=%s\n", suffix, sb.result(b));
+    }
+    {
+        Sandbox sb();
+        *string s = sb.makeString();
+        for (int i = 0; i < Ops; ++i) {
+            splice s, s.size() - 1;
+        }
+        printf("top-optional-splice-read%s=%s\n", suffix, sb.result(s));
+    }
+    {
+        Sandbox sb();
+        data s = sb.makeString();
+        for (int i = 0; i < Ops; ++i) {
+            splice s, s.size() - 1;
+        }
+        printf("top-data-splice-read%s=%s\n", suffix, sb.result(s));
+    }
+    {
+        Sandbox sb();
+        softstring s = sb.makeString();
+        for (int i = 0; i < Ops; ++i) {
+            s += "ab";
+        }
+        printf("top-softstring-append%s=%s\n", suffix, sb.result(s));
+    }
+    {
+        Sandbox sb();
+        string s = sb.makeString();
+        string original = s;
+        for (int i = 0; i < Ops; ++i) {
+            splice s, s.size() - 1;
+        }
+        printf("top-shared%s=%d:%d\n", suffix, s.size(), original.size());
+    }
+    {
+        Sandbox sb();
+        string s = sb.makeString();
+        hash<auto> h;
+        for (int i = 0; i < Ops; ++i) {
+            h = {"before": s, "removed": extract s, s.size() - 1};
+        }
+        printf("top-live-read%s=%d:%d:%d\n", suffix, h.before.size(), h.removed.size(), s.size());
+    }
+    {
+        Sandbox sb();
+        string s = sb.makeString();
+        string r;
+        for (int i = 0; i < Ops; ++i) {
+            r = sizes(s, s.size(), extract s, s.size() - 1);
+        }
+        printf("top-live-arg%s=%s:%d\n", suffix, r, s.size());
+    }
+}
