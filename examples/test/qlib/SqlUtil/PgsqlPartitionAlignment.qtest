@@ -52,6 +52,8 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             "search_path (qore#8775)", \crossSchemaSameNamedTriggers());
         addTestCase("multi-event UPDATE OF triggers attach columns only to UPDATE and align unchanged (qore#8790)",
             \multiEventUpdateOfTriggers());
+        addTestCase("describing and aligning a partition omits cloned parent row triggers and keeps its own "
+            "(qore#8788)", \partitionClonedTriggers());
         set_return_value(main());
     }
 
@@ -348,7 +350,8 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             "and tgrelid in ('pa_trg'::regclass, 'pa_trg_p1'::regclass, 'pa_trg_p2'::regclass)").c);
 
         assertEq("c3, c1, c2", getTriggerColumns(ds, "pa_trg", "pa_trg_upd"), "the order of the trigger's list");
-        assertEq("c3, c1, c2", getTriggerColumns(ds, "pa_trg_p1", "pa_trg_upd"));
+        assertFalse((new PgsqlTable(ds, "pa_trg_p1")).getTriggers().hasKey("pa_trg_upd"),
+            "cloned trigger on partition is not described (qore#8788)");
         assertEq((), preview(ds, "pa_trg", trgDescription("c3, c1, c2")));
     }
 
@@ -364,7 +367,8 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         assertRegex("^create trigger pa_trg_upd before update of c1, c2 on ", sql[1]);
         run(ds, sql);
         assertEq("c1, c2", getTriggerColumns(ds, "pa_trg", "pa_trg_upd"));
-        assertEq("c1, c2", getTriggerColumns(ds, "pa_trg_p2", "pa_trg_upd"));
+        assertFalse((new PgsqlTable(ds, "pa_trg_p2")).getTriggers().hasKey("pa_trg_upd"),
+            "cloned trigger on partition is not described (qore#8788)");
         assertEq((), preview(ds, "pa_trg", trgDescription("c1, c2")));
     }
 
@@ -497,5 +501,58 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         assertEq("before insert or update of b on pa_me for each row execute function pa_tf()",
             (new PgsqlTable(ds, "pa_me")).getTriggers().t_ins_upd.src);
         assertEq((), preview(ds, "pa_me", desc_changed));
+    }
+
+    #! Describing and aligning a partition on PG 13+ omits cloned parent row triggers and keeps triggers declared on
+    #! the partition itself (qore#8788)
+    partitionClonedTriggers() {
+        Datasource ds = datasource(130000);
+        on_exit ds.rollback();
+        createPartitionedTrigger(ds);
+
+        # confirm PostgreSQL 13+ cloned the parent's trigger onto pa_trg_p1 with tgparentid <> 0
+        assertEq(1, ds.selectRow("select count(*) as c from pg_catalog.pg_trigger where tgrelid = 'pa_trg_p1'::regclass "
+            "and tgname = 'pa_trg_upd' and tgparentid <> 0 and not tgisinternal").c);
+
+        # describing pa_trg_p1 must not include the cloned parent trigger or its function
+        PgsqlTable p1(ds, "pa_trg_p1");
+        assertEq((), p1.getTriggers().keys(), "partition omits cloned parent trigger");
+
+        # aligning pa_trg_p1 on its own against a template without triggers yields no SQL (no DROP TRIGGER)
+        hash<auto> p1_desc = {
+            "columns": {
+                "id": {"native_type": "integer", "notnull": True},
+                "c1": {"native_type": "integer"},
+                "c2": {"native_type": "integer"},
+                "c3": {"native_type": "integer"},
+            },
+        };
+        assertEq((), preview(ds, "pa_trg_p1", p1_desc), "aligning partition alone generates no DROP TRIGGER for clone");
+
+        # a trigger declared directly on the partition itself is still described and aligned
+        ds.execRaw("create function pa_p1_tf() " + TriggerFunctionSource);
+        ds.execRaw("create trigger pa_p1_own before update of c1 on pa_trg_p1 for each row "
+            "execute function pa_p1_tf()");
+
+        Triggers p1_trgs = (new PgsqlTable(ds, "pa_trg_p1")).getTriggers();
+        assertEq(("pa_p1_own",), p1_trgs.keys(), "partition describes only its own trigger, not parent clone");
+        assertEq("before update of c1 on pa_trg_p1 for each row execute function pa_p1_tf()", p1_trgs.pa_p1_own.src);
+
+        hash<auto> p1_with_own = p1_desc + {
+            "functions": {"pa_p1_tf()": TriggerFunctionSource},
+            "triggers": {
+                "pa_p1_own": "before update of c1 on pa_trg_p1 for each row execute function pa_p1_tf()",
+            },
+        };
+        assertEq((), preview(ds, "pa_trg_p1", p1_with_own), "unchanged partition with own trigger aligns cleanly");
+
+        # dropping the partition's own trigger via alignment drops only pa_p1_own + pa_p1_tf() and succeeds on PG
+        list<auto> drop_sql = preview(ds, "pa_trg_p1", p1_desc);
+        assertEq(2, drop_sql.size(), sprintf("%y", drop_sql));
+        assertRegex("^drop trigger (if exists )?pa_p1_own on ", drop_sql[0]);
+        assertRegex("^drop function (if exists )?pa_p1_tf\\(\\)", drop_sql[1]);
+        run(ds, drop_sql);
+        assertEq((), (new PgsqlTable(ds, "pa_trg_p1")).getTriggers().keys());
+        assertEq((), preview(ds, "pa_trg_p1", p1_desc));
     }
 }

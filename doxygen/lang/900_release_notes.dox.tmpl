@@ -3669,6 +3669,11 @@
       @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19")
       (<a href="https://github.com/qoretechnologies/qore/issues/8790">issue 8790</a>)
 
+    - describing a PostgreSQL 13+ partition included the clones of its partitioned parent's row triggers
+      (<tt>pg_trigger.tgparentid &lt;&gt; 0</tt>), causing standalone partition alignment to generate invalid
+      <tt>DROP TRIGGER</tt> statements (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8788">issue 8788</a>)
+
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
       rejected (<a href="https://github.com/qoretechnologies/qore/issues/8610">issue 8610</a>)

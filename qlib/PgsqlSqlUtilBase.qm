@@ -254,6 +254,10 @@ $function$
     - fixed describing multi-event triggers with an <tt>UPDATE OF</tt> column list, which attached the column list to
       the first event instead of to <tt>UPDATE</tt>, producing invalid SQL and recreating unchanged triggers on every
       alignment (<a href="https://github.com/qoretechnologies/qore/issues/8790">issue 8790</a>)
+    - fixed describing triggers on a partition on PostgreSQL 13+, which included the clones of its partitioned parent's
+      row triggers (<tt>pg_trigger.tgparentid &lt;&gt; 0</tt>), causing standalone partition alignment to generate
+      <tt>DROP TRIGGER</tt> statements that PostgreSQL refuses
+      (<a href="https://github.com/qoretechnologies/qore/issues/8788">issue 8788</a>)
     - fixed multi-byte UTF-8 character offset handling when parsing PostgreSQL trigger sources
       (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - implemented the \c "nowait" and \c "skip_locked" modes of the SqlUtil
@@ -6163,9 +6167,19 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         hash<string, PgsqlTrigger> rv;
         hash<string, hash<auto>> trigger_info;
 
+        # on PostgreSQL 13+, a row trigger declared on a partitioned table is cloned to each partition with
+        # tgisinternal = false and tgparentid <> 0; leave out cloned triggers so describing or aligning a partition
+        # on its own reports only triggers declared on it (qore#8788)
+        bool filter_clones = pgsql_get_server_version_num(ds) >= 130000;
+
         # get trigger description
-        *hash<auto> qh = ds.select("select * from information_schema.triggers where event_object_schema = %v and "
-            "event_object_table = %v", schema, getRelationName());
+        *hash<auto> qh = filter_clones
+            ? ds.select("select it.* from information_schema.triggers it "
+                "join pg_catalog.pg_trigger tg on tg.tgrelid = %v::regclass and tg.tgname = it.trigger_name "
+                "where it.event_object_schema = %v and it.event_object_table = %v and tg.tgparentid = 0",
+                getSqlName(), schema, getRelationName())
+            : ds.select("select * from information_schema.triggers where event_object_schema = %v and "
+                "event_object_table = %v", schema, getRelationName());
 
         # map trigger name -> the function it executes, as the trigger names it: PostgreSQL names the function
         # without its schema when the search_path resolves the name to it, otherwise with its schema, and quotes
@@ -6251,7 +6265,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 "join pg_catalog.pg_namespace n on n.oid = p.pronamespace "
                 "left join pg_type t1 on p.prorettype = t1.oid "
                 "left join pg_roles a on p.proowner = a.oid left join pg_language l on p.prolang = l.oid "
-                "where cn.nspname = %v and c.relname = %v and not tg.tgisinternal", schema, getRelationName());
+                "where cn.nspname = %v and c.relname = %v and not tg.tgisinternal"
+                + (filter_clones ? " and tg.tgparentid = 0" : ""), schema, getRelationName());
             hash<string, hash<auto>> trigger_functions = map {$1.trigger_name: $1}, qh.contextIterator();
 
             # create trigger function map; a trigger function is named as the trigger names it, so that the SQL
