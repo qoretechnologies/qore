@@ -492,6 +492,11 @@ public class parseUrlTest inherits QUnit::Test {
             HTTPClient hc_sock_1({"url": raw_sock_1});
             assertTrue(hc_sock_1 instanceof HTTPClient, "raw 0x80/0xfe socket= accepted by HTTPClient");
 
+            string raw_sock_fe = makeIso88591("http://socket=%a", <fe>, "/p");
+            HTTPClient hc_sock_fe({"url": raw_sock_fe});
+            assertTrue(hc_sock_fe instanceof HTTPClient,
+                "raw 0xfe second hex digit socket= accepted by HTTPClient");
+
             string raw_sock_2 = makeIso88591("http://socket=%a", <ff>, "/p");
             HTTPClient hc_sock_2({"url": raw_sock_2});
             assertTrue(hc_sock_2 instanceof HTTPClient, "raw 0xff (EOF) second hex digit socket= accepted by HTTPClient");
@@ -512,16 +517,22 @@ public class parseUrlTest inherits QUnit::Test {
         assertEq("%a\u00e9", decode_url("%a\u00e9"), "decode_url UTF-8 high byte at *(p+2)");
         assertEq(" %\u00e9\u00e9!", decode_url("%20%\u00e9\u00e9%21"), "decode_url mixes valid hex and high bytes");
 
-        # 2. Raw ISO-8859-1 0x80, 0xfe, 0xff (EOF) bytes after '%'
+        # 2. Raw 0x80, 0xfe, 0xff bytes reaching getHex() without encoding conversion:
+        # decode_url() converts non-UTF-8 input (e.g. ISO-8859-1) to UTF-8 before calling getHex(),
+        # so an unvalidated UTF-8-tagged string from binary::toString("UTF-8") is required so getHex()
+        # directly receives the raw 0x80 (-128), 0xfe (-2), and 0xff (-1 / EOF) bytes.
         list<hash<auto>> raw_cases = (
-            {"name": "raw 0x80/0xfe at *(p+1)", "in": makeIso88591("%", <80fe>)},
-            {"name": "raw 0xfe at *(p+2)", "in": makeIso88591("%a", <fe>)},
-            {"name": "raw 0xff (EOF) at *(p+2)", "in": makeIso88591("%a", <ff>)},
-            {"name": "raw 0xff (EOF) at *(p+1)", "in": makeIso88591("%", <ff>, "a")},
+            {"name": "raw 0x80/0xfe at *(p+1)", "bytes": <2580fe>},
+            {"name": "raw 0xfe at *(p+2)", "bytes": <2561fe>},
+            {"name": "raw 0xff (EOF) at *(p+2)", "bytes": <2561ff>},
+            {"name": "raw 0xff (EOF) at *(p+1)", "bytes": <25ff61>},
         );
         foreach hash<auto> c in (raw_cases) {
-            string out = decode_url(c.in);
-            assertEq(convert_encoding(c.in, "UTF-8"), out, c.name + " preserved as UTF-8");
+            string s = c.bytes.toString("UTF-8");
+            assertEq("UTF-8", s.encoding(), c.name + " premise: string is UTF-8 tagged");
+            assertEq(c.bytes, binary(s), c.name + " premise: raw bytes preserved for getHex()");
+            assertThrows("URL-ENCODING-ERROR", \decode_url(), s,
+                c.name + " throws URL-ENCODING-ERROR without UB in getHex()");
         }
     }
 }
