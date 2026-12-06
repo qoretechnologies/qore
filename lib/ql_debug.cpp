@@ -26569,6 +26569,7 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
                 } else {
                     // the port text can contain the password of the proxy URL
                     UT_ASSERT(c, !strstr(desc->c_str(), "'"), "other proxy port text is not given in the message");
+                    UT_ASSERT(c, !strstr(desc->c_str(), "secret"), "the proxy password is not given in the message");
                 }
             }
             xsink.clear();
