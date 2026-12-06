@@ -145,7 +145,7 @@ module HttpServerUtil {
     @ref httputil_message_fields):
 
     @code{.py}
-*string accept = http_get_field(hdr, "accept");
+*string ct = http_get_field(hdr, "content-type");
     @endcode
 
     A field that a request has more than once is given as a list of its values, one for each field line.  The lines
@@ -156,6 +156,8 @@ module HttpServerUtil {
 
     @code{.py}
 *string accept = http_get_list_field(hdr, "accept");
+# the media types of the list; a comma in a quoted string does not separate them
+list<string> types = http_split_list(accept);
     @endcode
 
     The server sets the following keys in them:

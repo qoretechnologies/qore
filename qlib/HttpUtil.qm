@@ -151,14 +151,17 @@ public auto sub http_get_field(*hash<auto> msg, string name) {
     section 5.3 makes the field lines of a field whose value is a comma-separated list (ex: \c Accept,
     \c Accept-Encoding, \c Connection, \c Content-Encoding, \c Expect) equivalent to one line with their values
     joined in order with commas: this returns that value, so that the field means the same whether its values are
-    sent in one field line or in several.
+    sent in one field line or in several.  The value is given as its elements (see @ref http_split_list()) joined
+    with <tt>", "</tt>: the empty elements, which a recipient ignores (RFC 9110 section 5.6.1), are left out, also
+    from a value in one line (ex: <tt>"gzip, "</tt> gives <tt>"gzip"</tt>), and the whitespace around each element
+    is removed.
 
     @param msg the hash of the message (see @ref http_get_field())
     @param name the name of the field in lower case
 
-    @return the value of the field; the values of a field received more than once joined in order with
-    <tt>", "</tt>, without the values that are not strings and the empty ones; @ref nothing if the field is not
-    present or has no string value
+    @return the elements of the field's value, from each of its field lines in order, joined with <tt>", "</tt>,
+    without the values that are not strings and the empty elements; @ref nothing if the field is not present or has
+    no element
 
     @par Example:
     @code{.py}
@@ -173,14 +176,21 @@ public auto sub http_get_field(*hash<auto> msg, string name) {
 */
 public *string sub http_get_list_field(*hash<auto> msg, string name) {
     auto value = http_get_field(msg, name);
+    list<string> parts;
     switch (value.typeCode()) {
         case NT_STRING:
-            return value;
-        case NT_LIST: {
-            list<auto> values = select value, $1.typeCode() == NT_STRING && $1.val();
-            return values ? values.join(", ") : NOTHING;
-        }
+            parts = http_split_list(value);
+            break;
+        case NT_LIST:
+            # each field line is split on its own: a quoted string does not continue in the next line
+            foreach auto line in (value) {
+                if (line.typeCode() == NT_STRING) {
+                    parts += http_split_list(line);
+                }
+            }
+            break;
     }
+    return parts ? parts.join(", ") : NOTHING;
 }
 
 #! Returns the elements of the value of an HTTP field that is a comma-separated list

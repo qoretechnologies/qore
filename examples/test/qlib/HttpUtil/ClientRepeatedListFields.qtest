@@ -73,6 +73,27 @@ class RawServer {
     }
 }
 
+#! gives the notifications of a client in a queue
+class QueueObserver inherits Observer {
+    private {
+        Queue q();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        q.push({"id": event_id, "data": data_});
+    }
+
+    #! returns the data of the next notification with the given ID
+    hash<auto> waitFor(string event_id) {
+        while (True) {
+            hash<auto> h = q.get(HangGuard);
+            if (h.id == event_id) {
+                return h.data;
+            }
+        }
+    }
+}
+
 class ClientRepeatedListFieldsTest inherits QUnit::Test {
     constructor() : QUnit::Test("Clients: list fields of a response in several field lines", "1.0", \ARGV) {
         addTestCase("HttpStreamClient: Content-Encoding", \streamClientTest());
@@ -143,6 +164,18 @@ class ClientRepeatedListFieldsTest inherits QUnit::Test {
     }
 
     restSseTest() {
+        # a supported coding with an empty element (ignored, RFC 9110 section 5.6.1): the stream is decoded in both
+        # forms
+        list<auto> ok = both("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n",
+            "Content-Encoding", ("gzip", ""), gzip("data: one\n\n"), auto sub (string url) {
+                RestClientIo rest({"url": url});
+                HttpClientStreamingIo::SseStreamReader reader = rest.restSseReader("GET", "/sse");
+                on_exit reader.cancel();
+                return reader.readEvent(HangGuard).data;
+            });
+        assertEq("one", ok[0], sprintf("%y", ok[0]));
+        assertEq(ok[1], ok[0]);
+
         list<auto> rv = both("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n",
             "Content-Encoding", ("gzip", "gzip"), binary("data: one\n\n"), auto sub (string url) {
                 RestClientIo rest({"url": url});
@@ -157,6 +190,22 @@ class ClientRepeatedListFieldsTest inherits QUnit::Test {
     }
 
     sseClientTest() {
+        # a supported coding with an empty element (ignored, RFC 9110 section 5.6.1): the stream is decoded in both
+        # forms; the chunked body is not ended, so the stream stays open until the client disconnects
+        binary gz = gzip("data: one\n\n");
+        list<auto> ok = both("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n",
+            "Content-Encoding", ("gzip", ""), binary(sprintf("%x\r\n", gz.size())) + gz + binary("\r\n"),
+            auto sub (string url) {
+                ServerSentEventClient client({"url": "sse" + url.substr(4), "data": "none"});
+                QueueObserver observer();
+                client.registerObserver(observer);
+                client.observersReady();
+                on_exit client.disconnect();
+                return observer.waitFor(EVENT_SSE_DATA).data;
+            });
+        assertEq("one", ok[0], sprintf("%y", ok[0]));
+        assertEq(ok[1], ok[0]);
+
         list<auto> rv = both("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n",
             "Content-Encoding", ("gzip", "gzip"), binary(), auto sub (string url) {
                 # the client's scheme for HTTP

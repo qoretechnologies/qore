@@ -529,7 +529,8 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
     #! returns a @ref call_reference "call reference" (or @ref nothing) based on an optional \c "Content-Encoding" header value for decoding HTTP encoded data
     /** @par Example:
         @code{.py}
-*code decode = ds_get_content_decode(http_get_field(hdr, "content-encoding"));
+# Content-Encoding is a list field: http_get_list_field() gives the values of several field lines joined
+*code decode = ds_get_content_decode(http_get_list_field(hdr, "content-encoding"));
         @endcode
 
         The following \c "Content-Encoding" values are recognized:

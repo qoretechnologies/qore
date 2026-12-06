@@ -30,6 +30,17 @@ class HttpUtilListFieldsTest inherits QUnit::Test {
         assertEq(NOTHING, http_get_list_field(hdr, "te"));
         # the fields at the top level of a hash built by user code
         assertEq("a, b", http_get_list_field({"x-list": ("a", "b")}, "x-list"));
+        # the empty elements are left out, also in one line, and the whitespace around the elements is removed (RFC
+        # 9110 section 5.6.1): one line and several lines give the same value
+        assertEq("gzip", http_get_list_field({"headers": {"content-encoding": "gzip, "}}, "content-encoding"));
+        assertEq("gzip", http_get_list_field({"headers": {"content-encoding": ("gzip", "")}}, "content-encoding"));
+        assertEq("a, b", http_get_list_field({"headers": {"x": " a ,, b , "}}, "x"));
+        assertEq("a, b, c", http_get_list_field({"headers": {"x": (" a ,", ",b", "c")}}, "x"));
+        assertEq(NOTHING, http_get_list_field({"headers": {"x": " , "}}, "x"));
+        assertEq(NOTHING, http_get_list_field({"headers": {"x": ("", " ,")}}, "x"));
+        # a quoted string keeps its commas, and does not continue in the next line
+        assertEq("a;x=\"1, 2\", b", http_get_list_field({"headers": {"x": ("a;x=\"1, 2\"", "b")}}, "x"));
+        assertEq("a;x=\"1, b", http_get_list_field({"headers": {"x": ("a;x=\"1", "b")}}, "x"));
         # the joined value of several lines splits into the elements of the lines
         assertEq(("gzip", "deflate;q=0.5"), http_split_list(http_get_list_field(hdr, "accept-encoding")));
     }
