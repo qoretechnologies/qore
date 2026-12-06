@@ -129,9 +129,10 @@ printf("held-call: %s\n", h());
 h = NOTHING;
 report("held-after", main_tid);
 
-# 5. Cross-thread drop of last strong holder (hand over only reference via remove xh after inner block)
+# 5. Cross-thread drop of last strong holder (hand over only reference via remove xh + pushed Counter handshake)
 {
     Queue q();
+    Counter pushed(1);
     Counter worker_dropped(1);
     Counter done(1);
     int worker_tid = -1;
@@ -139,6 +140,7 @@ report("held-after", main_tid);
         on_exit done.dec();
         worker_tid = gettid();
         *code wh = q.get(30s);
+        pushed.waitForZero(30s);
         wh = NOTHING;
         worker_dropped.dec();
     }();
@@ -148,6 +150,7 @@ report("held-after", main_tid);
         xh = s.aliasCb();
     }
     q.push(remove xh);
+    pushed.dec();
     worker_dropped.waitForZero(30s);
     done.waitForZero(30s);
     if (worker_tid == main_tid) {

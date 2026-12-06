@@ -30,9 +30,10 @@ class DestructorMemberOrderTest inherits QUnit::Test {
             + "xthread: events=destructor xthread,sentinel xthread same_tid=True\n"
             + "internal: events=destructor internal,sentinel internal,internal-sentinel internal same_tid=True\n"
             + "exc-delete-in-dtor: events=sentinel del-in-dtor,destructor del-in-dtor same_tid=True\n"
+            + "exc-reassign-in-dtor: events=sentinel reassign-in-dtor,destructor reassign-in-dtor same_tid=True\n"
             + "exc-shared-before: events=destructor shared same_tid=True\n"
             + "exc-shared-after: events=sentinel shared same_tid=True\n"
-            + "exc-obj-cycle: count=2 sorted=destructor A,destructor B same_tid=True\n";
+            + "exc-obj-cycle: premise=True count=2 sorted=destructor A,destructor B both_had_peer=True peer_alive_flags=True,False same_tid=True\n";
 
         const ExpectedJni =
             "jni-ok: hashCode_is_int=True\n"

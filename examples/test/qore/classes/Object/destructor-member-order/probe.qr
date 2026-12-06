@@ -127,10 +127,12 @@ h = NOTHING;
 report("held-after", main_tid);
 
 # 5. Cross-thread drop of last strong holder: destructor() and sentinel run on the dropping thread
-# xh is declared outside the inner block and moved with `remove xh` after `s` leaves scope, so the worker holds the
-# only remaining strong reference when it drops wh = NOTHING (no race with main leaving scope).
+# xh is declared outside the inner block and moved with `remove xh` after `s` leaves scope.
+# The `pushed` Counter ensures the worker does not drop `wh` until main's q.push() call has returned and released its
+# call-argument temporary; `worker_dropped` holds main until after the worker drops `wh = NOTHING`.
 {
     Queue q();
+    Counter pushed(1);
     Counter worker_dropped(1);
     Counter done(1);
     int worker_tid = -1;
@@ -138,6 +140,7 @@ report("held-after", main_tid);
         on_exit done.dec();
         worker_tid = gettid();
         *code wh = q.get(30s);
+        pushed.waitForZero(30s);
         wh = NOTHING;
         worker_dropped.dec();
     }();
@@ -147,6 +150,7 @@ report("held-after", main_tid);
         xh = s.aliasCb();
     }
     q.push(remove xh);
+    pushed.dec();
     # Hold main until after the worker has dropped its reference, proving main holds no reference.
     worker_dropped.waitForZero(30s);
     done.waitForZero(30s);
@@ -184,6 +188,27 @@ class DeleteInDtorSvc {
 }
 report("exc-delete-in-dtor", main_tid);
 
+# 7b. Documented exception 1b: enclosing destructor() reassigns its solely-held member -> member destructor runs inside it
+class ReassignInDtorSvc {
+    private {
+        *Sentinel s;
+    }
+
+    constructor(string n) {
+        s = new Sentinel("sentinel " + n);
+    }
+
+    destructor() {
+        s = NOTHING;
+        Log::record("destructor reassign-in-dtor");
+    }
+}
+
+{
+    ReassignInDtorSvc r("reassign-in-dtor");
+}
+report("exc-reassign-in-dtor", main_tid);
+
 # 8. Documented exception 2: member also held elsewhere is only released, not destroyed, when enclosing object dies
 class SharedMemberSvc {
     private {
@@ -216,6 +241,8 @@ class CycleNode {
     public {
         string name;
         *CycleNode peer;
+        static list<bool> had_peer = ();
+        static list<bool> peer_was_alive = ();
     }
 
     constructor(string n) {
@@ -223,17 +250,25 @@ class CycleNode {
     }
 
     destructor() {
+        bool hp = exists peer;
+        bool alive = hp && exists peer.name;
+        push had_peer, hp;
+        push peer_was_alive, alive;
         Log::record("destructor " + name);
     }
 }
 
 {
-    CycleNode a("A");
-    CycleNode b("B");
-    a.peer = b;
-    b.peer = a;
-}
-{
+    bool premise = False;
+    {
+        CycleNode a("A");
+        CycleNode b("B");
+        a.peer = b;
+        b.peer = a;
+        premise = exists a.peer && exists b.peer
+            && a.peer.uniqueHash() == b.uniqueHash()
+            && b.peer.uniqueHash() == a.uniqueHash();
+    }
     hash<auto> r = Log::take();
     list<string> sorted = sort(r.events);
     bool same_tid = True;
@@ -243,7 +278,10 @@ class CycleNode {
             break;
         }
     }
-    # Both destructors ran on main_tid; since A is B's member and B is A's member, whichever ran first necessarily
-    # ran before the other's destructor.
-    printf("exc-obj-cycle: count=%d sorted=%s same_tid=%y\n", r.events.size(), sorted.join(","), same_tid);
+    bool both_had_peer = CycleNode::had_peer.size() == 2 && CycleNode::had_peer[0] && CycleNode::had_peer[1];
+    string flags = (map $1 ? "True" : "False", CycleNode::peer_was_alive).join(",");
+    # Both destructors ran on main_tid while both objects still held their mutual peer reference: the first saw its
+    # peer still alive (True) and the second saw its peer already destroyed (False).
+    printf("exc-obj-cycle: premise=%y count=%d sorted=%s both_had_peer=%y peer_alive_flags=%s same_tid=%y\n",
+        premise, r.events.size(), sorted.join(","), both_had_peer, flags, same_tid);
 }
