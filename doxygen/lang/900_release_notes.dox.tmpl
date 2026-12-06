@@ -1680,6 +1680,11 @@
     that it creates for any %Program an owner of its own, so that compiled modules refer to them independently of the
     order in which modules are loaded (<a href="https://github.com/qoretechnologies/qore/issues/7858">issue 7858</a>).
 
+    @par DBI Drivers Check Their Own Reconnects Against the Sandbox
+    \c qore_dbi_check_reconnect() (C++ API, \c QORE_HAS_DBI_CHECK_RECONNECT) lets a DBI driver check a reconnect that it
+    makes on its own with the sandbox policies in force then, as an open of the connection is checked (see
+    @ref sandbox_dbi_reconnect; issue #8669).
+
     @par Debuggers Can Move a Thread to Another Statement
     At a step event in an AST frame, @ref Qore::DebugProgram::jumpThread() "DebugProgram::jumpThread()" can move
     execution to another statement in the current block or an enclosing block of the same function (\c thread/jump

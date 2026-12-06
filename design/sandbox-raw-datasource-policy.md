@@ -100,11 +100,20 @@ target or credentials.
 This covers every constructor (C++ and Qore, string, hash and driver forms, a DSN in the driver argument),
 deserialization (the deserializing code is the creator), the value setters, destination options,
 `setPendingConnectionValues()` and the connections a pool grows.  Because the managers are read live, a policy denied
-after creation applies at the next `open()`.
+after creation applies at the next `open()`, and at the next reconnect that a driver makes on its own.
 
-DBI rule (documented): a driver connects only from its open function (and its own reconnect of an open
-connection, which reuses the values and targets already checked); it must not connect from an option setter on an open
-connection.  No current driver does; the DBI docs say so.
+DBI rule (documented): a driver connects only from its open function and from its own reconnect of an open
+connection, which reuses the values and targets already checked; it must not connect from an option setter on an open
+connection.  No current driver does; the DBI docs say so.  Before its own reconnect, a driver calls
+`qore_dbi_check_reconnect()` (`qore_ds_private::checkReconnect()`, qore#8669), which applies the decisions of `open()`
+with the policies in force then: `checkRawDatasourceChoosers()` (`DATASOURCE-ACCESS-DENIED`), then the live
+restricting managers (a record that cannot be read refuses), then each checked target again without DNS (the pinned
+addresses with their host name, so host patterns apply; UNIX sockets with `qore_socket_check_unix_sandbox_rules()`);
+a connection opened unchecked that a manager restricts now is refused (`NETWORK-ACCESS-DENIED`), as the driver would
+resolve and reach destinations never checked.  A `DBI_CAP_LOCAL_ONLY` driver checks its paths itself.  On a refusal the
+driver does not connect and calls `Datasource::connectionAborted()`, so the next use reopens through `open()`.  The
+`dbitestnet` mock driver (`modules/dbi_test`) reports its host and port (or a UNIX socket) as its target and reconnects
+with its `dbitest-reconnect` command (`examples/test/qore/classes/Datasource/driver-reconnect-sandbox.qtest`).
 
 ### Copies: copier records
 

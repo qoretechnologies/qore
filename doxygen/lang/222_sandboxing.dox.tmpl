@@ -906,7 +906,8 @@ authenticate();
 
     The setters of the connection values that a connect uses are those of the values that the connection is opened
     with: a value that is set on an open connection judges the next open (\c open(), \c reset(), a reopen after a lost
-    connection), not a driver's own reconnect with the values in use.  The setters of the options are read from the
+    connection); a driver's own reconnect uses the values in use and is judged by their setters, with the policies
+    in force when it reconnects (see @ref sandbox_dbi_reconnect).  The setters of the options are read from the
     options that the datasource stores when the connection is made, also for a driver's own reconnect, as the stored
     options are what every connection is given; an option that is being given to the driver of an open connection
     counts as set by the code that is setting it.  A connection is restricted if any of the code
@@ -1016,8 +1017,9 @@ authenticate();
       \c db:// connection, the snapshot of the code that created the connection
       (@ref DbDataProvider::DatasourceConnection::getCreatorSnapshot() "DatasourceConnection::getCreatorSnapshot()")
       keeps that code's choice instead; the pool limits are given to the constructor
-    - the policy is read at each open: a connection that is open when the host denies raw datasources later stays
-      open, as do the open connections of a pool; a host that revokes a sandbox's access closes or destroys the
+    - the policy is read at each open and at each reconnect that a driver makes on its own (see
+      @ref sandbox_dbi_reconnect): a connection that is open when the host denies raw datasources later stays open
+      until it is lost, as do the open connections of a pool, and is not made again; a host that revokes a sandbox's access closes or destroys the
       datasources and pools that its code created
     - the copies that code makes of a lent datasource or pool with \c copy() keep its event queue (and the warning
       callback of a pool), so their events reach the host's queue with the host's argument; \c newDatasource() and
@@ -3261,7 +3263,9 @@ sm.addNetworkAllowedPortRange(8000, 9000, QSEC_NET_TCP);  # Custom range
     where the connection leads, not the one of the code that opens it.  A datasource that trusted code configured can
     therefore be used by sandboxed code, while a datasource whose host sandboxed code set is checked against the
     sandbox also when trusted code opens it.  The policy is read when the connection is opened, so every new
-    connection, including a reconnection after the datasource was closed, is checked with the policy as it is then.
+    connection, including a reconnection after the datasource was closed, is checked with the policy as it is then;
+    a driver that connects again on its own checks the reconnect with the policy as it is then too (see
+    @ref sandbox_dbi_reconnect).
 
     The driver reports the destinations of the connection, as its client library determines them (with the defaults
     that the library reads from the environment and its configuration, and every host of a list of hosts), and each
@@ -3287,8 +3291,10 @@ library determines them, and connects to the checked addresses only (needs the P
     |\c mysql|\c mysql|checked: the driver reports the destination of the connection (a host and port, or a UNIX \
 socket) and connects to the checked addresses only
     |\c sqlite3|\c sqlite3|local: the database file is checked against the filesystem policy
-    |\c oracle|\c oracle|refused (\c NETWORK-ACCESS-DENIED)
-    |\c odbc|\c odbc|refused (\c NETWORK-ACCESS-DENIED)
+    |\c oracle|\c oracle|checked: the driver reports the destinations of the connect identifier (a host and port, \
+a connect descriptor, an Easy Connect string, or a TNS alias) and connects to the checked addresses only
+    |\c odbc|\c odbc|checked for the PostgreSQL (psqlODBC) and MySQL/MariaDB (Connector/ODBC) drivers, which \
+connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for other ODBC drivers
     |\c freetds, \c sybase|\c sybase|refused (\c NETWORK-ACCESS-DENIED)
     |\c jdbc|\c jni|refused (\c NETWORK-ACCESS-DENIED)
 
@@ -3300,6 +3306,27 @@ socket) and connects to the checked addresses only
 
     A sandbox that restricts neither network nor filesystem access (for example one that is used only to interrupt
     code) does not check database connections.
+
+    @anchor sandbox_dbi_reconnect
+    <b>A driver's own reconnect</b>: a DBI driver whose client library makes a connection again without
+    @ref Qore::SQL::Datasource::open() "Datasource::open()" (a reset of a connection that the server closed, for
+    example) checks the reconnect as an open of the connection is checked, with the policies in force when it
+    reconnects (qore#8669):
+    - the code that chose the connection target must still be allowed to choose one (see
+      @ref sandbox_raw_datasources), or the reconnect is refused with \c DATASOURCE-ACCESS-DENIED
+    - each destination that was checked when the connection was opened is checked again against the network and
+      filesystem policy of the sandbox of the code that chose the connection, without resolving a host name again (an
+      address is still judged with its host name, so that a host pattern of the policy applies), and a denial refuses
+      the reconnect with \c NETWORK-ACCESS-DENIED or \c FILESYSTEM-ACCESS-DENIED
+    - a connection that was opened while no such sandbox restricted it, and that a sandbox restricts now, is refused
+      with \c NETWORK-ACCESS-DENIED: its destinations were never checked, and it must be opened again
+
+    When the reconnect is refused, the driver does not connect, the operation that needed the reconnect raises the
+    exception, and the connection is aborted: the next use of the datasource (or the next connection of a pool) opens
+    it again, which is checked with the policies then.  A sandbox that restricts a connection that is open therefore
+    takes effect at its next reconnect, and not only at its next open.  A driver does this with
+    \c qore_dbi_check_reconnect() of the C++ API (\c QORE_HAS_DBI_CHECK_RECONNECT); a driver built for an earlier
+    %Qore library reconnects to the checked addresses without checking them again.
 
     @subsection sandbox_net_cached_data Data Cached from a Network Destination
     Code that is shared by several sandboxes, such as a library module, and that serves data it obtained from a network
