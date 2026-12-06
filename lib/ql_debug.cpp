@@ -48913,7 +48913,9 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     points, the client poll operation of the \c "h1-io-dispatch" and \c "h2-io-dispatch" points, and the Channel of
     the \c "channel-error-delivered" point (the object is compared, not referenced)
 
-    @throw DBG-ARGUMENT-ERROR unknown point, or the point is already armed
+    @throw DBG-ARGUMENT-ERROR unknown point, the point is already armed, or a point that can only report
+    (\c "create-wait", \c "connection-closed", \c "client-stream-closed", \c "quic-streaming-response-full" or
+    \c "h3-end-unclaimed") was given a release Counter that is not 0
 */
 static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreStringNodeValueHelper name(get_param_value(params, 0));
@@ -49018,7 +49020,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     if ((point == static_cast<int>(QoreDbgHttpHoldPoint::CreateWait)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::ConnectionClosed)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::ClientStreamClosed)
-            || point == static_cast<int>(QoreDbgHttpHoldPoint::Http3EndUnclaimed))
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::Http3EndUnclaimed)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::QuicStreamingResponseFull))
             && release->getCount()) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): point '%s' can only report: its release "
             "Counter must be 0", name->c_str());

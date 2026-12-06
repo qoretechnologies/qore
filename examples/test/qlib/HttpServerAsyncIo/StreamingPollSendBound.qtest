@@ -907,6 +907,9 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
         # the client acknowledges nothing of the streams of its session, the one session of the server socket
         call_function("dbg_quic_hold_stream_data", udp.getQuicSessionId(), -1);
         on_exit call_function("dbg_quic_release_stream_data");
+        # the point runs on the I/O thread and can only report: a release Counter that is not 0 is refused (qore#8768)
+        assertThrows("DBG-ARGUMENT-ERROR", "can only report", \call_function(),
+            ("dbg_http_hold_at", "quic-streaming-response-full", new Counter(1), new Counter(1)));
         # reports the response's wait for the client once the stream's send buffer is full
         Counter full(1);
         call_function("dbg_http_hold_at", "quic-streaming-response-full", full, new Counter(0));
