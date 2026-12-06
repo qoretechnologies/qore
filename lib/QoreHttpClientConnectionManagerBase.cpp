@@ -30,6 +30,8 @@
 */
 
 #include <qore/Qore.h>
+// inet_pton(), AF_INET6 and struct in6_addr from the platform's network headers (arpa/inet.h or ws2tcpip.h)
+#include "qore/intern/QoreLibIntern.h"
 #include <qore/HttpClientConnectionManager.h>
 #include <qore/QoreAbstractLoggerInterface.h>
 #include <qore/QoreHttpClientObject.h>
@@ -136,9 +138,15 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
                 ssl = true;
             } else if (strcasecmp(scheme.c_str(), "http")) {
                 // the proxy URL is not given in errors, since it can contain the password for the proxy; the scheme
-                // has only scheme characters and comes before the authority, so it cannot hold the password
-                xsink->raiseException("HTTPCLIENT-OPTION-ERROR",
-                    "invalid proxy URL scheme '%s'; must be http or https", scheme.c_str());
+                // has only scheme characters and comes before the authority, so it cannot hold the password, and it
+                // is the only text of the URL given in an error, and only when it is short
+                if (scheme.size() <= 16) {
+                    xsink->raiseException("HTTPCLIENT-OPTION-ERROR",
+                        "invalid proxy URL scheme '%s'; must be http or https", scheme.c_str());
+                } else {
+                    xsink->raiseException("HTTPCLIENT-OPTION-ERROR",
+                        "invalid proxy URL scheme; must be http or https");
+                }
                 return;
             }
             host_start = scheme_end + 3;
@@ -176,6 +184,19 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
                 return;
             }
             proxy_host = hostport.substr(1, close - 1);
+            // the address must be an IPv6 address; a zone ("%eth0"), as format_url_host() writes it, is kept in the
+            // host and not checked here, but it must not be empty (qore#8674)
+            {
+                size_t zone = proxy_host.find('%');
+                std::string addr = proxy_host.substr(0, zone);
+                struct in6_addr in6;
+                if ((zone != std::string::npos && zone + 1 == proxy_host.size())
+                        || inet_pton(AF_INET6, addr.c_str(), &in6) != 1) {
+                    xsink->raiseException("HTTPCLIENT-OPTION-ERROR",
+                        "invalid IPv6 address literal in the proxy URL");
+                    return;
+                }
+            }
             if (close + 1 < hostport.size()) {
                 port_str = hostport.substr(close + 2);
                 has_port = true;

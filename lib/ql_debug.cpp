@@ -26526,6 +26526,30 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
         xsink.clear();
     }
 
+    // an invalid scheme is quoted only up to 16 characters; a longer one is not given (qore#8674)
+    {
+        struct {
+            const char* url;
+            const char* expect;
+        } scheme_cases[] = {
+            {"abcdefghij-12345://proxy.example.com", "scheme 'abcdefghij-12345'; must be http or https"},
+            {"abcdefghij-123456://proxy.example.com", "invalid proxy URL scheme; must be http or https"},
+        };
+        for (auto& tc : scheme_cases) {
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = tc.url;
+            ReferenceHolder<HttpClientConnectionManagerBase> mgr(
+                new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
+            UT_ASSERT(c, xsink.isException(), "an invalid proxy scheme of 16 or 17 characters is refused");
+            if (xsink) {
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                UT_ASSERT(c, strstr(desc->c_str(), tc.expect),
+                    "an invalid proxy scheme is quoted only up to 16 characters");
+            }
+            xsink.clear();
+        }
+    }
+
     // Invalid proxy port
     {
         HttpClientConnectionManagerBase::Options opts;
@@ -26555,7 +26579,7 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             QoreStringValueHelper desc(xsink.getExceptionDesc());
             // no text of the URL is quoted in the message, and neither the user nor the password is given
             UT_ASSERT(c, !strchr(desc->c_str(), '\'') && !strstr(desc->c_str(), "user:")
-                    && !strstr(desc->c_str(), " se"),
+                    && !strstr(desc->c_str(), "cret"),
                 "the error for a raw '/' in the password does not give the user or the password");
         }
         xsink.clear();
@@ -26609,16 +26633,25 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             // the authority ends at the first '/' (RFC 3986 section 3.2), so this is the host "user", the port 1234
             // and the path "/x@proxy.example.com"; a password with a raw '/' is not told from a path
             {"http://user:1234/x@proxy.example.com", "user", 1234},
+            // an IPv6 address literal with a zone, as format_url_host() writes it; the zone is kept in the host
+            {"http://[fe80::1%eth0]:3128", "fe80::1%eth0", 3128},
+            {"https://[fe80::1%eth0]", "fe80::1%eth0", 443},
+            // an IPv4-mapped IPv6 address
+            {"http://[::ffff:192.0.2.1]:8080", "::ffff:192.0.2.1", 8080},
         };
+        int i = 0;
         for (auto& tc : ok_cases) {
+            ++i;
+            // the case is named by its index: a URL can hold a password, which is not printed
+            std::string label = "accepted proxy URL case " + std::to_string(i) + ": ";
             HttpClientConnectionManagerBase::Options opts;
             opts.proxy_url = tc.url;
             ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
-            UT_ASSERT(c, !xsink, "a proxy URL with '@' or ':' only after its authority parses");
-            UT_ASSERT(c, mgr->hasProxy(), "a proxy URL with '@' or ':' only after its authority gives a proxy");
+            UT_ASSERT(c, !xsink, (label + "the URL parses").c_str());
+            UT_ASSERT(c, mgr->hasProxy(), (label + "the URL gives a proxy").c_str());
             if (!xsink && mgr->hasProxy()) {
-                UT_ASSERT(c, mgr->proxyHost() == tc.host, "the proxy host ends at the end of the authority");
-                UT_ASSERT(c, mgr->proxyPort() == tc.port, "the proxy port ends at the end of the authority");
+                UT_ASSERT(c, mgr->proxyHost() == tc.host, (label + "the proxy host is the expected host").c_str());
+                UT_ASSERT(c, mgr->proxyPort() == tc.port, (label + "the proxy port is the expected port").c_str());
             }
             xsink.clear();
         }
@@ -26628,37 +26661,80 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
     // authority, so the password is taken as the port), an unbracketed IPv6 address, a scheme without "//", an empty
     // host and a port that is not a decimal number from 1 to 65535 are refused, and the message does not give the
     // password or any other text of the URL (qore#8674)
-    for (const char* url : {"http://user:secret@[::1]:3128", "http://user:secret@proxy.example.com:3128",
-            "https://user@proxy.example.com", "http://@proxy.example.com", "http://@[::1]:3128",
-            "user:secret@proxy.example.com:3128", "http://proxy.example.com@other.example.com/",
-            "http://::1", "http://::1:3128", "http://2001:db8::1", "https://fe80::1:443/path", "::1",
-            "http://:3128", "http://:3128/", "http://[::1]:31:28", "http://proxy.example.com:3128x",
-            "http://proxy.example.com:+80", "http://proxy.example.com:-1", "http://proxy.example.com: 80",
-            "http://proxy.example.com:0", "http://proxy.example.com:65536",
-            "http://proxy.example.com:99999999999999999999", "user:secret@proxy.example.com:3128/x://y",
-            "user:secret@proxy.example.com?u=http://x", "http://user:secret/x@proxy.example.com:3128",
-            "http://user:secret?x@proxy.example.com", "http://user:secret#x@proxy.example.com",
-            "http:proxy.example.com:80", "HTTP:proxy.example.com:80"}) {
-        HttpClientConnectionManagerBase::Options opts;
-        opts.proxy_url = url;
-        ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
-        UT_ASSERT(c, xsink.isException(), "a malformed proxy URL authority is refused");
-        if (xsink) {
-            QoreStringValueHelper err(xsink.getExceptionErr());
-            UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
-                "a malformed proxy URL authority raises HTTPCLIENT-OPTION-ERROR");
-            QoreStringValueHelper desc(xsink.getExceptionDesc());
-            UT_ASSERT(c, !strstr(desc->c_str(), "secret"),
-                "the error for a malformed proxy URL authority does not give the password");
-            // no text of the URL is quoted in the message (only an invalid scheme is given, which none of these
-            // URLs has)
-            UT_ASSERT(c, !strchr(desc->c_str(), '\''),
-                "the error for a malformed proxy URL authority does not give any text of the URL");
-        } else if (mgr->hasProxy()) {
-            fprintf(stderr, "proxy URL '%s' gave the host '%s' and the port %d\n", url, mgr->proxyHost().c_str(),
-                mgr->proxyPort());
+    {
+        // the expected text of each message: the messages are fixed and give no text of the URL
+        static constexpr const char* UserInfo = "has user information";
+        static constexpr const char* NoHost = "has no host";
+        static constexpr const char* BadPort = "has an invalid port";
+        static constexpr const char* Colons = "has more than one colon; a scheme must be followed by \"//\"";
+        static constexpr const char* BadIpv6 = "invalid IPv6 address literal";
+        struct {
+            const char* url;
+            const char* expect;
+        } bad_cases[] = {
+            {"http://user:secret@[::1]:3128", UserInfo},
+            {"http://user:secret@proxy.example.com:3128", UserInfo},
+            {"https://user@proxy.example.com", UserInfo},
+            {"http://@proxy.example.com", UserInfo},
+            {"http://@[::1]:3128", UserInfo},
+            {"user:secret@proxy.example.com:3128", UserInfo},
+            {"http://proxy.example.com@other.example.com/", UserInfo},
+            {"user:secret@proxy.example.com:3128/x://y", UserInfo},
+            {"user:secret@proxy.example.com?u=http://x", UserInfo},
+            {"http://::1", Colons},
+            {"http://::1:3128", Colons},
+            {"http://2001:db8::1", Colons},
+            {"https://fe80::1:443/path", Colons},
+            {"::1", Colons},
+            {"http:proxy.example.com:80", Colons},
+            {"HTTP:proxy.example.com:80", Colons},
+            {"http://:3128", NoHost},
+            {"http://:3128/", NoHost},
+            {"http://[::1]:31:28", BadPort},
+            {"http://proxy.example.com:3128x", BadPort},
+            {"http://proxy.example.com:+80", BadPort},
+            {"http://proxy.example.com:-1", BadPort},
+            {"http://proxy.example.com: 80", BadPort},
+            {"http://proxy.example.com:0", BadPort},
+            {"http://proxy.example.com:65536", BadPort},
+            {"http://proxy.example.com:99999999999999999999", BadPort},
+            {"http://user:secret/x@proxy.example.com:3128", BadPort},
+            {"http://user:secret?x@proxy.example.com", BadPort},
+            {"http://user:secret#x@proxy.example.com", BadPort},
+            // brackets that do not hold an IPv6 address, and an empty zone
+            {"http://[zzz]", BadIpv6},
+            {"http://[1.2.3.4]", BadIpv6},
+            {"http://[a[b]", BadIpv6},
+            {"http://[fe80::1%]:3128", BadIpv6},
+            {"http://[%eth0]", BadIpv6},
+            {"http://[::1::2]", BadIpv6},
+        };
+        int i = 0;
+        for (auto& tc : bad_cases) {
+            ++i;
+            // the case is named by its index: a URL can hold a password, which is not printed
+            std::string label = "refused proxy URL case " + std::to_string(i) + ": ";
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = tc.url;
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, xsink.isException(), (label + "the URL is refused").c_str());
+            if (xsink) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                    (label + "the URL raises HTTPCLIENT-OPTION-ERROR").c_str());
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                UT_ASSERT(c, strstr(desc->c_str(), tc.expect), (label + "the message is: " + tc.expect).c_str());
+                UT_ASSERT(c, !strstr(desc->c_str(), "secret"),
+                    (label + "the message does not give the password").c_str());
+                // no text of the URL is quoted in the message (only an invalid scheme is given, which none of these
+                // URLs has)
+                UT_ASSERT(c, !strchr(desc->c_str(), '\''),
+                    (label + "the message does not give any text of the URL").c_str());
+            } else if (mgr->hasProxy()) {
+                printf("  %sthe URL gave a proxy on port %d\n", label.c_str(), mgr->proxyPort());
+            }
+            xsink.clear();
         }
-        xsink.clear();
     }
 }
 

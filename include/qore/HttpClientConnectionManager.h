@@ -185,13 +185,16 @@ public:
         //!
         //! The form is [scheme://]host[:port][/path][?query][#fragment]: the scheme is http or https (case
         //! insensitive); without one, the proxy is reached with plain HTTP.  An IPv6 address literal is given in
-        //! brackets ("http://[::1]:3128"), the port defaults to 80 for http and 443 for https, and the path, query
-        //! and fragment are ignored.  User information ("user:pass@") is not accepted; the proxy credentials are
-        //! given in proxy_authorization.  The constructor raises HTTPCLIENT-OPTION-ERROR for a scheme other than
-        //! http or https, an '@' in the authority, an empty host, a malformed bracketed IPv6 address literal, a host
-        //! with more than one colon outside brackets (an IPv6 address without brackets, or a scheme without "//"),
-        //! and a port that is not a decimal number from 1 to 65535; the characters of a host name are not checked
-        //! here (qore#8674).
+        //! brackets ("http://[::1]:3128"), optionally with a zone ("http://[fe80::1%eth0]", kept in the host), the
+        //! port defaults to 80 for http and 443 for https, and the path, query and fragment are ignored.  User
+        //! information ("user:pass@") is not accepted; the proxy credentials are given in proxy_authorization.  The
+        //! constructor raises HTTPCLIENT-OPTION-ERROR for a scheme other than http or https, an '@' in the
+        //! authority, an empty host, brackets that do not hold an IPv6 address (checked with inet_pton(); a zone
+        //! must not be empty), a host with more than one colon outside brackets (an IPv6 address without brackets,
+        //! or a scheme without "//"), and a port that is not a decimal number from 1 to 65535; the characters of a
+        //! host name are not checked here.  The error messages give no text of the URL, which can contain the
+        //! password for the proxy, with one exception: an invalid scheme of at most 16 characters is quoted
+        //! (qore#8674).
         std::string proxy_url;
 
         //! SSL certificate verification mode (SSL_VERIFY_NONE or SSL_VERIFY_PEER).
