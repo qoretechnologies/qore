@@ -173,6 +173,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             "ssl_key_data",
             "ssl_key_password",
             "ssl_key_path",
+            "ssl_pinned_cert",
             "ssl_verify_cert",
             "timeout",
         );

@@ -79,8 +79,9 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
         if (client instanceof HTTPClient) {
             HTTPClient hc = cast<HTTPClient>(client);
             hash<auto> config = hc.getHttpConfig();
-            hash<auto> mgr_opts = config{"http_version", "ssl_verify_cert", "ssl_cert_data", "ssl_key_data",
-                "ssl_key_password", "max_response_body_size"} + {
+            # the pinned certificate of the client, if any, takes precedence over ssl_verify_cert (qore#8723)
+            hash<auto> mgr_opts = config{"http_version", "ssl_verify_cert", "ssl_pinned_cert", "ssl_cert_data",
+                "ssl_key_data", "ssl_key_password", "max_response_body_size"} + {
                 "timeout": hc.getTimeout(),
                 "connect_timeout": hc.getConnectTimeout(),
                 "proxy": hc.getProxyURL(),
@@ -187,6 +188,13 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             "ssl_key_password": <FileHandlerOptionInfo>{
                 "type": "string",
                 "desc": "the password to the private key given with `ssl_key_path`",
+            },
+            "ssl_pinned_cert": <FileHandlerOptionInfo>{
+                "type": "data",
+                "desc": "the X.509 certificate pinned for the server in PEM format (string) or in DER format "
+                    "(binary); if set, the server is accepted if and only if its certificate is this certificate, "
+                    "without verifying the certificate chain and the host name; the pin takes precedence over "
+                    "`ssl_verify_cert`",
             },
             "ssl_verify_cert": <FileHandlerOptionInfo>{
                 "type": "bool",
@@ -710,7 +718,8 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                 "max_redirects": HttpIoSupport::DefaultMaxRedirects,
                 "timeout": opts.timeout ?? HttpIoSupport::DefaultTimeout,
                 "mgr_opts": opts{"connect_timeout", "timeout", "http_version", "proxy", "ssl_verify_cert",
-                    "ssl_cert_data", "ssl_cert_path", "ssl_key_data", "ssl_key_path", "ssl_key_password"},
+                    "ssl_pinned_cert", "ssl_cert_data", "ssl_cert_path", "ssl_key_data", "ssl_key_path",
+                    "ssl_key_password"},
             }, url_info.username, url_info.password);
             info.path = HttpIoSupport::encodeRequestTarget(info.path);
         }
@@ -886,7 +895,7 @@ class HttpIoSupport {
         @ref HttpIoRequestPollOperation, and cookies are not stored
 
         @param opts location options: \c connect_timeout, \c timeout, \c http_version, \c proxy,
-        \c ssl_verify_cert, and the client certificate and key options
+        \c ssl_verify_cert, \c ssl_pinned_cert, and the client certificate and key options
 
         @return an \c HttpClientIo::HttpClientConnectionManager object
 
@@ -907,6 +916,10 @@ class HttpIoSupport {
         # like HTTPClient, without ssl_verify_cert the process-wide TLS verification mode applies (qore#8721)
         if (exists opts.ssl_verify_cert) {
             mgr_opts.ssl_verify_mode = opts.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
+        }
+        # the certificate pinned for the server takes precedence over ssl_verify_cert (qore#8723)
+        if (exists opts.ssl_pinned_cert) {
+            mgr_opts.ssl_pinned_cert = opts.ssl_pinned_cert;
         }
         if (opts.connect_timeout) {
             mgr_opts.connect_timeout = opts.connect_timeout;

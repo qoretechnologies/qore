@@ -379,6 +379,10 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
       \c HTTP-CLIENT-UNKNOWN-PROTOCOL; up to 5 redirects are followed for <tt>http(s)://</tt> locations
     - user information in the location is sent with HTTP basic authentication, and server certificates are only
       verified if the \c ssl_verify_cert option is set
+    - with the \c ssl_pinned_cert option (a certificate in PEM or DER format), the server is accepted if and only if
+      its certificate is the pinned certificate, whatever the \c ssl_verify_cert option and the process-wide TLS
+      verification mode; a handler bound to an @ref Qore::HTTPClient "HTTPClient" keeps the client's pinned
+      certificate
     - content encodings are decoded unless the \c encoding_passthru option is set
     - characters that cannot be sent in a request target (spaces, control and non-ASCII characters, and
       <tt>&quot; &lt; &gt; \\ ^ &#96; { | }</tt>) are percent-encoded; percent-encoded octets are sent as given
@@ -392,6 +396,9 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
 
 
     @section filelocationhandler_v3_0 FileLocationHandler v3.0
+    - the \c ssl_pinned_cert option of HTTP and REST locations pins the certificate of the server, and a handler
+      bound to an @ref Qore::HTTPClient "HTTPClient" keeps the client's pinned certificate
+      (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>)
     - the \c ssl_verify_cert option of \c ftps:// locations; HTTP, REST and FTP locations that do not set it follow
       the process-wide TLS verification mode (see set_global_tls_verify_mode(),
       <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)
