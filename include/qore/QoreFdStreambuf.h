@@ -114,9 +114,10 @@ private:
     Priv* priv;
 };
 
-//! Exported base-from-member helper holding the QoreFdStreambuf for QoreFdIStream and QoreFdOStream
-/** Exported (`DLLEXPORT`) because QoreFdIStream and QoreFdOStream inherit from it privately and their
-    constructors/destructors require its symbols to be visible across the libqore ABI boundary.
+//! Base-from-member helper holding the QoreFdStreambuf for QoreFdIStream and QoreFdOStream
+/** QoreFdIStream and QoreFdOStream construct and destroy this base out-of-line inside libqore (external modules
+    do not reference QoreFdStreamBase symbols directly). Marked `DLLEXPORT` to satisfy dll-interface base-class
+    rules (e.g., MSVC C4275) for the exported QoreFdIStream and QoreFdOStream subclasses.
     Not intended for direct instantiation by external callers.
 
     @since %Qore 3.0 (additive in module API 2.4)

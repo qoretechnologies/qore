@@ -153,6 +153,9 @@ class DataFrameStdDescriptorTest inherits QUnit::Test {
             "writeCSV error on symlink to FIFO preserves the symlink");
         assertEq("1", r.sym_fifo_target_exists,
             "writeCSV error on symlink to FIFO preserves the target FIFO");
+        assertTrue(r.reader_fail_err.find("FIFO-READER-ERROR: FILE-OPEN2-ERROR") == 0,
+            sprintf("forced FIFO reader open failure propagates error instead of hanging (got: %y)",
+                r.reader_fail_err));
 
         # Symlink to a regular file on encoding error: pins lstat() vs stat() in writeCSV() cleanup
         hash<string, string> r_sym = runChild("error-paths-symlink-reg", "ir", "QORE_CHARSET=ISO-8859-1");

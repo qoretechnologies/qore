@@ -1082,8 +1082,9 @@ void QoreDataFrame::writeCSV(const std::string& path,
         return;
     }
 
-    // Record whether the opened descriptor is a regular file so error cleanup never removes a device node, FIFO,
-    // or a file concurrently replaced at the same path (qore#8639).
+    // Record whether the opened descriptor is a regular file so error cleanup skips device nodes, FIFOs, and
+    // symlinks, and checks lstat() against (st_dev, st_ino) before unlinking (note: the lstat-to-unlink window
+    // remains a TOCTOU window; qore#8639).
     struct stat open_st{};
     bool is_regular = false;
 #ifndef _WIN32

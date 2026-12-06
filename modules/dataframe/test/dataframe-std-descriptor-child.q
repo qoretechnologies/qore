@@ -48,6 +48,55 @@ string sub fd_is_path(int fd, string path) {
     return (h.dev == null_info.dev && h.inode == null_info.inode) ? "null" : "transient";
 }
 
+# Runs df.writeCSV(write_path) against a FIFO whose background reader opens reader_open_path (default fifo_path)
+# O_RDONLY and closes immediately to trigger EPIPE. Propagates any reader exception to the caller without hanging
+# even if the reader open fails or writeCSV() fails before opening.
+string sub run_fifo_write_with_early_close_reader(DataFrame df, string write_path, string fifo_path,
+        *string reader_open_path) {
+    string open_target = reader_open_path ?? fifo_path;
+    Counter reader_done(1);
+    string reader_err = "";
+    background sub () {
+        on_exit reader_done.dec();
+        try {
+            File rf();
+            rf.open2(open_target, O_RDONLY);
+            rf.close();
+        } catch (hash<ExceptionInfo> ex) {
+            reader_err = ex.err + ": " + ex.desc;
+            # Deterministically unblock main's blocking writeCSV() open(O_WRONLY) (or main's O_RDWR unblock if
+            # writeCSV() also failed before open) by pairing on fifo_path and closing immediately so main sees EPIPE.
+            try {
+                File wake();
+                wake.open2(fifo_path, O_RDONLY);
+                wake.close();
+            } catch () {
+            }
+        }
+    }();
+    string write_err = "";
+    try {
+        df.writeCSV(write_path);
+    } catch (hash<ExceptionInfo> ex) {
+        write_err = ex.err;
+    }
+    # If writeCSV() failed before opening fifo_path (or before the background thread reached open()), holding
+    # fifo_path open O_RDWR until reader_done reaches zero deterministically unblocks open(O_RDONLY) in every
+    # scheduling order so reader_done.waitForZero() cannot hang.
+    {
+        File unblock();
+        on_exit {
+            reader_done.waitForZero();
+            unblock.close();
+        }
+        unblock.open2(fifo_path, O_RDWR);
+    }
+    if (reader_err.val()) {
+        throw "FIFO-READER-ERROR", reader_err;
+    }
+    return write_err;
+}
+
 try {
     string csv_in = dir + "/in.csv";
     string csv_out = dir + "/out.csv";
@@ -314,31 +363,7 @@ try {
             }
         }
         DataFrame big_df = DataFrame::readCSV(big_err_csv);
-        Counter reader_done(1);
-        background sub () {
-            on_exit reader_done.dec();
-            try {
-                File rf();
-                rf.open2(fifo_err, O_RDONLY);
-                rf.close();
-            } catch () {
-            }
-        }();
-        string fifo_write_err = "";
-        try {
-            big_df.writeCSV(fifo_err);
-        } catch (hash<ExceptionInfo> ex) {
-            fifo_write_err = ex.err;
-        }
-        # If writeCSV() failed before opening fifo_err (or before the background thread reached open()), holding
-        # fifo_err open O_RDWR until reader_done reaches zero deterministically unblocks open(O_RDONLY) in every
-        # scheduling order so reader_done.waitForZero() cannot hang.
-        {
-            File unblock();
-            unblock.open2(fifo_err, O_RDWR);
-            reader_done.waitForZero();
-            unblock.close();
-        }
+        string fifo_write_err = run_fifo_write_with_early_close_reader(big_df, fifo_err, fifo_err);
         push lines, sprintf("fifo_err %s", fifo_write_err);
         *hash<StatInfo> fst = hstat(fifo_err);
         push lines, sprintf("fifo_still_exists %d", (exists fst && fst.type == "FIFO") ? 1 : 0);
@@ -369,28 +394,7 @@ try {
         }
         string sym_fifo = dir + "/sym_fifo.csv";
         symlink(fifo_sym_target, sym_fifo);
-        Counter sym_reader_done(1);
-        background sub () {
-            on_exit sym_reader_done.dec();
-            try {
-                File rf();
-                rf.open2(fifo_sym_target, O_RDONLY);
-                rf.close();
-            } catch () {
-            }
-        }();
-        string sym_fifo_err = "";
-        try {
-            big_df.writeCSV(sym_fifo);
-        } catch (hash<ExceptionInfo> ex) {
-            sym_fifo_err = ex.err;
-        }
-        {
-            File unblock();
-            unblock.open2(fifo_sym_target, O_RDWR);
-            sym_reader_done.waitForZero();
-            unblock.close();
-        }
+        string sym_fifo_err = run_fifo_write_with_early_close_reader(big_df, sym_fifo, fifo_sym_target);
         *hash<StatInfo> sym_fifo_lst = hlstat(sym_fifo);
         *hash<StatInfo> sym_fifo_tgt = hstat(fifo_sym_target);
         push lines, sprintf("sym_fifo_err %s", sym_fifo_err);
@@ -398,6 +402,19 @@ try {
             (exists sym_fifo_lst && sym_fifo_lst.type == "SYMBOLIC-LINK") ? 1 : 0);
         push lines, sprintf("sym_fifo_target_exists %d",
             (exists sym_fifo_tgt && sym_fifo_tgt.type == "FIFO") ? 1 : 0);
+
+        # Forced open failure in the background FIFO reader thread must propagate FIFO-READER-ERROR, not hang
+        string fifo_rf = dir + "/reader_fail.fifo";
+        if (mkfifo(fifo_rf, 0600)) {
+            throw "MKFIFO-ERROR", strerror();
+        }
+        string reader_fail_err = "";
+        try {
+            run_fifo_write_with_early_close_reader(big_df, fifo_rf, fifo_rf, dir + "/missing.fifo");
+        } catch (hash<ExceptionInfo> ex) {
+            reader_fail_err = ex.err + ": " + ex.desc;
+        }
+        push lines, sprintf("reader_fail_err %s", reader_fail_err);
     } else if (run_case == "error-paths-symlink-reg") {
         # Run with QORE_CHARSET=ISO-8859-1 so writing a UTF-8 U+20AC character triggers DATAFRAME-ENCODING-ERROR
         # after the file has been opened. Pins lstat() vs stat() in writeCSV()'s cleanup:
