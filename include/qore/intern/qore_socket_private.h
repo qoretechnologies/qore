@@ -2133,6 +2133,21 @@ struct qore_socket_private : public QoreReferenceCounter {
     //! changed and read by any thread that uses the socket
     std::atomic<const QoreEncoding*> enc;
 
+    //! Per-connection text-start state for generic UTF-16/UTF-32 encodings (qore#8761).
+    //! Leaf lock: never acquires another lock, allocates, or throws while held.
+    QoreThreadLock recv_text_enc_m;
+    const QoreEncoding* recv_text_enc = nullptr;
+    bool recv_text_started = false;
+
+    DLLLOCAL void resetRecvTextEncoding() {
+        AutoLocker al(recv_text_enc_m);
+        recv_text_enc = nullptr;
+        recv_text_started = false;
+    }
+
+    DLLLOCAL const QoreEncoding* resolveRecvStringEncoding(const QoreEncoding* target_enc, const char* data,
+            size_t len);
+
     std::string socketname;
     //! the directory of the socket file of a UNIX socket bound under a sandbox policy, and its name there, from
     //! which the socket file is removed on close (qore#7518); -1 if none
@@ -3733,6 +3748,7 @@ public:
         // retrying on a dead fd.
         ++fd_generation;
         fd_nonblocking.store(false, std::memory_order_relaxed);
+        resetRecvTextEncoding();
         if (buflen) {
             buflen = 0;
         }
@@ -6167,6 +6183,7 @@ public:
                     QoreHttpContentTypeInfo cti = qore_get_http_content_type_info(t,
                         QEM.findCreate(assume_http_encoding_resolved.c_str()));
                     enc = cti.enc;
+                    resetRecvTextEncoding();
                     senc = enc.load()->getCode();
                     if (info) {
                         info->setKeyValue("charset", new QoreStringNode(cti.charset.c_str(), cti.charset.size(),

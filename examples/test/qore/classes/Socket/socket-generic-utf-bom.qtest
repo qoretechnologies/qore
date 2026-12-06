@@ -1,0 +1,450 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - socket recv, poll recv, and chunked HTTP body string encoding on generic UTF-16/UTF-32
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Per-connection text-start BOM state for generic UTF-16 and UTF-32 Socket reads (qore#8761).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SocketGenericUtfBomTest
+
+const HangGuard = 20s;
+
+#! Helper TCP server on 127.0.0.1:0 that accepts one connection and sends a scripted sequence of binary payloads
+class ScriptedServer {
+    private {
+        Socket listener();
+    }
+
+    public {
+        int port;
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+    }
+
+    #! Serves one connection, sending all bytes immediately and waiting for release before closing
+    hash<auto> serveAll(binary payload) {
+        Counter release(1);
+        Queue done();
+        background sub () {
+            *hash<ExceptionInfo> err;
+            try {
+                *Socket s = listener.accept(HangGuard);
+                if (!s) {
+                    throw "TEST-ERROR", "accept timed out";
+                }
+                on_exit s.close();
+                if (payload.size()) {
+                    s.send(payload, HangGuard);
+                }
+                if (release.waitForZero(HangGuard)) {
+                    throw "TEST-ERROR", "release timed out";
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            done.push(err);
+        }();
+        return {"release": release, "done": done};
+    }
+
+    #! Serves one connection, sending each chunk after a signal on `next_chunk`
+    hash<auto> serveStepped(list<binary> chunks) {
+        Queue next_chunk();
+        Queue done();
+        background sub () {
+            *hash<ExceptionInfo> err;
+            try {
+                *Socket s = listener.accept(HangGuard);
+                if (!s) {
+                    throw "TEST-ERROR", "accept timed out";
+                }
+                on_exit s.close();
+                foreach binary chunk in (chunks) {
+                    if (!next_chunk.get(HangGuard)) {
+                        return;
+                    }
+                    s.send(chunk, HangGuard);
+                }
+                next_chunk.get(HangGuard);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            done.push(err);
+        }();
+        return {"next": next_chunk, "done": done};
+    }
+}
+
+class SocketGenericUtfBomTest inherits QUnit::Test {
+    private {
+        ScriptedServer srv();
+    }
+
+    constructor() : QUnit::Test("SocketGenericUtfBom", "1.0", \ARGV) {
+        addTestCase("Socket::recv(n): UTF-16 and UTF-32 BE/LE, BOM, BOM-only, no-BOM, U+FEFF/U+FFFE",
+            \recvFixedSizeTest());
+        addTestCase("Socket::recv(): packet reads keep resolved byte order", \recvPacketTest());
+        addTestCase("Socket::startPollRecvUntilBytesString(): delimiter poll reads keep resolved byte order",
+            \recvUntilBytesTest());
+        addTestCase("Socket::startPollRecvString(): async poll recv keeps resolved byte order", \pollRecvTest());
+        addTestCase("Socket::readHTTPChunkedBodyWithCallback(): chunked string chunks keep resolved byte order",
+            \chunkedCallbackTest());
+        addTestCase("Socket::setEncoding() and reconnect reset text-start state", \resetStateTest());
+        set_return_value(main());
+    }
+
+    private Socket connectClient(string enc) {
+        Socket c();
+        c.setEncoding(enc);
+        c.connect(sprintf("127.0.0.1:%d", srv.port), HangGuard);
+        return c;
+    }
+
+    private static string toUtf8Hex(string s) {
+        return binary(convert_encoding(s, "UTF-8")).toHex();
+    }
+
+    #! Encodes a UTF-8 string into explicit UTF-16BE/LE or UTF-32BE/LE bytes
+    private static binary encBytes(string utf8_text, string explicit_enc) {
+        return binary(convert_encoding(utf8_text, explicit_enc));
+    }
+
+    recvFixedSizeTest() {
+        # U+FEFF in UTF-8 is efbbbf; U+FFFE in UTF-8 is efbfbe; 'a'=61, 'b'=62, 'c'=63
+        string feff_b_hex = "efbbbf62";
+        string fffe_c_hex = "efbfbe63";
+        string a_hex = "61";
+
+        list<hash<auto>> specs = (
+            {
+                "enc": "UTF-16",
+                "be": "UTF-16BE",
+                "le": "UTF-16LE",
+                "bom_be": <feff>,
+                "bom_le": <fffe>,
+                "feff_be": <feff>,
+                "fffe_be": <fffe>,
+                "feff_le": <fffe>,
+                "fffe_le": <feff>,
+            },
+            {
+                "enc": "UTF-32",
+                "be": "UTF-32BE",
+                "le": "UTF-32LE",
+                "bom_be": <0000feff>,
+                "bom_le": <fffe0000>,
+                "feff_be": <0000feff>,
+                "fffe_be": <0000fffe>,
+                "feff_le": <fffe0000>,
+                "fffe_le": <feff0000>,
+            },
+        );
+
+        foreach hash<auto> sp in (specs) {
+            # 1. No BOM -> defaults to BE; chunk 2 starts with U+FEFF, chunk 3 starts with U+FFFE
+            {
+                binary c1 = encBytes("a", sp.be);
+                binary c2 = sp.feff_be + encBytes("b", sp.be);
+                binary c3 = sp.fffe_be + encBytes("c", sp.be);
+                hash<auto> h = srv.serveAll(c1 + c2 + c3);
+                Socket cli = connectClient(sp.enc);
+                on_exit {
+                    cli.close();
+                    h.release.dec();
+                    assertEq(NOTHING, h.done.get(HangGuard));
+                }
+                string s1 = cli.recv(c1.size(), HangGuard);
+                string s2 = cli.recv(c2.size(), HangGuard);
+                string s3 = cli.recv(c3.size(), HangGuard);
+                assertEq(sp.be, s1.encoding(), sp.enc + " no-BOM chunk 1 tagged BE");
+                assertEq(sp.be, s2.encoding(), sp.enc + " no-BOM chunk 2 tagged BE");
+                assertEq(sp.be, s3.encoding(), sp.enc + " no-BOM chunk 3 tagged BE");
+                assertEq(a_hex, toUtf8Hex(s1), sp.enc + " no-BOM chunk 1 text");
+                assertEq(feff_b_hex, toUtf8Hex(s2), sp.enc + " no-BOM chunk 2 keeps U+FEFF");
+                assertEq(fffe_c_hex, toUtf8Hex(s3), sp.enc + " no-BOM chunk 3 keeps U+FFFE without byte-swap");
+            }
+
+            # 2. LE BOM + data in chunk 1 -> chunk 2/3 tagged LE; U+FEFF and U+FFFE preserved
+            {
+                binary c1 = sp.bom_le + encBytes("a", sp.le);
+                binary c2 = sp.feff_le + encBytes("b", sp.le);
+                binary c3 = sp.fffe_le + encBytes("c", sp.le);
+                hash<auto> h = srv.serveAll(c1 + c2 + c3);
+                Socket cli = connectClient(sp.enc);
+                on_exit {
+                    cli.close();
+                    h.release.dec();
+                    assertEq(NOTHING, h.done.get(HangGuard));
+                }
+                string s1 = cli.recv(c1.size(), HangGuard);
+                string s2 = cli.recv(c2.size(), HangGuard);
+                string s3 = cli.recv(c3.size(), HangGuard);
+                assertEq(a_hex, toUtf8Hex(s1), sp.enc + " LE BOM chunk 1 strips BOM");
+                assertEq(sp.le, s2.encoding(), sp.enc + " LE BOM chunk 2 tagged LE");
+                assertEq(sp.le, s3.encoding(), sp.enc + " LE BOM chunk 3 tagged LE");
+                assertEq(feff_b_hex, toUtf8Hex(s2), sp.enc + " LE BOM chunk 2 keeps U+FEFF");
+                assertEq(fffe_c_hex, toUtf8Hex(s3), sp.enc + " LE BOM chunk 3 keeps U+FFFE without byte-swap");
+            }
+
+            # 3. BE BOM + data in chunk 1 -> chunk 2/3 tagged BE; U+FEFF and U+FFFE preserved
+            {
+                binary c1 = sp.bom_be + encBytes("a", sp.be);
+                binary c2 = sp.feff_be + encBytes("b", sp.be);
+                binary c3 = sp.fffe_be + encBytes("c", sp.be);
+                hash<auto> h = srv.serveAll(c1 + c2 + c3);
+                Socket cli = connectClient(sp.enc);
+                on_exit {
+                    cli.close();
+                    h.release.dec();
+                    assertEq(NOTHING, h.done.get(HangGuard));
+                }
+                string s1 = cli.recv(c1.size(), HangGuard);
+                string s2 = cli.recv(c2.size(), HangGuard);
+                string s3 = cli.recv(c3.size(), HangGuard);
+                assertEq(a_hex, toUtf8Hex(s1), sp.enc + " BE BOM chunk 1 strips BOM");
+                assertEq(sp.be, s2.encoding(), sp.enc + " BE BOM chunk 2 tagged BE");
+                assertEq(sp.be, s3.encoding(), sp.enc + " BE BOM chunk 3 tagged BE");
+                assertEq(feff_b_hex, toUtf8Hex(s2), sp.enc + " BE BOM chunk 2 keeps U+FEFF");
+                assertEq(fffe_c_hex, toUtf8Hex(s3), sp.enc + " BE BOM chunk 3 keeps U+FFFE without byte-swap");
+            }
+
+            # 4. BOM-only first chunk (LE) -> chunk 1 is empty after conversion, chunk 2 is LE, chunk 3 keeps U+FEFF
+            {
+                binary c1 = sp.bom_le;
+                binary c2 = encBytes("a", sp.le);
+                binary c3 = sp.feff_le + encBytes("b", sp.le);
+                hash<auto> h = srv.serveAll(c1 + c2 + c3);
+                Socket cli = connectClient(sp.enc);
+                on_exit {
+                    cli.close();
+                    h.release.dec();
+                    assertEq(NOTHING, h.done.get(HangGuard));
+                }
+                string s1 = cli.recv(c1.size(), HangGuard);
+                string s2 = cli.recv(c2.size(), HangGuard);
+                string s3 = cli.recv(c3.size(), HangGuard);
+                assertEq("", toUtf8Hex(s1), sp.enc + " BOM-only chunk 1 converts to empty");
+                assertEq(sp.le, s2.encoding(), sp.enc + " after LE BOM-only, chunk 2 tagged LE");
+                assertEq(a_hex, toUtf8Hex(s2), sp.enc + " after LE BOM-only, chunk 2 decodes as LE 'a'");
+                assertEq(feff_b_hex, toUtf8Hex(s3), sp.enc + " after LE BOM-only, chunk 3 keeps U+FEFF");
+            }
+        }
+    }
+
+    recvPacketTest() {
+        # Stepped sends so each Socket::recv() receives exactly one packet
+        binary p1 = <fffe> + encBytes("a", "UTF-16LE");
+        binary p2 = <fffe> + encBytes("b", "UTF-16LE");
+        binary p3 = <feff> + encBytes("c", "UTF-16LE");
+        hash<auto> h = srv.serveStepped((p1, p2, p3));
+        Socket cli = connectClient("UTF-16");
+        on_exit {
+            cli.close();
+            h.next.push(False);
+            assertEq(NOTHING, h.done.get(HangGuard));
+        }
+
+        h.next.push(True);
+        string s1 = cli.recv(0, HangGuard);
+        assertEq("61", toUtf8Hex(s1), "recv() packet 1 LE BOM + 'a'");
+
+        h.next.push(True);
+        string s2 = cli.recv(0, HangGuard);
+        assertEq("UTF-16LE", s2.encoding(), "recv() packet 2 tagged UTF-16LE");
+        assertEq("efbbbf62", toUtf8Hex(s2), "recv() packet 2 keeps U+FEFF");
+
+        h.next.push(True);
+        string s3 = cli.recv(0, HangGuard);
+        assertEq("UTF-16LE", s3.encoding(), "recv() packet 3 tagged UTF-16LE");
+        assertEq("efbfbe63", toUtf8Hex(s3), "recv() packet 3 keeps U+FFFE");
+    }
+
+    recvUntilBytesTest() {
+        # Delimiter is UTF-16LE '\n' (0a 00)
+        binary nl = <0a00>;
+        binary l1 = <fffe> + encBytes("a", "UTF-16LE") + nl;
+        binary l2 = <fffe> + encBytes("b", "UTF-16LE") + nl;
+        binary l3 = <feff> + encBytes("c", "UTF-16LE") + nl;
+        hash<auto> h = srv.serveAll(l1 + l2 + l3);
+        Socket cli = connectClient("UTF-16");
+        on_exit {
+            cli.close();
+            h.release.dec();
+            assertEq(NOTHING, h.done.get(HangGuard));
+        }
+
+        string nl_pat = binary_to_string(nl, "ISO-8859-1");
+        code<string()> run_until = string sub () {
+            AbstractPollOperation op = cli.startPollRecvUntilBytesString(nl_pat);
+            while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), HangGuard);
+            }
+            return op.getOutput();
+        };
+
+        string s1 = run_until();
+        string s2 = run_until();
+        string s3 = run_until();
+        assertEq("610a", toUtf8Hex(s1), "startPollRecvUntilBytesString line 1 strips LE BOM");
+        assertEq("UTF-16LE", s2.encoding(), "startPollRecvUntilBytesString line 2 tagged UTF-16LE");
+        assertEq("efbbbf620a", toUtf8Hex(s2), "startPollRecvUntilBytesString line 2 keeps U+FEFF");
+        assertEq("UTF-16LE", s3.encoding(), "startPollRecvUntilBytesString line 3 tagged UTF-16LE");
+        assertEq("efbfbe630a", toUtf8Hex(s3), "startPollRecvUntilBytesString line 3 keeps U+FFFE");
+    }
+
+    pollRecvTest() {
+        binary c1 = <fffe> + encBytes("a", "UTF-16LE");
+        binary c2 = <fffe> + encBytes("b", "UTF-16LE");
+        binary c3 = <feff> + encBytes("c", "UTF-16LE");
+        hash<auto> h = srv.serveAll(c1 + c2 + c3);
+        Socket cli = connectClient("UTF-16");
+        on_exit {
+            cli.close();
+            h.release.dec();
+            assertEq(NOTHING, h.done.get(HangGuard));
+        }
+
+        code<string(int)> run_poll_recv = string sub (int sz) {
+            AbstractPollOperation op = cli.startPollRecvString(sz);
+            while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), HangGuard);
+            }
+            return op.getOutput();
+        };
+
+        string s1 = run_poll_recv(c1.size());
+        string s2 = run_poll_recv(c2.size());
+        string s3 = run_poll_recv(c3.size());
+        assertEq("61", toUtf8Hex(s1), "startPollRecv chunk 1 strips LE BOM");
+        assertEq("UTF-16LE", s2.encoding(), "startPollRecv chunk 2 tagged UTF-16LE");
+        assertEq("efbbbf62", toUtf8Hex(s2), "startPollRecv chunk 2 keeps U+FEFF");
+        assertEq("UTF-16LE", s3.encoding(), "startPollRecv chunk 3 tagged UTF-16LE");
+        assertEq("efbfbe63", toUtf8Hex(s3), "startPollRecv chunk 3 keeps U+FFFE");
+    }
+
+    private static binary makeChunk(binary data) {
+        return binary(sprintf("%x\r\n", data.size())) + data + binary("\r\n");
+    }
+
+    chunkedCallbackTest() {
+        # HTTP chunked body with 3 chunks: BOM-only LE, 'a', U+FEFF+'b', U+FFFE+'c'
+        binary c1 = <fffe>;
+        binary c2 = encBytes("a", "UTF-16LE");
+        binary c3 = <fffe> + encBytes("b", "UTF-16LE");
+        binary c4 = <feff> + encBytes("c", "UTF-16LE");
+        binary body = makeChunk(c1) + makeChunk(c2) + makeChunk(c3) + makeChunk(c4) + binary("0\r\n\r\n");
+
+        hash<auto> h = srv.serveAll(body);
+        Socket cli = connectClient("UTF-16");
+        on_exit {
+            cli.close();
+            h.release.dec();
+            assertEq(NOTHING, h.done.get(HangGuard));
+        }
+
+        list<string> got = ();
+        cli.readHTTPChunkedBodyWithCallback(sub (hash<auto> m) {
+            if (exists m.data) {
+                push got, m.data;
+            }
+        }, HangGuard);
+
+        assertEq(4, got.size(), "received 4 string chunks via callback");
+        assertEq("", toUtf8Hex(got[0]), "chunk 1 BOM-only converts to empty");
+        assertEq("UTF-16LE", got[1].encoding(), "chunk 2 tagged UTF-16LE");
+        assertEq("61", toUtf8Hex(got[1]), "chunk 2 decodes as LE 'a'");
+        assertEq("UTF-16LE", got[2].encoding(), "chunk 3 tagged UTF-16LE");
+        assertEq("efbbbf62", toUtf8Hex(got[2]), "chunk 3 keeps U+FEFF");
+        assertEq("UTF-16LE", got[3].encoding(), "chunk 4 tagged UTF-16LE");
+        assertEq("efbfbe63", toUtf8Hex(got[3]), "chunk 4 keeps U+FFFE");
+    }
+
+    resetStateTest() {
+        # 1. setEncoding("UTF-16") resets state on the same connection
+        {
+            binary part1 = encBytes("a", "UTF-16BE");
+            binary part2 = <fffe> + encBytes("b", "UTF-16LE");
+            binary part3 = <fffe> + encBytes("c", "UTF-16LE");
+            hash<auto> h = srv.serveAll(part1 + part2 + part3);
+            Socket cli = connectClient("UTF-16");
+            on_exit {
+                cli.close();
+                h.release.dec();
+                assertEq(NOTHING, h.done.get(HangGuard));
+            }
+            string s1 = cli.recv(part1.size(), HangGuard);
+            assertEq("UTF-16BE", s1.encoding(), "before reset: no-BOM resolves to UTF-16BE");
+            assertEq("61", toUtf8Hex(s1));
+
+            # Reset text-start state by re-setting encoding
+            cli.setEncoding("UTF-16");
+            string s2 = cli.recv(part2.size(), HangGuard);
+            string s3 = cli.recv(part3.size(), HangGuard);
+            assertEq("62", toUtf8Hex(s2), "after setEncoding reset: LE BOM resolved and stripped");
+            assertEq("UTF-16LE", s3.encoding(), "after setEncoding reset: next chunk tagged UTF-16LE");
+            assertEq("efbbbf63", toUtf8Hex(s3), "after setEncoding reset: U+FEFF preserved");
+        }
+
+        # 2. Close + reconnect on the same Socket object resets text-start state
+        {
+            Socket cli();
+            cli.setEncoding("UTF-16");
+
+            # Connection 1: no BOM -> resolves to BE
+            binary p1 = encBytes("a", "UTF-16BE");
+            hash<auto> h1 = srv.serveAll(p1);
+            cli.connect(sprintf("127.0.0.1:%d", srv.port), HangGuard);
+            string s1 = cli.recv(p1.size(), HangGuard);
+            cli.close();
+            h1.release.dec();
+            assertEq(NOTHING, h1.done.get(HangGuard));
+            assertEq("UTF-16BE", s1.encoding(), "conn 1 resolves to UTF-16BE");
+
+            # Connection 2 on the same Socket object: starts with LE BOM -> must resolve to LE, not stale BE
+            binary p2 = <fffe> + encBytes("b", "UTF-16LE");
+            binary p3 = <fffe> + encBytes("c", "UTF-16LE");
+            hash<auto> h2 = srv.serveAll(p2 + p3);
+            cli.connect(sprintf("127.0.0.1:%d", srv.port), HangGuard);
+            on_exit {
+                cli.close();
+                h2.release.dec();
+                assertEq(NOTHING, h2.done.get(HangGuard));
+            }
+            string s2 = cli.recv(p2.size(), HangGuard);
+            string s3 = cli.recv(p3.size(), HangGuard);
+            assertEq("62", toUtf8Hex(s2), "conn 2 LE BOM resolved and stripped");
+            assertEq("UTF-16LE", s3.encoding(), "conn 2 chunk 2 tagged UTF-16LE");
+            assertEq("efbbbf63", toUtf8Hex(s3), "conn 2 chunk 2 preserves U+FEFF");
+        }
+    }
+}
