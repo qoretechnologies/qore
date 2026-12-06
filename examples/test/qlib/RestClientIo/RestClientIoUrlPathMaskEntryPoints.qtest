@@ -7,6 +7,9 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
+# AwsRestClient finds credentials by itself: LiveProviderTest.qm removes them from the environment (the AWS case uses
+# fake keys with IMDS disabled against a local server)
+%requires ../../LiveProviderTest.qm
 %requires QUnit
 %requires HttpServer
 %requires RestClient

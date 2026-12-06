@@ -362,12 +362,14 @@ try {
             # as well, with IPv4 sockets of the library that hold the ports tried while the bind runs
             {
                 Socket w();
+                # all-interfaces: the IPv6 wildcard bind is the subject of this probe (macOS port search)
                 w.bind("[::]:0");
             }
             close_fd(1);
             close_fd(2);
             int before = call_function("dbg_std_descriptor_move_counts")[2];
             Socket s();
+            # all-interfaces: the descriptor move is checked on the IPv6 wildcard socket of the probe
             s.bind("[::]:0");
             held += s;
             lines += sprintf("own %d", cpp_api_socket_descriptor(s));

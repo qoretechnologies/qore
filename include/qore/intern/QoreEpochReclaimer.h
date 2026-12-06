@@ -179,6 +179,11 @@ public:
         std::unique_ptr<Node> node;
     };
 
+    //! returns the number of retired objects pending that starts a reclamation pass
+    static constexpr uint64_t reclaimBatch() noexcept {
+        return ReclaimBatch;
+    }
+
     //! returns the counters
     static Stats getStats() {
         std::lock_guard<std::mutex> lock(mutex());

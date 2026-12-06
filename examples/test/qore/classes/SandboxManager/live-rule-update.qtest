@@ -1,0 +1,389 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - lock-free reads of sandbox rules with epoch reclamation and process-wide barriers
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class SandboxLiveRuleUpdateTest
+
+#! the rules of a sandbox manager can be changed while other threads check against it (qore#8727)
+class SandboxLiveRuleUpdateTest inherits QUnit::Test {
+    public {
+        #! the code governed by the manager under test
+        const Source = "%modern
+string sub check_connect(string host, int port) {
+    try {
+        SandboxManager::checkNetworkConnect(host, port);
+        return \"allowed\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+bool sub fs_allowed(string path) {
+    return SandboxManager::isFilesystemAccessAllowed(path, QSEC_READ);
+}
+Socket sub new_socket() {
+    return new Socket();
+}
+string sub connect(Socket s, int port) {
+    try {
+        s.connectINET(\"127.0.0.1\", port, 5s);
+        s.close();
+        return \"connected\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+HTTPClient sub new_client(int port) {
+    return new HTTPClient({\"url\": \"http://127.0.0.1:\" + port, \"connect_timeout\": 5s});
+}
+string sub connect_client(HTTPClient c) {
+    try {
+        c.connect();
+        c.disconnect();
+        return \"connected\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+File sub new_file() {
+    return new File();
+}
+string sub open_file(File f, string path) {
+    try {
+        f.open2(path);
+        f.close();
+        return \"opened\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+        #! the number of threads that check while the rules change
+        const Readers = 6;
+
+        #! the number of rules added one after the other
+        const Rules = 24;
+
+        #! the number of times that blockPrivateNetworks() and blockLocalhost() race the checks
+        const Rounds = 6;
+    }
+
+    constructor() : QUnit::Test("SandboxManager live rule update", "1.0", \ARGV) {
+        addTestCase("denied address ranges added while other threads check", \networkOrderTest());
+        addTestCase("denied paths added while other threads check", \filesystemOrderTest());
+        addTestCase("blockPrivateNetworks() is seen entirely or not at all", \blockPrivateTest());
+        addTestCase("blockLocalhost() is seen entirely or not at all", \blockLocalhostTest());
+        addTestCase("replacing the sandbox root is seen entirely or not at all", \sandboxRootTest());
+        addTestCase("a new network rule applies to a socket and a client created before it", \existingSocketTest());
+        addTestCase("a new file-system rule applies to a file created before it", \existingFileTest());
+        addTestCase("a read in progress keeps its rules while changes are made", \heldReadTest());
+        set_return_value(main());
+    }
+
+    #! each check of a reader sees every rule added before the newest rule that an earlier check of it saw
+    networkOrderTest() {
+        SandboxManager sm = allowAll();
+        Program p = getProgram(sm);
+        list<string> errs = runReaders(
+            bool sub () {
+                # from the newest rule to the oldest: once a rule is seen, every rule added before it must be too
+                bool seen;
+                bool all = True;
+                for (int i = Rules; i; --i) {
+                    bool denied = p.callFunction("check_connect", "127.0.0." + i, 80) == "NETWORK-ACCESS-DENIED";
+                    if (seen && !denied) {
+                        throw "TORN", sprintf("127.0.0.%d was allowed after a rule added later was seen", i);
+                    }
+                    if (denied) {
+                        seen = True;
+                    } else {
+                        all = False;
+                    }
+                }
+                return all;
+            },
+            sub () {
+                for (int i = 1; i <= Rules; ++i) {
+                    sm.addNetworkDeniedIPRange("127.0.0." + i + "/32");
+                }
+            });
+        assertEq((), errs);
+        # an address that no rule names is still allowed
+        assertEq("allowed", p.callFunction("check_connect", "127.0.0." + (Rules + 1), 80));
+        assertEq(Rules, sm.getNetworkConfiguration().denied_ranges_count);
+    }
+
+    #! each file-system check sees every denied path added before the newest one that an earlier check saw
+    filesystemOrderTest() {
+        SandboxManager sm = allowAll();
+        Program p = getProgram(sm);
+        string dir = realpath(tmp_location()) + DirSep + "qore-8727-" + get_random_string(8);
+        list<string> errs = runReaders(
+            bool sub () {
+                bool seen;
+                bool all = True;
+                for (int i = Rules; i; --i) {
+                    bool denied = !p.callFunction("fs_allowed", dir + DirSep + i + DirSep + "file");
+                    if (seen && !denied) {
+                        throw "TORN", sprintf("%s/%d was allowed after a rule added later was seen", dir, i);
+                    }
+                    if (denied) {
+                        seen = True;
+                    } else {
+                        all = False;
+                    }
+                }
+                return all;
+            },
+            sub () {
+                for (int i = 1; i <= Rules; ++i) {
+                    sm.addFilesystemDeniedPath(dir + DirSep + i);
+                }
+            });
+        assertEq((), errs);
+        assertTrue(p.callFunction("fs_allowed", dir + DirSep + (Rules + 1) + DirSep + "file"));
+        assertEq(Rules, sm.getFilesystemConfiguration().denied_paths.size());
+    }
+
+    #! the first and the last range that blockPrivateNetworks() adds, and its count of ranges, are seen together
+    blockPrivateTest() {
+        # the number of ranges that one call adds
+        int count;
+        {
+            SandboxManager sm();
+            sm.blockPrivateNetworks();
+            count = sm.getNetworkConfiguration().denied_ranges_count;
+        }
+        assertGt(2, count);
+        blockTest(count, "10.1.2.3", "ff02::1", sub (SandboxManager sm) { sm.blockPrivateNetworks(); });
+    }
+
+    #! both ranges that blockLocalhost() adds are seen together
+    blockLocalhostTest() {
+        blockTest(2, "127.0.0.1", "::1", sub (SandboxManager sm) { sm.blockLocalhost(); });
+    }
+
+    #! the root and its allowed path rule are replaced together
+    sandboxRootTest() {
+        string base = realpath(tmp_location()) + DirSep + "qore-8727-root-" + get_random_string(8);
+        list<string> roots = (base + DirSep + "a", base + DirSep + "b");
+        SandboxManager sm = allowAll();
+        sm.setFilesystemSandboxRoot(roots[0]);
+        list<string> errs = runReaders(
+            bool sub () {
+                hash<auto> config = sm.getFilesystemConfiguration();
+                list<string> root_rules = map $1.path, config.allowed_paths, inlist($1.path, roots);
+                if (root_rules != (config.sandbox_root,)) {
+                    throw "TORN", sprintf("root %y with the root rules %y", config.sandbox_root, root_rules);
+                }
+                return config.sandbox_root == roots[1];
+            },
+            sub () {
+                for (int i = 0; i < Rules; ++i) {
+                    sm.setFilesystemSandboxRoot(roots[(i + 1) % 2]);
+                }
+                # ends with the second root, which the readers wait for
+                sm.setFilesystemSandboxRoot(roots[1]);
+            });
+        assertEq((), errs);
+        assertEq(roots[1], sm.getFilesystemSandboxRoot());
+    }
+
+    #! a socket and a client created while connections to the local host were allowed are refused once it is blocked
+    existingSocketTest() {
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True);
+        int port = listener.getSocketInfo().port;
+        listener.listen();
+        on_exit listener.close();
+
+        SandboxManager sm = allowAll();
+        Program p = getProgram(sm);
+        Socket before = p.callFunction("new_socket");
+        Socket after = p.callFunction("new_socket");
+        HTTPClient client = p.callFunction("new_client", port);
+        # allowed before the rule
+        assertEq("connected", p.callFunction("connect", before, port));
+
+        sm.blockLocalhost();
+        # created before the rule, connected after it
+        assertEq("NETWORK-ACCESS-DENIED", p.callFunction("connect", after, port));
+        # the socket that connected before the rule cannot connect again
+        assertEq("NETWORK-ACCESS-DENIED", p.callFunction("connect", before, port));
+        assertEq("NETWORK-ACCESS-DENIED", p.callFunction("connect_client", client));
+    }
+
+    #! a file object created while the directory was allowed cannot open a file there once it is denied
+    existingFileTest() {
+        string dir = make_tmp_dir("qore-8727-");
+        on_exit remove_tree(dir);
+        string path = dir + DirSep + "file.txt";
+        {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("data");
+            f.close();
+        }
+
+        SandboxManager sm = allowAll();
+        Program p = getProgram(sm);
+        File before = p.callFunction("new_file");
+        File after = p.callFunction("new_file");
+        assertEq("opened", p.callFunction("open_file", before, path));
+
+        sm.addFilesystemDeniedPath(dir);
+        assertEq("FILESYSTEM-ACCESS-DENIED", p.callFunction("open_file", after, path));
+        assertEq("FILESYSTEM-ACCESS-DENIED", p.callFunction("open_file", before, path));
+    }
+
+    #! a read held across more changes than a reclamation batch keeps its rule sets, and they are not freed
+    heldReadTest() {
+%ifndef QoreDebug
+        testSkip("dbg_sandbox_held_rule_read() is only registered in a debug build of the Qore library");
+%endif
+%ifdef QoreDebug
+        SandboxManager sm = allowAll();
+        sm.addFilesystemDeniedPath("/qore-8727-held/0");
+        sm.addNetworkDeniedIPRange("192.0.2.1/32");
+        # the batch size of the reclamation domain, from a call that changes nothing
+        int batch = dbg_sandbox_held_rule_read(sm, sub () {}).batch;
+        assertGt(0, batch);
+        # more changes than a batch, so that a reclamation pass runs while the read is held; an even number, as each
+        # step makes two changes
+        int changes = (batch / 2 + 4) * 2;
+        assertGt(batch, changes);
+        hash<auto> h = dbg_sandbox_held_rule_read(sm, sub () {
+            for (int i = 1; i <= changes / 2; ++i) {
+                sm.addFilesystemDeniedPath("/qore-8727-held/" + i);
+                sm.addNetworkDeniedIPRange("192.0.2." + (i + 1) + "/32");
+            }
+        });
+        assertEq(1, h.held_paths_before);
+        assertEq(1, h.held_paths_after);
+        assertEq(1, h.held_ranges_before);
+        assertEq(1, h.held_ranges_after);
+        assertTrue(h.held_intact);
+        assertEq(changes / 2 + 1, h.new_paths);
+        assertEq(changes / 2 + 1, h.new_ranges);
+        assertEq(changes, h.retired);
+        # none of the sets retired while the read was held was freed, though a reclamation pass ran
+        assertGe(changes, h.pending);
+%endif
+    }
+
+    #! races one call that adds several denied ranges against checks of the first and the last of them
+    private blockTest(int count, string first, string last, code block) {
+        for (int round = 0; round < Rounds; ++round) {
+            SandboxManager sm = allowAll();
+            Program p = getProgram(sm);
+            list<string> errs = runReaders(
+                bool sub () {
+                    # the first range added first: with a change made range by range, the first can be seen
+                    # without the last
+                    bool first_denied = p.callFunction("check_connect", first, 80) == "NETWORK-ACCESS-DENIED";
+                    bool last_denied = p.callFunction("check_connect", last, 80) == "NETWORK-ACCESS-DENIED";
+                    if (first_denied && !last_denied) {
+                        throw "TORN", sprintf("%s was denied but %s was allowed after it", first, last);
+                    }
+                    int seen = sm.getNetworkConfiguration().denied_ranges_count;
+                    if (seen != 0 && seen != count) {
+                        throw "TORN", sprintf("%d of the %d ranges were seen", seen, count);
+                    }
+                    return first_denied && last_denied && seen == count;
+                },
+                sub () {
+                    block(sm);
+                });
+            assertEq((), errs, "round " + round);
+            assertEq(count, sm.getNetworkConfiguration().denied_ranges_count);
+        }
+    }
+
+    #! runs the readers while the writer changes the rules, and returns the errors that the readers found
+    /** @param check one check of a reader; it throws an exception for a torn state and returns True once the final
+        state is seen
+        @param change the changes; it runs while every reader runs, and when it returns, a check of every reader
+        must see the final state
+    */
+    private list<string> runReaders(code check, code change) {
+        Counter started(Readers);
+        # nonzero while the changes run
+        Counter changing(1);
+        Queue results();
+        # the readers started; on an error starting one or in the changes, the readers end and are collected before
+        # the error leaves
+        int count = 0;
+        bool changed;
+        on_error {
+            if (!changed) {
+                changing.dec();
+            }
+            for (int i = 0; i < count; ++i) {
+                results.get();
+            }
+        }
+        for (int i = 0; i < Readers; ++i) {
+            background sub () {
+                *string err;
+                bool counted;
+                try {
+                    # the first check is made before the changes start: the writer waits for every reader to count
+                    # itself, which each does after its first check (an exception from it counts below)
+                    check();
+                    started.dec();
+                    counted = True;
+                    while (changing.getCount()) {
+                        check();
+                    }
+                    # every change is complete now
+                    if (!check()) {
+                        err = "the final state was not seen after the changes completed";
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    err = sprintf("%s: %s", ex.err, ex.desc);
+                }
+                # a reader that failed before it counted itself lets the writer start
+                if (!counted) {
+                    started.dec();
+                }
+                results.push(err);
+            }();
+            ++count;
+        }
+        started.waitForZero();
+        change();
+        changing.dec();
+        changed = True;
+        list<string> errs = ();
+        for (; count; --count) {
+            *string err = results.get();
+            if (err) {
+                errs += err;
+            }
+        }
+        return errs;
+    }
+
+    private SandboxManager allowAll() {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        return sm;
+    }
+
+    private Program getProgram(SandboxManager sm) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(Source, "live-rule-update");
+        p.setSandboxManager(sm);
+        return p;
+    }
+}
