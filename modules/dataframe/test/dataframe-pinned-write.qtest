@@ -1,0 +1,242 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - pinned directories, openat()/renameat()/unlinkat() without following links, FIFOs opened without waiting, hard links
+
+/*  dataframe-pinned-write.qtest Copyright 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires Util
+
+%requires dataframe
+
+%exec-class DataFramePinnedWriteTest
+
+#! DataFrame::writeCSV() and DataFrame::writeParquet() write through a pinned path (qore#8548)
+/** The path is checked with the filesystem policy of the calling code and pinned with qore_pin_path(): the target,
+    the temporary file and the rename are reached relative to the directory pinned, without following a link, so that
+    the file or a directory of the path replaced by a link after the check does not make the writer create, write,
+    rename or remove a file elsewhere.  The replacement after the check is made with dbg_fs_swap_on_open() (debug
+    builds), which acts in the pin of the path, after the path was checked.
+*/
+class DataFramePinnedWriteTest inherits QUnit::Test {
+    private {
+        #! the content of the file that exists before a write
+        const Original = "orig\nkeep-1\nkeep-2\n";
+
+        #! the code of the sandboxed writers
+        const WriterCode = "
+sub write_file(string fmt, string path) {
+    DataFrame::DataFrame df({\"a\": (1, 2)});
+    if (fmt == \"csv\") {
+        df.writeCSV(path);
+    } else {
+        df.writeParquet(path);
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("DataFramePinnedWriteTest", "1.0") {
+        foreach string fmt in ("csv", "parquet") {
+            addTestCase(fmt + ": a file replaced by a link after the check is not written",
+                sub () { leafSwapTest(fmt); });
+            addTestCase(fmt + ": a directory replaced by a link after the check", sub () { dirSwapTest(fmt); });
+            addTestCase(fmt + ": a hard link to a file outside is replaced, not written",
+                sub () { hardLinkTest(fmt); });
+            addTestCase(fmt + ": a FIFO that no process reads is an error", sub () { fifoNoReaderTest(fmt); });
+            addTestCase(fmt + ": a policy that allows the file only", sub () { exactFileTest(fmt); });
+        }
+        set_return_value(main());
+    }
+
+    #! the file at the path replaced by a link to a file outside after the check, in and outside of a sandbox
+    leafSwapTest(string fmt) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the replacement needs dbg_fs_swap_on_open()");
+        }
+        TmpDir tmp("dataframe-pinned-leaf-" + fmt);
+        string allowed = tmp.path + DirSep + "allowed";
+        string outside = tmp.path + DirSep + "outside";
+        mkdir(allowed);
+        mkdir(outside);
+        string secret = writeOriginal(outside, "secret");
+        Program sandbox = makeSandbox(allowed);
+        foreach bool sandboxed in (False, True) {
+            string path = writeOriginal(allowed, "out." + fmt);
+            # the file is replaced after the pin of the path
+            call_function("dbg_fs_swap_on_open", path, secret);
+            on_exit call_function("dbg_fs_swap_on_open", "", "");
+            try {
+                writeAs(sandbox, sandboxed, fmt, path);
+                fail("the link is followed");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("FILESYSTEM-ACCESS-DENIED", ex.err, "the write is denied");
+                assertRegex("changed while it was checked", ex.desc);
+            }
+            assertEq("SYMBOLIC-LINK", hlstat(path).type, "the file was replaced after the check");
+            assertEq(Original, ReadOnlyFile::readTextFile(secret), "the file outside is unchanged");
+            assertEq(("out." + fmt,), getEntries(allowed), "no temporary file is left");
+            assertEq(("secret",), getEntries(outside), "nothing is created outside");
+            unlink(path);
+        }
+    }
+
+    #! the directory of the path renamed and replaced by a link to a directory outside after the check
+    dirSwapTest(string fmt) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the replacement needs dbg_fs_swap_on_open()");
+        }
+        TmpDir tmp("dataframe-pinned-dir-" + fmt);
+        string allowed = tmp.path + DirSep + "allowed";
+        string outside = tmp.path + DirSep + "outside";
+        mkdir(allowed);
+        mkdir(outside);
+        Program sandbox = makeSandbox(allowed);
+        foreach bool sandboxed in (False, True) {
+            string subd = allowed + DirSep + "sub";
+            mkdir(subd);
+            string path = subd + DirSep + "out." + fmt;
+            # a new file: the directory is moved aside to "sub.dbg-moved" and replaced by a link to the directory
+            # outside after the check; the file is written in the directory pinned
+            call_function("dbg_fs_swap_on_open", subd + DirSep + "*", outside);
+            on_exit call_function("dbg_fs_swap_on_open", "", "");
+            writeAs(sandbox, sandboxed, fmt, path);
+            assertEq("SYMBOLIC-LINK", hlstat(subd).type, "the directory was replaced after the check");
+            assertEq((), getEntries(outside), "nothing is created outside");
+            string moved = subd + ".dbg-moved";
+            assertEq(("out." + fmt,), getEntries(moved), "the file is created in the directory pinned");
+            unlink(subd);
+            remove_tree(moved);
+
+            # an existing file, which the writer pins again for the deletion that the replacement needs: the second
+            # pin reaches another file, and the write fails; nothing outside is changed
+            mkdir(subd);
+            writeOriginal(subd, "out." + fmt);
+            writeOriginal(outside, "out." + fmt);
+            call_function("dbg_fs_swap_on_open", subd + DirSep + "*", outside);
+            try {
+                writeAs(sandbox, sandboxed, fmt, path);
+                fail("the write succeeds after its path changed");
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(ex.err == "FILESYSTEM-ACCESS-DENIED" || ex.err == "DATAFRAME-IO-ERROR",
+                    "the write fails: " + ex.err);
+            }
+            assertEq(("out." + fmt,), getEntries(outside), "nothing is created outside");
+            assertEq(Original, ReadOnlyFile::readTextFile(outside + DirSep + "out." + fmt),
+                "the file outside is unchanged");
+            assertEq(Original, ReadOnlyFile::readTextFile(moved + DirSep + "out." + fmt),
+                "the file in the directory pinned is unchanged");
+            assertEq(("out." + fmt,), getEntries(moved), "no temporary file is left");
+            unlink(subd);
+            remove_tree(moved);
+            unlink(outside + DirSep + "out." + fmt);
+        }
+    }
+
+    #! a file of the allowed directory that is a hard link of a file outside: the rename replaces the link, and the
+    #! file outside keeps its content
+    hardLinkTest(string fmt) {
+        TmpDir tmp("dataframe-pinned-hardlink-" + fmt);
+        string allowed = tmp.path + DirSep + "allowed";
+        string outside = tmp.path + DirSep + "outside";
+        mkdir(allowed);
+        mkdir(outside);
+        string secret = writeOriginal(outside, "secret");
+        string path = allowed + DirSep + "out." + fmt;
+        # Qore has no function that makes a hard link
+        if (system(sprintf("ln '%s' '%s'", secret, path))) {
+            testSkip("a hard link cannot be made here");
+        }
+        assertEq(2, hstat(secret).nlink, "the file in the allowed directory is a hard link of the file outside");
+        Program sandbox = makeSandbox(allowed);
+        sandbox.callFunction("write_file", fmt, path);
+        assertEq(Original, ReadOnlyFile::readTextFile(secret), "the file outside keeps its content");
+        assertEq(1, hstat(secret).nlink, "the file outside is no longer linked to the file written");
+        assertNeq(binary(Original), ReadOnlyFile::readBinaryFile(path),
+            "the file in the allowed directory was written");
+    }
+
+    #! a FIFO that no process reads: the writer does not wait for a reader
+    fifoNoReaderTest(string fmt) {
+        TmpDir tmp("dataframe-pinned-fifo-" + fmt);
+        string fifo = tmp.path + DirSep + "out.fifo";
+        assertEq(0, mkfifo(fifo, 0600), "the FIFO is made");
+        assertThrows("DATAFRAME-IO-ERROR", strerror(ENXIO), \write(), (fmt, fifo),
+            "a FIFO without a reader is an error");
+        assertEq("FIFO", hlstat(fifo).type, "the FIFO is kept");
+        assertEq(("out.fifo",), getEntries(tmp.path), "no temporary file is made");
+    }
+
+    #! a policy that allows the file only, and no other file of its directory: the temporary file is denied before it
+    #! is made, and the file is unchanged
+    exactFileTest(string fmt) {
+        TmpDir tmp("dataframe-pinned-exact-" + fmt);
+        string path = writeOriginal(tmp.path, "exact." + fmt);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.addFilesystemAllowedPath(path, QSEC_READ | QSEC_WRITE | QSEC_CREATE | QSEC_DELETE);
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.loadModule("dataframe");
+        p.parse(WriterCode, "exact");
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "dataframe-" + fmt + "-tmp-", \p.callFunction(),
+            ("write_file", fmt, path), "the temporary file is denied");
+        assertEq(Original, ReadOnlyFile::readTextFile(path), "the file is unchanged");
+        assertEq(("exact." + fmt,), getEntries(tmp.path), "no temporary file is left");
+    }
+
+    #! returns a sandboxed Program whose policy allows the directory given
+    private Program makeSandbox(string allowed) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.addFilesystemAllowedPath(allowed, QSEC_READ | QSEC_WRITE | QSEC_CREATE | QSEC_DELETE);
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.loadModule("dataframe");
+        p.parse(WriterCode, "sandbox");
+        return p;
+    }
+
+    #! writes a small frame in the format given, in the sandbox or not
+    private writeAs(Program sandbox, bool sandboxed, string fmt, string path) {
+        if (sandboxed) {
+            sandbox.callFunction("write_file", fmt, path);
+        } else {
+            write(fmt, path);
+        }
+    }
+
+    #! writes a small frame in the format given
+    private write(string fmt, string path) {
+        DataFrame::DataFrame df({"a": (1, 2)});
+        if (fmt == "csv") {
+            df.writeCSV(path);
+        } else {
+            df.writeParquet(path);
+        }
+    }
+
+    #! writes the original content to a file in a directory; returns its path
+    private string writeOriginal(string dir, string name) {
+        string path = dir + DirSep + name;
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Original);
+        f.close();
+        return path;
+    }
+
+    #! returns the sorted entries of a directory
+    private list<string> getEntries(string path) {
+        Dir d();
+        d.chdir(path);
+        return sort(d.list() ?? ());
+    }
+}
