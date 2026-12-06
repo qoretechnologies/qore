@@ -1,0 +1,144 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# The list fields Connect-Accept-Encoding and Connect-Content-Encoding of a streaming Connect request in several field
+# lines mean the same as one line with their values joined with commas (RFC 9110 section 5.3): the handlers of the
+# server-streaming, client-streaming and bidirectional methods answer both forms in the same way (qore#8720)
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpClientIo
+%requires Connect
+%requires json
+
+%exec-class ConnectRepeatedFieldsTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+class ConnectRepeatedFieldsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        string url;
+    }
+
+    constructor() : QUnit::Test("Connect: list fields in several field lines", "1.0", \ARGV) {
+        Connect::ConnectHandler handler(NOTHING, new Connect::JsonConnectCodec());
+        handler.registerServerStream("Test", "Numbers",
+            sub (auto request, Connect::ConnectServerStream stream, hash<auto> metadata) {
+                for (int i = 0; i < (request.count ?? 1); ++i) {
+                    stream.write({"index": i});
+                }
+            });
+        handler.registerClientStream("Test", "Aggregate",
+            auto sub (Connect::ConnectServerStream stream, hash<auto> metadata) {
+                int count = 0;
+                while (exists stream.read()) {
+                    ++count;
+                }
+                return {"count": count};
+            });
+        handler.registerBidiStream("Test", "BidiEcho",
+            sub (Connect::ConnectServerStream stream, hash<auto> metadata) {
+                while (*auto msg = stream.read()) {
+                    stream.write({"reply": msg.count});
+                }
+            });
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("connect", handler);
+        # a TLS listener: HTTP/2 is negotiated with ALPN
+        string dir = get_script_dir() + "/../ConnectionProvider/";
+        url = sprintf("https://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1",
+            "service": 0, "cert": new SSLCertificate(File::readTextFile(dir + "mycert.pem")),
+            "key": new SSLPrivateKey(File::readTextFile(dir + "mykey.pem"), "password")}).port);
+        server.waitForAsyncIo();
+
+        addTestCase("Connect-Accept-Encoding in several lines", \acceptEncodingTest());
+        addTestCase("Connect-Content-Encoding in several lines", \contentEncodingTest());
+        set_return_value(main());
+    }
+
+    destructor() {
+        server.stop();
+    }
+
+    #! sends a streaming request with one message over HTTP/2 (which the streaming methods need) with the given
+    #! fields, a list value of which is sent in several field lines; returns the response head with the body
+    private hash<auto> send(string path, hash<auto> fields) {
+        binary body = ConnectHelper::frameMessage(binary(make_json({"count": 2})));
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        on_exit mgr.closeAll();
+        stream.startStreaming("POST", path, {
+            "Content-Type": "application/connect+json",
+            "Connect-Protocol-Version": "1",
+        } + fields, False, body);
+        hash<auto> resp;
+        binary rbody = binary();
+        while (True) {
+            auto item = stream.readData(HangGuard);
+            if (!exists item) {
+                throw "TEST-ERROR", sprintf("%s: no response in %y", path, HangGuard);
+            }
+            if (item.typeCode() != NT_HASH) {
+                rbody += item;
+                continue;
+            }
+            if (item.status_code) {
+                resp = item;
+            } else if (item.error) {
+                throw item.error.err, item.error.desc;
+            } else if (item.end_stream) {
+                break;
+            }
+        }
+        resp.body = rbody;
+        return resp;
+    }
+
+    #! returns a field with the given values in several lines (a list value), or in one line
+    private static hash<auto> field(string name, list<string> values, bool repeat) {
+        return {name: repeat ? values : values.join(", ")};
+    }
+
+    acceptEncodingTest() {
+        foreach string path in (("/Test/Numbers", "/Test/Aggregate", "/Test/BidiEcho")) {
+            foreach list<string> values in (("deflate", "gzip"), ("x-unknown", "gzip")) {
+                list<hash<auto>> resps = ();
+                foreach bool repeat in ((True, False)) {
+                    resps += send(path, field("Connect-Accept-Encoding", values, repeat));
+                }
+                string label = sprintf("%s %y", path, values);
+                assertEq(200, resps[0].status_code, label + ": " + resps[0].body.toString());
+                assertEq(resps[1].status_code, resps[0].status_code, label);
+                # the encoding negotiated from the joined value
+                string expected = values[0] == "deflate" ? "deflate" : "gzip";
+                assertEq(expected, http_get_field(resps[0], "connect-content-encoding"), label);
+                assertEq(http_get_field(resps[1], "connect-content-encoding"),
+                    http_get_field(resps[0], "connect-content-encoding"), label);
+            }
+        }
+    }
+
+    contentEncodingTest() {
+        foreach string path in (("/Test/Numbers", "/Test/Aggregate", "/Test/BidiEcho")) {
+            list<hash<auto>> resps = ();
+            foreach bool repeat in ((True, False)) {
+                resps += send(path, field("Connect-Content-Encoding", ("gzip", "gzip"), repeat));
+            }
+            string label = path;
+            # the joined value is a list of codings, which is not supported: refused in both forms in the same way
+            assertEq(400, resps[0].status_code, label + ": " + resps[0].body.toString());
+            assertEq(resps[1].status_code, resps[0].status_code, label);
+            assertRegex("gzip, gzip", resps[0].body.toString(), label);
+            assertEq(resps[1].body, resps[0].body, label);
+        }
+    }
+}

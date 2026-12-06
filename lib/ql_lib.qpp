@@ -718,6 +718,10 @@ nothing exec(string command) [flags=NAMED_ARGS;dom=EXTERNAL_PROCESS,PROCESS] {
    {
       // execvp() searches PATH and passes the environment to the new process image: it must not change meanwhile
       QoreEnvironmentReadLock env_lock;
+#ifndef _Q_WINDOWS
+      // no pipe of another thread is in its close-on-exec window when the process image is replaced (qore#8595)
+      QoreCloexecWindowSpawnHelper cloexec_window;
+#endif
       execvp(exec_args.getFile(), exec_args.getArgs());
       exec_errno = errno;
    }
@@ -825,6 +829,8 @@ int system(string command) [flags=NAMED_ARGS;dom=EXTERNAL_PROCESS] {
             const char* argv[] = {"sh", "-c", command->c_str(), nullptr};
             // the child gets a copy of the environment: it must not change while it is copied
             QoreEnvironmentReadLock env_lock;
+            // no pipe of another thread is in its close-on-exec window while the command is started (qore#8595)
+            QoreCloexecWindowSpawnHelper cloexec_window;
             spawn_rc = posix_spawn(&spawn_pid, "/bin/sh", nullptr, &attr, const_cast<char* const*>(argv), environ);
         }
         posix_spawnattr_destroy(&attr);
