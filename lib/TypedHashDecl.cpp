@@ -249,6 +249,8 @@ int typed_hash_decl_private::resolveParseParent() {
         // root namespace)
         qore_ns_private* root_ns = qore_ns_private::get(*getRootNS());
         const bool own_name = parse_parent->cscope->size() == 1 && name == parse_parent->cscope->ostr;
+        // the parser holds the parse lock of the Program that owns the namespace
+        qore_ns_private* ns = ns_cell->ns.load(std::memory_order_acquire);
         QoreParseClassHelper qpch(nullptr, ns && !own_name ? ns : root_ns);
         qore_root_ns_private* rns = qore_root_ns_private::get(*getRootNS());
         const bool known_parent_name = rns->parseTryFindHashDecl(*parse_parent->cscope)
@@ -339,6 +341,8 @@ int typed_hash_decl_private::parseInit() {
         // the members are parsed in the namespace of the hashdecl and in no class context, as the members of a
         // namespace are, also when the hashdecl is first used in a class's code (a closure in a member initializer
         // keeps the class that it is parsed in; issue #5961)
+        // the parser holds the parse lock of the Program that owns the namespace
+        qore_ns_private* ns = ns_cell->ns.load(std::memory_order_acquire);
         QoreParseClassHelper qpch(nullptr, ns ? ns : qore_ns_private::get(*getRootNS()));
 
         // Initialize own members
@@ -450,7 +454,9 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
     // counted while it lives, for the debug checks of the cache eviction (issue #5765)
     qore_live_parameterized_hashdecls.fetch_add(1, std::memory_order_relaxed);
     priv->type_args = args;
-    priv->ns = ns;
+    // the concrete declaration shares the namespace of its generic hashdecl, which is set and cleared for both at once
+    // (qore#8591)
+    priv->ns_cell = ns_cell;
 
     priv->thd = new TypedHashDecl(priv);
     const QoreTypeInfo* receiver_type_info = priv->thd->getTypeInfo();
@@ -473,12 +479,16 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
         try {
             std::vector<QoreTypeOwner*> owners = {&priv->type_owner};
 #ifdef DEBUG
-            // the root of the generic's namespace is read next (qore#8592)
-            if (ns) {
+            // the root of the generic's namespace is read next (qore#8591)
+            if (hasNamespace()) {
                 qore_decl_path_test_hook(name.c_str(), 11);
             }
 #endif
-            if (!qore_type_owner_take_runtime_refs(owners, ns ? ns->getRoot() : nullptr)) {
+            // the root namespace is used while the Program that owns it cannot destroy it; nullptr once it is deleted
+            // (qore#8591)
+            QoreNamespaceEntry ns_entry;
+            const qore_ns_private* gns = enterNamespace(ns_entry);
+            if (!qore_type_owner_take_runtime_refs(owners, gns ? gns->getRoot() : nullptr)) {
                 throw std::bad_alloc();
             }
         } catch (...) {
@@ -549,12 +559,19 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
     // the base was marked while the instance was made: the instance is mortal, and the marking event did not see it; if
     // an allocation fails, the completion of the next marking event of its Program takes them (qore#7680)
     if (!refs_taken && priv->program_local.load(std::memory_order_acquire)) {
-        qore_root_ns_private* rns = ns ? ns->getRoot() : nullptr;
+        // as above (qore#8591)
+        QoreNamespaceEntry ns_entry;
+        qore_ns_private* gns = enterNamespace(ns_entry);
+        qore_root_ns_private* rns = gns ? gns->getRoot() : nullptr;
         if (!qore_type_owner_take_runtime_refs(late_owners, rns) && rns) {
             rns->addPendingRuntimeRefs(late_owners);
         }
     }
     return priv->thd;
+}
+
+qore_ns_private* typed_hash_decl_private::enterNamespace(QoreNamespaceEntry& h) const {
+    return h.enterDeclNamespace(nsLock(), ns_cell->ns);
 }
 
 std::mutex& typed_hash_decl_private::cacheLock() const {
@@ -1591,22 +1608,34 @@ const QoreExternalProgramLocation* TypedHashDecl::getSourceLocation() const {
 }
 
 QoreProgram* TypedHashDecl::getProgram() const {
-    return priv->ns ? priv->ns->getProgram() : nullptr;
+    // read under the lock that is taken before the namespace is destroyed (qore#8591)
+    QoreProgram* pgm = nullptr;
+    priv->withNamespaceLocked([&pgm](const qore_ns_private& n) {
+        pgm = n.getProgram();
+    });
+    return pgm;
 }
 
 std::string TypedHashDecl::getNamespacePath(bool anchored) const {
     std::string path;
     // when called during construction, this is nullptr
     if (priv) {
-        if (priv->ns) {
+        if (priv->hasNamespace()) {
 #ifdef DEBUG
             qore_decl_path_test_hook(getName(), 9);
 #endif
-            priv->ns->getPath(path);
+            // the path is read under the lock that is taken before the namespace is destroyed: no Program is entered,
+            // and the thread can be one that Qore does not know (qore#8591); a hashdecl whose namespace has been
+            // destroyed meanwhile has its name alone
+            bool found = false;
+            priv->withNamespaceLocked([&path, &found](const qore_ns_private& n) {
+                n.getPath(path);
+                found = true;
+            });
             if (!path.empty()) {
                 path += "::";
             }
-            if (anchored) {
+            if (found && anchored) {
                 path.insert(0, "::");
             }
         }
@@ -1628,8 +1657,12 @@ const char* TypedHashDecl::getModuleName() const {
 }
 
 const QoreNamespace* TypedHashDecl::getNamespace() const {
-    const qore_ns_private* ns = priv->getNamespace();
-    return ns ? ns->ns : nullptr;
+    // the wrapper is read under the lock that is taken before the namespace is destroyed (qore#8591)
+    const QoreNamespace* rv = nullptr;
+    priv->withNamespaceLocked([&rv](const qore_ns_private& n) {
+        rv = n.ns;
+    });
+    return rv;
 }
 
 QoreHashNode* TypedHashDecl::doRuntimeCast(const QoreHashNode* h, ExceptionSink* xsink) const {

@@ -44696,10 +44696,17 @@ static QoreHashNode* dbg_class_ns_state(const QoreClass& qc, const QoreProgram* 
         !has_ns && priv->namespaceIsDeleted(), xsink);
 }
 
-//! the state of the namespace of a hashdecl or an enum found in the given Program, which is alive
-static QoreHashNode* dbg_decl_ns_state(const qore_ns_private* ns, const QoreProgram* pgm, ExceptionSink* xsink) {
-    const qore_root_ns_private* r = ns ? ns->getRoot() : nullptr;
-    return dbg_ns_state_info(ns != nullptr, r && r->pgm == pgm, false, xsink);
+//! the state of the namespace of a hashdecl or an enum (\a priv), read under its lock (qore#8591)
+template <class T>
+static QoreHashNode* dbg_decl_ns_state(const T& priv, const QoreProgram* pgm, ExceptionSink* xsink) {
+    bool has_ns = false;
+    bool same_program = false;
+    priv.withNamespaceLocked([&has_ns, &same_program, pgm](const qore_ns_private& n) {
+        has_ns = true;
+        const qore_root_ns_private* r = n.getRoot();
+        same_program = r && r->pgm == pgm;
+    });
+    return dbg_ns_state_info(has_ns, same_program, false, xsink);
 }
 
 //! returns the state of the namespace of the class, hashdecl or enum with the given path in the Program (see
@@ -44731,14 +44738,14 @@ static QoreValue f_dbg_decl_owner_info(const QoreListNode* params, RuntimeConfig
         if (!hd) {
             return xsink->raiseException("DBG-ARGUMENT-ERROR", "no hashdecl '%s'", path->c_str());
         }
-        return dbg_decl_ns_state(typed_hash_decl_private::get(*hd)->getNamespace(), *pgm, xsink);
+        return dbg_decl_ns_state(*typed_hash_decl_private::get(*hd), *pgm, xsink);
     }
     if (!strcmp(kind->c_str(), "enum")) {
         const QoreEnumDecl* ed = pgm->findEnum(path->c_str(), pns);
         if (!ed) {
             return xsink->raiseException("DBG-ARGUMENT-ERROR", "no enum '%s'", path->c_str());
         }
-        return dbg_decl_ns_state(qore_enum_decl_private::get(*ed)->getNamespace(), *pgm, xsink);
+        return dbg_decl_ns_state(*qore_enum_decl_private::get(*ed), *pgm, xsink);
     }
     return xsink->raiseException("DBG-ARGUMENT-ERROR", "unknown kind '%s'", kind->c_str());
 }
@@ -44764,14 +44771,14 @@ static QoreHashNode* dbg_ns_path_info(const qore_ns_private& n, ExceptionSink* x
 //! returns the path of the namespace of a declaration and whether it is exported, read from its namespace (qore#8155
 //! keeps no path: NOTHING once the namespace is destroyed); see dbg_ns_path_info()
 /** @param kind "class", "hashdecl", "enum" or "object" (then \a pgm is an object and \a path is ignored), as for
-    dbg_decl_owner_info(); the namespace of a class is read under its lock (qore_class_private::withNamespaceLocked()),
-    that of a hashdecl or an enum in the calling thread, which keeps the Program that it is found in alive
+    dbg_decl_owner_info(); the namespace is read under the lock of the declaration (withNamespaceLocked())
 */
 static QoreValue f_dbg_decl_ns_info(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreStringValueHelper kind(get_param_value(params, 0));
     const QoreObject* obj = get_param_value(params, 1).get<const QoreObject>();
     const QoreClass* qc = nullptr;
-    const qore_ns_private* dns = nullptr;
+    const typed_hash_decl_private* hdp = nullptr;
+    const qore_enum_decl_private* edp = nullptr;
     ReferenceHolder<QoreProgram> pgm(xsink);
     if (!strcmp(kind->c_str(), "object")) {
         qc = obj->getClass();
@@ -44793,25 +44800,30 @@ static QoreValue f_dbg_decl_ns_info(const QoreListNode* params, RuntimeConfig& r
             if (!hd) {
                 return xsink->raiseException("DBG-ARGUMENT-ERROR", "no hashdecl '%s'", path->c_str());
             }
-            dns = typed_hash_decl_private::get(*hd)->getNamespace();
+            hdp = typed_hash_decl_private::get(*hd);
         } else if (!strcmp(kind->c_str(), "enum")) {
             const QoreEnumDecl* ed = pgm->findEnum(path->c_str(), pns);
             if (!ed) {
                 return xsink->raiseException("DBG-ARGUMENT-ERROR", "no enum '%s'", path->c_str());
             }
-            dns = qore_enum_decl_private::get(*ed)->getNamespace();
+            edp = qore_enum_decl_private::get(*ed);
         } else {
             return xsink->raiseException("DBG-ARGUMENT-ERROR", "unknown kind '%s'", kind->c_str());
         }
     }
+    ReferenceHolder<QoreHashNode> rv(xsink);
+    auto info = [&rv, xsink](const qore_ns_private& n) {
+        rv = dbg_ns_path_info(n, xsink);
+    };
     if (qc) {
-        ReferenceHolder<QoreHashNode> rv(xsink);
-        qore_class_private::get(*qc)->withNamespaceLocked([&rv, xsink](const qore_ns_private& n) {
-            rv = dbg_ns_path_info(n, xsink);
-        });
-        return rv.release();
+        qore_class_private::get(*qc)->withNamespaceLocked(info);
+    } else if (hdp) {
+        hdp->withNamespaceLocked(info);
+    } else {
+        assert(edp);
+        edp->withNamespaceLocked(info);
     }
-    return dns ? dbg_ns_path_info(*dns, xsink) : QoreValue();
+    return rv.release();
 }
 
 //! creates a Program that only a reference of the library holds, with the namespace DbgRtDet of

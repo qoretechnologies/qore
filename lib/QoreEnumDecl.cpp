@@ -32,6 +32,7 @@
 #include <qore/Qore.h>
 
 #include "qore/intern/qore_enum_decl_private.h"
+#include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QoreNamespaceIntern.h"
 #include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/qore_program_private.h"
@@ -386,25 +387,40 @@ const QoreExternalProgramLocation* QoreEnumDecl::getSourceLocation() const {
 }
 
 QoreProgram* QoreEnumDecl::getProgram() const {
-    return priv->ns ? priv->ns->getProgram() : nullptr;
+    // read under the lock that is taken before the namespace is destroyed (qore#8591)
+    QoreProgram* pgm = nullptr;
+    priv->withNamespaceLocked([&pgm](const qore_ns_private& n) {
+        pgm = n.getProgram();
+    });
+    return pgm;
 }
 
 std::string QoreEnumDecl::getNamespacePath(bool anchored) const {
-    if (!priv->getNamespace()) {
-        std::string path = priv->getPath();
-        if (path.compare(0, 2, "::") == 0) {
-            path.erase(0, 2);
-        }
-        return anchored ? std::string("::") + path : path;
-    }
     std::string path;
+    if (priv->hasNamespace()) {
 #ifdef DEBUG
-    qore_decl_path_test_hook(priv->getName(), 10);
+        qore_decl_path_test_hook(priv->getName(), 10);
 #endif
-    priv->getNamespace()->getPath(path, anchored);
-    path += "::";
-    path += priv->getName();
-    return path;
+        // the path is read under the lock that is taken before the namespace is destroyed: no Program is entered, and
+        // the thread can be one that Qore does not know (qore#8591)
+        bool found = false;
+        priv->withNamespaceLocked([&path, &found, anchored](const qore_ns_private& n) {
+            n.getPath(path, anchored);
+            found = true;
+        });
+        if (found) {
+            path += "::";
+            path += priv->getName();
+            return path;
+        }
+    }
+    // an enum without a namespace (or whose namespace has been destroyed meanwhile) has the path that it was declared
+    // with
+    path = priv->getPath();
+    if (path.compare(0, 2, "::") == 0) {
+        path.erase(0, 2);
+    }
+    return anchored ? std::string("::") + path : path;
 }
 
 bool QoreEnumDecl::equal(const QoreEnumDecl* other) const {
@@ -419,7 +435,16 @@ const char* QoreEnumDecl::getModuleName() const {
 }
 
 const QoreNamespace* QoreEnumDecl::getNamespace() const {
-    return priv->getNamespace() ? priv->getNamespace()->ns : nullptr;
+    // the wrapper is read under the lock that is taken before the namespace is destroyed (qore#8591)
+    const QoreNamespace* rv = nullptr;
+    priv->withNamespaceLocked([&rv](const qore_ns_private& n) {
+        rv = n.ns;
+    });
+    return rv;
+}
+
+std::mutex& qore_enum_decl_private::nsLock() const {
+    return qore_class_data_lock(this);
 }
 
 bool QoreEnumDecl::isValidValue(const QoreValue& val) const {

@@ -4602,6 +4602,21 @@ public:
         }
     }
 
+    //! Returns the namespace \a decl_ns of a hashdecl or an enum, written under \a m, which the caller can dereference
+    //! while the entry is in scope, or nullptr if there is none or if the Program that owns it has been deleted
+    //! (qore#8591)
+    /** As qore_class_private::enterNamespace() for a class: nothing is taken if no Program owns the namespace (the
+        static system namespace, a namespace that is not attached to a root namespace) or if it is the current Program
+        of the thread, which does not destroy its namespaces while the thread is in it; otherwise the runtime namespace
+        lock of the root namespace is referenced under \a m, which the root namespace takes to clear the namespace
+        before it is destroyed (qore_root_ns_private::clearClassNamespaces()), and its read lock is taken then.  A
+        thread unknown to Qore gets nullptr for a namespace that a Program owns.
+
+        @param m the lock of the declaration's namespace, which namespaceDeleted() takes
+        @param decl_ns the namespace of the declaration
+    */
+    DLLLOCAL qore_ns_private* enterDeclNamespace(std::mutex& m, const std::atomic<qore_ns_private*>& decl_ns);
+
 private:
     //! the runtime namespace lock that the entry holds, in one word, so that an unused entry costs one store and one
     //! test; 0 for nothing: without REFERENCED, the entry holds its read lock (a reader in the Program); with

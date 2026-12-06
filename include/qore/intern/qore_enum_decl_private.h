@@ -36,7 +36,9 @@
 #include <qore/QoreEnumDecl.h>
 #include "qore/intern/QoreTypeOwner.h"
 
+#include <atomic>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -165,7 +167,7 @@ public:
 
     //! The namespace of the declaration (QoreTypeOwner::getTypeOwnerNamespace(), qore#7680)
     DLLLOCAL const qore_ns_private* getTypeOwnerNamespace() const {
-        return ns;
+        return getNamespace();
     }
 
     //! The original of a copy of a binary module's enum or of one added to a Program at run time (see orig_ref)
@@ -354,17 +356,43 @@ public:
     }
 
     DLLLOCAL void setNamespace(qore_ns_private* n) {
-        ns = n;
+        std::lock_guard<std::mutex> al(nsLock());
+        ns.store(n, std::memory_order_release);
     }
 
+    //! Returns the namespace of the enum, or nullptr, for code that keeps it alive
+    /** The parser, which holds the parse lock of the Program that owns the namespace, or code that runs in that
+        Program; any other code uses withNamespaceLocked() (qore#8591)
+    */
     DLLLOCAL const qore_ns_private* getNamespace() const {
-        return ns;
+        return ns.load(std::memory_order_acquire);
+    }
+
+    //! Returns true if the enum has a namespace; the namespace is not dereferenced
+    DLLLOCAL bool hasNamespace() const {
+        return ns.load(std::memory_order_acquire);
+    }
+
+    //! Calls \a f with the namespace of the enum, if any, under the lock that namespaceDeleted() takes before the
+    //! namespace is destroyed; for code that needs only the namespace's path, its Program or its wrapper (qore#8591)
+    /** \a f takes no lock
+    */
+    template <typename F>
+    DLLLOCAL void withNamespaceLocked(F f) const {
+        std::lock_guard<std::mutex> al(nsLock());
+        if (const qore_ns_private* n = ns.load(std::memory_order_relaxed)) {
+            f(*n);
+        }
     }
 
     //! Clears the borrowed namespace pointer before its owner is destroyed
+    /** Under the lock under which the readers in other threads read it (withNamespaceLocked(); qore#8591): an enum can
+        outlive its namespace, as a class can
+    */
     DLLLOCAL void namespaceDeleted(const qore_ns_private* n) {
-        if (ns == n) {
-            ns = nullptr;
+        std::lock_guard<std::mutex> al(nsLock());
+        if (ns.load(std::memory_order_relaxed) == n) {
+            ns.store(nullptr, std::memory_order_release);
         }
     }
 
@@ -409,8 +437,13 @@ protected:
     std::string name;
     std::string path;
     QoreEnumDecl* ed = nullptr;
-    // parent namespace
-    qore_ns_private* ns = nullptr;
+    //! parent namespace: written under nsLock(), by setNamespace() and by namespaceDeleted(), which the root namespace
+    //! of the Program calls before its namespace tree is destroyed, and dereferenced in other threads only through
+    //! withNamespaceLocked() (qore#8591)
+    std::atomic<qore_ns_private*> ns{nullptr};
+
+    //! the lock of the namespace (ns): the data lock stripe of the enum (qore_class_data_lock())
+    DLLLOCAL std::mutex& nsLock() const;
     // the module that defined this enum, if any
     std::string from_module;
 

@@ -1021,7 +1021,7 @@ TypedHash Namespace::getTypedHash(string name) [flags=RET_VALUE_ONLY] {
         return QoreValue();
     }
 
-    return new QoreObject(QC_TYPEDHASH, n->pgm, new QoreReflectionTypedHash(n->pgm, rv, n->ns));
+    return new QoreObject(QC_TYPEDHASH, n->pgm, new QoreReflectionTypedHash(n->pgm, rv));
 }
 
 //! Returns a list of all declared @ref hashdecl "typed hashes (hashdecls)" in the namespace
@@ -1058,7 +1058,7 @@ list<TypedHash> Namespace::getTypedHashes() [flags=RET_VALUE_ONLY] {
         if (!filter.visible(reflection_exported(&i.get()))) {
             continue;
         }
-        l->push(new QoreObject(QC_TYPEDHASH, n->pgm, new QoreReflectionTypedHash(n->pgm, &i.get(), n->ns)), xsink);
+        l->push(new QoreObject(QC_TYPEDHASH, n->pgm, new QoreReflectionTypedHash(n->pgm, &i.get())), xsink);
     }
 
     return l.release();
@@ -1107,7 +1107,7 @@ Enum Namespace::getEnum(string name) [flags=RET_VALUE_ONLY] {
         return QoreValue();
     }
 
-    return new QoreObject(QC_ENUM, n->pgm, new QoreReflectionEnum(n->pgm, rv, n->ns));
+    return new QoreObject(QC_ENUM, n->pgm, new QoreReflectionEnum(n->pgm, rv));
 }
 
 //! Returns a list of all declared enums in the namespace
@@ -1146,7 +1146,7 @@ list<Enum> Namespace::getEnums() [flags=RET_VALUE_ONLY] {
         if (!filter.visible(reflection_exported(&i.get()))) {
             continue;
         }
-        l->push(new QoreObject(QC_ENUM, n->pgm, new QoreReflectionEnum(n->pgm, &i.get(), n->ns)), xsink);
+        l->push(new QoreObject(QC_ENUM, n->pgm, new QoreReflectionEnum(n->pgm, &i.get())), xsink);
     }
 
     return l.release();

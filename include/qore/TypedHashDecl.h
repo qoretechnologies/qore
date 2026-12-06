@@ -290,7 +290,13 @@ public:
     DLLEXPORT const char* getModuleName() const;
 
     //! Returns the namespace owning the typed hash declaration
-    /** @since %Qore 0.9.4
+    /** @return the owning namespace, or @c nullptr if there is none
+
+        @note the namespace is destroyed with the %Program that owns it (getProgram()), possibly in another thread,
+        while the typed hash declaration, or a copy of it in another %Program, is still in use: the caller uses the
+        namespace returned only while it keeps that %Program from being destroyed, for example from code running in it
+
+        @since %Qore 0.9.4
     */
     DLLEXPORT const QoreNamespace* getNamespace() const;
 

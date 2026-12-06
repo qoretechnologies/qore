@@ -404,10 +404,17 @@ public:
 //! Returns the Program that owns the namespace \a ns, or nullptr (see QoreTypeOwner::getTypeOwnerProgram())
 DLLLOCAL const QoreProgram* qore_type_owner_ns_program(const qore_ns_private* ns);
 
-//! Returns the Program that owns the namespace of a declaration (see QoreTypeOwner::getTypeOwnerProgram())
+//! Returns the Program that owns the namespace of a hashdecl or an enum (see QoreTypeOwner::getTypeOwnerProgram())
+/** Read under the lock of the declaration's namespace, which the Program that owns it takes to clear it before it is
+    destroyed (qore#8591)
+*/
 template <class T>
 const QoreProgram* qore_type_owner_program(const T* owner) {
-    return qore_type_owner_ns_program(owner->getTypeOwnerNamespace());
+    const QoreProgram* pgm = nullptr;
+    owner->withNamespaceLocked([&pgm](const qore_ns_private& n) {
+        pgm = qore_type_owner_ns_program(&n);
+    });
+    return pgm;
 }
 
 //! Returns the Program that owns the namespace of a class, which is not dereferenced (qore#8155)
