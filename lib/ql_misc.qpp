@@ -1721,8 +1721,8 @@ hash<UrlInfo> h = parse_url(url_string, True);
 
     @since %Qore 3.0 a URL with a NUL character raises \c PARSE-URL-ERROR; previously the URL was cut at the NUL
     character; all that follows the \c ":" after an IPv6 address in brackets is its port, and anything but digits
-    there raises \c PARSE-URL-ERROR (ex: <tt>mongodb://[::1]:27017,[::2]:27018/db</tt>); previously the text up to
-    the last \c ":" was dropped
+    there raises \c PARSE-URL-ERROR (ex: <tt>mongodb://[::1]:27017,[::2]:27018/db</tt>); previously part or all of
+    the text after the address was dropped
 */
 hash<UrlInfo> parse_url(string url, bool keep_brackets) [flags=NAMED_ARGS] {
     QoreURL qurl(url, keep_brackets, xsink);
@@ -1775,8 +1775,8 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
 
     @since %Qore 3.0 a URL with a NUL character raises \c PARSE-URL-ERROR; previously the URL was cut at the NUL
     character; all that follows the \c ":" after an IPv6 address in brackets is its port, and anything but digits
-    there raises \c PARSE-URL-ERROR (ex: <tt>mongodb://[::1]:27017,[::2]:27018/db</tt>); previously the text up to
-    the last \c ":" was dropped
+    there raises \c PARSE-URL-ERROR (ex: <tt>mongodb://[::1]:27017,[::2]:27018/db</tt>); previously part or all of
+    the text after the address was dropped
 */
 hash<UrlInfo> parse_url(string url, *int options) [flags=NAMED_ARGS] {
     QoreURL qurl(xsink, url, options);
@@ -1869,7 +1869,9 @@ string resolve_url(string base, string reference, int options = 0) [flags=PURE,N
     @see parse_url() for a version of this function that throws exceptions if the URL cannot be parsed
 
     @since %Qore 3.0 a URL with a NUL character cannot be parsed, and @ref nothing is returned; previously the URL
-    was cut at the NUL character
+    was cut at the NUL character; all that follows the \c ":" after an IPv6 address in brackets is its port, and
+    anything but digits there means that the URL cannot be parsed, so @ref nothing is returned (ex:
+    <tt>mongodb://[::1]:27017,[::2]:27018/db</tt>); previously part or all of the text after the address was dropped
 */
 *hash<UrlInfo> parseURL(string url, bool keep_brackets = False) [flags=CONSTANT,NAMED_ARGS] {
     QoreURL qurl(url, keep_brackets);
