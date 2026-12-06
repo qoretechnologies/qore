@@ -77,6 +77,9 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
 
         #! the reason why unnamed files cannot be created in a temporary directory here, if they cannot
         *string unnamed_unsupported;
+
+        #! per kind, fd and API of the restricted cases: the observations that another thread's file did not make
+        hash<string, int> real_obs;
     }
 
     constructor() : QUnit::Test("StdioStdDescriptorSandboxTest", "1.0") {
@@ -134,8 +137,8 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
         # the closed descriptor is free before the cases that use it; "null": a descriptor that the library created for
         # itself on another thread meanwhile took the free number and was moved, and the null device was put on the
         # number (qore#8540), which the probe closed again, so that it is free for the cases as well
-        assertTrue(isFree(rv."setup -") || rv."setup -" == "null", sprintf("fd %d %s/%s: the closed descriptor is free: "
-            "%y", fd, ctx, mode, rv."setup -"));
+        assertTrue(isFree(rv."setup -") || rv."setup -" == "null", sprintf("fd %d %s/%s: the closed descriptor is "
+            "free: %y", fd, ctx, mode, rv."setup -"));
         # the File cases ran on a File of the host on the number, unless another thread held the number when the File
         # was opened (see std_fd_file() in the child)
         int cases;
@@ -199,8 +202,14 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
 
         @return True if a move off the number was recorded
     */
-    private bool assertNotTaken(hash<string, string> r, string kind, string api, string label) {
+    private bool assertNotTaken(hash<string, string> r, string kind, int fd, string api, string label) {
         string res = r{kind + " " + api};
+        # an observation that another thread's file did not make (see std_descriptor_holder() in the child)
+        string key = sprintf("%s fd %d %s", kind, fd, api);
+        real_obs{key} += 0;
+        if (res != "transient") {
+            ++real_obs{key};
+        }
         *string moved = r{kind + "-moves " + api};
         if (exists moved) {
             bool m = moved.toInt() > 0;
@@ -224,7 +233,7 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
                 foreach string mode in (Modes) {
                     hash<string, string> r = runChild(fd, mode, ctx);
                     foreach string api in (OpenApis) {
-                        if (assertNotTaken(r, "own", api, sprintf("fd %d %s/%s", fd, ctx, mode))) {
+                        if (assertNotTaken(r, "own", fd, api, sprintf("fd %d %s/%s", fd, ctx, mode))) {
                             ++moved;
                         }
                     }
@@ -233,6 +242,39 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
         }
         if (Option::HAVE_LIBRARY_DEBUGGING) {
             assertGt(0, moved, "a descriptor was moved off the closed number in at least one of the cases");
+        }
+        assertRealObservations("own");
+
+        # the rule that moves a file that restricted code opens, seen without the null device that the move of a
+        # policy pin's descriptor puts on the number first (debug builds: dbg_std_heal_off() in the child); the file
+        # is told from the null device by its identity (std_descriptor_holder() in the child)
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            foreach int fd in (0, 1, 2) {
+                int freed;
+                foreach string ctx in (Restricted) {
+                    foreach string mode in (Modes) {
+                        hash<string, string> r = runChild(fd, mode, ctx);
+                        string res = r."ownfile open2-file";
+                        assertTrue(res == "free" || res == "transient", sprintf("fd %d %s/%s: a file that restricted "
+                            "code opens does not take the closed standard descriptor: %y", fd, ctx, mode, res));
+                        if (res == "free") {
+                            ++freed;
+                        }
+                    }
+                }
+                assertGt(0, freed, sprintf("fd %d: the file was opened while the closed number was free in at least "
+                    "one run", fd));
+            }
+        }
+    }
+
+    #! asserts that each (fd, API) of a kind of restricted case was observed without another thread's transient file
+    #! at least once
+    private assertRealObservations(string kind) {
+        foreach hash<auto> i in (real_obs.pairIterator()) {
+            if (i.key.equalPartial(kind + " ")) {
+                assertGt(0, i.value, sprintf("%s: observed without another thread's file in at least one run", i.key));
+            }
         }
     }
 
@@ -335,7 +377,7 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
                         string res = r{"unnamed " + api};
                         *string moved = r{"unnamed-moves " + api};
                         if (restricted) {
-                            assertNotTaken(r, "unnamed", api, label);
+                            assertNotTaken(r, "unnamed", fd, api, label);
                         } else if (ctx == "none") {
                             string key = sprintf("fd %d %s", fd, api);
                             taken{key} += 0;
@@ -362,5 +404,6 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
             assertGt(0, i.value, sprintf("%s: the unnamed file took the closed number in at least one run without a "
                 "manager", i.key));
         }
+        assertRealObservations("unnamed");
     }
 }

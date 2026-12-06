@@ -31896,6 +31896,16 @@ static QoreValue f_dbg_std_descriptor_move_counts(const QoreListNode* params, Ru
     return rv.release();
 }
 
+//! Makes a move off a standard descriptor after a sandbox activation close the number instead of putting the null
+//! device on it (True), or not (False); returns the previous setting (qore#8540)
+/** A descriptor that code opens while a standard descriptor is closed then gets the number even when a descriptor of
+    the library (a policy pin, for example) was created and moved off it first, so that the rule that moves the code's
+    descriptor is seen.
+*/
+static QoreValue f_dbg_std_heal_off(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_std_heal_off.exchange(get_param_value(params, 0).getAsBool());
+}
+
 #ifndef _Q_WINDOWS
 //! Makes qore_pipe_cloexec() create pipes as on a system without pipe2() (\a on), or as the running system allows,
 //! process-wide; returns the previous setting (qore#8540)
@@ -52920,6 +52930,8 @@ void init_debug_functions(QoreNamespace& qns) {
 #endif
     qns.addBuiltinVariant("dbg_std_descriptor_move_counts", f_dbg_std_descriptor_move_counts, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, listTypeInfo);
+    qns.addBuiltinVariant("dbg_std_heal_off", f_dbg_std_heal_off, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "off");
     qns.addBuiltinVariant("dbg_std_descriptor_move_last", f_dbg_std_descriptor_move_last, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_internal_descriptors", f_dbg_internal_descriptors, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

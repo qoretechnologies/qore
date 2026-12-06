@@ -86,6 +86,12 @@ auto sub open_case(string api) {
                 return (f, new FilePollOperation(f, \"/dev/null\", True));
             }
             case \"getPipe\": return File::getPipe();
+            # a regular file, which std_descriptor_holder() tells from the null device by its identity
+            case \"open2-file\": {
+                File f();
+                f.open2(UnnamedDir + \"/case-file\", O_CREAT | O_WRONLY | O_TRUNC);
+                return f;
+            }
             case \"openUnnamed\": {
                 File f();
                 f.openUnnamed(UnnamedDir, 0600, O_RDWR);
@@ -318,7 +324,8 @@ string sub run_std_case(string m, *File given) {
 #! was put on it again as a standard descriptor (inherited by the programs that the process starts: not close-on-exec,
 #! as no File of a case is; qore#8540), which native code then closes again, "transient" if another thread held the
 #! free number with a file of the C library when the host opened its File, or none holds it any more (see
-#! std_descriptor_holder()), else "taken" (a descriptor of the kind that the cases create, or another one)
+#! std_descriptor_holder()), "taken" if a descriptor of the kind that the cases create holds it, else "other" (a
+#! directory, a socket or another device: an error in every context)
 string sub probe() {
     if (reclose()) {
         return "null";
@@ -328,7 +335,14 @@ string sub probe() {
         return "free";
     }
     string holder = std_descriptor_holder(closed_fd, unnamed_dir);
-    return (holder == "free" || holder == "transient") ? "transient" : "taken";
+    switch (holder) {
+        case "free":
+        case "transient":
+            return "transient";
+        case "case":
+            return "taken";
+    }
+    return "other";
 }
 
 #! closes the standard descriptor again if the null device was put on it as a standard descriptor (not close-on-exec,
@@ -361,6 +375,19 @@ try {
         if (exists before) {
             lines += sprintf("own-moves %s %d", api, moves() - before);
         }
+        remove held;
+    }
+    # restricted code opens a file without the null device that the move of a policy pin's descriptor would put on the
+    # closed number first (debug builds): the file then gets the free number, which the rule for the descriptors of
+    # restricted code moves (qore#8347)
+    if (Option::HAVE_LIBRARY_DEBUGGING && sm && run_ctx != "trusted") {
+        auto held;
+        {
+            bool prev = call_function("dbg_std_heal_off", True);
+            on_exit call_function("dbg_std_heal_off", prev);
+            held = run("open_case", "open2-file");
+        }
+        lines += sprintf("ownfile open2-file %s", held.typeCode() == NT_STRING ? held : probe());
         remove held;
     }
     foreach string api in (UnnamedApis) {

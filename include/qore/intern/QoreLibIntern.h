@@ -2151,6 +2151,11 @@ DLLLOCAL QoreDbgStdMoveRecord qore_dbg_std_move_take();
 //! The number of moves of a descriptor off each standard descriptor number in the process (debug builds, tests;
 //! qore#8540)
 DLLLOCAL extern std::atomic<unsigned> qore_dbg_std_move_counts[3];
+
+//! When true, the null device is not put on a standard descriptor that a move frees after a sandbox activation: the
+//! number is closed as before an activation (debug builds, tests: a descriptor that code opens then gets the number,
+//! so that the rule that moves it is seen; qore#8540)
+DLLLOCAL extern std::atomic<bool> qore_dbg_std_heal_off;
 #endif
 
 #ifdef DEBUG

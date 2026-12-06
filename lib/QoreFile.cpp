@@ -1693,6 +1693,8 @@ static thread_local QoreDbgStdMoveRecord qore_dbg_std_move_record;
 
 std::atomic<unsigned> qore_dbg_std_move_counts[3] = {{0}, {0}, {0}};
 
+std::atomic<bool> qore_dbg_std_heal_off{false};
+
 QoreDbgStdMoveRecord qore_dbg_std_move_take() {
     QoreDbgStdMoveRecord rv = qore_dbg_std_move_record;
     qore_dbg_std_move_record = QoreDbgStdMoveRecord();
@@ -1713,6 +1715,12 @@ QoreDbgStdMoveRecord qore_dbg_std_move_take() {
     @return 0 if \a fd now refers to the null device; -1 if not (the caller then closes it)
 */
 static int q_std_heal(int fd) {
+#ifdef DEBUG
+    // test hook: the number is closed instead
+    if (qore_dbg_std_heal_off.load(std::memory_order_relaxed)) {
+        return -1;
+    }
+#endif
     int null_fd;
     do {
         null_fd = ::open("/dev/null", O_RDWR | O_CLOEXEC);
