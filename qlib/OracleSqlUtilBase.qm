@@ -4737,8 +4737,9 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     #! Runs the SQL of a change in the database
     /** A failed online timestamp redefinition reports a materialized view log that it created and could not drop
         with \c ORA-20014: Oracle keeps the table locked until the call that started the redefinition ends. The drop
-        is run here as a separate call, and the original error is then raised again; if the drop fails too, both
-        errors are reported. See @ref oracle_timestamp_migration.
+        is run here as a separate call, only if the table's log is still the object that the redefinition created,
+        and the original error is then raised again with a note; if the drop fails too, both errors are reported.
+        See @ref oracle_timestamp_migration.
 
         @since OracleSqlUtilBase 1.7
     */
@@ -4746,41 +4747,72 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         try {
             AbstractTable::execSql(lsql);
         } catch (hash<ExceptionInfo> ex) {
-            if (!timestampMvLogRemains(ex, lsql)) {
+            *int log_id = timestampMvLogRemains(ex, lsql);
+            if (!exists log_id) {
                 rethrow;
             }
-            # The log belongs to this table: its name is not taken from the error text.
-            string sql = "drop materialized view log on " + getSqlName();
-            try {
-                ds.execRaw(sql);
-                ds.commit();
-            } catch (hash<ExceptionInfo> drop_ex) {
-                ds.rollback();
-                throw ex.err, sprintf("%s; running %s as a separate call also failed: %s: %s", ex.desc, sql,
-                    drop_ex.err, drop_ex.desc), ex.arg;
-            }
-            throw ex.err, sprintf("%s; SqlUtil dropped the materialized view log as a separate call (%s); no "
-                + "cleanup is left to do", ex.desc, sql), ex.arg;
+            throw ex.err, sprintf("%s; %s", ex.desc, dropTimestampMvLog(log_id)), ex.arg;
         }
     }
 
-    #! True if \a ex is this table's online timestamp redefinition reporting a materialized view log it created
-    /** Only the plan's own report qualifies: the top-level error is ORA-20014 with the marker that names this
-        table's interim, so an ORA-20014 raised by other code (a trigger, for example) never drops a log.
+    #! Drops this table's materialized view log if it is still the object \a log_id; returns a note for the error
+    /** The table is locked in exclusive mode while the log is checked, so that no other session can replace the log
+        before the drop.
     */
-    private bool timestampMvLogRemains(hash<ExceptionInfo> ex, softlist lsql) {
-        string marker = "ORA-20014: QORE-TZ-MVLOG(" + timestampInterimTable() + "): ";
+    private string dropTimestampMvLog(int log_id) {
+        string sql = "drop materialized view log on " + getSqlName();
+        try {
+            ds.execRaw("lock table " + getSqlName() + " in exclusive mode");
+            # a table has at most one materialized view log
+            *hash<auto> row = ds.selectRow("select o.object_id as id from all_mview_logs l join all_objects o "
+                + "on o.owner=l.log_owner and o.object_name=l.log_table and o.object_type='TABLE' "
+                + "where l.log_owner=%v and l.master=%v", schema.upr(), name.upr());
+            if (!row || row.id.toInt() != log_id) {
+                rollbackQuietly();
+                return row
+                    ? sprintf("the materialized view log on %s is no longer the one that this operation created "
+                        + "(object %d); SqlUtil did not drop it", getSqlName(), log_id)
+                    : sprintf("the materialized view log that this operation created on %s no longer exists; no "
+                        + "cleanup is left to do", getSqlName());
+            }
+            # the DDL commits, releasing the lock
+            ds.execRaw(sql);
+            ds.commit();
+        } catch (hash<ExceptionInfo> drop_ex) {
+            rollbackQuietly();
+            return sprintf("running %s as a separate call also failed: %s: %s", sql, drop_ex.err, drop_ex.desc);
+        }
+        return sprintf("SqlUtil dropped the materialized view log as a separate call (%s); no cleanup is left to do",
+            sql);
+    }
+
+    #! Rolls back, ignoring a failure, so that the error being reported is not replaced
+    private rollbackQuietly() {
+        try {
+            ds.rollback();
+        } catch (hash<ExceptionInfo> ex) {
+            # the error of the redefinition is reported; this one cannot be
+        }
+    }
+
+    #! Returns the log's object id if \a ex is this table's online timestamp redefinition reporting a
+    #! materialized view log it created
+    /** Only the plan's own report qualifies: the top-level error is ORA-20014 with the marker that names this
+        table's interim, raised by this table's redefinition plan, so an ORA-20014 raised by other code (a trigger,
+        for example) never drops a log.
+    */
+    private *int timestampMvLogRemains(hash<ExceptionInfo> ex, softlist lsql) {
+        string interim = timestampInterimTable();
         # The report must be the top-level error: the first Oracle error in the description.
-        int pos = ex.desc.find(marker);
-        if (pos < 0 || ex.desc.find("ORA-") != pos) {
-            return False;
+        *list<*string> m = (ex.desc =~ x/^(?:(?!ORA-).)*ORA-20014: QORE-TZ-MVLOG\(([A-Z0-9_]+),([0-9]+)\): /s);
+        if (!m || m[0] != interim) {
+            return;
         }
         foreach auto sql in (lsql) {
-            if (sql.typeCode() == NT_STRING && sql.find(timestampInterimTable()) >= 0) {
-                return True;
+            if (sql.typeCode() == NT_STRING && sql.find("'QORE-TZ-MVLOG('") >= 0 && sql.find(interim) >= 0) {
+                return m[1].toInt();
             }
         }
-        return False;
     }
 
     #! Reserved interim-table name, stable across process restarts and the final segment swap
@@ -4805,6 +4837,40 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         return "select case when count(*)=0 then sys.dbms_redefinition.cons_use_rowid
                else sys.dbms_redefinition.cons_use_pk end into mode_
           from all_constraints where owner=own and table_name=src and constraint_type='P' and status='ENABLED';
+        -- Privileges that the redefinition needs and Oracle reports as a raw error: ORA-01031 from CAN_REDEF_TABLE
+        -- or START (CREATE MATERIALIZED VIEW, CREATE TRIGGER), ORA-31603 from DBMS_METADATA (SELECT_CATALOG_ROLE) and
+        -- ORA-41900 on the interim's comments (COMMENT ANY TABLE).
+        declare
+            missing varchar2(4000);
+            procedure need(priv varchar2, any_priv varchar2) is
+                n pls_integer;
+            begin
+                select count(*) into n from session_privs where privilege in (priv,any_priv);
+                if n=0 then missing := missing || case when missing is null then '' else ', ' end || priv; end if;
+            end;
+        begin
+            if own = sys_context('USERENV','SESSION_USER') then
+                need('CREATE TABLE','CREATE ANY TABLE');
+                need('CREATE MATERIALIZED VIEW','CREATE ANY MATERIALIZED VIEW');
+                need('CREATE TRIGGER','CREATE ANY TRIGGER');
+            else
+                need('CREATE ANY TABLE',null);
+                need('ALTER ANY TABLE',null);
+                need('DROP ANY TABLE',null);
+                need('LOCK ANY TABLE',null);
+                need('SELECT ANY TABLE',null);
+                need('CREATE ANY INDEX',null);
+                need('CREATE ANY TRIGGER',null);
+                need('COMMENT ANY TABLE',null);
+                for r in (select 1 from dual where not exists
+                          (select 1 from session_roles where role='SELECT_CATALOG_ROLE')) loop
+                    missing := missing || case when missing is null then '' else ', ' end || 'SELECT_CATALOG_ROLE';
+                end loop;
+            end if;
+            if missing is not null then
+                raise_application_error(-20015,'Missing privileges for DBMS_REDEFINITION: ' || missing);
+            end if;
+        end;
         sys.dbms_redefinition.can_redef_table(own,src,mode_);
         $if dbms_db_version.version >= 12 $then
         for r in (select column_name from all_tab_identity_cols where owner=own and table_name=src) loop
@@ -4951,7 +5017,18 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     finished boolean := false;
     unchanged_source pls_integer := 1;
     had_mvlog pls_integer;
+    -- the object id of the log's MLOG$ table when the failure was handled
+    log_id number;
     failure varchar2(1024);
+    -- the object id of the MLOG$ table of the original table's materialized view log, if it has one
+    function mvlog_id return number is
+        id_ number;
+    begin
+        select max(o.object_id) into id_ from all_mview_logs l join all_objects o
+            on o.owner=l.log_owner and o.object_name=l.log_table and o.object_type='TABLE'
+            where l.log_owner=own and l.master=src;
+        return id_;
+    end;
 begin
     %s
     for r in (select column_name,data_type from all_tab_cols where owner=own and table_name=src
@@ -5013,6 +5090,12 @@ exception when others then
     if created_interim and not finished then
         failure := substr(sqlerrm,1,1000);
         begin
+            -- START creates a log only if the table had none. A log present now is the one that START
+            -- created; its object id is recorded before anything else, so that a log another session
+            -- creates later (when START failed before creating its own) is never taken for it.
+            if attempted_start and had_mvlog=0 then
+                log_id := mvlog_id;
+            end if;
             -- FINISH may fail during synchronization. Only discard the interim when the live
             -- column still has its original type. Preserve the old copy if cutover already happened.
             if attempted_finish then
@@ -5032,21 +5115,21 @@ exception when others then
                 -- ABORT_REDEF_TABLE leaves the log on the live table. Oracle keeps the table locked until the
                 -- call that ran START ends, so the drop fails here with ORA-04020: ORA-20014 names the drop
                 -- that must run as a separate call (OracleTable::execSql() runs it).
-                if attempted_start and had_mvlog=0 then
-                    for r in (select 1 from all_mview_logs where log_owner=own and master=src) loop
-                        begin
-                            execute immediate 'drop materialized view log on '
-                                || sys.dbms_assert.enquote_name(own,false) || '.'
-                                || sys.dbms_assert.enquote_name(src,false);
-                        exception when others then
-                            -- The marker identifies this operation's report to OracleTable::execSql().
-                            raise_application_error(-20014,substrb('QORE-TZ-MVLOG(' || tmp || '): ' || failure
-                                || '; the materialized view log that '
-                                || 'this operation created remains (' || sqlerrm || '); drop it with DROP '
-                                || 'MATERIALIZED VIEW LOG ON ' || sys.dbms_assert.enquote_name(own,false) || '.'
-                                || sys.dbms_assert.enquote_name(src,false),1,1800),true);
-                        end;
-                    end loop;
+                -- Only the log recorded above is dropped, and only if it is still the same object.
+                if log_id is not null and mvlog_id = log_id then
+                    begin
+                        execute immediate 'drop materialized view log on '
+                            || sys.dbms_assert.enquote_name(own,false) || '.'
+                            || sys.dbms_assert.enquote_name(src,false);
+                    exception when others then
+                        -- The marker identifies this operation's report and its log to OracleTable::execSql().
+                        -- The statement comes before the original failure, so that truncation cannot cut it.
+                        raise_application_error(-20014,substrb('QORE-TZ-MVLOG(' || tmp || ',' || log_id
+                            || '): the materialized view log that this operation created remains; drop it with '
+                            || 'DROP MATERIALIZED VIEW LOG ON ' || sys.dbms_assert.enquote_name(own,false) || '.'
+                            || sys.dbms_assert.enquote_name(src,false) || ' (' || sqlerrm || '); the operation '
+                            || 'failed: ' || failure,1,1800),true);
+                    end;
                 end if;
             end if;
         exception when others then

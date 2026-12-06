@@ -79,15 +79,23 @@ module OracleSqlUtil {
 
     Supply @c timestamp_source_zones when aligning a populated timestamp, for example
     <tt>{"timestamp_source_zones":{"orders":{"placed_at":"America/New_York"}}}</tt>. SqlUtil uses
-    @c SYS.DBMS_REDEFINITION on the native and JDBC Oracle paths. The user running the migration (the
-    datasource's user, not necessarily the table owner) needs EXECUTE on the package and the privileges to
-    create the interim table, materialized view log and dependent objects in the table's schema: for another
-    owner's table, the corresponding ANY privileges that Oracle's prerequisites list. The schema needs space
-    for both copies. Online redefinition is available on Oracle Free and Enterprise Edition.
+    @c SYS.DBMS_REDEFINITION on the native and JDBC Oracle paths. The user running the migration is the
+    datasource's user, not necessarily the table owner. Directly or through enabled roles, it needs:
+    - for a table in its own schema: EXECUTE on @c DBMS_REDEFINITION, CREATE TABLE, CREATE MATERIALIZED VIEW and
+      CREATE TRIGGER (also when the table has no trigger);
+    - for another owner's table: EXECUTE on @c DBMS_REDEFINITION, CREATE ANY TABLE, ALTER ANY TABLE,
+      DROP ANY TABLE, LOCK ANY TABLE, SELECT ANY TABLE, CREATE ANY INDEX, CREATE ANY TRIGGER, COMMENT ANY TABLE and
+      the role @c SELECT_CATALOG_ROLE (Oracle's documented list is not enough: @c DBMS_METADATA needs the role and
+      the interim's comments need COMMENT ANY TABLE).
+
+    The preflight refuses a session that lacks one of them with @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED, naming
+    the missing privileges. The schema needs space for both copies. Online redefinition is available on Oracle Free
+    and Enterprise Edition.
     On an unsupported edition such as Standard Edition 2, or when the session or table is ineligible,
     @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED reports the Oracle reason during preflight.
     A migration administrator operating across schemas supplies the owner in the table name, for example
     @c OracleTable(migration_ds,"sales.orders"); the option key is the table's unqualified name, @c orders.
+    The table name must be an ordinary Oracle identifier: the preflight refuses a name that needs quoting.
     See Oracle's <a href="https://docs.oracle.com/en/database/oracle/oracle-database/26/admin/managing-tables.html">online redefinition prerequisites</a>.
 
     SqlUtil creates the interim table from the original metadata, converts the selected column, copies
@@ -121,13 +129,18 @@ module OracleSqlUtil {
 
     @par Recovery after an interruption
     A conversion error before cutover aborts the operation and removes its own interim table. If the
-    operation created the materialized view log on the original table, it is removed too; when Oracle
+    operation created the materialized view log on the original table, it is removed too (the log is identified by
+    the object id that it had when the failure was handled, so a log that another session creates afterwards is
+    kept); when Oracle
     fails the redefinition after creating the log, it keeps the table locked until the failed call ends,
     so the plan cannot drop the log itself and raises ORA-20014 with the original error and the statement
     to run: <tt>DROP MATERIALIZED VIEW LOG ON "OWNER"."TABLE"</tt>. When SqlUtil executes the change
     itself (for example @ref SqlUtil::AbstractTable::modifyColumn() "modifyColumn()"), it runs that drop as a
-    separate call and raises the ORA-20014 error with a note that the log was dropped; run the drop yourself
-    after a saved plan fails this way. A log that existed before the operation is kept. If the
+    separate call, if the log is still the object that the operation created, and raises the ORA-20014 error with a
+    note saying whether the log was dropped; run the drop yourself after a saved plan fails this way. If the
+    process ends between the failure and that separate call, the log remains on the table and nothing reports it
+    later: check @c ALL_MVIEW_LOGS for the table after such a failure. A log that existed before the operation is
+    kept. If the
     final synchronization raises an error, SqlUtil checks the live column type before discarding the
     interim. An uncertain or completed switch leaves the old copy available for inspection.
     The next alignment raises @c TIMESTAMP-ZONE-ALIGNMENT-RECOVERY if the reserved interim name still
