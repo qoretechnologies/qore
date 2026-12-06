@@ -3618,7 +3618,9 @@ public:
         hold is destroyed while the global and static class variables still have their values, as when the constants
         were released first: its destructor can read and assign them.  The constants keep the deleted objects until
         they are released.  An object that the destructor of an object deleted before has stored elsewhere (its
-        reference count has risen since it was found) is not deleted: the next call looks at it again.
+        reference count has risen since it was found) is not deleted: the next call looks at it again.  An object that
+        a captured variable of a constant's closure holds is deleted only before any destructor of the call has run,
+        as one can move it out of the variable without changing its count (qore#8792).
 
         @return true if an object was deleted: an object that only a deleted object held besides the constants is
         found by the next call

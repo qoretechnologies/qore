@@ -310,6 +310,54 @@ class NestedReader {
 
 our NestedReader Nested = new NestedReader(NestedOuter);
 
+# an object that only a constant's list holds, which a pseudo-method call reference held by another constant holds
+# too: the reference is visited, so the object is destroyed before the variables (qore#8792)
+const SizeList = (new GlobalViewer("constant-only object in a pseudo-method reference's list"),);
+const SizeRef = \SizeList.size();
+
+# an object that only a captured variable of a constant's closure holds, which the destructor of an object that only
+# a constant holds moves to a global's object: it is not deleted with the other (qore#8792)
+const Mover = new MoveHand();
+const Take = make_take();
+
+class Moved {
+    string name() {
+        return "moved";
+    }
+}
+
+# moves the object out of the closure's captured variable to a global's object in its destructor
+class MoveHand {
+    destructor() {
+        MoveKeeper.held = Take();
+    }
+}
+
+# a global's object that reports the object moved to it when it is destroyed
+class MoveKeeperClass {
+    public {
+        *Moved held;
+    }
+
+    destructor() {
+        string r;
+        try {
+            r = held.name();
+        } catch (hash<ExceptionInfo> ex) {
+            r = ex.err;
+        }
+        printf("object moved out of a captured variable to a global: %s\n", r);
+    }
+}
+
+our MoveKeeperClass MoveKeeper = new MoveKeeperClass();
+
+# returns a closure that removes the object from its captured variable and returns it
+code sub make_take() {
+    *Moved m = new Moved();
+    return *Moved sub () { return remove m; };
+}
+
 Store::Var = new Reporter("namespace variable", \Store::name());
 
 # a global variable whose destructor reads a top-level constant
