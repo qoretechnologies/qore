@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-platform: macos - TLS chain and hostname verification of cloud/AI clients
+# test-loopback: localhost - TLS hostname verification needs a DNS name the certificates are issued for, and the mismatch cases assert error 62; the TLS servers listen on both loopback addresses with the same port
 #
 # Copyright 2026 Qore Technologies, s.r.o.
 #
@@ -58,6 +59,8 @@
 %requires VertexAiRestClient
 %requires VoyageRestClient
 %requires WeaviateRestClient
+%requires QdrantDataProvider
+%requires OpenSearchDataProvider
 %requires ../../ServiceTlsTestPki.qm
 
 %exec-class CloudClientTlsVerificationTest
@@ -75,7 +78,7 @@ class CloudClientTlsVerificationTest inherits QUnit::Test {
             "MistralRestClient", "OllamaRestClient", "OpenAiRestClient", "PerplexityRestClient",
             "PineconeRestClient", "SGLangRestClient", "StabilityAiRestClient", "TavilyRestClient",
             "TogetherRestClient", "UnstructuredRestClient", "VertexAiRestClient", "VoyageRestClient",
-            "WeaviateRestClient",
+            "WeaviateRestClient", "QdrantDataProvider", "OpenSearchDataProvider",
         );
 
         #! AWS credentials of the tests: no request reaches AWS
@@ -345,7 +348,8 @@ class CloudClientTlsVerificationTest inherits QUnit::Test {
     #! Returns the family connection schemes
     static hash<string, string> familySchemes() {
         # the schemes registered when their modules are loaded, and those of the scheme map
-        hash<string, string> rv = {"azure-openai": "AzureOpenAiRestClient", "vertex-ai": "VertexAiRestClient"};
+        hash<string, string> rv = {"azure-openai": "AzureOpenAiRestClient", "vertex-ai": "VertexAiRestClient",
+            "osrest": "OpenSearchDataProvider", "osrests": "OpenSearchDataProvider"};
         foreach hash<auto> i in (ConnectionSchemeCache::SchemeMap.pairIterator()) {
             if (inlist(i.value, FamilyModules)) {
                 rv{i.key} = i.value;
@@ -432,6 +436,8 @@ class CloudClientTlsVerificationTest inherits QUnit::Test {
             {"name": "openai", "make": std("OpenAiRestConnection", {"token": "k"})},
             {"name": "ollama", "make": std("OllamaRestConnection", {})},
             {"name": "awsrests", "make": std("AwsRestConnection", AwsOpts - "aws_imds_disabled")},
+            {"name": "qdrantrests", "make": std("QdrantRestConnection", {})},
+            {"name": "osrests", "make": std("OpenSearchRestConnection", {})},
         );
     }
 }

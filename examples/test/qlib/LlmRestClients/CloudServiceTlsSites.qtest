@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-platform: macos - TLS chain and hostname verification of cloud/AI clients
+# test-loopback: localhost - TLS hostname verification needs a DNS name the certificates are issued for, and the mismatch cases assert error 62; the TLS servers listen on both loopback addresses with the same port
 #
 # Copyright 2026 Qore Technologies, s.r.o.
 #
@@ -316,6 +317,11 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
         # the inference client of the Hugging Face inference provider
         HfInferenceProbe hf({"apikey": "k"});
         assertEq(True, hf.inference().getConstructorOptions().ssl_verify_cert);
+        # ... with the trust options of the Hub client
+        hf = new HfInferenceProbe({"apikey": "k", "restclient_options": {"ssl_ca_file": "/test/ca.pem"}});
+        hash<auto> hf_opts = hf.inference().getConstructorOptions();
+        assertEq("/test/ca.pem", hf_opts.ssl_ca_file);
+        assertEq(True, hf_opts.ssl_verify_cert);
 
         # the IAM client of the signed-URL provider takes the provider's trust options
         GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo gcs({});

@@ -162,6 +162,40 @@ public class ServiceTlsPki {
     }
 }
 
+#! Adds TLS listeners on both loopback addresses with the same port, and returns the port
+/** A TLS endpoint is reached by the name \c localhost, which the certificates are issued for; the name can resolve to
+    \c ::1 first, so the endpoint listens on \c ::1 and on \c 127.0.0.1 with the same port, and a client cannot reach
+    a server of a test running beside it on \c ::1 (qore#7469).  Without IPv6 on the loopback interface, it listens on
+    \c 127.0.0.1 only.
+
+    @param server the server
+    @param opts the listener options other than the address (ex: \c cert and \c key)
+    @return the port of the listeners
+*/
+public int sub add_loopback_listeners(HttpServer server, hash<auto> opts) {
+    for (int attempt = 1; ; ++attempt) {
+        hash<auto> v6;
+        try {
+            v6 = server.addListener(cast<hash<HttpListenerOptionInfo>>(opts + {"node": "::1", "service": 0}));
+        } catch (hash<ExceptionInfo> ex) {
+            # without IPv6 on the loopback interface, no server can listen on ::1
+            return server.addListener(cast<hash<HttpListenerOptionInfo>>(opts + {"node": "127.0.0.1",
+                "service": 0})).port;
+        }
+        try {
+            server.addListener(cast<hash<HttpListenerOptionInfo>>(opts + {"node": "127.0.0.1",
+                "service": v6.port}));
+            return v6.port;
+        } catch (hash<ExceptionInfo> ex) {
+            server.stopListenerID(v6.id);
+            # the port number is in use on 127.0.0.1: another one is tried
+            if (ex.err != "SOCKET-BIND-ERROR" || attempt == 20) {
+                rethrow;
+            }
+        }
+    }
+}
+
 #! A local TLS endpoint that counts its requests and answers them
 /** The kinds of endpoint:
     - \c "trusted": a certificate of the CA for \c localhost and \c 127.0.0.1
@@ -173,7 +207,7 @@ public class TlsTestEndpoint inherits AbstractHttpRequestHandler {
     public {
         #! The kind of endpoint
         string kind;
-        #! The port of the listener on \c 127.0.0.1
+        #! The port of the listeners (on \c 127.0.0.1, and on \c ::1 for a TLS endpoint where available)
         int port;
         #! The URL of the endpoint (\c https://localhost:port, or \c http://127.0.0.1:port for \c "plain")
         string url;
@@ -215,8 +249,8 @@ public class TlsTestEndpoint inherits AbstractHttpRequestHandler {
             port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
             url = sprintf("http://127.0.0.1:%d", port);
         } else {
-            port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
-                "cert": new SSLCertificate(cert), "key": new SSLPrivateKey(key)}).port;
+            port = add_loopback_listeners(server, {"cert": new SSLCertificate(cert),
+                "key": new SSLPrivateKey(key)});
             url = sprintf("https://localhost:%d", port);
         }
     }

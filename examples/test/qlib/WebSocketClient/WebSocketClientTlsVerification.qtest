@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-platform: macos - TLS chain and hostname verification of WebSocket client connections
+# test-loopback: localhost - TLS hostname verification needs a DNS name the certificates are issued for, and the mismatch cases assert error 62; the TLS servers listen on both loopback addresses with the same port
 #
 # Copyright 2026 Qore Technologies, s.r.o.
 #
@@ -81,8 +82,8 @@ class WebSocketClientTlsVerificationTest inherits QUnit::Test {
             "unknown": (TestCertificates::CertPem, TestCertificates::KeyPem),
         };
         foreach hash<auto> i in (certs.pairIterator()) {
-            int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
-                "cert": new SSLCertificate(i.value[0]), "key": new SSLPrivateKey(i.value[1])}).port;
+            int port = add_loopback_listeners(server, {"cert": new SSLCertificate(i.value[0]),
+                "key": new SSLPrivateKey(i.value[1])});
             urls{i.key} = sprintf("wss://localhost:%d", port);
         }
     }
