@@ -6133,18 +6133,21 @@ public:
 
         A read whose release cannot be observed (qore_ir_value_may_be_observable()) of a local that can hold a string
         or a binary, also of top-level code, is released after its last use as well when the statement changes the
-        local in place later (splice, extract, += through the lvalue path; not a store of a new value): its reference
-        would otherwise make the change copy the whole value, as in <tt>splice s, s.size() - 2</tt>, while the AST
-        interpreter changes the value that the variable holds alone (qore#8695).
+        local in place later (qore_ir_get_local_changed_in_place(): splice, extract, += through the lvalue path, ...):
+        its reference would otherwise make the change copy the whole value, as in <tt>splice s, s.size() - 2</tt>,
+        while the AST interpreter changes the value that the variable holds alone (qore#8695).
 
         Must run after computeIROnlyLocals(), except for top-level code (\a top_level), whose locals are all on the
-        thread-local stack and for which only the reads of the last paragraph are released.
+        thread-local stack and for which only the reads of the last paragraph are released; there, the read of a
+        local whose type can hold only a string, a binary or no value (such as \c *string or \c data) cannot be
+        observed either.
     */
     void releasePlainLocalReadsBeforeWrites(bool top_level = false);
 
     //! returns true if the statement of temp scope \a scope can write \a local after instruction \a start of
     //! \a block, in that block or in a block that the statement continues in (see releasePlainLocalReadsBeforeWrites())
-    /** @param in_place only a write that changes the local's value in place (qore_ir_changes_local_in_place()) counts
+    /** @param in_place only a write that can change the local's value in place
+        (qore_ir_get_local_changed_in_place()) counts
     */
     bool statementWritesLocalAfter(const QoreIRBasicBlock* block, size_t start, const LocalVar* local,
         uint32_t scope, bool in_place = false) const;

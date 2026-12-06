@@ -112,6 +112,26 @@ string sub check_binary_splice_read() {
     return sb.result(b);
 }
 
+# a variable that can hold a string or no value
+string sub check_optional_splice_read() {
+    Sandbox sb();
+    *string s = sb.makeString();
+    for (int i = 0; i < Ops; ++i) {
+        splice s, s.size() - 1;
+    }
+    return sb.result(s);
+}
+
+# a variable that can hold a string or a binary
+string sub check_data_splice_read() {
+    Sandbox sb();
+    data s = sb.makeString();
+    for (int i = 0; i < Ops; ++i) {
+        splice s, s.size() - 1;
+    }
+    return sb.result(s);
+}
+
 string sub check_softstring_append() {
     Sandbox sb();
     softstring s = sb.makeString();
@@ -153,16 +173,35 @@ string sub check_live_read() {
     return sprintf("%d:%d:%d", h.before.size(), h.removed.size(), s.size());
 }
 
+#! returns the sizes of its arguments
+string sub sizes(string before, int size, string removed) {
+    return sprintf("%d:%d:%d", before.size(), size, removed.size());
+}
+
+# a read of the string that is passed to a call with the result of the change keeps the value it read
+string sub check_live_arg() {
+    Sandbox sb();
+    string s = sb.makeString();
+    string r;
+    for (int i = 0; i < Ops; ++i) {
+        r = sizes(s, s.size(), extract s, s.size() - 1);
+    }
+    return sprintf("%s:%d", r, s.size());
+}
+
 hash<string, code<string()>> checks = {
     "splice-read": \check_splice_read(),
     "splice-append": \check_splice_append(),
     "splice-replace": \check_splice_replace(),
     "extract-read": \check_extract_read(),
     "binary-splice-read": \check_binary_splice_read(),
+    "optional-splice-read": \check_optional_splice_read(),
+    "data-splice-read": \check_data_splice_read(),
     "softstring-append": \check_softstring_append(),
     "softstring-append-int": \check_softstring_append_int(),
     "shared": \check_shared(),
     "live-read": \check_live_read(),
+    "live-arg": \check_live_arg(),
 };
 
 # each check is made twice: the second run of a function in tiered mode can be the IR's or native code's
@@ -218,6 +257,22 @@ for (int round = 0; round < 2; ++round) {
     }
     {
         Sandbox sb();
+        *string s = sb.makeString();
+        for (int i = 0; i < Ops; ++i) {
+            splice s, s.size() - 1;
+        }
+        printf("top-optional-splice-read%s=%s\n", suffix, sb.result(s));
+    }
+    {
+        Sandbox sb();
+        data s = sb.makeString();
+        for (int i = 0; i < Ops; ++i) {
+            splice s, s.size() - 1;
+        }
+        printf("top-data-splice-read%s=%s\n", suffix, sb.result(s));
+    }
+    {
+        Sandbox sb();
         softstring s = sb.makeString();
         for (int i = 0; i < Ops; ++i) {
             s += "ab";
@@ -241,5 +296,14 @@ for (int round = 0; round < 2; ++round) {
             h = {"before": s, "removed": extract s, s.size() - 1};
         }
         printf("top-live-read%s=%d:%d:%d\n", suffix, h.before.size(), h.removed.size(), s.size());
+    }
+    {
+        Sandbox sb();
+        string s = sb.makeString();
+        string r;
+        for (int i = 0; i < Ops; ++i) {
+            r = sizes(s, s.size(), extract s, s.size() - 1);
+        }
+        printf("top-live-arg%s=%s:%d\n", suffix, r, s.size());
     }
 }

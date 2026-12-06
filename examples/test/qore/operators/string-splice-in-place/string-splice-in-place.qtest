@@ -21,7 +21,8 @@
     string or a binary, whose release cannot be observed otherwise.  In top-level code, which the IR runs without the
     optimization passes of a function, <tt>s += "b"</tt> on a string variable copied the string for every append as
     well, and a softstring variable was appended to by a copy everywhere.  The AST interpreter changes the value in
-    place in every case.
+    place in every case.  In top-level code, a variable that can hold a string or no value, or a string or a binary
+    (<tt>*string</tt>, <tt>data</tt>), was copied by the IR as well.
 
     The checks are in string-splice-in-place-worker.qr, which is run in each execution mode, on the IR tier and as a
     program compiled with qcc at -O0 and -O3.  Each check tells whether every operation was made in place, which a
@@ -38,18 +39,24 @@ class StringSpliceInPlaceTest inherits QUnit::Test {
             "splice-replace": "in-place|10000:xxxxcx",
             "extract-read": "in-place|8000:xxxxxx:2000",
             "binary-splice-read": "in-place|8000:xxxxxx",
+            "optional-splice-read": "in-place|8000:xxxxxx",
+            "data-splice-read": "in-place|8000:xxxxxx",
             "softstring-append": "in-place|14000:ababab",
             "softstring-append-int": "in-place|12000:456789",
             "shared": "8000:10000",
             "live-read": "8001:1:8000",
+            "live-arg": "8001:8001:1:8000",
             "top-append": "in-place|14000:ababab",
             "top-splice-read": "in-place|8000:xxxxxx",
             "top-splice-append": "in-place|8000:xxxxxb",
             "top-extract-read": "in-place|8000:xxxxxx:2000",
             "top-binary-splice-read": "in-place|8000:xxxxxx",
+            "top-optional-splice-read": "in-place|8000:xxxxxx",
+            "top-data-splice-read": "in-place|8000:xxxxxx",
             "top-softstring-append": "in-place|14000:ababab",
             "top-shared": "8000:10000",
             "top-live-read": "8001:1:8000",
+            "top-live-arg": "8001:8001:1:8000",
         };
     }
 

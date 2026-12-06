@@ -11867,7 +11867,7 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
                 // a softstring is appended to by the generic +=, which no analysis makes in place, so that it copied
                 // the string for every append (qore#8695)
                 || ti == softStringTypeInfo
-                // the append to a string local is made in place by an optimization pass
+                // the append to a string variable is made in place by an optimization pass
                 // (qore_ir_mark_in_place_string_appends()), which top-level code does not run: see lowering_top_level
                 // (qore#8695)
                 || (lowering_top_level && ti == stringTypeInfo)) {

@@ -22197,17 +22197,22 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             }
             // a read whose release cannot be observed, of a local that can hold a string or a binary, is released
             // only before a change of the local in place, which its reference would make copy the value (qore#8695);
-            // in top-level code, only such a read is released, also of a top-level local
+            // in top-level code, only such a read is released, also of a top-level local; there, the read of a local
+            // whose type can hold only a string, a binary or no value cannot be observed either (in a function, such
+            // a read is released before any write of the local below)
+            const QoreTypeInfo* ti = load->local->getTypeInfo();
             bool in_place_read = false;
-            if (top_level || !qore_ir_value_may_be_observable(*this, load->result, load->local->getTypeInfo())) {
-                const QoreTypeInfo* ti = load->local->getTypeInfo();
-                if ((top_level && qore_ir_value_may_be_observable(*this, load->result, ti))
-                        || (!QoreTypeInfo::parseAcceptsReturns(ti, NT_STRING)
-                            && !QoreTypeInfo::parseAcceptsReturns(ti, NT_BINARY))) {
+            if (!qore_ir_value_may_be_observable(*this, load->result, ti)
+                    || (top_level && (ti == stringOrNothingTypeInfo || ti == softStringOrNothingTypeInfo
+                        || ti == binaryOrNothingTypeInfo || ti == softBinaryTypeInfo
+                        || ti == softBinaryOrNothingTypeInfo || ti == dataTypeInfo
+                        || ti == dataOrNothingTypeInfo))) {
+                if (!QoreTypeInfo::parseAcceptsReturns(ti, NT_STRING)
+                        && !QoreTypeInfo::parseAcceptsReturns(ti, NT_BINARY)) {
                     continue;
                 }
                 in_place_read = true;
-            } else if (!qore_ir_is_plain_local_read(*load)) {
+            } else if (top_level || !qore_ir_is_plain_local_read(*load)) {
                 continue;
             }
             auto uses_it = uses.find(load->result.id);

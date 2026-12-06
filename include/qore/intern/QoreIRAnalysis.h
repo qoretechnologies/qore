@@ -423,8 +423,10 @@ DLLLOCAL void qore_ir_find_observable_temp_call_args(const QoreIRFunction& func,
 DLLLOCAL const LocalVar* qore_ir_get_written_local(
     const QoreIRInstruction* inst);
 
-//! returns the local that \a inst changes in place (an lvalue operation on the local: splice, extract, +=, a member or
-//! element store, ...), or nullptr if it changes none; a store of a new value (StoreLocal) is not a change in place
+//! returns the local that \a inst can change in place (an lvalue operation on the local: splice, extract, +=, a
+//! member or element store, ...), or nullptr if it changes none; StoreLocal, StoreClosure, the instantiation of a
+//! local and the integer operations on a local (AddAssignLocalInt, IncrementLocalInt), which store a new value, are not
+//! changes in place
 DLLLOCAL const LocalVar* qore_ir_get_local_changed_in_place(const QoreIRInstruction* inst);
 
 //! Finds the values read from the storage of a local variable that a later write to the variable can release while
