@@ -953,7 +953,9 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback), body, method, path, 
                 # chunked transfer encoding, so the DataStream headers must be checked
                 # regardless of the transfer-encoding
                 ct = fields{DataStreamContentType.lwr()} ?? fields."content-type";
-                ce = fields{DataStreamContentEncoding.lwr()} ?? fields."content-encoding";
+                # list fields: the values of several field lines are joined
+                ce = http_get_list_field(fields, DataStreamContentEncoding.lwr())
+                    ?? http_get_list_field(fields, "content-encoding");
 
                 # remove any ";charset=utf-8" from the end of the content-type header
                 ct =~ s/; *charset=utf-?8$//i;
