@@ -36,6 +36,7 @@
 #include "qore/intern/QoreHandlerRun.h"
 #include "qore/intern/QorePseudoMethods.h"
 #include "qore/intern/JITRuntime.h"
+#include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreIRPointerSlot.h"
 #include "qore/intern/QoreValueEncoding.h"
 #include "qore/intern/QoreJITException.h"
@@ -1427,6 +1428,15 @@ extern "C" DLLEXPORT void qore_rt_release_reference_read(uint64_t* slot, uint64_
     }
     *slot = 0;
     qore_rt_decref(val, xsink);
+}
+
+extern "C" DLLEXPORT void qore_rt_release_unobservable_reference_read(uint64_t* slot, uint64_t val) {
+    if (!val || *slot != val || QoreStatementTempScope::isObservable(fromBits(val))) {
+        return;
+    }
+    *slot = 0;
+    // a value whose lifetime cannot be observed has no destructor that can raise an exception
+    qore_rt_decref_nothrow(val);
 }
 
 extern "C" DLLEXPORT void qore_rt_decref_nothrow(uint64_t val) {

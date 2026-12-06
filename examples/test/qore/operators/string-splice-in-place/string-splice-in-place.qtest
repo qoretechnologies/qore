@@ -26,8 +26,10 @@
 
     In a function, the read of an untyped variable that can hold a reference (a parameter, or a variable assigned the
     value of a call) was not released either, so its splices copied the string too (issue #8702); such a read is
-    released after its last use, also when the variable holds a reference, and an object that it read is destroyed
-    when the statement replaces it, as in the AST interpreter.
+    released after its last use, as in the AST interpreter: a value read through a reference whose lifetime can be
+    observed (an object, a list, a hash) lives until the end of the statement, as the AST interpreter keeps it in the
+    statement's temp scope, while a string or a binary read through a reference is released, so that the change is
+    made in place.
 
     The checks are in string-splice-in-place-worker.qr, which is run in each execution mode, on the IR tier and as a
     program compiled with qcc at -O0 and -O3.  Each check tells whether every operation was made in place, which a
@@ -61,6 +63,12 @@ class StringSpliceInPlaceTest inherits QUnit::Test {
             "auto-live-arg": "8001:8001:1:8000",
             "auto-object-release": "destroyed,next",
             "param-ref-object-release": "destroyed,next,caller 0",
+            "ref-receiver-statement-end": "after clear,destroyed",
+            "ref-member-statement-end": "after clear,destroyed",
+            "ref-hash-statement-end": "after clear,destroyed",
+            "ref-list-statement-end": "after clear,destroyed",
+            "plain-receiver-clear": "destroyed,after clear",
+            "call-local-receiver-clear": "destroyed,after clear",
             "top-append": "in-place|14000:ababab",
             "top-splice-read": "in-place|8000:xxxxxx",
             "top-splice-append": "in-place|8000:xxxxxb",

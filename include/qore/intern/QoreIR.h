@@ -1194,7 +1194,9 @@ enum class QoreIROpcode : uint16_t {
         interpreter, as the first instruction of the return that the result branches to (#6552).
     */
     ReleaseHandedOverReturn = 442,
-    //! Release an operator source loaded from a local unless the load read through a reference.
+    //! Releases a value loaded from a local unless the load read it through a reference and its lifetime can be
+    //! observed (QoreStatementTempScope::isObservable()), which keeps it a temporary of the statement, as the AST
+    //! interpreter keeps it (qore#6638, qore#8702)
     ReleasePlainLocalRead = 443,
     //! Take an argument's own reference, copying a list or hash designated by a weak reference.
     CopyCallArg = 444,
@@ -6110,7 +6112,7 @@ public:
     /** @return false when part of the handler can access unknown locals */
     bool collectHandlerBodyLocals(const StatementBlock* code, std::unordered_set<const void*>& locals) const;
 
-    //! Releases a read of a plain local after its last use when the statement writes the local later
+    //! Releases a read of a local after its last use when the statement writes the local later
     /** A read of a plain local (qore_ir_is_plain_local_read(), in a function that creates no reference; its storage
         can be IR-only or AST-visible) holds a reference of the frame until the statement's DiscardTemps, while the
         AST interpreter borrows the value from the variable; the difference can be observed only if the statement
@@ -6125,11 +6127,13 @@ public:
         again on the same function (qore#5712).
 
         A read of a local that can hold a reference (the load's \c is_ref: an untyped parameter, which the caller can
-        pass a reference for, or a local assigned a value that can be one, such as the value of a call) is released in
-        the same way: it gives the value of the referenced lvalue if the local holds a reference, which the engines
-        hold and release as they do the value of a plain read, and the AST interpreter does not keep either value past
-        the use that this pass releases it after (qore#8702).  A read through a closure-bound local or of a local of a
-        reference type is not released.
+        pass a reference for, or a local assigned a value that can be one, such as the value of a call) is selected in
+        the same way, and released with ReleasePlainLocalRead, which decides when it runs: a read of the value that
+        the local holds is released as a plain read is, while a read through a reference is released only if its
+        value's lifetime cannot be observed (QoreStatementTempScope::isObservable(): a string, a binary, ...), as the
+        AST interpreter keeps an observable value read through a reference in the statement's temp scope until the
+        statement ends (QoreStatementTempScope::holdRead(), qore#5638) and does not keep the others (qore#8702).  A
+        read of a closure-bound local or of a local of a reference type is not released.
 
         In a function that creates no reference, the release that a map-select or a hash map-select makes of such a
         read whose value its predicate borrows (the predicate itself, or under an object cast or a Phi) right after

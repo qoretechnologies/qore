@@ -292,6 +292,10 @@ class Recorder {
 
 #! an object whose destruction is recorded
 class Logged {
+    public {
+        int v = 1;
+    }
+
     private {
         Recorder rec;
     }
@@ -339,6 +343,78 @@ string sub check_param_ref_object_release() {
     return rec.events.join(",");
 }
 
+#! records an event; returns 0
+int sub record(Recorder rec, string event) {
+    push rec.events, event;
+    return 0;
+}
+
+#! clears an untyped parameter after calling a method of its object in the same statement
+sub clear_receiver(auto o, Recorder rec) {
+    auto x = o.m() + (o = NOTHING) + record(rec, "after clear");
+}
+
+#! clears an untyped parameter after reading a member of its object in the same statement
+sub clear_member(auto o, Recorder rec) {
+    auto x = o.v + (o = NOTHING) + record(rec, "after clear");
+}
+
+#! clears an untyped parameter in a hash literal that reads it first
+sub clear_in_hash(auto o, Recorder rec) {
+    auto x = {"a": o.m(), "b": (o = NOTHING), "c": record(rec, "after clear")};
+}
+
+#! clears an untyped parameter that holds a list after reading its size in the same statement
+sub clear_list(auto l, Recorder rec) {
+    auto x = l.size() + (l = NOTHING) + record(rec, "after clear");
+}
+
+# an object read through a reference lives until the end of the statement that read it, as the AST interpreter keeps
+# it in the statement's temp scope (qore#5638), also when the statement clears the variable after the read; a read
+# that is released early for a change in place (qore#8702) is only that of a value whose lifetime cannot be observed
+string sub check_ref_receiver_statement_end() {
+    Recorder rec();
+    auto o = make_logged(rec);
+    clear_receiver(\o, rec);
+    return rec.events.join(",");
+}
+
+string sub check_ref_member_statement_end() {
+    Recorder rec();
+    auto o = make_logged(rec);
+    clear_member(\o, rec);
+    return rec.events.join(",");
+}
+
+string sub check_ref_hash_statement_end() {
+    Recorder rec();
+    auto o = make_logged(rec);
+    clear_in_hash(\o, rec);
+    return rec.events.join(",");
+}
+
+string sub check_ref_list_statement_end() {
+    Recorder rec();
+    auto l = (make_logged(rec),);
+    clear_list(\l, rec);
+    return rec.events.join(",");
+}
+
+# without a reference, the read is borrowed from the variable, so the clear destroys the object, as in the AST
+# interpreter
+string sub check_plain_receiver_clear() {
+    Recorder rec();
+    clear_receiver(make_logged(rec), rec);
+    return rec.events.join(",");
+}
+
+string sub check_call_local_receiver_clear() {
+    Recorder rec();
+    auto o = make_logged(rec);
+    auto x = o.m() + (o = NOTHING) + record(rec, "after clear");
+    return rec.events.join(",");
+}
+
 hash<string, code<string()>> checks = {
     "splice-read": \check_splice_read(),
     "splice-append": \check_splice_append(),
@@ -362,6 +438,12 @@ hash<string, code<string()>> checks = {
     "auto-live-arg": \check_auto_live_arg(),
     "auto-object-release": \check_auto_object_release(),
     "param-ref-object-release": \check_param_ref_object_release(),
+    "ref-receiver-statement-end": \check_ref_receiver_statement_end(),
+    "ref-member-statement-end": \check_ref_member_statement_end(),
+    "ref-hash-statement-end": \check_ref_hash_statement_end(),
+    "ref-list-statement-end": \check_ref_list_statement_end(),
+    "plain-receiver-clear": \check_plain_receiver_clear(),
+    "call-local-receiver-clear": \check_call_local_receiver_clear(),
 };
 
 # each check is made twice: the second run of a function in tiered mode can be the IR's or native code's

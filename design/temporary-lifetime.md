@@ -252,6 +252,17 @@ after the read, which destroys the value in the AST interpreter (qore#5712):
   `o.n + (o = NOTHING) + mark()` destroy the object before `mark()` runs.  A slice is not such a use: as the source of
   a functional operator, the AST interpreter iterates the sequence itself (`map $1, l[0..(l = ()).size()]`).
 
+The same pass selects the reads of a local that can hold a reference (an untyped parameter, or a local assigned a
+value that can be one, such as the value of a call: the load's `is_ref`), and releases them with
+`ReleasePlainLocalRead`, which decides at run time: a read of the value that the local holds is released as a plain
+read is, and a read through a reference only if its value's lifetime cannot be observed
+(`QoreStatementTempScope::isObservable()`: a string, a binary, a number, a date), as the AST interpreter keeps the
+other values read through a reference until the statement ends (see above) and does not keep these.  In native code,
+`qore_rt_release_unobservable_reference_read()` makes the run-time decision for a read through a reference.  So
+`splice s, s.size() - 1` changes the string in place in every mode also when `s` is an untyped parameter passed a
+reference, or a local assigned the value of a call, and `auto v` passed `\o` keeps the object in
+`v.name() + (v = NOTHING) + mark()` until after `mark()` (qore#8702).
+
 A list or hash literal, the result of `AddAny`, of `SubAny` (`hash - key`) and of a list or hash cast (`CastList`,
 `CastHash`), and the value that `remove`, `shift` or `pop` takes, passed to a call as its argument, are released when
 the call returns, as every argument is, when that release can be observed: when
@@ -509,7 +520,8 @@ A streaming operator that stops before its iterator is exhausted (`take` at its 
 `first`, `any`, `all`) releases the element it stopped at and its iterator when it returns, and its source like map
 and select (`lowerWithSourceRelease()`). For a fused `first` over a direct local, the iterator takes its own source
 reference. `ReleasePlainLocalRead` then releases the load's extra reference if the local held an ordinary value.
-A value read through a reference remains a temporary of the enclosing statement (#6638).
+A value read through a reference remains a temporary of the enclosing statement if its lifetime can be observed
+(#6638, #8702).
 
 `examples/test/ir/streaming-element-cleanup/` compares the release order with the AST interpreter's in every mode
 and with AOT.
