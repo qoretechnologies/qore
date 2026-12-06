@@ -106,8 +106,9 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
                 ver), \testFramesAfterFailure(), ver);
             addTestCase(sprintf("HTTP/%s: a raw callback that fails for the last frame received", ver),
                 \testLastFrameFails(), ver);
-            addTestCase(sprintf("HTTP/%s: the return value of a raw callback for a pong is ignored", ver),
-                \testControlFrameReturn(), ver);
+            addTestCase(sprintf("HTTP/%s: %s", ver, ver == "1.1"
+                ? "the raw callback is not called for a pong"
+                : "the return value of a raw callback for a pong is ignored"), \testControlFrameReturn(), ver);
         }
         set_return_value(main());
     }
@@ -166,7 +167,8 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
         checkLogged(c, 1);
     }
 
-    #! A raw callback that returns no value for a control frame (a pong) is no error: its return value is ignored
+    #! A raw callback that returns no value for a control frame (a pong) is no error: its return value is ignored; on
+    #! HTTP/1.1 it is not called for control frames
     testControlFrameReturn(string ver) {
         Client c = connect(ver);
         on_exit c.disconnect();
@@ -178,9 +180,7 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
         c.waitFor(1);
         assertEq(("after",), c.getReceived());
         # the raw callback sees the control frames on HTTP/2 and HTTP/3 only
-        if (ver != "1.1") {
-            assertEq(("pong",), c.getControl(), "the raw callback saw the pong");
-        }
+        assertEq(ver == "1.1" ? () : ("pong",), c.getControl(), "the control frames that the raw callback saw");
         assertEq((), c.log.getErrors(), "no error is logged");
     }
 
