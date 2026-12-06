@@ -143,6 +143,9 @@ endif()
 if (NOT DEFINED QORE_QMOD_INSTALL_COMPONENT)
     set(QORE_QMOD_INSTALL_COMPONENT Unspecified)
 endif()
+# the qmod AOT compile of a user module takes QORE_QMOD_COMPILE_ENV[_<name>] and QORE_QMOD_COMPILE_DEPENDS[_<name>]
+# (see QORE_EXTERNAL_USER_MODULE(); qore#8654)
+set(QORE_HAVE_QMOD_COMPILE_ENV TRUE)
 if (NOT DEFINED QORE_DOC_DEFINES)
     set(_QORE_DOC_DEFINES_LIST QORE_QDX_RUN)
     if (WIN32 OR MSYS OR MINGW)
@@ -2994,11 +2997,49 @@ FUNCTION (_QORE_QMOD_SOURCE_CHECK_ENABLED _out _qcc)
     set(${_out} ${_enabled} PARENT_SCOPE)
 ENDFUNCTION (_QORE_QMOD_SOURCE_CHECK_ENABLED)
 
-# Adds the qmod \a _qmod of target \a _target to the check; the check target is made at the end of the project's
-# top-level directory, once every qmod is known
-FUNCTION (_QORE_REGISTER_QMOD_SOURCE_CHECK _target _qmod _qcc)
+# Checks the entries of the compile environment variable \a _var (QORE_QMOD_COMPILE_ENV or
+# QORE_QMOD_COMPILE_ENV_<name>, qore#8654), each of which must be NAME=value or --unset=NAME, and appends the names
+# they assign or unset to the list \a _names_out: an entry without '=' would be run by `cmake -E env` as the command
+# (a value with ';' is split into two entries by CMake, and the second one normally has no '='; a value that ends with
+# a backslash escapes the ';' after it, which joins it to the next entry); a newline cannot be passed to the check of
+# the qmods' sources (QoreQmodSourceCheck.cmake)
+FUNCTION (_QORE_QMOD_COMPILE_ENV_NAMES _var _names_out)
+    set(_names ${${_names_out}})
+    foreach (_entry IN LISTS ${_var})
+        if ("${_entry}" STREQUAL "")
+            continue()
+        endif()
+        # (the references in a condition are expanded before it is evaluated, so the groups are tested after it)
+        set(_valid FALSE)
+        # (a backslash at the end of the last entry, which escapes no ';', is tested first, as the test of the entry
+        # sets the groups)
+        if ("${_entry}" MATCHES "\\\\$")
+        elseif ("${_entry}" MATCHES "^(--unset=)?([A-Za-z_][A-Za-z0-9_]*)(=[^\n;]*)?$")
+            if ("${CMAKE_MATCH_1}" STREQUAL "")
+                if (NOT "${CMAKE_MATCH_3}" STREQUAL "")
+                    set(_valid TRUE)
+                endif()
+            elseif ("${CMAKE_MATCH_3}" STREQUAL "")
+                set(_valid TRUE)
+            endif()
+        endif()
+        if (NOT _valid)
+            message(FATAL_ERROR "${_var}: invalid entry '${_entry}': each entry must be NAME=value or --unset=NAME, "
+                "and a value cannot contain ';' (which separates the entries) or a newline, nor end with a backslash "
+                "(which joins the entry to the next one)")
+        endif()
+        list(APPEND _names ${CMAKE_MATCH_2})
+    endforeach()
+    set(${_names_out} ${_names} PARENT_SCOPE)
+ENDFUNCTION (_QORE_QMOD_COMPILE_ENV_NAMES)
+
+# Adds the qmod \a _qmod of target \a _target, compiled in the environment \a _env (the list of its NAME=value
+# entries), to the check; the check target is made at the end of the project's top-level directory, once every qmod is
+# known; the qmods are checked in the environment of their compile, those with the same one together
+FUNCTION (_QORE_REGISTER_QMOD_SOURCE_CHECK _target _qmod _qcc _env)
     get_property(_registered GLOBAL PROPERTY QORE_QMOD_SOURCE_CHECK_QMODS SET)
     set_property(GLOBAL APPEND PROPERTY QORE_QMOD_SOURCE_CHECK_QMODS ${_qmod})
+    set_property(GLOBAL PROPERTY "QORE_QMOD_SOURCE_CHECK_ENV:${_qmod}" "${_env}")
     set_property(GLOBAL APPEND PROPERTY QORE_QMOD_SOURCE_CHECK_TARGETS ${_target})
     if (NOT _registered)
         set_property(GLOBAL PROPERTY QORE_QMOD_SOURCE_CHECK_QCC "${_qcc}")
@@ -3015,22 +3056,58 @@ FUNCTION (_qore_qmod_source_check_target)
     get_property(_qcc GLOBAL PROPERTY QORE_QMOD_SOURCE_CHECK_QCC)
     get_property(_env GLOBAL PROPERTY QORE_QMOD_SOURCE_CHECK_ENV)
     get_property(_script GLOBAL PROPERTY QORE_QMOD_SOURCE_CHECK_SCRIPT)
-    string(REPLACE ";" "|" _env "${_env}")
     list(REMOVE_DUPLICATES _qmods)
-    set(_list ${CMAKE_BINARY_DIR}/qore-qmod-source-check.list)
-    string(REPLACE ";" "\n" _content "${_qmods}")
-    # rewritten only when it changes
-    file(WRITE ${_list}.in "${_content}\n")
-    configure_file(${_list}.in ${_list} COPYONLY)
+    # the qmods compiled in the environment of the first one registered (that of every qmod without
+    # QORE_QMOD_COMPILE_ENV[_<name>]), and those in each other environment (qore#8654), in the order registered
+    set(_default_qmods "")
+    set(_groups "")
     set(_stamps "")
     foreach (_qmod IN LISTS _qmods)
         list(APPEND _stamps ${_qmod}.sources.stamp)
+        get_property(_qmod_env GLOBAL PROPERTY "QORE_QMOD_SOURCE_CHECK_ENV:${_qmod}")
+        if ("${_qmod_env}" STREQUAL "${_env}")
+            list(APPEND _default_qmods ${_qmod})
+        else()
+            string(MD5 _group "${_qmod_env}")
+            if (NOT _group IN_LIST _groups)
+                list(APPEND _groups ${_group})
+                set(_group_env_${_group} "${_qmod_env}")
+                set(_group_qmods_${_group} "")
+            endif()
+            list(APPEND _group_qmods_${_group} ${_qmod})
+        endif()
+    endforeach()
+    set(_check_commands "")
+    if (_default_qmods)
+        string(REPLACE ";" "|" _env "${_env}")
+        set(_list ${CMAKE_BINARY_DIR}/qore-qmod-source-check.list)
+        string(REPLACE ";" "\n" _content "${_default_qmods}")
+        # rewritten only when it changes
+        file(WRITE ${_list}.in "${_content}\n")
+        configure_file(${_list}.in ${_list} COPYONLY)
+        list(APPEND _check_commands COMMAND ${CMAKE_COMMAND} -DQCC=${_qcc} -DLIST=${_list} -DENV=${_env} -P ${_script})
+    endif()
+    set(_group_index 0)
+    foreach (_group IN LISTS _groups)
+        math(EXPR _group_index "${_group_index} + 1")
+        set(_list ${CMAKE_BINARY_DIR}/qore-qmod-source-check-${_group_index}.list)
+        string(REPLACE ";" "\n" _content "${_group_qmods_${_group}}")
+        file(WRITE ${_list}.in "${_content}\n")
+        configure_file(${_list}.in ${_list} COPYONLY)
+        # one entry per line: a value may contain '|'; it cannot contain ';' or a newline
+        # (_QORE_QMOD_COMPILE_ENV_NAMES())
+        set(_env_file ${CMAKE_BINARY_DIR}/qore-qmod-source-check-${_group_index}.env)
+        string(REPLACE ";" "\n" _content "${_group_env_${_group}}")
+        file(WRITE ${_env_file}.in "${_content}")
+        configure_file(${_env_file}.in ${_env_file} COPYONLY)
+        list(APPEND _check_commands
+            COMMAND ${CMAKE_COMMAND} -DQCC=${_qcc} -DLIST=${_list} -DENV_FILE=${_env_file} -P ${_script})
     endforeach()
     # the target runs in every build, and touches a stamp after the script, from which run_tests.sh tells whether the
     # build has a change of the script (qore#7902)
     set(_ran ${CMAKE_BINARY_DIR}/CMakeFiles/qore-qmod-source-check.stamp)
     add_custom_target(qore-qmod-source-check
-        COMMAND ${CMAKE_COMMAND} -DQCC=${_qcc} -DLIST=${_list} -DENV=${_env} -P ${_script}
+        ${_check_commands}
         COMMAND ${CMAKE_COMMAND} -E touch ${_ran}
         BYPRODUCTS ${_stamps} ${_ran}
         COMMENT "Checking the sources of the AOT modules"
@@ -3213,6 +3290,20 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
     # whole-dir avoids.  Revisit per-file mode after the slice-4 fix and
     # add an opt-in option for dev-loop incremental builds.
     set(_qmod_dep ${_qmod_out}.d)
+    # The environment and the extra dependencies of this module's qcc compile (qore#8654): the shared
+    # QORE_QM_METADATA_ENV, then QORE_QMOD_COMPILE_ENV for every module of the directory, then
+    # QORE_QMOD_COMPILE_ENV_<name> for this module only (VAR=value assignments, so a later one wins); and the files in
+    # QORE_QMOD_COMPILE_DEPENDS and QORE_QMOD_COMPILE_DEPENDS_<name>, which the compile reads without qcc recording them
+    # in its depfile (ex: a jar named in QORE_JNI_CLASSPATH).  A changed value changes the command of the module's
+    # compile only, so only its qmod is rebuilt.
+    # The names that these assign are part of the module's key in the qmod build cache, as are the files of the
+    # dependencies (absolute paths; a relative entry is a target, which orders the build only).
+    set(_qmod_compile_env ${QORE_QM_METADATA_ENV} ${QORE_QMOD_COMPILE_ENV} ${QORE_QMOD_COMPILE_ENV_${_name}})
+    set(_qmod_compile_depends ${QORE_QMOD_COMPILE_DEPENDS} ${QORE_QMOD_COMPILE_DEPENDS_${_name}})
+    set(_qmod_compile_env_names "")
+    _QORE_QMOD_COMPILE_ENV_NAMES(QORE_QMOD_COMPILE_ENV _qmod_compile_env_names)
+    _QORE_QMOD_COMPILE_ENV_NAMES(QORE_QMOD_COMPILE_ENV_${_name} _qmod_compile_env_names)
+    list(REMOVE_DUPLICATES _qmod_compile_env_names)
     # the module's dependencies are what its current depfile names, not every
     # file it ever depended on (see _QORE_DEPFILE_FRESH_READ_COMMAND())
     _QORE_DEPFILE_FRESH_READ_COMMAND(_qmod_depfile_fresh_read_command ${_name}-qmod)
@@ -3234,7 +3325,7 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
     _QORE_QMOD_SOURCE_CHECK_ENABLED(_qmod_source_check "${_qore_qcc_command}")
     if (_qmod_source_check)
         set(_qmod_sources_stamp ${_qmod_out}.sources.stamp)
-        _QORE_REGISTER_QMOD_SOURCE_CHECK(${_name}-qmod ${_qmod_out} "${_qore_qcc_command}")
+        _QORE_REGISTER_QMOD_SOURCE_CHECK(${_name}-qmod ${_qmod_out} "${_qore_qcc_command}" "${_qmod_compile_env}")
     endif()
     foreach (_qmod_try_source IN LISTS _qmod_try_sources)
         if (EXISTS "${_qmod_try_source}" AND NOT IS_DIRECTORY "${_qmod_try_source}")
@@ -3372,6 +3463,50 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
         foreach(_qmod_cache_source ${ARGN})
             list(APPEND _qmod_cache_launcher --source=${_qmod_cache_source})
         endforeach()
+        # the files of QORE_QMOD_COMPILE_DEPENDS[_<name>] and the variables of QORE_QMOD_COMPILE_ENV[_<name>], which
+        # the compile reads without qcc recording them (qore#8654); the files are keyed by their content, symbolic
+        # links followed, as make and ninja follow them.  A relative entry is a target, or else the file that CMake
+        # takes for it: the one in the current source directory if it exists there, otherwise the one in the current
+        # binary directory (the output of a command, for example); a name that can be a target is known to be one only
+        # when the build system is generated, as the target can be defined after the module.  An entry with a
+        # generator expression is keyed by each file of the list that it gives (none for an empty value), a relative
+        # one resolved by the tool as CMake resolves it, in the current source directory if it exists there, else in
+        # the current binary directory.
+        if (_qmod_compile_depends)
+            list(APPEND _qmod_cache_launcher --source-content-dir=${CMAKE_CURRENT_SOURCE_DIR}
+                --source-content-binary-dir=${CMAKE_CURRENT_BINARY_DIR})
+        endif()
+        foreach(_qmod_cache_source IN LISTS _qmod_compile_depends)
+            if ("${_qmod_cache_source}" MATCHES "\\$<")
+                # one argument per element: COMMAND_EXPAND_LISTS splits the value at the separators of the join
+                set(_qmod_cache_join "$<JOIN:${_qmod_cache_source},$<SEMICOLON>--source-content=>")
+                list(APPEND _qmod_cache_launcher
+                    "$<$<NOT:$<STREQUAL:${_qmod_cache_source},>>:--source-content=${_qmod_cache_join}>")
+                continue()
+            endif()
+            if (IS_ABSOLUTE "${_qmod_cache_source}")
+                list(APPEND _qmod_cache_launcher --source-content=${_qmod_cache_source})
+                continue()
+            endif()
+            if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_qmod_cache_source}")
+                set(_qmod_cache_file "${CMAKE_CURRENT_SOURCE_DIR}/${_qmod_cache_source}")
+            else()
+                set(_qmod_cache_file "${CMAKE_CURRENT_BINARY_DIR}/${_qmod_cache_source}")
+            endif()
+            if ("${_qmod_cache_source}" MATCHES "^[A-Za-z0-9_.+-]+$")
+                # (the characters that end a generator expression or separate its arguments are escaped)
+                string(REPLACE ">" "$<ANGLE-R>" _qmod_cache_file "${_qmod_cache_file}")
+                string(REPLACE "," "$<COMMA>" _qmod_cache_file "${_qmod_cache_file}")
+                string(REPLACE ";" "$<SEMICOLON>" _qmod_cache_file "${_qmod_cache_file}")
+                list(APPEND _qmod_cache_launcher
+                    "$<$<NOT:$<TARGET_EXISTS:${_qmod_cache_source}>>:--source-content=${_qmod_cache_file}>")
+            else()
+                list(APPEND _qmod_cache_launcher --source-content=${_qmod_cache_file})
+            endif()
+        endforeach()
+        foreach(_qmod_cache_name IN LISTS _qmod_compile_env_names)
+            list(APPEND _qmod_cache_launcher --key-env=${_qmod_cache_name})
+        endforeach()
         list(APPEND _qmod_cache_launcher --)
     endif()
     if (${_is_dir})
@@ -3386,11 +3521,11 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
             ${_qmod_depfile_fresh_read_command}
             COMMAND ${CMAKE_COMMAND} -E make_directory ${_qmod_out_dir}
             ${_qmod_jar_stage_commands}
-            COMMAND ${CMAKE_COMMAND} -E env ${QORE_QM_METADATA_ENV}
+            COMMAND ${CMAKE_COMMAND} -E env ${_qmod_compile_env}
                 ${_qmod_cache_launcher} ${_qore_qcc_command} ${_qmod_opt_flags} -m ${_source_root}
                 --depfile=${_qmod_dep} --depfile-module-deps=source -o ${_qmod_out}
             DEPENDS ${ARGN} ${_qmod_jar_srcs} ${QCC_FORMAT_STAMP} ${_qmod_probe_dep} ${_qmod_optional_stamp}
-                ${_qmod_sources_stamp}
+                ${_qmod_sources_stamp} ${_qmod_compile_depends}
             DEPFILE ${_qmod_dep}
             WORKING_DIRECTORY ${_qmod_out_dir}
             COMMENT "AOT compile ${_name}.qmod"
@@ -3453,10 +3588,11 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
             OUTPUT ${_qmod_out}
             ${_qmod_depfile_fresh_read_command}
             COMMAND ${CMAKE_COMMAND} -E make_directory ${_qmod_out_dir}
-            COMMAND ${CMAKE_COMMAND} -E env ${QORE_QM_METADATA_ENV}
+            COMMAND ${CMAKE_COMMAND} -E env ${_qmod_compile_env}
                 ${_qmod_cache_launcher} ${_qore_qcc_command} ${_qmod_opt_flags} -m ${_source_root}
                 --depfile=${_qmod_dep} --depfile-module-deps=source -o ${_qmod_out}
             DEPENDS ${ARGN} ${QCC_FORMAT_STAMP} ${_qmod_probe_dep} ${_qmod_optional_stamp} ${_qmod_sources_stamp}
+                ${_qmod_compile_depends}
             DEPFILE ${_qmod_dep}
             WORKING_DIRECTORY ${_qmod_out_dir}
             COMMENT "AOT compile ${_name}.qmod"
@@ -3681,10 +3817,10 @@ endif()"
                 add_custom_command(
                     OUTPUT ${_qmod_variant_out}
                     COMMAND ${CMAKE_COMMAND} -E make_directory ${_qmod_out_dir}
-                    COMMAND ${CMAKE_COMMAND} -E env ${QORE_QM_METADATA_ENV}
+                    COMMAND ${CMAKE_COMMAND} -E env ${_qmod_compile_env}
                         ${_qore_qcc_command} ${_qmod_opt_flags} -m ${_source_root} ${_qmod_variant_flags}
                         --depfile=${_qmod_variant_out}.d --depfile-module-deps=source -o ${_qmod_variant_out}
-                    DEPENDS ${ARGN} ${QCC_FORMAT_STAMP} ${_qmod_probe_dep} ${_qmod_out}
+                    DEPENDS ${ARGN} ${QCC_FORMAT_STAMP} ${_qmod_probe_dep} ${_qmod_out} ${_qmod_compile_depends}
                     DEPFILE ${_qmod_variant_out}.d
                     WORKING_DIRECTORY ${_qmod_out_dir}
                     COMMENT "AOT compile ${_qmod_variant_file}"
@@ -4459,6 +4595,28 @@ endfunction()
 #     qore_module_user_module("qlib/RestHandler.qm" "HttpServerUtil;Mime;Util")
 #
 # The module will be installed automatically in 'make install' target.
+#
+# With QORE_BUILD_AOT_MODULES, the module is also compiled to a qmod with qcc, which runs with QORE_QM_METADATA_ENV.
+# Set before this call (qore#8654):
+# - QORE_QMOD_COMPILE_ENV: NAME=value assignments (or --unset=NAME) added to the environment of the qcc compile of
+#   every module, and of the check of its sources
+# - QORE_QMOD_COMPILE_ENV_<name>: the same for the module <name> only, applied after QORE_QMOD_COMPILE_ENV
+# - QORE_QMOD_COMPILE_DEPENDS, QORE_QMOD_COMPILE_DEPENDS_<name>: files (absolute paths) that the compile reads without
+#   qcc recording them, so that the qmod is rebuilt when they change, and targets (any other entry), which the build
+#   only runs before the compile: name the files that a target writes too; an entry can be a generator expression,
+#   which can give a list of files or nothing, a relative path in it resolved as CMake resolves a relative entry
+# A value can contain spaces and '=', but not ';' (which separates the entries) nor a newline, and cannot end with a
+# backslash (which joins the entry to the next one); an entry that is neither NAME=value nor --unset=NAME is a
+# configuration error.  A changed value changes only the compile commands of the modules that it applies to, so only
+# their qmods are rebuilt; a module that requires one of them is rebuilt only if that module's qmod changed.  With
+# the qmod build cache (QORE_QMOD_CACHE_DIR), the files and the variables assigned are part of the module's key, and
+# so of the keys of the modules that require it; a module whose files change while it is compiled is not stored.
+# QORE_HAVE_QMOD_COMPILE_ENV is TRUE with a QoreMacros that has these variables.
+#
+# Example (a module that imports Java classes of a jar that the target my-provider-jar generates):
+#     set(QORE_QMOD_COMPILE_ENV_MyDataProvider "QORE_JNI_CLASSPATH=${CMAKE_BINARY_DIR}/my-provider.jar")
+#     set(QORE_QMOD_COMPILE_DEPENDS_MyDataProvider my-provider-jar ${CMAKE_BINARY_DIR}/my-provider.jar)
+#     qore_external_user_module("qlib/MyDataProvider" "")
 MACRO (QORE_EXTERNAL_USER_MODULE _module_file _mod_deps)
     get_filename_component(f ${_module_file} NAME_WE)
     unset(_mod_targets)

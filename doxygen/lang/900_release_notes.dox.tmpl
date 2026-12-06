@@ -2670,6 +2670,11 @@
     \c qore_module_dependencies_isolated() tells it whether it was (\c _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES;
     <a href="https://github.com/qoretechnologies/qore/issues/8402">issue 8402</a>).
 
+    @par Environment of the AOT Compile of a User Module
+    Projects that build user modules with the %Qore CMake macros can give the \c qcc compile of each module an
+    environment and dependencies of its own (@ref aot_module_compile_env;
+    <a href="https://github.com/qoretechnologies/qore/issues/8654">issue 8654</a>).
+
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
       @ref Qore::ParseOptions, which holds all 128 option bits; the constants of options beyond bit 63 are \c 0
