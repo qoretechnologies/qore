@@ -512,6 +512,9 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                 HttpIoSupport::checkResponse(resp + {"body": body});
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (resp.stream) {
+                resp.stream.cancel();
+            }
             op.abort();
             if (!bound_mgr) {
                 mgr.closeAll();
@@ -522,6 +525,9 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
         try {
             codings = HttpIoSupport::getContentCodings(resp.headers."content-encoding", info.encoding_passthru);
         } catch (hash<ExceptionInfo> ex) {
+            if (resp.stream) {
+                resp.stream.cancel();
+            }
             op.abort();
             if (!bound_mgr) {
                 mgr.closeAll();
