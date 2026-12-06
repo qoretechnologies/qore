@@ -1,0 +1,76 @@
+# Lent Program Calls
+
+A `Program` object is a capability: its methods that run the Program's code (`callFunction()`,
+`callFunctionArgs()`, `callStaticMethod()`, `callStaticMethodArgs()`, `run()`, the references of
+`getCallReference()`, the expressions of `getExpression()`, and the reflection API, qore#8670) run it with the freedom
+of that Program.  When code restricted from external information (`PO_NO_EXTERNAL_INFO`) makes such a call into a
+host Program that is not restricted from it, the call is a *lent call*: the host's code answers the requests of
+external information as the borrower would (qore#7678, qore#7693).  The user documentation is
+`sandbox_lent_program_information` and `sandbox_lent_program_callables` in `doxygen/lang/222_sandboxing.dox.tmpl`.
+
+## The record
+
+`ThreadData::lent_program_info` is the stack of the active lent calls of the thread, innermost last; each record is
+`{target, borrower}`: the host Program called and the borrower's Program (nullptr if none was on the stack, which
+gives no Program's information).  `lent_program_info_failed` counts the records that work on the thread could not push
+(out of memory): while it is not 0, the code answers as for a borrower that is not known (fails closed).
+
+`QoreLentProgramInfoHelper` pushes a record for a call, decided in the calling code's context before the call switches
+to the target (`qore_lent_call_needs_record()` in `lib/thread.cpp`): no record if the calling code may read external
+information, if the target is restricted itself and has a temporary directory of its own, or if the target is the
+borrower's own Program.  A helper that cannot push refuses the call (`outOfMemory()`).
+
+## Who the record applies to
+
+- `qore_lent_program_record()`: the record whose target is the nearest Program on the stack that is not a module's
+  (module code acts for its caller).  It decides `qore_caller_may_read_external_info()`,
+  `qore_get_information_calling_program()` and the other questions of the domain.
+- `qore_lent_program_refuses_external_info_builtin()`: the functions of the external-information domain are refused to
+  the code of the target itself (the thread's current Program, if it is not a module's), not to module code that it
+  calls.
+- The nearest Program starts with the thread's current Program, so a builtin that a method of the Program object
+  calls in the target (`hp.callFunction("get_call_reference", ...)`, which makes the target current for it) is
+  decided as the target's code.  `Program::callStaticMethod()` of a builtin class does not make the target current:
+  the method runs as the caller's own call (a timer that `AsyncIoController::addTimer()` adds then is the caller's).
+
+## Work and callables
+
+- Work that the code starts in a lent call runs as part of it: a thread, a `ThreadPool` task, an operation or task
+  of the `AsyncIoController`, a one-shot timer.  The captures (`QoreThreadRuntimeParseOptions::captureWithLentCall()`,
+  `captureForThreadWithLentCall()`, the sandbox context of `QoreSandboxContext`) take the record of
+  `qore_lent_program_record()`.  The work pushes it when it runs (`QoreThreadRuntimeParseOptionsHelper`, `QoreSandboxCaptureHelper`).
+- Code registered for later events (a signal handler, thread initialization code, thread entry handlers, an exit hook,
+  a repeating timer callback, a frame callback, a warning callback, a mutation observer, a lazy builder) is not part
+  of the call: the captures use `capture()` / `captureForThread()`.  A call reference that is registered carries its
+  own record, if any (below).
+- A call reference that a builtin makes from a name carries the record (`QoreCarriedLentCall`, held by
+  `FunctionCallReferenceNode` and `StaticMethodCallReferenceNode`):
+  - `get_call_reference()` and `<object>::getCallReference()` take the record of the lent call that they run in
+    (`get_call_reference_by_name()`, `QoreCarriedLentCall::captureInCall()`), whether the target's code or a method
+    of the Program object called them: the name can be the borrower's in either case;
+  - `Program::getCallReference()` takes the record that a lent call of the Program from the calling code would make
+    (`QoreCarriedLentCall::captureFor()`), decided when the reference is made.  The reference also keeps the flag of
+    qore#7678 (`setLentProgram()`), which decides each call in the calling code's context.
+  Each dispatch of such a reference pushes the carried record (`QoreCarriedLentCallHelper`; a record that cannot be
+  pushed is counted in `lent_program_info_failed`), then makes the qore#7678 decision.  A reference that carries a
+  record fails `ResolvedCallReferenceNodeIntern::creatorContextIsCurrent()`, so every fast call path takes the
+  generic dispatch, which pushes it, except the runtime's fast call of a reference to a function of another Program
+  that it holds (`qore_rt_try_call_function_reference_held()`): it pushes the record itself first and marks the
+  reference as applied (`ThreadData::carried_lent_applied_ref`, `qore_carried_lent_call_applied()`), which its
+  admission accepts.
+- What cannot carry the record is refused when a builtin makes it by name in a lent call (fails closed): a
+  reference to a method of an object (`qore_call_reference_carry_lent_call()`, `CALL-REFERENCE-ERROR`) and an object
+  of a class of a Program that answers for the host (`qore_lent_call_check_object_by_name()` in `create_object()` and
+  `create_object_args()`, `CREATE-OBJECT-ERROR`), whose methods would run outside the call.
+- What the target's own code makes in a lent call without a name (a closure, a reference with the `\` operator, an
+  object with `new`) is a hand-out: it runs as the target's code when it is called later.  A value
+  that the borrower fetches by name from a global variable of the Program and that holds such code is refused
+  (`qore_value_holds_host_code()`), except references that carry a lent call or that a Program object gave.
+
+## Regression coverage
+
+- `examples/test/qore/security/lent-program-information.qtest`, `lent-program-threads.qtest`: the rule and the work
+  of a lent call (qore#7678, qore#7693)
+- `examples/test/qore/security/reflection-sandboxed-override.qtest`: the reflection API (qore#8670)
+- `examples/test/qore/security/lent-program-callables.qtest`: the callables and timers that builtins make in a lent
+  call, the hand-outs and the fail-closed paths (qore#8690)

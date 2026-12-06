@@ -2364,7 +2364,41 @@ pgm.setTempDir(tmp);
     object (see @ref sandbox_program_capability): a value that the %Program's code hands out (a closure, a call
     reference, an object of a class of the %Program, a function imported from the %Program) answers for the host when
     the borrower calls it later, outside such a call; a host that lends a %Program is responsible for what its code
-    returns.  A value that the borrower fetches by name from a global variable of the %Program
+    returns.
+
+    @anchor sandbox_lent_program_callables
+    A callable that a builtin makes from a name in such a call is part of the call, not a hand-out: a call reference
+    that @ref Qore::get_call_reference() "get_call_reference()" or <tt><object>::getCallReference()</tt> makes in the
+    call (called by the %Program's code, or by a method of the %Program object directly, ex:
+    <tt>hp.callFunction("get_call_reference", "f")</tt>), and a call reference that
+    @ref Qore::Program::getCallReference() "Program::getCallReference()" gives to code restricted from external
+    information, carry the record of the call: each of their calls answers as the borrower, wherever, whenever and by
+    whatever code it is made (on another thread, after the call returned, or by trusted code that the borrower gave the
+    reference to).  What cannot carry the record is refused when a builtin makes it by name in such a call (fails
+    closed): a call reference to a method of an object (\c CALL-REFERENCE-ERROR), and an object of a class of a
+    %Program that answers for the host, made with @ref Qore::create_object() "create_object()" or
+    @ref Qore::create_object_args() "create_object_args()" (\c CREATE-OBJECT-ERROR), whose methods would run outside of
+    the call.  What the %Program's own code makes without a name is a hand-out: a closure, a call reference made with
+    the <tt>\\</tt> operator or an object made with the @ref new "new" operator answers for the host when the borrower
+    calls it later:
+    @code{.py}
+# in the host Program hp, which is not restricted from external information
+string sub user_name() { return getusername(); }
+code sub make_closure() { return string sub () { return getusername(); }; }
+
+# in the borrower's Program, restricted with PO_NO_EXTERNAL_INFO
+code r = hp.callFunction("get_call_reference", "user_name");
+r();               # INVALID-FUNCTION-ACCESS: a builtin made the reference by name in the lent call
+code c = hp.callFunction("make_closure");
+c();               # the host's user name: a closure that the host's code handed out
+    @endcode
+    @ref Qore::Program::callStaticMethod() "Program::callStaticMethod()" runs a static method of a builtin class
+    (ex: @ref Qore::AsyncIoController::addTimer() "AsyncIoController::addTimer()") as the caller's own call, as does a
+    builtin that the borrower's own code calls in a callback that the %Program's code calls: they take no record of
+    the %Program.  Code that is registered during the call for later events (see above) is not part of the call; a
+    call reference registered there carries its own record, if any.
+
+    A value that the borrower fetches by name from a global variable of the %Program
     (@ref Qore::Program::getGlobalVariable() "Program::getGlobalVariable()",
     @ref Qore::Program::getGlobalVars() "Program::getGlobalVars()" and the same methods of
     @ref Qore::ProgramControl "ProgramControl", and
