@@ -11122,6 +11122,11 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
         ASYNC_IO_TRACE("poll: timeout_ms=%d deadline=%lld registered_fds=%d cache_size=%d\n",
             timeout_ms, (long long)poll_deadline_us,
             (int)t.registered_fds.size(), (int)t.cache.size());
+        // counted for getInfo() (qoretechnologies/qore#7641)
+        ++t.polls;
+        if (!timeout_ms) {
+            ++t.immediate_polls;
+        }
         int count = t.loop->poll(poll_events, timeout_ms, xsink);
         if (*xsink) {
             QoreStringValueHelper err(xsink->getExceptionErr());
@@ -14693,6 +14698,8 @@ void AsyncIoControllerPriv::setRegistrationInfo(QoreHashNode* entry, const IoThr
     }
     entry->setKeyValue("extra_fds", (int64)extra_fds, xsink);
     entry->setKeyValue("orphan_registrations", (int64)t.orphan_registrations, xsink);
+    entry->setKeyValue("polls", (int64)t.polls, xsink);
+    entry->setKeyValue("immediate_polls", (int64)t.immediate_polls, xsink);
 }
 
 void AsyncIoControllerPriv::unregisterExtraFds(IoThreadContext& t, uint64_t op_id,
