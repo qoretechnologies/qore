@@ -2748,6 +2748,16 @@ struct QoreCallParseOptionsOverride {
 //! another Program, or nullptr (QoreRuntimePoState::code_pgm; qore#7202)
 DLLLOCAL const QoreProgram* runtime_get_foreign_code_program(ThreadData* td);
 
+//! returns \a pgm as the Program of the code that makes a call, or nullptr if \a pgm is the Program of a library
+//! module that declares functional domains and the code running is not the module's own (qore#8634)
+/** For the checks of the functional domains of a call that take the Program of the calling code from the current
+    Program rather than from runtime_take_call_caller_parse_options() or runtime_get_call_caller_parse_options()
+    (variants found by argument types, variants fixed by the caller, the variants listed for a call), as those
+    functions decide it: the domains that the module declares relieve only its own code (see
+    qore_relieve_module_declared_domains()); nullptr gives no relief (fails closed)
+*/
+DLLLOCAL const QoreProgram* runtime_caller_code_program(const QoreProgram* pgm);
+
 //! Returns true if the code running now is the own code of the library module Program \a lib_pgm (qore#8634)
 /** Decided as the library relief of uncontrolled APIs decides it (qore#7832), failing closed: the options in effect
     must be those of a call of the module's code (an override set for \a lib_pgm) or, without an override, those of

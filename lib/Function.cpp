@@ -5015,6 +5015,8 @@ QoreListNode* QoreFunction::runtimeGetCallVariants() const {
     const char* class_name = className();
     QoreParseOptions ppo = runtime_get_parse_options();
     const QoreProgram* run_pgm = ::getProgram();
+    // the domains that the module of the Program declares are allowed only to the module's own code (qore#8634)
+    const QoreProgram* code_pgm = runtime_caller_code_program(run_pgm);
 
     printd(5, "QoreFunction::runtimeGetCallVariants() this: %p, class_name: %s\n", this, class_name);
     for (vlist_t::const_iterator i = vlist.begin(), e = vlist.end(); i != e; ++i) {
@@ -5032,7 +5034,7 @@ QoreListNode* QoreFunction::runtimeGetCallVariants() const {
         }
 
         // check functionality flags to see if the variant is accessible
-        if ([[maybe_unused]] int64 denied = qore_get_variant_denied_domains(*i, ppo, nullptr, run_pgm, run_pgm)) {
+        if ([[maybe_unused]] int64 denied = qore_get_variant_denied_domains(*i, ppo, nullptr, code_pgm, run_pgm)) {
             printd(5, "QoreFunction::runtimeGetCallVariants() this: %p, skip functionality, denied: 0x%llx\n",
                 this, (unsigned long long)denied);
             continue;
@@ -5218,11 +5220,12 @@ int qore_check_fixed_call_variant_domains(const QoreFunction* func, const Abstra
     if (!vflags) {
         return 0;
     }
-    // as in a run-time variant search (see qore_get_runtime_variant_denied_domains()), whose call has a Program
-    int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, &caller_po, caller_pgm, caller_pgm,
-        pgm);
+    // as in a run-time variant search (see qore_get_runtime_variant_denied_domains()), whose call has a Program; the
+    // domains that the module of caller_pgm declares are allowed only to the module's own code (qore#8634)
+    const QoreProgram* code_pgm = runtime_caller_code_program(caller_pgm);
+    int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, &caller_po, code_pgm, code_pgm, pgm);
     if (pgm && caller_pgm != pgm) {
-        denied |= qore_get_entered_builtin_method_denied_domains(variant, vflags, caller_po, caller_pgm, pgm);
+        denied |= qore_get_entered_builtin_method_denied_domains(variant, vflags, caller_po, code_pgm, pgm);
     }
     if (denied) {
         raise_invalid_function_access(xsink, func, variant, denied);
@@ -5949,11 +5952,17 @@ const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariant(ExceptionSin
 DLLLOCAL const AbstractQoreFunctionVariant* QoreFunction::checkVariantDomain(ExceptionSink* xsink,
         const QoreParseOptions& ppo, const AbstractQoreFunctionVariant* variant) const {
     // check the functional domains of the variant; a type-based lookup is made by the code running, so the domains that
-    // its module declares are allowed (see qore_relieve_module_declared_domains())
-    QoreProgram* pgm = ::getProgram();
-    if (int64 denied = qore_get_variant_denied_domains(variant, ppo, nullptr, pgm, pgm)) {
-        raise_invalid_function_access(xsink, this, variant, denied);
-        return nullptr;
+    // its module declares are allowed if it is the module's own code (see qore_relieve_module_declared_domains(),
+    // qore#8634)
+    // the decision is only taken for a variant with domains, as most have none
+    if (int64 vflags = variant->getFunctionality()) {
+        QoreProgram* pgm = ::getProgram();
+        const QoreProgram* code_pgm = runtime_caller_code_program(pgm);
+        if (int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, nullptr, code_pgm, code_pgm,
+                pgm)) {
+            raise_invalid_function_access(xsink, this, variant, denied);
+            return nullptr;
+        }
     }
 
     assert(!(variant->getParseOptions(ppo) & (PO_REQUIRE_TYPES|PO_STRICT_ARGS))

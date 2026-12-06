@@ -18353,11 +18353,25 @@ bool runtime_runs_library_own_code(const QoreProgram* lib_pgm) {
     return td && runtime_runs_library_own_code(td, lib_pgm);
 }
 
+const QoreProgram* runtime_caller_code_program(const QoreProgram* pgm) {
+    if (!pgm) {
+        return nullptr;
+    }
+    const int64 module_dom = qore_program_private::getModuleTrustedDomainsForDecision(*pgm);
+    if (!module_dom) {
+        return pgm;
+    }
+    ThreadData* td = thread_data.get();
+    return td ? qore_caller_code_program(td, pgm, module_dom) : nullptr;
+}
+
 bool runtime_runs_library_own_code(const ThreadData* td, const QoreProgram* lib_pgm) {
     assert(td);
     // an override set for anything else (the restrictions of a reflection caller, of a call across Programs) is not
     // the module's, and its state does not record the caller
     const QoreRuntimePoState& st = td->runtime_po_state;
+    // the Program of a module's override is only recorded with the override's mask
+    assert(!st.override_pgm || st.override_mask);
     if (st.override_mask ? st.override_pgm != lib_pgm : runtime_get_program(td) != lib_pgm) {
         return false;
     }
