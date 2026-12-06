@@ -307,18 +307,12 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         Socket server = listener.accept();
 
         AbstractPollOperation op = client.startPollRecvString(4);
-        Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
-            "sock": client,
-            "spop": op,
-            "owner": "non-block-after-error",
-            "to": 60s,
-        });
-        assertTrue(call_function("dbg_socket_wait_controller_op", client, 30s), "the receive waits on the controller");
+        Queue q = submitWaiting(client, op);
         # the descriptor is closed without canceling the operation, as native code can: the controller ends the
         # operation for the descriptor that it waited on
         call_function("dbg_close_socket_directly", client);
-        hash<SocketPollResultInfo> r = q.get();
-        assertTrue(exists r.ex, "the controller ended the receive");
+        hash<SocketPollResultInfo> r = q.get(30s);
+        assertEq("SOCKET-CLOSED", r.ex.err, "the controller ended the receive as its descriptor was replaced");
 
         # the socket connects again, with a new descriptor, and the peer sends data on the new connection
         client.connect("127.0.0.1:" + listener.getSocketInfo().port);
@@ -491,15 +485,9 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         Socket server = listener.accept();
         AbstractPollOperation op = client.startPollRecvString(4);
         DelegatingPollOperation d(op);
-        Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
-            "sock": client,
-            "spop": op,
-            "owner": "non-block-after-error",
-            "to": 60s,
-        });
-        assertTrue(call_function("dbg_socket_wait_controller_op", client, 30s), "the receive waits on the controller");
+        Queue q = submitWaiting(client, op);
         call_function("dbg_close_socket_directly", client);
-        assertTrue(exists q.get().ex, "the controller ended the receive");
+        assertEq("SOCKET-CLOSED", q.get(30s).ex.err, "the controller ended the receive as its descriptor was replaced");
         checkNewOwner(listener, client, op, d);
     }
 
@@ -517,15 +505,9 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         # the delegate's completion delivers its result
         Queue q();
         DelegatingPollOperation d(op, sub (hash<SocketPollResultInfo> r) { q.push(r); });
-        AsyncIoController::submit(<SocketPollOperationInfo>{
-            "sock": client,
-            "spop": d,
-            "owner": "non-block-after-error",
-            "to": 60s,
-        });
-        assertTrue(call_function("dbg_socket_wait_controller_op", client, 30s), "the delegate waits on the controller");
+        submitWaiting(client, op, d);
         call_function("dbg_close_socket_directly", client);
-        assertTrue(exists q.get().ex, "the controller ended the delegate");
+        assertEq("SOCKET-CLOSED", q.get(30s).ex.err, "the controller ended the delegate as its descriptor was replaced");
         checkNewOwner(listener, client, op, d);
     }
 
@@ -542,15 +524,9 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         AbstractPollOperation op = client.startPollRecvString(4);
         PollPipeline pp(client);
         pp.addDelegate(op);
-        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
-            "sock": client,
-            "spop": pp,
-            "owner": "non-block-after-error",
-            "to": 60s,
-        });
-        assertTrue(call_function("dbg_socket_wait_controller_op", client, 30s), "the pipeline waits on the controller");
+        Queue q = submitWaiting(client, op, pp);
         call_function("dbg_close_socket_directly", client);
-        assertTrue(exists q.get(30s).ex, "the controller ended the pipeline");
+        assertEq("SOCKET-CLOSED", q.get(30s).ex.err, "the controller ended the pipeline as its descriptor was replaced");
         client.connect("127.0.0.1:" + listener.getSocketInfo().port);
         Socket server2 = listener.accept();
         server2.send("abcd");
@@ -857,13 +833,9 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         client.connect("127.0.0.1:" + listener.getSocketInfo().port);
         Socket server = listener.accept();
         AbstractPollOperation op = client.startPollRecvString(4);
-        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
-            "sock": client,
-            "spop": op,
-            "owner": "non-block-after-error",
-            "to": 60s,
-        });
-        assertTrue(call_function("dbg_socket_wait_controller_op", client, 30s), "the receive waits on the controller");
+        # the controller waits for the descriptor before the direct step is held, so that the hold is the direct
+        # step's and the close below reaches the operation through the controller's wait (qore#8688)
+        Queue q = submitWaiting(client, op);
         # a direct step is held after its admission; the abort waits for it
         call_function("dbg_poll_step_hold", op, 0);
         Queue direct();
@@ -882,7 +854,7 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         assertTrue(call_function("dbg_poll_step_wait_held", 3, 30s), "the deferred abort is about to run");
         # the controller ends the operation for its replaced descriptor, and the operation is aborted again
         call_function("dbg_close_socket_directly", client);
-        assertTrue(exists q.get(30s).ex, "the controller ended the receive");
+        assertEq("SOCKET-CLOSED", q.get(30s).ex.err, "the controller ended the receive as its descriptor was replaced");
         op.abort();
         assertEq("SOCKET-NON-BLOCK-ERROR", startResult(sub () {
             client.connect("127.0.0.1:" + listener.getSocketInfo().port);
@@ -945,18 +917,26 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
     /** The controller takes the descriptor that a wait is for, and its generation, after the operation's step that
         returned the wait, in the I/O loop iteration that ran the step; dbg_socket_wait_controller_op() returns when the
         operation is in the controller's cache, before that step.  A step of another thread admitted before the
-        controller's first step refuses that step, which leaves the operation to the other thread, and a descriptor
-        closed before the wait is installed is not seen as replaced: neither is the case that the callers test.  The
-        controller's first step is held after it returned, and the I/O thread is held before its commands once it
-        has finished that iteration, which installed the wait.
+        controller's first step refuses that step, which leaves the operation to the other thread; a step hold set
+        before the controller's first step can hold that step instead of the other thread's, on the I/O thread
+        (qore#8688); and a descriptor closed before the wait is installed is not seen as replaced: none is the case
+        that the callers test.  The controller's first step is held after it returned, and the I/O thread is held
+        before its commands once it has finished that iteration, which installed the wait.
+
+        @param s the socket of the operation
+        @param op the operation to submit, unless @p submitted is given
+        @param submitted the operation that the controller runs (a delegate of @p op or a pipeline), if not @p op
+
+        @return the queue of the result, if the controller gives one
     */
-    private Queue submitWaiting(Socket s, AbstractPollOperation op) {
+    private *Queue submitWaiting(Socket s, AbstractPollOperation op, *AbstractPollOperation submitted) {
         assertEq(1, AsyncIoController::getInfo().io_threads, "the test runs one I/O thread");
+        AbstractPollOperation sub_op = submitted ?? op;
         on_exit call_function("dbg_poll_step_release", 1);
-        call_function("dbg_poll_step_hold", op, 1);
-        Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+        call_function("dbg_poll_step_hold", sub_op, 1);
+        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
             "sock": s,
-            "spop": op,
+            "spop": sub_op,
             "owner": "non-block-after-error",
             "to": 60s,
         });
