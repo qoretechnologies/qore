@@ -1,0 +1,157 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+class Log {
+    public {
+        static Mutex lck();
+        static list<string> events = ();
+        static list<int> tids = ();
+    }
+
+    static record(string ev) {
+        AutoLock al(lck);
+        events += ev;
+        tids += gettid();
+    }
+
+    static hash<auto> take() {
+        AutoLock al(lck);
+        hash<auto> rv = {"events": events, "tids": tids};
+        events = ();
+        tids = ();
+        return rv;
+    }
+}
+
+class Sentinel {
+    private {
+        string label;
+    }
+
+    constructor(string l) {
+        label = l;
+    }
+
+    destructor() {
+        Log::record(label);
+    }
+}
+
+class Svc {
+    private {
+        Sentinel s;
+        string name;
+    }
+
+    private:internal {
+        *Sentinel internal_s;
+    }
+
+    public {
+        *code cb;
+    }
+
+    constructor(string n, bool with_internal = False) {
+        name = n;
+        s = new Sentinel("sentinel " + n);
+        if (with_internal) {
+            internal_s = new Sentinel("internal-sentinel " + n);
+        }
+    }
+
+    destructor() {
+        Log::record("destructor " + name);
+    }
+
+    code aliasCb() {
+        Svc me = self;
+        return *string sub () {
+            return me.name;
+        };
+    }
+
+    cycle() {
+        Svc me = self;
+        cb = *string sub () {
+            return me.name;
+        };
+    }
+}
+
+sub report(string case_name, int expected_tid) {
+    hash<auto> r = Log::take();
+    bool same_tid = True;
+    foreach int t in (r.tids) {
+        if (t != expected_tid) {
+            same_tid = False;
+            break;
+        }
+    }
+    printf("%s: events=%s same_tid=%y\n", case_name, r.events.join(","), same_tid);
+}
+
+int main_tid = gettid();
+
+# 1. Plain scope exit
+{
+    Svc s("plain");
+}
+report("plain", main_tid);
+
+# 2. Member <-> alias-closure cycle collected at scope exit
+{
+    Svc s("cyc");
+    s.cycle();
+}
+report("cyc", main_tid);
+
+# 3. Explicit delete
+{
+    Svc s("del");
+    delete s;
+}
+report("del", main_tid);
+
+# 4. Drop of last strong holder (alias closure held outside)
+*code h;
+{
+    Svc s("held");
+    h = s.aliasCb();
+}
+report("held-before", main_tid);
+printf("held-call: %s\n", h());
+h = NOTHING;
+report("held-after", main_tid);
+
+# 5. Cross-thread drop of last strong holder: destructor() and sentinel run on the dropping thread
+{
+    Queue q();
+    Counter done(1);
+    int worker_tid = -1;
+    background sub () {
+        on_exit done.dec();
+        worker_tid = gettid();
+        *code wh = q.get(30s);
+        wh = NOTHING;
+    }();
+    {
+        Svc s("xthread");
+        *code xh = s.aliasCb();
+        q.push(xh);
+    }
+    done.waitForZero(30s);
+    if (worker_tid == main_tid) {
+        printf("xthread: ERROR worker_tid == main_tid\n");
+    } else {
+        report("xthread", worker_tid);
+    }
+}
+
+# 6. Both private and private:internal sentinel members run after destructor()
+{
+    Svc s("internal", True);
+}
+report("internal", main_tid);
