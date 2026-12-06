@@ -959,13 +959,14 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
 
         # how the handling of the accept error went: the stop of a deleted object's listener, or an exception
         Queue decided();
-        HttpAsyncSocketIoController::dbgSetDeletedStopHook(sub (HttpAsyncSocketIoController c, string owner,
-                int registration) {
-            if (owner == lhash) {
-                decided.push("stop");
-            }
-        });
-        on_exit HttpAsyncSocketIoController::dbgSetDeletedStopHook();
+        # called at run time: the hook setter exists only in debug library builds (the test is skipped above otherwise)
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDeletedStopHook",
+            sub (HttpAsyncSocketIoController c, string owner, int registration) {
+                if (owner == lhash) {
+                    decided.push("stop");
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDeletedStopHook");
 
         call_function("dbg_async_io_pause_wait_registration", "accept:" + lhash + ":");
         # released at the latest here, so that no test thread waits for the paused I/O thread on an error
