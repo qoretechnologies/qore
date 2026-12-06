@@ -1706,6 +1706,12 @@
     @ref Qore::Reflection::AbstractVariant::getDeprecationMessage() "getDeprecationMessage()"
     (<a href="https://github.com/qoretechnologies/qore/issues/96">issue 96</a>).
 
+    @par Hashdecls Created at Runtime from Field Metadata
+    @ref Qore::Reflection::TypedHash::create() "TypedHash::create()" builds an unnamed, sealed hashdecl from field
+    metadata for code that learns a record's shape only at runtime (SQL projections, SOAP types); create one for each
+    schema, not for each row
+    (<a href="https://github.com/qoretechnologies/qore/issues/2152">issue 2152</a>).
+
     @par Data Breakpoints
     A @ref debugging_data_breakpoints "data breakpoint" stops the thread that changes a global, local, closure-bound or
     \c thread_local variable, a member of an object or an element of its value, with conditions and hit conditions
@@ -3625,6 +3631,14 @@
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
       rejected (<a href="https://github.com/qoretechnologies/qore/issues/8610">issue 8610</a>)
+    - fixed multi-byte UTF-8 string offset bugs in \c FileLocationHandler (option stripping), \c HttpServerUtil
+      (relative paths), \c OracleSqlUtilBase (database links), \c PgsqlSqlUtilBase (trigger sources), and
+      \c MysqlSqlUtil / \c Sqlite3SqlUtil / \c XdbcFirebirdSqlUtilBase (non-ASCII string defaults and MySQL column
+      comments kept their closing quote) (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
+    - security fix: @ref ConnectionProvider::AbstractConnection "AbstractConnection" now redacts credential header
+      values in \c headers and \c ping_headers in connection information and ping results for all HTTP-based and
+      header-declaring connections while still sending them on requests
+      (<a href="https://github.com/qoretechnologies/qore/issues/8619">issue 8619</a>)
 
     - security fix: @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" and
       @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()" on an established TLS connection now

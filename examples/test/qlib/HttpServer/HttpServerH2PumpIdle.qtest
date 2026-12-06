@@ -4,8 +4,8 @@
 #
 # An HTTP/2 connection whose response body the I/O thread sends from an InputStream, and whose stream cannot send
 # because the client grants no flow-control credit, waits without using the CPU (qoretechnologies/qore#7435).  The
-# client's withheld credit is simulated by holding the stream's data; the CPU time of the process is read from
-# /proc (Linux).
+# client's withheld credit is simulated by holding the stream's data; the CPU time of the process is measured with
+# TestCpuTime (which excludes the JIT background compile thread qore-jit-bg, qoretechnologies/qore#8734).
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -15,6 +15,7 @@
 %requires HttpServer
 %requires FsUtil
 %requires ../../TestCertificates.qm
+%requires ../../TestCpuTime.qm
 
 %exec-class HttpServerH2PumpIdleTest
 
@@ -61,22 +62,94 @@ class HttpServerH2PumpIdleTest inherits QUnit::Test {
             "/limited");
         addTestCase("a pumped memory stream on a stream with its own send limit leaves the I/O thread idle",
             \testIdle(), "/limited-memory");
+        addTestCase("JIT background compile thread CPU is not charged to the idle measurement",
+            \testJitBgThreadExcluded());
         set_return_value(main());
     }
 
-    #! returns the CPU time of the process in milliseconds
-    private int getCpuMs() {
-        list<string> f = (new ReadOnlyFile("/proc/self/stat")).read(-1).split(" ");
-        # utime and stime, in clock ticks, which are 10 ms on Linux
-        return (f[13].toInt() + f[14].toInt()) * 10;
+    #! returns a CPU-time snapshot that excludes the JIT background compile thread (qore-jit-bg)
+    private hash<string, int> cpuSnapshot() {
+        return TestCpuTime::cpuSnapshot();
+    }
+
+    #! returns the CPU time in milliseconds since @p start (excluding qore-jit-bg)
+    private int cpuMsSince(hash<string, int> start) {
+        return (TestCpuTime::cpuTimeSince(start) * 1000.0).toInt();
+    }
+
+    #! returns the current thread's CPU time in nanoseconds on Linux
+    private static int getCurrentThreadCpuNs() {
+        if (is_readable("/proc/thread-self/schedstat")) {
+            string str = (new ReadOnlyFile("/proc/thread-self/schedstat")).read(-1);
+            *string ns = (str =~ x/^([0-9]+)/)[0];
+            if (ns) {
+                return ns.toInt();
+            }
+        }
+        string str = (new ReadOnlyFile("/proc/thread-self/stat")).read(-1);
+        int i = str.rfind(")");
+        list<string> fields = trim(str.substr(i + 1)).split(" ");
+        return (fields[11].toInt() + fields[12].toInt()) * 10000000;
+    }
+
+    #! runs a background thread named @p thread_name that burns at least @p target_cpu_ms of CPU and returns the
+    #! process CPU time measured over that window
+    private int measureBusyThreadCpuMs(string thread_name, int target_cpu_ms) {
+        Counter started(1);
+        Counter go(1);
+        Counter burned(1);
+        Counter stop(1);
+        Counter done(1);
+        on_exit {
+            if (go.getCount() > 0) {
+                go.dec();
+            }
+            if (stop.getCount() > 0) {
+                stop.dec();
+            }
+            done.waitForZero(30s);
+        }
+        background sub () {
+            on_exit done.dec();
+            set_thread_name(thread_name);
+            started.dec();
+            go.waitForZero(30s);
+            int start_ns = getCurrentThreadCpuNs();
+            int target_ns = target_cpu_ms * 1000000;
+            int deadline = clock_get_monotonic_us() + 15000000;
+            int x = 0;
+            while (getCurrentThreadCpuNs() - start_ns < target_ns && clock_get_monotonic_us() < deadline) {
+                for (int i = 0; i < 10000; ++i) {
+                    x += i;
+                }
+            }
+            burned.dec();
+            stop.waitForZero(30s);
+        }();
+        started.waitForZero(30s);
+        hash<string, int> start_cpu = cpuSnapshot();
+        go.dec();
+        burned.waitForZero(30s);
+        int cpu = cpuMsSince(start_cpu);
+        stop.dec();
+        return cpu;
+    }
+
+    testJitBgThreadExcluded() {
+        if (!Option::HAVE_THREAD_NAME || !is_readable("/proc/self/task")
+                || (!is_readable("/proc/thread-self/schedstat") && !is_readable("/proc/thread-self/stat"))) {
+            testSkip("requires /proc/self/task, /proc/thread-self, and thread names");
+        }
+        int jit_cpu = measureBusyThreadCpuMs("qore-jit-bg", 200);
+        assertLt(50, jit_cpu, sprintf("qore-jit-bg thread CPU should be excluded (got %d ms)", jit_cpu));
+
+        int worker_cpu = measureBusyThreadCpuMs("test-busy", 200);
+        assertGe(150, worker_cpu, sprintf("non-JIT worker thread CPU must still be counted (got %d ms)", worker_cpu));
     }
 
     testIdle(string path) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("requires a debug build");
-        }
-        if (!is_file("/proc/self/stat")) {
-            testSkip("requires /proc");
         }
         HeldBodyHandler h();
         *TmpFile file;
@@ -104,9 +177,9 @@ class HttpServerH2PumpIdleTest inherits QUnit::Test {
         # to it
         int base_cpu;
         {
-            int c = getCpuMs();
+            hash<string, int> c = cpuSnapshot();
             usleep(MeasureTime);
-            base_cpu = getCpuMs() - c;
+            base_cpu = cpuMsSince(c);
         }
 
         Counter done(1);
@@ -132,10 +205,10 @@ class HttpServerH2PumpIdleTest inherits QUnit::Test {
         assertEq(True, h.held.get(30s), "the stream is held");
         # the send buffer fills within this time
         usleep(1s);
-        int start_cpu = getCpuMs();
+        hash<string, int> start_cpu = cpuSnapshot();
         int start = clock_get_monotonic_us();
         usleep(MeasureTime);
-        int cpu = getCpuMs() - start_cpu;
+        int cpu = cpuMsSince(start_cpu);
         int wall = (clock_get_monotonic_us() - start) / 1000;
         # a spinning I/O thread uses nearly all of the time; a waiting one about as much as the idle server
         assertLt(base_cpu + wall / 5, cpu, sprintf("CPU time while the stream cannot send: %d ms in %d ms (idle: %d "

@@ -86,7 +86,10 @@ public class DocumentChunker {
         - \c tokenizer_runtime_config (hash): optional parsed <tt>tokenizer_config.json</tt>
           companion settings to load into the tokenizer
 
-        @throw DOCUMENT-CHUNKER-ERROR if chunk_size <= 0 or chunk_overlap >= chunk_size
+        @throw DOCUMENT-CHUNKER-ERROR if \c chunk_size <= 0, \c chunk_overlap < 0, \c chunk_size is not greater than
+        the number of special tokens added by the tokenizer when \c add_special_tokens is \c True, or
+        \c chunk_overlap >= the effective window size (\c chunk_size minus special tokens when \c add_special_tokens
+        is \c True)
     */
     constructor(hash<auto> tokenizer_config, *hash<auto> options) {
         tokenizer = new Tokenizer::HFTokenizer(tokenizer_config);
@@ -105,10 +108,19 @@ public class DocumentChunker {
             throw "DOCUMENT-CHUNKER-ERROR",
                 sprintf("chunk_overlap must be >= 0; got %d", chunk_overlap);
         }
-        if (chunk_overlap >= chunk_size) {
+        int num_special = add_special_tokens
+            ? tokenizer.encodeAdvanced("", {"add_special_tokens": True}).input_ids.size()
+            : 0;
+        int effective_window = chunk_size - num_special;
+        if (effective_window <= 0) {
             throw "DOCUMENT-CHUNKER-ERROR",
-                sprintf("chunk_overlap (%d) must be less than chunk_size (%d)",
-                    chunk_overlap, chunk_size);
+                sprintf("chunk_size (%d) must be greater than the number of special tokens (%d) when "
+                    "add_special_tokens is True", chunk_size, num_special);
+        }
+        if (chunk_overlap >= effective_window) {
+            throw "DOCUMENT-CHUNKER-ERROR",
+                sprintf("chunk_overlap (%d) must be less than the effective window size (%d = chunk_size %d - %d "
+                    "special tokens)", chunk_overlap, effective_window, chunk_size, num_special);
         }
     }
 
@@ -139,26 +151,28 @@ list<hash<auto>> chunks = chunker.chunkText("Very long document text...");
             return ();
         }
 
-        # Use tokenizer's sliding window
-        int stride = chunk_size - chunk_overlap;
+        # Use tokenizer's sliding window: HFTokenizer's stride is the overlap between
+        # consecutive windows (step = window - stride), so pass chunk_overlap directly
         hash<auto> enc = tokenizer.encodeAdvanced(text, {
             "max_length": chunk_size,
             "truncation": "longest_first",
-            "stride": stride,
+            "stride": chunk_overlap,
             "return_overflowing_tokens": True,
             "add_special_tokens": add_special_tokens,
         });
 
         list<hash<auto>> chunks();
+        # Convert the document to UTF-8 bytes once for all chunks (HFTokenizer offset_mapping uses UTF-8 byte offsets)
+        binary utf8_bytes = convert_encoding(text, "UTF-8").toBinary();
 
         # First chunk
-        push chunks, buildChunk(enc, text, 0);
+        push chunks, buildChunk(enc, utf8_bytes, 0);
 
         # Overflow chunks (from sliding window)
         if (exists enc.overflowing) {
             int idx = 1;
             foreach hash<auto> overflow in (enc.overflowing) {
-                push chunks, buildChunk(overflow, text, idx);
+                push chunks, buildChunk(overflow, utf8_bytes, idx);
                 ++idx;
             }
         }
@@ -180,14 +194,14 @@ list<hash<auto>> chunks = chunker.chunkText("Very long document text...");
         return chunk_overlap;
     }
 
-    #! Builds a chunk hash from an encoding result
-    private hash<auto> buildChunk(hash<auto> encoding, string original_text, int idx) {
+    #! Builds a chunk hash from an encoding result using pre-converted UTF-8 bytes
+    private hash<auto> buildChunk(hash<auto> encoding, binary utf8_bytes, int idx) {
         list<int> input_ids = encoding.input_ids;
         int token_count = input_ids.size();
 
-        # Determine byte offsets from offset_mapping
+        # Determine UTF-8 byte offsets from offset_mapping (HFTokenizer returns UTF-8 byte offsets)
         int start_offset = 0;
-        int end_offset = original_text.size();
+        int end_offset = utf8_bytes.size();
         if (exists encoding.offset_mapping && encoding.offset_mapping.size() > 0) {
             # Find first non-special token offset
             for (int i = 0; i < encoding.offset_mapping.size(); ++i) {
@@ -207,12 +221,12 @@ list<hash<auto>> chunks = chunker.chunkText("Very long document text...");
             }
         }
 
-        # Extract the text substring
+        # Extract the text substring using UTF-8 byte offsets (binary::substr is byte-based)
         string chunk_text;
-        if (end_offset > start_offset && end_offset <= original_text.size()) {
-            chunk_text = original_text.substr(start_offset, end_offset - start_offset);
+        if (end_offset > start_offset && end_offset <= utf8_bytes.size()) {
+            chunk_text = utf8_bytes.substr(start_offset, end_offset - start_offset).toString("UTF-8");
         } else {
-            chunk_text = original_text;
+            chunk_text = utf8_bytes.toString("UTF-8");
         }
 
         return {
