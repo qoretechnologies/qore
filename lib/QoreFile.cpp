@@ -1941,12 +1941,28 @@ static int q_pipe2_cloexec(int (&fds)[2], bool nonblock) {
 #endif
 }
 
-int qore_pipe_cloexec(int (&fds)[2], bool nonblock) {
+//! creates a pipe whose ends are close-on-exec (and non-blocking), with pipe2() where the running system has it, else
+//! within the close-on-exec window (qore#8567, qore#8595, qore#8641); returns 0, or -1 with errno set and nothing open
+static int q_pipe_cloexec_create(int (&fds)[2], bool nonblock) {
     int rc = q_pipe2_cloexec(fds, nonblock);
     if (rc > 0) {
         rc = q_pipe_cloexec_fallback(fds, nonblock);
     }
-    if (rc) {
+    return rc ? -1 : 0;
+}
+
+int q_pipe_cloexec(int fds[2]) {
+    int p[2];
+    if (q_pipe_cloexec_create(p, false)) {
+        return -1;
+    }
+    fds[0] = p[0];
+    fds[1] = p[1];
+    return 0;
+}
+
+int qore_pipe_cloexec(int (&fds)[2], bool nonblock) {
+    if (q_pipe_cloexec_create(fds, nonblock)) {
         return -1;
     }
     // the ends are the library's own: never on a standard descriptor number (qore#8540)

@@ -107,7 +107,9 @@ measures cover that case:
   - Files: `qore_qf_private::moveFromStandardDescriptor()` moves the descriptor only when the caller is restricted, as
     Files are opened in the thread of their caller.  `qore_qf_private::openFd()` (every policy-checked open:
     File::open(), open2(), the reopening methods, the file streams, named pipes, `q_open_policy_checked()`),
-    `qore_qf_private::openUnnamed()` (File::openUnnamed()) and `File::getPipe()` call it.  The duplicate shares the
+    `qore_qf_private::openUnnamed()` (File::openUnnamed()) and `File::getPipe()` call it (the pipe of
+    `File::getPipe()` is created with `q_pipe_cloexec()`, the same routine as `qore_pipe_cloexec()` without its
+    move: qore#8641).  The duplicate shares the
     open file description, so an unnamed file stays unnamed and File::linkUnnamed() links it through the moved
     descriptor.  Without it the File would be the process's standard stream for every Program from the moment it is
     opened (the standard I/O objects read and write that number), which no check of later method calls could undo.  A

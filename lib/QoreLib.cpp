@@ -3655,8 +3655,9 @@ bool q_path_is_readable(const char* path) {
         return true;
 
     // otherwise try to open file, if successful, then the file is readable
-    // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641)
-    rc = open(path, O_RDONLY | O_CLOEXEC);
+    // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641); never on
+    // a standard descriptor number (qore#8540)
+    rc = qore_move_internal_descriptor(open(path, O_RDONLY | O_CLOEXEC));
     if (rc != -1) {
         close(rc);
         return true;
@@ -4366,59 +4367,6 @@ int q_fstatvfs(const char* filepath, struct statvfs* buf) {
     ON_BLOCK_EXIT(free, dir);
 
     return statvfs(dir, buf);
-}
-#endif
-
-#ifndef _Q_WINDOWS
-#ifdef DEBUG
-std::atomic<bool> qore_dbg_pipe2_fallback{false};
-#endif
-
-//! creates the pipe with pipe2() if the running system has it; returns 1 if it has not (nothing is created then), else
-//! 0 or -1 (errno set) as pipe2() does
-static int q_pipe2_cloexec(int fds[2]) {
-#ifdef DEBUG
-    if (qore_dbg_pipe2_fallback.load(std::memory_order_relaxed)) {
-        return 1;
-    }
-#endif
-#ifdef HAVE_PIPE2
-#ifdef DARWIN
-#ifdef __clang__
-    // pipe2() is weakly linked when the deployment target is below macOS 27 (see the declaration of q_pipe_cloexec())
-    if (__builtin_available(macOS 27.0, *)) {
-        return pipe2(fds, O_CLOEXEC) ? -1 : 0;
-    }
-#endif
-    return 1;
-#else
-    return pipe2(fds, O_CLOEXEC) ? -1 : 0;
-#endif
-#else
-    return 1;
-#endif
-}
-
-int q_pipe_cloexec(int fds[2]) {
-    int rc = q_pipe2_cloexec(fds);
-    if (rc <= 0) {
-        return rc;
-    }
-    // not atomic: a program that another thread starts before the flag is set inherits the ends (see the declaration)
-    if (pipe(fds)) {
-        return -1;
-    }
-    for (int i = 0; i < 2; ++i) {
-        int flags = fcntl(fds[i], F_GETFD);
-        if (flags < 0 || fcntl(fds[i], F_SETFD, flags | FD_CLOEXEC) < 0) {
-            int err = errno;
-            close(fds[0]);
-            close(fds[1]);
-            errno = err;
-            return -1;
-        }
-    }
-    return 0;
 }
 #endif
 
