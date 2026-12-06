@@ -295,11 +295,15 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         #! Shortest sensitive value (in bytes) matched as a substring inside a header value
         const int MinimumRedactedSecretLength = 4;
 
-        #! The most bytes and rewrites that the normalization of one header value handles one at a time
-        /** A value that needs more is redacted without being compared (see normalizeBytes()); runs of bytes that
-            take part in no rewrite, and a \c '%' followed by repeated \c "25", do not count
+        #! The most work that the redaction of the header options of one call (see redactHeaderOptions()) may take
+        /** Each header name, value and list element that is checked counts one unit and one per byte of its text,
+            and the search of a text for the forms of the sensitive values takes at most two steps per byte for each
+            of its two passes; whatever the budget does not cover is redacted without being looked at
         */
-        const int MaximumHeaderDecodeSteps = 16384;
+        const int MaximumHeaderRedactionWork = 65536;
+
+        #! The value shown in place of a redacted header value or header option
+        const string RedactedValue = "<redacted>";
 
         #! Connection option names that carry outgoing HTTP headers
         const list<string> HeaderOptionNames = ("headers", "ping_headers");
@@ -445,15 +449,15 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         #! The hexadecimal digit values of the byte values 0 - 255 (-1 for a byte that is not a digit)
         static list<int> hex_val = AbstractConnection::makeHexValues();
 
-        #! The kinds of the byte values 0 - 255 for normalizeBytes(): 1: a hexadecimal digit, 2: a UTF-8 continuation byte, 3: a byte that starts a rewrite (\c '%', \c 0xc0, \c 0xc1, \c 0xe0, \c 0xf0), 0: another byte
-        static list<int> byte_kind = AbstractConnection::makeByteKinds();
-
 %ifdef QoreDebug
-        #! The steps of the normalization of header values for redaction (see dbgTakeHeaderRedactionOps())
+        #! The work of the redaction of header values (see dbgTakeHeaderRedactionOps())
         static int dbg_redaction_ops;
 
         #! Serializes the changes of dbg_redaction_ops
         static Mutex dbg_redaction_ops_lock();
+
+        #! When set, the forms of the sensitive values cannot be built (see dbgSetHeaderRedactionContextFault())
+        static bool dbg_redaction_context_fault;
 %endif
     }
 
@@ -1051,30 +1055,6 @@ class MyDataProvider inherits AbstractDataProvider {
                 : (($1 >= 0x61 && $1 <= 0x66) ? $1 - 0x57 : -1)), xrange(256);
     }
 
-    #! Returns the kinds of the byte values 0 - 255 (see byte_kind)
-    private:internal static list<int> makeByteKinds() {
-        list<int> hex = AbstractConnection::makeHexValues();
-        return map hex[$1] >= 0
-            ? 1
-            : (($1 & 0xc0) == 0x80
-                ? 2
-                : (($1 == 0x25 || $1 == 0xc0 || $1 == 0xc1 || $1 == 0xe0 || $1 == 0xf0) ? 3 : 0)), xrange(256);
-    }
-
-    #! Returns the shortest UTF-8 bytes of a code point (surrogates as their 3-byte form)
-    private:internal static list<int> utf8CodePoint(int cp) {
-        if (cp < 0x80) {
-            return (cp,);
-        }
-        if (cp < 0x800) {
-            return (0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
-        }
-        if (cp < 0x10000) {
-            return (0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
-        }
-        return (0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
-    }
-
     #! Returns the bytes of a URL component with each valid \c %HH escape decoded once; never throws
     /** Linear in the size of the component; an invalid escape is kept as it is
     */
@@ -1105,221 +1085,17 @@ class MyDataProvider inherits AbstractDataProvider {
         return binary(out);
     }
 
-    #! Returns the normal form of a byte string: every percent escape decoded and every overlong UTF-8 form folded
-    /** The result is the byte string that decoding \c %HH and \c %uXXXX escapes (a \c %uXXXX escape gives the UTF-8
-        bytes of its code point, and a surrogate pair gives its 4-byte form) and folding overlong 2-, 3- and 4-byte
-        UTF-8 forms to their shortest form, again and again until none is left, gives.  Each of these rewrites
-        replaces a sequence that no other rewrite overlaps, so the order does not matter and the normal form is
-        unique: any number of encoding passes, at any depth per byte, reduce to the same bytes.
-
-        Runs in time linear in the size of \a bs: the bytes go onto a stack once, each rewrite at the top of the stack
-        removes at least one byte from it, and runs of bytes that cannot take part in a rewrite are copied in one
-        step.  A \c '%' followed by repeated \c "25" is reduced in one regular expression pass first.
-    */
-    private:internal static *string normalizeBytes(string bs) {
-        # local references to the static tables
-        list<int> hex_val = AbstractConnection::hex_val;
-        list<int> byte_kind = AbstractConnection::byte_kind;
-        list<string> byte_chars = AbstractConnection::byte_chars;
-        int n = bs.size();
-        bool has_pct = bs.find("%") >= 0;
-        bool has_lead = bs.find(byte_chars[0xc0]) >= 0 || bs.find(byte_chars[0xc1]) >= 0
-            || bs.find(byte_chars[0xe0]) >= 0 || bs.find(byte_chars[0xf0]) >= 0;
-        if (!has_pct && !has_lead) {
 %ifdef QoreDebug
-            AbstractConnection::addRedactionOps(n);
-%endif
-            return bs;
-        }
-        int ops = n;
-        # the bytes and rewrites handled one at a time
-        int steps = 0;
-        if (bs.find("%25") >= 0) {
-            # each "%25" after a '%' reduces to the '%'
-            bs = regex_subst(bs, "%(?:25)+", "%", RE_Global);
-            n = bs.size();
-            ops += n;
-        }
-        list<string> starts = has_lead
-            ? (byte_chars[0x25], byte_chars[0xc0], byte_chars[0xc1], byte_chars[0xe0], byte_chars[0xf0])
-            : (byte_chars[0x25],);
-        int ns = starts.size();
-        # the next position of each starting byte at or after p (-2: not searched yet, -1: none)
-        list<int> next = (-2, -2, -2, -2, -2);
-        string done = byteString(binary());
-        # the top of the stack: the bytes that can still take part in a rewrite
-        list<int> act = ();
-        int p = 0;
-        int q = -1;
-        while (p < n) {
-            if (q < p) {
-                q = n;
-                for (int i = 0; i < ns; ++i) {
-                    int x = next[i];
-                    if (x != -1 && x < p) {
-                        x = bs.find(starts[i], p);
-                        next[i] = x;
-                    }
-                    if (x >= 0 && x < q) {
-                        q = x;
-                    }
-                }
-            }
-            int b = ord(bs, p);
-            if (p < q) {
-                # a rewrite that the next byte takes part in starts in the last 5 bytes of the stack
-                int l = act.size();
-                bool live = False;
-                for (int i = l - 1; i >= 0 && i >= l - 5; --i) {
-                    if (byte_kind[act[i]] == 3) {
-                        live = True;
-                        break;
-                    }
-                }
-                if (!live) {
-                    # no rewrite reaches into the run before q: it is final, and so is the stack
-                    foreach int c in (act) {
-                        done += byte_chars[c];
-                    }
-                    ops += l + 1;
-                    act = ();
-                    done += bs.substr(p, q - p);
-                    p = q;
-                    continue;
-                }
-                ++p;
-            } else if (b == 0x25 && p + 2 < n && hex_val[ord(bs, p + 1)] >= 0 && hex_val[ord(bs, p + 2)] >= 0) {
-                # an escape in the input: only this '%' can start a rewrite with these bytes
-                b = (hex_val[ord(bs, p + 1)] << 4) | hex_val[ord(bs, p + 2)];
-                p += 3;
-                ++ops;
-            } else if (b == 0x25 && p + 5 < n && (ord(bs, p + 1) == 0x75 || ord(bs, p + 1) == 0x55)
-                    && hex_val[ord(bs, p + 2)] >= 0 && hex_val[ord(bs, p + 3)] >= 0
-                    && hex_val[ord(bs, p + 4)] >= 0 && hex_val[ord(bs, p + 5)] >= 0) {
-                int cp = (hex_val[ord(bs, p + 2)] << 12) | (hex_val[ord(bs, p + 3)] << 8)
-                    | (hex_val[ord(bs, p + 4)] << 4) | hex_val[ord(bs, p + 5)];
-                p += 6;
-                ++ops;
-                if (cp < 0x80) {
-                    b = cp;
-                } else {
-                    list<int> u = AbstractConnection::codePointBytes(\act, cp);
-                    # only the last byte can end a rewrite
-                    b = pop u;
-                    act += u;
-                }
-            } else {
-                ++p;
-            }
-            push act, b;
-            ++ops;
-            if (++steps > MaximumHeaderDecodeSteps) {
-%ifdef QoreDebug
-                AbstractConnection::addRedactionOps(ops);
-%endif
-                return;
-            }
-            # apply the rewrites that end at the top of the stack
-            while (byte_kind[b]) {
-                int l = act.size();
-                if (byte_kind[b] == 1) {
-                    int h3 = hex_val[b];
-                    if (l >= 3 && act[l - 3] == 0x25 && hex_val[act[l - 2]] >= 0) {
-                        b = (hex_val[act[l - 2]] << 4) | h3;
-                        pop act;
-                        pop act;
-                        pop act;
-                        push act, b;
-                        ++ops;
-                        ++steps;
-                        continue;
-                    }
-                    if (l >= 6 && act[l - 6] == 0x25 && (act[l - 5] == 0x75 || act[l - 5] == 0x55)
-                            && hex_val[act[l - 4]] >= 0 && hex_val[act[l - 3]] >= 0 && hex_val[act[l - 2]] >= 0) {
-                        int cp = (hex_val[act[l - 4]] << 12) | (hex_val[act[l - 3]] << 8)
-                            | (hex_val[act[l - 2]] << 4) | h3;
-                        for (int i = 0; i < 6; ++i) {
-                            pop act;
-                        }
-                        list<int> u = AbstractConnection::codePointBytes(\act, cp);
-                        b = pop u;
-                        act += u;
-                        push act, b;
-                        ++ops;
-                        ++steps;
-                        continue;
-                    }
-                    break;
-                }
-                if (byte_kind[b] == 2 && l >= 2) {
-                    int b2 = act[l - 2];
-                    int cp = -1;
-                    int len;
-                    if (b2 == 0xc0 || b2 == 0xc1) {
-                        cp = ((b2 & 0x1f) << 6) | (b & 0x3f);
-                        len = 2;
-                    } else if (l >= 3 && act[l - 3] == 0xe0 && b2 >= 0x80 && b2 <= 0x9f) {
-                        cp = ((b2 & 0x3f) << 6) | (b & 0x3f);
-                        len = 3;
-                    } else if (l >= 4 && act[l - 4] == 0xf0 && act[l - 3] >= 0x80 && act[l - 3] <= 0x8f
-                            && byte_kind[b2] == 2) {
-                        cp = ((act[l - 3] & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b & 0x3f);
-                        len = 4;
-                    }
-                    if (cp >= 0) {
-                        for (int i = 0; i < len; ++i) {
-                            pop act;
-                        }
-                        list<int> u = AbstractConnection::utf8CodePoint(cp);
-                        b = pop u;
-                        act += u;
-                        push act, b;
-                        ++ops;
-                        ++steps;
-                        continue;
-                    }
-                }
-                break;
-            }
-        }
-        foreach int c in (act) {
-            done += byte_chars[c];
-        }
-        ops += act.size();
-%ifdef QoreDebug
-        AbstractConnection::addRedactionOps(ops);
-%endif
-        return done;
-    }
-
-    #! Returns the UTF-8 bytes of a code point from a \c %uXXXX escape for the top of a stack of bytes
-    /** A low surrogate after the 3-byte form of a high surrogate at the top of \a act removes that form and gives the
-        4-byte form of the pair
-    */
-    private:internal static list<int> codePointBytes(reference<list<int>> act, int cp) {
-        int l = act.size();
-        if (cp >= 0xdc00 && cp <= 0xdfff && l >= 3 && act[l - 3] == 0xed && act[l - 2] >= 0xa0
-                && act[l - 2] <= 0xaf && (act[l - 1] & 0xc0) == 0x80) {
-            int hi = 0xd000 | ((act[l - 2] & 0x3f) << 6) | (act[l - 1] & 0x3f);
-            cp = 0x10000 + ((hi - 0xd800) << 10) + (cp - 0xdc00);
-            pop act;
-            pop act;
-            pop act;
-        }
-        return AbstractConnection::utf8CodePoint(cp);
-    }
-
-%ifdef QoreDebug
-    #! Adds to the count of normalization steps of header redaction (see dbgTakeHeaderRedactionOps())
+    #! Adds to the count of the work of header redaction (see dbgTakeHeaderRedactionOps())
     private:internal static addRedactionOps(int ops) {
         AutoLock al(dbg_redaction_ops_lock);
         dbg_redaction_ops += ops;
     }
 
     #! @cond nodoc
-    #! Returns the steps that the normalization of header values for redaction took since the last call, and resets the count; a debug build only
-    /** For tests: the count is process-wide; each byte that the normalization handles on its own, each rewrite and
-        each byte copied in a run counts one step
+    #! Returns the work that the redaction of header values took since the last call, and resets the count; a debug build only
+    /** For tests: the count is process-wide; it counts the units of @ref MaximumHeaderRedactionWork that the checks
+        took and the steps of the searches of their texts
     */
     static int dbgTakeHeaderRedactionOps() {
         AutoLock al(dbg_redaction_ops_lock);
@@ -1327,13 +1103,21 @@ class MyDataProvider inherits AbstractDataProvider {
         dbg_redaction_ops = 0;
         return rv;
     }
+
+    #! Makes the building of the forms of the sensitive values for header redaction fail, or succeed again; a debug build only
+    /** For tests: the header options are then redacted as a whole (see redactHeaderOptions())
+    */
+    static dbgSetHeaderRedactionContextFault(bool fault) {
+        AutoLock al(dbg_redaction_ops_lock);
+        dbg_redaction_context_fault = fault;
+    }
     #! @endcond
 %endif
 
     #! Returns the canonical byte forms of a secret
     /** Returns a hash with \c eight: the distinct single-byte-unit forms (the native bytes, the UTF-8 bytes, and the
-        ISO-8859-1 bytes where representable) and \c le and \c be: the UTF-16LE and UTF-16BE bytes where the secret
-        converts; never throws
+        ISO-8859-1 bytes where representable), \c le and \c be: the UTF-16LE and UTF-16BE bytes where the secret
+        converts, and \c bom_le and \c bom_be: the same after their byte order mark; never throws
     */
     private:internal static hash<auto> canonicalForms(string s) {
         list<binary> eight = ();
@@ -1363,7 +1147,14 @@ class MyDataProvider inherits AbstractDataProvider {
         } catch () {
             # the native bytes are not valid in their encoding
         }
-        return {"eight": eight, "le": le, "be": be};
+        return {
+            "eight": eight,
+            "le": le,
+            "be": be,
+            # the "UTF-16" output of iconv and Java: the bytes after a byte order mark
+            "bom_le": exists le ? <fffe> + le : NOTHING,
+            "bom_be": exists be ? <feff> + be : NOTHING,
+        };
     }
 
     #! Returns the canonical byte forms of a secret given as bytes in an unknown encoding (read as ISO-8859-1)
@@ -1371,152 +1162,286 @@ class MyDataProvider inherits AbstractDataProvider {
         return AbstractConnection::canonicalForms(binary_to_string(b, "ISO-8859-1"));
     }
 
-    #! Returns @ref True if a header value, or any element or value it holds, equals or contains a secret's form
-    /** Checks string values by their native and UTF-8 bytes, int, float, number and boolean values by their string
-        form, binary values by their bytes, and list and hash values element by element.  Each byte form is compared
-        as it is, in its normal form (see normalizeBytes()), and in its normal form with \c '+' read as a space,
-        against each form of the secrets (see collectHeaderRedactionContext(), which also adds the normal forms of
-        the secrets' forms): a form equal to the value, or of at least @ref MinimumRedactedSecretLength bytes and
-        found in the value, matches.  Never throws.
-    */
-    private:internal static bool headerValueContainsSecret(auto val, *list<string> forms) {
-        if (!forms) {
+    #! Charges work to the budget of a redaction; returns @ref False, and takes the last unit, if it does not fit
+    private:internal static bool chargeRedactionWork(reference<int> budget, reference<int> work, int units) {
+        if (units > budget) {
+            if (budget > 0) {
+                --budget;
+                ++work;
+            }
             return False;
         }
-        switch (val.typeCode()) {
-            case NT_LIST: {
-                foreach auto elem in (val) {
-                    if (headerValueContainsSecret(elem, forms)) {
-                        return True;
-                    }
+        budget -= units;
+        work += units;
+        return True;
+    }
+
+    #! Returns the matcher of a set of patterns: an automaton that finds any of them in one pass over a value
+    /** The Aho-Corasick automaton of the patterns: a search with it takes at most two steps per byte of the value,
+        whatever the number of patterns
+
+        @param pats the patterns: byte strings, each of at least one byte
+
+        @return a hash with \c go: the transitions of each state by the one-byte string that takes them, \c fail: the
+        failure link of each state, and \c out: whether a pattern ends in each state, at its end or at the end of one
+        of its failure links
+    */
+    private:internal static hash<auto> makeRedactionMatcher(list<string> pats) {
+        list<string> byte_chars = AbstractConnection::byte_chars;
+        list<hash<string, int>> go = ({},);
+        list<int> fail = (0,);
+        list<bool> out = (False,);
+        foreach string p in (pats) {
+            int st = 0;
+            int n = p.size();
+            for (int i = 0; i < n; ++i) {
+                string c = byte_chars[ord(p, i)];
+                *int next = go[st]{c};
+                if (!exists next) {
+                    next = go.size();
+                    go[st]{c} = next;
+                    push go, {};
+                    push fail, 0;
+                    push out, False;
                 }
-                return False;
+                st = next;
             }
-            case NT_HASH: {
-                foreach auto elem in (val.iterator()) {
-                    if (headerValueContainsSecret(elem, forms)) {
-                        return True;
-                    }
+            out[st] = True;
+        }
+        # the failure links, breadth first: the failure link of a state is the state of the longest proper suffix of
+        # its path that is the path of a state
+        list<int> queue = ();
+        foreach hash<auto> i in (go[0].pairIterator()) {
+            push queue, i.value;
+        }
+        for (int qi = 0; qi < queue.size(); ++qi) {
+            int r = queue[qi];
+            foreach hash<auto> i in (go[r].pairIterator()) {
+                int u = i.value;
+                push queue, u;
+                int f = fail[r];
+                while (f && !go[f].hasKey(i.key)) {
+                    f = fail[f];
                 }
-                return False;
+                fail[u] = go[f]{i.key} ?? 0;
+                if (out[fail[u]]) {
+                    out[u] = True;
+                }
             }
-            case NT_BINARY:
-                return AbstractConnection::bytesContainSecret(byteString(val), forms);
-            case NT_STRING: {
-                string s = val;
-                if (AbstractConnection::bytesContainSecret(byteString(s), forms)) {
-                    return True;
-                }
-                if (s.encoding() != "UTF-8") {
-                    try {
-                        return AbstractConnection::bytesContainSecret(byteString(convert_encoding(s, "UTF-8")),
-                            forms);
-                    } catch () {
-                        # the native bytes were checked
-                    }
-                }
-                return False;
+        }
+        return {"go": go, "fail": fail, "out": out};
+    }
+
+    #! Returns @ref True if the matcher finds one of its patterns in a byte string
+    /** Takes at most two steps per byte, which are added to \a work
+    */
+    private:internal static bool redactionMatcherFinds(hash<auto> m, string bs, reference<int> work) {
+        list<string> byte_chars = AbstractConnection::byte_chars;
+        list<hash<string, int>> go = m.go;
+        list<int> fail = m.fail;
+        list<bool> out = m.out;
+        int st = 0;
+        int n = bs.size();
+        for (int i = 0; i < n; ++i) {
+            string c = byte_chars[ord(bs, i)];
+            while (st && !go[st].hasKey(c)) {
+                st = fail[st];
+                ++work;
             }
-            case NT_INT:
-            case NT_FLOAT:
-            case NT_NUMBER:
-            case NT_BOOLEAN:
-                return AbstractConnection::bytesContainSecret(byteString(string(val)), forms);
+            st = go[st]{c} ?? 0;
+            ++work;
+            if (out[st]) {
+                return True;
+            }
         }
         return False;
     }
 
-    #! Returns @ref True if a byte string, its normal form or its normal form with '+' as space holds a secret's form
-    private:internal static bool bytesContainSecret(string bs, list<string> forms) {
-        if (!bs.size()) {
+    #! Returns @ref True if a text of a header (a name, or a value or element as text) may be shown
+    /** A text is shown only if the budget covers it (one unit and one per byte), if it is printable ASCII text
+        without escapes (no \c '%' and no backslash, see redactHeaderOptions()), and if it neither equals nor holds
+        a form of a sensitive value (see collectHeaderRedactionContext()); it is read with \c '+' as a space, as are
+        the forms.  Never throws.
+    */
+    private:internal static bool headerTextShown(string s, hash<auto> ctx, reference<int> budget,
+            reference<int> work) {
+        if (!AbstractConnection::chargeRedactionWork(\budget, \work, s.size() + 1)) {
             return False;
         }
-        list<string> cands = (bs,);
-        *string norm = normalizeBytes(bs);
-        if (!exists norm) {
-            # fail closed: the value needs more work than a header value is given
-            return True;
-        }
-        if (norm != bs) {
-            push cands, norm;
-        }
-        if (norm.find("+") >= 0) {
-            push cands, replace(norm, "+", " ");
-        }
-        foreach string cand in (cands) {
-            foreach string form in (forms) {
-                if (cand == form || (form.size() >= MinimumRedactedSecretLength && cand.find(form) >= 0)) {
-                    return True;
+        try {
+            string u = s.encoding() == "UTF-8" ? s : convert_encoding(s, "UTF-8");
+            # printable ASCII only, without '%' (0x25) and backslash (0x5c) escapes
+            if (u !~ /^[\x20-\x24\x26-\x5b\x5d-\x7e]*\z/) {
+                return False;
+            }
+            string text = replace(u, "+", " ");
+            if (ctx.eq{text}) {
+                return False;
+            }
+            if (ctx.m && AbstractConnection::redactionMatcherFinds(ctx.m, text, \work)) {
+                return False;
+            }
+            if (ctx.hex_eq || ctx.hex) {
+                string lower = text.lwr();
+                if (ctx.hex_eq{lower}) {
+                    return False;
+                }
+                if (ctx.hex && AbstractConnection::redactionMatcherFinds(ctx.hex, lower, \work)) {
+                    return False;
                 }
             }
+            return True;
+        } catch () {
+            # fail closed
         }
         return False;
+    }
+
+    #! Returns @ref True if a header value, or an element of a list value, that is not a list may be shown
+    /** \c NOTHING and \c NULL are shown; strings, and booleans, integers, floats and dates by their string form, are
+        shown if headerTextShown() shows them; values of any other type (binary, number, hash, list, object, closure,
+        reference) are redacted without being looked at.  Never throws.
+    */
+    private:internal static bool headerScalarShown(auto v, hash<auto> ctx, reference<int> budget,
+            reference<int> work) {
+        switch (v.typeCode()) {
+            case NT_NOTHING:
+            case NT_NULL:
+                return AbstractConnection::chargeRedactionWork(\budget, \work, 1);
+            case NT_STRING:
+                return AbstractConnection::headerTextShown(v, ctx, \budget, \work);
+            case NT_BOOLEAN:
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_DATE:
+                try {
+                    return AbstractConnection::headerTextShown(string(v), ctx, \budget, \work);
+                } catch () {
+                    # fail closed
+                }
+                return False;
+        }
+        return False;
+    }
+
+    #! Returns @ref True if a header value may be shown: a value that headerScalarShown() shows, or a list of them
+    /** A list is not looked into further: a list in a list is redacted with the list.  Never throws.
+    */
+    private:internal static bool headerValueShown(auto v, hash<auto> ctx, reference<int> budget,
+            reference<int> work) {
+        if (v.typeCode() != NT_LIST) {
+            return AbstractConnection::headerScalarShown(v, ctx, \budget, \work);
+        }
+        if (!AbstractConnection::chargeRedactionWork(\budget, \work, v.size() + 1)) {
+            return False;
+        }
+        # each element pays for itself: the units of the elements were only reserved
+        budget += v.size();
+        work -= v.size();
+        foreach auto elem in (v) {
+            if (!AbstractConnection::headerScalarShown(elem, ctx, \budget, \work)) {
+                return False;
+            }
+        }
+        return True;
     }
 
     #! Returns the strict percent form of bytes: every byte except ASCII letters, digits and \c "-._~" as \c %HH
-    private:internal static string percentForm(binary b) {
+    /** @param b the bytes
+        @param lower the case of the hexadecimal digits
+        @param js leave \c "!*'()" as they are too, as JavaScript's \c encodeURIComponent() does
+    */
+    private:internal static string percentForm(binary b, bool lower = False, bool js = False) {
+        string fmt = lower ? "%%%02x" : "%%%02X";
         string rv = "";
         for (int i = 0; i < b.size(); ++i) {
             int c = b[i];
             if ((c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a) || c == 0x2d
-                    || c == 0x2e || c == 0x5f || c == 0x7e) {
+                    || c == 0x2e || c == 0x5f || c == 0x7e
+                    || (js && (c == 0x21 || c == 0x2a || c == 0x27 || c == 0x28 || c == 0x29))) {
                 rv += chr(c);
             } else {
-                rv += sprintf("%%%02X", c);
+                rv += sprintf(fmt, c);
             }
         }
         return rv;
     }
 
-    #! Collects the byte forms of the sensitive option values and the extra sensitive header names
-    /** The forms of each secret are built from each of its canonical byte forms (see canonicalForms()): the bytes,
-        their padded, unpadded and URL-safe base64 forms and their strict percent form; for each password, the
-        base64 forms of \c "user:password" for each pair of a username form and a password form, from the option
-        and URL values and from the bytes of their percent-decoded URL values; and the normal form of each form
-        and its normal form with \c '+' read as a space (see normalizeBytes()).  All forms are byte strings (see
-        byteString()); never throws.
+    #! Collects the plain ASCII forms of the sensitive option values and the extra sensitive header names
+    /** The forms of each secret are built from each of its byte forms (see canonicalForms(): the native, UTF-8 and
+        ISO-8859-1 bytes, and the UTF-16LE and UTF-16BE bytes with and without a byte order mark): the bytes
+        themselves if they are printable ASCII, their standard and URL-safe base64 forms (without padding, which a
+        padded form holds) and their hexadecimal form (matched without regard to case); for each password, the same
+        forms of \c "user:password" for each pair of a username form and a password form (as the \c Authorization
+        header of Basic authentication holds them), from the option and URL values and from the bytes of their
+        percent-decoded URL values; and the base64 forms of the percent and base64 forms of the native, UTF-8 and
+        ISO-8859-1 bytes.  A value that is not printable ASCII text is never shown, so the forms that are not are
+        not needed.  A form matches a value that equals it; a form of a secret of at least
+        @ref MinimumRedactedSecretLength bytes, and of at least as many bytes itself, matches a value that holds it.
+
+        @return a hash with \c eq and \c hex_eq: the forms and the hexadecimal forms (in lower case, read with
+        \c '+' as a space), \c m and \c hex: the matchers of the forms that are found in a value (see
+        makeRedactionMatcher()), and \c extra_headers: the lower-case names of the extra sensitive headers
     */
     private:internal static hash<auto> collectHeaderRedactionContext(hash<ConnectionSchemeInfo> scheme,
             *hash<auto> opts, *hash<auto> self_opts, *hash<auto> orig_opts, *hash<auto> urlh) {
-        list<string> forms = ();
-        hash<string, bool> seen_forms = {};
-        code add_form = sub (string bs) {
-            if (!bs.size()) {
+%ifdef QoreDebug
+        {
+            AutoLock al(dbg_redaction_ops_lock);
+            if (dbg_redaction_context_fault) {
+                throw "HEADER-REDACTION-TEST-FAULT", "the forms of the sensitive values are not built in this test";
+            }
+        }
+%endif
+        hash<string, bool> eq = {};
+        hash<string, bool> found = {};
+        hash<string, bool> hex_eq = {};
+        hash<string, bool> hex_found = {};
+        code add_text = sub (string t, bool sub_ok) {
+            # only printable ASCII forms can be in a value that is shown
+            if (!t.size() || t !~ /^[\x20-\x7e]*\z/) {
                 return;
             }
-            if (bs.encoding() != "ISO-8859-1") {
-                bs = byteString(bs);
+            t = replace(t, "+", " ");
+            eq{t} = True;
+            if (sub_ok && t.size() >= MinimumRedactedSecretLength) {
+                found{t} = True;
             }
-            foreach string f in ((bs, normalizeBytes(bs) ?? bs)) {
-                foreach string g in ((f, replace(f, "+", " "))) {
-                    string k = make_base64_string(binary(g));
-                    if (!seen_forms{k}) {
-                        seen_forms{k} = True;
-                        push forms, g;
-                    }
-                }
-            }
+        };
+        code add_b64 = sub (binary b, bool sub_ok) {
+            string unpadded = regex_subst(make_base64_string(b), "=+$", "");
+            add_text(unpadded, sub_ok);
+            add_text(replace(replace(unpadded, "+", "-"), "/", "_"), sub_ok);
         };
         code add_bytes = sub (binary b) {
             if (!b.size()) {
                 return;
             }
-            add_form(byteString(b));
-            string b64 = make_base64_string(b);
-            add_form(b64);
-            # unpadded standard base64 and unpadded base64url ('-' and '_' instead of '+' and '/')
-            string unpadded = regex_subst(b64, "=+$", "");
-            add_form(unpadded);
-            add_form(replace(replace(unpadded, "+", "-"), "/", "_"));
-            add_form(percentForm(b));
+            bool sub_ok = b.size() >= MinimumRedactedSecretLength;
+            add_text(byteString(b), sub_ok);
+            add_b64(b, sub_ok);
+            string hex = make_hex_string(b).lwr();
+            hex_eq{hex} = True;
+            if (sub_ok) {
+                hex_found{hex} = True;
+            }
         };
         code add_canonical = sub (hash<auto> cf) {
-            map add_bytes($1), cf.eight;
-            if (exists cf.le) {
-                add_bytes(cf.le);
+            foreach binary b in (cf.eight) {
+                add_bytes(b);
+                # the base64 forms of the percent and base64 forms of the bytes
+                bool sub_ok = b.size() >= MinimumRedactedSecretLength;
+                string b64 = make_base64_string(b);
+                string unpadded = regex_subst(b64, "=+$", "");
+                foreach string t in ((percentForm(b), percentForm(b, True), percentForm(b, False, True), b64, unpadded,
+                        replace(replace(unpadded, "+", "-"), "/", "_"))) {
+                    add_b64(binary(t), sub_ok);
+                }
             }
-            if (exists cf.be) {
-                add_bytes(cf.be);
+            foreach string k in (("le", "be", "bom_le", "bom_be")) {
+                if (exists cf{k}) {
+                    add_bytes(cf{k});
+                }
             }
         };
         code add_secret = sub (auto v) {
@@ -1629,52 +1554,91 @@ class MyDataProvider inherits AbstractDataProvider {
             }
         }
         return {
-            "sensitive_values": forms,
+            "eq": eq,
+            "m": found ? makeRedactionMatcher(keys found) : NOTHING,
+            "hex_eq": hex_eq,
+            "hex": hex_found ? makeRedactionMatcher(keys hex_found) : NOTHING,
             "extra_headers": extra_headers,
         };
     }
 
+    #! Returns the value of a header option to show (see redactHeaderOptions())
+    private:internal static auto redactHeaderOption(auto raw, hash<auto> ctx, reference<int> budget,
+            reference<int> work) {
+        if (raw.typeCode() == NT_STRING) {
+            if (!raw.val()) {
+                return raw;
+            }
+            if (!AbstractConnection::chargeRedactionWork(\budget, \work, raw.size() + 1)) {
+                return RedactedValue;
+            }
+            raw = parse_to_qore_value(raw);
+        }
+        if (raw.typeCode() != NT_HASH) {
+            return RedactedValue;
+        }
+        # the names first: an option whose names cannot all be shown is redacted as a whole
+        if (!AbstractConnection::chargeRedactionWork(\budget, \work, raw.size() + 1)) {
+            return RedactedValue;
+        }
+        # each name pays for itself: the units of the names were only reserved
+        budget += raw.size();
+        work -= raw.size();
+        foreach string name in (keys raw) {
+            if (!AbstractConnection::headerTextShown(name, ctx, \budget, \work)) {
+                return RedactedValue;
+            }
+        }
+        hash<auto> safe_hdrs = {};
+        foreach hash<auto> i in (raw.pairIterator()) {
+            if (isSensitiveHeader(i.key, ctx.extra_headers)
+                    || !AbstractConnection::headerValueShown(i.value, ctx, \budget, \work)) {
+                safe_hdrs{i.key} = RedactedValue;
+            } else {
+                safe_hdrs{i.key} = i.value;
+            }
+        }
+        return safe_hdrs;
+    }
+
     #! Redacts credential values carried in header options declared by the connection scheme
+    /** Fails closed: a header value is shown only if it is \c NOTHING or \c NULL, or a boolean, integer, float, date or
+        string, or a list of them, whose text is printable ASCII without \c '%' or backslash escapes and neither
+        equals nor holds a form of a sensitive value (see collectHeaderRedactionContext()); any other value (binary,
+        number, hash, object, a list in a list, text with other characters) is redacted without being looked at.  The
+        work of one call has a fixed budget (@ref MaximumHeaderRedactionWork) that all the options, names, values and
+        elements share: a value that the budget does not cover is redacted, and an option whose names it does not
+        cover is redacted as a whole.  Never throws: an option whose check fails is redacted as a whole.
+
+        @param opts the options
+        @param header_opts the header options present in \a opts
+        @param ctx the forms of the sensitive values (see collectHeaderRedactionContext()); if missing, the header
+        options are redacted as a whole
+    */
     private:internal static *hash<auto> redactHeaderOptions(*hash<auto> opts, list<string> header_opts,
-            *hash<string, bool> extra_headers, *list<string> sensitive_values) {
+            *hash<auto> ctx) {
         if (!opts) {
             return opts;
         }
+        int budget = MaximumHeaderRedactionWork;
+        int work = 0;
         foreach string hdr_opt in (header_opts) {
-            if (!opts.hasKey(hdr_opt) || !exists opts{hdr_opt}) {
+            if (!exists opts{hdr_opt}) {
                 continue;
             }
-            auto raw = opts{hdr_opt};
-            if (raw.typeCode() == NT_STRING) {
-                if (!raw.val()) {
-                    continue;
-                }
-                try {
-                    auto parsed = parse_to_qore_value(raw);
-                    if (parsed.typeCode() == NT_HASH) {
-                        raw = parsed;
-                    } else {
-                        opts{hdr_opt} = "<redacted>";
-                        continue;
-                    }
-                } catch () {
-                    opts{hdr_opt} = "<redacted>";
-                    continue;
-                }
+            if (!ctx) {
+                opts{hdr_opt} = RedactedValue;
+                continue;
             }
-            if (raw.typeCode() == NT_HASH) {
-                hash<auto> safe_hdrs = {};
-                foreach hash<auto> i in (raw.pairIterator()) {
-                    if (isSensitiveHeader(i.key, extra_headers)
-                            || headerValueContainsSecret(i.value, sensitive_values)) {
-                        safe_hdrs{i.key} = "<redacted>";
-                    } else {
-                        safe_hdrs{i.key} = i.value;
-                    }
-                }
-                opts{hdr_opt} = safe_hdrs;
+            try {
+                opts{hdr_opt} = AbstractConnection::redactHeaderOption(opts{hdr_opt}, ctx, \budget, \work);
+            } catch () {
+                opts{hdr_opt} = RedactedValue;
             }
         }
+%ifdef QoreDebug
+        AbstractConnection::addRedactionOps(work);
+%endif
         return opts;
     }
 
@@ -1682,10 +1646,11 @@ class MyDataProvider inherits AbstractDataProvider {
     /** Used for the information (getInfo() without the \c with_passwords option) and the ping results of the
         connection: the base implementation removes the options that the connection scheme declares sensitive and, for
         schemes that declare \c headers or \c ping_headers, redacts credential header values in those options
-        (qore#7017, qore#7070, qore#8619): a header value of any type is redacted if it holds a sensitive value in
-        any encoding or spelling, and a value that needs more decoding work than a header value is given is redacted
-        too; a connection whose options can hold credentials that its scheme does not declare reimplements it, and
-        calls the base implementation to remove the declared ones
+        (qore#7017, qore#7070, qore#8619): a header value is shown only if it is plain printable ASCII text (or a
+        boolean, integer, float or date, or a list of such values) that holds no form of a sensitive value, and only
+        as far as a fixed budget of work covers it; every other value is redacted (see redactHeaderOptions()); a
+        connection whose options can hold credentials that its scheme does not declare reimplements it, and calls
+        the base implementation to remove the declared ones
 
         @param opts the options of the connection
 
@@ -1705,12 +1670,15 @@ class MyDataProvider inherits AbstractDataProvider {
         }
         *hash<auto> ctx;
         if (present_hdr_opts) {
-            ctx = AbstractConnection::collectHeaderRedactionContext(scheme, opts, self.opts, orig_opts, urlh);
+            try {
+                ctx = AbstractConnection::collectHeaderRedactionContext(scheme, opts, self.opts, orig_opts, urlh);
+            } catch () {
+                # fail closed: without the forms of the sensitive values, the header options are redacted as a whole
+            }
         }
         map remove opts{$1.key}, scheme.options.pairIterator(), $1.value.sensitive;
         if (present_hdr_opts) {
-            opts = AbstractConnection::redactHeaderOptions(opts, present_hdr_opts, ctx.extra_headers,
-                ctx.sensitive_values);
+            opts = AbstractConnection::redactHeaderOptions(opts, present_hdr_opts, ctx);
         }
         return opts;
     }

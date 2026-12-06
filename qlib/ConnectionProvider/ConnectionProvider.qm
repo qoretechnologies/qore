@@ -306,7 +306,10 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       for any connection whose scheme declares those options, using the new public constants
       @ref ConnectionProvider::AbstractConnection::SensitiveHeaders "AbstractConnection::SensitiveHeaders" and
       @ref ConnectionProvider::AbstractConnection::SensitiveHeaderPattern "AbstractConnection::SensitiveHeaderPattern"
-      and @ref ConnectionProvider::AbstractConnection::isSensitiveHeader() "AbstractConnection::isSensitiveHeader()"
+      and @ref ConnectionProvider::AbstractConnection::isSensitiveHeader() "AbstractConnection::isSensitiveHeader()";
+      a header value is shown only if it is plain printable ASCII text without escapes (or a boolean, integer, float
+      or date, or a list of such values) that holds no form of a sensitive value, and only as far as a fixed amount
+      of work covers it; every other value is shown as \c "<redacted>"
       (<a href="https://github.com/qoretechnologies/qore/issues/8619">issue 8619</a>)
     - added @ref ConnectionProvider::AbstractConnection::setPostProcessing() "AbstractConnection::setPostProcessing()"
       and @ref ConnectionProvider::AbstractConnection::getPostProcessing() "AbstractConnection::getPostProcessing()",
