@@ -162,7 +162,9 @@ printf("%Y\n", ans.body);
     - the server's certificate is verified with the trust options of the client: \c ssl_trust_store (an in-memory
       @ref Qore::SSLTrustStore "SSLTrustStore"), else \c ssl_ca_file and \c ssl_ca_path (CA certificates in PEM
       format), else the system's default CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR
-      environment variables; a private CA is configured with one of these options
+      environment variables; a private CA is configured with one of these options of the client's constructor, or
+      of the options of a provider, embedder, reranker or vector store that documents them; a trust option with an
+      empty string as its value (ex: an empty form field) is not given
     - the host name of the URL must match the certificate
     - an explicit opt-out in the client's own options turns verification off: \c ssl_verify_cert
       @ref False "False", \c accept_all_certs @ref True "True", or \c ssl_verify_mode \c SSL_VERIFY_NONE; it is
@@ -847,12 +849,24 @@ public const ServiceTlsConnectionOptions = {
     }),
 };
 
+#! Returns whether a trust option has a value: an empty string (ex: an empty form field) is no value
+/** @param v the value of a trust option (\c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path)
+
+    @return @ref True "True" if \a v is a value that gives trust: any value except @ref nothing and an empty string
+*/
+bool sub rest_service_tls_trust_value(auto v) {
+    return exists v && v !== "";
+}
+
 #! Returns the options of a cloud or AI service client with the verification of its TLS peer
 /** Cloud and AI service clients verify the certificate chain and the host name of the TLS server they connect to by
     default; this function applies that policy to the options of such a client, for both
     @ref RestClient::RestClient "RestClient" and @ref restclientiointro "RestClientIo":
-    - if \a opts gives none of the trust options (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions":
-      \c ssl_trust_store, \c ssl_ca_file and \c ssl_ca_path), those of \a trust_src are copied, so that a client
+    - a trust option (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions": \c ssl_trust_store,
+      \c ssl_ca_file and \c ssl_ca_path) counts only with a value: one without a value or with an empty string
+      (ex: an empty form field) is removed from \a opts and is not taken from \a trust_src, while any other value,
+      such as an @ref Qore::SSLTrustStore "SSLTrustStore" object, is kept
+    - if \a opts gives none of the trust options, those of \a trust_src are copied, so that a client
       that a service client creates for another request (a token endpoint, for example) trusts the same private CA;
       if \a opts gives any of them, none is taken from \a trust_src, so that the caller's trust is never combined
       with another source's (a trust store takes precedence over CA files)
@@ -897,11 +911,17 @@ opts = rest_service_tls_options({"url": "https://localhost:8443", "ssl_verify_ce
 public hash<auto> sub rest_service_tls_options(hash<auto> opts, *hash<auto> trust_src, bool force = False) {
     # the caller's options may be narrowed (ex: hash<string, string>), and a bool value is added
     hash<auto!> rv = opts;
+    # a trust option counts only with a value: a key without one, or with an empty string (ex: an empty form field),
+    # gives no trust and is removed, so that it neither blocks the trust of the source nor reaches the client
+    foreach string opt in (ServiceTlsTrustOptions) {
+        if (rv.hasKey(opt) && !rest_service_tls_trust_value(rv{opt})) {
+            remove rv{opt};
+        }
+    }
     # the trust of the source is taken as a whole, and only when the caller gives none: a trust option of the caller
     # is never combined with one of the source, which could take precedence over it (a trust store over a CA file)
-    # a trust option counts only with a value: a key without one gives no trust
-    if (trust_src && !(select ServiceTlsTrustOptions, exists rv{$1})) {
-        rv += map {$1: trust_src{$1}}, ServiceTlsTrustOptions, exists trust_src{$1};
+    if (trust_src && !(select ServiceTlsTrustOptions, rv.hasKey($1))) {
+        rv += map {$1: trust_src{$1}}, ServiceTlsTrustOptions, rest_service_tls_trust_value(trust_src{$1});
     }
     if (force) {
         rv.ssl_verify_cert = True;
