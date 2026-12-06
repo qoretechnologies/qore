@@ -17,6 +17,7 @@
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
+import argparse
 import contextlib
 import errno
 import fcntl
@@ -1404,6 +1405,99 @@ class BuildTaintTest(unittest.TestCase):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         finally:
             os.close(fd)
+
+    def lock_held(self, op=fcntl.LOCK_EX):
+        """Whether a job holds the lock of the build tree's taint so that it cannot be taken with @p op (the default:
+        held at all; LOCK_SH: held exclusively)"""
+        fd = os.open(qc.build_taint_path(str(self.build)) + ".lock", os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            fcntl.flock(fd, op | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        finally:
+            os.close(fd)
+        return False
+
+    def exec_miss(self, taint=None):
+        """Runs exec for a module that misses, with qcc and the store replaced; returns (rc, the calls of
+        build_taint() and of the store, each with whether the lock was held then, the sidecar's arguments)"""
+        test = self
+        calls = []
+        sidecars = []
+
+        class Mod:
+            name = "Mod"
+            build_dir = str(self.build)
+            source_root = str(self.dir / "Mod.qm")
+            out = str(self.build / "Mod.qmod")
+            base = "base"
+            signer = None
+            sign_after_build = False
+            readonly = False
+
+            def __init__(self, args, env):
+                pass
+
+            def try_hit(self, cache, readonly):
+                return None, "no entry"
+
+            def run_qcc(self, argv=None):
+                return 0
+
+            def describe(self):
+                return "key", {"key": "key"}
+
+            def files(self):
+                return {}
+
+            def sidecar(self, *args, **kwargs):
+                sidecars.append((args, kwargs))
+
+        real_taint = qc.build_taint
+
+        def recording_taint(build_dir):
+            calls.append(("check", test.lock_held()))
+            return real_taint(build_dir)
+
+        def recording_store(cache, *args, **kwargs):
+            # (an exception here is a store that fails, which exec reports and ignores: record only)
+            calls.append(("store", test.lock_held()))
+            # the lock is shared: the stores of other jobs are not held up
+            calls.append(("store shared", not test.lock_held(fcntl.LOCK_SH)))
+
+        if taint:
+            qc.taint_build(str(self.build), taint)
+        args = argparse.Namespace(qcc_argv=["qcc"], cache_dir=str(self.dir / "cache"), read_cache_dir=[])
+        with unittest.mock.patch.object(qc, "Module", Mod), \
+                unittest.mock.patch.object(qc, "build_taint", recording_taint), \
+                unittest.mock.patch.object(qc.Cache, "store", recording_store), \
+                unittest.mock.patch.object(qc, "write_index", lambda *a: None), \
+                unittest.mock.patch.dict(os.environ, {}, clear=False), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            for name in ("QORE_QMOD_CACHE_DISABLE", "QORE_QMOD_CACHE_READONLY"):
+                os.environ.pop(name, None)
+            rc = qc.cmd_exec(args)
+        return rc, calls, sidecars, err.getvalue()
+
+    def test_store_runs_under_the_lock(self):
+        """exec checks the taint and stores under the shared lock of the build tree's taint (qore#8707): a job that
+        taints the build (exclusively) after the check waits until the store ended, so that the entry goes with the
+        quarantined cache, and one that tainted it before is seen by the check"""
+        rc, calls, sidecars, err = self.exec_miss()
+        self.assertEqual(0, rc, err)
+        self.assertEqual([("check", True), ("store", True), ("store shared", True)], calls, err)
+        self.assertIn("; stored", err)
+        self.assertTrue(sidecars[-1][1]["stored"])
+        # the lock is released after the store
+        self.assertFalse(self.lock_held())
+        # a tainted build: checked under the lock, and nothing stored
+        rc, calls, sidecars, err = self.exec_miss("AUDIT FAILED: z")
+        self.assertEqual(0, rc, err)
+        self.assertEqual([("check", True)], calls, err)
+        self.assertIn("not stored: a job of this build found that the cache key misses an input (AUDIT FAILED: z)",
+                      err)
+        self.assertFalse(sidecars[-1][1]["stored"])
+        self.assertFalse(self.lock_held())
 
     def test_key_hole_taints_the_build(self):
         """fail_key_hole() taints the build tree, and quarantines only a cache that the job writes to"""
