@@ -4144,6 +4144,38 @@ void qore_call_reference_set_lent_program(QoreValue v) {
     }
 }
 
+// the dispatch of a call through a reference whose dispatch records a lent Program call (\c lent_dispatch): a
+// reference that a Program object gave (qore#7678) or one that carries the record of a lent Program call (qore#8690),
+// which is rare and pushes the record out of line (qore_call_reference_carried_lent_dispatch()), so that the other
+// references run the code that they ran before; \a f, the dispatch itself, captures its arguments by value (but for
+// the references that the dispatch was given), and the out-of-line call takes it by value, so that the common path
+// does not keep the arguments in memory for it
+template <typename F>
+static QORE_INTERN_NOINLINE QoreValue qore_call_reference_carried_lent_dispatch(const QoreCarriedLentCall& carried_lent,
+        QoreProgram* lent_pgm, ExceptionSink* xsink, F f) {
+    QoreCarriedLentCallHelper carried(carried_lent);
+    QoreLentProgramInfoHelper lent_info(lent_pgm, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return f();
+}
+
+template <typename F>
+static QORE_INTERN_ALWAYS_INLINE QoreValue qore_call_reference_lent_dispatch(const QoreCarriedLentCall& carried_lent,
+        bool lent_program, QoreProgram* pgm, ExceptionSink* xsink, F&& f) {
+    if (__builtin_expect(static_cast<bool>(carried_lent), 0)) {
+        return qore_call_reference_carried_lent_dispatch(carried_lent, lent_program ? pgm : nullptr, xsink, f);
+    }
+    // without a carried record, the reference's dispatch records a lent Program call because a Program object gave it
+    assert(lent_program);
+    QoreLentProgramInfoHelper lent_info(pgm, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return f();
+}
+
 QoreValue FunctionCallReferenceNode::dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const {
     // a reference that a Program object gave records the call as the object's methods do (qore#7678); out of line,
     // so that the other references pay one test
@@ -4154,14 +4186,11 @@ QoreValue FunctionCallReferenceNode::dispatchValue(const QoreListNode* args, Exc
 }
 
 QORE_INTERN_NOINLINE QoreValue FunctionCallReferenceNode::dispatchValueLent(const QoreListNode* args, ExceptionSink* xsink) const {
-    // the record of the lent Program call that the reference carries (qore#8690), then the record that a reference
-    // that a Program object gave makes for the call, decided by the calling code (qore#7678)
-    QoreCarriedLentCallHelper carried(carried_lent);
-    QoreLentProgramInfoHelper lent_info(lent_program ? pgm : nullptr, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return dispatchValueImpl(args, xsink);
+    // the record that a reference that a Program object gave makes for the call, decided by the calling code
+    // (qore#7678), and the record of the lent Program call that the reference carries (qore#8690)
+    return qore_call_reference_lent_dispatch(carried_lent, lent_program, pgm, xsink, [this, args, xsink]() {
+        return dispatchValueImpl(args, xsink);
+    });
 }
 
 QoreValue FunctionCallReferenceNode::execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const {
@@ -4174,14 +4203,11 @@ QoreValue FunctionCallReferenceNode::execValueTmpArgs(QoreListNode* args, Except
 }
 
 QORE_INTERN_NOINLINE QoreValue FunctionCallReferenceNode::execValueTmpArgsLent(QoreListNode* args, ExceptionSink* xsink) const {
-    // the record of the lent Program call that the reference carries (qore#8690), then the record that a reference
-    // that a Program object gave makes for the call, decided by the calling code (qore#7678)
-    QoreCarriedLentCallHelper carried(carried_lent);
-    QoreLentProgramInfoHelper lent_info(lent_program ? pgm : nullptr, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return execValueTmpArgsImpl(args, xsink);
+    // the record that a reference that a Program object gave makes for the call, decided by the calling code
+    // (qore#7678), and the record of the lent Program call that the reference carries (qore#8690)
+    return qore_call_reference_lent_dispatch(carried_lent, lent_program, pgm, xsink, [this, args, xsink]() {
+        return execValueTmpArgsImpl(args, xsink);
+    });
 }
 
 QoreValue FunctionCallReferenceNode::dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names, LexicalSemanticPolicy policy, ExceptionSink* xsink) const {
@@ -4194,14 +4220,12 @@ QoreValue FunctionCallReferenceNode::dispatchNamed(const QoreListNode* args, con
 }
 
 QORE_INTERN_NOINLINE QoreValue FunctionCallReferenceNode::dispatchNamedLent(const QoreListNode* args, const name_vec_t& arg_names, LexicalSemanticPolicy policy, ExceptionSink* xsink) const {
-    // the record of the lent Program call that the reference carries (qore#8690), then the record that a reference
-    // that a Program object gave makes for the call, decided by the calling code (qore#7678)
-    QoreCarriedLentCallHelper carried(carried_lent);
-    QoreLentProgramInfoHelper lent_info(lent_program ? pgm : nullptr, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return dispatchNamedImpl(args, arg_names, policy, xsink);
+    // the record that a reference that a Program object gave makes for the call, decided by the calling code
+    // (qore#7678), and the record of the lent Program call that the reference carries (qore#8690)
+    return qore_call_reference_lent_dispatch(carried_lent, lent_program, pgm, xsink,
+            [this, args, &arg_names, &policy, xsink]() {
+        return dispatchNamedImpl(args, arg_names, policy, xsink);
+    });
 }
 
 QoreValue FunctionCallReferenceNode::dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink, const LexicalSemanticPolicy& policy) const {
@@ -4214,14 +4238,11 @@ QoreValue FunctionCallReferenceNode::dispatchLexicalValue(const QoreListNode* ar
 }
 
 QORE_INTERN_NOINLINE QoreValue FunctionCallReferenceNode::dispatchLexicalValueLent(const QoreListNode* args, ExceptionSink* xsink, const LexicalSemanticPolicy& policy) const {
-    // the record of the lent Program call that the reference carries (qore#8690), then the record that a reference
-    // that a Program object gave makes for the call, decided by the calling code (qore#7678)
-    QoreCarriedLentCallHelper carried(carried_lent);
-    QoreLentProgramInfoHelper lent_info(lent_program ? pgm : nullptr, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return dispatchLexicalValueImpl(args, xsink, policy);
+    // the record that a reference that a Program object gave makes for the call, decided by the calling code
+    // (qore#7678), and the record of the lent Program call that the reference carries (qore#8690)
+    return qore_call_reference_lent_dispatch(carried_lent, lent_program, pgm, xsink, [this, args, xsink, &policy]() {
+        return dispatchLexicalValueImpl(args, xsink, policy);
+    });
 }
 
 QoreValue StaticMethodCallReferenceNode::dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const {
@@ -4234,14 +4255,11 @@ QoreValue StaticMethodCallReferenceNode::dispatchValue(const QoreListNode* args,
 }
 
 QORE_INTERN_NOINLINE QoreValue StaticMethodCallReferenceNode::dispatchValueLent(const QoreListNode* args, ExceptionSink* xsink) const {
-    // the record of the lent Program call that the reference carries (qore#8690), then the record that a reference
-    // that a Program object gave makes for the call, decided by the calling code (qore#7678)
-    QoreCarriedLentCallHelper carried(carried_lent);
-    QoreLentProgramInfoHelper lent_info(lent_program ? pgm : nullptr, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return dispatchValueImpl(args, xsink);
+    // the record that a reference that a Program object gave makes for the call, decided by the calling code
+    // (qore#7678), and the record of the lent Program call that the reference carries (qore#8690)
+    return qore_call_reference_lent_dispatch(carried_lent, lent_program, pgm, xsink, [this, args, xsink]() {
+        return dispatchValueImpl(args, xsink);
+    });
 }
 
 QoreValue StaticMethodCallReferenceNode::execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const {
@@ -4254,14 +4272,11 @@ QoreValue StaticMethodCallReferenceNode::execValueTmpArgs(QoreListNode* args, Ex
 }
 
 QORE_INTERN_NOINLINE QoreValue StaticMethodCallReferenceNode::execValueTmpArgsLent(QoreListNode* args, ExceptionSink* xsink) const {
-    // the record of the lent Program call that the reference carries (qore#8690), then the record that a reference
-    // that a Program object gave makes for the call, decided by the calling code (qore#7678)
-    QoreCarriedLentCallHelper carried(carried_lent);
-    QoreLentProgramInfoHelper lent_info(lent_program ? pgm : nullptr, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return execValueTmpArgsImpl(args, xsink);
+    // the record that a reference that a Program object gave makes for the call, decided by the calling code
+    // (qore#7678), and the record of the lent Program call that the reference carries (qore#8690)
+    return qore_call_reference_lent_dispatch(carried_lent, lent_program, pgm, xsink, [this, args, xsink]() {
+        return execValueTmpArgsImpl(args, xsink);
+    });
 }
 
 QoreValue StaticMethodCallReferenceNode::dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names, LexicalSemanticPolicy policy, ExceptionSink* xsink) const {
@@ -4274,14 +4289,12 @@ QoreValue StaticMethodCallReferenceNode::dispatchNamed(const QoreListNode* args,
 }
 
 QORE_INTERN_NOINLINE QoreValue StaticMethodCallReferenceNode::dispatchNamedLent(const QoreListNode* args, const name_vec_t& arg_names, LexicalSemanticPolicy policy, ExceptionSink* xsink) const {
-    // the record of the lent Program call that the reference carries (qore#8690), then the record that a reference
-    // that a Program object gave makes for the call, decided by the calling code (qore#7678)
-    QoreCarriedLentCallHelper carried(carried_lent);
-    QoreLentProgramInfoHelper lent_info(lent_program ? pgm : nullptr, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return dispatchNamedImpl(args, arg_names, policy, xsink);
+    // the record that a reference that a Program object gave makes for the call, decided by the calling code
+    // (qore#7678), and the record of the lent Program call that the reference carries (qore#8690)
+    return qore_call_reference_lent_dispatch(carried_lent, lent_program, pgm, xsink,
+            [this, args, &arg_names, &policy, xsink]() {
+        return dispatchNamedImpl(args, arg_names, policy, xsink);
+    });
 }
 
 QoreValue StaticMethodCallReferenceNode::dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink, const LexicalSemanticPolicy& policy) const {
@@ -4294,12 +4307,9 @@ QoreValue StaticMethodCallReferenceNode::dispatchLexicalValue(const QoreListNode
 }
 
 QORE_INTERN_NOINLINE QoreValue StaticMethodCallReferenceNode::dispatchLexicalValueLent(const QoreListNode* args, ExceptionSink* xsink, const LexicalSemanticPolicy& policy) const {
-    // the record of the lent Program call that the reference carries (qore#8690), then the record that a reference
-    // that a Program object gave makes for the call, decided by the calling code (qore#7678)
-    QoreCarriedLentCallHelper carried(carried_lent);
-    QoreLentProgramInfoHelper lent_info(lent_program ? pgm : nullptr, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return dispatchLexicalValueImpl(args, xsink, policy);
+    // the record that a reference that a Program object gave makes for the call, decided by the calling code
+    // (qore#7678), and the record of the lent Program call that the reference carries (qore#8690)
+    return qore_call_reference_lent_dispatch(carried_lent, lent_program, pgm, xsink, [this, args, xsink, &policy]() {
+        return dispatchLexicalValueImpl(args, xsink, policy);
+    });
 }

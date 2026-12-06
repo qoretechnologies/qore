@@ -12022,7 +12022,9 @@ static QORE_INTERN_ALWAYS_INLINE bool closureDirectArgsNeedNoBindingInline(const
 //! closureDirectArgsNeedNoBindingInline(), which the hot call site of the runtime's fast call through a function
 //! reference (qore_rt_try_call_function_reference_t()) inlines, so that the other call site of the instantiation (the
 //! call through a reference to a function of another Program, qore_rt_try_call_function_reference_held(), qore#8342)
-//! does not make the compiler give it a copy of its own there
+//! does not make the compiler give it a copy of its own there; the common instantiation of the latter inlines
+//! closureDirectArgsNeedNoBindingInline() too, and only the one for a reference that carries the record of a lent
+//! Program call (qore#8690) calls this
 template <bool AUTO_PARAMS = false, bool CHECK_TIER = AUTO_PARAMS>
 static bool closureDirectArgsNeedNoBinding(const UserVariantBase* uvb,
         const uint64_t* args, int nargs, ExceptionSink* xsink) {
@@ -17977,22 +17979,18 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_function_reference_t(cons
     return true;
 }
 
-//! qore_rt_try_call_function_reference_t() for a function of the reference's Program, another Program than the
-//! caller's that is not a module's (qore#8342)
-/** Makes the admission again with that Program allowed (REF_PGM): it holds the Program (QoreFunctionReferenceCall::pin,
-    as for a module's Program, qore#8241) before anything of the variant's code is read, so that the Program's data
-    stays while the call reads it and runs, and the deletion of the Program waits for the call; a Program whose
-    deletion has started refuses the hold, a miss, and the generic call path, which the caller makes then, refuses the
-    call.  The call (qore_rt_call_fast_held()) enters the Program as the generic call path does without a count of its
-    own, with the reference's Program as the call Program context of the call, and the hold is released when it
-    returns.  Out of line, so that the calls within one Program do not carry it.
-
-    @return as qore_rt_try_call_function_reference_t(); the Program is not held any more when this returns, so that
-    the generic call path runs without the hold
+//! qore_rt_try_call_function_reference_held() after the reference is known (see there)
+/** @param fref the reference
+    @param lent_pgm the reference's Program
+    @tparam CARRIED true if the reference carries the record of a lent Program call (qore#8690), which only
+    qore_rt_try_call_function_reference_held_carried() makes, out of line, so that the other references run the code
+    that they ran before
 */
-template <bool CONSUME>
-static QORE_INTERN_NOINLINE bool qore_rt_try_call_function_reference_held(const AbstractQoreNode* node,
-        uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result) {
+template <bool CONSUME, bool CARRIED>
+static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_function_reference_held_impl(const AbstractQoreNode* node,
+        const FunctionCallReferenceNode* fref, QoreProgram* lent_pgm, uint64_t* args, uint64_t** arg_cleanups,
+        int nargs, ExceptionSink* xsink, uint64_t& result) {
+    assert(fref->carriesLentCall() == CARRIED);
     // a reference that a Program object gave (Program::getCallReference()) records the call as a lent call before the
     // checks of the call, as the generic call path does (FunctionCallReferenceNode::dispatchValue(), qore#7678): the
     // callee's code, and the threads that it starts, answer as with the generic call path; the record is removed when
@@ -18000,35 +17998,34 @@ static QORE_INTERN_NOINLINE bool qore_rt_try_call_function_reference_held(const 
     // a reference that carries the record of a lent Program call (qore#8690) pushes it first, as its dispatch does,
     // and marks it as applied for the admission below (ResolvedCallReferenceNodeIntern::creatorContextIsCurrent())
     std::optional<QoreCarriedLentCallHelper> carried;
+    if constexpr (CARRIED) {
+        // (marked as the pointer that the predicate compares)
+        carried.emplace(fref->getCarriedLentCall(), static_cast<const ResolvedCallReferenceNodeIntern*>(fref));
+    }
     std::optional<QoreLentProgramInfoHelper> lent_info;
-    {
-        QoreProgram* lent_pgm;
-        const LocalFunctionCallReferenceNode* lref = qore_get_exact_function_call_reference(node, lent_pgm);
-        // the reference has a Program, so it is a FunctionCallReferenceNode (qore_rt_admit_function_reference())
-        assert(lref && lent_pgm);
-        const FunctionCallReferenceNode* fref = static_cast<const FunctionCallReferenceNode*>(lref);
-        if (fref->carriesLentCall()) {
-            // (marked as the pointer that the predicate compares)
-            carried.emplace(fref->getCarriedLentCall(), static_cast<const ResolvedCallReferenceNodeIntern*>(fref));
-        }
-        if (lent_pgm && fref->isLentProgram()) {
-            lent_info.emplace(lent_pgm, xsink);
-            // a call whose record cannot be made is refused, as by the generic call path
-            if (*xsink) {
-                clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
-                result = toBits(QoreValue());
-                return true;
-            }
+    if (lent_pgm && fref->isLentProgram()) {
+        lent_info.emplace(lent_pgm, xsink);
+        // a call whose record cannot be made is refused, as by the generic call path
+        if (*xsink) {
+            clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
+            result = toBits(QoreValue());
+            return true;
         }
     }
     QoreFunctionReferenceCall call;
     QoreFunctionReferenceAdmission admission = qore_rt_admit_function_reference<true>(node, nargs, true,
         [args, nargs, xsink](const UserVariantBase* uvb) {
-            return closureDirectArgsNeedNoBinding<true>(uvb, args, nargs, xsink);
+            // inlined in the common instantiation, as before the out-of-line instantiation for a carried record
+            // was added: with two call sites of its own, the compiler keeps the function out of line (qore#8690)
+            if constexpr (CARRIED) {
+                return closureDirectArgsNeedNoBinding<true>(uvb, args, nargs, xsink);
+            } else {
+                return closureDirectArgsNeedNoBindingInline<true>(uvb, args, nargs, xsink);
+            }
         }, call, xsink);
     // only the admission takes the carried record as applied: a call of the same reference in the callee pushes it
     // again (qore#8690)
-    if (carried) {
+    if constexpr (CARRIED) {
         carried->endApplied();
     }
     switch (admission) {
@@ -18058,6 +18055,47 @@ static QORE_INTERN_NOINLINE bool qore_rt_try_call_function_reference_held(const 
         result = qore_rt_call_fast_held(call.func, call.variant, call.ref_pgm, args, nargs, xsink);
     }
     return true;
+}
+
+//! qore_rt_try_call_function_reference_held_impl() for a reference that carries the record of a lent Program call
+//! (qore#8690), out of line
+template <bool CONSUME>
+static QORE_INTERN_NOINLINE bool qore_rt_try_call_function_reference_held_carried(const AbstractQoreNode* node,
+        const FunctionCallReferenceNode* fref, QoreProgram* lent_pgm, uint64_t* args, uint64_t** arg_cleanups,
+        int nargs, ExceptionSink* xsink, uint64_t& result) {
+    return qore_rt_try_call_function_reference_held_impl<CONSUME, true>(node, fref, lent_pgm, args, arg_cleanups,
+        nargs, xsink, result);
+}
+
+//! qore_rt_try_call_function_reference_t() for a function of the reference's Program, another Program than the
+//! caller's that is not a module's (qore#8342)
+/** Makes the admission again with that Program allowed (REF_PGM): it holds the Program (QoreFunctionReferenceCall::pin,
+    as for a module's Program, qore#8241) before anything of the variant's code is read, so that the Program's data
+    stays while the call reads it and runs, and the deletion of the Program waits for the call; a Program whose
+    deletion has started refuses the hold, a miss, and the generic call path, which the caller makes then, refuses the
+    call.  The call (qore_rt_call_fast_held()) enters the Program as the generic call path does without a count of its
+    own, with the reference's Program as the call Program context of the call, and the hold is released when it
+    returns.  Out of line, so that the calls within one Program do not carry it.
+
+    @return as qore_rt_try_call_function_reference_t(); the Program is not held any more when this returns, so that
+    the generic call path runs without the hold
+*/
+template <bool CONSUME>
+static QORE_INTERN_NOINLINE bool qore_rt_try_call_function_reference_held(const AbstractQoreNode* node,
+        uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result) {
+    QoreProgram* lent_pgm;
+    const LocalFunctionCallReferenceNode* lref = qore_get_exact_function_call_reference(node, lent_pgm);
+    // the reference has a Program, so it is a FunctionCallReferenceNode (qore_rt_admit_function_reference())
+    assert(lref && lent_pgm);
+    const FunctionCallReferenceNode* fref = static_cast<const FunctionCallReferenceNode*>(lref);
+    // a reference that carries the record of a lent Program call is rare: tested once, so that the others run the
+    // code that they ran before (qore#8690)
+    if (__builtin_expect(fref->carriesLentCall(), 0)) {
+        return qore_rt_try_call_function_reference_held_carried<CONSUME>(node, fref, lent_pgm, args, arg_cleanups,
+            nargs, xsink, result);
+    }
+    return qore_rt_try_call_function_reference_held_impl<CONSUME, false>(node, fref, lent_pgm, args, arg_cleanups,
+        nargs, xsink, result);
 }
 
 #ifdef QORE_JIT_RUNTIME_GIVEN_ARGS_DEFS
