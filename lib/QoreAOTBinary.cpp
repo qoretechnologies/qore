@@ -22517,7 +22517,11 @@ void QoreAOTBinaryDeserializer::commitClassImportAbstractOf(uint32_t i) {
             if (!parent) {
                 continue;
             }
-            AbstractMethodMap& parent_ahm = qore_class_private::get(*parent)->ahm;
+            // the map of a builtin parent class whose data are not final can be completed by another thread: a copy
+            // is merged (qore#7702)
+            AbstractMethodMap copy;
+            const AbstractMethodMap& parent_ahm = qore_class_private::abstractMergeSource(
+                *qore_class_private::get(*parent), copy);
             for (auto ai = parent_ahm.begin(), ae = parent_ahm.end(); ai != ae; ++ai) {
                 if (!pass && ai->second->vlist.empty()) {
                     continue;

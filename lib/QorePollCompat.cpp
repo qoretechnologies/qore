@@ -232,7 +232,8 @@ struct QoreFifoNotifyPipe {
         read_fd = -1;
         write_fd = -1;
         int fds[2];
-        if (pipe(fds)) {
+        // close-on-exec atomically where the system has pipe2() (q_pipe_cloexec(), qore#8641)
+        if (q_pipe_cloexec(fds)) {
             return false;
         }
         for (int i = 0; i < 2; ++i) {

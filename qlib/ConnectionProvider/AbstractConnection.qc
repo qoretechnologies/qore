@@ -2287,7 +2287,8 @@ scheme://user:pass@hostname:port/path
         if (has_user_or_pass) {
             url += "@";
         }
-        url += urlh.host;
+        # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+        url += format_url_host(urlh.host);
         if (urlh.port)
             url += ":" + urlh.port;
         if (urlh.path && urlh.path != "/")

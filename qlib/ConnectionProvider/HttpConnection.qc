@@ -707,7 +707,8 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         hash<HttpClientIo::HttpClientConnectionManagerOptions> async_opts =
             <HttpClientIo::HttpClientConnectionManagerOptions>{
                 "protocol": protocol,
-                # HTTPClient's ssl_verify_cert defaults to False, whereas HttpClientIo verifies by default
+                # the connection's ssl_verify_cert option selects verification, as for HTTPClient; without it,
+                # the server is not verified
                 "ssl_verify_mode": opts.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE,
                 "redirect_passthru": opts.redirect_passthru.toBool(),
                 "logger": logger,
@@ -812,9 +813,11 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
 
         string file_path = AbstractConnection::getConfinedFileLocationPath(name, urlh.path ?? "/", path);
 
+        # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+        string host = format_url_host(urlh.host);
         string authority = urlh.username.val() && urlh.password.val()
-            ? sprintf("%s:%s@%s", urlh.username, urlh.password, urlh.host)
-            : urlh.host;
+            ? sprintf("%s:%s@%s", urlh.username, urlh.password, host)
+            : host;
         if (urlh.port) {
             authority += sprintf(":%d", urlh.port);
         }

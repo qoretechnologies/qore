@@ -146,23 +146,60 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
             return;
         }
 
-        // Split host:port
+        // Split host:port; an IPv6 address literal is given in brackets: "[::1]:3128" (RFC 3986 section 3.2.2), and
+        // the host is kept without them (qore#8645)
         std::string proxy_host;
         int proxy_port = ssl ? 443 : 80;
-        size_t colon = hostport.rfind(':');
-        // Skip if the colon is part of an IPv6 literal "[::]:port"
-        if (colon != std::string::npos
-                && (colon == 0 || hostport[colon - 1] != ']')) {
-            proxy_host = hostport.substr(0, colon);
-            try {
-                proxy_port = std::stoi(hostport.substr(colon + 1));
-            } catch (...) {
-                xsink->raiseException("HTTPCLIENT-OPTION-ERROR",
-                    "invalid proxy port '%s'", hostport.substr(colon + 1).c_str());
+        std::string port_str;
+        bool has_port = false;
+        if (hostport[0] == '[') {
+            size_t close = hostport.find(']');
+            if (close == std::string::npos || close == 1
+                    || (close + 1 < hostport.size() && hostport[close + 1] != ':')) {
+                xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "invalid IPv6 address literal in the proxy URL");
                 return;
             }
+            proxy_host = hostport.substr(1, close - 1);
+            if (close + 1 < hostport.size()) {
+                port_str = hostport.substr(close + 2);
+                has_port = true;
+            }
         } else {
-            proxy_host = hostport;
+            size_t colon = hostport.rfind(':');
+            if (colon != std::string::npos) {
+                proxy_host = hostport.substr(0, colon);
+                port_str = hostport.substr(colon + 1);
+                has_port = true;
+            } else {
+                proxy_host = hostport;
+            }
+        }
+        if (has_port) {
+            // the whole port is a decimal number from 1 to 65535; std::stoi() took a number at the start of the text
+            // and ignored the rest ("3128abc"), and took a negative number or one too large for a port (qore#8705)
+            bool digits = !port_str.empty();
+            proxy_port = 0;
+            for (char ch : port_str) {
+                if (ch < '0' || ch > '9') {
+                    digits = false;
+                    break;
+                }
+                // stops growing once too large, so that it cannot overflow
+                if (proxy_port <= 65535) {
+                    proxy_port = proxy_port * 10 + (ch - '0');
+                }
+            }
+            if (!digits || proxy_port < 1 || proxy_port > 65535) {
+                // other port text is not given, since the proxy URL can contain the password for the proxy
+                if (digits) {
+                    xsink->raiseException("HTTPCLIENT-OPTION-ERROR",
+                        "invalid proxy port '%s'; must be from 1 to 65535", port_str.c_str());
+                } else {
+                    xsink->raiseException("HTTPCLIENT-OPTION-ERROR",
+                        "invalid proxy port; must be a decimal number from 1 to 65535");
+                }
+                return;
+            }
         }
 
         proxy_info_.reset(new ProxyInfo{std::move(proxy_host), proxy_port, ssl});

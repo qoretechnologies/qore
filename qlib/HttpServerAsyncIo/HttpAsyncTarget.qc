@@ -247,6 +247,10 @@ public class HttpAsyncTarget {
         after this callback has returned, without a response; the request still counts for a stop of its listener
         until then.
 
+        A target that the application deletes, also in another thread while this method runs, has no preparation to
+        cancel: the request is ended all the same, and the \c OBJECT-ALREADY-DELETED exception of the call is not
+        raised (qore#8600).
+
         @param info connection and request information passed to @ref prepareHttpRequest()
     */
     cancelPreparedHttpRequest(hash<HttpConnectionInfo> info) {
@@ -274,10 +278,12 @@ public class HttpAsyncTarget {
         HTTP/3 connection) is closed without a response (qore#7769).  The exception is then raised as the error of the handler-pool task.
 
         If the target is deleted (by another thread) after the handler-pool task of an HTTP/2 or HTTP/3 request or of
-        other work took it and before this method is called, the call raises an exception: the work then runs without
-        the target's dispatch context, as when the task finds its target deleted, so that the request is refused (503,
-        Service Unavailable; qore#8116).  An exception that this method raises for an HTTP/2 or HTTP/3 request of a
-        target that exists leaves the request without a response, and is the error of the handler-pool task.
+        other work took it, before this method is called or while it runs, the call raises an exception: the work then
+        runs without the target's dispatch context, as when the task finds its target deleted, so that the request is
+        refused (503, Service Unavailable; qore#8116), and the \c OBJECT-ALREADY-DELETED exception of a call during
+        which the target was deleted is not raised (qore#8600).  An exception that this method raises for an HTTP/2 or
+        HTTP/3 request of a target that exists leaves the request without a response, and is the error of the
+        handler-pool task.
 
         @return opaque save data to be passed to @ref restoreDispatchContext() at dispatch end
     */
@@ -291,6 +297,9 @@ public class HttpAsyncTarget {
         returns or throws.  Subclasses must restore whatever state
         @ref saveDispatchContext() captured.  The default implementation is a
         no-op.
+
+        A target that the application deletes, also in another thread while this method runs, has no dispatch context
+        to restore: the \c OBJECT-ALREADY-DELETED exception of the call is not raised (qore#8600).
 
         @param save_data whatever @ref saveDispatchContext() returned
     */

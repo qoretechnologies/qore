@@ -97,8 +97,7 @@ qclass AbstractPoolableResource [
     ns=Qore::Thread;
     vparent=Serializable;
     serializer=reinterpret_cast<q_serializer_t>(AbstractPoolableResource_serializer);
-    deserializer=AbstractPoolableResource_deserializer
-];
+    deserializer=AbstractPoolableResource_deserializer; flags=noQoreValues];
 
 //! Creates the poolable resource
 /**

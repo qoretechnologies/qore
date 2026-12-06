@@ -1623,6 +1623,12 @@ private:
     alignas(64) std::atomic<int> refs{1};
 };
 
+#ifdef DEBUG
+//! returns true if the current thread holds the lock of the registry of the data of classes (QoreClass.cpp,
+//! qore#7702): no lock that comes before it in the lock order may be taken then; debug builds only
+DLLLOCAL bool qore_data_registry_lock_held();
+#endif
+
 class qore_root_ns_private : public qore_ns_private {
     friend class qore_ns_private;
     friend class QoreNamespace;
@@ -1682,6 +1688,8 @@ protected:
         if (runtime_ns_lock->writer_tid.load(std::memory_order_acquire) == q_gettid()) {
             return false;
         }
+        // the runtime namespace lock comes before the lock of the registry of the data of classes (qore#7702)
+        assert(!qore_data_registry_lock_held());
         [[maybe_unused]] int rc = runtime_ns_lock->rwl.rdlock();
         assert(!rc);
 #ifdef DEBUG
@@ -1696,6 +1704,8 @@ protected:
         if (l->writer_tid.load(std::memory_order_acquire) == q_gettid()) {
             return false;
         }
+        // as above (qore#7702)
+        assert(!qore_data_registry_lock_held());
         [[maybe_unused]] int rc = l->rwl.rdlock();
         assert(!rc);
 #ifdef DEBUG
@@ -1751,6 +1761,8 @@ protected:
             ++runtime_ns_lock->writer_depth;
             return;
         }
+        // as for the read lock (qore#7702)
+        assert(!qore_data_registry_lock_held());
         [[maybe_unused]] int rc = runtime_ns_lock->rwl.wrlock();
         assert(!rc);
         assert(!runtime_ns_lock->writer_depth);

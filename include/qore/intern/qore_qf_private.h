@@ -43,6 +43,7 @@
 #include "qore/AbstractPollState.h"
 #include "qore/intern/QorePollCompat.h"
 #include <qore/QoreSandboxManager.h>
+#include "qore/QoreSharedObject.h"
 
 #include <algorithm>
 #include <atomic>
@@ -256,6 +257,14 @@ struct qore_qf_private {
     //! object whose path derives from it), or empty (qore#7662)
     std::string cwd_base;
     mutable QoreThreadLock m;
+    //! protects event_queue and event_arg for the registration walks (qore#7882)
+    /** Taken only briefly, inside \c m when they are changed, and alone by getValuesForCheck(), which so reads them
+        also while \c m is held across I/O (a read that blocks); no blocking call is made and no value is released
+        while it is held, and the only lock taken with it held is the event queue's (by the visitor), which a queue
+        holds only briefly.  The code that reads them with \c m held needs no other lock, as every
+        change takes \c m too.
+    */
+    mutable QoreThreadLock event_m;
     Queue* event_queue = nullptr;
     //! argument for the event queue
     QoreValue event_arg{};
@@ -295,6 +304,12 @@ struct qore_qf_private {
 #endif
     //! keeps the shift state of text in a stateful encoding between reads of characters; protected by the lock
     QoreStatefulTextDecoder decoder;
+    //! the encoding of the byte order given by a byte order mark at the start of the file in an encoding without a
+    //! byte order (ex: \c "UTF-16LE" for \c "UTF-16"), read by a line read, or nullptr (qore#8689)
+    /** Lines are read in it until the descriptor or the encoding of the file changes (see resetText()); protected by
+        the lock
+    */
+    const QoreEncoding* line_bom_enc = nullptr;
 
     DLLLOCAL qore_qf_private(const QoreEncoding* cs) : charset(cs) {
     }
@@ -428,7 +443,7 @@ struct qore_qf_private {
         unnamed_policy = false;
         unnamed_dir.clear();
         cwd_base.clear();
-        decoder.reset();
+        resetText();
         // a standard stream that the file does not own stays open
         forgetFifoEndRead(!(special_file && !owned_special));
         resetReadWait();
@@ -610,7 +625,25 @@ struct qore_qf_private {
         // dup2() will close this file descriptor
         // the descriptor now refers to the other file
         forgetFifoEndRead(true);
-        int rc = dup2(file.fd, fd);
+        int rc;
+#if defined(__linux__) && defined(O_CLOEXEC)
+        // a descriptor that is not a standard one stays close-on-exec, as the library opens its files, so that a
+        // program that the process starts does not inherit it (dup2() clears the flag; qore#8641); a standard
+        // descriptor is inherited by design
+        if (fd > STDERR_FILENO && file.fd != fd) {
+            rc = dup3(file.fd, fd, O_CLOEXEC);
+        } else {
+            rc = dup2(file.fd, fd);
+        }
+#else
+        rc = dup2(file.fd, fd);
+#ifndef _Q_WINDOWS
+        // not atomic: a program that another thread starts before the flag is set inherits the descriptor
+        if (rc != -1 && fd > STDERR_FILENO) {
+            fcntl(fd, F_SETFD, FD_CLOEXEC);
+        }
+#endif
+#endif
         // the descriptor may refer to another kind of file now, also after an error (dup2() may have closed it)
         resetReadWait();
 #ifdef DARWIN
@@ -627,8 +660,8 @@ struct qore_qf_private {
         unnamed = file.unnamed;
         unnamed_policy = file.unnamed_policy;
         unnamed_dir = file.unnamed_dir;
-        // text from the new target starts in the initial shift state
-        decoder.reset();
+        // text from the new target starts in the initial shift state, and in the byte order of its start
+        resetText();
 
         // the file now shares the open file description of the target; when a standard stream is on either side (also a
         // File whose descriptor is number 0, 1 or 2: qore#8347), the description is a standard stream's for every File
@@ -677,7 +710,7 @@ struct qore_qf_private {
             charset = cs;
         is_open = true;
         data_read = false;
-        decoder.reset();
+        resetText();
         // takes a new, unique sequence number for the descriptor (fifo_since; see qore_fifo_seq_set()): this File
         // takes only an end of a named pipe whose read in another File returned after this point, or returned just
         // before it and noted its number after it (see qore_fifo_pipe_end_read_record(); qore#8413, qore#8473).  An
@@ -1763,6 +1796,95 @@ struct qore_qf_private {
         decoder.reset();
     }
 
+    //! resets the state of the text read for a new descriptor or encoding; the lock must be held
+    /** The decoder returns to the initial shift state, and the byte order given by a byte order mark at the start of
+        the file is dropped
+    */
+    DLLLOCAL void resetText() {
+        decoder.reset();
+        line_bom_enc = nullptr;
+    }
+
+    //! returns the encoding that a line is read in; the lock must be held
+    /** A line read at the start of a file in a Unicode encoding (UTF-16, UTF-32, ...) reads a byte order mark there,
+        which is not part of the line; in an encoding without a byte order (\c "UTF-16", \c "UTF-32"), the mark gives
+        the byte order of the line and of the lines read after it, as with File::read() and StreamReader::readLine()
+        (qore#8689).  The start of the file is offset 0 of a regular file; the mark is not looked for in the data of a
+        pipe, a socket or a device.
+
+        @param xsink for the exception raised when the read of the mark is cancelled; may be nullptr
+
+        @return the encoding, or nullptr if an exception was raised
+    */
+    DLLLOCAL const QoreEncoding* getLineEncoding(ExceptionSink* xsink) {
+        size_t max_bom = q_get_bom_max_len(charset);
+        if (!max_bom || lseek(fd, 0, SEEK_CUR) != 0) {
+            return line_bom_enc ? line_bom_enc : charset;
+        }
+        struct stat sbuf;
+        if (fstat(fd, &sbuf) || !S_ISREG(sbuf.st_mode)) {
+            return line_bom_enc ? line_bom_enc : charset;
+        }
+        // the start of the file gives the byte order of the lines read in it
+        line_bom_enc = nullptr;
+        assert(max_bom <= 4);
+        char buf[4];
+        size_t len = peekStart(buf, max_bom);
+        size_t bom_len = 0;
+        const QoreEncoding* bom_enc = q_get_start_bom(charset, buf, len, bom_len);
+        if (!bom_enc) {
+            return charset;
+        }
+        // the mark is read as the first bytes of the line are (with their read events), and is not part of the line
+        char mark[4];
+        size_t read_len = 0;
+        while (read_len < bom_len) {
+            ssize_t rc = read(mark + read_len, bom_len - read_len, xsink);
+            if (rc <= 0) {
+                if (xsink && *xsink) {
+                    return nullptr;
+                }
+                // the file was truncated meanwhile: the bytes read are the line
+                lseek(fd, 0, SEEK_SET);
+                return charset;
+            }
+            read_len += rc;
+        }
+        if (bom_enc != charset) {
+            line_bom_enc = bom_enc;
+        }
+        return bom_enc;
+    }
+
+    //! copies up to \a size bytes from the start of a regular file to \a buf without reading them; the lock must be
+    //! held
+    /** The position of the file does not change, and no read event is raised
+
+        @return the number of bytes copied; 0 at the end of the file or for an error
+    */
+    DLLLOCAL size_t peekStart(char* buf, size_t size) const {
+        size_t len = 0;
+        while (len < size) {
+#ifdef _Q_WINDOWS
+            // the file is at offset 0 (see getLineEncoding()); it is returned there below
+            ssize_t rc = ::read(fd, buf + len, size - len);
+#else
+            ssize_t rc = ::pread(fd, buf + len, size - len, static_cast<off_t>(len));
+#endif
+            if (rc < 0 && errno == EINTR) {
+                continue;
+            }
+            if (rc <= 0) {
+                break;
+            }
+            len += rc;
+        }
+#ifdef _Q_WINDOWS
+        lseek(fd, 0, SEEK_SET);
+#endif
+        return len;
+    }
+
     //! reads one character of text in a stateful encoding; the lock must be held
     DLLLOCAL QoreStringNode* readDecoderChar(ExceptionSink* xsink) {
         assert(qore_encoding_private::isStateful(charset));
@@ -1845,12 +1967,12 @@ struct qore_qf_private {
         return rc == -1 ? 0 : str.release();
     }
 
-    //! returns the bytes of a character in the file's encoding as they are in the middle of text in it
+    //! returns the bytes of a character in an encoding as they are in the middle of text in it
     /** Without the bytes that iconv writes at the start of text in a stateful encoding; empty if the character
         cannot be represented in the encoding
     */
-    DLLLOCAL std::string getCharBytes(unsigned cp) const {
-        QoreString s(charset);
+    DLLLOCAL static std::string getCharBytes(const QoreEncoding* enc, unsigned cp) {
+        QoreString s(enc);
         if (s.concatUnicode(cp)) {
             return std::string();
         }
@@ -1863,21 +1985,22 @@ struct qore_qf_private {
         minimum width of more than one byte (UTF-16, UTF-32), and in a variable-width encoding whose characters can
         contain bytes that are other characters (Big5, Shift_JIS, GBK), as StreamReader::readLine() finds it
 
-        @param marker the marker, in the encoding of the file
+        @param enc the encoding of the line (see getLineEncoding())
+        @param marker the marker, in \a enc
         @param str the string read
         @param include_marker if true, the marker is included in the string
-        @param cr_marker if not empty, a carriage return in the encoding of the file that also ends the line, followed
+        @param cr_marker if not empty, a carriage return in \a enc that also ends the line, followed
         or not by the marker
         @param xsink for exceptions; may be nullptr
 
         @return 0 if data was read, -1 if no data was read (end of file) or an exception was raised
     */
-    DLLLOCAL int readUntilMarker(const std::string& marker, QoreString& str, bool include_marker, const std::string& cr_marker,
-            ExceptionSink* xsink) {
+    DLLLOCAL int readUntilMarker(const QoreEncoding* enc, const std::string& marker, QoreString& str,
+            bool include_marker, const std::string& cr_marker, ExceptionSink* xsink) {
         assert(!marker.empty());
         const bool tty = (bool)isatty(fd);
         // the line starts at a character boundary
-        QoreMarkerBoundary boundary(charset, std::max(marker.size(), cr_marker.size()));
+        QoreMarkerBoundary boundary(enc, std::max(marker.size(), cr_marker.size()));
         // true if the string ends with the given marker at a character boundary
         auto ends_with = [&str, &boundary](const std::string& m) -> bool {
             return boundary.endsWith(str.c_str(), str.size(), m.data(), m.size());
@@ -1954,7 +2077,21 @@ struct qore_qf_private {
                 // the decoder checks the text
                 rc = readDecoderLine(std::string(eol_utf8->c_str(), eol_utf8->size()), **str, incl_eol, xsink);
             } else {
-                rc = readUntilMarker(marker, **str, incl_eol, std::string(), xsink);
+                // a byte order mark at the start of the file is not part of the line, and can give its byte order
+                const QoreEncoding* enc = getLineEncoding(xsink);
+                if (!enc) {
+                    return nullptr;
+                }
+                if (enc != charset) {
+                    // the marker is converted to the byte order of the line
+                    TempEncodingHelper benc_eol(eol, enc, xsink);
+                    if (!benc_eol) {
+                        return nullptr;
+                    }
+                    marker.assign(benc_eol->c_str(), benc_eol->size());
+                    str->setEncoding(enc);
+                }
+                rc = readUntilMarker(enc, marker, **str, incl_eol, std::string(), xsink);
                 if (!rc && !*xsink && q_check_read_text(**str, encoding_errors, "ReadOnlyFile", "readLine",
                         "line read", xsink)) {
                     return nullptr;
@@ -2000,13 +2137,22 @@ struct qore_qf_private {
             return rc;
         }
 
+        // a byte order mark at the start of the file is not part of the line, and can give its byte order
+        const QoreEncoding* enc = getLineEncoding(xsink);
+        if (!enc) {
+            return -1;
+        }
+        if (enc != charset) {
+            str.setEncoding(enc);
+        }
+
         // the end-of-line characters are not single ASCII bytes in an encoding that is not ASCII-compatible
-        // (UTF-16, EBCDIC); they are searched for in the encoding of the file
-        if (!charset->isAsciiCompat()) {
-            std::string lf = getCharBytes('\n');
+        // (UTF-16, EBCDIC); they are searched for in the encoding of the line
+        if (!enc->isAsciiCompat()) {
+            std::string lf = getCharBytes(enc, '\n');
             // an encoding that cannot represent a line feed is read byte by byte below
             if (!lf.empty()) {
-                return readUntilMarker(lf, str, incl_eol, getCharBytes('\r'), xsink);
+                return readUntilMarker(enc, lf, str, incl_eol, getCharBytes(enc, '\r'), xsink);
             }
         }
 
@@ -2262,35 +2408,60 @@ struct qore_qf_private {
         return h;
     }
 
-    DLLLOCAL void setEventQueue(ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data) {
-        AutoLocker al(m);
-        if (event_queue) {
-            if (event_arg) {
-                event_arg.discard(xsink);
+    //! Sets the event queue and its argument (\a q and \a arg referenced, taken over)
+    /** @param parent the object of the file, if the caller marked \a arg and the queue for a registration
+        (qore_registered_object_mark_store()) and must store them only if the object was not registered since; then
+        \a was_registered is whether it was registered before that
+        @return 0 if stored, 1 if \a parent was registered since the caller marked the values: nothing is stored or
+        taken over, and the caller marks them again (qore#7882)
+    */
+    DLLLOCAL int setEventQueue(ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data,
+            const QoreObject* parent = nullptr, bool was_registered = true) {
+        Queue* old_queue = nullptr;
+        QoreValue old_arg;
+        {
+            AutoLocker al(m);
+            AutoLocker el(event_m);
+            if (parent && !was_registered && qore_object_is_registered(parent)) {
+                return 1;
             }
-            event_queue->deref(xsink);
+            old_queue = event_queue;
+            old_arg = event_arg;
+            event_queue = q;
+            event_arg = arg;
+            event_data = with_data;
         }
-        event_queue = q;
-        event_arg = arg;
-        event_data = with_data;
+        // the values replaced are released with no lock held
+        if (old_queue) {
+            old_arg.discard(xsink);
+            old_queue->deref(xsink);
+        }
+        return 0;
     }
 
     DLLLOCAL void cleanup(ExceptionSink* xsink) {
-        AutoLocker al(m);
-        if (event_queue) {
-            // close the file before the delete message is put on the queue
-            // the file would be closed anyway in the destructor
-            close_intern();
+        Queue* old_queue = nullptr;
+        QoreValue old_arg;
+        {
+            AutoLocker al(m);
+            if (event_queue) {
+                // close the file before the delete message is put on the queue
+                // the file would be closed anyway in the destructor
+                close_intern();
 
-            event_queue->pushAndTakeRef(getEvent(QORE_EVENT_DELETED));
+                event_queue->pushAndTakeRef(getEvent(QORE_EVENT_DELETED));
 
-            // deref and remove event queue and arg
-            if (event_arg) {
-                event_arg.discard(xsink);
+                // remove the event queue and arg, which are released with no lock held
+                AutoLocker el(event_m);
+                old_queue = event_queue;
+                old_arg = event_arg;
                 event_arg.clear();
+                event_queue = nullptr;
             }
-            event_queue->deref(xsink);
-            event_queue = nullptr;
+        }
+        if (old_queue) {
+            old_arg.discard(xsink);
+            old_queue->deref(xsink);
         }
     }
 
