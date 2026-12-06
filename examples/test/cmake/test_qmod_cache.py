@@ -3193,17 +3193,33 @@ def find_build_dir():
 
 
 def qmod_metadata_version(build_dir):
-    """The version of the AOT module metadata record of a qmod that a Qore build tree compiled, or None"""
+    """The version of the AOT module metadata record of a qmod that a Qore build tree compiled, or None
+
+    The record is read with the tool's own parser (tools/qore_qami.py), which knows every version that libqore
+    writes; a list of versions of its own here fell behind version 5 (qore#7183), so that RealQccTest was skipped
+    for every build of a current qcc."""
     for qmod in sorted((build_dir / "qlib-qmod").glob("*.qmod"))[:1]:
-        data = qmod.read_bytes()
-        pos = data.find(b"QAMI")
-        while pos >= 0:
-            if pos + 12 <= len(data):
-                version, size = struct.unpack_from("<II", data, pos + 4)
-                if pos + 12 + size <= len(data) and version in (1, 2, 3, 4):
-                    return version
-            pos = data.find(b"QAMI", pos + 1)
+        for rec in qc.qore_qami.find(qmod.read_bytes()):
+            return rec.version
     return None
+
+
+class MetadataVersionProbeTest(unittest.TestCase):
+    """qmod_metadata_version() finds the record of every version that libqore writes (qore#7183 added version 5,
+    which a list of versions of the probe's own missed, so that RealQccTest was skipped for every current build)"""
+
+    def test_every_version(self):
+        with tempfile.TemporaryDirectory(prefix="qore-qmod-cache-") as d:
+            build = Path(d)
+            q = build / "qlib-qmod"
+            q.mkdir()
+            self.assertIsNone(qmod_metadata_version(build))
+            self.assertIn(qc.QAMI_VERSION, qc.qore_qami.VERSIONS)
+            for version in qc.qore_qami.VERSIONS:
+                # a record within other bytes, as in a module's data section; a "QAMI" before it that is no record
+                (q / "A.qmod").write_bytes(b"\x7fELF..QAMI\xff\xff\xff\xff" + qc.qore_qami.encode(version, "A")
+                                           + b"\0" * 16)
+                self.assertEqual(version, qmod_metadata_version(build), "version %d" % version)
 
 
 class RealQccTest(unittest.TestCase):
@@ -3214,6 +3230,9 @@ class RealQccTest(unittest.TestCase):
         if not self.qore_build:
             self.skipTest("QORE_TEST_BUILD_DIR must name a Qore build tree with qcc and qore")
         version = qmod_metadata_version(self.qore_build)
+        if version is None and list((self.qore_build / "qlib-qmod").glob("*.qmod")):
+            # a build that compiled modules wrote records: one that the parser cannot read is a bug, never a skip
+            self.fail("no AOT module metadata record found in the qmods of %s" % self.qore_build)
         if version != qc.QAMI_VERSION:
             # the cache uses only modules with records of its version; a build of a qcc that writes another version
             # has none, and every module is uncacheable
