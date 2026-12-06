@@ -126,18 +126,27 @@ class TestDsHandler inherits DataStreamRequestHandler::AbstractDataStreamRequest
     }
 }
 
-#! Test stream handle whose cancel() closes the underlying stream and then throws (verifies catch guard)
+#! Test stream handle whose cancel() throws to test catch guards in FileLocationHandlerHttp::getBinaryStreamIntern()
 class ThrowingCancelStreamHandle inherits HttpClientIo::Http1ClientStreamHandle {
     private {
         HttpClientIo::HttpClientStreamHandle inner_pin;
+        bool fail_first_without_close;
+        int cancel_calls = 0;
     }
 
-    constructor(HttpClientIo::HttpClientStreamHandle inner)
+    constructor(HttpClientIo::HttpClientStreamHandle inner, bool fail_first_without_close = False)
             : Http1ClientStreamHandle(cast<HttpClientIo::Http1ClientConnection>(inner.getConnection())) {
         inner_pin = inner;
+        self.fail_first_without_close = fail_first_without_close;
     }
 
     nothing cancel() {
+        ++cancel_calls;
+        if (fail_first_without_close && cancel_calls == 1) {
+            # Leave the stream open on the first cancel() call (e.g. error_stream destructor) so the
+            # caller's catch block must perform the actual close on the second cancel() call.
+            throw "TEST-CANCEL-ERROR", "simulated first cancel() failure before close";
+        }
         Http1ClientStreamHandle::cancel();
         throw "TEST-CANCEL-ERROR", "simulated cancel() failure";
     }
@@ -145,14 +154,20 @@ class ThrowingCancelStreamHandle inherits HttpClientIo::Http1ClientStreamHandle 
 
 #! Test manager returning ThrowingCancelStreamHandle from acquireStream()
 class ThrowingCancelManager inherits HttpClientIo::HttpClientConnectionManager {
-    constructor(*hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    private {
+        bool fail_first_without_close;
+    }
+
+    constructor(*hash<HttpClientConnectionManagerOptions> opts, bool fail_first_without_close = False)
+            : HttpClientConnectionManager(opts) {
+        self.fail_first_without_close = fail_first_without_close;
     }
 
     HttpClientIo::HttpClientStreamHandle acquireStream(string url, *bool non_blocking, *timeout timeout_ms,
             *reference<bool> expired_before_wait) {
         HttpClientIo::HttpClientStreamHandle h = HttpClientConnectionManager::acquireStream(
             url, non_blocking, timeout_ms, \expired_before_wait);
-        return new ThrowingCancelStreamHandle(h);
+        return new ThrowingCancelStreamHandle(h, fail_first_without_close);
     }
 }
 
@@ -574,8 +589,9 @@ class HttpClientStreamHandleContentEncodingTest inherits QUnit::Test {
                 "bound FileLocationHandlerHttp closes keep-alive socket on non-2xx truncated error body");
         }
 
-        # 8. Bound FileLocationHandlerHttp when resp.stream.cancel() throws on ENCODING-ERROR (catch #2):
-        #    original ENCODING-ERROR is preserved and socket is closed
+        # 8. Bound FileLocationHandlerHttp when resp.stream.cancel() throws in catch #2 (ENCODING-ERROR):
+        #    proves the try/catch guard preserves ENCODING-ERROR rather than letting TEST-CANCEL-ERROR escape
+        #    (the test hook itself closes the underlying stream before throwing)
         {
             ThrowingCancelManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
             on_exit mgr.closeAll();
@@ -587,13 +603,15 @@ class HttpClientStreamHandleContentEncodingTest inherits QUnit::Test {
                 h.getBinaryStream("http", "/ka-bound-cancel-throws");
             });
             assertEq("SOCKET-CLOSED", d.get(HangGuard),
-                "bound FileLocationHandlerHttp preserves ENCODING-ERROR and closes socket when cancel() throws");
+                "bound FileLocationHandlerHttp preserves ENCODING-ERROR when catch #2 cancel() throws");
         }
 
-        # 9. Bound FileLocationHandlerHttp when resp.stream.cancel() throws on non-2xx error status (catch #1):
-        #    original HTTP-CLIENT-RECEIVE-ERROR is preserved and socket is closed
+        # 9. Bound FileLocationHandlerHttp when error_stream's destructor cancel() fails without closing,
+        #    leaving the stream open on entry to catch #1 (non-2xx error status): proves catch #1's guarded
+        #    resp.stream.cancel() both closes the still-open stream (kills m10) and preserves
+        #    HTTP-CLIENT-RECEIVE-ERROR when the second cancel() throws (kills m14b)
         {
-            ThrowingCancelManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+            ThrowingCancelManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"}, True);
             on_exit mgr.closeAll();
             AbstractFileLocationHandler h = FileLocationHandler::getHttpHandlerForClient(mgr, base);
             binary err_chunk = binary(strmul("E", 64 * 1024));
@@ -604,7 +622,7 @@ class HttpClientStreamHandleContentEncodingTest inherits QUnit::Test {
                 h.getBinaryStream("http", "/ka-bound-500-cancel-throws");
             });
             assertEq("SOCKET-CLOSED", d.get(HangGuard),
-                "bound FileLocationHandlerHttp preserves HTTP-CLIENT-RECEIVE-ERROR and closes socket when cancel() throws");
+                "bound FileLocationHandlerHttp catch #1 closes open stream and preserves HTTP-CLIENT-RECEIVE-ERROR");
         }
     }
 
