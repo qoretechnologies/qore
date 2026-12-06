@@ -47,7 +47,8 @@ Environment (read by "exec"; never part of a key):
 - QORE_QMOD_CACHE_READONLY=1: look modules up but store nothing
 - QORE_QMOD_CACHE_AUDIT=<rate>[:<seed>]: on a hit, also compile a sample of the modules (a rate from 0 to 1 of
   them, chosen by their key and the seed) and fail the build unless qcc writes the same module byte for byte; a
-  failure quarantines the cache the job writes to
+  failure quarantines the cache the job writes to, and no other job of the same build stores a module after it
+  (qore#8707)
 - QORE_QMOD_CACHE_VERIFY_KEY=<key>: the Ed25519 public key (a file or PEM text); only entries signed with the
   private key are used, and the job writes nothing unless QORE_QMOD_CACHE_SIGN_AFTER_BUILD is set
 - QORE_QMOD_CACHE_SIGN_AFTER_BUILD=1: with the public key, store the entries unsigned; "sign" signs them after the
@@ -751,6 +752,12 @@ def compute_context(source_dir, build_dir, qcc, inputs, env=None):
 
 
 def cmd_context(args):
+    # a new build: the taint of the previous one ends (qore#8707); a taint that cannot be removed only keeps the jobs
+    # of this build from storing
+    try:
+        clear_build_taint(os.path.abspath(args.build_dir))
+    except OSError as e:
+        log("the taint of the build tree %s could not be removed: %s: %s" % (args.build_dir, e.__class__.__name__, e))
     ctx = compute_context(os.path.abspath(args.source_dir), os.path.abspath(args.build_dir), args.qcc,
                           [os.path.abspath(p) for p in args.input])
     data = (json.dumps(ctx, sort_keys=True, indent=1) + "\n").encode("utf-8")
@@ -1746,6 +1753,85 @@ class Cache:
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# the taint of a build (qore#8707)
+#
+# A failed audit or a key collision shows that the cache key misses an input of qcc.  The cache the job writes to is
+# quarantined, but the other jobs of the same build compile with the same input missing from their keys: a job that
+# stored after the quarantine would put a module that the next build cannot trust into the cache that replaces it.
+# So the failing job marks the build tree as tainted, and no job of that build stores a module after it.
+#
+# The mark and every store are serialized by a lock file in the build tree: a store checks the mark and writes its
+# entry under a shared lock; the failing job takes the lock exclusively, then writes the mark, then quarantines the
+# cache, and releases it.  A store that holds the lock before the failing job takes it ends before the mark is
+# written and the cache is quarantined, so its entry goes with the quarantined cache; a store that takes the lock
+# after it finds the mark and stores nothing.  There is no window between the two.  The "context" command, which the
+# build runs before any qmod, removes the mark: a build tree is tainted only for the build that found the hole.
+
+def build_taint_path(build_dir):
+    return os.path.join(build_dir, "qmod-cache-tainted")
+
+
+class BuildLock:
+    """The lock of a build tree's taint (see above): shared for a store, exclusive for a taint and for its removal"""
+
+    def __init__(self, build_dir, exclusive):
+        self.path = build_taint_path(build_dir) + ".lock"
+        self.exclusive = exclusive
+        self.fd = None
+
+    def __enter__(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | O_CLOEXEC, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX if self.exclusive else fcntl.LOCK_SH)
+        except BaseException:
+            os.close(fd)
+            raise
+        self.fd = fd
+        return self
+
+    def __exit__(self, *exc):
+        os.close(self.fd)
+        self.fd = None
+        return False
+
+
+def build_taint(build_dir):
+    """The reason a build tree is tainted, or None; call with its BuildLock held"""
+    try:
+        with open(build_taint_path(build_dir), "r", encoding="utf-8", errors="replace") as f:
+            return f.read().strip() or "tainted"
+    except FileNotFoundError:
+        return None
+
+
+def taint_build(build_dir, reason, then=None):
+    """Marks a build tree as tainted and then calls @p then (the quarantine), with its BuildLock held exclusively;
+    returns what @p then returns
+
+    @p then is called under the lock even if the mark cannot be written (a full disk), so that the stores that waited
+    for the lock still go with the quarantined cache; an OSError opening the lock is raised before anything is done
+    """
+    with BuildLock(build_dir, True):
+        try:
+            atomic_write(build_taint_path(build_dir), (reason + "\n").encode("utf-8"))
+        except OSError as e:
+            log("the build tree %s could not be marked: %s: %s" % (build_dir, e.__class__.__name__, e))
+        return then() if then else None
+
+
+def clear_build_taint(build_dir):
+    """Removes the taint of a build tree at the start of a build"""
+    if not os.path.lexists(build_taint_path(build_dir)):
+        return
+    with BuildLock(build_dir, True):
+        try:
+            os.unlink(build_taint_path(build_dir))
+        except FileNotFoundError:
+            pass
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # exec
 
 def parse_qcc_argv(argv):
@@ -2142,14 +2228,26 @@ def cmd_exec(args):
         return 0
     stored = ""
     if not disabled and not readonly:
+        collision = None
         try:
-            cache.store(mod.base, key, entry, mod.files(), mod.signer, allow_unsigned=mod.sign_after_build)
-            stored = "; stored" + (" (signed after the build)" if mod.sign_after_build else "")
-        except KeyCollision as e:
-            return fail_key_hole(mod, cache, False, "KEY COLLISION: %s" % e)
+            # (see "the taint of a build": the check and the store under the shared lock)
+            with BuildLock(mod.build_dir, False):
+                taint = build_taint(mod.build_dir)
+                if taint:
+                    stored = "; not stored: a job of this build found that the cache key misses an input (%s)" % taint
+                else:
+                    try:
+                        cache.store(mod.base, key, entry, mod.files(), mod.signer,
+                                    allow_unsigned=mod.sign_after_build)
+                        stored = "; stored" + (" (signed after the build)" if mod.sign_after_build else "")
+                    except KeyCollision as e:
+                        # (handled once the shared lock is released, as the taint takes it exclusively)
+                        collision = e
         except Exception as e:
             # whatever the cache holds, a store that fails leaves the compiled module, never a failed build
             stored = "; not stored: %s: %s" % (e.__class__.__name__, e)
+        if collision is not None:
+            return fail_key_hole(mod, cache, False, "KEY COLLISION: %s" % collision)
     log("miss %s (%s)%s" % (mod.name, reason, stored))
     mod.sidecar("miss", key, entry, stored=stored.startswith("; stored"))
     write_index(mod.build_dir, mod.source_root, mod.out, key)
@@ -2162,8 +2260,14 @@ def fail_key_hole(mod, cache, readonly, msg):
     writes to is quarantined first, so that no later job reuses its entries (a cache of another trust level is left to
     its own jobs, whose audits find the same)."""
     log(msg)
+    # no other job of this build stores after this one (qore#8707); the build tree is tainted, whichever cache the
+    # entry came from, as the jobs of this build compute their keys the same way
+    try:
+        moved = taint_build(mod.build_dir, msg, None if readonly else cache.quarantine)
+    except OSError as e:
+        log("the build tree %s could not be marked: %s: %s" % (mod.build_dir, e.__class__.__name__, e))
+        moved = None if readonly else cache.quarantine()
     if not readonly:
-        moved = cache.quarantine()
         log("quarantined the cache %s%s: every module will be compiled again" % (
             cache.root, " to %s" % moved if moved else " (failed)"))
     try:

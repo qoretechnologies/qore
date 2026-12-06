@@ -212,6 +212,27 @@ once, so that no later job reuses an entry of it (the next build is cold), and a
 no job can still be reading it.  Removing only the entry that was audited would leave the others that the same hole
 let in.  A cache of another trust level that the job only reads is left to its own jobs, whose audits find the same.
 
+The other jobs of the same build compute their keys with the same input missing, so none of them stores a module
+after the hole was found (qore#8707): in a parallel build, a job that found no entry once the cache was quarantined
+would otherwise compile the module and store it in the cache that replaces it, and the next build would reuse it.  The
+failing job marks the build tree as tainted (`<build>/qmod-cache-tainted`, whichever cache the entry came from), and
+a store checks the mark and writes its entry under a shared lock on `<build>/qmod-cache-tainted.lock`, which the
+failing job holds exclusively while it writes the mark and quarantines the cache.  A store that held the lock first
+ends before the quarantine, so its entry goes with the quarantined cache; a store that takes it later finds the mark
+and stores nothing: there is no window between the two.  The `context` command, which runs at the start of every
+build before any qmod, removes the mark, so the taint is that build's only.  A tombstone in the cache, refusing the
+stores of the same build context, was not chosen: it would also refuse other build trees, and keep refusing until the
+context changed, which an input that the key misses (an environment variable, for example) does not change.
+
+The taint covers the jobs of the one build tree, until its next build: other build trees that share the cache, and
+the next build of this tree, store with the same hole until it is found and added to the key (the audit that finds it
+again quarantines again).  A marked tree whose lock or mark cannot be written does not store; if the mark alone cannot
+be written, the cache is still quarantined under the lock, and the later stores of the build can go to the cache that
+replaces it.  With the Makefile generator, make runs each goal of one invocation in a make of its own, and each runs
+`context`: `make -k <goal> <goal>` after a failed audit removes the mark before the second goal's jobs (Ninja, and a
+make of one goal, run it once).  Two builds that run at the same time in one tree are not supported: the second's
+`context` removes the first's mark.
+
 A quarantined entry cannot be replayed: the cache has an epoch (`<root>/epoch`, a random value made when its first
 entry is stored), every entry carries it and its signature covers it, and an entry of another epoch is invalid.  The
 quarantine moves the epoch with the directory, so the cache that replaces it gets a new one, and an entry of the

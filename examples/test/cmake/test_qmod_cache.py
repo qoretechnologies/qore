@@ -17,8 +17,10 @@
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
+import contextlib
 import errno
 import fcntl
+import io
 import importlib.util
 import json
 import os
@@ -1316,9 +1318,112 @@ if (here / "slow.txt").exists():
     time.sleep(0.05)
     for p in own:
         p.write_text(p.read_text() + "#\n")
+# a parallel build in which the compile of Other ends only after the job of Base's audit ended (order.fifo, qore#8707):
+# the audit compile of Base sends the process ID of its job (the cache tool) through the FIFO, and the compile of Other
+# waits for that process to end
+# (each wait is bounded, so that a regression fails the build instead of hanging it)
+order = here / "order.fifo"
+if order.exists():
+    import errno, select, signal
+    if out.stem == "Base" and "qmod-cache-audit" in str(out):
+        try:
+            fd = os.open(str(order), os.O_WRONLY | os.O_NONBLOCK)
+        except OSError as e:
+            if e.errno != errno.ENXIO:
+                raise
+            # Other's compile has not opened the FIFO yet: wait for it
+            signal.alarm(120)
+            fd = os.open(str(order), os.O_WRONLY)
+            signal.alarm(0)
+        os.write(fd, str(os.getppid()).encode())
+        os.close(fd)
+    elif out.stem == "Other" and "qmod-cache-audit" not in str(out):
+        fd = os.open(str(order), os.O_RDONLY | os.O_NONBLOCK)
+        if not select.select([fd], [], [], 120)[0]:
+            sys.exit("order.fifo: Base's audit did not send its job's process ID")
+        pid = int(os.read(fd, 64))
+        os.close(fd)
+        try:
+            pfd = os.pidfd_open(pid)
+        except ProcessLookupError:
+            pfd = None
+        if pfd is not None:
+            # (a pidfd is readable once the process has ended)
+            if not select.select([pfd], [], [], 120)[0]:
+                sys.exit("order.fifo: the job of Base's audit did not end")
+            os.close(pfd)
 with open(here / "compiles.log", "a") as log:
     log.write(out.stem + "\n")
 '''
+
+
+class BuildTaintTest(unittest.TestCase):
+    """The taint of a build tree whose job found that the cache key misses an input (qore#8707)"""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory(prefix="qore-qmod-cache-")
+        self.addCleanup(d.cleanup)
+        self.dir = Path(d.name)
+        self.build = self.dir / "build"
+        self.build.mkdir()
+
+    def test_taint_and_clear(self):
+        self.assertIsNone(qc.build_taint(str(self.build)))
+        calls = []
+
+        def then():
+            # the mark is written before the quarantine, under the exclusive lock
+            calls.append(qc.build_taint(str(self.build)))
+            fd = os.open(qc.build_taint_path(str(self.build)) + ".lock", os.O_RDWR)
+            try:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            finally:
+                os.close(fd)
+            return "moved"
+        self.assertEqual("moved", qc.taint_build(str(self.build), "AUDIT FAILED: x", then))
+        self.assertEqual(["AUDIT FAILED: x"], calls)
+        self.assertEqual("AUDIT FAILED: x", qc.build_taint(str(self.build)))
+        qc.clear_build_taint(str(self.build))
+        self.assertIsNone(qc.build_taint(str(self.build)))
+        # nothing to remove
+        qc.clear_build_taint(str(self.build))
+
+    def test_store_lock_excludes_the_taint(self):
+        """A store's shared lock keeps the taint (exclusive) out until the store ends, and stores share it"""
+        with qc.BuildLock(str(self.build), False):
+            with qc.BuildLock(str(self.build), False):
+                fd = os.open(qc.build_taint_path(str(self.build)) + ".lock", os.O_RDWR)
+                try:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally:
+                    os.close(fd)
+        fd = os.open(qc.build_taint_path(str(self.build)) + ".lock", os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+
+    def test_key_hole_taints_the_build(self):
+        """fail_key_hole() taints the build tree, and quarantines only a cache that the job writes to"""
+        class Mod:
+            build_dir = str(self.build)
+
+            def sidecar(self, *args, **kwargs):
+                pass
+        cache = qc.Cache(str(self.dir / "cache"))
+        os.makedirs(cache.root)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(1, qc.fail_key_hole(Mod(), cache, True, "AUDIT FAILED: read-only"))
+        self.assertEqual("AUDIT FAILED: read-only", qc.build_taint(str(self.build)))
+        self.assertTrue(os.path.isdir(cache.root))
+        qc.clear_build_taint(str(self.build))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(1, qc.fail_key_hole(Mod(), cache, False, "KEY COLLISION: y"))
+        self.assertEqual("KEY COLLISION: y", qc.build_taint(str(self.build)))
+        self.assertFalse(os.path.exists(cache.root))
+        self.assertEqual(1, len(list((self.dir / "cache").glob(qc.SCHEMA + ".quarantine.*"))))
 
 
 class SharedLibraryTest(unittest.TestCase):
@@ -2236,15 +2341,59 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         with open(str(self.qmod("Top")) + qc.SIDECAR_SUFFIX) as f:
             self.assertEqual("uncacheable", json.load(f)["origin"])
 
-    def test_failed_audit_quarantines_the_cache(self):
+    def failed_audit(self, makeflags, ordered=False):
+        """A build whose audit fails, then the next one, with the given MAKEFLAGS; returns the output of the first
+
+        With @p ordered, Other, changed so that it is compiled, is stored only after the job of Base's audit ended
+        (order.fifo in the stand-in for qcc)
+        """
         self.build_all()
         (self.source / "nondeterministic.txt").write_text("1")
-        self.build_all(env={"QORE_QMOD_CACHE_AUDIT": "1"}, expect_rc=None)
-        self.assertIn("AUDIT FAILED", self.output)
-        self.assertIn("quarantined the cache", self.output)
-        # the next build reuses nothing of the cache whose key missed an input
+        if ordered:
+            other = self.source / "qlib" / "Other.qm"
+            other.write_text(other.read_text() + "# changed\n")
+            os.mkfifo(str(self.source / "order.fifo"))
+        self.build_all(env={"QORE_QMOD_CACHE_AUDIT": "1", "MAKEFLAGS": makeflags}, expect_rc=None)
+        output = self.output
+        if ordered:
+            (self.source / "order.fifo").unlink()
+            # Other was compiled while Base's audit ran, and stored after its job ended
+            self.assertIn("miss Other", output)
+            self.assertLess(output.index("quarantined the cache"), output.index("miss Other"))
+        self.assertIn("AUDIT FAILED", output)
+        self.assertIn("quarantined the cache", output)
+        # the build tree is tainted
+        self.assertIn("AUDIT FAILED: the audit compile of 'Base'", (self.build / "qmod-cache-tainted").read_text())
+        # its next build removes the mark and stores again: the taint was the failed build's only (Other, compiled
+        # by the failed build, is up to date in this tree)
         (self.source / "nondeterministic.txt").unlink()
-        self.assertEqual(["Base", "Mid", "Other", "Top"], self.build_all())
+        compiled = self.build_all(fresh=False, env={"MAKEFLAGS": makeflags})
+        self.assertIn("Base", compiled)
+        self.assertNotIn("Other", compiled)
+        self.assertFalse((self.build / "qmod-cache-tainted").exists())
+        self.assertIn("miss Base (no entry); stored", self.output)
+        # a new build tree reuses nothing that the failed build stored after the quarantine: Other, which a job of
+        # the failed build compiled after it, is compiled again (qore#8707)
+        self.assertEqual(["Other"], self.build_all(env={"MAKEFLAGS": makeflags}))
+        self.assertEqual("miss", self.origins()["Other"])
+        self.assertEqual([], self.build_all(env={"MAKEFLAGS": makeflags}))
+        self.assertEqual({"Base": "hit", "Mid": "hit", "Top": "hit", "Other": "hit"}, self.origins())
+        return output
+
+    def test_failed_audit_taints_the_build(self):
+        """The jobs of a build whose audit failed store nothing after it (qore#8707): with make -k, Other, which does
+        not depend on Base, is compiled after Base's audit failed, and is not stored"""
+        output = self.failed_audit("-k")
+        self.assertIn("miss Other (no entry); not stored: a job of this build found that the cache key misses an "
+                      "input (AUDIT FAILED: the audit compile of 'Base'", " ".join(output.split()))
+
+    def test_failed_audit_quarantines_the_cache(self):
+        if not hasattr(os, "pidfd_open"):
+            self.skipTest("the order of the jobs needs os.pidfd_open()")
+        # a parallel build, in which another job stores after the quarantine (qore#8707)
+        output = self.failed_audit("-j8", ordered=True)
+        self.assertIn("miss Other (no entry); not stored: a job of this build found that the cache key misses an "
+                      "input", " ".join(output.split()))
         # a prune keeps a quarantined cache while a job can still be reading it, however old the directory's
         # modification time (a rename does not change it)
         quarantined = list(self.cache.glob(qc.SCHEMA + ".quarantine.*"))
