@@ -292,6 +292,12 @@ struct qore_qf_private {
 #endif
     //! keeps the shift state of text in a stateful encoding between reads of characters; protected by the lock
     QoreStatefulTextDecoder decoder;
+    //! the encoding of the byte order given by a byte order mark at the start of the file in an encoding without a
+    //! byte order (ex: \c "UTF-16LE" for \c "UTF-16"), read by a line read, or nullptr (qore#8689)
+    /** Lines are read in it until the descriptor or the encoding of the file changes (see resetText()); protected by
+        the lock
+    */
+    const QoreEncoding* line_bom_enc = nullptr;
 
     DLLLOCAL qore_qf_private(const QoreEncoding* cs) : charset(cs) {
     }
@@ -386,7 +392,7 @@ struct qore_qf_private {
         unnamed_policy = false;
         unnamed_dir.clear();
         cwd_base.clear();
-        decoder.reset();
+        resetText();
         // a standard stream that the file does not own stays open
         forgetFifoEndRead(!(special_file && !owned_special));
         resetReadWait();
@@ -585,8 +591,8 @@ struct qore_qf_private {
         unnamed = file.unnamed;
         unnamed_policy = file.unnamed_policy;
         unnamed_dir = file.unnamed_dir;
-        // text from the new target starts in the initial shift state
-        decoder.reset();
+        // text from the new target starts in the initial shift state, and in the byte order of its start
+        resetText();
 
         // the file now shares the open file description of the target; when a standard stream is on either side (also a
         // File whose descriptor is number 0, 1 or 2: qore#8347), the description is a standard stream's for every File
@@ -634,7 +640,7 @@ struct qore_qf_private {
         if (cs)
             charset = cs;
         is_open = true;
-        decoder.reset();
+        resetText();
         // takes a new, unique sequence number for the descriptor (fifo_since; see qore_fifo_seq_set()): this File
         // takes only an end of a named pipe whose read in another File returned after this point, or returned just
         // before it and noted its number after it (see qore_fifo_pipe_end_read_record(); qore#8413, qore#8473).  An
@@ -1713,6 +1719,57 @@ struct qore_qf_private {
         decoder.reset();
     }
 
+    //! resets the state of the text read for a new descriptor or encoding; the lock must be held
+    /** The decoder returns to the initial shift state, and the byte order given by a byte order mark at the start of
+        the file is dropped
+    */
+    DLLLOCAL void resetText() {
+        decoder.reset();
+        line_bom_enc = nullptr;
+    }
+
+    //! returns the encoding that a line is read in; the lock must be held
+    /** A line read at the start of a file in a Unicode encoding (UTF-16, UTF-32, ...) reads a byte order mark there,
+        which is not part of the line; in an encoding without a byte order (\c "UTF-16", \c "UTF-32"), the mark gives
+        the byte order of the line and of the lines read after it, as with File::read() and StreamReader::readLine()
+        (qore#8689).  The start of the file is where a file that can be positioned is at offset 0.
+
+        @param xsink for the exception raised when the read of the start of the file is cancelled; may be nullptr
+
+        @return the encoding, or nullptr if an exception was raised
+    */
+    DLLLOCAL const QoreEncoding* getLineEncoding(ExceptionSink* xsink) {
+        size_t max_bom = q_get_bom_max_len(charset);
+        if (!max_bom || lseek(fd, 0, SEEK_CUR) != 0) {
+            return line_bom_enc ? line_bom_enc : charset;
+        }
+        // the start of the file gives the byte order of the lines read in it
+        line_bom_enc = nullptr;
+        assert(max_bom <= 4);
+        char buf[4];
+        size_t len = 0;
+        while (len < max_bom) {
+            ssize_t rc = read(buf + len, max_bom - len, xsink);
+            if (rc <= 0) {
+                if (xsink && *xsink) {
+                    return nullptr;
+                }
+                break;
+            }
+            len += rc;
+        }
+        size_t bom_len = 0;
+        const QoreEncoding* bom_enc = q_get_start_bom(charset, buf, len, bom_len);
+        // the bytes after the mark are part of the line
+        if (len > bom_len) {
+            lseek(fd, -static_cast<off_t>(len - bom_len), SEEK_CUR);
+        }
+        if (bom_enc && bom_enc != charset) {
+            line_bom_enc = bom_enc;
+        }
+        return line_bom_enc ? line_bom_enc : charset;
+    }
+
     //! reads one character of text in a stateful encoding; the lock must be held
     DLLLOCAL QoreStringNode* readDecoderChar(ExceptionSink* xsink) {
         assert(qore_encoding_private::isStateful(charset));
@@ -1795,12 +1852,12 @@ struct qore_qf_private {
         return rc == -1 ? 0 : str.release();
     }
 
-    //! returns the bytes of a character in the file's encoding as they are in the middle of text in it
+    //! returns the bytes of a character in an encoding as they are in the middle of text in it
     /** Without the bytes that iconv writes at the start of text in a stateful encoding; empty if the character
         cannot be represented in the encoding
     */
-    DLLLOCAL std::string getCharBytes(unsigned cp) const {
-        QoreString s(charset);
+    DLLLOCAL static std::string getCharBytes(const QoreEncoding* enc, unsigned cp) {
+        QoreString s(enc);
         if (s.concatUnicode(cp)) {
             return std::string();
         }
@@ -1813,21 +1870,22 @@ struct qore_qf_private {
         minimum width of more than one byte (UTF-16, UTF-32), and in a variable-width encoding whose characters can
         contain bytes that are other characters (Big5, Shift_JIS, GBK), as StreamReader::readLine() finds it
 
-        @param marker the marker, in the encoding of the file
+        @param enc the encoding of the line (see getLineEncoding())
+        @param marker the marker, in \a enc
         @param str the string read
         @param include_marker if true, the marker is included in the string
-        @param cr_marker if not empty, a carriage return in the encoding of the file that also ends the line, followed
+        @param cr_marker if not empty, a carriage return in \a enc that also ends the line, followed
         or not by the marker
         @param xsink for exceptions; may be nullptr
 
         @return 0 if data was read, -1 if no data was read (end of file) or an exception was raised
     */
-    DLLLOCAL int readUntilMarker(const std::string& marker, QoreString& str, bool include_marker, const std::string& cr_marker,
-            ExceptionSink* xsink) {
+    DLLLOCAL int readUntilMarker(const QoreEncoding* enc, const std::string& marker, QoreString& str,
+            bool include_marker, const std::string& cr_marker, ExceptionSink* xsink) {
         assert(!marker.empty());
         const bool tty = (bool)isatty(fd);
         // the line starts at a character boundary
-        QoreMarkerBoundary boundary(charset, std::max(marker.size(), cr_marker.size()));
+        QoreMarkerBoundary boundary(enc, std::max(marker.size(), cr_marker.size()));
         // true if the string ends with the given marker at a character boundary
         auto ends_with = [&str, &boundary](const std::string& m) -> bool {
             return boundary.endsWith(str.c_str(), str.size(), m.data(), m.size());
@@ -1903,7 +1961,21 @@ struct qore_qf_private {
                 // the decoder checks the text
                 rc = readDecoderLine(std::string(eol_utf8->c_str(), eol_utf8->size()), **str, incl_eol, xsink);
             } else {
-                rc = readUntilMarker(marker, **str, incl_eol, std::string(), xsink);
+                // a byte order mark at the start of the file is not part of the line, and can give its byte order
+                const QoreEncoding* enc = getLineEncoding(xsink);
+                if (!enc) {
+                    return nullptr;
+                }
+                if (enc != charset) {
+                    // the marker is converted to the byte order of the line
+                    TempEncodingHelper benc_eol(eol, enc, xsink);
+                    if (!benc_eol) {
+                        return nullptr;
+                    }
+                    marker.assign(benc_eol->c_str(), benc_eol->size());
+                    str->setEncoding(enc);
+                }
+                rc = readUntilMarker(enc, marker, **str, incl_eol, std::string(), xsink);
                 if (!rc && !*xsink && q_check_read_text(**str, encoding_errors, "ReadOnlyFile", "readLine",
                         "line read", xsink)) {
                     return nullptr;
@@ -1948,13 +2020,22 @@ struct qore_qf_private {
             return rc;
         }
 
+        // a byte order mark at the start of the file is not part of the line, and can give its byte order
+        const QoreEncoding* enc = getLineEncoding(xsink);
+        if (!enc) {
+            return -1;
+        }
+        if (enc != charset) {
+            str.setEncoding(enc);
+        }
+
         // the end-of-line characters are not single ASCII bytes in an encoding that is not ASCII-compatible
-        // (UTF-16, EBCDIC); they are searched for in the encoding of the file
-        if (!charset->isAsciiCompat()) {
-            std::string lf = getCharBytes('\n');
+        // (UTF-16, EBCDIC); they are searched for in the encoding of the line
+        if (!enc->isAsciiCompat()) {
+            std::string lf = getCharBytes(enc, '\n');
             // an encoding that cannot represent a line feed is read byte by byte below
             if (!lf.empty()) {
-                return readUntilMarker(lf, str, incl_eol, getCharBytes('\r'), xsink);
+                return readUntilMarker(enc, lf, str, incl_eol, getCharBytes(enc, '\r'), xsink);
             }
         }
 

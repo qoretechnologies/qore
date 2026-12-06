@@ -1,0 +1,233 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - File reads and positioning of regular files in UTF-16 and UTF-32 through iconv
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+#! File::readLine() reads a byte order mark at the start of a file in a Unicode encoding (qore#8689)
+/** The mark is not part of the first line, and in an encoding without a byte order (\c "UTF-16", \c "UTF-32"), it
+    gives the byte order of the lines read, as with File::read() and StreamReader::readLine().
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class ReadLineBomTest
+
+class ReadLineBomTest inherits QUnit::Test {
+    public {
+        #! the lines of the files, with each kind of end of line
+        const Text = "AB\nçd\r\n€\rz";
+        #! the lines of Text without their ends
+        const Lines = ("AB", "çd", "€", "z");
+        #! the lines of Text with their ends
+        const LinesEol = ("AB\n", "çd\r\n", "€\r", "z");
+
+        #! the encoding of the file, the byte order mark, the form of the text, and the encoding of the lines read
+        const BomCases = (
+            ("UTF-16", <fffe>, "UTF-16LE", "UTF-16LE"),
+            ("UTF-16", <feff>, "UTF-16BE", "UTF-16BE"),
+            ("UTF-16LE", <fffe>, "UTF-16LE", "UTF-16LE"),
+            ("UTF-16BE", <feff>, "UTF-16BE", "UTF-16BE"),
+            ("UTF-32", <fffe0000>, "UTF-32LE", "UTF-32LE"),
+            ("UTF-32", <0000feff>, "UTF-32BE", "UTF-32BE"),
+            ("UTF-32LE", <fffe0000>, "UTF-32LE", "UTF-32LE"),
+            ("UTF-32BE", <0000feff>, "UTF-32BE", "UTF-32BE"),
+        );
+    }
+
+    private {
+        TmpDir tmp("readline-bom-");
+        int n = 0;
+    }
+
+    constructor() : Test("File::readLine() byte order mark", "1.0", \ARGV) {
+        addTestCase("a byte order mark at the start of the file", \bomLines());
+        addTestCase("a line read with a marker", \markerLines());
+        addTestCase("the same text as File::read() and StreamReader::readLine()", \parity());
+        addTestCase("positioning keeps the byte order", \positioning());
+        addTestCase("a new encoding or descriptor drops the byte order", \reset());
+        addTestCase("files without text after the mark", \shortFiles());
+        addTestCase("a mark after the start is a character", \notAtStart());
+        set_return_value(main());
+    }
+
+    #! writes a file with the given bytes and returns its path
+    private string writeFile(binary data) {
+        string path = tmp.path + DirSep + sprintf("f%d.txt", ++n);
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        f.write(data);
+        f.close();
+        return path;
+    }
+
+    #! returns the bytes of a case's file
+    private static binary caseData(list<auto> c, string text = Text) {
+        return c[1] + binary(convert_encoding(text, c[2]));
+    }
+
+    #! reads all lines of a file, checking the encoding of each, and returns them in UTF-8
+    private list<string> readLines(ReadOnlyFile f, string enc, bool incl_eol, *string eol, string label) {
+        list<string> rv = ();
+        while (exists (*string line = f.readLine(incl_eol, eol))) {
+            assertEq(enc, line.encoding(), label + ": encoding of line " + (rv.size() + 1));
+            rv += convert_encoding(line, "UTF-8");
+        }
+        return rv;
+    }
+
+    bomLines() {
+        foreach list<auto> c in (BomCases) {
+            string path = writeFile(caseData(c));
+            string label = sprintf("%s file with a %s mark", c[0], c[2]);
+            foreach bool incl_eol in ((False, True)) {
+                File f();
+                f.open2(path, O_RDONLY, 0, c[0]);
+                assertEq(incl_eol ? LinesEol : Lines, readLines(f, c[3], incl_eol, NOTHING, label),
+                    sprintf("%s (include_eol: %y)", label, incl_eol));
+            }
+            # ReadOnlyFile shares the implementation
+            ReadOnlyFile rf(path, c[0]);
+            assertEq(Lines, readLines(rf, c[3], False, NOTHING, label + " (ReadOnlyFile)"));
+        }
+    }
+
+    markerLines() {
+        foreach list<auto> c in (BomCases) {
+            string path = writeFile(caseData(c, "AB--çd--z"));
+            string label = sprintf("%s file with a %s mark", c[0], c[2]);
+            File f();
+            f.open2(path, O_RDONLY, 0, c[0]);
+            assertEq(("AB", "çd", "z"), readLines(f, c[3], False, "--", label + " (marker --)"));
+            # a marker in another encoding is converted to the byte order of the file
+            path = writeFile(caseData(c, "AB\nçd\nz"));
+            f.open2(path, O_RDONLY, 0, c[0]);
+            assertEq(("AB\n", "çd\n", "z"), readLines(f, c[3], True, convert_encoding("\n", "UTF-16BE"),
+                label + " (marker \\n)"));
+        }
+    }
+
+    parity() {
+        foreach list<auto> c in (BomCases) {
+            string path = writeFile(caseData(c));
+            string label = sprintf("%s file with a %s mark", c[0], c[2]);
+            File f();
+            f.open2(path, O_RDONLY, 0, c[0]);
+            string all = f.read(-1);
+            assertEq(c[3], all.encoding(), label + ": File::read()");
+            f.setPos(0);
+            assertEq(convert_encoding(all, "UTF-8"), readLines(f, c[3], True, NOTHING, label).join(""), label);
+
+            # lines with their ends: the second argument of StreamReader::readLine() is "trim"
+            StreamReader sr(new FileInputStream(path), c[0]);
+            list<string> sr_lines = ();
+            while (exists (*string line = sr.readLine("\n", False))) {
+                sr_lines += convert_encoding(line, "UTF-8");
+            }
+            assertEq(("AB\n", "çd\r\n", "€\rz"), sr_lines, label + ": StreamReader::readLine()");
+            f.setPos(0);
+            assertEq(sr_lines, readLines(f, c[3], True, "\n", label),
+                label + ": the lines of StreamReader::readLine()");
+        }
+    }
+
+    positioning() {
+        foreach list<auto> c in (BomCases) {
+            string path = writeFile(caseData(c));
+            string label = sprintf("%s file with a %s mark", c[0], c[2]);
+            File f();
+            f.open2(path, O_RDONLY, 0, c[0]);
+            assertEq("AB", convert_encoding(f.readLine(False), "UTF-8"), label);
+            int second = f.getPos();
+            assertEq("çd", convert_encoding(f.readLine(False), "UTF-8"), label);
+            # back to the start: the mark is read again and is not part of the line
+            f.setPos(0);
+            string line = f.readLine(False);
+            assertEq(c[3], line.encoding(), label + ": encoding after setPos(0)");
+            assertEq("AB", convert_encoding(line, "UTF-8"), label + ": after setPos(0)");
+            # a position after the start keeps the byte order of the mark
+            f.setPos(second);
+            line = f.readLine(False);
+            assertEq(c[3], line.encoding(), label + ": encoding after setPos()");
+            assertEq("çd", convert_encoding(line, "UTF-8"), label + ": after setPos()");
+        }
+    }
+
+    reset() {
+        # little-endian text in the generic encodings, which are read big-endian without a mark
+        foreach list<auto> c in ((BomCases[0], BomCases[4])) {
+            string path = writeFile(caseData(c));
+            string label = sprintf("%s file with a %s mark", c[0], c[2]);
+            File f();
+            f.open2(path, O_RDONLY, 0, c[0]);
+            assertEq("AB", convert_encoding(f.readLine(False), "UTF-8"), label);
+            int second = f.getPos();
+
+            # a new encoding: the text after the start is read in the byte order of the encoding
+            f.setEncoding(c[2]);
+            string line = f.readLine(False);
+            assertEq(c[2], line.encoding(), label + ": explicit encoding");
+            assertEq("çd", convert_encoding(line, "UTF-8"), label + ": explicit encoding");
+            # the generic encoding set again after the start: the little-endian text is read big-endian, which is not
+            # valid UTF-32, and other characters in UTF-16
+            f.setEncoding(c[0]);
+            f.setPos(second);
+            if (c[0] == "UTF-32") {
+                assertThrows("INVALID-ENCODING", \f.readLine(), False, label + ": generic encoding set again");
+            } else {
+                line = f.readLine(False);
+                assertEq(c[0], line.encoding(), label + ": generic encoding set again after the start");
+                # read big-endian, the little-endian line ends are other characters: the rest is one line
+                assertEq(binary(convert_encoding("çd\r\n€\rz", "UTF-16LE")), binary(line),
+                    label + ": the bytes of the line read big-endian after the encoding was set again");
+                assertNeq("çd", convert_encoding(line, "UTF-8"), label + ": read big-endian");
+            }
+
+            # a new file without a mark is read in the default byte order of the encoding
+            string be_path = writeFile(binary(convert_encoding(Text, c[0] == "UTF-16" ? "UTF-16BE" : "UTF-32BE")));
+            f.open2(path, O_RDONLY, 0, c[0]);
+            assertEq("AB", convert_encoding(f.readLine(False), "UTF-8"), label + ": reopened");
+            f.open2(be_path, O_RDONLY, 0, c[0]);
+            assertEq(c[0], f.readLine(False).encoding(), label + ": a new file without a mark");
+            assertEq("çd", convert_encoding(f.readLine(False), "UTF-8"), label + ": a new file without a mark");
+        }
+    }
+
+    shortFiles() {
+        foreach list<auto> c in (BomCases) {
+            string label = sprintf("%s file with a %s mark", c[0], c[2]);
+            File f();
+            # only the mark
+            f.open2(writeFile(c[1]), O_RDONLY, 0, c[0]);
+            assertEq(NOTHING, f.readLine(), label + ": only the mark");
+            # the mark and one character without an end of line
+            f.open2(writeFile(caseData(c, "x")), O_RDONLY, 0, c[0]);
+            string line = f.readLine();
+            assertEq(c[3], line.encoding(), label + ": one character");
+            assertEq("x", convert_encoding(line, "UTF-8"), label + ": one character");
+            assertEq(NOTHING, f.readLine(), label + ": end after one character");
+            # an empty file
+            f.open2(writeFile(binary()), O_RDONLY, 0, c[0]);
+            assertEq(NOTHING, f.readLine(), label + ": empty file");
+            # a part of a mark is no mark: it is a character cut off by the end of the file
+            f.open2(writeFile(c[1].substr(0, 1)), O_RDONLY, 0, c[0]);
+            assertThrows("INVALID-ENCODING", \f.readLine(), NOTHING, label + ": a part of the mark");
+        }
+    }
+
+    notAtStart() {
+        # U+FEFF after the start is a zero width no-break space, which is part of the line
+        foreach list<auto> c in (BomCases) {
+            string label = sprintf("%s file with a %s mark", c[0], c[2]);
+            File f();
+            f.open2(writeFile(caseData(c, "a\n﻿b")), O_RDONLY, 0, c[0]);
+            assertEq("a", convert_encoding(f.readLine(False), "UTF-8"), label);
+            string line = f.readLine(False);
+            assertEq(c[3], line.encoding(), label + ": second line");
+            assertEq("﻿b", convert_encoding(line, "UTF-8"), label + ": U+FEFF in the second line");
+        }
+    }
+}
