@@ -359,13 +359,14 @@ public class RawHttp2Client {
         }
         int end_us = clock_get_monotonic_us() + max_time * 1000;
         int next_grant_us = clock_get_monotonic_us();
+        bool write_closed = False;
         while (True) {
             list<int> open = select stream_ids, !rv{$1}.ended && !exists rv{$1}.reset_code;
             int now_us = clock_get_monotonic_us();
             if (!open || now_us >= end_us) {
                 return rv;
             }
-            if (now_us >= next_grant_us) {
+            if (!write_closed && now_us >= next_grant_us) {
                 int share = rate * tick / 1000 / open.size();
                 if (share > 0) {
                     binary out = binary();
@@ -373,12 +374,15 @@ public class RawHttp2Client {
                         out += frame(FrameWindowUpdate, 0, id, u32(share));
                     }
                     out += frame(FrameWindowUpdate, 0, 0, u32(share * open.size()));
-                    sock.send(out, io_timeout);
+                    if (!sendOrClosed(out)) {
+                        write_closed = True;
+                    }
                 }
                 next_grant_us += tick * 1000;
             }
             # a frame is read only once data has arrived, so that no read is cut off by its timeout
-            int wait_ms = max(0, min(next_grant_us, end_us) - clock_get_monotonic_us()) / 1000;
+            int deadline_us = write_closed ? end_us : min(next_grant_us, end_us);
+            int wait_ms = max(0, deadline_us - clock_get_monotonic_us()) / 1000;
             if (!sock.isDataAvailable(wait_ms)) {
                 continue;
             }
@@ -389,13 +393,17 @@ public class RawHttp2Client {
             string key = string(f.stream_id);
             switch (f.type) {
                 case FrameSettings:
-                    if (!(f.flags & FlagAck)) {
-                        sock.send(frame(FrameSettings, FlagAck, 0, binary()), io_timeout);
+                    if (!write_closed && !(f.flags & FlagAck)) {
+                        if (!sendOrClosed(frame(FrameSettings, FlagAck, 0, binary()))) {
+                            write_closed = True;
+                        }
                     }
                     break;
                 case FramePing:
-                    if (!(f.flags & FlagAck)) {
-                        sock.send(frame(FramePing, FlagAck, 0, f.payload), io_timeout);
+                    if (!write_closed && !(f.flags & FlagAck)) {
+                        if (!sendOrClosed(frame(FramePing, FlagAck, 0, f.payload))) {
+                            write_closed = True;
+                        }
                     }
                     break;
                 case FrameRstStream:
@@ -421,7 +429,7 @@ public class RawHttp2Client {
         }
     }
 
-    #! Reads one frame; returns NOTHING if the server closed the connection
+    #! Reads one frame; returns NOTHING if the server closed the connection (including mid-frame)
     private *hash<auto> readFrame(timeout read_timeout) {
         binary hdr;
         try {
@@ -433,11 +441,24 @@ public class RawHttp2Client {
             rethrow;
         }
         int len = (hdr[0] << 16) | (hdr[1] << 8) | hdr[2];
+        binary payload;
+        if (len) {
+            try {
+                payload = sock.recvBinary(len, read_timeout);
+            } catch (hash<ExceptionInfo> ex) {
+                if (isPeerClose(ex)) {
+                    return;
+                }
+                rethrow;
+            }
+        } else {
+            payload = binary();
+        }
         return {
             "type": hdr[3],
             "flags": hdr[4],
             "stream_id": u32val(hdr, 5) & 0x7fffffff,
-            "payload": len ? sock.recvBinary(len, read_timeout) : binary(),
+            "payload": payload,
         };
     }
 

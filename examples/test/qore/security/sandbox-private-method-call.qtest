@@ -47,6 +47,16 @@ public class Target {
     }
 }
 
+#! a subclass of Target that is not a parent class of the tenants' subclasses: their code reaches the private method
+#! of Target on an object of it only by the hierarchy of the object's class, which refuses the call (qore#8571)
+public class TargetSib inherits Target {
+}
+
+#! returns an object of the sibling class of the tenants' subclasses
+Target sub make_sibling() {
+    return new TargetSib();
+}
+
 #! creates a child Program that shares the classes of this Program and that a sandbox of its own governs
 Program sub child(string src, Qore::ExecMode mode, int level) {
     Program b(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
@@ -148,6 +158,11 @@ SUBCLASS sub make_sub() {
     return new SUBCLASS();
 }
 
+#! returns an object of the sibling class of the subclass, created by this code (qore#8571)
+Target sub make_own_sibling() {
+    return new TargetSib();
+}
+
 string sub call_self(SUBCLASS t) {
     return t.callSelf();
 }
@@ -230,6 +245,18 @@ class SandboxPrivateMethodCallTest inherits QUnit::Test {
             "call-object-method": "METHOD-IS-PRIVATE",
             "public": "public",
         };
+
+        #! the results of every form on an object of a class that the caller's class is not a parent class of: the
+        #! hierarchy of the object's class refuses the private method, also when the sandboxed rule refuses it too,
+        #! as it decides first, and a call reference to it when it is created (qore#8571)
+        const SiblingRefused = {
+            "instance": "METHOD-IS-PRIVATE",
+            "static": "METHOD-IS-PRIVATE",
+            "call-ref": "ILLEGAL-CALL-REFERENCE",
+            "closure": "METHOD-IS-PRIVATE",
+            "call-object-method": "METHOD-IS-PRIVATE",
+            "public": "public",
+        };
     }
 
     private {
@@ -294,6 +321,15 @@ class SandboxPrivateMethodCallTest inherits QUnit::Test {
         assertEq(Refused, b.callFunction("run_all", a_obj, count), mode + ": B on A's object");
         assertEq(Refused, b.callFunction("run_all", c.callFunction("make_target"), count), mode + ": B on C's object");
         assertEq(Refused, b.callFunction("run_all_background", a_obj), mode + ": B's thread");
+        # an object of a sibling class, whose hierarchy refuses the private method to the subclass's code, as the
+        # sandboxed rule does: the hierarchy decides first in every execution mode, also at the call sites that the
+        # calls above made with objects of the base class (qore#8571)
+        assertEq(SiblingRefused, b.callFunction("run_all", a.callFunction("make_sibling"), count),
+            mode + ": B on A's sibling class object");
+        # an object of the sibling class that the tenant created: the sandboxed rule allows the call, and the hierarchy
+        # of the object's class refuses it
+        assertEq(SiblingRefused, b.callFunction("run_all", b.callFunction("make_own_sibling"), count),
+            mode + ": B on its own sibling class object");
 
         # the tenant's own objects and self
         assertEq(Owned, b.callFunction("run_all", b.callFunction("make_target"), count),
@@ -317,6 +353,13 @@ class SandboxPrivateMethodCallTest inherits QUnit::Test {
         # tenant when it is parsed (qore#6843)
         Program t = lib("ast", False);
         assertEq(Owned, t.callFunction("run_all", t.callFunction("make_target")), "trusted code on its own object");
+        # without a sandbox, the private method of an object of a sibling class is refused by the hierarchy of the
+        # object's class in every execution mode (qore#8571)
+        foreach hash<auto> i in (ExecModes.pairIterator()) {
+            Program tm = lib(i.key, False);
+            assertEq(SiblingRefused, tm.callFunction("run_all", tm.callFunction("make_sibling"),
+                i.key == "tiered" ? 1200 : 2), i.key + ": trusted code on a sibling class object");
+        }
         assertThrows("PARSE-EXCEPTION", "cannot use the private declarations", \child(), (t, "ast", "BSub"));
     }
 

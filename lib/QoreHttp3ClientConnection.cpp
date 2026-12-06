@@ -688,9 +688,11 @@ bool Http3ClientConnection::cancelRequest(int64_t stream_id, ExceptionSink* xsin
         // way out, so there is nothing left to abandon here.
         return false;
     }
-    // Settle the request's completion action first.  A stream that already
-    // completed reports false and is left alone — the connection stays in
-    // the pool untouched.
+    // Settle the request's completion action first (or leave it to the
+    // thread that dispatches the responses that arrived before the request
+    // was registered, which settles it once; qore#8214).  A stream that
+    // already completed reports false and is left alone — the connection
+    // stays in the pool untouched.
     if (!op_ref->cancelStream(stream_id, xsink)) {
         return false;
     }

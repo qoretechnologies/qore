@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreJIT.h"
+#include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/QoreIRAnalysis.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/qore_program_private.h"
@@ -2158,10 +2159,26 @@ static qore_jit_cost_t qore_jit_sizes_cost(const std::vector<uint64_t>& sizes, u
     return cost;
 }
 
+//! The PHI operands of the inline releases at the exits of \a f that its lowering gives
+//! (QoreIRToLLVM::ExitPhiInputsAttr, qore#8143), 0 if none
+/** A PHI is one instruction, but the compile time of its operands grows with their number: they are the size of
+    the PHIs for the JIT's size budget.
+*/
+static uint64_t qore_jit_exit_phi_inputs(const llvm::Function& f) {
+    const llvm::Attribute attr = f.getFnAttribute(QoreIRToLLVM::ExitPhiInputsAttr);
+    uint64_t value = 0;
+    if (!attr.isStringAttribute() || attr.getValueAsString().getAsInteger(10, value)) {
+        return 0;
+    }
+    return value;
+}
+
 //! The sizes of the defined functions of a module (qore#8296)
 /** \a added gives the instructions to add to each function by name, exactly
-    (QoreIRToLLVM::SizeReductions::slot_saved, qore#8317), if not null.  Sets \a coordinator to the size of the largest
-    function (with \a added) that is not a helper of a split function (named <function>_outline_<n>), if not null
+    (QoreIRToLLVM::SizeReductions::slot_saved, qore#8317), if not null.  The size of a function includes the PHI
+    operands of the inline releases at its exits that its lowering gives (qore_jit_exit_phi_inputs(), qore#8143).
+    Sets \a coordinator to the size of the largest function (with \a added) that is not a helper of a split function
+    (named <function>_outline_<n>), if not null
 */
 static std::vector<uint64_t> qore_jit_module_sizes(const llvm::Module& module, size_t* coordinator_ptr = nullptr,
         const std::map<std::string, size_t>* added = nullptr) {
@@ -2173,11 +2190,17 @@ static std::vector<uint64_t> qore_jit_module_sizes(const llvm::Module& module, s
             continue;
         }
         uint64_t count = static_cast<uint64_t>(f.getInstructionCount());
+        // saturating: a size that no budget admits
+        const uint64_t phi_inputs = qore_jit_exit_phi_inputs(f);
+        count = phi_inputs > std::numeric_limits<uint64_t>::max() - count ? std::numeric_limits<uint64_t>::max()
+            : count + phi_inputs;
         if (added) {
             auto it = added->find(f.getName().str());
             if (it != added->end()) {
                 // the instructions that a lowering removed from a function: not more than it made
-                count += static_cast<uint64_t>(it->second);
+                const uint64_t n = static_cast<uint64_t>(it->second);
+                count = n > std::numeric_limits<uint64_t>::max() - count ? std::numeric_limits<uint64_t>::max()
+                    : count + n;
             }
         }
         sizes.push_back(count);
@@ -2569,6 +2592,21 @@ std::vector<std::string> QoreJIT::getLinkedSymbols(const llvm::Module& module) {
     return linked;
 }
 
+QoreJIT::CodeUnit::CodeUnit() = default;
+
+QoreJIT::CodeUnit::~CodeUnit() = default;
+
+#ifdef DEBUG
+namespace {
+//! the owner of the next code unit whose record fails (QoreJIT::dbgFailNextCodeUnitRecord())
+std::atomic<const void*> dbg_fail_code_unit_owner{nullptr};
+}
+
+bool QoreJIT::dbgFailNextCodeUnitRecord(const void* owner) {
+    return dbg_fail_code_unit_owner.exchange(owner, std::memory_order_acq_rel) != nullptr;
+}
+#endif
+
 void QoreJIT::addCodeUnitLocked(llvm::orc::ResourceTrackerSP rt, const std::vector<std::string>& linked,
         std::vector<std::string> symbols, const std::vector<const void*>& owners) noexcept {
     std::unique_ptr<CodeUnit> unit;
@@ -2576,6 +2614,13 @@ void QoreJIT::addCodeUnitLocked(llvm::orc::ResourceTrackerSP rt, const std::vect
     try {
         unit.reset(new CodeUnit);
         unit->rt = rt;
+        // the units that the code links to are counted with no allocation below: either each of them is referenced
+        // by the unit, or none is (issue #6419)
+        unit->deps.reserve(linked.size());
+        // the mortal derived types that the module's code embeds (issue #6419)
+        if (qore_jit_unit_type_refs) {
+            unit->type_refs = std::move(*qore_jit_unit_type_refs);
+        }
         std::sort(symbols.begin(), symbols.end());
         symbols.erase(std::unique(symbols.begin(), symbols.end()), symbols.end());
         unit->symbols = std::move(symbols);
@@ -2592,6 +2637,16 @@ void QoreJIT::addCodeUnitLocked(llvm::orc::ResourceTrackerSP rt, const std::vect
                 ++dep->refs;
             }
         }
+#ifdef DEBUG
+        {
+            const void* fail_owner = dbg_fail_code_unit_owner.load(std::memory_order_acquire);
+            if (fail_owner && std::find(owners.begin(), owners.end(), fail_owner) != owners.end()
+                    && dbg_fail_code_unit_owner.compare_exchange_strong(fail_owner, nullptr,
+                        std::memory_order_acq_rel)) {
+                throw std::bad_alloc();
+            }
+        }
+#endif
         for (const void* owner : owners) {
             if (!owner) {
                 continue;
@@ -2612,12 +2667,10 @@ void QoreJIT::addCodeUnitLocked(llvm::orc::ResourceTrackerSP rt, const std::vect
             symbol_units[name] = unit.get();
         }
     } catch (...) {
-        // no memory: nothing refers to the unit, and its code stays in the JIT for the life of the process, as the
-        // code of a unit without an owner does
+        // no memory: nothing refers to the unit, and its code stays in the JIT until the JIT is released, as the code
+        // of a unit without an owner does; so do the mortal derived types that the code embeds and the units that it
+        // links to, which keep its references, as the code can still call them (issue #6419)
         if (unit) {
-            for (CodeUnit* dep : unit->deps) {
-                --dep->refs;
-            }
             for (auto i = owner_units.begin(); i != owner_units.end();) {
                 i->second.erase(std::remove(i->second.begin(), i->second.end(), unit.get()), i->second.end());
                 i = i->second.empty() ? owner_units.erase(i) : std::next(i);
@@ -2626,10 +2679,19 @@ void QoreJIT::addCodeUnitLocked(llvm::orc::ResourceTrackerSP rt, const std::vect
                 i = i->second == unit.get() ? symbol_units.erase(i) : std::next(i);
             }
             code_units.erase(unit.get());
-        }
-        if (rt) {
-            // the extra reference keeps the tracker, and so its code, as unit->rt is released with the unit
-            rt->Retain();
+            // the unit is kept with its tracker and its types, with no allocation
+            unit->kept_next = kept_units;
+            kept_units = unit.release();
+        } else {
+            if (rt) {
+                // the extra reference keeps the tracker, and so its code, for the life of the process
+                rt->Retain();
+            }
+            // the types that the code embeds, which the compile collected, stay with it for the life of the process
+            if (qore_jit_unit_type_refs) {
+                QoreTypeRefSet* kept = qore_jit_unit_type_refs->release();
+                static_cast<void>(kept);
+            }
         }
         printd(0, "QoreJIT: a compiled module was not recorded as a code unit (out of memory); it stays\n");
         return;
@@ -2849,8 +2911,37 @@ size_t QoreJIT::dbgGetCompiledFunctionCount() const {
 }
 #endif
 
+namespace {
+//! Owns the mortal derived types collected for the JIT code unit of a compile (qore_jit_unit_type_refs points to them
+//! while the compile runs): a unit made by the compile takes them; a failed compile releases them when it ends
+//! (issue #6419)
+/** The thread-local variable is a pointer to the set that this scope owns, not the set itself, so that no
+    thread-local object has a destructor that runs when the thread ends, which code run then could use after its
+    destruction (qore#8424)
+*/
+class QoreJITUnitTypeRefsScope {
+public:
+    QoreJITUnitTypeRefsScope() : prev(qore_jit_unit_type_refs) {
+        qore_jit_unit_type_refs = &refs;
+    }
+    ~QoreJITUnitTypeRefsScope() {
+        qore_jit_unit_type_refs = prev;
+    }
+
+    QoreJITUnitTypeRefsScope(const QoreJITUnitTypeRefsScope&) = delete;
+    QoreJITUnitTypeRefsScope& operator=(const QoreJITUnitTypeRefsScope&) = delete;
+
+private:
+    //! the types collected in this scope
+    std::unique_ptr<QoreTypeRefSet> refs;
+    //! the set of the enclosing scope of the thread
+    std::unique_ptr<QoreTypeRefSet>* prev;
+};
+}
+
 bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string& error,
         void* deopt_counter, const std::string* symbol_name, bool* over_llvm_budget) {
+    QoreJITUnitTypeRefsScope type_refs_scope;
     const QoreIRFunction& func = source.nativeBody();
     // Copy func.name before any LLVM operations.
     // On Linux, LLVM 21's addIRModule()/lookup() can corrupt adjacent heap memory
@@ -3135,6 +3226,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
         void* root_deopt_counter,
         const std::vector<BatchCallee>& callees,
         QoreIRFunction* rewrite_root, bool* over_llvm_budget) {
+    QoreJITUnitTypeRefsScope type_refs_scope;
     const QoreIRFunction& root_func = source_root.nativeBody();
     // Copy root_func.name before any LLVM operations (same heap-corruption workaround
     // as compileFunctionInternal — see comment there for details).
@@ -4411,26 +4503,64 @@ void QoreJIT::dbgBgHoldLocked(std::unique_lock<std::mutex>& lock, BgCompileHoldP
     }
     dbg_bg_hold_armed &= ~bit;
     dbg_bg_held = static_cast<int>(point);
+    // the hold's Program is the held compile's from now on: the teardown of that Program orphans the compile
+    dbg_bg_held_pgm = dbg_bg_hold_pgm[static_cast<unsigned>(point)];
+    dbg_bg_hold_pgm[static_cast<unsigned>(point)] = nullptr;
+    dbg_bg_held_orphaned = false;
     dbg_bg_hold_release = false;
     bg_queue_empty_cv.notify_all();
     // a thread held at process exit stays here, and the process ends without it (see exitQuickly()), unless
-    // qore_cleanup() lets it go (see dbgReleaseBgCompileHolds())
+    // qore_cleanup() lets it go (see dbgReleaseBgCompileHolds()); a teardown that would wait for it lets it go if the
+    // Program that armed the hold is gone (see dbgReleaseOrphanedBgCompileHold())
     bg_queue_empty_cv.wait(lock, [this]() { return dbg_bg_hold_release; });
     dbg_bg_hold_release = false;
     dbg_bg_held = -1;
+    dbg_bg_held_pgm = nullptr;
+    dbg_bg_held_orphaned = false;
     ++dbg_bg_hold_exits;
     bg_queue_empty_cv.notify_all();
 }
 
-bool QoreJIT::dbgHoldBgCompile(BgCompileHoldPoint point, const std::string& func) {
+bool QoreJIT::dbgHoldBgCompile(BgCompileHoldPoint point, const std::string& func, const QoreProgram* owner) {
     const unsigned bit = 1u << static_cast<unsigned>(point);
     std::lock_guard<std::mutex> lock(bg_queue_mutex);
     if (dbg_bg_hold_armed & bit) {
         return false;
     }
     dbg_bg_hold_func[static_cast<unsigned>(point)] = func;
+    dbg_bg_hold_pgm[static_cast<unsigned>(point)] = owner;
     dbg_bg_hold_armed |= bit;
     return true;
+}
+
+bool QoreJIT::dbgCancelBgCompileHolds() {
+    return dbgReleaseBgCompileHolds();
+}
+
+void QoreJIT::dbgTeardownBgCompileHolds(const QoreProgram* pgm) {
+    for (unsigned i = 0; i < static_cast<unsigned>(BgCompileHoldPoint::Count); ++i) {
+        if (dbg_bg_hold_pgm[i] == pgm) {
+            // a hold that never fired: nothing of the Program can let a compile held there go any more (qore#8597)
+            dbg_bg_hold_armed &= ~(1u << i);
+            dbg_bg_hold_pgm[i] = nullptr;
+        }
+    }
+    if (dbg_bg_held >= 0 && dbg_bg_held_pgm == pgm) {
+        // the compile stays held, as a test can still let it go; the next wait for it lets it go
+        dbg_bg_held_pgm = nullptr;
+        dbg_bg_held_orphaned = true;
+        // a wait that started while the Program lived lets it go now (dbgReleaseOrphanedBgCompileHold()): it is
+        // woken, as the held compile notifies nothing until it is let go
+        bg_queue_empty_cv.notify_all();
+    }
+}
+
+void QoreJIT::dbgReleaseOrphanedBgCompileHold(bool stopping) {
+    if (dbg_bg_held < 0 || dbg_bg_hold_release || (!stopping && !dbg_bg_held_orphaned)) {
+        return;
+    }
+    dbg_bg_hold_release = true;
+    bg_queue_empty_cv.notify_all();
 }
 
 void QoreJIT::dbgForceBgCompileEpochHold(const std::string& func) {
@@ -4445,13 +4575,19 @@ bool QoreJIT::dbgWaitBgCompileHeld(BgCompileHoldPoint point, int64_t timeout_ms)
     });
 }
 
-void QoreJIT::dbgReleaseBgCompileHolds() {
+bool QoreJIT::dbgReleaseBgCompileHolds() {
     std::lock_guard<std::mutex> lock(bg_queue_mutex);
+    bool rv = dbg_bg_hold_armed != 0;
     dbg_bg_hold_armed = 0;
-    if (dbg_bg_held >= 0) {
+    for (const QoreProgram*& owner : dbg_bg_hold_pgm) {
+        owner = nullptr;
+    }
+    if (dbg_bg_held >= 0 && !dbg_bg_hold_release) {
         dbg_bg_hold_release = true;
+        rv = true;
     }
     bg_queue_empty_cv.notify_all();
+    return rv;
 }
 
 bool QoreJIT::dbgBgCompileHeld() {
@@ -4980,9 +5116,13 @@ void QoreJIT::waitForBgCompileQueue() {
     // Wait for all pending AND in-progress compilations to complete.
     // Both queue must be empty AND all active work must be done.
     std::unique_lock<std::mutex> lock(bg_queue_mutex);
-    bg_queue_empty_cv.wait(lock, [this]() {
-        return bg_compile_queue.empty() && bg_active_work.load(std::memory_order_acquire) == 0;
-    });
+    while (!bg_compile_queue.empty() || bg_active_work.load(std::memory_order_acquire) != 0) {
+#ifdef DEBUG
+        // a compile held by a hold whose Program is gone would be waited for for ever (qore#8597)
+        dbgReleaseOrphanedBgCompileHold(false);
+#endif
+        bg_queue_empty_cv.wait(lock);
+    }
 }
 
 bool QoreJIT::workReferencesPgm(const BgCompileWork& work, const QoreProgram* pgm) {
@@ -5008,6 +5148,10 @@ void QoreJIT::waitForBgCompileQueue(QoreProgram* pgm) {
         std::lock_guard<std::mutex> lock(bg_queue_mutex);
         // no work referring to the Program is accepted from now on (see enqueueBgCompile())
         qore_program_private::get(*pgm)->bg_compile_closed = true;
+#ifdef DEBUG
+        // the debug holds that the Program armed cannot be let go by it any more (qore#8597)
+        dbgTeardownBgCompileHolds(pgm);
+#endif
         if (!bg_compile_queue.empty()) {
             std::queue<BgCompileWork> kept;
             while (!bg_compile_queue.empty()) {
@@ -5071,6 +5215,8 @@ void QoreJIT::waitForBgCompileQueue(QoreProgram* pgm) {
                 ++dbg_bg_teardown_waits;
                 bg_queue_empty_cv.notify_all();
             }
+            // a compile held by a hold whose Program is gone would be waited for for ever (qore#8597)
+            dbgReleaseOrphanedBgCompileHold(false);
 #endif
             bg_queue_empty_cv.wait(lock);
         }
@@ -5109,6 +5255,10 @@ void QoreJIT::stopBackgroundCompiler() {
                 abandon = true;
                 break;
             }
+#ifdef DEBUG
+            // no Qore thread runs any more to let a held compile go: it would be waited for for ever (qore#8597)
+            dbgReleaseOrphanedBgCompileHold(true);
+#endif
             bg_queue_empty_cv.wait(lock);
         }
         if (abandon) {
@@ -5268,6 +5418,14 @@ void QoreJIT::releaseEngine() {
             }
             delete unit;
         }
+        while (kept_units) {
+            CodeUnit* unit = kept_units;
+            kept_units = unit->kept_next;
+            if (unusable_after_fork && unit->rt) {
+                unit->rt->Retain();
+            }
+            delete unit;
+        }
         symbol_units.clear();
         owner_units.clear();
         pending_unit_unrefs.clear();
@@ -5335,6 +5493,11 @@ void QoreJIT::forkChild(bool compile_lock_acquired) noexcept {
     dbg_bg_hold_release = false;
     dbg_bg_teardown_waits = 0;
     dbg_bg_force_epoch_hold.clear();
+    for (const QoreProgram*& owner : dbg_bg_hold_pgm) {
+        owner = nullptr;
+    }
+    dbg_bg_held_pgm = nullptr;
+    dbg_bg_held_orphaned = false;
 #endif
     // only the queued work is pending in the child
     bg_active_work.store(static_cast<int>(bg_compile_queue.size()), std::memory_order_relaxed);

@@ -340,9 +340,11 @@ public class OpenSearchVectorStore inherits QoreRagUtils::AbstractVectorStore {
             throw "VECTOR-STORE-CONFIG-ERROR",
                 "OpenSearchVectorStore requires either 'url' or 'options.restclient' in VectorStoreConfig";
         }
-        hash<auto> opts = config.options.restclient_options ?? {};
+        # the caller's options may be narrowed (ex: hash<string, bool>), and the URL is added
+        hash<auto!> opts = config.options.restclient_options ?? {};
         opts.url = config.url;
-        return new RestClientIo::RestClientIo(opts);
+        # the server's TLS certificate and host name are verified unless restclient_options opts out
+        return new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));
     }
 
     private string indexPath(string suffix) {

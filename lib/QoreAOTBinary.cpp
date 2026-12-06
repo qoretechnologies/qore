@@ -11978,7 +11978,8 @@ static bool writeClassesSection(QoreAOTBinaryWriter& writer, const AOTSerializeS
 
         // flags: bit 0 = pub, bit 1 = final, bit 2 = injected import,
         // bit 3 = reexported import, bit 4 = raw generic accepts,
-        // bit 5 = raw generic construction, bit 6 = declaration belongs to the serialized Program
+        // bit 5 = raw generic construction, bit 6 = declaration belongs to the serialized Program,
+        // bit 7 = the class is deprecated (v57, qore#8172)
         uint16_t flags = 0;
         if (priv->pub) {
             flags |= 0x0001;
@@ -12002,6 +12003,9 @@ static bool writeClassesSection(QoreAOTBinaryWriter& writer, const AOTSerializeS
         }
         if (priv->declaredBy(writer.serialization_program)) {
             flags |= QORE_AOT_CLASS_DECLARED_BY_PROGRAM;
+        }
+        if (priv->deprecated) {
+            flags |= QORE_AOT_CLASS_DEPRECATED;
         }
         writer.writeU16(flags);
 
@@ -13605,6 +13609,33 @@ void qore_aot_write_closure_locations(QoreAOTBinaryWriter& writer, const UserClo
         ? const_cast<UserVariantBase*>(uvb)->getUserSignature()->getParseLocation() : nullptr);
 }
 
+void qore_aot_write_closure_flags(QoreAOTBinaryWriter& writer, const UserClosureVariant* variant,
+        const UserSignature* sig) {
+    uint16_t closure_flags = 0;
+    if (variant->hasVarargs()) {
+        closure_flags |= QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS;
+    }
+    if (sig->hasVarargs()) {
+        closure_flags |= QORE_AOT_CLOSURE_FLAG_SIG_VARARGS;
+    }
+    if (variant->isSynchronized()) {
+        closure_flags |= QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED;
+    }
+    int64 code_flags = variant->getFlags();
+    const QoreStringNode* dep_msg = nullptr;
+    if (code_flags & QCF_DEPRECATED) {
+        closure_flags |= QORE_AOT_CLOSURE_FLAG_DEPRECATED;
+        dep_msg = variant->getDeprecationMessage();
+        if (dep_msg) {
+            closure_flags |= QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
+        }
+    }
+    writer.writeU16(closure_flags);
+    if (closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
+        writer.writeStringRef(dep_msg->c_str());
+    }
+}
+
 //! Classify and write a QoreValue expression in AOTExprKind format, without the source location of a call
 /** See classifyAndWriteExpr()
 */
@@ -15093,14 +15124,7 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
                         }
                     }
                 }
-                uint16_t closure_flags = 0;
-                if (variant->hasVarargs()) {
-                    closure_flags |= 0x0001;
-                }
-                if (sig->hasVarargs()) {
-                    closure_flags |= 0x0004;
-                }
-                writer.writeU16(closure_flags);
+                qore_aot_write_closure_flags(writer, variant, sig);
 
                 // Lower closure before writing captures so embedded expression
                 // payloads (for example \local reference expressions) can add
@@ -18644,6 +18668,11 @@ bool QoreAOTBinaryDeserializer::deserializeClasses(std::string& error) {
         priv->inject = (flags & 0x0004) != 0;
         if (flags & 0x0008) {
             priv->reexport = true;
+        }
+        // a reference to a deprecated class in code parsed against the image gives the DEPRECATED warning, as with
+        // the source (qore#8172)
+        if ((flags & QORE_AOT_CLASS_DEPRECATED) && reader.getHeader().version >= QORE_AOT_DEPRECATED_CLASS_VERSION) {
+            priv->deprecated = true;
         }
         if (!type_params.empty()) {
             for (const QoreGenericTypeParam& type_param : type_params) {
@@ -22500,7 +22529,11 @@ void QoreAOTBinaryDeserializer::commitClassImportAbstractOf(uint32_t i) {
             if (!parent) {
                 continue;
             }
-            AbstractMethodMap& parent_ahm = qore_class_private::get(*parent)->ahm;
+            // the map of a builtin parent class whose data are not final can be completed by another thread: a copy
+            // is merged (qore#7702)
+            AbstractMethodMap copy;
+            const AbstractMethodMap& parent_ahm = qore_class_private::abstractMergeSource(
+                *qore_class_private::get(*parent), copy);
             for (auto ai = parent_ahm.begin(), ae = parent_ahm.end(); ai != ae; ++ai) {
                 if (!pass && ai->second->vlist.empty()) {
                     continue;

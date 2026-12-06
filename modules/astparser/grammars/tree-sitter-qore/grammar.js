@@ -56,6 +56,9 @@ module.exports = grammar({
     $._soft_identifier,
     // "first", "last" or "one" followed by whitespace after "find", which lib/scanner.lpp reads as the find mode
     $._find_modifier,
+    // "deprecated" followed by '(', string literals, ')' and a token that can follow a modifier, which lib/scanner.lpp
+    // reads as a deprecated modifier with a message (TOK_DEPRECATED_MSG) (qore#96)
+    $._deprecated_message,
     // matched by the newline rule; listed so that src/scanner.c knows when a
     // newline is valid and leaves it to the generated lexer
     $.newline,
@@ -1773,6 +1776,8 @@ module.exports = grammar({
       'static',
       'synchronized',
       'deprecated',
+      // deprecated("message"): the message is given in the DEPRECATED warning of a call (qore#96)
+      seq(alias($._deprecated_message, 'deprecated'), '(', field('message', repeat1($.string)), ')'),
     ),
 
     access_modifier: $ => choice(
@@ -1813,7 +1818,8 @@ module.exports = grammar({
     // (19 bytes). Without explicit precedence, rule order breaks the tie.
     // regex_literal has prec(-1) so comment wins the tiebreak.
 
-    line_comment: $ => token(seq('#', /.*/)),
+    // a line comment ends at a line feed or a carriage return, as in lib/scanner.lpp
+    line_comment: $ => token(seq('#', /[^\n\r]*/)),
 
     newline: $ => /\r?\n/,
   },

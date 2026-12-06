@@ -1,0 +1,26 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%requires reflection
+
+module RuntimeTypedHashInit {
+    version = "1.0";
+    desc = "creates a runtime typed hash while it loads (qore#2152)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+}
+
+%new-style
+%require-types
+%strict-args
+%enable-all-warnings
+
+public namespace RuntimeTypedHashInit {
+    #! created while the module loads
+    public const init_th = TypedHash::create(({"name": "id", "type": new Type("int")},), "FromModule");
+
+    public hash<auto> sub init_row() {
+        return init_th.doCast({"id": 5});
+    }
+}

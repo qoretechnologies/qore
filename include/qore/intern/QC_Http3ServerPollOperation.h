@@ -533,21 +533,30 @@ public:
 
     //! Takes the inner operations to abort once the caller has released op_lock; must be called with op_lock held
     /** The inner operations are taken once: a caller that finds them taken already gets none, so that no two threads
-        abort them at the same time.  The state must be CLOSED, which is final and in which no step and no method of
-        the operation uses them, so that they can be aborted without op_lock.  Their aborts wait for the I/O thread of
-        the socket (a streamed response cancels its stream, an HTTP/3 request stream, with a command that the I/O
-        thread runs), which takes op_lock when it continues the operation or checks its timeout renewal: aborted
-        under op_lock, they would deadlock with it (qore#8496).
+        abort them at the same time.  The state must be CLOSED, which is final: no step of the operation continues
+        them any more, and its methods use them no more, except deliverSessionLifecycleEvents(), which the OnExit
+        of continuePoll() still runs in CLOSED and which takes the session lifecycle events of the read operation
+        concurrently with its abort; that is safe because both take the socket's lock.  So they can be aborted without
+        op_lock.  Their aborts wait for the I/O thread of the socket (a streamed response cancels its stream, an
+        HTTP/3 request stream, with a command that the I/O thread runs), which takes op_lock when it continues the
+        operation or checks its timeout renewal: aborted under op_lock, they would deadlock with it (qore#8496).
 
         @param r set to the read operation, with a reference for the caller, or nullptr
         @param s set to the send operation, with a reference for the caller, or nullptr
+
+        @return true if another caller took the inner operations and aborts them now: the caller waits until they are
+        aborted (see abortInnerOps())
     */
-    DLLLOCAL void takeInnerOpsToAbortLocked(ReferenceHolder<SocketQuicServerPollOperation>& r,
+    DLLLOCAL bool takeInnerOpsToAbortLocked(ReferenceHolder<SocketQuicServerPollOperation>& r,
             ReferenceHolder<SocketPollOperationBase>& s);
 
     //! Aborts the inner operations taken with takeInnerOpsToAbortLocked(); must be called without op_lock
+    /** If none were taken and @p wait is true, waits until the caller that took them has aborted them, unless the
+        current thread is an I/O thread of the asynchronous I/O controller (see ServerInnerAbortGate).  The I/O thread
+        can complete the closed operation, and deliver its result, before the inner operations are aborted.
+    */
     DLLLOCAL void abortInnerOps(ReferenceHolder<SocketQuicServerPollOperation>& r,
-            ReferenceHolder<SocketPollOperationBase>& s, ExceptionSink* xsink);
+            ReferenceHolder<SocketPollOperationBase>& s, bool wait, ExceptionSink* xsink);
 
     //! Sets the maximum request body size on the underlying QUIC server operation
     DLLLOCAL void setMaxRequestBodySize(int64_t size);
@@ -638,6 +647,9 @@ private:
 
     //! True once the inner operations have been taken to be aborted (see takeInnerOpsToAbortLocked()); under op_lock
     bool inner_ops_taken = false;
+    //! the aborts of the inner operations: another abort returns once the one that took them has aborted them
+    //! (qore#8496)
+    ServerInnerAbortGate inner_abort_gate;
 
     //! True while shutdown() submits the shutdown notice of a session without op_lock; under op_lock
     bool shutdown_notice_pending = false;

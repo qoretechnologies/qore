@@ -34,7 +34,7 @@
     @since sshutil 1.0
 */
 qclass FilesystemSshClientIdentityProvider [arg=FilesystemSshClientIdentityProviderData* p; ns=Qore::SshUtil;
-    vparent=AbstractSshClientIdentityProvider];
+    vparent=AbstractSshClientIdentityProvider; flags=noQoreValues];
 
 //! Creates the provider.
 /** @param key_paths private-key paths to expose as ordered filesystem candidates

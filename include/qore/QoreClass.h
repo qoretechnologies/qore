@@ -1240,22 +1240,28 @@ public:
         builds it, with the ancestors that this class got afterwards; until then the subclass has only the
         ancestors that this class had when the subclass inherited it.
 
-        The completion fixes only the list of ancestors of the subclass: what is decided from it (instanceof and
-        QoreClass::getClass() with a class ID, the private data shared with virtual ancestors, and the base classes
-        whose destructors and copy methods run).  What was derived from the hierarchy when the subclass was
-        registered before this class was complete is not computed again: the member initialization list of the
-        subclass, the resolution of its abstract methods, and those of this class, which the initialization of the
-        subclass initializes early (its builtin parent classes are initialized with it), so the members with
-        initial values and the abstract methods of the ancestors that this class gets afterwards are not reflected
-        in them.
+        The members that the subclass derives from this class are completed later, when this class is finalized:
+        registered with QoreNamespace::addSystemClass(), or finalized with finalizeBuiltinWithoutRegistration() if it
+        is not registered (not by this call: a module can add methods and members to this class between the two, as
+        the \c jni module does), and when the members of all of its parent classes are complete.  The members of the
+        subclass are then built again with the members of the ancestors that this class got afterwards and the
+        members that this class got itself, with a new member initialization list, so that its objects initialize
+        them and find them by name; an import copy of the subclass made before then (Program::importClass()) is
+        completed in the same way.  Until then the subclass has the members that this class had itself when the
+        subclass was registered; an object of the subclass created before then keeps the members that it was created
+        with: the members that the subclass gets afterwards were not initialized in it (reading one gives no value,
+        and one can be assigned); the initialization of the subclass does not resolve the members of this class while
+        its base classes are still being added (they are resolved when it is finalized).
 
         No object of the subclass may be created before the ancestry of this class is complete: the virtual flags
         of the ancestors of the subclass can change when its list is built again (when an ancestor is reached
         through a virtual and a non-virtual path), and the destructors that run for an object would then not match
         the constructors that ran for it.  This class, whose base classes and methods are still being added, is not
-        safe to use from other threads before this call, nor is the subclass, whose lookups reach it; only the list
-        of ancestors of the subclass can be read by other threads while it is completed: the module that creates the
-        classes must not let other threads use them before then.
+        safe to use from other threads before it is finalized, nor is the subclass, whose lookups reach it: the
+        module that creates the classes must not let other threads use them before then.  Only the list of
+        ancestors of the subclass and its members (with its member initialization list) can be read by other
+        threads while they are completed (a reader keeps reading the members that it found, which are kept until the
+        class is destroyed).
 
         If this function is never called for this class (and it is never registered in a namespace), the ancestry of
         this class and of its subclasses is never complete: the subclasses keep the ancestors that they have, and
@@ -1269,6 +1275,34 @@ public:
         rescanParents()); but a QoreClass that inherits a QoreBuiltinClass whose ancestry is not complete is
         completed like any other subclass.
 
+        The abstract methods of this class are merged into the subclass for the first time when it is completed, and
+        resolved, so that the subclass is abstract if this class is, and not abstract if this class implements the
+        abstract methods of its parent classes; the initialization of the subclass does not initialize this class
+        while its base classes are still being added (it is initialized by this call).  A subclass that is not
+        published yet (registered in a namespace) is resolved as it resolved its own abstract methods (with
+        runtimeResolveAbstractMethods() if it was called for the subclass), which can add methods to it and rebuild
+        the inheritance lists of its methods.  A published subclass, whose methods other threads can look up and call
+        meanwhile (also one that is not registered itself, but whose own subclass is published), changes only its
+        abstract methods, which are replaced as a whole under a lock of the library that
+        their readers (such as the check made when an object is created, and isAbstract()) take until the subclass is
+        complete: method lookups and calls are not affected.  An abstract method of this class that another parent
+        class of the subclass implements is resolved if a call of the method on an object of the subclass reaches the
+        implementation with the access that a method created in the subclass would give it (that of the abstract
+        declaration when the subclass does not reach the implementing class publicly, qore#7277); otherwise (the
+        lookup of the method by name finds a method that has only the abstract declaration first, or the call reaches
+        the implementation only through a private inheritance), it stays abstract in the published subclass, as only
+        a method created in the subclass would reach it (qore#7702).
+
+        Limits: a class that is closed with this call but never finalized (registered, or finalized with
+        finalizeBuiltinWithoutRegistration()) never completes the members and abstract methods of its subclasses
+        (they keep what they have); a subclass parsed from %Qore code (or imported from compiled code) while this class is not complete
+        gets only the completion of its list of ancestors, and is checked against the abstract methods that the
+        builtin subclasses have then; the inheritance lists of the methods of a published subclass do not get the
+        methods that the ancestors of this class get afterwards (qore#7703); a member gate or member write gate that this class gets
+        after a subclass inherited it is not inherited by the subclass; a QoreClass (not a QoreBuiltinClass) that
+        inherits this class is completed like a builtin subclass, but its own subclasses registered before it are
+        not.
+
         Safe to call multiple times: once the ancestry of the class is complete, subsequent calls do nothing; while
         it is not (the class is registered with a parent class whose ancestry is not complete), each call takes a
         global lock, and a class that is closed but not complete and has no such parent class (after a completion
@@ -1278,6 +1312,33 @@ public:
         @since %Qore 3.0
     */
     DLLEXPORT void initializeBuiltin();
+
+    //! finalizes a builtin class that is not registered in a namespace, as QoreNamespace::addSystemClass() does
+    /** Call this for a class whose base classes, methods and members have all been added (after initializeBuiltin()
+        and after the methods and members are added) when the class is not registered in a namespace with
+        QoreNamespace::addSystemClass(), for example when a module abandons a class that it created because another
+        class of the same name was created meanwhile, and subclasses of it may have been created before it was
+        complete (see initializeBuiltin()): the class is finalized as addSystemClass() finalizes it (its members are
+        resolved and frozen, its member initialization list is built) without being added to a namespace, and the
+        subclasses that inherited it before it was complete get its members and those of its later ancestors.
+        Without this call (or addSystemClass()), such subclasses never get them.
+
+        As addSystemClass() does, the class is made a system class with setSystem(): it has no source Program
+        afterwards.  The dependency reference to the Program that the class was created for, if it was created with
+        QoreBuiltinClass(QoreProgram*, const char*, const char*, int64), is released (an abandoned class is
+        referenced by its subclasses until they are destroyed, and would otherwise keep the memory of the Program
+        until then).
+
+        Calling it again, or registering the class with QoreNamespace::addSystemClass() afterwards, does not
+        finalize the class again (nor release anything again).  The signature of the class is made with the namespace
+        path of the path that the class was created with (the part before the class name, without a leading \c "::",
+        as QoreNamespace::addSystemClass() names the namespace that it adds the class to).
+
+        @see _QORE_HAS_QORECLASS_FINALIZE_WITHOUT_REGISTRATION
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT void finalizeBuiltinWithoutRegistration();
 
     //! call this function if your builtin class requires *all* methods (except the constructor) to be run in an RMutex lock
     /** use this for classes that require exclusive access to the private data in all functions
@@ -1649,6 +1710,26 @@ cls->addBuiltinMemberWithAccessors("count", Public, bigIntOrNothingTypeInfo, jav
         This method checks all abstract method variants against parent class implementations
         and removes abstract variants that have matching concrete implementations in parent classes.
 
+        The class is resolved by the first call, and again by the first call after its abstract resolution input
+        changed: a normal method or a variant of one was added to it or to one of its ancestors (addMethod(),
+        addAbstractMethod() and the like), a base class was added to it or to one of its ancestors,
+        setRelaxedAbstractMatch() was called, or the resolution of an ancestor resolved a variant or created a method;
+        any other call returns without a write (after reading the state of the class and of its ancestors), so it can
+        be made for a copy of the class (QoreClass(const QoreClass&), which shares the data of the class) by any
+        thread, also while other threads use the class.  Calls that resolve are serialized by a lock of
+        the library: threads that resolve copies of the same class at the same time do not write its data at once.
+        The lock is taken after any lock that the caller holds (such as the parse lock of a Program); it must not be
+        called from code that runs under it (no callback of the library is made under it).
+
+        @note Before the class is published (registered in a namespace), a resolution writes the data of the class
+        (the inheritance lists of its methods, its method map and its abstract methods).  Once it is published, a
+        resolution changes only its abstract methods, and only while the class is not complete (a parent class of it
+        still gets base classes or methods): they are replaced as a whole under the lock, which their readers take
+        until the class is complete; its methods, which other threads look up and call without a lock, are not
+        changed (qore#7702).  An abstract method that only a method created in the class would implement stays
+        abstract then, and so does one that a method added to an ancestor after the class was complete would
+        implement.  A class resolved before it or its ancestors changed is resolved again when it is registered.
+
         @since %Qore 3.0
      */
     DLLEXPORT void runtimeResolveAbstractMethods();
@@ -1721,6 +1802,10 @@ cls->addBuiltinMemberWithAccessors("count", Public, bigIntOrNothingTypeInfo, jav
     //! Returns the namespace that owns this class
     /** @return the owning namespace, or @c nullptr if there is none; see @ref getProgram() for when
         that happens
+
+        @note the namespace is destroyed with the %Program that owns it (getProgram()), possibly in another thread,
+        while the class, or a copy of it in another %Program, is still in use: the caller uses the namespace returned
+        only while it keeps that %Program from being destroyed, for example from code running in it
 
         @since %Qore 0.9
     */
@@ -1864,7 +1949,10 @@ public:
     DLLLOCAL QoreClassHolder(QoreClass* c) : c(c) {
     }
 
-    //! deletes the QoreClass object if still managed
+    //! releases the reference to the QoreClass object if still managed
+    /** The class is deleted with its last reference: a subclass references each of its ancestors, so a parent class
+        released here while a subclass exists is kept until the subclass is destroyed
+    */
     DLLEXPORT ~QoreClassHolder();
 
     //! implicit conversion to QoreClass*
@@ -1885,6 +1973,11 @@ private:
 };
 
 //! creates a builtin class
+/** @note A builtin class must never be deleted directly (with \c delete) while it is referenced, as by a subclass, a
+    namespace or an object: it is released, by the namespace that it is added to or with QoreClassHolder, and deleted
+    with its last reference.  A subclass references each of its ancestors and keeps pointers to their class objects,
+    which deleting one would leave dangling (qore#8487).
+*/
 class QoreBuiltinClass : public QoreClass {
 public:
     //! Creates the object and marks it as a builtin class
@@ -2090,5 +2183,72 @@ private:
 };
 
 DLLEXPORT const char* get_access_string(ClassAccess access);
+
+//! Records a module as the owner of the classes that the current thread creates while the helper is in scope
+/** A class records the module in whose context it is created as its owner (QoreClass::getModuleName()), which
+    compiled (AOT) code uses to refer to it, and which decides whose class it is when a module refers to it.  A binary
+    module that creates classes on demand for any %Program that uses them (ex: the jni module, which creates a class
+    for each Java class that is used, shared by every %Program) would otherwise give each class the module of the code
+    that happened to use it first in the process, which depends on the order in which modules are loaded; with this
+    helper, the classes that it creates have the owner that it gives (ex: its own name).
+
+    The helper is a C++ API for binary modules only (Qore code cannot set the owner of a class).  It nests: the owner
+    of the innermost helper applies, and the previous one is restored when it goes out of scope, also when an
+    exception unwinds it.  It changes only the owner recorded for what is created in its scope: classes, their methods
+    and constants, and also the functions and the constants of namespaces that code of the same %Program and module
+    context creates then (ex: code that a Java static initializer calls back in the same %Program, which parses code);
+    a copy of a class keeps the owner of the class that it copies.
+
+    The owner applies only in the context in which the helper is created: the module context (the module being loaded,
+    if any) and the current %Program.  Code that runs in another context while the helper is in scope, such as a module
+    loaded or a %Program parsed by code that the module calls (ex: the static initializer of a Java class), creates its
+    classes, functions and constants with the module of its own context, as without the helper.
+
+    The name must be the module's own name: it is recorded as the module of the definitions, which compiled modules
+    refer to them by (\c @qore-module:<name>); a name that is empty or that contains a character that delimits those
+    references (a newline, \c <, \c > or \c ,) is ignored (the owner that applied before the helper stays).
+
+    The helper must be a local variable (it is made on the stack and destroyed in the reverse order of its creation, as
+    it restores the owner that applied before it); it cannot be allocated with \c new.  It can be made on a thread that
+    %Qore does not know (a thread of a library), where it changes the owner of nothing that such a thread creates.
+
+    @par Example:
+    @code{.cpp}
+// the classes created on demand for the Java classes are owned by this module, whatever code uses them first
+QoreClassOwnerModuleHelper owner("jni");
+QoreClass* qc = createQoreClassForJavaClass(...);
+    @endcode
+
+    @see _QORE_HAS_CLASS_OWNER_MODULE_HELPER
+
+    @since %Qore 3.0
+*/
+class QoreClassOwnerModuleHelper {
+public:
+    //! Sets the owner of the classes that the current thread creates while the helper is in scope
+    /** @param module_name the name of the module that owns the classes (the module's own name); must remain valid
+        while the helper is in scope; nullptr for the module in whose context a class is created (the default); a
+        name that is empty or that contains a newline, \c <, \c > or \c , is ignored
+    */
+    DLLEXPORT QoreClassOwnerModuleHelper(const char* module_name) noexcept;
+
+    //! The helper is made on the stack only
+    void* operator new(size_t) = delete;
+    void* operator new[](size_t) = delete;
+
+    //! Restores the owner that applied before the helper
+    DLLEXPORT ~QoreClassOwnerModuleHelper() noexcept;
+
+    QoreClassOwnerModuleHelper(const QoreClassOwnerModuleHelper&) = delete;
+    QoreClassOwnerModuleHelper& operator=(const QoreClassOwnerModuleHelper&) = delete;
+
+private:
+    //! the owner that applied before the helper
+    const char* prev;
+    //! the module context of the owner that applied before the helper
+    const char* prev_context;
+    //! the %Program of the owner that applied before the helper
+    const QoreProgram* prev_pgm;
+};
 
 #endif // _QORE_QORECLASS_H

@@ -205,7 +205,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_pseudo_string_split_guarded_aot(QoreAOTCon
     assert(target.is_pseudo && target.method && target.variant && target.qc);
     assert(target.qc == qore_pseudo_get_class(NT_STRING));
     // the pseudo-class has no Program: the call is made in the caller's (see qore_get_method_pgm_context())
-    assert(!qore_class_private::get(*target.qc)->ns);
+    assert(!qore_class_private::get(*target.qc)->hasNamespace());
 
     // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
     static const std::string& call_name = *new std::string("<string>::split");

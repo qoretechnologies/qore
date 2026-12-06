@@ -117,6 +117,12 @@ enum QoreForkLockRank : int {
     //! the registry of the tombstones of retired declarations: making a tombstone creates declarations and types,
     //! which takes leaf locks (the complex types, the class IDs, the debug registries of types and declarations)
     QFLR_TYPE_TOMBSTONES = 900,
+    //! the lock of the registry of the data of builtin classes (DataRegistry::lck, qore#7702): taken when a class is
+    //! published (qore_class_private::markReachable()), when the data of classes are completed, when abstract methods
+    //! are resolved and when the map of abstract methods of a class whose data are not final is read; its holders take
+    //! the lock of the member additions (QFLR_CLASS_MEMBER_ADD), the class data locks and leaf locks, and the lock of
+    //! the registry of ancestries (not registered)
+    QFLR_CLASS_DATA_REGISTRY = 940,
     //! the lock that serializes the member additions of classes with their publication (qore_class_private::
     //! addMemberApi()): its holders add the member, which creates types and takes leaf locks
     QFLR_CLASS_MEMBER_ADD = 950,
@@ -155,6 +161,12 @@ enum QoreForkLockRank : int {
     QFLR_LLVM_TARGET_INIT = 1100,
     //! the process environment (SystemEnvironment): its holders take no other registered lock (but the ones below)
     QFLR_ENVIRONMENT = 1500,
+    //! the close-on-exec window of the pipes (qore#8595): held shared only between pipe() and the fcntl() calls that
+    //! make the ends close-on-exec where the system has no pipe2() (macOS before 27), with no allocation, exception
+    //! or other lock; held exclusively by fork() (this handler) and by the library's own posix_spawn() and exec()
+    //! calls, which take the environment lock first.  Its shared holders wait for nothing, so a fork() that waits for
+    //! it with the locks above held cannot deadlock
+    QFLR_CLOEXEC_WINDOW = 1550,
     //! the creation of the secret key of the keyed hashes (qore#7750): taken when the key is first needed, which can
     //! be under any lock above (an insert into a hash can need it); its holder only stores the key
     QFLR_HASH_PROCESS_KEY = 1600,

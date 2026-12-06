@@ -39,6 +39,7 @@
 %requires(reexport) Logger
 %requires AsyncSocketIo
 %requires HttpClientIo
+%requires HttpUtil
 %requires AsyncApi >= 1.0
 
 %requires yaml
@@ -354,6 +355,8 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_5 v2.5
+    - the client honors \c ssl_verify_cert @ref True "True" (and \c ssl_verify_mode), \c ssl_ca_file,
+      \c ssl_ca_path and \c ssl_trust_store on every protocol, as @ref restclientiointro "RestClientIo" does
     - the connection information of
       @ref WebSocketClient::WebSocketClientDataProvider "WebSocketClientDataProvider" shows the URL of its client
       without its password
@@ -1903,7 +1906,12 @@ WebSocketClient ws(\event(), {
         \c connect_timeout is also the time that a connect waits for another connect or disconnect in progress; see
         @ref websocketclient_lifecycle).  The timeout bounds the connection, not the handshake on it: the answer to an
         HTTP/2 or HTTP/3 extended CONNECT is waited for at most the \c timeout once it was sent, and the HTTP/1.1
-        Upgrade that the \c "auto" mode then falls back to has a time (and retries) of its own
+        Upgrade that the \c "auto" mode then falls back to has a time (and retries) of its own.  The TLS options
+        apply to every protocol: \c ssl_verify_cert @ref True "True" verifies the server's certificate and host name
+        (\c ssl_verify_mode, if given, takes precedence), with the CA certificates of \c ssl_ca_file, \c ssl_ca_path or
+        \c ssl_trust_store (an @ref Qore::SSLTrustStore "SSLTrustStore") if given, else with the system's;
+        \c ssl_verify_cert @ref False "False" accepts any certificate; without these options, the defaults of the
+        connection manager apply
         - \c asyncapi: the path or URL to an AsyncAPI schema file for message validation; only used if
           \a validator is not provided (see the @ref asyncapiintro "AsyncApi" module)
         - \c asyncapi_channel: the channel name to use for AsyncAPI validation; required if \a asyncapi or
@@ -5747,11 +5755,11 @@ ws.setEventQueue();
     private processExtensions(hash<auto> rh) {
         active_extensions = NOTHING;
         extension_rsv_mask = 0;
-        if (offered_extensions && rh."sec-websocket-extensions") {
-            list<hash<WsExtensionInfo>> server_exts = WebSocketExtensionRegistry::parseExtensionHeader(
-                rh."sec-websocket-extensions"
-            );
-            logDebug("Server accepted extensions: %y", rh."sec-websocket-extensions");
+        # a list field: several lines mean the same as one line with their values joined (RFC 9110 section 5.3)
+        *string exts = http_get_list_field(rh, "sec-websocket-extensions");
+        if (offered_extensions && exts) {
+            list<hash<WsExtensionInfo>> server_exts = WebSocketExtensionRegistry::parseExtensionHeader(exts);
+            logDebug("Server accepted extensions: %y", exts);
 
             # Match server's extensions with our offers and activate them
             active_extensions = ();
@@ -5841,7 +5849,12 @@ ws.setEventQueue();
             "request_timeout": timeout_ms,
             "max_connections_per_host": 1,
         };
-        if (http_opts.ssl_verify_cert.typeCode() == NT_BOOLEAN && !http_opts.ssl_verify_cert) {
+        # the TLS options given: ssl_verify_cert (or ssl_verify_mode, which takes precedence) selects the
+        # verification mode, and the CA and trust-store options are passed on; when none is given, the manager's
+        # defaults apply
+        mgr_opts += HttpClientIo::http_client_tls_manager_options(http_opts);
+        if (!exists http_opts.ssl_verify_mode && http_opts.ssl_verify_cert.typeCode() == NT_BOOLEAN
+                && !http_opts.ssl_verify_cert) {
             mgr_opts.accept_all_certs = True;
         }
         if (http_opts.proxy) {

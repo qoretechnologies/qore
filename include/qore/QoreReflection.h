@@ -98,6 +98,11 @@ public:
     //! returns the source location of the variant
     DLLEXPORT const QoreExternalProgramLocation* getSourceLocation() const;
 
+    //! returns the message of the deprecated("...") modifier of a deprecated user variant, or nullptr if none
+    /** @since %Qore 3.0
+    */
+    DLLEXPORT const QoreStringNode* getDeprecationMessage() const;
+
 private:
     //! not implemented
     DLLLOCAL QoreExternalVariant();
@@ -1159,6 +1164,9 @@ private:
 /** While the object exists, the runtime parse options of the current thread are the caller's
     restriction override (QoreReflectionCaller::getCallRestrictionOverride()), so the functional domain of a builtin method variant selected for
     the arguments of a call made through reflection is checked against the caller and the target Program.
+
+    A call that runs code of another Program is also recorded as a lent Program call by the entry into the Program
+    (QoreExternalProgramContextHelper), which must be created before the call runs code there.
 
     @since %Qore 3.0
 */

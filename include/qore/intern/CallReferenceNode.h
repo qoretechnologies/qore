@@ -851,7 +851,29 @@ public:
         return obj;
     }
 
+    //! reads the member that a call of the reference calls, before the arguments of the call are evaluated (qore#8409)
+    /** The AST interpreter chooses the code of a call of a member holding code before it evaluates the arguments of
+        the call (qore_eval_missing_method(), issue #6056), so an argument that removes or replaces the member does not
+        change what is called.  The compiled modes evaluate the arguments first and call the reference afterwards;
+        they pin the member with this function before them, and call the node that it returns.
+
+        @return a new reference to a RunTimePinnedMemberReferenceNode that calls the member read, or nothing if the
+        call is not one of a member holding code (a call of a method or of a pseudo-method, of an object that has been
+        deleted, or one that runs in another Program), which is then called through this reference as before; an
+        exception (the read of the member is refused by the sandbox) is raised in \a xsink
+    */
+    DLLLOCAL QoreValue pinMember(ExceptionSink* xsink) const;
+
 private:
+    friend class RunTimePinnedMemberReferenceNode;
+
+    //! the prologue of a call of the reference that runs \a f in the class context of the reference: the checks and
+    //! the permissions of the context that created it, as dispatchValue() does, for a call of the pinned member
+    /** @param f called with the thread's RuntimeConfig, returns the value of the call
+    */
+    template <typename F>
+    DLLLOCAL QoreValue callAsPinned(const QoreListNode* args, ExceptionSink* xsink, F f) const;
+
     QoreObject* obj;
     std::string method;
     //! the class context of the code that created the reference, if any, which a call looks the method up and selects
@@ -917,6 +939,155 @@ private:
     template <typename F>
     DLLLOCAL QoreValue evalInContext(F f) const;
 };
+
+//! the call of the member holding code that a call of a RunTimeObjectMethodReferenceNode chose before it evaluated its
+//! arguments (qore#8409; see RunTimeObjectMethodReferenceNode::pinMember())
+/** The node lives for one call: the compiled modes make it before the arguments and release it after the call.  It
+    holds the reference that made it, whose context a call applies (the permissions and class context of the code that
+    created it, the check of the object), and the code that the member held.  It records no creator context of its own
+    (the reference's is applied), so the call paths that apply it themselves do not apply it twice.
+*/
+class RunTimePinnedMemberReferenceNode final : public ResolvedCallReferenceNodeIntern {
+public:
+    DLLLOCAL const QoreProgram* getOriginCodeProgram() const override {
+        return orig->getOriginCodeProgram();
+    }
+
+    //! takes over the reference that \a n_target gives, and takes a new one to \a n_orig
+    DLLLOCAL RunTimePinnedMemberReferenceNode(const QoreProgramLocation* loc,
+            const RunTimeObjectMethodReferenceNode* n_orig, ResolvedCallReferenceNode* n_target);
+
+    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
+    DLLLOCAL QoreValue dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
+        const LexicalSemanticPolicy& policy) const override;
+    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const override;
+    //! a named call of a member holding code is refused (see RunTimeObjectMethodReferenceNode::dispatchNamed())
+    DLLLOCAL QoreValue dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
+            LexicalSemanticPolicy policy, ExceptionSink* xsink) const override;
+
+    DLLLOCAL virtual QoreProgram* getProgram() const override {
+        return orig->getProgram();
+    }
+
+    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const override {
+        return RunTimePinnedMemberReferenceNode::is_equal_hard(v, xsink);
+    }
+
+    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const override {
+        return this == v;
+    }
+
+    DLLLOCAL virtual QoreFunction* getFunction() const override {
+        return nullptr;
+    }
+
+protected:
+    //! releases the reference and the code, which can hold objects, with the ExceptionSink of the dereference
+    DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink) override;
+
+private:
+    //! the reference whose call was pinned
+    const RunTimeObjectMethodReferenceNode* orig;
+    //! the code that the member held
+    ResolvedCallReferenceNode* target;
+
+    DLLLOCAL virtual ~RunTimePinnedMemberReferenceNode() {
+        // released in derefImpl()
+        assert(!orig && !target);
+    }
+};
+
+
+//! the code of a member that a direct call of the member (a.mc(args)) chose before its arguments (qore#8419)
+/** The base of the call by name takes this in place of the receiver (QoreIROpcode::PinMemberCallTarget), and the call
+    by name calls the code with the arguments (dot_eval_fallback_with_args()).  It holds the receiver, which the
+    arguments can delete: a call on a deleted object raises the error of the call by name.
+*/
+class QorePinnedDirectMemberNode final : public ResolvedCallReferenceNodeIntern {
+public:
+    //! takes over the reference that \a n_target gives, and takes a new one to \a n_obj
+    DLLLOCAL QorePinnedDirectMemberNode(const QoreProgramLocation* loc, QoreObject* n_obj, const char* n_name,
+            ResolvedCallReferenceNode* n_target);
+
+    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
+    DLLLOCAL QoreValue dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
+        const LexicalSemanticPolicy& policy) const override;
+    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const override;
+    DLLLOCAL QoreValue dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
+            LexicalSemanticPolicy policy, ExceptionSink* xsink) const override;
+
+    DLLLOCAL virtual QoreProgram* getProgram() const override {
+        return obj->getProgram();
+    }
+
+    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const override {
+        return QorePinnedDirectMemberNode::is_equal_hard(v, xsink);
+    }
+
+    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const override {
+        return this == v;
+    }
+
+    DLLLOCAL virtual QoreFunction* getFunction() const override {
+        return nullptr;
+    }
+
+    //! returns the code of the member
+    DLLLOCAL ResolvedCallReferenceNode* getTarget() const {
+        return target;
+    }
+
+protected:
+    //! releases the code and the receiver, which can hold objects, with the ExceptionSink of the dereference
+    DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink) override;
+
+private:
+    //! the receiver of the call
+    QoreObject* obj;
+    //! the name of the member
+    std::string name;
+    //! the code that the member held
+    ResolvedCallReferenceNode* target;
+
+    //! runs the call \a f with the code unless the receiver was deleted, whose call by name raises its error
+    template <typename F>
+    DLLLOCAL QoreValue callPinned(const QoreListNode* args, ExceptionSink* xsink, F f) const;
+
+    DLLLOCAL virtual ~QorePinnedDirectMemberNode() {
+        // released in derefImpl()
+        assert(!obj);
+        assert(!target);
+    }
+};
+
+//! returns the node that a direct call of a member holding code pinned if \a value is one, or nullptr
+DLLLOCAL const QorePinnedDirectMemberNode* qore_get_pinned_direct_member(const QoreValue& value);
+
+//! the value that a call through \a callee is made with when its arguments are evaluated after the call target was
+//! chosen (QoreIROpcode::PinCallTarget, qore#8409)
+/** A reference to a member holding code gives a RunTimePinnedMemberReferenceNode that calls the code that the member
+    holds now (RunTimeObjectMethodReferenceNode::pinMember()); any other value gives itself
+
+    @return a new reference to the value to call, or nothing with an exception raised in \a xsink
+*/
+DLLLOCAL QoreValue qore_pin_call_target(const QoreValue& callee, ExceptionSink* xsink);
+
+//! the code that a direct call \a receiver.\a name(...) of a member holding code calls, chosen before the arguments of
+//! the call are evaluated (QoreIROpcode::PinMemberCallTarget, qore#8419)
+/** The class context is that of the code that makes the call, and the member is looked up as the call looks it up
+    when the class has no method of the name (qore_class_private::evalMethod()).
+
+    @param receiver the value that the method is called on
+    @param name the name of the method (a string)
+    @return a new reference to the code of the member if \a receiver is an object whose class has no method of the name
+    and a member of the name that the call can access holds code; nothing otherwise, or with an exception raised in
+    \a xsink
+*/
+DLLLOCAL QoreValue qore_pin_member_call_target(const QoreValue& receiver, const QoreValue& name,
+        ExceptionSink* xsink);
+
+//! as above, with the name as a C string (the compiled code holds it as a constant: no string is made for each call)
+DLLLOCAL QoreValue qore_pin_member_call_target(const QoreValue& receiver, const char* name, ExceptionSink* xsink);
 
 //! a run-time call reference to a pseudo-method of a value that is not an object (issue #995): \c \\l.size() for a
 //! list \c l

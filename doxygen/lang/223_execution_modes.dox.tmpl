@@ -276,6 +276,17 @@ QORE_JIT_MAX_IR_INSTRUCTIONS=50000 qore --exec-mode=jit script.qr
     mode, so it changes the code that \c qcc compiles (\ref exec_mode_aot) too (since %Qore 3.0;
     <a href="https://github.com/qoretechnologies/qore/issues/8411">issue 8411</a>).
 
+    Every exception check of a function branches to its shared exit, which releases what the function still holds.
+    When that exit has more than 256 incoming edges (\c QORE_JIT_EXIT_FRAME_SLOT_EDGES sets the number; \c 0 turns
+    this off), the values that it reads are kept in the function's stack frame instead of in registers, so that the
+    code generation of a large function does not merge one value for each of thousands of edges, which made it grow
+    with the square of the function's size on x86-64.  It changes only the form of the code, not what it does.  The
+    same rule and number apply in every execution mode, \c qcc included, and the variable is read by \c qcc, so it
+    changes the code that \c qcc compiles too; as the JIT and \c qcc generate different code for the same function,
+    their exits can have different numbers of edges, so the change can apply in one and not in the other (since
+    %Qore 3.0;
+    <a href="https://github.com/qoretechnologies/qore/issues/8382">issue 8382</a>).
+
     @subsubsection jit_function_split Splitting Large Functions
 
     A function that one of these two budgets keeps on the IR tier is split instead: a private copy of its IR is cut
@@ -638,10 +649,11 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     the default for its extension, its own parse directives and any <tt>--parse-option</tt> flags, and a source that
     is not \c %%modern is rejected with an error naming the source and the missing parse options.
 
-    The current AOT format is v56. Recompile <tt>.qo</tt> objects and <tt>.qmod</tt> modules, and rebuild standalone
-    executables, if they were produced by a development compiler using v55 or earlier. The linker and runtime refuse
+    The current AOT format is v57. Recompile <tt>.qo</tt> objects and <tt>.qmod</tt> modules, and rebuild standalone
+    executables, if they were produced by a development compiler using v56 or earlier. The linker and runtime refuse
     those images. Version 56 records the civil fields of date literals without an explicit time zone and the values a
-    reverse fold releases on an exceptional exit.
+    reverse fold releases on an exceptional exit; version 57 adds the instructions of the implicit argument context
+    that a loop sets once (map, select and map-select).
 
     Common \c qcc options:
 

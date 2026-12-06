@@ -220,6 +220,10 @@ public:
     DLLLOCAL void setVarsReleased() {
         ns_vars = true;
     }
+
+    //! marks the classes of the list whose source Program is \a pgm as closed by its teardown; see
+    //! qore_class_private::source_closed
+    DLLLOCAL void markSourceClosed(const QoreProgram* pgm);
 };
 
 class ClassListIterator {

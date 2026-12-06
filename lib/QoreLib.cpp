@@ -34,6 +34,9 @@
 
 #include <exception>
 #include <unistd.h>
+#ifndef _Q_WINDOWS
+#include <fcntl.h>
+#endif
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreFormatBounds.h"
@@ -3620,8 +3623,9 @@ bool q_path_is_readable(const char* path) {
     if ((rc = stat(path, &sbuf)))
         return false;
 
+    // the descriptors of the checks never take a standard descriptor number (qore#8540)
     if (S_ISDIR(sbuf.st_mode)) { // If path is a directory.
-        DIR* dp = opendir(path);
+        DIR* dp = qore_opendir_internal(path);
         if (dp != NULL) {
             closedir(dp);
             return true;
@@ -3629,7 +3633,7 @@ bool q_path_is_readable(const char* path) {
         return false;
     }
 
-    rc = open(path, O_RDONLY);
+    rc = qore_move_internal_descriptor(open(path, O_RDONLY | O_CLOEXEC));
     if (rc != -1) {
         close(rc);
         return true;
@@ -3651,7 +3655,9 @@ bool q_path_is_readable(const char* path) {
         return true;
 
     // otherwise try to open file, if successful, then the file is readable
-    rc = open(path, O_RDONLY);
+    // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641); never on
+    // a standard descriptor number (qore#8540)
+    rc = qore_move_internal_descriptor(open(path, O_RDONLY | O_CLOEXEC));
     if (rc != -1) {
         close(rc);
         return true;
@@ -4837,37 +4843,45 @@ int q_env_subst(QoreString& str) {
     return 0;
 }
 
+const QoreEncoding* q_get_start_bom(const QoreEncoding* enc, const char* p, size_t len, size_t& bom_len) {
+    if (enc == QCS_UTF16 || enc == QCS_UTF16BE || enc == QCS_UTF16LE) {
+        if (len < 2) {
+            return nullptr;
+        }
+        unsigned char b0 = static_cast<unsigned char>(p[0]);
+        unsigned char b1 = static_cast<unsigned char>(p[1]);
+        if ((enc == QCS_UTF16 || enc == QCS_UTF16BE) && b0 == 0xfe && b1 == 0xff) {
+            bom_len = 2;
+            return QCS_UTF16BE;
+        }
+        if ((enc == QCS_UTF16 || enc == QCS_UTF16LE) && b0 == 0xff && b1 == 0xfe) {
+            bom_len = 2;
+            return QCS_UTF16LE;
+        }
+        return nullptr;
+    }
+    // a Unicode encoding created on the fly (ex: UTF-32): the byte order mark of the encoding, and for an encoding
+    // with a byte order mark (ex: "UTF-32"), the mark in either byte order
+    return qore_encoding_private::get(*enc)->getBomEncoding(enc, p, len, bom_len);
+}
+
+size_t q_get_bom_max_len(const QoreEncoding* enc) {
+    if (enc == QCS_UTF16 || enc == QCS_UTF16BE || enc == QCS_UTF16LE) {
+        return 2;
+    }
+    const qore_encoding_private* ep = qore_encoding_private::get(*enc);
+    return QORE_MAX(ep->bom.size(), ep->swapped_bom.size());
+}
+
 static void q_remove_bom_intern(QoreString* str, const QoreEncoding*& enc) {
     assert(str->getEncoding() == enc);
-    if (enc != QCS_UTF16 && enc != QCS_UTF16BE && enc != QCS_UTF16LE) {
-        // a Unicode encoding created on the fly (ex: UTF-32): the byte order mark of the encoding is removed, and for
-        // an encoding with a byte order mark (ex: "UTF-32"), the string gets the encoding of the byte order found
-        size_t bom_len;
-        const QoreEncoding* bom_enc = qore_encoding_private::get(*enc)->getBomEncoding(enc, str->c_str(),
-            str->size(), bom_len);
-        if (bom_enc) {
-            str->replace(0, bom_len, static_cast<const char*>(nullptr));
-            if (bom_enc != enc) {
-                str->setEncoding(bom_enc);
-                enc = bom_enc;
-            }
-        }
-        return;
-    }
-    if (str->size() > 1 && !enc->isAsciiCompat()) {
-        if ((enc == QCS_UTF16 || enc == QCS_UTF16BE) && str->c_str()[0] == (char)0xfe && str->c_str()[1] == (char)0xff) {
-            str->replace(0, 2, (const char*)nullptr);
-            if (enc == QCS_UTF16) {
-                str->setEncoding(QCS_UTF16BE);
-                enc = QCS_UTF16BE;
-            }
-        }
-        else if ((enc == QCS_UTF16 || enc == QCS_UTF16LE) && str->c_str()[1] == (char)0xfe && str->c_str()[0] == (char)0xff) {
-            str->replace(0, 2, (const char*)nullptr);
-            if (enc == QCS_UTF16) {
-                str->setEncoding(QCS_UTF16LE);
-                enc = QCS_UTF16LE;
-            }
+    size_t bom_len;
+    const QoreEncoding* bom_enc = q_get_start_bom(enc, str->c_str(), str->size(), bom_len);
+    if (bom_enc) {
+        str->replace(0, bom_len, static_cast<const char*>(nullptr));
+        if (bom_enc != enc) {
+            str->setEncoding(bom_enc);
+            enc = bom_enc;
         }
     }
 }

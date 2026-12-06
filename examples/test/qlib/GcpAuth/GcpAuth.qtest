@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-loopback: localhost - TLS hostname verification needs a DNS name the certificates are issued for, and the mismatch cases assert error 62; the TLS servers listen on both loopback addresses with the same port
 # Copyright 2026 Qore Technologies, s.r.o.; MIT license (see COPYING.MIT).
 
 %modern
@@ -15,6 +16,7 @@
 %requires HttpServer
 %requires HttpServerAsyncIo
 %requires GcpAuth
+%requires ../../ServiceTlsTestPki.qm
 
 %requires json
 
@@ -118,6 +120,8 @@ public class GcpAuthTest inherits QUnit::Test {
         addTestCase("unsupported and malformed ADC files fail safely", \invalidCredentialsTest());
         addTestCase("the ADC file is taken from CLOUDSDK_CONFIG, and QORE_GCP_ADC_DISABLED turns it off",
             \adcConfigDirTest());
+        addTestCase("token exchanges verify the TLS certificate and host name of the token endpoint",
+            \tokenTlsTest());
 
         # These are required local fixtures: a setup failure must fail the suite.
         setup();
@@ -169,6 +173,89 @@ public class GcpAuthTest inherits QUnit::Test {
             assertFalse(GcpAuth::adcDisabled(), sprintf("%y", v));
             assertEq(adc, GcpAuth::resolveCredentialLocation(NOTHING), sprintf("%y", v));
         }
+    }
+
+    #! The TLS verification of the token endpoints of both credential types (qoretechnologies/qore#8679)
+    private tokenTlsTest() {
+        if (*string reason = ServiceTlsPki::unavailable()) {
+            testSkip(reason);
+        }
+        TmpDir tmp("gcp-tls-");
+        ServiceTlsPki pki(tmp.path);
+        code responder = hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            return {"body": make_json({"access_token": "tls-token", "expires_in": 3600, "token_type": "Bearer"})};
+        };
+        hash<string, TlsTestEndpoint> ep = map {$1: new TlsTestEndpoint($1, pki, responder)},
+            ("trusted", "other", "unknown");
+        # a credential file of each type for each endpoint
+        hash<string, hash<string, string>> files;
+        foreach string kind in (keys ep) {
+            foreach string type in (("service_account", "authorized_user")) {
+                hash<auto> cred = type == "service_account"
+                    ? {"type": type, "private_key": TestPrivateKey, "client_email": "sa@test-project.invalid"}
+                    : {"type": type, "client_id": "id", "client_secret": "secret", "refresh_token": "refresh"};
+                cred.token_uri = ep{kind}.url + "/token";
+                string file = sprintf("%s/%s-%s.json", tmp.path, type, kind);
+                File f();
+                f.open2(file, O_CREAT | O_EXCL | O_WRONLY, 0600);
+                f.write(make_json(cred));
+                f.close();
+                files{type}{kind} = file;
+            }
+        }
+        list<string> scopes = ("https://www.googleapis.com/auth/cloud-platform",);
+        # returns the requests that reached the endpoint and the exception, if any
+        code attempt = list<auto> sub (string type, string kind, *hash<auto> trust, *bool adc) {
+            int before = ep{kind}.getHits();
+            *hash<ExceptionInfo> ex;
+            try {
+                if (adc) {
+                    GcpAuth::getAccessToken(files{type}{kind}, scopes, {"force_refresh": True}, trust);
+                } else if (type == "service_account") {
+                    GcpAuth::getAccessTokenFromServiceAccountFile(files{type}{kind}, scopes, {"force_refresh": True},
+                        trust);
+                } else {
+                    GcpAuth::getAccessTokenFromAuthorizedUserFile(files{type}{kind}, {"force_refresh": True}, trust);
+                }
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            return (ep{kind}.getHits() - before, ex);
+        };
+        foreach string type in (keys files) {
+            foreach bool adc in ((False, True)) {
+                string what = sprintf("%s%s", type, adc ? " (ADC)" : "");
+                int hits;
+                *hash<ExceptionInfo> ex;
+                # refused: an unknown issuer, a certificate for another name, and the CA without trust
+                (hits, ex) = attempt(type, "unknown", {"ssl_ca_file": pki.ca_file}, adc);
+                assertEq(0, hits, what);
+                assertEq("GCP-AUTH-ERROR", ex.err, what);
+                (hits, ex) = attempt(type, "other", {"ssl_ca_file": pki.ca_file}, adc);
+                assertEq(0, hits, what);
+                assertEq("GCP-AUTH-ERROR", ex.err, what);
+                (hits, ex) = attempt(type, "trusted", NOTHING, adc);
+                assertEq(0, hits, what);
+                # the trust argument cannot opt out
+                foreach hash<auto> out in ({"ssl_verify_cert": False}, {"accept_all_certs": True},
+                        {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+                    (hits, ex) = attempt(type, "unknown", out, adc);
+                    assertEq(0, hits, sprintf("%s %y", what, out));
+                }
+                # accepted: the configured trust, and the system's (SSL_CERT_FILE)
+                foreach hash<auto> trust in ({"ssl_ca_file": pki.ca_file}, {"ssl_ca_path": pki.ca_path},
+                        {"ssl_trust_store": pki.trustStore()}) {
+                    (hits, ex) = attempt(type, "trusted", trust, adc);
+                    assertEq(1, hits, sprintf("%s %y: %y", what, keys trust, ex ? tls_error_text(ex) : NOTHING));
+                    assertNothing(ex, what);
+                }
+                SslCertFileScope scope(pki.ca_file);
+                (hits, ex) = attempt(type, "trusted", NOTHING, adc);
+                assertEq(1, hits, what + ": SSL_CERT_FILE");
+                assertNothing(ex, what);
+            }
+        }
+        remove ep;
     }
 
     private setup() {

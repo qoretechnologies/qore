@@ -79,7 +79,7 @@ class RuntimeConfig;
     parse stops in every thread
 
     @param usable the stack in bytes that the thread can use above its stack limit (see
-    ThreadData::setParseStackReserve())
+    ThreadData::setStackReserves())
 */
 constexpr size_t qore_parse_stack_reserve(size_t usable) {
     size_t floor = QORE_STACK_GUARD < QORE_PARSE_STACK_MIN_MARGIN - QORE_PARSE_STACK_MIN_RESERVE
@@ -95,6 +95,60 @@ constexpr size_t qore_parse_stack_reserve(size_t usable) {
 }
 static_assert(qore_parse_stack_reserve(0) >= QORE_PARSE_STACK_MIN_RESERVE);
 static_assert(qore_parse_stack_reserve(SIZE_MAX) == QORE_PARSE_STACK_RESERVE);
+
+// defined when libqore is built with AddressSanitizer (GCC defines __SANITIZE_ADDRESS__, clang has the feature test)
+#ifndef QORE_ASAN_BUILD
+#if defined(__SANITIZE_ADDRESS__)
+#define QORE_ASAN_BUILD 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define QORE_ASAN_BUILD 1
+#endif
+#endif
+#endif
+
+//! Returns the IR lowering stack reserve of a thread that can use the given stack above its stack limit
+/** A quarter of the stack, at most QORE_IR_LOWERING_STACK_RESERVE and at least QORE_IR_LOWERING_STACK_MIN_RESERVE.
+    As with the parse stack reserve (see qore_parse_stack_reserve()), the stack guard below the stack limit keeps the
+    thread from overflowing its stack; the reserve makes lowering stop before the stack that it uses between two of
+    its checks reaches the limit.  A fixed reserve as large as the largest one left a thread whose stack was not
+    larger than the guard and that reserve together (208KB on x86_64 and aarch64) no stack to lower any code
+    (qore#8033).  With AddressSanitizer, whose frames are much larger, the reserve is always the largest one.
+
+    @param usable the stack in bytes that the thread can use above its stack limit (see
+    ThreadData::setStackReserves())
+*/
+constexpr size_t qore_ir_lowering_stack_reserve(size_t usable) {
+#ifdef QORE_ASAN_BUILD
+    return QORE_IR_LOWERING_STACK_RESERVE;
+#else
+    size_t reserve = usable / 4;
+    if (reserve > QORE_IR_LOWERING_STACK_RESERVE) {
+        return QORE_IR_LOWERING_STACK_RESERVE;
+    }
+    return reserve < QORE_IR_LOWERING_STACK_MIN_RESERVE ? QORE_IR_LOWERING_STACK_MIN_RESERVE : reserve;
+#endif
+}
+static_assert(qore_ir_lowering_stack_reserve(0) >= QORE_IR_LOWERING_STACK_MIN_RESERVE);
+static_assert(qore_ir_lowering_stack_reserve(SIZE_MAX) == QORE_IR_LOWERING_STACK_RESERVE);
+
+//! Returns the stack that a call needs to lower a variant again after a lowering of it stopped for lack of stack
+/** One and a half times the stack that the stopped lowering could use (see q_thread_ir_lowering_stack_budget()), and
+    at least QORE_IR_LOWERING_RETRY_MIN_BUDGET more, so that a variant is lowered again only with substantially more
+    stack: a function that is called at each level of a deep recursion as the recursion returns is lowered again a few
+    times (about log1.5 of the stack over 16KB), not at each level (qore#8033).  A variant whose lowering stopped with
+    more than two thirds of the most stack that any call of it has is not lowered again.  Never 0, which means that no
+    lowering stopped
+
+    @param budget the stack that the stopped lowering could use
+*/
+constexpr size_t qore_ir_lowering_retry_budget(size_t budget) {
+    size_t step = budget / 2 < QORE_IR_LOWERING_RETRY_MIN_BUDGET ? QORE_IR_LOWERING_RETRY_MIN_BUDGET : budget / 2;
+    return budget > SIZE_MAX - step ? SIZE_MAX : budget + step;
+}
+static_assert(qore_ir_lowering_retry_budget(0) == QORE_IR_LOWERING_RETRY_MIN_BUDGET);
+static_assert(qore_ir_lowering_retry_budget(SIZE_MAX) == SIZE_MAX);
+static_assert(qore_ir_lowering_retry_budget(1024 * 1024) == 1536 * 1024);
 
 // the part of the stack guard that a destructor can use when it runs at the stack limit (see destructor_stack_floor)
 #if defined(__x86_64) || defined(__aarch64__)
@@ -265,7 +319,7 @@ public:
     }
 
     // set of valid tags
-    static strset_t vset;
+    static strset_t& vset;
 
     // set of tag definitions
     strmap_t vmap;
@@ -477,6 +531,14 @@ DLLLOCAL bool qore_cancel_stopped(unsigned found_count, ExceptionSink* xsink, co
 
 //! Checks for an explicit thread cancellation during parsing, respecting scope and cancellation deferral.
 DLLLOCAL bool qore_check_thread_cancel(ExceptionSink& xsink, const char* operation);
+
+//! Returns true if the current thread is cancelled or interrupted, as qore_check_cancel() decides, leaving out the
+//! sandbox call budgets and memory limits of its callers; raises nothing (qore#7882)
+/** For library work that the limits of governed code that called host code must not stop, such as the walk that
+    marks a registered graph for host code before it is stored (QoreRegisteredGraphMarker): its work is bounded by the
+    graph that it marks, and a cancellation or an interrupt of the thread still stops it.
+*/
+DLLLOCAL bool qore_check_cancel_no_limits(const char* operation);
 
 //! Requests the cancellation of the current thread, scoped to a Program, as a cancellation of another thread
 /** Program::cancelThread() refuses the current thread; a debugger callback that ends the thread while it raises
@@ -860,6 +922,10 @@ DLLLOCAL QoreParseOptions runtime_get_effective_program_parse_options();
 */
 DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options();
 //! as runtime_take_call_caller_parse_options(), and returns the Program of the code making the call in \a code_pgm
+/** \a code_pgm is nullptr for code that runs in the Program of a library module that declares functional domains but
+    is not that module's own code (runtime_runs_library_own_code(), qore#8634): the domains that the module declares
+    relieve nothing for it (qore_relieve_module_declared_domains())
+*/
 DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(const QoreProgram*& code_pgm);
 DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, const QoreProgram*& code_pgm);
 //! returns the options and the Program (\a code_pgm) that runtime_take_call_caller_parse_options() would return,
@@ -1282,6 +1348,15 @@ DLLLOCAL int qore_sandbox_check_program_isolation(QoreProgram* pgm, ExceptionSin
 //! Returns true if the thread runs a trusted build that has an isolation, in which another tenant's Program is
 //! refused (qore#6536)
 DLLLOCAL bool qore_sandbox_isolation_active();
+
+//! Returns true if the thread may run a trusted build that has an isolation: qore_sandbox_isolation_active(), checked
+//! only while an isolation exists in the process (qore_sandbox_isolations), so that it costs one load otherwise
+/** A method call cache that skips the lookup of the method by name, which refuses the Program of the object's class
+    if the isolation refuses it (qore_class_private::getMethodForEval()), is not used then (qore#8466)
+*/
+DLLLOCAL inline bool qore_sandbox_isolation_maybe_active() {
+    return qore_sandbox_isolations.load(std::memory_order_relaxed) && qore_sandbox_isolation_active();
+}
 
 //! Takes the Program container \a pgm of a module from its object \a obj, which is deleted, after the isolation check
 /** @return the container, which the caller owns, or nullptr with an exception in \a xsink (the object is not deleted
@@ -2302,6 +2377,11 @@ DLLLOCAL void qore_dbg_release_thread_finish_hold();
     (qore#6433)
 */
 DLLLOCAL bool qore_dbg_wait_thread_counter_at_most(int count, int timeout_ms);
+//! Waits until every native thread reaper that was started has named itself; returns false on timeout (qore#8598)
+/** The reapers name themselves when they start, so that the library does not name another thread, which opens a
+    file of the thread on Linux
+*/
+DLLLOCAL bool qore_dbg_wait_thread_reapers_named(int timeout_ms);
 //! Holds the next thread that is started, before it registers, for up to \a ms milliseconds or until
 //! qore_dbg_release_thread_start() (qore#6469)
 DLLLOCAL void qore_dbg_hold_next_thread_start(int ms);
@@ -2744,6 +2824,30 @@ struct QoreCallParseOptionsOverride {
 //! another Program, or nullptr (QoreRuntimePoState::code_pgm; qore#7202)
 DLLLOCAL const QoreProgram* runtime_get_foreign_code_program(ThreadData* td);
 
+//! returns \a pgm as the Program of the code that makes a call, or nullptr if \a pgm is the Program of a library
+//! module that declares functional domains and the code running is not the module's own (qore#8634)
+/** For the checks of the functional domains of a call that take the Program of the calling code from the current
+    Program rather than from runtime_take_call_caller_parse_options() or runtime_get_call_caller_parse_options()
+    (variants found by argument types, variants fixed by the caller, the variants listed for a call), as those
+    functions decide it: the domains that the module declares relieve only its own code (see
+    qore_relieve_module_declared_domains()); nullptr gives no relief (fails closed)
+*/
+DLLLOCAL const QoreProgram* runtime_caller_code_program(const QoreProgram* pgm);
+
+//! Returns true if the code running now is the own code of the library module Program \a lib_pgm (qore#8634)
+/** Decided as the library relief of uncontrolled APIs decides it (qore#7832), failing closed: the options in effect
+    must be those of a call of the module's code (an override set for \a lib_pgm) or, without an override, those of
+    \a lib_pgm running its code; and code compiled in another Program that runs in it (the foreign-code marker,
+    QoreRuntimePoState::code_pgm, qore#7202) is not the module's, unless the call is of the module's own code, which
+    keeps the marker of its foreign caller with the override that it sets for the module's Program
+    (QoreRuntimePoState::override_pgm).  False without thread data.  Decided with the thread's state as it is when
+    the options of the code making a call are taken (runtime_take_call_caller_parse_options()), not after the call has
+    entered another Program or set its override
+*/
+DLLLOCAL bool runtime_runs_library_own_code(const QoreProgram* lib_pgm);
+//! as runtime_runs_library_own_code(const QoreProgram*), with the data of the current thread
+DLLLOCAL bool runtime_runs_library_own_code(const ThreadData* td, const QoreProgram* lib_pgm);
+
 //! Returns the Program that compiled the nearest code on the stack that is not a module's when that code runs in
 //! another Program and counts as the calling code (no module initialization barrier hides it), or nullptr (qore#7202)
 /** The trust tests of the calling code that look at the current Program (sandboxed or restricted code) look at this
@@ -2896,6 +3000,21 @@ public:
         restrictions keeps their generation otherwise
     */
     DLLLOCAL void set(ThreadData* td, const QoreCallParseOptionsOverride& o, bool new_gen = false);
+
+    //! sets the override of a reflection call into another Program for a helper created without one; may be called
+    //! once
+    /** Sets \a mask and \a value, the restrictions of the reflection caller, as the override, and keeps the state of a
+        sandboxed caller that the thread has: the sandboxed flag, the caller's application, the restrictions of the
+        caller (and their generation) and the Program of foreign code; the code that the call runs is not the code of
+        the module whose call set that state, so the module call state (the module Program, the Program of the override
+        and the replacement of the module's own options) is cleared, and with it the relief of the module's declared
+        domains (qore#8670)
+
+        The restrictions of the caller are then kept without a module Program: they count as restrictions of the
+        calling code (qore_get_calling_code_restrictions()), and the checks of the module's own code, which need the
+        module Program, do not apply them.
+    */
+    DLLLOCAL void setReflectionCall(const QoreParseOptions& mask, const QoreParseOptions& value);
 
     //! clears the override of the caller for a call, as set() with an empty override does; may be called once
     DLLLOCAL void setCleared();
@@ -3364,6 +3483,17 @@ private:
 */
 DLLLOCAL bool qore_program_is_sandboxed(const QoreProgram* pgm);
 
+//! Returns a new context of the sandbox that governs the code of a Program, or nullptr if no manager governs it
+/** The context records the sandbox that governs the Program's code whoever calls it (its own manager combined with
+    the sandbox of the code that created it, see qore_program_private::getSandboxManagerRef()), as the provenance of
+    an object that the code creates would record it, without the sandboxes of a caller; it captures no budgets.  For
+    the publisher of a lazy value whose builder records no provenance but runs the code of a sandboxed Program
+    (qore#8574).  The caller owns the reference returned.
+
+    @throw std::bad_alloc the context or a composition of the managers could not be allocated
+*/
+DLLLOCAL QoreSandboxContext* qore_program_sandbox_context(const QoreProgram* pgm);
+
 //! Returns the restriction epoch of the process (qore#7303)
 /** A process-wide counter, never 0, that changes before and after every change of state that can make the code of a
     Program, a class or a call reference restricted (see QoreRestrictionChangeHelper): an answer that code is not
@@ -3583,7 +3713,7 @@ public:
     /** @return 0 if a frame was pushed or none is needed, -1 if the frame could not be allocated (MEMORY-ALLOCATION-ERROR
         is raised in \a xsink: the builtin method must not run without its receiver's origin)
     */
-    DLLLOCAL int push(const QoreObject* self, ExceptionSink* xsink);
+    DLLLOCAL int push(const QoreObject* self, const QoreStackLocation* call_loc, ExceptionSink* xsink);
 
     QoreBuiltinOriginFrame(const QoreBuiltinOriginFrame&) = delete;
     QoreBuiltinOriginFrame& operator=(const QoreBuiltinOriginFrame&) = delete;
@@ -3596,9 +3726,12 @@ private:
 };
 
 //! Marks the provenance frame that \a frame applied for the receiver of a call of a builtin method (qore#7039)
-/** The form-only predicate qore_caller_no_host_dirs() does not count such a frame when it is the innermost one
+/** The form-only predicate qore_caller_no_host_dirs() does not count such a frame when it is the innermost one; the
+    owner checks (qore_owner_check_caller_created_object()) do not count it while \a call_loc, the stack location of
+    the call, is the innermost one (the builtin's own code makes the check; qore#8570)
 */
-DLLLOCAL void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame);
+DLLLOCAL void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame,
+        const QoreStackLocation* call_loc);
 
 //! Returns true if \a func is a builtin method of Serializable that serializes its receiver (Serializable::serialize(),
 //! Serializable::serializeToData()) (qore#7146)
@@ -3895,7 +4028,10 @@ DLLLOCAL size_t qore_thread_scope_class_frame_count();
     applied since \a marker was taken (qore#7737); a provenance frame does not (the code of the scope's Program that
     runs with it is the scope's code).  Fails closed: true if \a marker is not on the thread's Program context stack
 */
-DLLLOCAL bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker);
+/** @param governed true to count the code that any sandbox governs, also trusted (governed) code, for the rule of the
+    objects that a process-wide registration accepted (qore#7882), instead of restricted code only
+*/
+DLLLOCAL bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker, bool governed = false);
 
 //! Returns true if restricted code is on the calling thread's call stack (qore#7635)
 /** Code of a Program that qore_program_is_restricted() reports restricted (a sandbox that does not trust its code
@@ -3979,6 +4115,10 @@ DLLLOCAL int qore_dbg_fail_next_program_creation_checks(int count);
 //! Makes the next \a count records of calls of call references and closures with sandbox provenance fail as if no
 //! memory could be allocated (debug builds, for tests; qore#7028)
 DLLLOCAL void qore_dbg_fail_next_call_site_records(int count);
+
+//! Makes the next \a count records of method calls whose receiver's provenance was the innermost frame already (a
+//! copy of the object whose method runs) fail as if no memory could be allocated (debug builds, for tests; qore#8570)
+DLLLOCAL void qore_dbg_fail_next_elided_receiver_records(int count);
 #endif
 
 //! returns true if the calling code may have the process load native code that it chose (a binary module from outside
@@ -4513,6 +4653,10 @@ DLLLOCAL QoreModuleDefContext* get_module_def_context();
 DLLLOCAL void parse_set_module_def_context_name(const QoreProgramLocation* loc, const char* name);
 DLLLOCAL const char* set_module_context_name(const char* n);
 DLLLOCAL const char* get_module_context_name();
+//! Returns the module recorded as the owner of a class, method or class constant created now: the owner that a binary
+//! module sets with QoreClassOwnerModuleHelper (qore#7858), in the module context and Program in which it set it, or
+//! the module of the context (get_module_context_name())
+DLLLOCAL const char* qore_get_new_member_owner_module();
 DLLLOCAL const char* set_module_context_path(const char* p);
 DLLLOCAL const char* get_module_context_path();
 
@@ -5138,6 +5282,57 @@ DLLLOCAL const QoreListNode* thread_push_two_implicit_args(QoreValue val0, QoreV
 */
 DLLLOCAL void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink);
 
+//! the size in bytes of the slot of native code's frame that holds a QoreImplicitLoopContext (qore#7917)
+#define QORE_IR_IMPLICIT_LOOP_CONTEXT_SIZE 24
+
+//! The implicit-argument context of a loop that sets it once and changes only its element for each element (qore#7917)
+/** A loop of map, select, map-select or a streaming operator whose body needs the implicit arguments begins the
+    context once (thread_implicit_loop_begin()), sets each element (thread_implicit_loop_set()) and clears it
+    (thread_implicit_loop_clear()), as the AST interpreter's SingleArgvContextHelper and ImplicitElementHelper of each
+    element set and restore them, and ends the context at its exit (thread_implicit_loop_end()).  Between elements,
+    the loop's list is either nullptr or empty and released (qore_list_private::releaseForReuse()), and the thread's
+    implicit arguments and element are those of the code around the loop.
+*/
+struct QoreImplicitLoopContext {
+    //! the implicit arguments of the thread before the loop (borrowed: their owner outlives the loop)
+    QoreListNode* old_argv = nullptr;
+    //! the implicit element of the thread before the loop
+    int old_element = 0;
+    //! the list of the loop, which holds the current element while it is set; nullptr if it has none
+    QoreListNode* list = nullptr;
+};
+
+//! Returns an implicit-argument context of a loop for the IR interpreter: one of the thread's free contexts, or a new
+//! one; native code keeps its contexts in its frame (qore#7917)
+DLLLOCAL QoreImplicitLoopContext* thread_implicit_loop_alloc();
+
+//! Gives back a context of thread_implicit_loop_alloc() whose loop ended (thread_implicit_loop_end())
+DLLLOCAL void thread_implicit_loop_free(QoreImplicitLoopContext* ctx);
+
+//! Begins the implicit-argument context of a loop; the thread's implicit arguments and element are unchanged
+DLLLOCAL void thread_implicit_loop_begin(QoreImplicitLoopContext& ctx);
+
+//! Sets an element of a loop: its index as the implicit element, then a list of \a val as the implicit arguments
+/** \a val is taken over by the list; a value of NOTHING gives no list, so that $$ is NOTHING (qore#5804).
+    @param canonical true to push the value as the IR interpreter pushes it (qore_list_private::pushCanonical()),
+    false to keep its complex type (pushIntern(), as native code pushes it)
+*/
+DLLLOCAL void thread_implicit_loop_set(QoreImplicitLoopContext& ctx, QoreValue val, int64 element, bool canonical,
+        ExceptionSink* xsink);
+
+//! Clears the element of a loop, as thread_pop_implicit_args() and the restore of the implicit element release it
+/** The implicit arguments of the code around the loop are restored first, then the value of the element is
+    released (while the implicit element is still the element's index, as the AST interpreter releases it), and then
+    the implicit element is restored.  The list is kept empty for the next element if the thread holds it alone;
+    a list that code kept (a reference to $$) stays that code's with its value, and the next element takes another
+    list (copy on write).
+*/
+DLLLOCAL void thread_implicit_loop_clear(QoreImplicitLoopContext& ctx, ExceptionSink* xsink);
+
+//! Ends the implicit-argument context of a loop whose element is cleared: its empty list is kept as a spare list of
+//! the thread or freed, which runs no code
+DLLLOCAL void thread_implicit_loop_end(QoreImplicitLoopContext& ctx);
+
 //! the largest storage (in entries) of the argument list of a call with many arguments that a thread keeps for reuse
 /** A thread keeps one such list (thread_take_call_args()), whose storage takes up to 256 * sizeof(QoreValue) = 2 KB.
     A call of n arguments reuses it when its storage is more than n entries, which a call of n arguments grows a new list
@@ -5158,6 +5353,10 @@ DLLLOCAL void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xs
     @param nargs the number of arguments of the call
 */
 DLLLOCAL QoreListNode* thread_take_call_args(size_t nargs);
+
+//! thread_take_call_args() for a call of 1 to LIST_PAD arguments, whose code knows that it has so many (the JIT's
+//! direct calls, qore#8056): one of the thread's spare implicit argument lists, or a new list of that storage
+DLLLOCAL QoreListNode* thread_take_call_args_small();
 
 //! Releases the argument list of a call taken with thread_take_call_args() when the call has returned
 /** The values are released in their order, as the release of the list releases them.  A list that the thread holds
@@ -6897,12 +7096,17 @@ DLLLOCAL int check_stack(ExceptionSink* xsink);
 DLLLOCAL extern constinit thread_local std::atomic<size_t> q_thread_stack_limit_tls;
 
 //! The parse stack reserve of the current thread (see qore_parse_stack_reserve())
-/** Set from the stack that the thread can use when its data is bound (ThreadData::setParseStackReserve()), so that
+/** Set from the stack that the thread can use when its data is bound (ThreadData::setStackReserves()), so that
     q_thread_parse_stack_reserve_exceeded() is two TLS reads and a comparison inline; atomic and constant-initialized
     for the reasons of q_thread_stack_limit_tls.  Its initial value is the largest reserve, for a thread whose data
     has not set it, which has no stack limit (q_thread_stack_limit_tls is 0)
 */
 DLLLOCAL extern constinit thread_local std::atomic<size_t> q_thread_parse_stack_reserve_tls;
+
+//! The IR lowering stack reserve of the current thread (see qore_ir_lowering_stack_reserve())
+/** Set with q_thread_parse_stack_reserve_tls, for the same reasons; its initial value is the largest reserve
+*/
+DLLLOCAL extern constinit thread_local std::atomic<size_t> q_thread_ir_lowering_stack_reserve_tls;
 
 //! Returns true if the current thread's stack is smaller than the default thread stack size
 /** The default thread stack size is the size that new Qore threads are created with: STACK_SIZE unless
@@ -6952,6 +7156,44 @@ DLLLOCAL inline bool q_thread_parse_stack_reserve_exceeded() {
     return q_thread_stack_reserve_exceeded(q_thread_parse_stack_reserve_tls.load(std::memory_order_relaxed));
 #else
     return false;
+#endif
+}
+
+//! Returns true if less than the current thread's IR lowering stack reserve remains above its stack limit
+/** For IR lowering and the walks of the code that it and IR optimization make: they stop while the reserve remains,
+    and the code runs on the AST tier (see QoreIRLowering::stackLimitReached()).  The reserve depends on the stack size
+    of the thread (see qore_ir_lowering_stack_reserve()).  Always false for a thread with no stack limit, and where the
+    stack is not managed.
+*/
+DLLLOCAL inline bool q_thread_ir_lowering_stack_reserve_exceeded() {
+#ifdef QORE_MANAGE_STACK
+    return q_thread_stack_reserve_exceeded(q_thread_ir_lowering_stack_reserve_tls.load(std::memory_order_relaxed));
+#else
+    return false;
+#endif
+}
+
+//! Returns the stack that IR lowering can use in the current thread before it reaches the thread's reserve
+/** The stack above the thread's stack limit and its IR lowering stack reserve (see
+    q_thread_ir_lowering_stack_reserve_exceeded()), 0 if the reserve is reached, and SIZE_MAX for a thread with no
+    stack limit and where the stack is not managed.  A lowering that stopped for lack of stack is made again only by a
+    call that has more of it (see UserVariantBase::attemptIRLowering())
+*/
+DLLLOCAL inline size_t q_thread_ir_lowering_stack_budget() {
+#ifdef QORE_MANAGE_STACK
+    size_t limit = q_thread_stack_limit_tls.load(std::memory_order_relaxed);
+    if (!limit) {
+        return SIZE_MAX;
+    }
+    size_t reserve = q_thread_ir_lowering_stack_reserve_tls.load(std::memory_order_relaxed);
+    size_t pos = get_stack_pos();
+#ifdef STACK_DIRECTION_DOWN
+    return pos > limit + reserve ? pos - (limit + reserve) : 0;
+#else
+    return limit > pos + reserve ? limit - (pos + reserve) : 0;
+#endif
+#else
+    return SIZE_MAX;
 #endif
 }
 

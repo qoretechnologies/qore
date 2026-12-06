@@ -328,6 +328,13 @@ private:
 //! paths that run code inline check the thread only while one exists
 DLLLOCAL extern std::atomic<int> qore_sandbox_refused_threads;
 
+//! The number of QoreSandboxIsolation objects that exist, so that the method call caches check the thread's isolation
+//! only while one exists (see qore_sandbox_isolation_maybe_active(), qore#8466)
+/** A thread runs with an isolation only while an object exists: one that it created, or that was handed to it with
+    the continuation of a build (QoreSandboxContext::isolation), which was counted before the hand-over
+*/
+DLLLOCAL extern std::atomic<int> qore_sandbox_isolations;
+
 class QoreSandboxBudgetStack {
 public:
     DLLLOCAL QoreSandboxBudgetStack() = default;

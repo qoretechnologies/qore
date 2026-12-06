@@ -42,6 +42,11 @@
     The SSE case is run over HTTP/1.1, HTTP/2 and HTTP/3: a stream of an HTTP/2 or HTTP/3 connection is added to the
     connection's operation rather than submitted, and that operation, which the removal cancels (HTTP/2) or whose
     streams it ends (HTTP/3), must end a stream added after that too.
+
+    qore#8044: the second close of the listener's connections could remove the entry of the HTTP/1.1 SSE connection
+    while the completion of the send of its headers updated it, which cast the missing entry and logged
+    RUNTIME-CAST-ERROR; the test fails if the server logs that cast (HttpRemovedConnectionUpdate.qtest makes the race
+    deterministic).
 */
 
 %modern
@@ -99,9 +104,15 @@ class RemovalSignal inherits LoggerAppenderWithLayout {
 }
 
 #! Writes the warnings and errors of the server to the test's output, so that a failure shows what the server did
-/** For example a bind of the paired QUIC listener of an HTTP/3 listener that failed (qore#7420)
+/** For example a bind of the paired QUIC listener of an HTTP/3 listener that failed (qore#7420).  It also records the
+    casts of a connection's entry that another thread had removed (qore#8044), which the test fails on.
 */
 class ServerWarnings inherits LoggerAppenderWithLayout {
+    private {
+        list<string> cast_errors = ();
+        Mutex lck();
+    }
+
     constructor() : LoggerAppenderWithLayout("server-warnings", new LoggerLayoutPattern("%m")) {
         open();
     }
@@ -109,7 +120,17 @@ class ServerWarnings inherits LoggerAppenderWithLayout {
     processEventImpl(int type, auto params) {
         if (type == EVENT_LOG && params =~ /(WARNING|ERROR)/) {
             stderr.printf("server: %s\n", params);
+            if (params =~ /RUNTIME-CAST-ERROR/) {
+                AutoLock al(lck);
+                push cast_errors, params;
+            }
         }
+    }
+
+    #! Returns the casts of a removed entry that the server logged
+    list<string> getCastErrors() {
+        AutoLock al(lck);
+        return cast_errors;
     }
 }
 
@@ -239,7 +260,8 @@ class HttpListenerRemovalRaceTest inherits QUnit::Test {
         RemovalSignal signal(proto == "h3" ? 2 : 1);
         Logger logger("listener-removal-race", LoggerLevel::getLevelInfo());
         logger.addAppender(signal);
-        logger.addAppender(new ServerWarnings());
+        ServerWarnings warnings();
+        logger.addAppender(warnings);
         # no drain: the stop closes the connections of the listener at once (qore#7692)
         RaceServer srv(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": 0});
         srv.setHandler("race", path, NOTHING, handler);
@@ -269,7 +291,14 @@ class HttpListenerRemovalRaceTest inherits QUnit::Test {
             assertEq((li.port, li.port), (map $1.port, srv.getListeners().values()),
                 "the HTTP/3 listener has its QUIC listener on its port");
         }
-        return {"srv": srv, "port": li.port};
+        return {"srv": srv, "port": li.port, "warnings": warnings};
+    }
+
+    #! Checks that the server logged no cast of a connection's entry that another thread had removed (qore#8044)
+    /** Called after the server was deleted, when its completions have ended
+    */
+    private checkNoCastErrors(ServerWarnings warnings) {
+        assertEq((), warnings.getCastErrors(), "no entry of a removed connection was cast");
     }
 
     #! Waits for the stop of the listener and checks that it is gone
@@ -282,6 +311,8 @@ class HttpListenerRemovalRaceTest inherits QUnit::Test {
         RaceSseHandler h();
         hash<auto> s = startServer("/sse", h, proto);
         RaceServer srv = s.srv;
+        # runs after the server was deleted below
+        on_exit checkNoCastErrors(s.warnings);
         on_exit delete srv;
 
         hash<HttpClientIo::HttpClientConnectionManagerOptions> copts =
@@ -327,6 +358,8 @@ class HttpListenerRemovalRaceTest inherits QUnit::Test {
         RacePlainHandler h();
         hash<auto> s = startServer("/plain", h);
         RaceServer srv = s.srv;
+        # runs after the server was deleted below
+        on_exit checkNoCastErrors(s.warnings);
         on_exit delete srv;
 
         Socket sock();

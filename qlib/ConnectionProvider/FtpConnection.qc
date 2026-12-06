@@ -191,6 +191,8 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         @return a data provider object for the connection and subtype passed as an argument, which uses the
         connection's URL and login
 
+        @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain and was not
+        lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
         @throw DATA-PROVIDER-ERROR this object does not support the data provider API or the given subtype is not
         valid; the \c "url", \c "username" or \c "password" constructor option names another server, directory or
         login than the connection's
@@ -202,6 +204,8 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         @since ConnectionProvider 2.0
     */
     private AbstractDataProvider getDataProviderImpl(string subtype, *hash<auto> constructor_options) {
+        # the module's code creates the data provider only for code that may use the network (qore#6954)
+        checkCallerClientDomains(DOM_NETWORK);
         *hash<auto> conf = DataProviderSubtypeMap{subtype};
         if (!conf) {
             throw "DATA-PROVIDER-ERROR", sprintf("ftp connections do not support data provider subtype %y; supported "
@@ -347,7 +351,9 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
 
         string url = self.url;
         if (opts.username.val() && opts.password.val() && (!urlh.username.val() || !urlh.password.val())) {
-            url = sprintf("%s://%s:%s@%s", urlh.protocol, opts.username, opts.password, urlh.host);
+            # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+            url = sprintf("%s://%s:%s@%s", urlh.protocol, opts.username, opts.password,
+                format_url_host(urlh.host));
             if (urlh.port) {
                 url += sprintf(":%d", urlh.port);
             }
@@ -419,13 +425,15 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
 
         # build the authority, merging in credentials from options when the URL does not carry them; this mirrors
         # the URL handling in getImpl()
+        # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+        string host = format_url_host(urlh.host);
         string authority;
         if (opts.username.val() && opts.password.val() && (!urlh.username.val() || !urlh.password.val())) {
-            authority = sprintf("%s:%s@%s", opts.username, opts.password, urlh.host);
+            authority = sprintf("%s:%s@%s", opts.username, opts.password, host);
         } else if (urlh.username.val() && urlh.password.val()) {
-            authority = sprintf("%s:%s@%s", urlh.username, urlh.password, urlh.host);
+            authority = sprintf("%s:%s@%s", urlh.username, urlh.password, host);
         } else {
-            authority = urlh.host;
+            authority = host;
         }
         if (urlh.port) {
             authority += sprintf(":%d", urlh.port);

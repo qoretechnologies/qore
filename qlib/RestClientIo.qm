@@ -35,6 +35,7 @@
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
 %requires Mime >= 1.7
+%requires HttpUtil
 %requires FileLocationHandler
 
 %requires yaml
@@ -759,6 +760,21 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 (see SandboxManager::checkSecretAccess())
             */
             transient *int owner_pgm_id;
+        }
+
+        private:internal {
+            #! Optional callback to mask secret URL path segments in error messages and diagnostic logs
+            /** @since RestClientIo 1.0
+            */
+            transient *code<string(string)> url_path_mask;
+
+            #! The registration of the URL path mask with the connection manager (see @ref setUrlPathMask())
+            /** The manager masks what it logs with the masks that its clients registered.
+            */
+            transient *string log_mask_id;
+
+            #! The masking logger used with a URL path mask (see @ref setUrlPathMask()); its logger is @ref logger
+            transient *MaskingLoggerWrapper log_masker;
         }
 
         private {
@@ -1698,6 +1714,13 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             use a single bidirectional stream instead
         */
         RestPersistentSession startPersistentSession(*bool non_blocking) {
+            # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+            on_error {
+                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
             return new RestPersistentSession(mgr, mgr.leaseConnection(getUrl(), non_blocking));
         }
 
@@ -1774,6 +1797,13 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 remains caller-owned.
         */
         RestClient::AbstractRestClient copyWithUrl(string new_url) {
+            # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+            on_error {
+                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
             mgr.checkTlsCredentialCopy(new_url);
             # values of any type are added below, so the hash is not narrowed to the type of the saved options
             hash<auto!> opts = saved_opts + {
@@ -1818,6 +1848,19 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             }
             # the options of the copy are the original's: it has the same owner, whoever made the copy (qore#7861)
             copy.setOwnerProgramId(owner_pgm_id);
+            # the copy masks as this client does (qore#8630)
+            {
+                AutoReadLock al(config_lock);
+                if (url_path_mask) {
+                    # on a shared manager, the mask of this client is registered again for the copy, so that a change
+                    # of the mask of either client leaves the other's; the registration of this client stays valid
+                    # while the lock is held (see setUrlPathMaskIntern())
+                    *string id = (log_mask_id && copy.getConnectionManager() == mgr)
+                        ? mgr.copyLogMask(log_mask_id)
+                        : copy.getConnectionManager().addLogMask(RestDiagnostics::getUrlPathTextMask(url_path_mask));
+                    copy.setUrlPathMaskIntern(url_path_mask, id);
+                }
+            }
             return copy;
         }
 
@@ -1988,7 +2031,14 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             # restricted code that does not own it (qore#7830): it is set first, so that a refusal leaves the client
             # as it was
             if (SandboxManager::isObjectOwnedByCaller(mgr)) {
+                # the manager masks what it logs with the URL path masks of its clients (see setUrlPathMask())
                 mgr.setLogger(logger);
+            }
+            AutoWriteLock al(config_lock);
+            # the masking logger, if any, is replaced by one that logs into the new logger; a new object, so that
+            # this does not depend on the owner of the old one
+            if (log_masker) {
+                log_masker = new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
             }
             self.logger = logger;
         }
@@ -2475,6 +2525,13 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                 string method, string path, *hash<auto> hdr, *data body,
                 *int deadline, *code<nothing(HttpClientIo::HttpClientStreamHandle)> on_stream,
                 *hash<RestClient::RestRequestContext> request_context) {
+            # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+            on_error {
+                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
             ensureToken();
             # the caller's headers may be narrowed to one value type (e.g. hash<string, int> for {"X-Count": 1}),
             # so the Accept header is added in a hash that accepts values of any type
@@ -2556,8 +2613,9 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                     # according to its content encoding
                     # an event is limited to the maximum response body size of the client if set
                     int max_size = stream.getMaxResponseBodySize();
-                    return new HttpClientStreamingIo::SseStreamReader(stream,
-                        response.headers."content-encoding", initial_data, max_size > 0 ? max_size : 0);
+                    # its errors are masked as those of the client (setUrlPathMask())
+                    return new RestClientIoSseStreamReader(self, stream,
+                        http_get_list_field(response, "content-encoding"), initial_data, max_size > 0 ? max_size : 0);
                 } catch (hash<ExceptionInfo> ex) {
                     stream.cancel();
                     rethrow;
@@ -2597,6 +2655,13 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
         */
         restSseStream(string method, string path, code<bool(hash<SseMessageInfo>)> callback,
                 *hash<auto> hdr, *data body, timeout event_timeout = 30s) {
+            # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+            on_error {
+                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
             HttpClientStreamingIo::SseStreamReader reader =
                 restSseReader(method, path, hdr, body);
             while (*hash<SseMessageInfo> evt = reader.readEvent(event_timeout)) {
@@ -2628,7 +2693,8 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
         */
         HttpClientIo::HttpCancellableFuture restDoRequestCancellableAsync(string method,
                 string path, auto body, *hash<auto> hdr) {
-            log(LoggerLevel::DEBUG, "restDoRequestCancellableAsync() %s %s%s", method, get_masked_url(url), path);
+            log(LoggerLevel::DEBUG, "restDoRequestCancellableAsync() %s %s%s", method,
+                maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
             hash<auto> async_info = startAsyncRequestOperation(method, path, body, hdr,
                 False, False, NOTHING, NOTHING, NOTHING);
@@ -2855,6 +2921,13 @@ hash<RestResponseInfo> response = future.get();
         private hash<RestClient::RestResponseInfo> waitForSubmittedRequest(string method, string path,
                 auto body, *hash<auto> hdr, int timeout_ms, *hash<RestClient::RestRequestContext> request_context,
                 *code<code<nothing()>(code<nothing()>)> register_cancel) {
+            # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+            on_error {
+                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
             int started = requestNow();
             if (timeout_ms <= 0 || timeout_ms > (9223372036854775807 - started) / 1000) {
                 throw "RESTCLIENTIO-OPTION-ERROR",
@@ -2899,7 +2972,7 @@ hash<RestResponseInfo> response = future.get();
         private RestFuture restDoRequestAsyncWithTimeout(string method, string path, auto body, *hash<auto> hdr,
                 int timeout_ms, *hash<RestClient::RestRequestContext> request_context) {
             log(LoggerLevel::DEBUG, "restDoRequestAsyncWithTimeout() %s %s%s (timeout: %dms)", method,
-                get_masked_url(url), path, timeout_ms);
+                maskDiagnosticUrl(url), maskDiagnosticPath(path), timeout_ms);
             hash<auto> async_info = startAsyncRequestOperation(method, path, body, hdr, False, False, NOTHING,
                 NOTHING, NOTHING, timeout_ms, request_context);
             RestClientIoAsyncRequestOperation op = async_info.operation;
@@ -2978,6 +3051,13 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 auto body, *hash<auto> hdr, bool raw,
                 *timeout request_timeout_ms, *int max_response_bytes,
                 *hash<RestClient::RestRequestContext> request_context) {
+            # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+            on_error {
+                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
             hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions();
             if (max_response_bytes) {
                 req_opts.max_response_body_size = max_response_bytes;
@@ -2993,7 +3073,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             bool negotiate_retry = True;
 
             log(LoggerLevel::DEBUG, "%s() %s %s%s", raw ? "restDoRawRequest" : "restDoRequest",
-                method, get_masked_url(url), path);
+                method, maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
             # Snapshot the per-instance request-timeout override — passed to every
             # mgr.request() call below so setTimeout() state is honored
@@ -3214,7 +3294,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 AutoReadLock al(config_lock);
                 cache = negotiate_credential_cache;
                 keytab = negotiate_keytab;
-                req_logger = logger;
+                req_logger = log_masker ?? logger;
             }
             load_module("Krb5Util");
             hash<auto> target = getNegotiateTargetInfo();
@@ -3228,7 +3308,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             *LoggerInterface req_logger;
             {
                 AutoReadLock al(config_lock);
-                req_logger = logger;
+                req_logger = log_masker ?? logger;
             }
             load_module("Krb5Util");
             return call_function_args("Krb5Util::findNegotiateHeader",
@@ -3326,6 +3406,13 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 *hash<auto> hdr, bool raw, *bool skip_ensure_token,
                 *EventNotifier completion_notifier, *string shdr, *code signer, *int request_timeout_ms,
                 *hash<RestClient::RestRequestContext> request_context) {
+            # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+            on_error {
+                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
             if (!skip_ensure_token) {
                 ensureToken();
             }
@@ -3369,8 +3456,15 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         #! Submits a prepared async request attempt for RestClientIoAsyncRequestOperation
         hash<auto> submitPreparedAsyncRequestAttemptWithNotifier(string method, string path,
                 *hash<auto> hdr, hash<auto> prepared, EventNotifier notifier) {
+            # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+            on_error {
+                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
             log(LoggerLevel::DEBUG, "submitAsyncRequestAttemptWithNotifier() %s %s%s",
-                method, get_masked_url(url), path);
+                method, maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
             HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
             # the body is received as octets for response_body_raw; buildResponse() decodes text
@@ -3401,7 +3495,15 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         */
         hash<auto> submitRedirectAttemptWithNotifier(string origin, string method, string path,
                 *hash<auto> hdr, *data body, EventNotifier notifier) {
-            log(LoggerLevel::DEBUG, "following redirect: %s %s%s", method, get_masked_url(origin), path);
+            # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+            on_error {
+                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
+            log(LoggerLevel::DEBUG, "following redirect: %s %s%s", method,
+                maskDiagnosticUrl(origin), maskDiagnosticPath(path));
             HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(origin);
             stream.setDecodeText(False);
             return stream.submitAsyncWithNotifier(method, path,
@@ -3413,6 +3515,13 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         #! Builds a REST response from a completed async request operation
         hash<RestClient::RestResponseInfo> buildAsyncOperationResponse(hash<auto> raw,
                 RestClientIoAsyncRequestOperation op) {
+            # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+            on_error {
+                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
             return buildResponse(raw, op.getErrorPassthru(), op.getAllowAnyResponse(),
                 op.getMethod(), op.getPath(), op.getRequestHeaders(), op.getRequestBody(), op.getRequestContext());
         }
@@ -3429,7 +3538,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @return a RestFuture that resolves to a @ref RestClient::RestResponseInfo hash
         */
         RestFuture restDoRequestAsync(string method, string path, auto body, *hash<auto> hdr) {
-            log(LoggerLevel::DEBUG, "restDoRequestAsync() %s %s%s", method, get_masked_url(url), path);
+            log(LoggerLevel::DEBUG, "restDoRequestAsync() %s %s%s", method,
+                maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
             hash<auto> async_info = startAsyncRequestOperation(method, path, body, hdr,
                 False, False, NOTHING, NOTHING, NOTHING);
@@ -3463,7 +3573,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         */
         Future restDoRequestAsync(string method, string path, auto body, *hash<auto> hdr,
                 *bool skip_ensure_token) {
-            log(LoggerLevel::DEBUG, "restDoRequestAsync() %s %s%s", method, get_masked_url(url), path);
+            log(LoggerLevel::DEBUG, "restDoRequestAsync() %s %s%s", method,
+                maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
             return startAsyncRequestOperation(method, path, body, hdr, False,
                 skip_ensure_token, NOTHING, NOTHING, NOTHING).future;
@@ -3554,7 +3665,15 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         private RestClientIoAsyncRequestOperation startPollRequestIntern(string method, string path,
                 auto body, *hash<auto> hdr, bool raw, bool skip_ensure_token,
                 *hash<RestClient::RestRequestContext> request_context) {
-            log(LoggerLevel::DEBUG, "startPollRequest() %s %s%s", method, get_masked_url(url), path);
+            # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+            on_error {
+                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
+            log(LoggerLevel::DEBUG, "startPollRequest() %s %s%s", method,
+                maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
             if (!skip_ensure_token) {
                 ensureToken();
@@ -3589,7 +3708,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         */
         hash<auto> restDoRequestAsyncWithNotifier(string method, string path, auto body,
                 *hash<auto> hdr, EventNotifier notifier) {
-            log(LoggerLevel::DEBUG, "restDoRequestAsyncWithNotifier() %s %s%s", method, get_masked_url(url), path);
+            log(LoggerLevel::DEBUG, "restDoRequestAsyncWithNotifier() %s %s%s", method,
+                maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
             return startAsyncRequestOperation(method, path, body, hdr, False,
                 False, notifier, NOTHING, NOTHING);
@@ -3633,6 +3753,13 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         hash<auto> submitPingRequestWithNotifier(string method, reference<string> path,
                 auto body, reference<*hash<auto>> hdr, EventNotifier notifier,
                 reference<*auto> gss_context, hash<RestClient::RestRequestContext> request_context) {
+            # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+            on_error {
+                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
             *hash<auto> request_headers = hdr;
             hash<auto> prepared = prepareRequest(method, \path, body,
                 \request_headers, request_context);
@@ -3641,7 +3768,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
 
             log(LoggerLevel::DEBUG, "submitPingRequestWithNotifier() %s %s%s",
-                method, get_masked_url(url), path);
+                method, maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
             HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
             return stream.submitAsyncWithNotifier(method, path, request_headers,
@@ -3858,6 +3985,13 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             the connection is already ready
         */
         *EventNotifier startConnectionAsync() {
+            # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+            on_error {
+                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
             return mgr.ensureConnectionAsync(url);
         }
 
@@ -3877,6 +4011,13 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         */
         hash<RestClient::RestResponseInfo> doSignedRequest(string shdr, code signer,
                 string method, string path, auto body, *hash<auto> hdr) {
+            # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+            on_error {
+                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
             *hash<RestClient::RestRequestContext> request_context;
             ensureToken();
 
@@ -3891,7 +4032,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 "hdr": hdr - shdr});
             hdr{shdr} = sig;
 
-            log(LoggerLevel::DEBUG, "doSignedRequest() %s %s%s", method, get_masked_url(url), path);
+            log(LoggerLevel::DEBUG, "doSignedRequest() %s %s%s", method,
+                maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
             # 3. Make HTTP request
             hash<auto> raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
@@ -3974,7 +4116,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         */
         RestFuture doSignedRequestAsync(string shdr, code signer, string method,
                 string path, auto body, *hash<auto> hdr) {
-            log(LoggerLevel::DEBUG, "doSignedRequestAsync() %s %s%s", method, get_masked_url(url), path);
+            log(LoggerLevel::DEBUG, "doSignedRequestAsync() %s %s%s", method,
+                maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
             hash<auto> async_info = startAsyncRequestOperation(method, path, body, hdr,
                 False, False, NOTHING, shdr, signer);
@@ -4060,6 +4203,13 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         */
         hash<RestClient::RestRequestContext> resolveRequestTarget(hash<RestClient::RestRequestTarget> target,
                 string method = "GET") {
+            # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+            on_error {
+                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
             AutoReadLock al(config_lock);
             return resolveRequestTargetIntern(target, method);
         }
@@ -4248,6 +4398,135 @@ rest.addSensitiveHeaders("Qorus-Token");
             return keys sensitive_headers;
         }
 
+        #! Sets an optional callback that masks secret URL path segments in exceptions and diagnostic logs
+        /** With a callback:
+            - everything that the client logs is masked by a @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper"
+              that applies @ref RestClient::RestDiagnostics::maskUrlPathText() "RestDiagnostics::maskUrlPathText()"
+              to the formatted message and to the description and argument of a logged exception;
+            - the connection manager masks everything that it, its connections and its streams log in the same way:
+              the mask is registered with it (@ref HttpClientIo::HttpClientConnectionManager::addLogMask()
+              "HttpClientConnectionManager::addLogMask()"), so that it applies whatever the logger of the manager is
+              and whenever it is set; a manager that several clients share (@ref copyWithUrl(), or a manager given to
+              the constructor) masks with the masks of all of them;
+            - the description and argument of every exception that the request methods of the client raise, or that
+              their futures, poll operations and streams give, are masked: the request paths that all of them share
+              mask the exception where it leaves them (see @ref maskDiagnosticException()); also the errors of
+              @ref copyWithUrl(), of the SSE reader that @ref restSseReader() returns, and of the event streams of
+              @ref AwsRestClient::AwsRestClientIo "AwsRestClientIo".  The strings in an exception argument are masked
+              at any depth, as is the text in its binary values (such as \c response_body_raw).
+
+            An exception chained to a masked exception (raised while the request ended, for example by an
+            \c on_exit block) is not masked (qoretechnologies/qore#8755).
+
+            Copies made with @ref copyWithUrl() have the callback of the client; changing the callback of a copy or of
+            the client later does not change the other's.
+
+            @param mask callback receiving a URL path or a diagnostic text and returning it with its secret segments
+            masked, or @ref nothing "NOTHING" to clear it; the callback must be idempotent, as a text can be masked
+            more than once; a callback that raises an exception fails closed (\c "<masked>")
+
+            @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the
+            mask of a client that its sandbox did not create, or of a client whose connection manager its sandbox did
+            not create
+            @throw PERMISSION-DENIED code that a sandbox restricts tried to set the mask of a client whose connection
+            manager it does not own; the mask is not changed then
+
+            @since RestClientIo 1.0
+        */
+        setUrlPathMask(*code<string(string)> mask) {
+            # the callback sees every diagnostic text of the client: only the owner sets it
+            SandboxManager::checkObjectOwnedByCaller(self, "change the URL path mask of");
+            # registered first: a manager that refuses the caller leaves the client as it was
+            *string id = mask ? mgr.addLogMask(RestDiagnostics::getUrlPathTextMask(mask)) : NOTHING;
+            setUrlPathMaskIntern(mask, id);
+        }
+
+        #! Sets the URL path mask, its registration with the connection manager and the masking logger
+        /** @param mask the mask, if any
+            @param id the registration of the mask with the connection manager, which the client owns from now on
+        */
+        private:internal setUrlPathMaskIntern(*code<string(string)> mask, *string id) {
+            *string old_id;
+            {
+                AutoWriteLock al(config_lock);
+                old_id = log_mask_id;
+                log_mask_id = id;
+                url_path_mask = mask;
+                log_masker = mask
+                    ? new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(mask),))
+                    : NOTHING;
+            }
+            # removed only after the lock is released: copyWithUrl() copies the registration under the lock
+            if (old_id) {
+                mgr.removeLogMask(old_id);
+            }
+        }
+
+        #! Returns the masked form of an exception, if a URL path mask is set (see @ref setUrlPathMask())
+        /** The request paths that the request methods share call it where an exception leaves them, also for the
+            exceptions that futures, poll operations and streams give.
+
+            @param ex the exception
+
+            @return the exception with secret URL path segments masked in its description and argument (at any depth)
+            as @ref maskDiagnosticText() does, or @ref nothing "NOTHING" if no URL path mask is set
+
+            @since RestClientIo 1.0
+        */
+        *hash<ExceptionInfo> maskDiagnosticException(hash<ExceptionInfo> ex) {
+            *code<string(string)> mask = getUrlPathMask();
+            return mask ? RestDiagnostics::maskUrlPathException(mask, ex) : NOTHING;
+        }
+
+        #! Masks secret URL path segments in every string of a value, if a URL path mask is set
+        /** @param value the value; the strings in it, at any depth of lists and hashes, are masked as
+            @ref maskDiagnosticText() does
+
+            @return the masked value, with the types of its lists and hashes, or @a value if no URL path mask is set
+
+            @since RestClientIo 1.0
+        */
+        auto maskDiagnosticValue(auto value) {
+            *code<string(string)> mask = getUrlPathMask();
+            return mask ? RestDiagnostics::maskUrlPathValue(mask, value) : value;
+        }
+
+        #! Masks secret URL path segments in a diagnostic or exception text string
+        /** Applies @ref RestClient::RestDiagnostics::maskUrlPathText() "RestDiagnostics::maskUrlPathText()" with the
+            @ref setUrlPathMask() callback, if any: if the callback leaves @a text unchanged (as a callback that
+            expects a path does), also masks the HTTP(S) URLs and slash-prefixed paths in it.  Fails closed to
+            \c "<masked>" if the callback raises an exception.
+
+            @since RestClientIo 1.0
+        */
+        string maskDiagnosticText(string text) {
+            *code<string(string)> mask = getUrlPathMask();
+            return mask ? RestDiagnostics::maskUrlPathText(mask, text) : text;
+        }
+
+        #! Masks secret segments in a diagnostic URL path using the configured @ref setUrlPathMask() callback
+        /** Fails closed to \c "/<masked>" if the callback raises an exception.
+
+            @since RestClientIo 1.0
+        */
+        string maskDiagnosticPath(string path) {
+            *code<string(string)> mask = getUrlPathMask();
+            return mask ? RestDiagnostics::maskUrlPath(mask, path) : path;
+        }
+
+        #! Masks password and any secret URL path segments in a diagnostic URL string
+        /** @since RestClientIo 1.0
+        */
+        string maskDiagnosticUrl(string url_str) {
+            return RestDiagnostics::maskUrl(getUrlPathMask(), url_str);
+        }
+
+        #! Returns the URL path mask callback, if any
+        private *code<string(string)> getUrlPathMask() {
+            AutoReadLock al(config_lock);
+            return url_path_mask;
+        }
+
         #! Returns headers with the values of sensitive headers replaced by \c "<redacted>", for diagnostics
         /** @param hdr the headers
 
@@ -4370,13 +4649,13 @@ rest.addSensitiveHeaders("Qorus-Token");
                         "content_type": content_type,
                         "response_body_raw": response_body_raw,
                         "request_method": method,
-                        "request_path": path,
+                        "request_path": maskDiagnosticPath(path),
                         "request_headers": RestClientIo::redactHeaders(request_headers, extra),
                         "request_body": request_body,
                         "protocol": raw.protocol,
                         "status_message": raw.status_message,
-                        "effective_url": raw.effective_url,
-                        "redirects": raw.redirects,
+                        "effective_url": raw.effective_url.val() ? maskDiagnosticUrl(raw.effective_url) : raw.effective_url,
+                        "redirects": maskDiagnosticRedirects(raw.redirects),
                     };
             }
 
@@ -4387,13 +4666,13 @@ rest.addSensitiveHeaders("Qorus-Token");
                 "content_type": content_type,
                 "response_body_raw": response_body_raw,
                 "request_method": method,
-                "request_path": path,
+                "request_path": maskDiagnosticPath(path),
                 "request_headers": RestClientIo::redactHeaders(request_headers, extra),
                 "request_body": request_body,
                 "protocol": raw.protocol,
                 "status_message": raw.status_message,
-                "effective_url": raw.effective_url,
-                "redirects": raw.redirects,
+                "effective_url": raw.effective_url.val() ? maskDiagnosticUrl(raw.effective_url) : raw.effective_url,
+                "redirects": maskDiagnosticRedirects(raw.redirects),
             };
         }
 
@@ -4501,6 +4780,49 @@ rest.addSensitiveHeaders("Qorus-Token");
             return initial_data;
         }
 
+        #! Masks sensitive URL path segments in a list of redirect hops
+        private *list<hash<HttpRedirectInfo>> maskDiagnosticRedirects(*list<hash<HttpRedirectInfo>> redirects) {
+            if (!redirects) {
+                return redirects;
+            }
+            *code<string(string)> mask;
+            {
+                AutoReadLock al(config_lock);
+                mask = url_path_mask;
+            }
+            if (!mask) {
+                return redirects;
+            }
+            list<hash<HttpRedirectInfo>> rv = ();
+            foreach hash<HttpRedirectInfo> rd in (redirects) {
+                hash<HttpRedirectInfo> mrd = rd;
+                if (mrd.request_url.val()) {
+                    mrd.request_url = maskDiagnosticUrl(mrd.request_url);
+                }
+                if (mrd.target_url.val()) {
+                    mrd.target_url = maskDiagnosticUrl(mrd.target_url);
+                }
+                if (mrd.location.val()) {
+                    mrd.location = mrd.location =~ /:\/\//
+                        ? maskDiagnosticUrl(mrd.location) : maskDiagnosticPath(mrd.location);
+                }
+                if (mrd.headers) {
+                    hash<auto> mhdr = {};
+                    foreach hash<auto> hi in (mrd.headers.pairIterator()) {
+                        if (hi.key.lwr() == "location" && hi.value.typeCode() == NT_STRING && hi.value.val()) {
+                            mhdr{hi.key} = hi.value =~ /:\/\//
+                                ? maskDiagnosticUrl(hi.value) : maskDiagnosticPath(hi.value);
+                        } else {
+                            mhdr{hi.key} = hi.value;
+                        }
+                    }
+                    mrd.headers = mhdr;
+                }
+                push rv, mrd;
+            }
+            return rv;
+        }
+
         #! Raises the error of a successful response to an SSE request that is not an event stream
         /** @param raw_response the response, without its body
             @param content_type the Content-Type of the response
@@ -4513,7 +4835,7 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             @throw REST-RESPONSE-ERROR always
         */
-        private static throwNotEventStream(hash<auto> raw_response, string content_type, *data body, string method,
+        private throwNotEventStream(hash<auto> raw_response, string content_type, *data body, string method,
                 string path, *hash<auto> request_headers, *data request_body, *hash<string, bool> extra) {
             throw "REST-RESPONSE-ERROR",
                 sprintf("HTTP %d response with Content-Type %y received; expected an event stream "
@@ -4525,13 +4847,14 @@ rest.addSensitiveHeaders("Qorus-Token");
                     "content_type": content_type,
                     "response_body_raw": body,
                     "request_method": method,
-                    "request_path": path,
+                    "request_path": maskDiagnosticPath(path),
                     "request_headers": RestClientIo::redactHeaders(request_headers, extra),
                     "request_body": request_body,
                     "protocol": raw_response.protocol,
                     "status_message": raw_response.status_message,
-                    "effective_url": raw_response.effective_url,
-                    "redirects": raw_response.redirects,
+                    "effective_url": raw_response.effective_url.val()
+                        ? maskDiagnosticUrl(raw_response.effective_url) : raw_response.effective_url,
+                    "redirects": maskDiagnosticRedirects(raw_response.redirects),
                 };
         }
 
@@ -4549,15 +4872,23 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             if (first_data.typeCode() == NT_HASH) {
                 if (exists first_data.body) {
-                    error_body = appendSseErrorBodyChunk(error_body, first_data.body);
+                    bool capped = False;
+                    error_body = appendSseErrorBodyChunk(error_body, first_data.body, \capped);
                     got_body = True;
+                    if (capped) {
+                        done = True;
+                    }
                 }
                 if (first_data.end_stream) {
                     done = True;
                 }
             } else {
-                error_body = appendSseErrorBodyChunk(error_body, first_data);
+                bool capped = False;
+                error_body = appendSseErrorBodyChunk(error_body, first_data, \capped);
                 got_body = True;
+                if (capped) {
+                    done = True;
+                }
             }
 
             while (!done && error_body.size() < MaxSseErrorBodyBytes) {
@@ -4578,16 +4909,24 @@ rest.addSensitiveHeaders("Qorus-Token");
                         break;
                     }
                     if (exists data.body) {
-                        error_body = appendSseErrorBodyChunk(error_body, data.body);
+                        bool capped = False;
+                        error_body = appendSseErrorBodyChunk(error_body, data.body, \capped);
                         got_body = True;
+                        if (capped) {
+                            done = True;
+                        }
                     }
                     if (data.end_stream) {
                         done = True;
                     }
                     continue;
                 }
-                error_body = appendSseErrorBodyChunk(error_body, data);
+                bool capped = False;
+                error_body = appendSseErrorBodyChunk(error_body, data, \capped);
                 got_body = True;
+                if (capped) {
+                    done = True;
+                }
             }
 
             return got_body ? error_body : NOTHING;
@@ -4612,16 +4951,13 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
 
         #! Appends one stream chunk to a bounded text error body buffer.
-        private string appendSseErrorBodyChunk(string error_body, auto chunk) {
-            string chunk_str = chunk.typeCode() == NT_BINARY ? chunk.toString() : string(chunk);
-            int remaining = MaxSseErrorBodyBytes - error_body.size();
-            if (remaining <= 0) {
-                return error_body;
-            }
-            if (chunk_str.size() > remaining) {
-                return error_body + chunk_str.substr(0, remaining);
-            }
-            return error_body + chunk_str;
+        /** @param error_body the accumulated error body buffer
+            @param chunk the next stream chunk (binary or string)
+            @param capped optional output flag set to @ref True when the chunk reaches or is truncated at
+            @ref MaxSseErrorBodyBytes
+        */
+        private string appendSseErrorBodyChunk(string error_body, auto chunk, *reference<bool> capped) {
+            return append_to_byte_limit(error_body, chunk, MaxSseErrorBodyBytes, \capped);
         }
 
         #! Sets the data serialization format
@@ -4904,6 +5240,13 @@ rest.addSensitiveHeaders("Qorus-Token");
             @throw OAUTH2-ERROR if OAuth2 is not configured or token acquisition fails
         */
         hash<auto> getNewToken() {
+            # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+            on_error {
+                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
             SandboxManager::checkSecretAccess(owner_pgm_id, "tokens");
             date ts;
             {
@@ -4921,6 +5264,21 @@ rest.addSensitiveHeaders("Qorus-Token");
             return getNewTokenIntern();
         }
 
+        #! Destroys the client
+        /** The connection manager no longer masks what it logs with the URL path mask of the client (see
+            @ref setUrlPathMask())
+        */
+        destructor() {
+            *string id = log_mask_id;
+            if (id) {
+                try {
+                    mgr.removeLogMask(id);
+                } catch () {
+                    # the manager may have been deleted already; destructors must not raise exceptions
+                }
+            }
+        }
+
         #! Closes all connections managed by this client
         /** If a shared connection manager was provided to the constructor, this method
             does nothing — the caller retains ownership of the shared manager.
@@ -4933,8 +5291,10 @@ rest.addSensitiveHeaders("Qorus-Token");
 
         #! Internal: logging helper
         private log(int level, string fmt) {
-            if (logger) {
-                call_function_args(\logger.log(), (level, "RestClientIo: " + fmt) + argv);
+            # with a URL path mask, everything the client logs is masked (see setUrlPathMask())
+            *LoggerInterface l = log_masker ?? logger;
+            if (l) {
+                call_function_args(\l.log(), (level, "RestClientIo: " + fmt) + argv);
             }
         }
 
@@ -5166,7 +5526,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             # Serialize body as form-urlencoded
             string body = mime_get_form_urlencoded_string(login);
 
-            log(LoggerLevel::DEBUG, "doOAuth2TokenRequest() POST %s%s", get_masked_url(base_url), req_path);
+            log(LoggerLevel::DEBUG, "doOAuth2TokenRequest() POST %s%s",
+                maskDiagnosticUrl(base_url), maskDiagnosticPath(req_path));
 
             # Make the token request — no locks held during network I/O
             hash<auto> raw = mgr.request(base_url, "POST", req_path, hdr, body, NOTHING, True,
@@ -5405,7 +5766,14 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             @return the token response hash (with @c token_type and @c access_token fields)
 
-            @throw REST-TOKEN-ERROR if the response body is missing or the wrong type
+            @throw REST-TOKEN-ERROR if the custom token endpoint returns a non-2xx HTTP status or if the response
+            body is missing or the wrong type. On a non-2xx HTTP response, \c ex.arg is a hash with keys:
+            - \c status_code (int): the HTTP status code
+            - \c headers (*hash<auto>): the response headers with sensitive headers redacted
+            - \c content_type (*string): the response \c Content-Type header value, if present
+            - \c body (*string): the raw response body text, if present
+            - \c response_body_raw (*data): the raw response body data, if present
+            - \c deserialized_body (auto): present only when \c content_type is JSON and the body parsed as JSON
         */
         private hash<auto> customGetTokenIntern() {
             *string c_method;
@@ -5464,13 +5832,63 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             # Direct HTTP request via connection manager — no restDoRequest recursion,
             # no OAuth2 auth injection, no REST schema validation
-            log(LoggerLevel::DEBUG, "customGetTokenIntern() %s %s%s", c_method, get_masked_url(url), c_path);
+            hash<string, bool> extra = getSensitiveHeaderSet();
+            on_error {
+                hash<auto> safe = RestClient::RestDiagnostics::redact($1, req_hdr, extra);
+                rethrow safe.err, safe.desc, safe.arg;
+            }
+            log(LoggerLevel::DEBUG, "customGetTokenIntern() %s %s%s", c_method,
+                maskDiagnosticUrl(url), maskDiagnosticPath(c_path));
             hash<auto> raw = mgr.request(url, c_method, c_path, req_hdr, body_str, NOTHING, True,
                 getCookieRequestOptions());
             if (raw.status_code < 200 || raw.status_code >= 300) {
-                throw "REST-TOKEN-ERROR",
-                    sprintf("HTTP %d returned from custom token refresh %s %s",
-                        raw.status_code, c_method, c_path);
+                *string content_type = RestClient::getSingleHeaderValue(raw.headers."content-type");
+                *string raw_str;
+                auto deserialized_body;
+                bool has_deserialized = False;
+                *string body_msg;
+                if (raw.body.val()) {
+                    raw_str = raw.body.typeCode() == NT_BINARY
+                        ? raw.body.toString("UTF-8")
+                        : string(raw.body);
+                    string media_type = content_type ? trim(content_type.split(";")[0]).lwr() : "";
+                    bool is_json = media_type == MimeTypeJson || media_type == "text/json"
+                        || media_type =~ /^application\/[^\s\/;]+\+json$/;
+                    if (is_json) {
+                        try {
+                            deserialized_body = parse_json(raw_str);
+                            has_deserialized = True;
+                            if (deserialized_body.typeCode() == NT_HASH
+                                    && deserialized_body.message.typeCode() == NT_STRING
+                                    && deserialized_body.message.val()) {
+                                body_msg = deserialized_body.message;
+                            } else if (deserialized_body.typeCode() == NT_STRING && deserialized_body.val()) {
+                                body_msg = deserialized_body;
+                            }
+                        } catch () {
+                            # leave deserialized_body unset when JSON parsing fails
+                        }
+                    }
+                    if (!body_msg.val()) {
+                        body_msg = trim(raw_str);
+                    }
+                }
+                string err_desc = sprintf("HTTP %d returned from custom token refresh %s %s",
+                    raw.status_code, c_method, c_path);
+                if (body_msg.val()) {
+                    err_desc += sprintf(": %s", body_msg);
+                }
+                hash<auto> err_arg = {
+                    "status_code": raw.status_code,
+                    "headers": raw.headers,
+                    "content_type": content_type,
+                    "body": raw_str,
+                    "response_body_raw": raw.body,
+                };
+                if (has_deserialized) {
+                    err_arg.deserialized_body = deserialized_body;
+                }
+                throw "REST-TOKEN-ERROR", err_desc, err_arg;
             }
 
             string token_text;
@@ -5637,12 +6055,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (exists opts.max_streams_per_connection) {
                 mgr_opts.max_streams_per_connection = opts.max_streams_per_connection;
             }
-            if (exists opts.ssl_verify_mode) {
-                mgr_opts.ssl_verify_mode = opts.ssl_verify_mode;
-            }
-            if (opts.accept_all_certs) {
-                mgr_opts.accept_all_certs = opts.accept_all_certs.toBool();
-            }
+            # the TLS options, with ssl_verify_cert mapped to the verification mode when no mode is given
+            mgr_opts += HttpClientIo::http_client_tls_manager_options(opts);
             if (opts.logger instanceof LoggerInterface) {
                 mgr_opts.logger = cast<LoggerInterface>(opts.logger);
             }
@@ -5666,15 +6080,6 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             if (opts.allow_get_body) {
                 mgr_opts.allow_get_body = opts.allow_get_body.toBool();
-            }
-            if (opts.ssl_ca_file) {
-                mgr_opts.ssl_ca_file = opts.ssl_ca_file;
-            }
-            if (opts.ssl_ca_path) {
-                mgr_opts.ssl_ca_path = opts.ssl_ca_path;
-            }
-            if (opts.ssl_trust_store) {
-                mgr_opts.ssl_trust_store = opts.ssl_trust_store;
             }
             if (opts.encoding_passthru) {
                 mgr_opts.encoding_passthru = opts.encoding_passthru.toBool();
@@ -5949,7 +6354,7 @@ obs.observersReady();
                         "content_type": not_stream_type,
                         "response_body_raw": body,
                         "request_method": method,
-                        "request_path": path,
+                        "request_path": maskDiagnosticPath(path),
                         "request_headers": RestClientIo::redactHeaders(request_headers, extra),
                         "request_body": request_body,
                     };
@@ -6270,6 +6675,36 @@ class RestClientIoAsyncConnector {
     # HttpClientIo::HttpClientConnectionStatus::failed()
 }
 
+#! The SSE reader of RestClientIo::restSseReader(): the events are read as by SseStreamReader
+/** The errors raised while events are read are masked with the URL path mask of the client
+    (RestClientIo::setUrlPathMask()), as the errors raised before the reader is returned are.
+*/
+class RestClientIoSseStreamReader inherits HttpClientStreamingIo::SseStreamReader {
+    private:internal {
+        #! The client whose URL path mask applies to the errors of the reader
+        RestClientIo::RestClientIo rcio;
+    }
+
+    #! Creates the reader
+    constructor(RestClientIo::RestClientIo rcio, HttpClientIo::HttpClientStreamHandle stream,
+            *string content_encoding, *list<auto> initial_data, int max_event_size)
+            : HttpClientStreamingIo::SseStreamReader(stream, content_encoding, initial_data, max_event_size) {
+        self.rcio = rcio;
+    }
+
+    #! Reads the next SSE event from the stream, as SseStreamReader::readEvent() does
+    *hash<SseMessageInfo> readEvent(*timeout timeout_ms) {
+        # secret URL path segments are masked in every exception that leaves the reader (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = rcio.maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
+        return HttpClientStreamingIo::SseStreamReader::readEvent(timeout_ms);
+    }
+}
+
 #! Event-driven RestClientIo async request operation with Negotiate retry support
 /** Drives connection readiness, one or two raw HTTP request attempts, and final
     Future resolution without running retry logic from Future::get().
@@ -6483,7 +6918,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
     }
 
     string getGoal() {
-        return sprintf("REST %s %s", method, path);
+        return sprintf("REST %s %s", method, rcio.maskDiagnosticPath(path));
     }
 
     string getState() {
@@ -6510,11 +6945,17 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                 if (resendAfter(ex)) {
                     continue;
                 }
-                reject(ex);
+                # secret URL path segments are masked in the error of the Promise and in the one raised to the
+                # caller that drives the operation (see RestClientIo::setUrlPathMask())
+                *hash<ExceptionInfo> mex = rcio.maskDiagnosticException(ex);
+                reject(mex ?? ex, True);
                 state = SPS_COMPLETE;
                 if (caller_driven) {
                     # nothing is watching the Promise; the caller drives this operation and would otherwise loop
                     # on goalReached() forever with the failure invisible
+                    if (mex) {
+                        rethrow mex.err, mex.desc, mex.arg;
+                    }
                     rethrow;
                 }
                 return NOTHING;
@@ -6844,7 +7285,21 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         }
     }
 
-    private reject(hash<ExceptionInfo> ex) {
+    #! Completes the operation with an error
+    /** Every error that the futures of the client give (RestFuture, HttpCancellableFuture and the raw Future of the
+        request methods, also when waited for by the methods with a call-local timeout and retries) is set here, so
+        secret URL path segments are masked here (see RestClientIo::setUrlPathMask()).
+
+        @param ex the error, masked already if @a masked
+        @param masked @ref True if @a ex is masked already
+    */
+    private reject(hash<ExceptionInfo> ex, bool masked = False) {
+        if (!masked) {
+            *hash<ExceptionInfo> mex = rcio.maskDiagnosticException(ex);
+            if (mex) {
+                ex = mex;
+            }
+        }
         AutoLock al(m);
         if (promise_done) {
             return;
@@ -6957,6 +7412,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         *hash<auto> response;
         string error_body = "";
         bool got_error_body = False;
+        bool error_body_truncated = False;
         #! The Content-Type of a successful response that is not an event stream, whose body is read before the
         #! response is refused (an empty string for a response without one)
         *string not_event_stream_type;
@@ -7031,11 +7487,17 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
                 cancelled = done;
             }
             cancelPendingStream();
-            fail(ex);
+            # secret URL path segments are masked in the error given to the observers and in the one raised (see
+            # RestClientIo::setUrlPathMask())
+            *hash<ExceptionInfo> mex = rcio.maskDiagnosticException(ex);
+            fail(mex ?? ex, True);
             # a startup cancelled while it started (its request then fails with HTTPCLIENT-CANCELLED) ends quietly,
             # as one cancelled later does
             if (cancelled) {
                 return;
+            }
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
             }
             rethrow;
         }
@@ -7043,7 +7505,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
 
     string getGoal() {
         return sprintf("REST %s %s %s", format == RestClientIoStreamFormat::Sse ? "SSE" : "AWS event stream", method,
-            path);
+            rcio.maskDiagnosticPath(path));
     }
 
     string getState() {
@@ -7392,25 +7854,22 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             if (exists item.body) {
                 appendErrorBody(item.body);
             }
-            return item.end_stream ? True : error_body.size() >= RestClientIo::MaxSseErrorBodyBytes;
+            return item.end_stream ? True : error_body_truncated;
         }
         appendErrorBody(item);
-        return error_body.size() >= RestClientIo::MaxSseErrorBodyBytes;
+        return error_body_truncated;
     }
 
     private appendErrorBody(auto chunk) {
-        if (!exists chunk) {
-            return;
-        }
-        string chunk_str = chunk.typeCode() == NT_BINARY ? chunk.toString() : string(chunk);
-        int remaining = RestClientIo::MaxSseErrorBodyBytes - error_body.size();
-        if (remaining <= 0) {
+        if (!exists chunk || error_body_truncated) {
             return;
         }
         got_error_body = True;
-        error_body += chunk_str.size() > remaining
-            ? chunk_str.substr(0, remaining)
-            : chunk_str;
+        bool capped = False;
+        error_body = append_to_byte_limit(error_body, chunk, RestClientIo::MaxSseErrorBodyBytes, \capped);
+        if (capped) {
+            error_body_truncated = True;
+        }
     }
 
     private raiseResponseError() {
@@ -7426,7 +7885,20 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             sprintf("HTTP %d response received", raw.status_code), rcio.getSafeDiagnostic(raw, hdr);
     }
 
-    private fail(hash<ExceptionInfo> ex) {
+    #! Ends the startup with an error, which the observers get
+    /** Every error of the startup is given to the observers here, so secret URL path segments are masked here (see
+        RestClientIo::setUrlPathMask()).
+
+        @param ex the error, masked already if @a masked
+        @param masked @ref True if @a ex is masked already
+    */
+    private fail(hash<ExceptionInfo> ex, bool masked = False) {
+        if (!masked) {
+            *hash<ExceptionInfo> mex = rcio.maskDiagnosticException(ex);
+            if (mex) {
+                ex = mex;
+            }
+        }
         AutoLock al(m);
         if (done) {
             return;
@@ -7641,6 +8113,13 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         @param logger optional logger
     */
     constructor(RestClient::AbstractRestConnection conn, hash<auto> ping_opts, *Logger::LoggerInterface logger) {
+        # secret URL path segments are masked in every exception of the ping (see RestClientIo::setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = rcio ? rcio.maskDiagnosticException($1) : NOTHING;
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         self.conn = conn;
         self.ping_opts = ping_opts;
         self.logger = logger;
@@ -7738,6 +8217,13 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
     }
 
     *hash<SocketPollInfo> continuePoll() {
+        # secret URL path segments are masked in every exception of the ping (see RestClientIo::setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = rcio ? rcio.maskDiagnosticException($1) : NOTHING;
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         while (True) {
             if (state == SPS_OAUTH2_SEALED) {
                 if (*hash<SocketPollInfo> pi = oauth2_sealed_poller.continuePoll()) {
@@ -7903,8 +8389,9 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                         on_error {
                             conn.authFailure();
                             # the URL is given without its password
-                            rethrow $1.err, sprintf("%s: url: %y %s %y", $1.desc, get_masked_url(conn.real_url),
-                                ping_method, ping_path);
+                            rethrow $1.err, sprintf("%s: url: %y %s %y", $1.desc,
+                                rcio.maskDiagnosticUrl(conn.real_url), ping_method,
+                                rcio.maskDiagnosticPath(ping_path));
                         }
                         schema_validator.parseResponse(ping_method, ping_path, status_code,
                             resp_body, resp.headers);
@@ -8558,4 +9045,150 @@ public class RestClientSyncSseStream {
         }
     }
 }
+
+#! Module-private helper: returns the number of trailing bytes to drop from \a b so it does not end in an incomplete UTF-8 sequence or orphan continuation bytes
+int sub utf8_trailing_drop_bytes(binary b) {
+    int orig_cut = b.size();
+    int cut = orig_cut;
+    while (cut > 0) {
+        int last = b[cut - 1];
+        if (!(last & 0x80)) {
+            break;
+        }
+        # Walk back over all trailing UTF-8 continuation bytes (10xxxxxx) to reach any preceding byte
+        int pos = cut - 1;
+        while (pos >= 0 && (b[pos] & 0xC0) == 0x80) {
+            --pos;
+        }
+        if (pos < 0) {
+            # Entire remaining prefix is orphan continuation bytes: drop them all
+            cut = 0;
+            break;
+        }
+        int lead = b[pos];
+        int seq_len = 0;
+        if ((lead & 0xE0) == 0xC0) {
+            seq_len = 2;
+        } else if ((lead & 0xF0) == 0xE0) {
+            seq_len = 3;
+        } else if ((lead & 0xF8) == 0xF0) {
+            seq_len = 4;
+        }
+        if (seq_len > 0) {
+            int have = cut - pos;
+            if (have < seq_len) {
+                # Incomplete multi-byte UTF-8 sequence at the end: drop it and re-check what precedes it
+                cut = pos;
+                continue;
+            }
+            if (have > seq_len) {
+                # Complete multi-byte sequence followed by orphan continuation byte(s): drop only the trailing orphans
+                cut = pos + seq_len;
+            }
+            break;
+        }
+        if (pos < cut - 1) {
+            # Trailing orphan continuation byte(s) immediately after a non-lead byte: drop the orphans
+            cut = pos + 1;
+            continue;
+        }
+        break;
+    }
+    return orig_cut - cut;
+}
+
+#! Extracts up to \a max_bytes UTF-8 bytes from \a chunk in O(max_bytes) time without throwing
+binary sub chunk_to_utf8_prefix_bytes(auto chunk, int max_bytes, *reference<bool> truncated) {
+    bool is_bin = chunk.typeCode() == NT_BINARY;
+    if (max_bytes <= 0) {
+        int sz = is_bin ? chunk.size() : (chunk.typeCode() == NT_STRING ? chunk.size() : string(chunk).size());
+        if (sz > 0) {
+            truncated = True;
+        }
+        return binary();
+    }
+    if (is_bin) {
+        if (chunk.size() <= max_bytes) {
+            return chunk;
+        }
+        truncated = True;
+        return chunk.substr(0, max_bytes);
+    }
+    string str = chunk.typeCode() == NT_STRING ? chunk : string(chunk);
+    string enc = str.encoding().upr();
+    bool utf8_compat = (enc == "UTF-8" || enc == "UTF8" || enc == "ASCII" || enc == "US-ASCII");
+    if (utf8_compat && str.size() <= max_bytes) {
+        return str.toBinary();
+    }
+    binary b;
+    if (utf8_compat) {
+        truncated = True;
+        try {
+            b = str.substr(0, max_bytes).toBinary();
+        } catch () {
+            b = str.toBinary();
+        }
+    } else {
+        if (str.size() > max_bytes) {
+            truncated = True;
+        }
+        try {
+            b = convert_encoding(str.substr(0, max_bytes), "UTF-8").toBinary();
+        } catch () {
+            b = str.toBinary();
+        }
+    }
+    if (b.size() > max_bytes) {
+        truncated = True;
+        b = b.substr(0, max_bytes);
+    }
+    return b;
+}
+
+#! Appends \a chunk to \a buf without exceeding \a max_bytes, cutting on a valid UTF-8 character boundary across chunks
+/** When \a buf + \a chunk reaches or exceeds \a max_bytes, sets \a capped to @ref True and trims any trailing
+    incomplete multi-byte UTF-8 sequence (including one split across the \a buf / \a chunk boundary) or orphan
+    continuation bytes, without throwing.
+*/
+string sub append_to_byte_limit(string buf, auto chunk, int max_bytes, *reference<bool> capped) {
+    int existing_size = buf.size();
+    int remaining = max_bytes - existing_size;
+    if (remaining <= 0) {
+        capped = True;
+        return buf;
+    }
+    bool truncated = False;
+    binary part = chunk_to_utf8_prefix_bytes(chunk, remaining, \truncated);
+    int next_size = existing_size + part.size();
+    if (!truncated && next_size < max_bytes) {
+        # Strictly under the cap: keep any trailing partial UTF-8 bytes so the next chunk can complete them
+        return part.size() > 0 ? buf + part.toString("UTF-8") : buf;
+    }
+    # Reached or exceeded the cap: cut cleanly on a UTF-8 character boundary across the buf + part join
+    capped = True;
+    binary eb_bin = existing_size > 0 ? buf.toBinary() : binary();
+    # Include any trailing continuation bytes in buf plus their preceding lead byte so the window starts
+    # on a character boundary (a complete multi-byte character followed by an orphan continuation byte in part
+    # keeps its lead byte, while a lone lead byte does not pull in continuation bytes of the previous character)
+    int tail_start = existing_size;
+    while (tail_start > 0 && (eb_bin[tail_start - 1] & 0xC0) == 0x80) {
+        --tail_start;
+    }
+    if (tail_start > 0) {
+        --tail_start;
+    }
+    binary window = (tail_start < existing_size ? eb_bin.substr(tail_start) : binary()) + part;
+    int drop = utf8_trailing_drop_bytes(window);
+    if (drop == 0) {
+        return part.size() > 0 ? buf + part.toString("UTF-8") : buf;
+    }
+    if (drop <= part.size()) {
+        int keep = part.size() - drop;
+        return keep > 0 ? buf + part.substr(0, keep).toString("UTF-8") : buf;
+    }
+    # The incomplete multi-byte sequence started in buf: drop its dangling lead bytes from buf too
+    int buf_keep = existing_size - (drop - part.size());
+    return buf_keep > 0 ? eb_bin.substr(0, buf_keep).toString("UTF-8") : "";
+}
+
 } # namespace RestClientIo

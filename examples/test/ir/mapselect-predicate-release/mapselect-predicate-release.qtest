@@ -24,7 +24,9 @@
     whose predicate is the element as a Phi (<tt>($2 ?? $1)</tt>), a Phi of a local or a new object and such a Phi, a
     value given by a method of such a Phi or a Phi of the element and a new object, with exceptions in the predicate and
     in the map expression, with and without a handler, over iterators, typed lists and map stages, in a hash map-select
-    and in a fold check it.
+    and in a fold check it.  Native code lost the release of the predicate's value on the normal path when the
+    predicate created blocks of its own (a ternary, the continuation of a call in a try block), which were laid out
+    after the block that releases it (qore#8093).
 
     mapselect-predicate-release.q runs each case three times and logs the releases of its objects.  Its output with the
     AST interpreter is checked, and it must be the same in every other execution mode, on the IR tier and as AOT
@@ -46,8 +48,8 @@ class MapSelectPredicateReleaseTest inherits QUnit::Test {
             "fold: rel it src-e1; rel it pred-e1; rel it src-e2; rel it pred-e2; rel it e; value 4",
             "foreach_map: rel it src-e1; rel it pred-e1; body 2; rel it src-e2; rel it pred-e2; body 2; rel it e;"
                 " after",
-            "foreach_iterator: rel it src-e1; rel it pred-e1; body 2; rel it src-e2; rel it pred-e2; body 2;"
-                " rel it e; after",
+            "foreach_iterator: rel it src-e1; rel it pred-e1; body 2; rel it src-e2; rel it pred-e2; body 2; rel it e;"
+                " after",
             "iterator_source: rel it src-e1; rel it pred-e1; rel it src-e2; rel it pred-e2; rel it e; value [2, 2]",
             "typed_list_source: rel it src-e1; rel it pred-e1; rel it src-e2; rel it pred-e2; value [2, 2]",
             "pred_raises: rel it src-e1; rel obj pred-e1; rel it e; catch PRED-ERROR \"e2\"",
@@ -99,6 +101,29 @@ class MapSelectPredicateReleaseTest inherits QUnit::Test {
                 " catch MAP-ERROR \"pp2\"",
             "fold_phi_map_raises_nh: rel obj pt1; rel obj pt2; rel it pt; catch MAP-ERROR \"pt2\"",
             "fold_expr_raises: rel obj pu1; rel obj pu2; rel it pu; catch PRED-ERROR \"pu2\"",
+            "ternary_pred: rel obj ra1; rel obj pred-ra2; rel obj ra2; rel it ra; value [\"ra1\", \"ra2\"]",
+            "typed_list_ternary_pred: rel obj pred-rb2; value [\"rb1\", \"rb2\"]; after; rel obj rb1; rel obj rb2",
+            "handler_pred: rel obj pred-rc1; rel obj rc1; rel obj pred-rc2; rel obj rc2; rel it rc;"
+                " value [\"rc1\", \"rc2\"]",
+            "int_list_map_raises: rel obj pred-rd1; rel obj pred-rd2; catch MAP-ERROR \"rd2\"",
+            "int_list_map_raises_arg: rel obj pred-re1; rel obj pred-re2; rel obj arg-re; catch MAP-ERROR \"re2\"",
+            "plain_local_pred: rel obj lba1; rel obj lba2; rel it lba; size 2; after; rel obj local-lba",
+            "typed_list_plain_local_pred: size 2; after; rel obj lbb1; rel obj lbb2; rel obj local-lbb",
+            "bool_local_pred: rel obj lbc1; rel obj lbc2; rel it lbc; size 2",
+            "plain_local_pred_raises: rel obj lbd1; rel obj lbd2; rel it lbd; catch MAP-ERROR \"lbd2\"; after;"
+                " rel obj local-lbd",
+            "plain_local_pred_raises_nh: rel obj lbe1; rel obj lbe2; rel it lbe; rel obj local-lbe;"
+                " catch MAP-ERROR \"lbe2\"",
+            "plain_local_pred_written: rel obj local-lbf; mark w-lbf1; rel obj lbf1; rel obj lbf2; rel it lbf; size 1",
+            "plain_local_pred_written_after: rel obj lbg1; rel obj lbg2; rel it lbg; rel obj local-lbg;"
+                " mark after-write; n 4",
+            "ref_local_pred_written: cleared; rel obj local-lbh; rel obj lbh1; rel obj lbh2; rel it lbh; end",
+            "typed_list_ref_local_pred_written: cleared; rel obj local-lbi; end",
+            "ref_local_pred_written_after: rel obj lbj1; rel obj lbj2; rel it lbj; rel obj local-lbj; cleared; n 3",
+            "plain_local_pred_written_ref_func: rel obj local-lbk; mark w-lbk1; rel obj lbk1; rel obj lbk2; rel it lbk;"
+                " size 1",
+            "plain_local_pred_written_after_ref_func: rel obj lbm1; rel obj lbm2; rel it lbm; rel obj local-lbm;"
+                " mark after-write; n 4",
         );
     }
 
