@@ -65,6 +65,7 @@ class GenericUnicodeBomTest inherits QUnit::Test {
     constructor() : Test("GenericUnicodeBomTest", "1.0", \ARGV) {
         addTestCase("convert_encoding", \testConvertEncoding());
         addTestCase("implicit conversions", \testImplicitConversions());
+        addTestCase("conversion to its own encoding", \testOwnEncoding());
         addTestCase("binary_to_string", \testBinaryToString());
         addTestCase("invalid text after a byte order mark", \testInvalidAfterBom());
         addTestCase("file reads", \testFileReads());
@@ -123,12 +124,8 @@ class GenericUnicodeBomTest inherits QUnit::Test {
                 # to an encoding that is not UTF-8, in each byte order
                 assertEq(binary(convert_encoding(Text, f.le)), binary(convert_encoding(s, f.le)), i.label + " to LE");
                 assertEq(binary(convert_encoding(Text, f.be)), binary(convert_encoding(s, f.be)), i.label + " to BE");
-                # to the other generic encodings, which are written big-endian without a byte order mark
+                # to the generic encodings, its own one too, which are written big-endian without a byte order mark
                 foreach string other in ("UTF-16", "UTF-32") {
-                    # a string is not converted to its own encoding (ex: "UTF16" is "UTF-16")
-                    if (force_encoding("", other).encoding() == s.encoding()) {
-                        continue;
-                    }
                     assertEq(binary(convert_encoding(Text, other + "BE")), binary(convert_encoding(s, other)),
                         sprintf("%s to %s", i.label, other));
                 }
@@ -178,6 +175,38 @@ class GenericUnicodeBomTest inherits QUnit::Test {
                 assertEq("a," + Text, ("a", s).join(","), i.label + " join");
             }
         }
+    }
+
+    #! a string in a generic encoding with a byte order mark converted to its own encoding is decoded and encoded
+    /** as from another encoding: big-endian without the byte order mark (qore#8709); a string in an explicit-endian
+        encoding, and one in a generic encoding without a byte order mark, is not converted
+    */
+    testOwnEncoding() {
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            binary be = binary(convert_encoding(Text, f.be));
+            foreach hash<GenericUnicodeInput> i in (getInputs(f)) {
+                string s = tag(i.bytes, f.enc);
+                string r = convert_encoding(s, f.enc);
+                assertEq(s.encoding(), r.encoding(), i.label);
+                assertEq(be, binary(r), i.label + " to its own encoding");
+                assertEq(Text, convert_encoding(r, "UTF-8"), i.label + " to its own encoding, then UTF-8");
+            }
+            # invalid text after a byte order mark is reported as for a conversion from another encoding
+            bool utf16 = f.enc =~ /16/;
+            binary bad = f.bom_le + (utf16 ? <410000dc> : <4100000000001100>);
+            assertThrows("ENCODING-CONVERSION-ERROR", \convert_encoding(), (tag(bad, f.enc), f.enc),
+                f.enc + " invalid text after a BOM");
+            # invalid text without a byte order mark is reported as invalid in the encoding
+            bad = utf16 ? <0041dc00> : <0000004100110000>;
+            assertThrows("INVALID-ENCODING", \convert_encoding(), (tag(bad, f.enc), f.enc),
+                f.enc + " invalid text without a BOM");
+            # a byte order mark in an explicit-endian encoding is a character, and the string is not converted
+            binary le = f.bom_le + binary(convert_encoding(Text, f.le));
+            assertEq(le, binary(convert_encoding(tag(le, f.le), f.le)), f.le + " with a BOM");
+        }
+        # a UTF-8 string is not converted to UTF-8, with a UTF-8 byte order mark too
+        string u = tag(<efbbbf> + binary(Text), "UTF-8");
+        assertEq(<efbbbf> + binary(Text), binary(convert_encoding(u, "UTF-8")), "UTF-8 with a BOM");
     }
 
     #! binary_to_string() removes the byte order mark and gives the byte order found

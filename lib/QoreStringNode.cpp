@@ -196,7 +196,10 @@ QoreString* QoreStringNode::getStringRepresentation(bool& del) const {
 QoreStringNode* QoreStringNode::convertEncoding(const QoreEncoding* nccs, ExceptionSink* xsink) const {
     printd(5, "QoreStringNode::convertEncoding() from '%s' to '%s'\n", getEncoding()->getCode(), nccs->getCode());
 
-    if (nccs == priv->encoding) {
+    // text in a generic Unicode encoding that starts with a byte order mark is converted to its own encoding too
+    // (qore#8709)
+    if (nccs == priv->encoding && (!qore_encoding_private::get(*nccs)->isGenericUnicode()
+            || !qore_encoding_private::get(*nccs)->startsWithBom(priv->effective_buf(), priv->len))) {
         ref();
         return const_cast<QoreStringNode*>(this);
     }

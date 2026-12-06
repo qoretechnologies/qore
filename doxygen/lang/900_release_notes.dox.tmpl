@@ -3585,6 +3585,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::convert_encoding() "convert_encoding()" of a string in the generic \c "UTF-16" or \c "UTF-32"
+      encoding that starts with a byte order mark to its own encoding returned it unchanged, with the byte order
+      mark and in its byte order (see @ref utf16_byte_order)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8709">issue 8709</a>)
+
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
       rejected (<a href="https://github.com/qoretechnologies/qore/issues/8610">issue 8610</a>)

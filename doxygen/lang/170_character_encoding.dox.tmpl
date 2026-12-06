@@ -292,8 +292,9 @@ while (i.next()) {
     made with @ref Qore::force_encoding() "force_encoding()" from bytes read without an encoding) is converted in the
     byte order given by the BOM, and the BOM is not converted: @ref Qore::convert_encoding() "convert_encoding()",
     the concatenation of the string to a string in another encoding, and every other conversion of the string to
-    another encoding (ex: for parsing) give its characters without the BOM; without a BOM, the string is
-    big-endian.  The generic \c "UTF-32" encoding behaves the same way: text in it is big-endian with no BOM, a BOM
+    another encoding (ex: for parsing) give its characters without the BOM; such a string is converted even to its
+    own encoding by @ref Qore::convert_encoding() "convert_encoding()", which gives big-endian text without the BOM;
+    without a BOM, the string is big-endian.  The generic \c "UTF-32" encoding behaves the same way: text in it is big-endian with no BOM, a BOM
     in either byte order at its start gives its byte order and is not converted, and no BOM is written when text is
     converted to it.
 
