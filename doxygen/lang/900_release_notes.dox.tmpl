@@ -3635,6 +3635,11 @@
     - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
       path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
 
+    - the pipe that @ref Qore::backquote() "backquote()" and the @ref backquote_operator "backquote operator" read a
+      command's output from is no longer inherited by programs that other threads start while the command runs, which
+      made them wait for those programs to end as well
+      (<a href="https://github.com/qoretechnologies/qore/issues/8567">issue 8567</a>)
+
     - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
       @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an
       embedding application or a module sets with \c setlocale()

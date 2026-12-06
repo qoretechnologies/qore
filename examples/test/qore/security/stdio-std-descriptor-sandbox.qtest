@@ -25,7 +25,10 @@
     - a descriptor that code restricted by the rule of the standard I/O objects opens (File::open(), open2(), the
       methods that reopen a File, File::openUnnamed(), File::getPipe(), the file streams) never takes the closed
       number, while code that the rule allows still gets the lowest free descriptor, as before; an unnamed file opened
-      on a moved descriptor is linked to its path through it
+      on a moved descriptor is linked to its path through it.  Once a sandbox was activated, the null device is put on
+      the number when a descriptor is moved off it, and a path that code under a manager opens is pinned by the
+      policy first, with a descriptor of the library, which is moved (qore#8540): the children close the number again
+      when that happened
     - a File of the host whose descriptor has the number is refused to such code as the standard I/O objects are: the
       methods that act on the open file description, the file or the terminal, the methods that close or replace its
       descriptor, and redirects of or onto it, also onto itself; the methods that act only on the object stay
@@ -128,13 +131,53 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
         assertGt(0, rv.size(), sprintf("fd %d %s/%s: the child reported", fd, ctx, mode));
         assertFalse(rv.hasKey("error -"), sprintf("fd %d %s/%s: the child had no error: %y", fd, ctx, mode,
             rv."error -"));
-        # the closed descriptor is free before the cases that use it
-        assertEq("free", rv."setup -", sprintf("fd %d %s/%s: the closed descriptor is free", fd, ctx, mode));
+        # the closed descriptor is free before the cases that use it; "null": a descriptor that the library created for
+        # itself on another thread meanwhile took the free number and was moved, and the null device was put on the
+        # number (qore#8540), which the probe closed again, so that it is free for the cases as well
+        assertTrue(isFree(rv."setup -") || rv."setup -" == "null", sprintf("fd %d %s/%s: the closed descriptor is free: "
+            "%y", fd, ctx, mode, rv."setup -"));
+        # the File cases ran on a File of the host on the number, unless another thread held the number when the File
+        # was opened (see std_fd_file() in the child)
+        int cases;
+        int raced;
+        foreach hash<auto> i in (rv.pairIterator()) {
+            if (i.key =~ /^(fd|joined|replaced) /) {
+                ++cases;
+                if (i.value == "SETUP-RACE") {
+                    ++raced;
+                }
+            }
+        }
+        assertGt(0, cases - raced, sprintf("fd %d %s/%s: the File cases ran (%d of %d were not made)", fd, ctx, mode,
+            raced, cases));
+        # the classification of the holders of a number (std_descriptor_holder() in the child) by identity: a
+        # descriptor of the kind that the cases create is never taken for another thread's transient file
+        string label = sprintf("fd %d %s/%s: the holder", fd, ctx, mode);
+        assertEq("case", rv."holder null", label + " of the null device");
+        assertEq("case", rv."holder pipe", label + " of a pipe");
+        assertEq("transient", rv."holder elsewhere", label + " of a regular file elsewhere");
+        assertEq("other", rv."holder socket", label + " of a socket");
+        if (!unnamed_unsupported) {
+            assertEq("case", rv."holder unnamed", label + " of an unnamed file");
+        }
+        # the closed number is free, unless another thread holds it with a file of the C library at that moment
+        assertTrue(isFree(rv."holder closed") || rv."holder closed" == "transient", sprintf("%s of the closed number: "
+            "%y", label, rv."holder closed"));
         return rv;
+    }
+
+    #! returns True if a probe found the closed number free: an open of the host took it, or another thread held it
+    #! with a descriptor of its own at that moment, which it had released afterwards ("transient")
+    private static bool isFree(*string res) {
+        return res == "free" || res == "transient";
     }
 
     #! asserts that a case was refused by the guard
     private refused(hash<string, string> r, string label, string key) {
+        if (r{key} == "SETUP-RACE") {
+            # no File of the host could be made on the number in this run (see runChildIntern())
+            return;
+        }
         assertEq("SHARED-OBJECT-ERROR", r{key}, sprintf("%s: %s is refused", label, key));
     }
 
@@ -142,20 +185,54 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
     #! that is not a terminal)
     private notRefused(hash<string, string> r, string label, string key) {
         assertTrue(r.hasKey(key), sprintf("%s: %s ran", label, key));
+        if (r{key} == "SETUP-RACE") {
+            # no File of the host could be made on the number in this run (see runChildIntern())
+            return;
+        }
         assertNeq("SHARED-OBJECT-ERROR", r{key}, sprintf("%s: %s is not refused", label, key));
     }
 
+    #! asserts the result of a case whose descriptor does not take the closed standard descriptor
+    /** It is moved above 2, and the null device is put on the number (qore#8540); another thread of the child can hold
+        the number with a descriptor of the C library at that moment, so that the case's descriptor is created above 2
+        without a move, and the number is still free.  The record of the moves (debug builds) tells which happened.
+
+        @return True if a move off the number was recorded
+    */
+    private bool assertNotTaken(hash<string, string> r, string kind, string api, string label) {
+        string res = r{kind + " " + api};
+        *string moved = r{kind + "-moves " + api};
+        if (exists moved) {
+            bool m = moved.toInt() > 0;
+            if (!m && res == "transient") {
+                res = "free";
+            }
+            assertEq(m ? "null" : "free", res, sprintf("%s: a descriptor opened with %s does not take the closed "
+                "standard descriptor (%s)", label, api, m ? "moved: the null device is on the number" : "not moved"));
+            return m;
+        }
+        assertTrue(res == "null" || isFree(res), sprintf("%s: a descriptor opened with %s does not take the closed "
+            "standard descriptor: %y", label, api, res));
+        return False;
+    }
+
     restrictedOpenTest() {
+        # the cases in which a move off the number was recorded (debug builds)
+        int moved;
         foreach int fd in (0, 1, 2) {
             foreach string ctx in (Restricted) {
                 foreach string mode in (Modes) {
                     hash<string, string> r = runChild(fd, mode, ctx);
                     foreach string api in (OpenApis) {
-                        assertEq("free", r{"own " + api}, sprintf("fd %d %s/%s: a descriptor opened with %s does "
-                            "not take the closed standard descriptor", fd, ctx, mode, api));
+                        if (assertNotTaken(r, "own", api, sprintf("fd %d %s/%s", fd, ctx, mode))) {
+                            ++moved;
+                        }
                     }
                 }
             }
+        }
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertGt(0, moved, "a descriptor was moved off the closed number in at least one of the cases");
         }
     }
 
@@ -185,15 +262,47 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
         }
     }
 
+    #! asserts that a descriptor of a case without a restriction took the closed number, or that the number was free
+    #! afterwards: another thread of the child can hold the free number with a descriptor of the C library when the
+    #! case opens its descriptor, which then takes a number above 2; the caller checks that the number was taken in at
+    #! least one run, which a descriptor that is moved off it never would be
+    /** @return True if the number was taken
+    */
+    private bool assertTakenOrHeld(*string res, string what) {
+        if (res == "taken") {
+            return True;
+        }
+        assertTrue(isFree(res), sprintf("%s takes the lowest free descriptor, or another descriptor held it: %y", what,
+            res));
+        return False;
+    }
+
     allowedTest() {
+        # per descriptor and API: the runs in which the case's descriptor took the number
+        hash<string, int> taken;
         foreach int fd in (0, 1, 2) {
             foreach string ctx in (Allowed) {
                 foreach string mode in (Modes) {
                     hash<string, string> r = runChild(fd, mode, ctx);
                     string label = sprintf("fd %d %s/%s", fd, ctx, mode);
                     foreach string api in (OpenApis) {
-                        assertEq("taken", r{"own " + api}, sprintf("%s: a descriptor opened with %s takes the lowest "
-                            "free descriptor", label, api));
+                        *string moved = r{"own-moves " + api};
+                        if (ctx == "trusted" && api != "getPipe" && (!exists moved || moved.toInt() > 0)) {
+                            # under a manager, the policy pins the path of an open first: the descriptor of the pin,
+                            # which the library creates for itself, is moved, and the null device put on the closed
+                            # number, which the file then does not take (qore#8540); without a move (another thread
+                            # held the number with a descriptor of the C library when the pin was made), the file
+                            # takes the number as below
+                            assertEq("null", r{"own " + api}, sprintf("%s: the descriptor of the path pin of %s is "
+                                "moved", label, api));
+                            continue;
+                        }
+                        string key = sprintf("fd %d %s", fd, api);
+                        taken{key} += 0;
+                        if (assertTakenOrHeld(r{"own " + api}, sprintf("%s: a descriptor opened with %s", label,
+                                api))) {
+                            ++taken{key};
+                        }
                     }
                     foreach string m in (DescriptionMethods + DescriptorMethods + ObjectMethods) {
                         notRefused(r, label, "fd " + m);
@@ -205,12 +314,17 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
                 }
             }
         }
+        foreach hash<auto> i in (taken.pairIterator()) {
+            assertGt(0, i.value, sprintf("%s: the descriptor took the closed number in at least one run", i.key));
+        }
     }
 
     unnamedTest() {
         if (unnamed_unsupported) {
             testSkip(sprintf("unnamed files are not supported here: %s", unnamed_unsupported));
         }
+        # per descriptor and API: the runs without a manager in which the unnamed file took the number
+        hash<string, int> taken;
         foreach int fd in (0, 1, 2) {
             foreach string ctx in (Restricted + Allowed) {
                 bool restricted = Restricted.contains(ctx);
@@ -219,22 +333,34 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
                     string label = sprintf("fd %d %s/%s", fd, ctx, mode);
                     foreach string api in (UnnamedApis) {
                         string res = r{"unnamed " + api};
+                        *string moved = r{"unnamed-moves " + api};
                         if (restricted) {
-                            assertEq("free", res, sprintf("%s: an unnamed file opened with %s does not take the "
-                                "closed standard descriptor", label, api));
+                            assertNotTaken(r, "unnamed", api, label);
                         } else if (ctx == "none") {
-                            assertEq("taken", res, sprintf("%s: an unnamed file opened with %s takes the lowest "
-                                "free descriptor", label, api));
+                            string key = sprintf("fd %d %s", fd, api);
+                            taken{key} += 0;
+                            if (assertTakenOrHeld(res, sprintf("%s: an unnamed file opened with %s", label, api))) {
+                                ++taken{key};
+                            }
+                        } else if (exists moved && moved.toInt() > 0) {
+                            # under a manager, the directory of the file is pinned first: the descriptor of the pin is
+                            # moved, and the null device put on the number (qore#8540)
+                            assertEq("null", res, sprintf("%s: an unnamed file opened with %s: the pin's descriptor "
+                                "is moved", label, api));
                         } else {
-                            # under a manager, the directory is opened first, which holds the lowest free descriptor
-                            # while the file is created
-                            assertTrue(res == "free" || res == "taken", sprintf("%s: an unnamed file is opened with "
-                                "%s: %y", label, api, res));
+                            # without a move, the null device is not on the number: the directory, opened first,
+                            # holds the lowest free descriptor while the file is created, or the file takes it
+                            assertTrue(isFree(res) || res == "taken", sprintf("%s: an unnamed file is opened with "
+                                "%s without a move: %y", label, api, res));
                         }
                     }
                     assertEq("8347", r."linked -", sprintf("%s: the unnamed file is linked with its data", label));
                 }
             }
+        }
+        foreach hash<auto> i in (taken.pairIterator()) {
+            assertGt(0, i.value, sprintf("%s: the unnamed file took the closed number in at least one run without a "
+                "manager", i.key));
         }
     }
 }

@@ -212,12 +212,12 @@ DLLLOCAL void qore_fifo_wait_unregister();
 //! Called after a File has closed or replaced the descriptor (Darwin only)
 /** Signals the threads waiting for the descriptor (see qore_fifo_wait_register()), so that they check their file
     again: a wait for a closed descriptor does not end by itself, and the descriptor's number can be given to another
-    file meanwhile (also to the notification pipe that a thread makes at its first wait).  A waiter of another file
+    file meanwhile (also to the notification kqueue that a thread makes at its first wait).  A waiter of another file
     that has been given the number meanwhile checks its file and waits again.
 
-    In a child created with fork() without exec, the registry of the waiters is emptied and the notification pipes of
-    all threads are closed: the child has only the thread that called fork(), whose pipe was shared with the parent's
-    thread; it makes a new one at its next wait
+    In a child created with fork() without exec, the registry of the waiters is emptied; the notification kqueues are
+    not inherited (qore#8595): the child has only the thread that called fork(), which makes a new one at its next
+    wait
 */
 DLLLOCAL void qore_fifo_descriptor_closed(int fd);
 
