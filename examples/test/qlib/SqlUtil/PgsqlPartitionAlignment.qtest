@@ -38,6 +38,10 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             "(qore#8773)", \changedForeignConstraint());
         addTestCase("the foreign constraints of a partition are its own and the ones it inherits (qore#8773)",
             \partitionForeignConstraints());
+        addTestCase("an unchanged partitioned table with a foreign constraint referencing a sub-partitioned table is "
+            "aligned without SQL (qore#8773)", \subpartitionedReference());
+        addTestCase("an unchanged self-referencing partitioned table is aligned without SQL (qore#8773)",
+            \selfReference());
         addTestCase("an unchanged UPDATE OF trigger of a partitioned table is aligned without SQL (qore#8775)",
             \unchangedPartitionedTrigger());
         addTestCase("a changed column list of an UPDATE OF trigger of a partitioned table is aligned (qore#8775)",
@@ -66,7 +70,11 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
     }
 
     #! Returns a datasource whose tables are created in the run's own schema
-    private Datasource datasource() {
+    /** @param min_version the PostgreSQL version (as server_version_num) that the test case needs: 120000 for
+        foreign constraints that reference a partitioned table, 130000 for BEFORE row triggers on partitioned tables
+        (PostgreSQL 11 and 12 also make the copies of a trigger on the partitions internal triggers)
+    */
+    private Datasource datasource(int min_version = 120000) {
 %ifdef NO_PGSQL
         testSkip("pgsql module unavailable");
 %endif
@@ -76,11 +84,9 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         skipIfNoConnection(ENV.QORE_DB_CONNSTR_PGSQL);
         PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "PgsqlPartitionAlignment");
         Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
-        # the partitioned tables of these tests need PostgreSQL 12 or later: foreign constraints that reference a
-        # partitioned table, and row triggers on partitioned tables
-        if (ds.getServerVersion() < 120000) {
-            testSkip(sprintf("PostgreSQL %d does not support the partitioned tables of the test",
-                ds.getServerVersion()));
+        if (ds.getServerVersion() < min_version) {
+            testSkip(sprintf("PostgreSQL %d does not support the partitioned tables of the test case (needs %d)",
+                ds.getServerVersion(), min_version));
         }
         return ds;
     }
@@ -225,6 +231,71 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         assertEq(("fk_pa_src_ref",), p2.getForeignConstraints().keys());
     }
 
+    #! A referenced partition that is partitioned again has rows whose parent is the row of that partition
+    subpartitionedReference() {
+        Datasource ds = datasource();
+        on_exit ds.rollback();
+        ds.execRaw("create table pa_ref (id integer not null, b integer not null, "
+            "constraint pk_pa_ref primary key (id, b)) partition by range (b)");
+        ds.execRaw("create table pa_ref_p1 partition of pa_ref for values from (0) to (10) partition by range (id)");
+        ds.execRaw("create table pa_ref_p1a partition of pa_ref_p1 for values from (0) to (100)");
+        ds.execRaw("create table pa_ref_p1b partition of pa_ref_p1 for values from (100) to (200)");
+        ds.execRaw("create table pa_ref_p2 partition of pa_ref for values from (10) to (20)");
+        ds.execRaw("create table pa_src (id integer not null, ref_id integer not null, ref_b integer not null, "
+            "plain_id integer, constraint pk_pa_src primary key (id, ref_b), "
+            "constraint fk_pa_src_ref foreign key (ref_id, ref_b) references pa_ref (id, b)) "
+            "partition by range (ref_b)");
+        ds.execRaw("create table pa_src_p1 partition of pa_src for values from (0) to (10)");
+        ds.execRaw("create table pa_src_p2 partition of pa_src for values from (10) to (20)");
+        # the logical constraint and one row for each partition of pa_ref at every level; the rows of pa_ref_p1a and
+        # pa_ref_p1b have the row of pa_ref_p1 as their parent
+        assertEq(5, countCatalogForeignConstraints(ds, "pa_src"));
+        assertEq(2, ds.selectRow("select count(*) as c from pg_catalog.pg_constraint c "
+            "join pg_catalog.pg_constraint p on p.oid = c.conparentid where c.conrelid = 'pa_src'::regclass "
+            "and p.conrelid = c.conrelid and p.confrelid = 'pa_ref_p1'::regclass").c);
+
+        assertEq(("fk_pa_src_ref",), (new PgsqlTable(ds, "pa_src")).getForeignConstraints().keys());
+        assertEq((), preview(ds, "pa_src", srcDescription()));
+        assertEq(("fk_pa_src_ref",), (new PgsqlTable(ds, "pa_src_p1")).getForeignConstraints().keys());
+    }
+
+    #! A partitioned table whose foreign constraint references itself
+    selfReference() {
+        Datasource ds = datasource();
+        on_exit ds.rollback();
+        ds.execRaw("create table pa_self (id integer not null, b integer not null, parent_id integer, "
+            "parent_b integer, constraint pk_pa_self primary key (id, b), constraint fk_pa_self_parent "
+            "foreign key (parent_id, parent_b) references pa_self (id, b)) partition by range (b)");
+        ds.execRaw("create table pa_self_p1 partition of pa_self for values from (0) to (10)");
+        ds.execRaw("create table pa_self_p2 partition of pa_self for values from (10) to (20)");
+        # the logical constraint and one row for each partition
+        assertEq(3, countCatalogForeignConstraints(ds, "pa_self"));
+
+        hash<auto> fks = (new PgsqlTable(ds, "pa_self")).getForeignConstraints().getHash();
+        assertEq(("fk_pa_self_parent",), keys fks);
+        assertEq("pa_self", fks.fk_pa_self_parent.target.table);
+        assertEq(("parent_id", "parent_b"), fks.fk_pa_self_parent.keys());
+        assertEq(("id", "b"), fks.fk_pa_self_parent.target.columns.keys());
+        assertEq((), preview(ds, "pa_self", {
+            "columns": {
+                "id": {"native_type": "integer", "notnull": True},
+                "b": {"native_type": "integer", "notnull": True},
+                "parent_id": {"native_type": "integer"},
+                "parent_b": {"native_type": "integer"},
+            },
+            "primary_key": {"name": "pk_pa_self", "columns": ("id", "b")},
+            "foreign_constraints": {
+                "fk_pa_self_parent": {"columns": ("parent_id", "parent_b"), "table": "pa_self",
+                    "target_columns": ("id", "b")},
+            },
+            "partition_strategy": {"method": "range", "columns": ("b",)},
+            "partitions": {
+                "pa_self_p1": {"bound_from": 0, "bound_to": 10},
+                "pa_self_p2": {"bound_from": 10, "bound_to": 20},
+            },
+        }));
+    }
+
     #! Creates the partitioned table pa_trg with two partitions and a trigger on it that PostgreSQL clones to them
     private static createPartitionedTrigger(Datasource ds) {
         ds.execRaw("create function pa_tf() " + TriggerFunctionSource);
@@ -265,11 +336,12 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
 
     #! The triggers that a partitioned table's trigger is cloned to have its name, and their columns are not its
     unchangedPartitionedTrigger() {
-        Datasource ds = datasource();
+        Datasource ds = datasource(130000);
         on_exit ds.rollback();
         createPartitionedTrigger(ds);
         # the trigger and its clones on the partitions
-        assertEq(3, ds.selectRow("select count(*) as c from pg_catalog.pg_trigger where tgname = 'pa_trg_upd'").c);
+        assertEq(3, ds.selectRow("select count(*) as c from pg_catalog.pg_trigger where tgname = 'pa_trg_upd' "
+            "and tgrelid in ('pa_trg'::regclass, 'pa_trg_p1'::regclass, 'pa_trg_p2'::regclass)").c);
 
         assertEq("c3, c1, c2", getTriggerColumns(ds, "pa_trg", "pa_trg_upd"), "the order of the trigger's list");
         assertEq("c3, c1, c2", getTriggerColumns(ds, "pa_trg_p1", "pa_trg_upd"));
@@ -278,7 +350,7 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
 
     #! A trigger whose columns differ from the template's is created again with the template's columns
     changedPartitionedTrigger() {
-        Datasource ds = datasource();
+        Datasource ds = datasource(130000);
         on_exit ds.rollback();
         createPartitionedTrigger(ds);
 
@@ -294,7 +366,7 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
 
     #! Tables that are not related can have triggers of the same name in a schema
     unrelatedSameNamedTriggers() {
-        Datasource ds = datasource();
+        Datasource ds = datasource(130000);
         on_exit ds.rollback();
         ds.execRaw("create function pa_tf() " + TriggerFunctionSource);
         ds.execRaw("create table pa_u1 (id integer not null, a integer, b integer)");
