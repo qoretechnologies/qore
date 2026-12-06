@@ -258,6 +258,9 @@ $function$
       row triggers (<tt>pg_trigger.tgparentid &lt;&gt; 0</tt>), causing standalone partition alignment to generate
       <tt>DROP TRIGGER</tt> statements that PostgreSQL refuses
       (<a href="https://github.com/qoretechnologies/qore/issues/8788">issue 8788</a>)
+    - fixed describing and normalizing PostgreSQL triggers with <tt>WHEN</tt> conditions and <tt>REFERENCING</tt>
+      transition table clauses, which were previously omitted from trigger descriptions and ignored during schema
+      alignment (<a href="https://github.com/qoretechnologies/qore/issues/8824">issue 8824</a>)
     - fixed multi-byte UTF-8 character offset handling when parsing PostgreSQL trigger sources
       (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - implemented the \c "nowait" and \c "skip_locked" modes of the SqlUtil
@@ -913,6 +916,220 @@ const PgsqlTriggerExecuteRegex = "^EXECUTE (?:PROCEDURE|FUNCTION) "
         rv.schema = pgsql_unquote_identifier(parts[0]);
     }
     return rv;
+}
+
+# advances past a single-quoted string literal (including PostgreSQL E'...' escapes) or double-quoted identifier
+# starting at pos and returns the character index of its closing quote (or len - 1 if unterminated)
+int sub pgsql_skip_sql_quoted(string sql, int pos, int len) {
+    string q = sql[pos];
+    if (q == "\"") {
+        for (++pos; pos < len; ++pos) {
+            if (sql[pos] == "\"") {
+                if (pos + 1 < len && sql[pos + 1] == "\"") {
+                    ++pos;
+                } else {
+                    return pos;
+                }
+            }
+        }
+        return len - 1;
+    }
+    bool escape_str = pos > 0 && (sql[pos - 1] == "E" || sql[pos - 1] == "e")
+        && (pos == 1 || sql[pos - 2] !~ /[A-Za-z0-9_$]/);
+    for (++pos; pos < len; ++pos) {
+        string c = sql[pos];
+        if (escape_str && c == "\\") {
+            ++pos;
+            continue;
+        }
+        if (c == "'") {
+            if (pos + 1 < len && sql[pos + 1] == "'") {
+                ++pos;
+            } else {
+                return pos;
+            }
+        }
+    }
+    return len - 1;
+}
+
+# returns the character index of the closing ')' matching the '(' at open_pos, ignoring parens inside SQL quotes,
+# or -1 if unbalanced
+int sub pgsql_find_matching_paren(string sql, int open_pos) {
+    int len = sql.length();
+    int depth = 0;
+    for (int i = open_pos; i < len; ++i) {
+        string c = sql[i];
+        if (c == "'" || c == "\"") {
+            i = pgsql_skip_sql_quoted(sql, i, len);
+            continue;
+        }
+        if (c == "(") {
+            ++depth;
+        } else if (c == ")") {
+            --depth;
+            if (depth == 0) {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
+# extracts the optional WHEN (...) clause and the EXECUTE FUNCTION/PROCEDURE action statement from
+# pg_catalog.pg_get_triggerdef(tg.oid) using quote- and parenthesis-aware scanning (qore#8824)
+hash<string, *string> sub pgsql_extract_trigger_tail(string triggerdef, bool has_when) {
+    int len = triggerdef.length();
+    int pos = -1;
+    for (int i = 0; i < len; ++i) {
+        string c = triggerdef[i];
+        if (c == "'" || c == "\"") {
+            i = pgsql_skip_sql_quoted(triggerdef, i, len);
+            continue;
+        }
+        if (c == " ") {
+            if (triggerdef.substr(i, 14) == " FOR EACH ROW ") {
+                pos = i + 14;
+                break;
+            }
+            if (triggerdef.substr(i, 20) == " FOR EACH STATEMENT ") {
+                pos = i + 20;
+                break;
+            }
+        }
+    }
+    if (pos < 0) {
+        throw "PGSQL-TRIGGER-ERROR", sprintf("cannot extract action statement from trigger definition: %s",
+            triggerdef);
+    }
+    *string when_clause;
+    if (has_when) {
+        if (triggerdef.substr(pos, 6) != "WHEN (") {
+            throw "PGSQL-TRIGGER-ERROR", sprintf("cannot extract WHEN clause from trigger definition: %s",
+                triggerdef);
+        }
+        int close_paren = pgsql_find_matching_paren(triggerdef, pos + 5);
+        if (close_paren < 0) {
+            throw "PGSQL-TRIGGER-ERROR", sprintf("unterminated WHEN clause in trigger definition: %s",
+                triggerdef);
+        }
+        when_clause = triggerdef.substr(pos, close_paren - pos + 1);
+        pos = close_paren + 1;
+        while (pos < len && triggerdef[pos] == " ") {
+            ++pos;
+        }
+    }
+    string action_statement = triggerdef.substr(pos);
+    if (action_statement !~ /^EXECUTE (?:FUNCTION|PROCEDURE) /) {
+        throw "PGSQL-TRIGGER-ERROR", sprintf("cannot extract action statement from trigger definition: %s",
+            triggerdef);
+    }
+    return {
+        "when_clause": when_clause,
+        "action_statement": action_statement,
+    };
+}
+
+# canonicalizes REFERENCING (optional AS, OLD before NEW), WHEN (strips redundant outer parens added by
+# pg_get_triggerdef), and EXECUTE FUNCTION -> EXECUTE PROCEDURE in a lowercased, single-spaced trigger source
+# without altering string literals or quoted identifiers (qore#8824)
+string sub pgsql_normalize_trigger_clauses(string src) {
+    int len = src.length();
+    int for_pos = -1;
+    int tail_pos = -1;
+    for (int i = 0; i < len; ++i) {
+        string c = src[i];
+        if (c == "'" || c == "\"") {
+            i = pgsql_skip_sql_quoted(src, i, len);
+            continue;
+        }
+        if (c == " ") {
+            foreach string tok in ((" for each row ", " for each statement ", " for row ", " for statement ")) {
+                int tlen = tok.length();
+                if (src.substr(i, tlen) == tok) {
+                    for_pos = i;
+                    tail_pos = i + tlen;
+                    break;
+                }
+            }
+            if (for_pos >= 0) {
+                break;
+            }
+        }
+    }
+    if (for_pos < 0) {
+        src =~ s/execute function/execute procedure/;
+        return src;
+    }
+
+    string prefix = src.substr(0, for_pos);
+    string for_clause = src.substr(for_pos, tail_pos - for_pos);
+    string tail = src.substr(tail_pos);
+
+    # canonicalize optional REFERENCING clause at the end of prefix
+    int plen = prefix.length();
+    int ref_pos = -1;
+    for (int i = 0; i < plen; ++i) {
+        string c = prefix[i];
+        if (c == "'" || c == "\"") {
+            i = pgsql_skip_sql_quoted(prefix, i, plen);
+            continue;
+        }
+        if (c == " " && prefix.substr(i, 13) == " referencing ") {
+            ref_pos = i;
+            break;
+        }
+    }
+    if (ref_pos >= 0) {
+        string rem = trim(prefix.substr(ref_pos + 13));
+        *string old_ref;
+        *string new_ref;
+        bool ok = True;
+        while (rem.length() > 0) {
+            *list<*string> m = (rem =~ x/^(old|new) table (?:as )?("(?:[^"]|"")++"|[^\s]+)(?: (.*))?$/);
+            if (!m) {
+                ok = False;
+                break;
+            }
+            if (m[0] == "old") {
+                old_ref = m[1];
+            } else {
+                new_ref = m[1];
+            }
+            rem = m[2] ?? "";
+        }
+        if (ok && (old_ref || new_ref)) {
+            list<string> canon_refs = ();
+            if (old_ref) {
+                canon_refs += "old table as " + old_ref;
+            }
+            if (new_ref) {
+                canon_refs += "new table as " + new_ref;
+            }
+            prefix = prefix.substr(0, ref_pos) + " referencing " + canon_refs.join(" ");
+        }
+    }
+
+    # canonicalize optional WHEN (...) clause and normalize EXECUTE FUNCTION -> EXECUTE PROCEDURE in the tail only
+    if (tail =~ /^when\s*\(/) {
+        int open_paren = tail.find("(");
+        int close_paren = pgsql_find_matching_paren(tail, open_paren);
+        if (close_paren > open_paren) {
+            string inner = trim(tail.substr(open_paren + 1, close_paren - open_paren - 1));
+            while (inner.length() >= 2 && inner[0] == "(" && pgsql_find_matching_paren(inner, 0) == inner.length() - 1) {
+                inner = trim(inner.substr(1, inner.length() - 2));
+            }
+            string exec_part = trim(tail.substr(close_paren + 1));
+            exec_part =~ s/^execute function\b/execute procedure/;
+            tail = sprintf("when (%s) %s", inner, exec_part);
+        } else {
+            tail =~ s/execute function/execute procedure/;
+        }
+    } else {
+        tail =~ s/^execute function\b/execute procedure/;
+    }
+
+    return prefix + for_clause + tail;
 }
 
 #! PostgreSQL savepoint helper
@@ -2342,9 +2559,9 @@ public class PgsqlTrigger inherits SqlUtil::AbstractTrigger {
                 }
             }
         }
-        # issue #3589: PostgreSQL 12+ compatibility
-        # make sure text always says "execute function" and not "execute procedure"
-        src =~ s/execute function/execute procedure/;
+        # issue #3589: PostgreSQL 12+ compatibility ("execute function" -> "execute procedure")
+        # and qore#8824: canonicalize REFERENCING and WHEN clauses without altering string literals
+        src = pgsql_normalize_trigger_clauses(src);
         return src;
     }
 }
@@ -6180,11 +6397,17 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         # without them generates no DROP TRIGGER) and tracked in clonedTriggers/clonedTriggerFunctions (so a template
         # declaring the parent's trigger generates no CREATE TRIGGER / CREATE FUNCTION; qore#8788)
         bool filter_clones = pgsql_get_server_version_num(ds) >= 130000;
+        bool has_transition_tables = pgsql_get_server_version_num(ds) >= 100000;
 
         # read triggers directly from pg_catalog.pg_trigger so TRUNCATE (bit 32) is preserved alongside INSERT (4),
-        # DELETE (8), and UPDATE (16) (information_schema.triggers omits TRUNCATE; qore#8790)
+        # DELETE (8), and UPDATE (16) (information_schema.triggers omits TRUNCATE; qore#8790), and so REFERENCING
+        # transition tables (tgoldtable/tgnewtable) and WHEN conditions (tgqual via pg_get_triggerdef) are preserved
+        # (qore#8824)
         *hash<auto> qh = ds.select("select tg.tgname as trigger_name, tg.tgtype::integer as tgtype, "
             + (filter_clones ? "tg.tgparentid::bigint as tgparentid, " : "0::bigint as tgparentid, ")
+            + (has_transition_tables ? "tg.tgoldtable::text as tgoldtable, tg.tgnewtable::text as tgnewtable, "
+                : "null::text as tgoldtable, null::text as tgnewtable, ")
+            + "(tg.tgqual is not null) as has_when, "
             + "pg_catalog.pg_get_triggerdef(tg.oid) as triggerdef "
             "from pg_catalog.pg_trigger tg "
             "where tg.tgrelid = %v::regclass and not tg.tgisinternal "
@@ -6198,12 +6421,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         hash<string, string> cloned_tfh;
         foreach hash<auto> row in (qh.contextIterator()) {
             bool is_clone = filter_clones && row.tgparentid != 0;
-            *string action_statement = regex_extract(row.triggerdef,
-                "FOR EACH (?:ROW|STATEMENT) (?:WHEN \\(.*\\) )?(EXECUTE (?:FUNCTION|PROCEDURE) .+)$")[0];
-            if (!action_statement) {
-                throw "PGSQL-TRIGGER-ERROR", sprintf("cannot extract action statement from trigger definition: %s",
-                    row.triggerdef);
-            }
+            hash<string, *string> tail = pgsql_extract_trigger_tail(row.triggerdef, boolean(row.has_when));
+            string action_statement = tail.action_statement;
+            *string when_clause = tail.when_clause;
             *string f = regex_extract(action_statement, PgsqlTriggerExecuteRegex)[0];
             if (f) {
                 if (is_clone) {
@@ -6243,18 +6463,40 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 events += "TRUNCATE";
             }
 
+            *string referencing_clause;
+            if (row.tgoldtable || row.tgnewtable) {
+                list<string> refs = ();
+                if (row.tgoldtable) {
+                    refs += "OLD TABLE AS " + pgsql_quote_identifier(row.tgoldtable);
+                }
+                if (row.tgnewtable) {
+                    refs += "NEW TABLE AS " + pgsql_quote_identifier(row.tgnewtable);
+                }
+                referencing_clause = "REFERENCING " + refs.join(" ");
+            }
+
             if (!native_case) {
                 action_timing = action_timing.lwr();
                 action_orientation = action_orientation.lwr();
                 # preserve quoted column identifiers in UPDATE OF while lowercasing keywords
                 events = map pgsql_lower_unquoted($1), events;
+                if (referencing_clause) {
+                    referencing_clause = pgsql_lower_unquoted(referencing_clause);
+                }
+                if (when_clause) {
+                    when_clause = pgsql_lower_unquoted(when_clause);
+                }
                 # quoted identifiers and string literals keep their case, as they mean another object or value
                 # in another case
                 action_statement = pgsql_lower_unquoted(action_statement);
             }
 
-            string src = sprintf("%s %s on %s for each %s %s", action_timing, events.join(" or "),
-                getSqlTableName(), action_orientation, action_statement);
+            string src = sprintf("%s %s on %s%s for each %s%s %s", action_timing, events.join(" or "),
+                getSqlTableName(),
+                referencing_clause ? " " + referencing_clause : "",
+                action_orientation,
+                when_clause ? " " + when_clause : "",
+                action_statement);
             PgsqlTrigger trig(row.trigger_name, src);
             if (is_clone) {
                 clonedTriggers{row.trigger_name} = trig;

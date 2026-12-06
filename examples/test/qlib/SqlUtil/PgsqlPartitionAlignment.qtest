@@ -58,6 +58,10 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             \truncateTriggers());
         addTestCase("describing and aligning a partition omits cloned parent row triggers and keeps its own "
             "(qore#8788)", \partitionClonedTriggers());
+        addTestCase("triggers with WHEN conditions preserve WHEN across describe, round-trip, and alignment "
+            "(qore#8824)", \whenConditionTriggers());
+        addTestCase("triggers with REFERENCING transition tables preserve REFERENCING across describe, round-trip, "
+            "and alignment (qore#8824)", \referencingTransitionTables());
         set_return_value(main());
     }
 
@@ -675,5 +679,186 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         run(ds, add_sql);
         assertEq(("pa_p1_own",), (new PgsqlTable(ds, "pa_trg_p1")).getTriggers().keys());
         assertEq((), preview(ds, "pa_trg_p1", p1_with_own));
+    }
+
+    #! Triggers with WHEN conditions preserve WHEN across describe, round-trip, and schema alignment (qore#8824)
+    whenConditionTriggers() {
+        Datasource ds = datasource(110000);
+        on_exit ds.rollback();
+        ds.execRaw("create function pa_tf() " + TriggerFunctionSource);
+        ds.execRaw("create table pa_when (id integer not null, a integer, b integer, msg text, \"MyCol\" integer)");
+        ds.execRaw("create trigger t_when_simple before update of a on pa_when for each row "
+            "when (old.a is distinct from new.a) execute function pa_tf()");
+        ds.execRaw("create trigger t_when_complex after update of \"MyCol\" on pa_when for each row "
+            "when ((old.\"MyCol\" is distinct from new.\"MyCol\") and (new.msg <> 'EXECUTE FUNCTION foo()') "
+            "and (new.msg <> 'execute function )')) execute function pa_tf()");
+        ds.execRaw("create trigger t_when_stmt after insert on pa_when for each statement "
+            "when (pg_trigger_depth() < 1) execute function pa_tf()");
+
+        Triggers trgs = (new PgsqlTable(ds, "pa_when")).getTriggers();
+        assertRegex("for each row when \\(.*old\\.a is distinct from new\\.a.*\\) execute function pa_tf\\(\\)$",
+            trgs.t_when_simple.src, "simple WHEN preserved");
+        assertRegex("for each row when \\(.*old\\.\"MyCol\" is distinct from new\\.\"MyCol\".*'EXECUTE FUNCTION foo\\(\\)'"
+            ".*'execute function \\)'.*\\) execute function pa_tf\\(\\)$",
+            trgs.t_when_complex.src, "complex WHEN with quoted col and literal preserved");
+        assertRegex("for each statement when \\(.*pg_trigger_depth\\(\\) < 1.*\\) execute function pa_tf\\(\\)$",
+            trgs.t_when_stmt.src, "statement WHEN preserved");
+
+        # round-trip: describe -> drop -> create -> describe
+        foreach string tname in (("t_when_simple", "t_when_complex", "t_when_stmt")) {
+            string described = trgs{tname}.src;
+            ds.execRaw(sprintf("drop trigger %s on pa_when", tname));
+            ds.execRaw(sprintf("create trigger %s %s", tname, described));
+            assertEq(described, (new PgsqlTable(ds, "pa_when")).getTriggers(){tname}.src,
+                sprintf("round-trip %s", tname));
+        }
+
+        # aligning against PG-described sources produces no SQL
+        hash<auto> base_cols = {
+            "id": {"native_type": "integer", "notnull": True},
+            "a": {"native_type": "integer"},
+            "b": {"native_type": "integer"},
+            "msg": {"native_type": "text"},
+            "MyCol": {"native_type": "integer"},
+        };
+        hash<auto> desc_described = {
+            "columns": base_cols,
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "t_when_simple": trgs.t_when_simple.src,
+                "t_when_complex": trgs.t_when_complex.src,
+                "t_when_stmt": trgs.t_when_stmt.src,
+            },
+        };
+        assertEq((), preview(ds, "pa_when", desc_described), "described WHEN triggers align with no SQL");
+
+        # aligning against hand-written single-paren WHEN and execute procedure also produces no SQL
+        hash<auto> desc_hand = {
+            "columns": base_cols,
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "t_when_simple": "before update of a on pa_when for each row "
+                    "when (old.a is distinct from new.a) execute procedure pa_tf()",
+                "t_when_complex": trgs.t_when_complex.src,
+                "t_when_stmt": "after insert on pa_when for each statement "
+                    "when (pg_trigger_depth() < 1) execute procedure pa_tf()",
+            },
+        };
+        assertEq((), preview(ds, "pa_when", desc_hand), "hand-written single-paren WHEN aligns with no SQL");
+
+        # changing a WHEN condition is detected and aligned
+        hash<auto> desc_changed = desc_described;
+        desc_changed.triggers.t_when_simple = "before update of a on pa_when for each row "
+            "when (old.b is distinct from new.b) execute function pa_tf()";
+        list<auto> chg_sql = preview(ds, "pa_when", desc_changed);
+        assertTrue(chg_sql.size() >= 2, sprintf("changed WHEN produces drop+create: %y", chg_sql));
+        run(ds, chg_sql);
+        assertRegex("old\\.b is distinct from new\\.b",
+            (new PgsqlTable(ds, "pa_when")).getTriggers().t_when_simple.src, "updated WHEN stored");
+        assertEq((), preview(ds, "pa_when", desc_changed), "changed WHEN aligns cleanly after apply");
+
+        # removing a WHEN condition is detected and aligned
+        hash<auto> desc_removed = desc_changed;
+        desc_removed.triggers.t_when_simple = "before update of a on pa_when for each row execute function pa_tf()";
+        list<auto> rem_sql = preview(ds, "pa_when", desc_removed);
+        assertTrue(rem_sql.size() >= 2, sprintf("removed WHEN produces drop+create: %y", rem_sql));
+        run(ds, rem_sql);
+        assertEq("before update of a on pa_when for each row execute function pa_tf()",
+            (new PgsqlTable(ds, "pa_when")).getTriggers().t_when_simple.src, "WHEN removed");
+        assertEq((), preview(ds, "pa_when", desc_removed), "removed WHEN aligns cleanly after apply");
+
+        # adding a WHEN condition back is detected and aligned
+        list<auto> add_sql = preview(ds, "pa_when", desc_changed);
+        assertTrue(add_sql.size() >= 2, sprintf("added WHEN produces drop+create: %y", add_sql));
+        run(ds, add_sql);
+        assertRegex("old\\.b is distinct from new\\.b",
+            (new PgsqlTable(ds, "pa_when")).getTriggers().t_when_simple.src, "WHEN added back");
+        assertEq((), preview(ds, "pa_when", desc_changed), "added WHEN aligns cleanly after apply");
+    }
+
+    #! Triggers with REFERENCING transition tables preserve REFERENCING across describe, round-trip, and alignment
+    #! (qore#8824)
+    referencingTransitionTables() {
+        Datasource ds = datasource(110000);
+        on_exit ds.rollback();
+        ds.execRaw("create function pa_tf() " + TriggerFunctionSource);
+        ds.execRaw("create table pa_ref (id integer not null, a integer)");
+        ds.execRaw("create trigger t_ref_new after insert on pa_ref "
+            "referencing new table as new_rows for each statement execute function pa_tf()");
+        ds.execRaw("create trigger t_ref_old after delete on pa_ref "
+            "referencing old table as \"OldRows\" for each statement execute function pa_tf()");
+        ds.execRaw("create trigger t_ref_both_when after update on pa_ref "
+            "referencing new table as new_rows old table as \"Old Rows\" for each row "
+            "when (old.a is distinct from new.a) execute function pa_tf()");
+
+        Triggers trgs = (new PgsqlTable(ds, "pa_ref")).getTriggers();
+        assertEq("after insert on pa_ref referencing new table as new_rows for each statement execute function pa_tf()",
+            trgs.t_ref_new.src, "REFERENCING NEW TABLE described");
+        assertEq("after delete on pa_ref referencing old table as \"OldRows\" for each statement execute function pa_tf()",
+            trgs.t_ref_old.src, "REFERENCING OLD TABLE with quoted ident described");
+        assertRegex("^after update on pa_ref referencing old table as \"Old Rows\" new table as new_rows "
+            "for each row when \\(.*old\\.a is distinct from new\\.a.*\\) execute function pa_tf\\(\\)$",
+            trgs.t_ref_both_when.src, "REFERENCING OLD+NEW with WHEN described");
+
+        # round-trip: describe -> drop -> create -> describe
+        foreach string tname in (("t_ref_new", "t_ref_old", "t_ref_both_when")) {
+            string described = trgs{tname}.src;
+            ds.execRaw(sprintf("drop trigger %s on pa_ref", tname));
+            ds.execRaw(sprintf("create trigger %s %s", tname, described));
+            assertEq(described, (new PgsqlTable(ds, "pa_ref")).getTriggers(){tname}.src,
+                sprintf("round-trip %s", tname));
+        }
+
+        hash<auto> base_cols = {
+            "id": {"native_type": "integer", "notnull": True},
+            "a": {"native_type": "integer"},
+        };
+        hash<auto> desc_described = {
+            "columns": base_cols,
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "t_ref_new": trgs.t_ref_new.src,
+                "t_ref_old": trgs.t_ref_old.src,
+                "t_ref_both_when": trgs.t_ref_both_when.src,
+            },
+        };
+        assertEq((), preview(ds, "pa_ref", desc_described), "described REFERENCING triggers align with no SQL");
+
+        # aligning against template with omitted AS and reversed NEW/OLD order produces no SQL
+        hash<auto> desc_equiv = {
+            "columns": base_cols,
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "t_ref_new": "after insert on pa_ref referencing new table new_rows "
+                    "for each statement execute procedure pa_tf()",
+                "t_ref_old": "after delete on pa_ref referencing old table \"OldRows\" "
+                    "for each statement execute procedure pa_tf()",
+                "t_ref_both_when": "after update on pa_ref referencing new table new_rows old table \"Old Rows\" "
+                    "for each row when (old.a is distinct from new.a) execute procedure pa_tf()",
+            },
+        };
+        assertEq((), preview(ds, "pa_ref", desc_equiv),
+            "equivalent REFERENCING (omitted AS, reversed NEW/OLD) aligns with no SQL");
+
+        # changing a transition table alias is detected and aligned
+        hash<auto> desc_changed = desc_described;
+        desc_changed.triggers.t_ref_new = "after insert on pa_ref referencing new table as new_rows_v2 "
+            "for each statement execute function pa_tf()";
+        list<auto> chg_sql = preview(ds, "pa_ref", desc_changed);
+        assertTrue(chg_sql.size() >= 2, sprintf("changed REFERENCING alias produces drop+create: %y", chg_sql));
+        run(ds, chg_sql);
+        assertEq("after insert on pa_ref referencing new table as new_rows_v2 for each statement execute function pa_tf()",
+            (new PgsqlTable(ds, "pa_ref")).getTriggers().t_ref_new.src, "updated REFERENCING alias stored");
+        assertEq((), preview(ds, "pa_ref", desc_changed), "changed REFERENCING aligns cleanly after apply");
+
+        # removing REFERENCING is detected and aligned
+        hash<auto> desc_removed = desc_changed;
+        desc_removed.triggers.t_ref_new = "after insert on pa_ref for each statement execute function pa_tf()";
+        list<auto> rem_sql = preview(ds, "pa_ref", desc_removed);
+        assertTrue(rem_sql.size() >= 2, sprintf("removed REFERENCING produces drop+create: %y", rem_sql));
+        run(ds, rem_sql);
+        assertEq("after insert on pa_ref for each statement execute function pa_tf()",
+            (new PgsqlTable(ds, "pa_ref")).getTriggers().t_ref_new.src, "REFERENCING removed");
+        assertEq((), preview(ds, "pa_ref", desc_removed), "removed REFERENCING aligns cleanly after apply");
     }
 }
