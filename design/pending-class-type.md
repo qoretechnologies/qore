@@ -8,8 +8,8 @@ Public API: `include/qore/QorePendingClass.h`; implementation: `lib/QorePendingC
 
 A binary module that creates builtin classes at run time (the jni module creates the Qore class of a Java class on
 demand) needs the type of a class in the signatures and member declarations of another class while that class is
-still being created, by another thread or by an outer frame of the same thread.  Waiting for it there can deadlock,
-and a looser type (`object`, `auto`) changes the signature, which is the identity of the variant (#7985).  A pending
+still being created, by another thread or by an outer frame of the same thread.  Waiting for it there can deadlock
+(also across threads: thread 1 builds `A` and needs `B` while thread 2 builds `B` and needs `A`), and a looser type (`object`, `auto`) changes the signature, which is the identity of the variant (#7985).  A pending
 class is the type of the class that will be published under a namespace path given in advance; the module binds it to
 the class when it publishes the class.  A module creates one only for a class that cannot be completed now (jni: when
 it detects a cycle in its creation markers), so there are few.
@@ -20,6 +20,52 @@ There are two kinds:
 - **Program-scoped** (`qore_create_program_pending_class()`): for a class that the module adds to a namespace of a
   Program (jni: classes of a Program's own class loaders), which is freed with the Program, and created again with
   the same path when the Program is reloaded.
+
+## Creation, and a path unique in its scope
+
+A path is unique in its scope (the global scope, or one Program) among the pending classes that can still be bound.
+The registry indexes them by scope and path (`QorePendingClassRegistry::by_path`, a `std::map` keyed by the Program
+pointer, `nullptr` for the global scope, and a view of the path; `qore_pending_class_private::indexed`).  A pending
+class reserves its path from the start of its creation until the first of:
+
+- it is bound (`bind()`, under the registry lock; erasing allocates nothing, so `bind()` still allocates nothing);
+- the module releases its last reference (`deref()` that leaves one reference: while the path is reserved, that one
+  is the reference of the registry or of the Program, which release the path before their reference).  `deref()`
+  decrements a count above two with a CAS loop and takes the registry lock to release one of the last two, so that it
+  can release the path after its decrement: the private data is not deleted while the lock is held, as its deletion
+  follows the release of its last reference, which takes the lock first;
+- its Program releases it (`qore_program_release_pending_classes()`, with `closed`), so that a later Program at the
+  same address finds no entry of it; a reloaded Program is a new scope (a creation in progress for the Program, not
+  yet in its list, keeps its entry until its second locked section, which finds the Program closed and releases it:
+  the caller keeps the Program alive for the call, so no later Program can have its address meanwhile);
+- library cleanup (`qore_free_pending_classes()` clears the index).
+
+The placeholder's destructor (`qore_pending_placeholder_destroyed()`) releases it too, as a no-op: the references keep
+the placeholder.  Creation (`qore_create_pending_class_intern()`) reserves the path first, under the registry lock and
+atomically with the check that no entry has it, before it creates the placeholder class: a duplicate is refused
+(`PENDING-CLASS-ERROR`) without making a placeholder, and of two threads that create the same path at once, one gets
+the pending class.  It then creates the placeholder without the lock and registers the pending class under it; a
+failure from there on (library cleanup or the deletion of the Program meanwhile, `std::bad_alloc`) releases the
+reservation and the placeholder, and changes nothing else (the strong guarantee).  The path is free again for a new
+pending class once the earlier one is bound (the new one can be bound to the same class), released by the module or
+released by its Program.  A pending class that is not bound can be bound to any later class with its path:
+`checkBind()` records nothing that a later binding depends on (for a scoped one, only the derived-type key of the class
+validated, which is then retired instead of freed), so a module whose first attempt to build the class failed binds
+the same pending class to the class it builds next.
+
+Creation takes the registry lock (`QFLR_PENDING_CLASSES`) twice, and between them, while it creates the placeholder
+class, the class ID sequence lock (`QFLR_LEAF`), for a scoped pending class the complex types lock (`QFLR_LEAF`, to
+record the placeholder's derived-type key), and in a debug build the debug registries of the live types and
+declarations (`QFLR_TYPE_DEBUG_REGISTRIES`), one at a time (traced with gdb on every `pthread_mutex_lock` and rwlock
+call made by `qore_create_pending_class()` and `qore_create_program_pending_class()`).  A creation that succeeds takes
+no namespace or Program lock, waits for no other thread and calls no module code: a module may call it with its own
+locks held.  A refused creation raises `PENDING-CLASS-ERROR` once the registry lock is released, and the exception, as
+every exception raised in an `ExceptionSink`, takes the Program lock (`qore_program_private::plock`) of each Program
+with a frame on the thread's call stack, one at a time (`QoreExceptionBase::init()` -> `getCallStackHash()` ->
+`getStatementId()`).  Only a creation that fails after the placeholder is made releases it, which retires it (the
+type retirement locks).  `deref()` of a scoped pending class after its Program
+is deleted reads nothing of the Program (the pointer is compared only while `closed` is false, and the Program
+released its reference and its path when it set `closed`).
 
 ## Model: a placeholder class whose class specs are rebound
 
@@ -166,5 +212,11 @@ uses the types and outlives the class bound, whose retirement orphans the types 
 and union creation during the binding (ThreadSanitizer), the retirement of the class bound while its placeholder is
 being freed or retired (deterministic with the debug holds of `dbg_pending_placeholder_hold()`, which hold the thread
 that frees a placeholder after its class object is freed and before its entry is removed, or the thread that retires
-it after its last reference is released and before its retirement takes its own) and executables compiled by `qcc`
-against the unbound signatures.
+it after its last reference is released and before its retirement takes its own), executables compiled by `qcc`
+against the unbound signatures, and the uniqueness of a path in its scope (`holdPending()`: duplicates refused in the
+global scope and in a Program, the same path in another Program and in the global scope, the path free again once the
+pending class is bound or released or its Program deleted, also over 50 Programs deleted and created again, threads
+that create the same path at once, a second reference of the module that keeps the path, no placeholder made by a
+refused creation) with the binding of a pending class after a class built for it was discarded (`retryBind()`).  Not
+covered by a test: a Program release or library cleanup that runs between the reservation of a path and the
+registration of its pending class (no debug hold point stops a creation there).

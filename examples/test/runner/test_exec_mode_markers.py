@@ -185,9 +185,9 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   as a loaded module is not checked again for the next Program (#5803, #6438)
         # - qlib-restricted-callers: each case loads the modules in a restricted Program in a child process of its own
         #   (#6337)
-        # - module-domains-process-info and UtilDomains-<n> (#6954): each case loads a library module first in a
-        #   restricted Program in a child process of its own, whose Programs set their own execution modes, as a
-        #   loaded module is not loaded again for the next Program
+        # - module-domains-process-info, UtilDomains-<n> and ConnectionProviderDomains-<n> (#6954): each case loads a
+        #   library module first in a restricted Program in a child process of its own, whose Programs set their own
+        #   execution modes, as a loaded module is not loaded again for the next Program
         # - module-own-options (#6874): each case loads library modules in both orders in restricted and unrestricted
         #   Programs in a child process of its own, whose Programs set their own execution modes
         # - nested-module-parse: the module is loaded in a child process whose module path holds it (#5803, #5938)
@@ -308,6 +308,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   in child processes that set their own execution modes, as a module is loaded once in a process
         # - qcc-require-cycles (#7808): its checks compile modules with qcc and load them from source and AOT in child
         #   processes that set their own execution modes
+        # - named-arg-alloc-failure (qore#8009): its sweeps of allocation failures run in child processes that set
+        #   their own --exec-mode
         # - frame-boundary-alloc-failure (#8106): its checks run in child processes that set their own --exec-mode, as
         #   the stack blocks that fail are the child's, and the AST child ended with an assertion before the fix
         # - openssl-missing-provider (#8222): its checks run in child processes of its own binary started without an
@@ -322,6 +324,13 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   execution mode itself, as the answers of a lent object's method are compared over repeated calls
         # - HttpServerUtilMaskNoJit (#8498): its checks run in a child process of the qore interpreter started without
         #   an execution mode and without PCRE2 JIT, which a process can turn off only from its start
+        # - command-line long-options (#8528): its checks run in child interpreters started with command-line options
+        #   of their own, as the checks are of how the process reads its command line
+        # - ir-lowering-stack-per-level (#8621): its checks run in a child process of the qore interpreter whose Program
+        #   sets its own execution mode, as the stack that the library reports for each lowering is on its standard
+        #   error
+        # - DpqlActionSessionConnection (#8620): its checks run in child processes of its own binary started without
+        #   an execution mode, as each case builds its own Program and connection state
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
@@ -330,6 +339,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/misc/module-loader/module-hash-deps.qtest",
                                  "examples/test/module-cpp-api/module-deps/module-deps-hash.qtest",
                                  "examples/test/module-cpp-api/module-isolation/module-isolation.qtest",
+                                 "examples/test/module-cpp-api/teardown-class-statics/teardown-class-statics.qtest",
                                  "examples/test/ir/AOTGuardedMethodEntryReturnKind.qtest",
                                  "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-1.qtest",
                                  "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-2.qtest",
@@ -343,6 +353,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/security/LibraryMemberRefusal-3.qtest",
                                  "examples/test/qore/security/LibraryMemberRefusal-4.qtest",
                                  "examples/test/qore/misc/alloc-failure/alloc-failure.qtest",
+                                 "examples/test/qore/misc/alloc-failure/named-arg-alloc-failure.qtest",
                                  "examples/test/qore/misc/alloc-failure/frame-boundary-alloc-failure.qtest",
                                  "examples/test/qore/misc/ValgrindSuppressions-1.qtest",
                                  "examples/test/qore/misc/ValgrindSuppressions-2.qtest",
@@ -387,6 +398,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/threads/deferred-callback-runtime-parse-options.qtest",
                                  "examples/test/qore/threads/thread-data-clear-reentrant.qtest",
                                  "examples/test/qore/vars/constant-teardown-bg-compile.qtest",
+                                 "examples/test/ir/BgCompileHoldTeardown.qtest",
                                  "examples/test/qore/vars/timezone-spelling-casefold.qtest",
                                  "examples/test/ir/AOTModuleMissingDependencyFallback.qtest",
                                  "examples/test/ir/AOTModuleOptionalDependencyClosure.qtest",
@@ -409,6 +421,8 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/functions/user-functional-domains/library-aot-dependency-choice.qtest",
                                  "examples/test/qore/functions/user-functional-domains/UtilDomains-1.qtest",
                                  "examples/test/qore/functions/user-functional-domains/UtilDomains-2.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/ConnectionProviderDomains-1.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/ConnectionProviderDomains-2.qtest",
                                  "examples/test/qlib/DataProvider/TabularProfilerEncoding.qtest",
                                  "examples/test/qlib/DataProvider/QdpNoTty.qtest",
                                  "examples/test/qlib/DataProvider/QdpAppActionOptions.qtest",
@@ -459,7 +473,10 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "modules/tokenizer/test/short-string-access.qtest",
                                  "examples/test/qore/misc/module-init-frames.qtest",
                                  "examples/test/qore/misc/library-module-trust/library-module-trust.qtest",
-                                 "examples/test/qore/misc/teardown-statics-at-exit/teardown-statics-at-exit.qtest"]),
+                                 "examples/test/qore/misc/command-line/long-options.qtest",
+                                 "examples/test/qore/misc/teardown-statics-at-exit/teardown-statics-at-exit.qtest",
+                                 "examples/test/qore/stack/ir-lowering-stack-per-level/ir-lowering-stack-per-level.qtest",
+                                 "examples/test/qlib/DataProvider/DpqlActionSessionConnection.qtest"]),
                          sorted(non_harness_children))
 
     def test_children_tests_check_nothing_in_their_own_process(self):

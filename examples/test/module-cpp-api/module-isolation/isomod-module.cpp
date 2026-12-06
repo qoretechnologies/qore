@@ -1,15 +1,17 @@
 /* -*- mode: c++; indent-tabs-mode: nil -*- */
 /** @file isomod-module.cpp test binary module for the isolation of the library dependencies of modules (qore#8402)
 
-    One source built three times (see the CMakeLists.txt of the directory above); none is installed:
+    One source built several times (see the CMakeLists.txt of the directory above, which defines \c ISOMOD_ISOLATED
+    for the modules that declare QORE_MODULE_ISOLATED_DEPENDENCIES); none is installed:
     - \c isomoda: linked with version 1 of the test library libqoreisodep (isodep.c), not isolated
     - \c isomodb: linked with version 2, declares QORE_MODULE_ISOLATED_DEPENDENCIES
     - \c isomodc: linked with version 2, not isolated
 
     Each adds a namespace with the functions version() (what the test library that the module is bound to returns;
-    see isodep.c), isolated() (qore_module_dependencies_isolated() for the module) and isolation_expected() (true if
+    see isodep.c), isolated() (qore_module_dependencies_isolated() for the module), isolation_expected() (true if
     Qore isolates a module that declares it in this process: with glibc, without interposed memory allocation
-    functions).
+    functions), default_encoding() and string_encoding() (the default character encoding as the module sees it), and
+    stack_guard() (how the module sees the guard of the stack protector compared to the executable; qore#8558).
 
     Qore Programming Language
 
@@ -52,6 +54,12 @@ QORE_MODULE_ISOLATED_DEPENDENCIES;
 
 extern "C" int isodep_version(void);
 
+#if defined(__linux__) && defined(__GLIBC__)
+//! the guard of the stack protector where the C library has it as a global variable (aarch64, for example); null
+//! where it is in thread-local storage (x86_64)
+extern "C" uintptr_t __stack_chk_guard __attribute__((weak));
+#endif
+
 namespace {
 //! the namespace of the module
 QoreNamespace* module_ns = nullptr;
@@ -74,6 +82,38 @@ QoreValue f_string_encoding(const QoreListNode* args, RuntimeConfig& rc, Excepti
     QoreString str("x");
     const QoreEncoding* enc = str.getEncoding();
     return new QoreStringNode(enc ? enc->getCode() : "NULL");
+}
+
+//! stack_guard(): how the module sees the guard of the stack protector, compared to the executable (qore#8558)
+/** Returns \c "none" if the guard is not a global variable, \c "same-copy" if the module is bound to the
+    executable's object (a copy that a copy relocation made, or the original if the executable has no copy),
+    \c "same-value" if it is bound to another object with the same value (an isolated module bound to the original
+    of the dynamic linker while the executable has a copy), and \c "differs" otherwise
+*/
+QoreValue f_stack_guard(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+#if defined(__linux__) && defined(__GLIBC__)
+    const uintptr_t* bound = &__stack_chk_guard;
+    if (!bound) {
+        return new QoreStringNode("none");
+    }
+    // the object that the executable uses: the main program's handle looks the symbol up in the executable first
+    void* main_handle = dlopen(nullptr, RTLD_LAZY);
+    const uintptr_t* exe = main_handle
+        ? static_cast<const uintptr_t*>(dlsym(main_handle, "__stack_chk_guard"))
+        : nullptr;
+    if (main_handle) {
+        dlclose(main_handle);
+    }
+    if (!exe) {
+        return new QoreStringNode("differs");
+    }
+    if (exe == bound) {
+        return new QoreStringNode("same-copy");
+    }
+    return new QoreStringNode(*exe == *bound ? "same-value" : "differs");
+#else
+    return new QoreStringNode("none");
+#endif
 }
 
 //! isolated(): qore_module_dependencies_isolated() for an address in the module
@@ -109,6 +149,7 @@ static void isomod_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
         stringTypeInfo);
     module_ns->addBuiltinVariant("string_encoding", f_string_encoding, QCF_NO_FLAGS, QDOM_DEFAULT, stringTypeInfo);
     module_ns->addBuiltinVariant("isolated", f_isolated, QCF_NO_FLAGS, QDOM_DEFAULT, boolTypeInfo);
+    module_ns->addBuiltinVariant("stack_guard", f_stack_guard, QCF_NO_FLAGS, QDOM_DEFAULT, stringTypeInfo);
     module_ns->addBuiltinVariant("isolation_expected", f_isolation_expected, QCF_NO_FLAGS, QDOM_DEFAULT,
         boolTypeInfo);
 }

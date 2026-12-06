@@ -240,6 +240,12 @@ public:
         for (auto& i : members.member_list) {
             if (i.second) {
                 qore_type_owner_add_name(names, i.second->getTypeInfo(), &type_owner, !copied);
+                // the declarations of the types of the initializer (issue #6419)
+                for (QoreTypeOwner* o : i.second->init_base_owners) {
+                    if (o != &type_owner) {
+                        names.push_back(o);
+                    }
+                }
             }
         }
         if (!copied) {
@@ -1175,7 +1181,7 @@ protected:
         DLLLOCAL ParameterizedHashDeclCache(const typed_hash_decl_private& hd) : hd(hd) {
         }
 
-        DLLLOCAL virtual void evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
+        DLLLOCAL virtual bool evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
                 qore_generic_cache_release_list_t& release);
 
     private:

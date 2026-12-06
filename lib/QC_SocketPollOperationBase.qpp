@@ -110,6 +110,15 @@ T SocketPollOperationBase::getOutput() [flags=RET_VALUE_ONLY] {
 //! Requests that the operation abort
 /** If another thread is running a step of a native socket or accept operation, this call returns and the active
     step performs the abort as it finishes.
+
+    An operation that reads from an @ref Qore::InputStream "InputStream" or writes to an
+    @ref Qore::OutputStream "OutputStream" (such as one started with
+    @ref Qore::Socket::startPollSendHttpResponseWithStream() "Socket::startPollSendHttpResponseWithStream()") assigns
+    the stream to the thread that runs its first step, for example an I/O thread of the asynchronous I/O controller.
+    Its abort releases the stream for that thread, whichever thread calls this method: once the abort has been made
+    (when this call returns, or when the active step that performs it finishes), the stream is assigned to no thread,
+    and a thread can take it with @ref Qore::StreamBase::reassignThread() "StreamBase::reassignThread()".  The
+    operation releases the stream in the same way when it completes or fails.
 */
 SocketPollOperationBase::abort() {
     // the shared abort entry: an abort and a step of the operation never overlap (qore#8311)

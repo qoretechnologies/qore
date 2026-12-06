@@ -325,6 +325,8 @@ constinit thread_local std::atomic<size_t> q_thread_stack_limit_tls{0};
 
 constinit thread_local std::atomic<size_t> q_thread_parse_stack_reserve_tls{QORE_PARSE_STACK_RESERVE};
 
+constinit thread_local std::atomic<size_t> q_thread_ir_lowering_stack_reserve_tls{QORE_IR_LOWERING_STACK_RESERVE};
+
 // default thread creation attribute
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QorePThreadAttr> ta_default_storage;
@@ -2060,11 +2062,20 @@ public:
         bool serializing = false;
         //! true if the frame was applied by the call of a builtin method (see qore_caller_no_host_dirs(); qore#7039)
         bool builtin_method = false;
+        //! the stack location of the call of the builtin method that applied the frame, or nullptr (qore#8570)
+        const QoreStackLocation* call_loc = nullptr;
+        //! the helper of a call of a method of \a receiver that applied no frame, as \a frame, the innermost one,
+        //! had its context already (a copy has its source's context), or nullptr for a frame applied for
+        //! \a receiver; such a record only means that code of \a receiver runs under \a frame too (qore#8570)
+        const QoreSandboxProvenanceHelper* elided_by = nullptr;
         DLLLOCAL ReceiverProvenance(const QoreSandboxProvenanceHelper* frame, const QoreObject* receiver)
                 : frame(frame), receiver(receiver) {
         }
     };
     std::vector<ReceiverProvenance> receiver_provenance;
+    //! the outermost helper of a call whose record of an elided frame could not be made, or nullptr: while set, the
+    //! owner checks count every frame (qore_owner_check_caller_created_object(); fails closed)
+    const QoreSandboxProvenanceHelper* receiver_elision_lost = nullptr;
 
     //! a capability set of the thread, set by a ThreadCapabilityScope (qorus#867)
     struct CapabilityScope {
@@ -2132,6 +2143,9 @@ public:
     //! an empty argument list with storage for more than LIST_PAD arguments kept for reuse (see
     //! thread_take_call_args())
     QoreListNode* spare_call_args_large = nullptr;
+
+    //! the implicit-argument contexts of loops that the IR interpreter allocated and that are free for reuse (qore#7917)
+    std::vector<QoreImplicitLoopContext*> implicit_loop_ctx_pool;
 
     //! returns true if a spare implicit argument list can be kept
     DLLLOCAL bool canKeepSpareImplicitArgv() const {
@@ -2208,6 +2222,8 @@ public:
     std::atomic<size_t>* stack_limit_tls = nullptr;
     //! the thread's q_thread_parse_stack_reserve_tls, once bound (see bindStackLimitTls())
     std::atomic<size_t>* parse_stack_reserve_tls = nullptr;
+    //! the thread's q_thread_ir_lowering_stack_reserve_tls, once bound (see bindStackLimitTls())
+    std::atomic<size_t>* ir_lowering_stack_reserve_tls = nullptr;
     //! the limit that the floor of a destructor at the stack limit replaced, and the floor (qore#6861)
     size_t destructor_floor_old_limit = 0;
     size_t destructor_floor_limit = 0;
@@ -2611,6 +2627,12 @@ public:
             argv->deref(&xsink);
             assert(!xsink);
         }
+        // the free contexts of loops hold no list (see thread_implicit_loop_free())
+        for (QoreImplicitLoopContext* ctx : implicit_loop_ctx_pool) {
+            assert(!ctx->list);
+            delete ctx;
+        }
+        implicit_loop_ctx_pool.clear();
         if (QoreListNode* args = takeSpareCallArgsLarge()) {
             ExceptionSink xsink;
             args->deref(&xsink);
@@ -3003,23 +3025,25 @@ public:
         }
     }
 
-    //! Binds the thread's TLS copies of the stack limit and of the parse stack reserve; called by the thread itself
-    //! when its data is set
+    //! Binds the thread's TLS copies of the stack limit, of the parse stack reserve and of the IR lowering stack
+    //! reserve; called by the thread itself when its data is set
     DLLLOCAL void bindStackLimitTls() {
         stack_limit_tls = &q_thread_stack_limit_tls;
         stack_limit_tls->store(stack_limit, std::memory_order_relaxed);
         parse_stack_reserve_tls = &q_thread_parse_stack_reserve_tls;
-        setParseStackReserve();
+        ir_lowering_stack_reserve_tls = &q_thread_ir_lowering_stack_reserve_tls;
+        setStackReserves();
     }
 
-    //! Sets the thread's parse stack reserve in its TLS from the stack that it can use (see qore_parse_stack_reserve())
-    /** The stack that the thread can use is the stack between the position where its data was created and its stack
-        limit, not its stack size less its stack guard: the C library can take the static TLS of the process from the
-        top of a thread's stack (glibc does: a thread created with a 128KB stack gets a stack of about 148KB, whose top
-        20KB hold the TLS, so that its code has the 128KB less the guard).  Called when the TLS is bound and when the
-        stack size of the primary thread is enforced
+    //! Sets the thread's parse stack reserve and IR lowering stack reserve in its TLS from the stack that it can use
+    /** See qore_parse_stack_reserve() and qore_ir_lowering_stack_reserve().  The stack that the thread can use is the
+        stack between the position where its data was created and its stack limit, not its stack size less its stack
+        guard: the C library can take the static TLS of the process from the top of a thread's stack (glibc does: a
+        thread created with a 128KB stack gets a stack of about 148KB, whose top 20KB hold the TLS, so that its code
+        has the 128KB less the guard).  Called when the TLS is bound and when the stack size of the primary thread is
+        enforced
     */
-    DLLLOCAL void setParseStackReserve() {
+    DLLLOCAL void setStackReserves() {
         if (!parse_stack_reserve_tls) {
             return;
         }
@@ -3029,6 +3053,7 @@ public:
         size_t usable = stack_limit > stack_start ? stack_limit - stack_start : 0;
 #endif
         parse_stack_reserve_tls->store(qore_parse_stack_reserve(usable), std::memory_order_relaxed);
+        ir_lowering_stack_reserve_tls->store(qore_ir_lowering_stack_reserve(usable), std::memory_order_relaxed);
     }
 
     //! Sets the stack limit of the primary thread when another runtime enforces a maximum stack size on it
@@ -3055,7 +3080,7 @@ public:
 #else
         setStackLimit(primary_stack_top + usable);
 #endif
-        setParseStackReserve();
+        setStackReserves();
         printd(5, "ThreadData::enforcePrimaryStackSize() max: %lld protected: %lld size: %lld usable: %lld\n",
             (int64)max_size, (int64)protected_size, (int64)size, (int64)usable);
     }
@@ -3801,6 +3826,21 @@ static bool qore_dbg_local_var_instantiation_fails(bool closure) {
 void qore_dbg_fail_local_var_instantiation(int64 n) {
     dbg_local_var_instantiation_countdown = n > 0 ? n : 0;
     dbg_local_var_failure_armed_by_test = true;
+}
+
+//! the variables that frames left on the local variable stack of this thread above their boundary (qore#8470)
+static thread_local int64 dbg_local_frame_boundary_leftovers = 0;
+//! the variables that frames left on the closure variable stack of this thread above their boundary (qore#8470)
+static thread_local int64 dbg_closure_frame_boundary_leftovers = 0;
+
+void qore_dbg_note_frame_boundary_leftover(bool closure) {
+    ++(closure ? dbg_closure_frame_boundary_leftovers : dbg_local_frame_boundary_leftovers);
+}
+
+void qore_dbg_take_frame_boundary_leftovers(int64& local, int64& closure) {
+    local = dbg_local_frame_boundary_leftovers;
+    closure = dbg_closure_frame_boundary_leftovers;
+    dbg_local_frame_boundary_leftovers = dbg_closure_frame_boundary_leftovers = 0;
 }
 
 void qore_dbg_take_local_var_instantiation_failures(int64& local, int64& closure) {
@@ -5049,6 +5089,18 @@ void get_thread_local_lvalue(uint64_t serial, const QoreProgram* pgm, qore_progr
     lvar = &i->second.lv;
 }
 
+const QoreLValue<qore_gvar_ref_u>* find_thread_local_lvalue(uint64_t serial) {
+    assert(serial);
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return nullptr;
+    }
+    // only the thread changes its map and its values; another thread takes a value out of it only when the variable
+    // is deleted (see ThreadLocalVarRegistry), which the caller holds
+    tlvmap_t::const_iterator i = td->tlvmap.find(serial);
+    return i == td->tlvmap.end() ? nullptr : &i->second.lv;
+}
+
 const QoreProgram* qore_get_thread_local_var_owner(qore_program_id_t& pgm_id) {
     // a variable is created in the Program that parses or loads it
     const QoreProgram* pgm = getProgram();
@@ -5215,13 +5267,40 @@ int qore_reference_fast_resolution_enter(const QoreProgram* pgm, const lvalue_re
     return rc;
 }
 
-LocalVarValue* thread_instantiate_lvar() {
+LocalVarValue* thread_try_instantiate_lvar() noexcept {
     ThreadLocalProgramData* tlpd = thread_data.get()->tlpd;
-    assert(tlpd && "thread_instantiate_lvar called without tlpd - missing ProgramThreadCountContextHelper");
-    LocalVarValue* var = tlpd->lvstack.instantiate();
+    assert(tlpd && "thread_try_instantiate_lvar called without tlpd - missing ProgramThreadCountContextHelper");
+#ifdef DEBUG
+    // fails as the allocation of a new block of the stack does: the stack is unchanged (qore#8470)
+    if (__builtin_expect(dbg_local_var_instantiation_countdown != 0, 0)
+            && qore_dbg_local_var_instantiation_fails(false)) {
+        return nullptr;
+    }
+#endif
+    LocalVarValue* var = tlpd->lvstack.instantiateOrNull();
+    if (__builtin_expect(!var, 0)) {
+        return nullptr;
+    }
     // Set declaration order for proper cleanup ordering (issue #5168)
     var->setDeclOrder(tlpd->getNextVarOrder());
     return var;
+}
+
+int thread_fail_self_instantiation(ExceptionSink* xsink) noexcept {
+    qore_raise_allocation_failure(xsink, "the instantiation of self");
+    return -1;
+}
+
+int LocalVar::instantiateClosureSelf(QoreObject* value, ExceptionSink* xsink) const {
+    // the variable holds a reference of its own, which thread_instantiate_closure_var() releases if it cannot be
+    // created or published
+    QoreValue val(value->refSelf());
+    try {
+        thread_instantiate_closure_var(name.c_str(), typeInfo, val, true, read_only);
+    } catch (const std::bad_alloc&) {
+        return thread_fail_self_instantiation(xsink);
+    }
+    return 0;
 }
 
 LocalVarValue* thread_instantiate_lvar(QoreValue nval) {
@@ -5243,6 +5322,28 @@ LocalVarValue* thread_instantiate_lvar(QoreValue nval) {
     // Set declaration order for proper cleanup ordering (issue #5168)
     var->setDeclOrder(tlpd->getNextVarOrder());
     return var;
+}
+
+void qore_unwind_local_list_instantiation(const std::vector<LocalVar*>& locals, size_t count, QoreLocalListSkip skip,
+        ExceptionSink* xsink) {
+    assert(count <= locals.size());
+    // raised first, as by the unwinders of parameters, which can release values whose destructors raise exceptions
+    if (xsink) {
+        qore_raise_allocation_failure(xsink, "the instantiation of local variables");
+    }
+    // the local that failed (locals[count]) is not on the stack (LocalVar::instantiate()); they were instantiated with
+    // no value, so their release runs no code
+    for (size_t i = count; i; --i) {
+        LocalVar* lv = locals[i - 1];
+        if ((skip == QoreLocalListSkip::ClosureUse && lv->closureUse())
+                || (skip == QoreLocalListSkip::NullOrClosureUse && (!lv || lv->closureUse()))) {
+            continue;
+        }
+        lv->uninstantiate(xsink);
+    }
+    if (!xsink) {
+        throw;
+    }
 }
 
 ThreadLocalVariableData::Block* ThreadLocalVariableData::nextBlockOrNull() noexcept {
@@ -5313,6 +5414,13 @@ ClosureVarValue* thread_instantiate_closure_var(const char* n_id, const QoreType
     // created, it releases the value itself if it cannot be published (ThreadClosureVariableStack::instantiateNew())
     ClosureVarValue* cvv;
     try {
+#ifdef DEBUG
+        // fails as the creation of the variable does (qore#8470)
+        if (__builtin_expect(dbg_local_var_instantiation_countdown != 0, 0)
+                && qore_dbg_local_var_instantiation_fails(true)) {
+            throw std::bad_alloc();
+        }
+#endif
         cvv = new ClosureVarValue(n_id, typeInfo, nval, assign, read_only);
     } catch (...) {
         if (assign) {
@@ -6008,10 +6116,13 @@ alignas(16) static const QoreParseOptions qore_override_replace_options[2] = {
     QoreParseOptions(), QoreParseOptions(QORE_MODULE_OWN_ACCESS_OPTIONS),
 };
 
-static inline QoreParseOptions apply_runtime_po_override(ThreadData* td, const QoreParseOptions& po) {
-    if (!td->runtime_po_state.override_mask) {
-        return po;
-    }
+//! applies an active runtime override to \a po; see apply_runtime_po_override()
+/** Out of line: an override is rare, and its operations on the options, inlined in the location swap of every AST
+    statement (AbstractStatement::exec()), take room in that frame, which is on the per-call path of interpreted code
+    (R45, tools/stack-usage-budgets.txt; qore#8450)
+*/
+static QORE_INTERN_NOINLINE QoreParseOptions apply_runtime_po_override_active(ThreadData* td,
+        const QoreParseOptions& po) {
     const QoreParseOptions& mask = td->runtime_po_state.override_mask;
     const QoreParseOptions& value = td->runtime_po_state.override_value;
     QoreParseOptions positive_mask = mask & QoreParseOptions::POSITIVE_OPTIONS;
@@ -6023,6 +6134,13 @@ static inline QoreParseOptions apply_runtime_po_override(ThreadData* td, const Q
     const QoreParseOptions& replace_opts = qore_override_replace_options[td->runtime_po_state.override_replace];
     const QoreParseOptions replace = replace_opts & mask;
     return (rv & ~replace) | (value & replace);
+}
+
+static inline QoreParseOptions apply_runtime_po_override(ThreadData* td, const QoreParseOptions& po) {
+    if (!td->runtime_po_state.override_mask) {
+        return po;
+    }
+    return apply_runtime_po_override_active(td, po);
 }
 
 // Whether a thread that pops a call stack location can leave all the ordering to the walker's heavy barrier
@@ -6480,13 +6598,16 @@ static QORE_INTERN_ALWAYS_INLINE const QoreStackLocation* push_native_call_stack
     runtime_loc = td->runtime_loc;
     if (call_loc) {
         frame_loc = call_loc;
-    } else if (td->call_site_loc) {
-        frame_loc = td->call_site_loc;
+        // the caller of a frame given its location sets no call site (QoreIRToLLVM::placeCallSite()): one left by
+        // other code is cleared without a store on the usual path
+        if (__builtin_expect(td->call_site_loc != nullptr, 0)) {
+            td->call_site_loc = nullptr;
+        }
     } else {
-        frame_loc = runtime_loc;
+        frame_loc = td->call_site_loc ? td->call_site_loc : runtime_loc;
+        // the location of the call is the location of this frame, not of the frames of calls that the callee makes
+        td->call_site_loc = nullptr;
     }
-    // the location of the call is the location of this frame, not of the frames of calls that the callee makes
-    td->call_site_loc = nullptr;
 
     const QoreStackLocation* prev = publish_pushed_stack_location<StackPushKind::Native>(td, stack_loc);
     if (callee_loc) {
@@ -8003,7 +8124,111 @@ const QoreListNode* thread_push_single_implicit_arg(QoreValue val, bool canonica
     return old_argv;
 }
 
+//! the number of free implicit-argument contexts of loops that a thread keeps for reuse (see thread_implicit_loop_free())
+static constexpr size_t QORE_THREAD_IMPLICIT_LOOP_CTX_POOL = 8;
+
 // documented in qore_thread_intern.h
+QoreImplicitLoopContext* thread_implicit_loop_alloc() {
+    ThreadData* td = thread_data.get();
+    if (!td->implicit_loop_ctx_pool.empty()) {
+        QoreImplicitLoopContext* ctx = td->implicit_loop_ctx_pool.back();
+        td->implicit_loop_ctx_pool.pop_back();
+        return ctx;
+    }
+    return new QoreImplicitLoopContext;
+}
+
+// documented in qore_thread_intern.h
+void thread_implicit_loop_free(QoreImplicitLoopContext* ctx) {
+    assert(!ctx->list);
+    ThreadData* td = thread_data.get();
+    if (td->implicit_loop_ctx_pool.size() < QORE_THREAD_IMPLICIT_LOOP_CTX_POOL) {
+        // the vector's storage grows to the size of the pool once; a failure to grow it frees the context instead
+        try {
+            td->implicit_loop_ctx_pool.push_back(ctx);
+            return;
+        } catch (const std::bad_alloc&) {
+        }
+    }
+    delete ctx;
+}
+
+// documented in qore_thread_intern.h
+void thread_implicit_loop_begin(QoreImplicitLoopContext& ctx) {
+    ThreadData* td = thread_data.get();
+    ctx.old_argv = td->current_implicit_arg;
+    // the current arguments are never a list whose free has started (see thread_pop_implicit_args())
+    assert(!ctx.old_argv || ctx.old_argv->reference_count());
+    ctx.old_element = get_implicit_element();
+    ctx.list = nullptr;
+}
+
+// documented in qore_thread_intern.h
+void thread_implicit_loop_set(QoreImplicitLoopContext& ctx, QoreValue val, int64 element, bool canonical,
+        ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    // the element is set before the arguments, as PushImplicitElement precedes PushImplicitArg
+    save_implicit_element(static_cast<int>(element));
+    // a value of NOTHING gives no list, as SingleArgvContextHelper gives none, so that $$ is NOTHING (qore#5804); NULL
+    // is a value
+    if (val.isNothing()) {
+        td->current_implicit_arg = nullptr;
+        return;
+    }
+    // the list of the loop is empty and released between elements; its storage is charged again as a new list's
+    if (ctx.list) {
+        qore_list_private::prepareReuse(*ctx.list);
+    } else {
+        ctx.list = thread_take_implicit_argv(td);
+    }
+    if (canonical) {
+        qore_list_private::pushCanonical(*ctx.list, val, xsink);
+    } else {
+        // preserves the complex type of the value (ex: hash<string, bool>)
+        qore_list_private::get(*ctx.list)->pushIntern(val);
+    }
+    td->current_implicit_arg = ctx.list;
+}
+
+// documented in qore_thread_intern.h
+void thread_implicit_loop_clear(QoreImplicitLoopContext& ctx, ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    QoreListNode* argv = td->current_implicit_arg;
+    // the arguments of the code around the loop are restored before the value is released, as by
+    // thread_pop_implicit_args(): destructors that the release runs see them and cannot take a reference to the list
+    td->current_implicit_arg = ctx.old_argv;
+    // only the loop's own list is released: a clear without its set (IR that the verifier refuses) only restores
+    assert(!argv || argv == ctx.list);
+    if (argv && argv == ctx.list) {
+        // the value is released while the implicit element is still the element's index (PopImplicitArg precedes
+        // PopImplicitElement); a list that code kept stays that code's (copy on write): the next element takes
+        // another list
+        if (!qore_list_private::releaseForReuse(*argv, xsink)) {
+            ctx.list = nullptr;
+            argv->deref(xsink);
+        }
+    }
+    save_implicit_element(ctx.old_element);
+}
+
+// documented in qore_thread_intern.h
+void thread_implicit_loop_end(QoreImplicitLoopContext& ctx) {
+    QoreListNode* argv = ctx.list;
+    if (!argv) {
+        return;
+    }
+    ctx.list = nullptr;
+    // the list is empty and released (see thread_implicit_loop_clear()): it holds no value, and freeing it runs no code
+    assert(argv->empty());
+    assert(argv->reference_count() == 1);
+    ThreadData* td = thread_data.get();
+    if (td->canKeepSpareImplicitArgv()) {
+        td->keepSpareImplicitArgv(argv);
+        return;
+    }
+    argv->deref(nullptr);
+}
+
 void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink) {
     ThreadData* td = thread_data.get();
     QoreListNode* argv = td->current_implicit_arg;
@@ -8030,24 +8255,30 @@ void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink) {
 }
 
 // documented in qore_thread_intern.h
-QoreListNode* thread_take_call_args(size_t nargs) {
+QoreListNode* thread_take_call_args_small() {
     ThreadData* td = thread_data.get();
-    if (nargs <= LIST_PAD) [[likely]] {
-        if (QoreListNode* args = td->takeSpareImplicitArgv()) {
-            qore_list_private::prepareReuse(*args);
-            return args;
-        }
-        // held until it is returned: the reservation below can fail with std::bad_alloc
-        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), nullptr);
-        qore_list_private* p = qore_list_private::get(**args);
-        p->implicit_argv = true;
-        // the storage that a spare list keeps (LIST_PAD + 1 entries, see qore_list_private::releaseForReuse(); the
-        // storage of one entry and its padding): a call of up to LIST_PAD arguments reserves no more, so that its list
-        // goes back to the spare lists
-        p->reserve(1);
-        assert(p->allocated == LIST_PAD + 1);
-        return args.release();
+    if (QoreListNode* args = td->takeSpareImplicitArgv()) {
+        qore_list_private::prepareReuse(*args);
+        return args;
     }
+    // held until it is returned: the reservation below can fail with std::bad_alloc
+    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), nullptr);
+    qore_list_private* p = qore_list_private::get(**args);
+    p->implicit_argv = true;
+    // the storage that a spare list keeps (LIST_PAD + 1 entries, see qore_list_private::releaseForReuse(); the storage
+    // of one entry and its padding): a call of up to LIST_PAD arguments reserves no more, so that its list goes back to
+    // the spare lists
+    p->reserve(1);
+    assert(p->allocated == LIST_PAD + 1);
+    return args.release();
+}
+
+// documented in qore_thread_intern.h
+QoreListNode* thread_take_call_args(size_t nargs) {
+    if (nargs <= LIST_PAD) [[likely]] {
+        return thread_take_call_args_small();
+    }
+    ThreadData* td = thread_data.get();
     // a call of more arguments than a small spare list holds takes the larger spare list, whose storage is kept up to
     // QORE_THREAD_CALL_ARGS_LARGE_MAX entries
     if (QoreListNode* args = td->takeSpareCallArgsLarge()) {
@@ -10761,6 +10992,99 @@ static QoreSandboxManager* find_thread_sandbox_stack_ref_intern(qore_program_id_
     return collect.combine();
 }
 
+//! The provenance frames that a lookup of the sandboxes of the calling code leaves out
+/** Either one frame (the frame that the call of a builtin method of Serializable applied for the object that it
+    serializes; qore#7146), or, for the owner checks of an object (qore_owner_check_caller_created_object();
+    qore#8570), every frame that a call applied for that object as its receiver, wherever it is on the stack (the
+    object's own provenance governs what its code does, not whether the code that called it may change it), and the
+    innermost frames that the calls of builtin methods applied for their receivers (the code of a builtin method acts
+    for its caller, as for qore_caller_no_host_dirs(), qore#7039) while the builtin's own code runs (the innermost
+    stack location is its call's: Qore code that it calls back is not its code).  A frame under which code of another
+    object runs (a call whose receiver had the frame's context already, such as a copy of the object, applies none)
+    counts.  Allocates nothing
+*/
+namespace {
+class QoreProvenanceFrameSkip {
+public:
+    //! skips one frame
+    explicit QoreProvenanceFrameSkip(const QoreSandboxProvenanceHelper* frame) : frame(frame) {
+    }
+
+    //! skips the frames of the owner checks of \a obj on the thread of \a td
+    QoreProvenanceFrameSkip(const ThreadData* td, const QoreObject* obj) : td(td), obj(obj) {
+        assert(td && obj);
+        // the innermost frames that builtin method calls applied for their receivers (a call can apply two: the
+        // receiver's provenance and its builtin origin, see QoreBuiltinOriginFrame)
+        builtin_bottom = td->sandbox_provenance;
+        // only while the builtin's own code runs: its call's location is the innermost one
+        const QoreStackLocation* loc = td->current_stack_location.load(std::memory_order_relaxed);
+        for (size_t i = td->receiver_provenance.size(); builtin_bottom && i; --i) {
+            const ThreadData::ReceiverProvenance& rp = td->receiver_provenance[i - 1];
+            if (rp.frame != builtin_bottom || !rp.builtin_method || !rp.call_loc || rp.call_loc != loc) {
+                break;
+            }
+            builtin_bottom = builtin_bottom->getPrevious();
+        }
+    }
+
+    //! returns true if \a f does not count
+    bool skips(const QoreSandboxProvenanceHelper* f) const {
+        if (f == frame) {
+            return true;
+        }
+        if (!td) {
+            return false;
+        }
+        // one of the innermost builtin method receiver frames
+        for (const QoreSandboxProvenanceHelper* top = td->sandbox_provenance; top && top != builtin_bottom;
+                top = top->getPrevious()) {
+            if (top == f) {
+                return true;
+            }
+        }
+        // a frame that a call applied for the object, under which no code of another object runs
+        bool applied = false;
+        for (const ThreadData::ReceiverProvenance& rp : td->receiver_provenance) {
+            if (rp.frame == f) {
+                if (rp.receiver != obj) {
+                    return false;
+                }
+                if (!rp.elided_by) {
+                    applied = true;
+                }
+            }
+        }
+        return applied;
+    }
+
+    //! returns true if a frame of the thread does not count
+    bool skipsAny() const {
+        if (frame) {
+            return true;
+        }
+        if (!td) {
+            return false;
+        }
+        for (const QoreSandboxProvenanceHelper* f = td->sandbox_provenance; f; f = f->getPrevious()) {
+            if (skips(f)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    //! the one frame that does not count, or nullptr
+    const QoreSandboxProvenanceHelper* frame = nullptr;
+    //! the thread whose frames are looked at for the owner checks of \a obj, or nullptr
+    const ThreadData* td = nullptr;
+    //! the object of the owner checks
+    const QoreObject* obj = nullptr;
+    //! the frames above it (the innermost ones) were applied by the calls of builtin methods for their receivers
+    const QoreSandboxProvenanceHelper* builtin_bottom = nullptr;
+};
+}  // namespace
+
 //! Visits the sandbox managers of the provenance of the objects and callbacks that the current thread runs
 /** The walk allocates nothing: \a visit is called with each manager (non-null, valid for the call) and returns false
     to end the walk.  With \a skip_inherited, the provenance of host code created where only an inherited sandbox
@@ -10770,7 +11094,7 @@ static QoreSandboxManager* find_thread_sandbox_stack_ref_intern(qore_program_id_
 */
 template <typename V>
 static bool visit_thread_provenance(ThreadData* td, bool policy, bool skip_inherited, V& visit,
-        const QoreSandboxProvenanceHelper* skip_frame = nullptr) {
+        const QoreProvenanceFrameSkip* skip = nullptr) {
     assert(td);
     const ThreadData::ModuleInitBarrier* mib = (td->module_init_barriers.empty()
         || td->module_init_barriers.back().lift) ? nullptr : &td->module_init_barriers.back();
@@ -10778,8 +11102,8 @@ static bool visit_thread_provenance(ThreadData* td, bool policy, bool skip_inher
         if (policy && td->trusted_policy_depth && frame == td->trusted_policy_boundary) {
             break;
         }
-        // the frame of the receiver of a builtin method that serializes it (qore_receiver_caller_is_restricted())
-        if (frame == skip_frame) {
+        // a frame that does not count (see QoreProvenanceFrameSkip)
+        if (skip && skip->skips(frame)) {
             continue;
         }
         // the provenance of the code that loads a module is not that of the module's initialization
@@ -10830,13 +11154,13 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_no_sandbox_manager_seen() {
 }
 
 static QoreSandboxManager* find_thread_provenance_ref(bool policy,
-        const QoreSandboxProvenanceHelper* skip_frame = nullptr) {
+        const QoreProvenanceFrameSkip* skip = nullptr) {
     ThreadData* td = thread_data.get();
     if (!td) {
         return nullptr;
     }
     QoreSandboxManagerCollector collect;
-    visit_thread_provenance(td, policy, false, collect, skip_frame);
+    visit_thread_provenance(td, policy, false, collect, skip);
     return collect.combine();
 }
 
@@ -10929,7 +11253,7 @@ bool qore_caller_tenant_isolated() {
 }
 
 static QoreSandboxManager* find_thread_sandbox_manager_ref_intern(qore_program_id_t* pgm_id = nullptr,
-        bool policy = false, const QoreSandboxProvenanceHelper* skip_frame = nullptr) {
+        bool policy = false, const QoreProvenanceFrameSkip* skip = nullptr) {
     // no manager exists: none governs the code (qore#7374)
     if (qore_no_sandbox_manager_seen()) {
         if (pgm_id) {
@@ -10938,7 +11262,7 @@ static QoreSandboxManager* find_thread_sandbox_manager_ref_intern(qore_program_i
         return nullptr;
     }
     ReferenceHolder<QoreSandboxManager> base(find_thread_sandbox_stack_ref_intern(pgm_id, policy), nullptr);
-    ReferenceHolder<QoreSandboxManager> provenance(find_thread_provenance_ref(policy, skip_frame), nullptr);
+    ReferenceHolder<QoreSandboxManager> provenance(find_thread_provenance_ref(policy, skip), nullptr);
 #ifdef DEBUG
     // a manager exists: the fast path above was not taken
     if (base || provenance) {
@@ -11790,11 +12114,10 @@ bool qore_calling_code_is_sandboxed() {
     reports restricted, a hidden sandboxed caller that was restricted, and a governing sandbox that refuses uncontrolled
     APIs (for a composition: any member that refuses them); the walk is the same, so that both classifications see
     the same code
-    @param skip_frame a provenance frame that does not count (the frame that the call of a builtin method of
-    Serializable applied for the object that it serializes; qore#7146)
+    @param skip the provenance frames that do not count (see QoreProvenanceFrameSkip)
 */
 static int qore_caller_sandbox_state_intern(qore_program_id_t* pgm_id, bool restricted_only,
-        const QoreSandboxProvenanceHelper* skip_frame = nullptr) {
+        const QoreProvenanceFrameSkip* skip = nullptr) {
     // the ID is 0 unless a sandboxed (or restricted) Program is found
     if (pgm_id) {
         *pgm_id = 0;
@@ -11918,7 +12241,7 @@ static int qore_caller_sandbox_state_intern(qore_program_id_t* pgm_id, bool rest
 #endif
         qore_program_id_t sm_pgm_id = 0;
         ReferenceHolder<QoreSandboxManager> sm(find_thread_sandbox_manager_ref_intern(pgm_id ? &sm_pgm_id : nullptr,
-            false, skip_frame), nullptr);
+            false, skip), nullptr);
         // a composition trusts its code only if every member does (QoreSandboxManager::trustsUncontrolledApis())
         if (!sm || (restricted_only && sm->trustsUncontrolledApis())) {
             // the walk above ends at the first Program whose own manager governs alone, so a trusting one hides the
@@ -11945,7 +12268,7 @@ static int qore_caller_sandbox_state_intern(qore_program_id_t* pgm_id, bool rest
                         break;
                     }
                     // the frame that the call of a builtin method of Serializable applied for its object (qore#7146)
-                    if (frame == skip_frame) {
+                    if (skip && skip->skips(frame)) {
                         continue;
                     }
                     if (frame->getContext()->restricted) {
@@ -15226,6 +15549,25 @@ bool qore_caller_created_object(const QoreObject& obj) {
     return qore_sandbox_current_code_created(owner, owner);
 }
 
+bool qore_owner_check_caller_created_object(const QoreObject& obj) {
+    ThreadData* td = thread_data.get();
+    // a record of an elided frame that is missing would make a frame look like the object's alone: every frame counts
+    if (td && td->sandbox_provenance && !td->receiver_provenance.empty() && !td->receiver_elision_lost) {
+        // the frames that calls applied for the object as their receiver and the innermost frames of builtin method
+        // calls do not count: the code that called them decides (qore#8570); unknown (-1) counts as sandboxed (fails
+        // closed), and sandboxed code is compared with the object's owner as before
+        QoreProvenanceFrameSkip skip(td, &obj);
+        if (skip.skipsAny()) {
+            if (!qore_caller_sandbox_state_intern(nullptr, false, &skip)) {
+                return true;
+            }
+            const QoreSandboxContext* owner = qore_object_private::get(obj)->getSandboxOwner();
+            return qore_sandbox_current_code_created(owner, owner);
+        }
+    }
+    return qore_caller_created_object(obj);
+}
+
 QoreSandboxContext* qore_sandbox_transfer_owner_context(const QoreSandboxContext* creation) {
     if (!creation) {
         return nullptr;
@@ -15435,8 +15777,10 @@ bool QoreCallerSandboxHelper::applyProvenance(QoreSandboxProvenanceHelper& helpe
     context = captured;
     previous = td->sandbox_provenance;
     if (qore_provenance_already_applied(td, previous, captured)) {
-        // not taken: the caller keeps its reference
+        // not taken: the caller keeps its reference; no previous helper (an inactive helper with one has a record of
+        // an elided frame, see QoreSandboxProvenanceHelper::set())
         context = nullptr;
+        previous = nullptr;
         return false;
     }
     td->sandbox_provenance = self;
@@ -15467,7 +15811,77 @@ QoreSandboxProvenanceHelper::QoreSandboxProvenanceHelper(const QoreObject* objec
     }
 }
 
+#ifdef DEBUG
+//! the number of the next records of elided frames that fail as if no memory could be allocated (debug builds, for
+//! tests)
+static std::atomic<int> dbg_fail_elided_receiver_records{0};
+
+void qore_dbg_fail_next_elided_receiver_records(int count) {
+    dbg_fail_elided_receiver_records.store(count > 0 ? count : 0);
+}
+
+//! Returns true if a record of an elided frame must fail (debug builds, for tests)
+static bool qore_dbg_fail_elided_receiver_record() {
+    int count = dbg_fail_elided_receiver_records.load();
+    while (count > 0) {
+        if (dbg_fail_elided_receiver_records.compare_exchange_weak(count, count - 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
+// removes the record of an elided frame that \a helper made, and ends the lost state that it started (qore#8570)
+static void qore_release_elided_receiver(const QoreSandboxProvenanceHelper* helper) {
+    ThreadData* td = thread_data.get();
+    assert(td);
+    if (!td->receiver_provenance.empty() && td->receiver_provenance.back().elided_by == helper) {
+        td->receiver_provenance.pop_back();
+    }
+    if (td->receiver_elision_lost == helper) {
+        td->receiver_elision_lost = nullptr;
+    }
+}
+
+// records that code of \a object runs under the innermost frame, which the call of its method did not apply as the
+// frame had its context already (qore#8570): only when the frame is recorded for another receiver (else the record
+// would change nothing); returns the frame if the helper has to remove the record or end the lost state, else nullptr
+[[gnu::noinline, gnu::cold]] static const QoreSandboxProvenanceHelper* qore_record_elided_receiver(
+        const QoreSandboxProvenanceHelper* helper, const QoreObject* object) {
+    ThreadData* td = thread_data.get();
+    if (!td || !td->sandbox_provenance || td->receiver_provenance.empty()) {
+        return nullptr;
+    }
+    const QoreSandboxProvenanceHelper* frame = td->sandbox_provenance;
+    const ThreadData::ReceiverProvenance& last = td->receiver_provenance.back();
+    if (last.frame != frame || last.receiver == object) {
+        return nullptr;
+    }
+    try {
+#ifdef DEBUG
+        if (qore_dbg_fail_elided_receiver_record()) {
+            throw std::bad_alloc();
+        }
+#endif
+        td->receiver_provenance.emplace_back(frame, object);
+        td->receiver_provenance.back().elided_by = helper;
+    } catch (std::bad_alloc&) {
+        // not recorded: the owner checks count every frame until the call returns (fails closed)
+        if (!td->receiver_elision_lost) {
+            td->receiver_elision_lost = helper;
+        }
+    }
+    return frame;
+}
+
 void QoreSandboxProvenanceHelper::set(const QoreObject* object) {
+    // an inactive helper that recorded an elided frame in an earlier call: that record ends here, as the helper
+    // applies its context again (the destructor would no longer remove it once a frame is applied)
+    if (!context && previous) [[unlikely]] {
+        qore_release_elided_receiver(this);
+        previous = nullptr;
+    }
     if (object) {
         auto* captured = qore_object_private::get(*object)->sandbox_provenance;
         if (captured) {
@@ -15475,6 +15889,9 @@ void QoreSandboxProvenanceHelper::set(const QoreObject* object) {
             apply(captured);
             if (context) {
                 qore_record_receiver_provenance(this, object);
+            } else {
+                // the frame was in effect already: an inactive helper with a previous helper has a record to remove
+                previous = qore_record_elided_receiver(this, object);
             }
         }
     }
@@ -15491,7 +15908,7 @@ void qore_mark_serializing_receiver_frame(const QoreSandboxProvenanceHelper& fra
     }
 }
 
-void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame) {
+void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame, const QoreStackLocation* call_loc) {
     // only a frame that the call applied: none if the innermost frame had the same context
     if (!frame.getContext()) {
         return;
@@ -15499,10 +15916,11 @@ void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame) 
     ThreadData* td = thread_data.get();
     if (td && !td->receiver_provenance.empty() && td->receiver_provenance.back().frame == &frame) {
         td->receiver_provenance.back().builtin_method = true;
+        td->receiver_provenance.back().call_loc = call_loc;
     }
 }
 
-int QoreBuiltinOriginFrame::push(const QoreObject* self, ExceptionSink* xsink) {
+int QoreBuiltinOriginFrame::push(const QoreObject* self, const QoreStackLocation* call_loc, ExceptionSink* xsink) {
     assert(!pushed);
     if (!self) {
         return 0;
@@ -15525,7 +15943,7 @@ int QoreBuiltinOriginFrame::push(const QoreObject* self, ExceptionSink* xsink) {
         return 0;
     }
     qore_record_receiver_provenance(frame.get(), self);
-    qore_mark_builtin_receiver_frame(*frame);
+    qore_mark_builtin_receiver_frame(*frame, call_loc);
     frame.release();
     pushed = true;
     return 0;
@@ -15558,7 +15976,8 @@ bool qore_receiver_caller_is_sandboxed(const QoreObject* receiver) {
         const ThreadData::ReceiverProvenance& rp = td->receiver_provenance.back();
         // as qore_receiver_caller_is_restricted(), for any sandboxed code (the owner rule of qore#7033 decides by it)
         if (rp.serializing && rp.frame == td->sandbox_provenance && rp.receiver == receiver) {
-            return qore_caller_sandbox_state_intern(nullptr, false, rp.frame) != 0;
+            QoreProvenanceFrameSkip skip(rp.frame);
+            return qore_caller_sandbox_state_intern(nullptr, false, &skip) != 0;
         }
     }
     return qore_caller_is_sandboxed();
@@ -15571,7 +15990,8 @@ bool qore_receiver_caller_is_restricted(const QoreObject* receiver) {
         // the innermost frame was applied by the call of the builtin method that serializes the receiver: it does not
         // count; restricted code as the restriction rules decide it (qore#7737); unknown (-1) counts (fails closed)
         if (rp.serializing && rp.frame == td->sandbox_provenance && rp.receiver == receiver) {
-            return qore_caller_sandbox_state_intern(nullptr, true, rp.frame) != 0;
+            QoreProvenanceFrameSkip skip(rp.frame);
+            return qore_caller_sandbox_state_intern(nullptr, true, &skip) != 0;
         }
     }
     return qore_caller_is_restricted();
@@ -15807,6 +16227,9 @@ QoreSandboxProvenanceHelper::~QoreSandboxProvenanceHelper() {
             td->call_site_lost = nullptr;
         }
         context->deref();
+    } else if (previous) [[unlikely]] {
+        // a call that applied no frame, as the innermost one had its context, with a record of it (qore#8570)
+        qore_release_elided_receiver(this);
     }
 }
 

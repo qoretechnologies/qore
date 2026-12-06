@@ -796,6 +796,11 @@ class MyDataProvider inherits AbstractDataProvider {
         \c disable_automatic_pings option) checks nothing: it leaves @ref up, @ref status and @ref last_check as they
         are and returns \c ok @ref True "True" with \c ping_info <tt>{"skipped": True}</tt>
 
+        @throw PERMISSION-DENIED the connection is an @ref FtpConnection, an @ref HttpConnection or a
+        @ref FilesystemConnection, and the calling code is restricted from the functional domain of its clients and
+        was not lent the connection (see checkCallerClientDomains(); qore#6954); raised before the ping, whatever
+        \a ping_flags, and the state of the connection is not changed
+
         @since
         - %ConnectionProvider 2.0
         - %ConnectionProvider 3.1 a failed ping marks the connection down also when its error is thrown, and a
@@ -807,6 +812,9 @@ class MyDataProvider inherits AbstractDataProvider {
         if (SandboxManager::isRestricted()) {
             checkSandboxAccess(True);
         }
+        # the client of the ping is created by the module's code only for code that may use its domain (qore#6954);
+        # refused before the status of the connection changes
+        checkCallerClientDomains(getModuleClientDomains());
         # a ping creates a client from the connection's members, which restricted code that was lent the connection
         # can change (qore#7327); refused before the status of the connection changes; the ping, which changes the
         # status of this object, creates its client with getLentTargetSource()
@@ -1115,6 +1123,11 @@ class MyDataProvider inherits AbstractDataProvider {
         @ref True "True" and @ref status to \c "OK") unless the last ping failed, and one that cannot be made sets
         @ref status to its error without marking the connection down; see @ref up
 
+        @throw PERMISSION-DENIED the connection is an @ref FtpConnection, an @ref HttpConnection or a
+        @ref FilesystemConnection, whose clients this module's code creates, and the calling code is restricted from
+        the functional domain of its clients (\c NETWORK or \c FILESYSTEM) and was not lent the connection (see
+        checkCallerClientDomains(); qore#6954)
+
         @since %ConnectionProvider 3.1 a connection that is made marks the connection up
     */
     object get(bool connect = True, *hash<auto> rtopts) {
@@ -1122,6 +1135,9 @@ class MyDataProvider inherits AbstractDataProvider {
         if (SandboxManager::isRestricted()) {
             checkSandboxAccess(True);
         }
+        # the module's code creates the clients of its own connection classes only for code that may use their
+        # domains itself, or that the connection was lent to (qore#6954)
+        checkCallerClientDomains(getModuleClientDomains());
         # the HTTP client that the connection creates for restricted code that was lent the connection is the
         # creator's, bound to its target (qore#7262); a caller that is not restricted takes a proof of its own, so no
         # restricted code that runs while it calls (a callback, for example) can take the connection's
@@ -1179,6 +1195,10 @@ class MyDataProvider inherits AbstractDataProvider {
         creator's, bound to the creator's target, so the borrower never owns what the connection's options give it
         (the proxy credentials, the cookies, the client's options), and the connection's current target and proxy must
         be the creator's (qore#7262, qore#7862)
+        @throw PERMISSION-DENIED the connection is an @ref FtpConnection, an @ref HttpConnection or a
+        @ref FilesystemConnection, whose clients this module's code creates, and the calling code is restricted from
+        the functional domain of its clients (\c NETWORK or \c FILESYSTEM) and was not lent the connection (see
+        checkCallerClientDomains(); qore#6954)
 
         @since ConnectionProvider 2.2
 
@@ -1189,6 +1209,9 @@ class MyDataProvider inherits AbstractDataProvider {
         if (SandboxManager::isRestricted()) {
             checkSandboxAccess(True);
         }
+        # the module's code creates the async clients of its own connection classes only for code that may use their
+        # domains itself, or that the connection was lent to, as get() (qore#6954)
+        checkCallerClientDomains(getModuleClientDomains());
         # the HTTP client that the connection creates for restricted code that was lent the connection is the
         # creator's, bound to its target (qore#7262); a caller that is not restricted takes a proof of its own, so no
         # restricted code that runs while it calls (a callback, for example) can take the connection's
@@ -1397,9 +1420,15 @@ class MyDataProvider inherits AbstractDataProvider {
     #! Returns an unconnected object for a non-blocking poll operation
     /** @return an unconnected object for a non-blocking poll operation
 
+        @throw PERMISSION-DENIED the connection is an @ref FtpConnection, an @ref HttpConnection or a
+        @ref FilesystemConnection, and the calling code is restricted from the functional domain of its clients and
+        was not lent the connection (see checkCallerClientDomains(); qore#6954)
+
         @since ConnectionProvider 1.7.1
     */
     object getPollImpl() {
+        # the client is created by the module's code only for code that may use its domain (qore#6954)
+        checkCallerClientDomains(getModuleClientDomains());
         # the client is handed to the caller as get()'s is: it is checked for code restricted from NETWORK (qore#7262)
         if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
             checkLentClientTarget();
@@ -2457,6 +2486,66 @@ scheme://user:pass@hostname:port/path
             throw "PERMISSION-DENIED", sprintf("code restricted from the %s functional domain cannot create connection "
                 "%y; use a connection that the host provides", AbstractConnection::getDomainNames(dom), conn_name);
         }
+    }
+
+    #! Refuses code restricted from a functional domain that this module's code would use for it (qore#6954)
+    /** The ConnectionProvider module declares the functional domains of its own code, among them \c NETWORK and
+        \c FILESYSTEM, which it uses to create the clients of its connection classes (the @ref Qore::FtpClient
+        "FtpClient" of an @ref FtpConnection, the @ref Qore::HTTPClient "HTTPClient" of an @ref HttpConnection and the
+        @ref Qore::Dir "Dir" of a @ref FilesystemConnection, see getModuleClientDomains()) and to start the poll
+        operations of HTTP-based connections; its code does so only for code that may use the domain itself:
+        - code restricted from the domain cannot create such a connection (see checkCreation())
+        - in a method of a connection that unrestricted code created and lent to it, the domain is lent (see
+          @ref sandbox_lent_objects), so it gets the connection's clients with the target that the connection's
+          creator gave it
+        - any other connection that it reaches (one that module code created in its initialization, for example, one
+          that restricted code created, also a copy of a lent connection, or one that library code holds or uses for
+          it) gives it no client, async client, data provider, ping or poll operation, also through library code:
+          \c PERMISSION-DENIED; library code that acts for it lends nothing, also with a connection that the host lent
+          it and that it gives the library code (it calls the connection's methods itself and gives what they return)
+
+        The calling code is decided by @ref Qore::SandboxManager::isCallerRestricted()
+        "SandboxManager::isCallerRestricted()", so its parse options and the restrictions of a sandbox that governs it
+        count.
+
+        @param dom the functional domains (\c DOM_NETWORK, \c DOM_FILESYSTEM) that the module's code uses for the
+        operation; 0 for none
+
+        @throw PERMISSION-DENIED the calling code is restricted from a domain in \a dom
+
+        @since %ConnectionProvider 3.1
+    */
+    final private checkCallerClientDomains(int dom) {
+        if (!dom || !SandboxManager::isCallerRestricted(dom)) {
+            return;
+        }
+        int restricted = 0;
+        foreach int d in (ConnectionDomains) {
+            if ((dom & d) && SandboxManager::isCallerRestricted(d)) {
+                restricted |= d;
+            }
+        }
+        throw "PERMISSION-DENIED", sprintf("connection %y: the calling code is restricted from the %s functional "
+            "domain and may use only a connection that unrestricted code created and lent to it", name,
+            AbstractConnection::getDomainNames(restricted));
+    }
+
+    #! Returns the functional domains that this module's code uses to create the connection's clients (qore#6954)
+    /** The clients of an @ref FtpConnection and of an @ref HttpConnection use the network, and those of a
+        @ref FilesystemConnection the file system, also for a subclass; a connection class of another module creates
+        its clients with the code of its own module, which declares its own domains, so 0 is returned for it.  The
+        class decides, not a method that a subclass could override.
+
+        @since %ConnectionProvider 3.1
+    */
+    final private:internal int getModuleClientDomains() {
+        if (self instanceof FilesystemConnection) {
+            return DOM_FILESYSTEM;
+        }
+        if (self instanceof FtpConnection || self instanceof HttpConnection) {
+            return DOM_NETWORK;
+        }
+        return 0;
     }
 
     #! Assigns the members of the class after deserialization (qore#7052)

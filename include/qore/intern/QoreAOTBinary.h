@@ -811,6 +811,27 @@ constexpr uint16_t QORE_AOT_BATCH_AOT4_VERSION = 55;
 //!        IteratorCreate group (qore#8076)
 //! The shared format version for the changes of the AOT5 batch (see v56 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT5_VERSION = 56;
+//! v57 (the AOT6 batch; the reader refuses v56 and older images, also those that a qcc executable embeds):
+//!      - the implicit-argument context of a loop that is set once per loop (qore#7917): opcodes 448
+//!        (PushImplicitLoopContext, no operands, its result the handle), 449 (SetImplicitLoopElement: handle, element,
+//!        index), 450 (ClearImplicitLoopElement: handle) and 451 (PopImplicitLoopContext: handle), written in the Base
+//!        group; 448 and 449 may have an entry in the exit restoration table (restored before the handlers); the
+//!        native code of an image keeps the context in a frame slot of QORE_IR_IMPLICIT_LOOP_CONTEXT_SIZE (24) bytes,
+//!        which the runtime's QoreImplicitLoopContext must fit
+//!      - the pin of the code that a call to a member holding code calls, read before the arguments of the call
+//!        (qore#8409, qore#8419): opcodes 452 (PinCallTarget: the callee of a call through a call reference, its result
+//!        the value to call) and 453 (PinMemberCallTarget: the receiver and the method name of a direct call, its
+//!        result the code of the member or NOTHING), written in the Base and Expr groups as the unary and binary
+//!        operations are
+//!        (an AOT5 reader, v56, refuses a v57 image by its version and by its max opcode ID)
+//!      - bit 7 (0x0080, QORE_AOT_CLASS_DEPRECATED) of the 16-bit class flags of a CLASSES record: the class is
+//!        declared deprecated, and the reader sets its deprecated flag, so that a reference to it in code parsed
+//!        against the image gives the same DEPRECATED warning as with the source; the record's layout is unchanged:
+//!        the CLASSES reader ignores flag bits that it does not know, but no reader sees the bit with another
+//!        meaning, as a v56 reader refuses a v57 image by its version and a v57 reader refuses older images
+//!        (qore#8172)
+//! The shared format version for the changes of the AOT6 batch (see v57 above).
+constexpr uint16_t QORE_AOT_BATCH_AOT6_VERSION = 57;
 //! First format version with the civil fields of an ambient date literal (VT_AMBIENT_DATE, see v56 above, qore#8045)
 constexpr uint16_t QORE_AOT_AMBIENT_DATE_VERSION = QORE_AOT_BATCH_AOT5_VERSION;
 //! First format version whose user variant signatures record that the variant is deprecated (see v55 above,
@@ -826,6 +847,18 @@ constexpr uint16_t QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION = QORE_AOT_BATCH_A
 //! First format version in which the reverse iterator of a foldr is written in the IteratorCreate group with its exit
 //! releases (see v56 above, qore#8076)
 constexpr uint16_t QORE_AOT_FOLDR_EXIT_RELEASE_VERSION = QORE_AOT_BATCH_AOT5_VERSION;
+//! First format version whose serialized IR functions can have the opcodes of a loop's implicit-argument context
+//! (448-451, see v57 above, qore#7917)
+constexpr uint16_t QORE_AOT_IMPLICIT_LOOP_CONTEXT_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
+//! First format version whose serialized IR functions can have the opcodes that pin the code of a call to a member
+//! holding code (452 and 453, see v57 above, qore#8409, qore#8419)
+constexpr uint16_t QORE_AOT_PIN_CALL_TARGET_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
+//! First format version whose CLOSURE_CREATE records preserve the closure's synchronized gate, deprecated flag,
+//! and deprecation message (see v57 above, qore#8236)
+constexpr uint16_t QORE_AOT_CLOSURE_FLAGS_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
+//! First format version whose CLASSES records record that a class is deprecated (QORE_AOT_CLASS_DEPRECATED, see v57
+//! above, qore#8172)
+constexpr uint16_t QORE_AOT_DEPRECATED_CLASS_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
 //! The shared format version for the changes in batch AL (see v48 above).
 constexpr uint16_t QORE_AOT_BATCH_AL_VERSION = 48;
 //! The shared format version for the changes in batch AM (see v49 above).
@@ -878,7 +911,12 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! Old compiled artifacts must be rebuilt (see v56 above): the reader refuses v55 and older images the same way; the
 //! ambient date literals of a v56 image keep their civil fields and are resolved in the loading Program's zone
 //! (qore#8045), and the reverse iterators of its foldr operators have their exit releases (qore#8076)
-constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT5_VERSION;
+//! Old compiled artifacts must be rebuilt (see v57 above): the reader refuses v56 and older images the same way; the
+//! IR functions of a v57 image can have the opcodes of a loop's implicit-argument context (qore#7917) and the opcodes
+//! that pin the code of a call to a member holding code (qore#8409), its CLOSURE_CREATE records preserve the
+//! closure's synchronized gate, deprecated flag, and deprecation message (qore#8236), and its CLASSES records mark its
+//! deprecated classes (QORE_AOT_CLASS_DEPRECATED, qore#8172)
+constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
 //! First format version whose function variant flags record each variant's public flag (see v25 above).
 constexpr uint16_t QORE_AOT_VARIANT_PUBLIC_VERSION = 25;
 //! Variant-flags bit of FUNCTIONS and METHODS records (QORE_AOT_FEAT_METHOD_SYNC): the variant is synchronized
@@ -888,6 +926,37 @@ constexpr uint8_t QORE_AOT_VARIANT_FLAG_PUBLIC = 0x02;
 //! Signature-flags bit of a user variant's signature (writeVariantSignature(), see v55 above): the variant is declared
 //! deprecated (QCF_DEPRECATED), and a call to it gives a DEPRECATED warning as with its source (qore#7899)
 constexpr uint16_t QORE_AOT_SIG_FLAG_DEPRECATED = 0x0020;
+//! Closure-flags bits of CLOSURE_CREATE records (QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS; bits 1, 3, and 4 added in v57,
+//! qore#8236)
+constexpr uint16_t QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS     = 0x0001; //!< variant->hasVarargs() (QCF_USES_EXTRA_ARGS)
+constexpr uint16_t QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED        = 0x0002; //!< variant->isSynchronized() (per-closure VRMutex gate)
+constexpr uint16_t QORE_AOT_CLOSURE_FLAG_SIG_VARARGS         = 0x0004; //!< sig->hasVarargs() (literal `...` in signature)
+constexpr uint16_t QORE_AOT_CLOSURE_FLAG_DEPRECATED          = 0x0008; //!< variant->getFlags() & QCF_DEPRECATED
+constexpr uint16_t QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG = 0x0010; //!< u32 string ref deprecation message follows
+constexpr uint16_t QORE_AOT_CLOSURE_FLAG_VALID_MASK = QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
+    | QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED
+    | QORE_AOT_CLOSURE_FLAG_SIG_VARARGS
+    | QORE_AOT_CLOSURE_FLAG_DEPRECATED
+    | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
+static_assert(QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
+    && (QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS & (QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS - 1)) == 0
+    && QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED
+    && (QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED & (QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED - 1)) == 0
+    && QORE_AOT_CLOSURE_FLAG_SIG_VARARGS
+    && (QORE_AOT_CLOSURE_FLAG_SIG_VARARGS & (QORE_AOT_CLOSURE_FLAG_SIG_VARARGS - 1)) == 0
+    && QORE_AOT_CLOSURE_FLAG_DEPRECATED
+    && (QORE_AOT_CLOSURE_FLAG_DEPRECATED & (QORE_AOT_CLOSURE_FLAG_DEPRECATED - 1)) == 0
+    && QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG
+    && (QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG & (QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG - 1)) == 0,
+    "closure flag constants must each be a single non-zero bit");
+static_assert(static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_VALID_MASK)
+    == static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS)
+        + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED)
+        + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_SIG_VARARGS)
+        + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_DEPRECATED)
+        + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG)
+    && static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_VALID_MASK) <= 0xFFFFu,
+    "closure flag constants must be pairwise distinct and fit in uint16_t");
 //! First format version with source locations of calls, members and default arguments (see v26 above).
 constexpr uint16_t QORE_AOT_SOURCE_LOCATIONS_VERSION = 26;
 //! First format version whose ListIndexSlice steps record which selectors are ranges (see v27 above).
@@ -1030,7 +1099,7 @@ static_assert(QORE_AOT_TEMP_SCOPES_VERSION == QORE_AOT_BATCH_AN_VERSION,
 constexpr uint16_t QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION = 51;
 static_assert(QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION == QORE_AOT_BATCH_AO_VERSION,
     "the format changes of batch AO share one format version (v51)");
-constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BATCH_AOT5_VERSION;
+constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
 static_assert(QORE_AOT_EXIT_RESTORE_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION
     && QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION,
     "the format changes of the second AOT-identity batch share one format version (v53)");
@@ -1042,10 +1111,15 @@ static_assert(QORE_AOT_DEPRECATED_VARIANT_VERSION == QORE_AOT_BATCH_AOT4_VERSION
     && QORE_AOT_EXIT_RELEASE_VALUES_VERSION == QORE_AOT_BATCH_AOT4_VERSION,
     "the format changes of the AOT4 batch share one format version (v55)");
 static_assert(QORE_AOT_AMBIENT_DATE_VERSION == QORE_AOT_BATCH_AOT5_VERSION
-    && QORE_AOT_FOLDR_EXIT_RELEASE_VERSION == QORE_AOT_BATCH_AOT5_VERSION
-    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT5_VERSION
-    && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT5_VERSION,
-    "the format changes of the AOT5 batch share one format version (v56), which the reader requires");
+    && QORE_AOT_FOLDR_EXIT_RELEASE_VERSION == QORE_AOT_BATCH_AOT5_VERSION,
+    "the format changes of the AOT5 batch share one format version (v56)");
+static_assert(QORE_AOT_IMPLICIT_LOOP_CONTEXT_VERSION == QORE_AOT_BATCH_AOT6_VERSION
+    && QORE_AOT_PIN_CALL_TARGET_VERSION == QORE_AOT_BATCH_AOT6_VERSION
+    && QORE_AOT_CLOSURE_FLAGS_VERSION == QORE_AOT_BATCH_AOT6_VERSION
+    && QORE_AOT_DEPRECATED_CLASS_VERSION == QORE_AOT_BATCH_AOT6_VERSION
+    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT6_VERSION
+    && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT6_VERSION,
+    "the format changes of the AOT6 batch share one format version (v57), which the reader requires");
 
 //! The tag of the runtime location of a serialized IR instruction (QORE_AOT_STATEMENT_LOCATIONS_VERSION)
 enum class QoreAOTStmtLocTag : uint8_t {
@@ -1066,6 +1140,9 @@ constexpr uint16_t QORE_AOT_CLASS_FLAGS_VERSION = 22;
 constexpr uint8_t QORE_AOT_CLASS_FLAG_PUBLIC_MEMDECL = 0x01;
 //! The declaring Program is the one serialized in this CLASSES record (16-bit class flags).
 constexpr uint16_t QORE_AOT_CLASS_DECLARED_BY_PROGRAM = 0x0040;
+//! The class is declared deprecated (16-bit class flags of a CLASSES record; QORE_AOT_DEPRECATED_CLASS_VERSION,
+//! qore#8172)
+constexpr uint16_t QORE_AOT_CLASS_DEPRECATED = 0x0080;
 //! First format version whose function records have no location table (see v21 above).
 constexpr uint16_t QORE_AOT_NO_LOCATION_TABLE_VERSION = 21;
 //! First format version in which a serialized background instruction can be of the helper kind.
@@ -2640,6 +2717,8 @@ DLLLOCAL void qore_aot_write_source_location(QoreAOTBinaryWriter& writer, const 
 DLLLOCAL bool qore_aot_has_source_location(const QoreProgramLocation* loc);
 
 class UserClosureFunction;
+class UserClosureVariant;
+class UserSignature;
 //! Returns the source location of a closure, which its record carries from format version 26 (#5816)
 /** the location of the block of its code, which the debugger's events of the closure are given with (its signature
     gets the location of its signature, which the record has after it from v54: qore_aot_write_closure_locations())
@@ -2652,6 +2731,11 @@ DLLLOCAL const QoreProgramLocation* qore_aot_closure_location(const UserClosureF
     the writer omits source locations (QoreAOTBinaryWriter::omit_source_locations)
 */
 DLLLOCAL void qore_aot_write_closure_locations(QoreAOTBinaryWriter& writer, const UserClosureFunction* ucf);
+
+//! Serializes closure flags (varargs, synchronized gate, QCF_* code flags, and optional deprecation message; v57,
+//! qore#8236) in a CLOSURE_CREATE record
+DLLLOCAL void qore_aot_write_closure_flags(QoreAOTBinaryWriter& writer, const UserClosureVariant* variant,
+        const UserSignature* sig);
 
 //! Deserializes a source location written by qore_aot_write_source_location()
 /** @return the location, interned in the Program, or nullptr if none was written (lines 0) or there is no Program

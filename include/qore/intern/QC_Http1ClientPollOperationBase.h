@@ -779,6 +779,14 @@ private:
     //! Stream ID of the completed raw streaming action
     int completed_sid = 0;
 
+    //! True while the I/O thread delivers a part of the active request's response that does not end it outside
+    //! stream_lock (qore#8552)
+    bool io_dispatching = false;
+
+    //! The end of the active request (a cancel or a failure of the connection) handed to the I/O thread while it
+    //! delivers a part of the request's response, which it delivers after the part (see endIoDispatch(); qore#8552)
+    QoreHandedOffEnd io_handed_off_end;
+
     //! Active request method (for HEAD / 1xx / 204 / 304 handling)
     std::string active_method;
 
@@ -932,9 +940,37 @@ private:
     */
     DLLLOCAL SocketPollOperationBase* newHeaderReadOp(ExceptionSink* xsink, const char* site);
 
+    //! Makes a response body read operation the current operation; the caller took a socket reference for it
+    /** If the operation could not be created (e.g. the socket was closed after the response header was read), the
+        error is reported with setError(), which notifies the pending stream and marks the connection closed, as for a
+        header read (newHeaderReadOp()); the request would otherwise wait for its response forever (qore#8516)
+
+        @param op the operation, created with @a read_xsink
+        @param read_xsink the exception sink that @a op was created with
+        @param xsink for Qore-language exceptions
+
+        @return 0 if @a op is the current operation, -1 if the request failed or @a xsink already holds an exception
+        (@a op is then released)
+
+        @since %Qore 3.0
+    */
+    DLLLOCAL int setBodyReadOp(SocketPollOperationBase* op, ExceptionSink& read_xsink, ExceptionSink* xsink);
+
+    //! Reports a response read operation that could not be created with setError(); clears @a read_xsink
+    DLLLOCAL void setReadStartError(ExceptionSink& read_xsink, ExceptionSink* xsink);
+
+    //! Debug-only hook before a response body read operation is created at @a site; does nothing in a release build
+    DLLLOCAL void dbgFailBodyReadOp(const char* site) {
 #ifdef DEBUG
-    //! Debug-only: closes the socket if the dbg_fail_http1_header_read_op() hook is armed (one-shot), so the response
-    //! header read operation that follows cannot be created
+        dbgFailHeaderReadOp(site);
+#else
+        (void)site;
+#endif
+    }
+
+#ifdef DEBUG
+    //! Debug-only: closes the socket if the dbg_fail_http1_header_read_op() hook is armed for @a site (one-shot), so
+    //! the response header or body read operation that follows cannot be created
     DLLLOCAL void dbgFailHeaderReadOp(const char* site);
 #endif
 
@@ -1110,6 +1146,18 @@ private:
     //! Delivers the response headers to the stream; returns true if they were delivered (a stream is active, and no
     //! exception was raised)
     DLLLOCAL bool dispatchStreamingHeaders(ExceptionSink* xsink);
+    //! Takes the active request's action for a delivery of the I/O thread that does not end its response
+    /** The caller holds stream_lock.  While the delivery is made, a cancel or a failure of the connection that ends the
+        request hands its end to the I/O thread, which delivers it after the delivery with endIoDispatch() (qore#8552).
+
+        @return the action with a reference for the delivery, or nullptr if no request is active
+    */
+    DLLLOCAL AbstractAsyncAction* takeIoDispatchActionLocked();
+    //! Ends a delivery of the I/O thread made with takeIoDispatchActionLocked(), and delivers the end of the request
+    //! that was handed to it during the delivery, if any (qore#8552)
+    /** @return true if an end of the request was handed to the delivery (and delivered now)
+    */
+    DLLLOCAL bool endIoDispatch(ExceptionSink* xsink);
     DLLLOCAL void dispatchStreamingData(const BinaryNode* data, ExceptionSink* xsink);
     //! Delivers the end of the stream after the 101 response to a streamed request that asked for an upgrade
     /** A 101 response has no content (RFC 9110 section 15.2), and what follows it on the connection is the data of

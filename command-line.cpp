@@ -1461,13 +1461,16 @@ static inline void excess_option(int i) {
    opt_errors++;
 }
 
-static inline void invalid_option(char* opt) {
+static inline void invalid_option(const char* opt) {
    printe("error: '--%s' is not a valid long option.\n", opt);
    opt_errors++;
 }
 
 static inline void invalid_option(char opt) {
-   printe("error: '-%c' is not a valid short option.\n", opt);
+   if (!opt)
+      printe("error: '-' is not followed by an option.\n");
+   else
+      printe("error: '-%c' is not a valid short option.\n", opt);
    opt_errors++;
 }
 
@@ -1492,49 +1495,135 @@ static const char* get_arg(char* argv[], unsigned *i, unsigned *j, unsigned argc
    return &argv[*i][*j];
 }
 
-static void process_str_opt(char* argv[], unsigned *i, unsigned j, unsigned argc);
+// skips the blanks at *j in the argument *i
+static void skip_blanks(char* argv[], unsigned i, unsigned* j) {
+   while (isblank(static_cast<unsigned char>(argv[i][*j])))
+      ++(*j);
+}
+
+// processes a long option that follows short options and blanks in the same argument, as a #! line gives the options
+// after the interpreter in one argument ("-b --exec-mode=jit"); *j is the index of the option's name, after the "--";
+// a value is taken as in an argument of its own (after an assignment character: the rest of the argument, or the next
+// argument if nothing follows it), and a mandatory value with no assignment character is the rest of the argument
+// after the blanks that end the name, or the next argument if nothing follows them (qore#8557)
+// returns 1 if the rest of the argument was taken, 0 if the short options go on after the option (*j is then the
+// index of the last character of the name)
+static int process_grouped_str_opt(char* argv[], unsigned *i, unsigned *j, unsigned argc) {
+   const char* str = argv[*i];
+   unsigned end = *j;
+   while (str[end] && !is_assign_char(str[end]) && !isblank(static_cast<unsigned char>(str[end])))
+      ++end;
+   std::string opt(&str[*j], end - *j);
+
+   unsigned x;
+   for (x = 0; x < NUM_OPTS; x++) {
+      if (opt == options[x].long_opt)
+         break;
+   }
+   if (x == NUM_OPTS) {
+      invalid_option(opt.c_str());
+      return 1;
+   }
+
+   if (is_assign_char(str[end])) {
+      unsigned v = end + 1;
+      if (!options[x].arg) {
+         excess_option(x);
+         options[x].opt_func(0);
+      }
+      else if (options[x].arg == ARG_OPT)
+         options[x].opt_func(get_arg(argv, i, &v, argc));
+      else {
+         const char* arg = get_arg(argv, i, &v, argc);
+         if (!arg)
+            missing_str_option(x);
+         else
+            options[x].opt_func(arg);
+      }
+      return 1;
+   }
+
+   if (options[x].arg == ARG_MAND) {
+      unsigned v = end;
+      skip_blanks(argv, *i, &v);
+      // nothing follows: the value is the next argument, where one leading assignment character is skipped, as for
+      // an option in an argument of its own
+      if (!str[v]) {
+         ++(*i);
+         v = 0;
+      }
+      const char* arg = get_arg(argv, i, &v, argc);
+      if (!arg)
+         missing_str_option(x);
+      else
+         options[x].opt_func(arg);
+      return 1;
+   }
+
+   // no value: the short options go on after the name
+   options[x].opt_func(0);
+   *j = end - 1;
+   return 0;
+}
 
 // *i is the argument position, *j is the index in the string
 static int process_char_opt(char* argv[], unsigned *i, unsigned *j, unsigned argc) {
    unsigned x;
 
-   if (isblank(argv[*i][*j])) {
-      do
-         (*j)++;
-      while (isblank(argv[*i][*j]));
-      if (argv[*i][*j] == '-') {
-         if (argv[*i][*j] == '-') {
-            process_str_opt(argv, i, *j + 1, argc);
-            return 1;
-         }
-         else
-            (*j)++;
+   // blanks in an argument of short options separate further options, as when a #! line gives them (qore#8557)
+   if (isblank(static_cast<unsigned char>(argv[*i][*j]))) {
+      skip_blanks(argv, *i, j);
+      // trailing blanks
+      if (!argv[*i][*j])
+         return 1;
+      // a word that is not an option, such as the value of an option that takes none after blanks (the value of
+      // --exec-class follows an assignment character)
+      if (argv[*i][*j] != '-') {
+         printe("error: '%s' in an argument of options is not an option.\n", &argv[*i][*j]);
+         opt_errors++;
+         return 1;
+      }
+      if (argv[*i][*j + 1] == '-') {
+         *j += 2;
+         return process_grouped_str_opt(argv, i, j, argc);
+      }
+      (*j)++;
+      // a '-' that is not followed by an option character
+      if (!argv[*i][*j] || isblank(static_cast<unsigned char>(argv[*i][*j]))) {
+         invalid_option('\0');
+         return 1;
       }
    }
 
    char c = argv[*i][*j];
 
-   for (x = 0; x < NUM_OPTS; x++)
-      if (options[x].short_opt == c) {
-         //printf("found '%c' %s (%d)\n", c, options[x].long_opt, options[x].arg);
-         if (options[x].arg == ARG_MAND ||
-             (options[x].arg == ARG_OPT && (argv[*i][(*j) + 1] == '='))) {
-            const char* arg;
+   // the options with no short form have '\0' as their short option, which is not an option character
+   if (c && !isblank(static_cast<unsigned char>(c))) {
+      for (x = 0; x < NUM_OPTS; x++)
+         if (options[x].short_opt == c) {
+            //printf("found '%c' %s (%d)\n", c, options[x].long_opt, options[x].arg);
+            if (options[x].arg == ARG_MAND ||
+                (options[x].arg == ARG_OPT && (argv[*i][(*j) + 1] == '='))) {
+               const char* arg;
 
-            // increment string index
-            (*j)++;
-            if (!(arg = get_arg(argv, i, j, argc)))
-               missing_char_option(x);
-            else
-               options[x].opt_func(arg);
-            /* as the argument pointer always advances to the next argument
-             * due to the get_arg() function, return 1 to break out of the
-             * character loop for the current arg */
-            return 1;
+               // increment string index
+               (*j)++;
+               // the value may follow blanks in the same argument (qore#8557)
+               if (options[x].arg == ARG_MAND)
+                  skip_blanks(argv, *i, j);
+               if (!(arg = get_arg(argv, i, j, argc)))
+                  missing_char_option(x);
+               else
+                  options[x].opt_func(arg);
+               /* as the argument pointer always advances to the next argument
+                * due to the get_arg() function, return 1 to break out of the
+                * character loop for the current arg */
+               return 1;
+            }
+            options[x].opt_func(0);
+            return 0;
          }
-         options[x].opt_func(0);
-         return 0;
-      }
+   }
    // if the option is not present, then raise an error
    invalid_option(c);
    return 0;
@@ -1543,16 +1632,18 @@ static int process_char_opt(char* argv[], unsigned *i, unsigned *j, unsigned arg
 // *i is the argument position
 static void process_str_opt(char* argv[], unsigned *i, unsigned j, unsigned argc)
 {
+   // the index of the option's value in the option's own argument (after the assignment character), or 0 if the
+   // argument has no assignment character, in which case the value, if any, is the next argument; get_arg() advances
+   // this index, so it is not a flag of the option string's storage (qore#8528)
    unsigned x, option_present = 0;
-   char* opt = &argv[*i][j];
+   // the option string: a copy, as the argument pointer moves on
+   std::string opt(&argv[*i][j]);
 
    // find option string (left side of string if there is an assignment char)
    for (x = 2; x < strlen(argv[*i]); x++) {
       if (is_assign_char(argv[*i][x])) {
          option_present = x + 1;
-         opt = (char* )malloc(sizeof(char) * (x - 1));
-         strncpy(opt, &argv[*i][2], x - 2);
-         opt[x - 2] = '\0';
+         opt.assign(&argv[*i][2], x - 2);
          break;
       }
    }
@@ -1561,7 +1652,7 @@ static void process_str_opt(char* argv[], unsigned *i, unsigned j, unsigned argc
       ++(*i);
 
    for (x = 0; x < NUM_OPTS; x++) {
-      if (!strcmp(options[x].long_opt, opt)) {
+      if (opt == options[x].long_opt) {
          if (!options[x].arg) {
             if (option_present)
                excess_option(x);
@@ -1592,10 +1683,7 @@ static void process_str_opt(char* argv[], unsigned *i, unsigned j, unsigned argc
 
    // if the option is not present, then raise an error
    if (x == NUM_OPTS)
-      invalid_option(opt);
-
-   if (option_present)
-      free(opt);
+      invalid_option(opt.c_str());
 }
 
 // returns either 0 or a string that must be freed with free()

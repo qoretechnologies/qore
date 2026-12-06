@@ -1,0 +1,107 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - all checks run in children that set their own --exec-mode, or as qcc executables
+# test-platform: macos - the debugger's step events and the jump of a stopped thread, also in qcc executables
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class DebuggerJumpTest
+
+#! Tests DebugProgram::jumpThread() and DebugProgram::getJumpTargets() (set next statement, qore#5566)
+/** jump-child.qr runs each scenario: a jump forward in a block, out of nested blocks (their handlers run, the loop
+    ends), back, the refusals (a forward jump over a declaration, a block that the thread has not entered, another
+    function, out of an exit handler, a stop that is not a step event, a new jump while one runs the handlers of the
+    blocks that it leaves), and the child's own code, which a qcc executable runs as compiled code (refused)
+*/
+public class DebuggerJumpTest inherits QUnit::Test {
+    public {
+        const NotRunning = "the statement is not in a block that the thread runs in its current function (a jump "
+            "into a block that has not started, or to another function, is not supported)";
+        const OverDeclaration = "a forward jump over the declaration of a local variable is not supported";
+
+        #! the output of each scenario, in every execution mode and in a qcc executable (but "self", see below)
+        const Expected = {
+            "forward": "A\nC\njump 4->5\n",
+            "out-of-loop": "loop 0\nexit 0\nloop 1\nexit 1\nafter\njump 12->15\n",
+            "back": "n 1\nn 2\nend 2\njump 20->19\n",
+            "refused": "start\nx 1\nin if\nend\nhandler\n"
+                "targets 26->28: " + OverDeclaration + "\n"
+                "targets 26->30: " + NotRunning + "\n"
+                "targets 26->23: " + NotRunning + "\n"
+                "targets 26->35: " + OverDeclaration + "\n"
+                "targets 26->27: allowed\n"
+                "jump 26->28 refused: DEBUG-JUMP-ERROR: cannot jump to statement: " + OverDeclaration + "\n"
+                "jump 33->35 refused: DEBUG-JUMP-ERROR: cannot jump to statement: a jump out of an on_exit, "
+                    "on_success or on_error handler is not supported\n",
+            "nonstep": "A\nB\nC\njump at function entry refused: DEBUG-JUMP-ERROR: cannot jump to statement: the "
+                "thread is not stopped before a statement\n",
+            "in-progress": "loop 0\nexit 0\nloop 1\nexit 1\nafter\njump 12->15\njump 9->10 refused: DEBUG-JUMP-ERROR: "
+                "cannot jump to statement: a jump is in progress: the thread is leaving the blocks between its stop "
+                "and its target\n",
+            # the child's own code, called after the attach: it runs on the AST interpreter in every execution mode
+            "self": "s1\ns4\njump 89->91\n",
+        };
+
+        #! the output of "self" in a qcc executable, whose code runs its debug IR
+        const SelfCompiled = "s1\ns2\ns3\ns4\njump 89->91 refused: DEBUG-JUMP-ERROR: cannot jump to statement: jumps "
+            "are only supported in code that runs on the AST interpreter (code that started while the debugger was "
+            "attached); this frame runs compiled code\n";
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        *string qcc_bin;
+        string child;
+    }
+
+    constructor() : Test("debugger jump", "1.0") {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = TestInterpreter::qcc_compiler();
+        child = get_script_dir() + DirSep + "jump-child.qr";
+        addTestCase("every scenario in every execution mode", \modesTest());
+        addTestCase("a qcc executable", \executableTest());
+        set_return_value(main());
+    }
+
+    private string env() {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+    }
+
+    modesTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach hash<auto> s in (Expected.pairIterator()) {
+                assertEq(s.value, ExecModeHarness::run_stdout(sprintf("%s %s --exec-mode=%s %s %s", env(), qore_bin,
+                    mode, child, s.key), NativeCheck::None), mode + " " + s.key);
+            }
+        }
+    }
+
+    #! the child compiled with qcc -g: the code that it parses at run time runs on the AST interpreter, its own code
+    #! runs its debug IR
+    executableTest() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir dir("qore-debugger-jump-");
+        string exe = dir.path + DirSep + "jump-child";
+        string out = backquote(sprintf("%s %s -g -O0 -o %s %s 2>&1", env(), qcc_bin, exe, child));
+        if (!is_file(exe)) {
+            testSkip("the child could not be compiled (AOT compilation unavailable?): " + out);
+        }
+        foreach hash<auto> s in (Expected.pairIterator()) {
+            assertEq(s.key == "self" ? SelfCompiled : s.value,
+                ExecModeHarness::run_any(sprintf("%s %s %s", env(), exe, s.key)), "qcc " + s.key);
+        }
+    }
+}

@@ -372,6 +372,16 @@ void QoreClassList::reset() {
     deleteAll();
 }
 
+void QoreClassList::markSourceClosed(const QoreProgram* pgm) {
+    for (auto& i : hm) {
+        qore_class_private* qc = qore_class_private::get(*i.second.cls);
+        // only the classes that the Program owns: a copy of a class of another Program keeps that Program
+        if (qc->spgm.load(std::memory_order_acquire) == pgm) {
+            qc->source_closed.store(true, std::memory_order_release);
+        }
+    }
+}
+
 void QoreClassList::namespaceDeleted(const qore_ns_private* ns) {
     for (auto& i : hm) {
         qore_class_private* qc = qore_class_private::get(*i.second.cls);

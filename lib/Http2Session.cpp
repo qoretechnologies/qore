@@ -469,7 +469,8 @@ DLLLOCAL QoreListNode* qore_dbg_http2_session_states() {
 #endif
 
 Http2Session::Http2Session(qore_socket_private* sock, bool is_server, const char* scheme)
-    : sock(sock), is_server(is_server), scheme(scheme ? scheme : "https") {
+    : sock(sock), is_server(is_server), scheme(scheme ? scheme : "https"),
+        ws_close_records(std::make_shared<Http2WebSocketCloseRecords>()) {
 }
 
 Http2Session::~Http2Session() {
@@ -486,8 +487,9 @@ Http2Session::~Http2Session() {
     // No io_uring cleanup needed here — PendingRead holds a weak_ptr<Http2Session>,
     // which expires naturally when this destructor runs. processCompletions() will
     // skip delivery for expired sessions.
-    // InputStream cleanup (unassignThread) is handled by the I/O thread via
-    // processStreamInputStreams() during normal operation.
+    // Release any remaining half-read body InputStreams so they are not left assigned to
+    // the I/O thread after the session is destroyed (qore#8547).
+    cleanupStreamInputStreams();
     {
         ExceptionSink xsink;
         std::unordered_map<QoreObject*, size_t> waiters;
@@ -4149,38 +4151,21 @@ int Http2Session::sendStreamCloseFrame(int32_t stream_id, const void* data, size
         // the connection's record outlives the stream and the session (#6077).  It is set here, under the
         // session's mutex, because every close frame of the stream is recorded here and the callers hold the mutex
         // already (the frame state's close frame comes through sendStreamControlFrame() under it); setting it is one
-        // atomic store, which calls nothing, so it cannot block or re-enter while the mutex is held
-        auto rit = ws_close_records.find(stream_id);
-        if (rit != ws_close_records.end()) {
-            rit->second->setCloseSent();
-        }
+        // atomic store under the records' leaf lock, which calls nothing, so it cannot block or re-enter while the
+        // mutex is held
+        ws_close_records->setCloseSent(stream_id);
     }
     return rv;
 }
 
 WebSocketCloseRecordRef Http2Session::getWebSocketCloseRecord(int32_t stream_id, bool create) {
-    std::lock_guard<std::recursive_mutex> lg(m);
-    auto it = ws_close_records.find(stream_id);
-    if (it != ws_close_records.end()) {
-        return it->second;
-    }
     if (!create) {
-        return WebSocketCloseRecordRef();
+        return ws_close_records->get(stream_id);
     }
-    WebSocketCloseRecordRef rec = WebSocketCloseRecordRef::create();
-    // a close frame buffered on the stream before the record was made
-    if (close_frame_streams.find(stream_id) != close_frame_streams.end()) {
-        rec->setCloseSent();
-    }
-    ws_close_records.emplace(stream_id, rec);
-    return rec;
-}
-
-std::map<int32_t, WebSocketCloseRecordRef> Http2Session::takeWebSocketCloseRecords() {
+    // the session's mutex keeps a close frame from being buffered on the stream between the check and the add
     std::lock_guard<std::recursive_mutex> lg(m);
-    std::map<int32_t, WebSocketCloseRecordRef> rv;
-    rv.swap(ws_close_records);
-    return rv;
+    // a close frame buffered on the stream before the record was made
+    return ws_close_records->getOrAdd(stream_id, close_frame_streams.find(stream_id) != close_frame_streams.end());
 }
 
 #ifdef DEBUG
@@ -4683,12 +4668,12 @@ void Http2Session::processStreamInputStream(int32_t stream_id, StreamInputStream
     }
 
     // Thread reassignment (first call only)
-    if (info.need_reassign) {
+    if (info.claim_tid < 0) {
         info.input_stream->reassignThread(xsink);
         if (*xsink) {
             return;
         }
-        info.need_reassign = false;
+        info.claim_tid = q_gettid();
     }
 
     // a chunk that the stream's send limit refused is sent before anything more is read, so that no data is lost and
@@ -4873,9 +4858,12 @@ void Http2Session::processStreamInputStreams(ExceptionSink* xsink) {
                 io_uring->cancelStream(it->first, shared_from_this());
             }
 #endif
-            if (!it->second.need_reassign) {
+            if (it->second.claim_tid >= 0) {
                 ExceptionSink tmp;
-                it->second.input_stream->unassignThread(&tmp);
+                it->second.input_stream->unassignThreadOf(it->second.claim_tid, &tmp);
+                assert(!tmp);
+                tmp.clear();
+                it->second.claim_tid = -1;
             }
             it = stream_input_streams_.erase(it);
         } else {
@@ -4884,6 +4872,26 @@ void Http2Session::processStreamInputStreams(ExceptionSink* xsink) {
     }
     // Update atomic flag after cleanup
     updateActiveInputStreams();
+}
+
+void Http2Session::cleanupStreamInputStreams() {
+    // Called only from ~Http2Session() when shared_ptr refcount has reached 0; no I/O thread
+    // can access this session concurrently, and unassignThreadOf() is a lock-free atomic CAS
+    // that safely releases each stream's thread assignment from any thread (qore#8547).
+    for (auto& [stream_id, info] : stream_input_streams_) {
+        if (info.claim_tid >= 0) {
+            ExceptionSink tmp;
+            info.input_stream->unassignThreadOf(info.claim_tid, &tmp);
+            assert(!tmp);
+            info.claim_tid = -1;
+            if (tmp) {
+                tmp.clear();
+            }
+        }
+    }
+    stream_input_streams_.clear();
+    bound_bodies.clear();
+    has_active_input_streams_.store(false, std::memory_order_release);
 }
 
 void Http2Session::setInputStreamSendBound(int64_t min_rate, int64_t window_ms, int64_t stall_ms) {
@@ -5311,7 +5319,7 @@ bool Http2Session::needsInputStreamPass() const {
             continue;
         }
         // the first pass claims the InputStream for the I/O thread
-        if (info.need_reassign) {
+        if (info.claim_tid < 0) {
             return true;
         }
         // a chunk retained after a refused send is retried only when the send would now take it (qore#7460)

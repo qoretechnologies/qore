@@ -894,6 +894,12 @@ public:
     */
     DLLLOCAL uint64_t getBytesInFlight() const;
 
+#ifdef DEBUG
+    //! Returns true when the session has no pending writes, no unsent/unacked streaming body data,
+    //! and no bytes in flight (for dbg_quic_wait_idle(); qore#8513)
+    DLLLOCAL bool isSendIdle() const;
+#endif
+
     //! true for a server session, false for a client session
     DLLLOCAL bool isServer() const {
         return is_server_;
@@ -1655,7 +1661,8 @@ public:
         SimpleRefHolder<InputStream> input_stream;
         int stream_fd = -1;
         bool is_pollable = false;
-        bool need_reassign = true;
+        //! TID of the I/O thread that claimed input_stream via reassignThread(), or -1 if unassigned (qore#8547)
+        int claim_tid = -1;
         bool eof = false;
         //! A regular file, which is always ready: it is not waited for (see getExtraFds()), as in Http2Session
         bool is_regular_file = false;
@@ -1765,10 +1772,10 @@ public:
     //! Reads and sends the next chunk of one stream's InputStream; an error is the stream's alone (qore#7434)
     DLLLOCAL void processStreamInputStream(int64_t stream_id, StreamInputStreamInfo& info, ExceptionSink* xsink);
 
-    //! Clean up all InputStreams (called on session destruction)
+    //! Clean up all InputStreams (called on session destruction; qore#8547)
     /** @since %Qore 3.0
     */
-    DLLLOCAL void cleanupStreamInputStreams(ExceptionSink* xsink);
+    DLLLOCAL void cleanupStreamInputStreams();
 
     //! Get extra fds for all active pollable InputStreams
     /** @since %Qore 3.0

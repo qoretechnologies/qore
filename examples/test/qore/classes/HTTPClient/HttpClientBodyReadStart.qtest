@@ -1,0 +1,363 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  HttpClientBodyReadStart.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    An HTTP/1 client request whose response body read cannot be started - the connection was closed after the
+    response header was read, for example by the concurrent send side of a request whose write failed - fails at once
+    with the error of the read, as when the response header read cannot be started, and the next request on the client
+    gets a new connection (qore#8516).  Before, the error was lost and the request waited for its response forever.
+
+    The dbg_fail_http1_header_read_op() hook closes the socket right before the read operation at a named site is
+    created, so its real construction fails: each case names one site where a body read is started.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+
+%exec-class HttpClientBodyReadStartTest
+
+#! A peer that answers every request with a fixed response
+/** On the first connection, the peer keeps the connection open after its response until the client closes it, so the
+    client's read of the body is what fails; on every later connection, it closes the connection after its response,
+    which ends a body delimited by the end of the connection.
+*/
+class ScriptedPeer {
+    private {
+        Socket listener();
+        string response;
+        Counter running(1);
+        int connections = 0;
+        bool stopping;
+
+        const Timeout = 30s;
+    }
+
+    constructor(string response) {
+        self.response = response;
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        background run();
+    }
+
+    int getPort() {
+        return listener.getSocketInfo().port;
+    }
+
+    string getUrl() {
+        return sprintf("http://127.0.0.1:%d", getPort());
+    }
+
+    #! Ends the peer: a connection of its own wakes its accept() up
+    stop() {
+        stopping = True;
+        Socket wake();
+        wake.connect(getUrl().substr(7), Timeout);
+        wake.close();
+        running.waitForZero();
+        listener.close();
+    }
+
+    private run() {
+        on_exit running.dec();
+        Counter handlers();
+        on_exit handlers.waitForZero();
+        while (True) {
+            *Socket c;
+            try {
+                c = listener.accept(Timeout);
+            } catch (hash<ExceptionInfo> ex) {
+                # the listener was closed
+                break;
+            }
+            if (!c || stopping) {
+                break;
+            }
+            bool first = !connections++;
+            handlers.inc();
+            background serve(c, first, handlers);
+        }
+    }
+
+    private serve(Socket c, bool first, Counter handlers) {
+        on_exit handlers.dec();
+        on_exit c.close();
+        try {
+            if (!c.readHTTPHeader(Timeout)) {
+                return;
+            }
+            c.send(response);
+            if (!first) {
+                return;
+            }
+            # wait for the client to close the connection
+            while (c.recvBinary(-1, Timeout)) {
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the client closed or reset the connection
+        }
+    }
+}
+
+class HttpClientBodyReadStartTest inherits QUnit::Test {
+    private {
+        #! a guard against a request that never returns, never reached by a request that does
+        const HangGuard = 60s;
+
+        #! a response with a body of a declared size
+        const ContentLength = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
+
+        #! a response with a chunked body of two chunks
+        const Chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n3\r\nabc\r\n0\r\n\r\n";
+
+        #! a response with a chunked body with a trailer section of two fields
+        const ChunkedTrailer = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\nX-A: 1\r\n"
+            "X-B: 2\r\n\r\n";
+
+        #! a response with a body delimited by the end of the connection
+        const CloseDelimited = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhello";
+
+        #! a response without a declared size or Connection: close, which a streamed response reads until the end of
+        #! the connection
+        const Undelimited = "HTTP/1.1 200 OK\r\n\r\nhello";
+
+        #! the error of a read operation created on a closed socket
+        const ReadStartError = "SOCKET-NOT-OPEN";
+    }
+
+    constructor() : Test("HttpClientBodyReadStart", "1.0", \ARGV) {
+        addTestCase("a Content-Length body", \contentLengthBodyTest());
+        addTestCase("the first chunk size line of a chunked body", \chunkedBodyTest());
+        addTestCase("the data of a chunk", \chunkDataTest());
+        addTestCase("the size line of the next chunk", \nextChunkSizeTest());
+        addTestCase("the trailer section of a chunked body", \chunkedBodyTrailerTest());
+        addTestCase("the next line of the trailer section", \chunkedBodyTrailerLineTest());
+        addTestCase("a body delimited by the end of the connection", \closeDelimitedBodyTest());
+        addTestCase("more of a body delimited by the end of the connection", \closeDelimitedBodyMoreTest());
+        addTestCase("a streamed body of a declared size", \streamingBodyTest());
+        addTestCase("a streamed body without a declared size", \streamingCloseDelimitedBodyTest());
+        addTestCase("the CRLF after the data of a chunk of a byte stream", \chunkCrlfTest());
+        addTestCase("the data of a chunk of a byte stream", \byteStreamChunkDataTest());
+        set_return_value(main());
+    }
+
+    contentLengthBodyTest() {
+        bufferedCase("content-length-body", ContentLength, "hello");
+    }
+
+    chunkedBodyTest() {
+        bufferedCase("chunked-body", Chunked, "helloabc");
+    }
+
+    chunkDataTest() {
+        bufferedCase("chunk-data", Chunked, "helloabc");
+    }
+
+    nextChunkSizeTest() {
+        bufferedCase("next-chunk-size", Chunked, "helloabc");
+    }
+
+    chunkedBodyTrailerTest() {
+        bufferedCase("chunked-body-trailer", Chunked, "helloabc");
+    }
+
+    chunkedBodyTrailerLineTest() {
+        bufferedCase("chunked-body-trailer-line", ChunkedTrailer, "hello");
+    }
+
+    closeDelimitedBodyTest() {
+        bufferedCase("close-delimited-body", CloseDelimited, "hello");
+    }
+
+    closeDelimitedBodyMoreTest() {
+        bufferedCase("close-delimited-body-more", CloseDelimited, "hello");
+    }
+
+    streamingBodyTest() {
+        streamedCase("streaming-body", ContentLength, "hello");
+    }
+
+    streamingCloseDelimitedBodyTest() {
+        # a request whose response is not streamed reads a response without a declared size or Connection: close as one
+        # without a body
+        streamedCase("streaming-close-delimited-body", Undelimited, "");
+    }
+
+    #! A byte stream (HttpClientStreamHandle::startStreaming()) reads the data of a chunk as it arrives, then its CRLF
+    chunkCrlfTest() {
+        byteStreamCase("chunk-crlf");
+    }
+
+    #! The data of a chunk of a byte stream is read with the reads of a streamed body
+    byteStreamChunkDataTest() {
+        byteStreamCase("streaming-body");
+    }
+
+    #! Streams a chunked response as a byte stream whose body read at @a site cannot be started, then sends another
+    #! request with the same connection manager
+    private byteStreamCase(string site) {
+        requireDebugHooks();
+        ScriptedPeer peer(Chunked);
+        on_exit peer.stop();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit mgr.closeAll();
+
+        {
+            HttpClientStreamHandle stream = mgr.acquireStream(peer.getUrl());
+            on_exit stream.cancel();
+
+            armHook(site);
+            on_exit disarmHook();
+            hash<auto> rv = guarded(auto sub () {
+                stream.startStreaming("GET", "/");
+                while (True) {
+                    auto v = stream.readData(HangGuard);
+                    if (!exists v) {
+                        return {"err": "TEST-TIMEOUT", "desc": "no data from the stream"};
+                    }
+                    if (v.typeCode() == NT_HASH) {
+                        if (v.error) {
+                            return v.error;
+                        }
+                        if (v.end_stream) {
+                            return {"end_stream": True};
+                        }
+                    }
+                }
+            });
+            checkSite(site);
+            hash<auto> result = rv.result ?? {"err": rv.err, "desc": rv.desc};
+            assertEq(ReadStartError, result.err, sprintf("the stream ends with the error of the read (got %y)",
+                result));
+        }
+
+        # the next request gets a working connection
+        HttpClientStreamHandle next = mgr.acquireStream(peer.getUrl());
+        on_exit next.cancel();
+        hash<auto> rv = guarded(auto sub () {
+            return next.request("GET", "/");
+        });
+        assertEq(NOTHING, rv.err, sprintf("the next request succeeds (got %y: %y)", rv.err, rv.desc));
+        assertEq(200, rv.result.status_code, "the next request is answered");
+        assertEq(binary("helloabc"), binary(rv.result.body), "the next request gets its body");
+    }
+
+    #! Sends a request whose body read at @a site cannot be started, then another one on the same client
+    private bufferedCase(string site, string response, string body) {
+        requireDebugHooks();
+        ScriptedPeer peer(response);
+        on_exit peer.stop();
+        HTTPClient hc({"url": peer.getUrl()});
+        on_exit hc.disconnect();
+
+        armHook(site);
+        on_exit disarmHook();
+        hash<auto> rv = guarded(auto sub () {
+            return hc.send(NOTHING, "GET", "/", NOTHING, True);
+        });
+        checkSite(site);
+        assertEq(NOTHING, rv.result, "no response is delivered");
+        assertEq(ReadStartError, rv.err, sprintf("the request fails with the error of the read (got %y: %y)", rv.err,
+            rv.desc));
+
+        checkNextRequest(hc, body);
+    }
+
+    #! Sends a request whose response is streamed to a callback and whose body read at @a site cannot be started
+    /** @param next_body the body that the next request, whose response is not streamed, gets
+    */
+    private streamedCase(string site, string response, string next_body) {
+        requireDebugHooks();
+        ScriptedPeer peer(response);
+        on_exit peer.stop();
+        HTTPClient hc({"url": peer.getUrl()});
+        on_exit hc.disconnect();
+
+        armHook(site);
+        on_exit disarmHook();
+        hash<auto> rv = guarded(auto sub () {
+            hc.sendWithRecvCallback(sub (auto h) {}, NOTHING, "GET", "/");
+            return {"done": True};
+        });
+        checkSite(site);
+        assertEq(NOTHING, rv.result, "the streamed response does not end normally");
+        assertEq(ReadStartError, rv.err, sprintf("the request fails with the error of the read (got %y: %y)", rv.err,
+            rv.desc));
+
+        checkNextRequest(hc, next_body);
+    }
+
+    #! The next request on the client gets a new connection and its response
+    private checkNextRequest(HTTPClient hc, string body) {
+        hash<auto> rv = guarded(auto sub () {
+            return hc.send(NOTHING, "GET", "/", NOTHING, True);
+        });
+        assertEq(NOTHING, rv.err, sprintf("the next request succeeds (got %y: %y)", rv.err, rv.desc));
+        assertEq(200, rv.result.status_code, "the next request is answered");
+        assertEq(binary(body), binary(rv.result.body), "the next request gets its body");
+    }
+
+    #! Runs @a request in a thread of its own: a request that does not return in @ref HangGuard fails the case
+    private hash<auto> guarded(code request) {
+        Counter done(1);
+        hash<auto> rv;
+        background sub () {
+            on_exit done.dec();
+            try {
+                rv.result = request();
+            } catch (hash<ExceptionInfo> ex) {
+                rv.err = ex.err;
+                rv.desc = ex.desc;
+            }
+        }();
+        if (done.waitForZero(HangGuard)) {
+            # the thread cannot be ended: the process is left to the runner's time limit
+            throw "TEST-HANG", sprintf("the request did not return within %y; it waits for a response that cannot "
+                "arrive", HangGuard);
+        }
+        return rv;
+    }
+
+    #! The body read at @a site cannot be created: the hook closes the socket right before it is
+    private armHook(string site) {
+        call_function("dbg_fail_http1_header_read_op", site);
+    }
+
+    #! Disarms the hook if it was not reached
+    private disarmHook() {
+        call_function("dbg_clear_http1_header_read_op_failure");
+    }
+
+    #! The hook acted at @a site
+    private checkSite(string site) {
+        assertEq(site, call_function("dbg_http1_header_read_op_failure_site"),
+            "the body read could not be created there");
+    }
+
+    private requireDebugHooks() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hook that closes the socket before a body read is only in debug builds");
+        }
+    }
+}

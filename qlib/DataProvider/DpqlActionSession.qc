@@ -25,6 +25,69 @@
 #! Contains all public definitions in the DataProvider namespace
 public namespace DataProvider {
 
+#! Exact exception error codes guaranteed to pass through @ref DpqlActionSession without being wrapped in
+#! \c CONTEXT-ERROR, in addition to any code matching \c -(ACCESS|REGISTRATION)-DENIED$ or \c -SANDBOX-ERROR$
+/** @see DpqlPreservesSandboxDenials
+
+    @since DataProvider 3.14
+*/
+public const DpqlSandboxDenialErrorCodes = {
+    "ACCESS-DENIED": True,
+    "APP-SANDBOX-ACCESS-DENIED": True,
+    "DATA-PROVIDER-REGISTRATION-DENIED": True,
+    "DATASOURCE-ACCESS-DENIED": True,
+    "DB-SANDBOX-ERROR": True,
+    "EMBEDDER-RATE-LIMIT-ACCESS-DENIED": True,
+    "FILE-LOCATION-REGISTRATION-DENIED": True,
+    "FILESYSTEM-ACCESS-DENIED": True,
+    "KRB5-SANDBOX-ERROR": True,
+    "NETWORK-ACCESS-DENIED": True,
+    "PERMISSION-DENIED": True,
+    "PROCESS-ACCESS-DENIED": True,
+    "PROVIDER-INDEX-REGISTRATION-DENIED": True,
+    "SANDBOX-ACCESS-ERROR": True,
+    "SANDBOX-BARRIER-ERROR": True,
+    "SANDBOX-CALL-GOVERNED-ERROR": True,
+    "SANDBOX-CAPABILITY-ERROR": True,
+    "SANDBOX-CONFINEMENT-ERROR": True,
+    "SANDBOX-ERROR": True,
+    "SANDBOX-ISOLATION-ERROR": True,
+    "SANDBOX-MEMORY-LIMIT": True,
+    "SANDBOX-OBJECT-ACCESS-ERROR": True,
+    "SANDBOX-PATH-ERROR": True,
+    "SANDBOX-REGISTRATION-ERROR": True,
+    "SANDBOX-STANDARD-DESCRIPTOR-ERROR": True,
+    "SANDBOX-TIMEOUT": True,
+    "SANDBOX-TIMEZONE-LIMIT": True,
+    "TEMPLATE-SANDBOX-ERROR": True,
+    "YAML-TAG-REGISTRATION-DENIED": True,
+};
+
+#! Indicates that @ref DpqlActionSession preserves typed sandbox and security policy denial exceptions
+/** When @ref True "True", any exception raised during app-action connection resolution, scheme lookup,
+    provider acquisition, or child-provider traversal in @ref DpqlActionSession whose string \c err code is in
+    @ref DpqlSandboxDenialErrorCodes (namely \c ACCESS-DENIED, \c APP-SANDBOX-ACCESS-DENIED,
+    \c DATA-PROVIDER-REGISTRATION-DENIED, \c DATASOURCE-ACCESS-DENIED, \c DB-SANDBOX-ERROR,
+    \c EMBEDDER-RATE-LIMIT-ACCESS-DENIED, \c FILE-LOCATION-REGISTRATION-DENIED, \c FILESYSTEM-ACCESS-DENIED,
+    \c KRB5-SANDBOX-ERROR, \c NETWORK-ACCESS-DENIED, \c PERMISSION-DENIED, \c PROCESS-ACCESS-DENIED,
+    \c PROVIDER-INDEX-REGISTRATION-DENIED, \c SANDBOX-ACCESS-ERROR, \c SANDBOX-BARRIER-ERROR,
+    \c SANDBOX-CALL-GOVERNED-ERROR, \c SANDBOX-CAPABILITY-ERROR, \c SANDBOX-CONFINEMENT-ERROR, \c SANDBOX-ERROR,
+    \c SANDBOX-ISOLATION-ERROR, \c SANDBOX-MEMORY-LIMIT, \c SANDBOX-OBJECT-ACCESS-ERROR, \c SANDBOX-PATH-ERROR,
+    \c SANDBOX-REGISTRATION-ERROR, \c SANDBOX-STANDARD-DESCRIPTOR-ERROR, \c SANDBOX-TIMEOUT,
+    \c SANDBOX-TIMEZONE-LIMIT, \c TEMPLATE-SANDBOX-ERROR, and \c YAML-TAG-REGISTRATION-DENIED) or matches
+    \c -(ACCESS|REGISTRATION)-DENIED$ or \c -SANDBOX-ERROR$ reaches DPQL callers with its original exception code
+    and description unchanged; ordinary provider failures still raise \c CONTEXT-ERROR.
+
+    @note the connection of an app action with a connection scheme is resolved with the ConnectionProvider module,
+    which the session loads into the Program if nothing loaded it before (also for code that is restricted from
+    loading modules, as for the factory modules; qore#8620); a denial of that load is preserved as any other
+
+    @see DpqlSandboxDenialErrorCodes
+
+    @since DataProvider 3.14
+*/
+public const DpqlPreservesSandboxDenials = True;
+
 #! Action-based DPQL language session for Creator WebSocket integration
 /** This class provides an action-first interface for DPQL parsing, validation,
     completions, and context management. It is transport-agnostic and intended
@@ -927,15 +990,22 @@ public class DpqlActionSession {
             }
             remove options.connection;
             try {
-                conn = call_function("get_connection", connection);
+                loadConnectionProvider();
+                conn = resolveConnection(connection);
             } catch (hash<ExceptionInfo> ex) {
+                if (DpqlActionSession::isSandboxDenialError(ex.err)) {
+                    rethrow;
+                }
                 rethrow "CONTEXT-ERROR", sprintf("unable to resolve connection %y: %s: %s", connection, ex.err,
                     ex.desc);
             }
             hash<auto> scheme_info;
             try {
-                scheme_info = call_function("ConnectionSchemeCache::getSchemeEx", app.scheme);
+                scheme_info = resolveConnectionScheme(app.scheme);
             } catch (hash<ExceptionInfo> ex) {
+                if (DpqlActionSession::isSandboxDenialError(ex.err)) {
+                    rethrow;
+                }
                 rethrow "CONTEXT-ERROR", sprintf("ConnectionProvider module is required for scheme %y: %s: %s",
                     app.scheme, ex.err, ex.desc);
             }
@@ -972,10 +1042,55 @@ public class DpqlActionSession {
                 prov = prov.getChildProviderEx(seg);
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (DpqlActionSession::isSandboxDenialError(ex.err)) {
+                rethrow;
+            }
             rethrow "CONTEXT-ERROR", sprintf("error acquiring data provider for app %y action: %y: %s: %s", app.name,
                 action.action, ex.err, ex.desc);
         }
         return prov;
+    }
+
+    #! Loads the ConnectionProvider module for the resolution of the connection and its scheme of an app action
+    /** This module cannot import ConnectionProvider, which imports it, so the connection and its scheme are resolved
+        with the functions of ConnectionProvider, which is loaded here if nothing loaded it before (qore#8620).  It
+        is loaded with DataProviderModuleLoader::loadModule(), which works for code that is restricted from loading
+        modules itself (qore#6337); a sandbox denial of the load is raised unchanged by the callers, as any other
+        denial (qore#8594)
+
+        @throw any exception raised by loading the module
+    */
+    private loadConnectionProvider() {
+        DataProviderModuleLoader::loadModule("ConnectionProvider");
+    }
+
+    #! Resolves a connection object by name for app-action context resolution
+    /** @note Internal test/subclass seam (not part of the public API); overridden in unit tests to exercise
+        the connection-resolution catch guard without requiring a live connection registry.
+    */
+    private object resolveConnection(string connection) {
+        return call_function("get_connection", connection);
+    }
+
+    #! Resolves connection scheme metadata by scheme name for app-action context resolution
+    /** @note Internal test/subclass seam (not part of the public API); overridden in unit tests to exercise
+        the scheme-resolution catch guard without requiring a registered connection scheme.
+    */
+    private hash<auto> resolveConnectionScheme(string scheme) {
+        return call_static_method("ConnectionSchemeCache", "getSchemeEx", scheme);
+    }
+
+    #! Returns @ref True "True" if \a err is a typed sandbox or security policy denial exception code (qore#8594)
+    /** Takes \c auto because \c hash<ExceptionInfo>.err is \c auto; a \c string parameter would raise
+        \c RUNTIME-TYPE-ERROR if a provider throws a non-string error value.  Returning @ref False "False" for
+        non-string values also avoids implicit string conversion on lookup/regex matching.
+    */
+    private static bool isSandboxDenialError(auto err) {
+        if (err.typeCode() != NT_STRING) {
+            return False;
+        }
+        return DpqlSandboxDenialErrorCodes{err} || (err =~ /-(ACCESS|REGISTRATION)-DENIED$/)
+            || (err =~ /-SANDBOX-ERROR$/);
     }
 
     #! Returns a data provider for a connection or factory string

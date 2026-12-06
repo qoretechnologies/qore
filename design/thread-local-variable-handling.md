@@ -84,10 +84,14 @@ When `closure_use` is true, the variable is instantiated on `cvstack` instead of
 Variables are instantiated via functions in `lib/thread.cpp`:
 
 ```cpp
-// For regular local variables
-LocalVarValue* thread_instantiate_lvar() {
+// For regular local variables; nullptr if a new block of the stack cannot be allocated (self, see
+// "Allocation failure while instantiating" below)
+LocalVarValue* thread_try_instantiate_lvar() noexcept {
     ThreadLocalProgramData* tlpd = thread_data.get()->tlpd;
-    LocalVarValue* var = tlpd->lvstack.instantiate();
+    LocalVarValue* var = tlpd->lvstack.instantiateOrNull();
+    if (!var) {
+        return nullptr;
+    }
     var->setDeclOrder(tlpd->getNextVarOrder());  // track declaration order
     return var;
 }
@@ -208,6 +212,27 @@ Frame boundaries are represented as:
 
 The stack iterators skip frame boundaries during finalization.
 
+## Allocation failure while instantiating
+
+Instantiating a variable can fail when a new block of the thread's local variable stack or a new `ClosureVarValue`
+cannot be allocated.  The variable that failed is then not on the stack (its value is released), and a call
+instantiates its variables all or none (#8324, #8447, #8470):
+
+- Self, the parameters, argv and the body locals that a call instantiates for a compiled body: the variables
+  instantiated before the one that failed are uninstantiated, last first, and `MEMORY-ALLOCATION-ERROR` is raised in
+  the call's frame; the call does not run, and its caller releases what it holds (arguments, the gate of a
+  synchronized function) as on any exception of the call.  `qore_instantiate_local_list()` (`LocalVar.h`) is the
+  all-or-none helper for lists of locals; `LocalVar::instantiateSelf()` returns -1 with the exception raised.
+- The locals of a block in the AST interpreter (`LVListInstantiator`) throw `std::bad_alloc`; the body of a call is
+  run through a guard (`qore_exec_call_body()` in `StatementBlock.h`, used by `Function.cpp` and `JITRuntime.cpp`,
+  also for the AST retry of a native body) that turns it into `MEMORY-ALLOCATION-ERROR` in the call's frame.
+- A raw `std::bad_alloc` must never leave through native frames: the native code's own cleanup would be skipped, so
+  the process ends there (`qore_native_allocation_failure()`, #7466).
+- Debug builds: `dbg_fail_local_var_instantiation(n)` makes the n-th instantiation of the thread fail as an allocation
+  does, `dbg_frame_boundary_leftovers()` counts the variables found above a frame boundary when it is popped, and
+  `dbg_synchronized_gate_count()` reads the gate of a synchronized function
+  (`examples/test/qore/functions/call-local-alloc-failure/`).
+
 ## Closure Variable Sharing
 
 When a closure is created, it captures references to `ClosureVarValue` objects. Multiple closures can share the same captured variable. The `ClosureVarValue` uses reference counting to manage lifetime:
@@ -238,7 +263,7 @@ When a closure is instantiated in a new context (e.g., passed to another thread)
 - `include/qore/intern/ThreadLocalVariableData.h`: `ThreadLocalVariableData` (lvstack)
 - `include/qore/intern/ThreadClosureVariableStack.h`: `ClosureStackEntry`, `ThreadClosureVariableStack` (cvstack)
 - `include/qore/intern/QoreLibIntern.h`: `ThreadBlock`, `ThreadLocalDataIterator`, `SafeDerefHelper`
-- `lib/thread.cpp`: `thread_instantiate_lvar()`, `thread_instantiate_closure_var()`
+- `lib/thread.cpp`: `thread_instantiate_lvar()`, `thread_try_instantiate_lvar()`, `thread_instantiate_closure_var()`
 - `lib/ThreadClosureVariableStack.cpp`: Frame/variable lookup methods
 - `lib/QoreLib.cpp`: `ThreadBlock::frameBoundary()` specializations
 

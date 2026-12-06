@@ -27,6 +27,7 @@ public class PendingScopedTestUtil {
 *bool sub bound() { return PendingProbe::localBound(); }
 *hash<auto> sub checks() { return PendingProbe::localChecks(); }
 *int sub unions(int n) { return PendingProbe::localMakeUnions(n); }
+*int sub foreignUnion(object o) { return PendingProbe::localMakeForeignUnion(o); }
 *int sub bindForeign(int id, bool check) { return PendingProbe::localBindForeign(id, check); }
 *int sub bindGlobal(bool check) { return PendingProbe::localBindGlobal(check); }
 *int sub globalBindLocal(bool check) { return PendingProbe::globalBindLocal(check); }
@@ -36,6 +37,8 @@ auto sub call(string method, auto arg) { return call_static_method(\"PendingLoca
 sub keep() { PendingProbe::localKeep(); }
 *hash<auto> sub bindUnpublished() { return PendingProbe::localBindUnpublished(); }
 sub exportTo(Program b) { b.importClass(\"PendingLocal::Holder\"); }
+*int sub hold(string path) { return PendingProbe::holdPending(path, True); }
+*hash<auto> sub retry(int id) { return PendingProbe::retryBind(id); }
 ";
 
     #! returns a new Program with the code of a scenario

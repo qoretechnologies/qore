@@ -1,0 +1,317 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 and HTTP/3/QUIC session destruction releasing half-read body InputStream thread assignment (qore#8547)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class SessionDestroyBodyStreamReleaseTest
+
+class HalfReadStreamHandler inherits AbstractHttpRequestHandler {
+    private {
+        FileInputStream fis;
+        Counter submitted(1);
+    }
+
+    constructor(FileInputStream is) {
+        fis = is;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        bool h3 = cx."header-info".http3 ?? False;
+        int sid = cx."header-info".stream_id;
+        int session_id = cx."header-info".session_id ?? 0;
+
+        if (h3) {
+            s.submitQuicStreamingResponseWithStream(session_id, sid, 200, {"content-type": "application/octet-stream"},
+                fis);
+        } else {
+            s.submitHttp2StreamingResponseWithStream(sid, 200, {"content-type": "application/octet-stream"}, fis);
+        }
+        submitted.dec();
+        return <HttpResponseInfo>{
+            "code": 200,
+            "reply_sent": True,
+        };
+    }
+
+    waitSubmitted() {
+        if (submitted.waitForZero(10s)) {
+            throw "TEST-TIMEOUT-ERROR", "timed out waiting for server handler to submit body stream";
+        }
+    }
+}
+
+class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
+    private {
+        FsUtil::TmpDir tmp("h2-h3-body-stream-release-");
+        int seq = 0;
+    }
+
+    constructor() : QUnit::Test("SessionDestroyBodyStreamRelease", "1.0") {
+        addTestCase("HTTP/2 session destruction releases half-read body stream", \testHalfReadRelease(), "h2");
+        addTestCase("HTTP/3/QUIC session destruction releases half-read body stream", \testHalfReadRelease(), "h3");
+        addTestCase("HTTP/2 session destruction + EOF on half-read body stream", \testEofAfterRelease(), "h2");
+        addTestCase("HTTP/3/QUIC session destruction + EOF on half-read body stream", \testEofAfterRelease(), "h3");
+        addTestCase("HTTP/2 session destruction releases half-read regular-file body stream",
+            \testRegularFileHalfReadRelease(), "h2");
+        addTestCase("HTTP/3/QUIC session destruction releases half-read regular-file body stream",
+            \testRegularFileHalfReadRelease(), "h3");
+        addTestCase("HTTP/2 session destroyed before first I/O pass leaves unclaimed stream reusable",
+            \testDestroyBeforeFirstIoPass());
+        set_return_value(main());
+    }
+
+    private hash<auto> setupHalfRead(string protocol) {
+        string fifo = tmp.path + DirSep + sprintf("body-%s-%d.fifo", protocol, ++seq);
+        mkfifo(fifo, 0600);
+
+        # Open reader non-blocking first, then writer, so neither open blocks
+        FileInputStream fis(fifo, -1, True);
+        fis.unassignThread();
+        File wf();
+        wf.open2(fifo, O_WRONLY);
+        wf.write("hello");
+
+        HalfReadStreamHandler handler(fis);
+
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("s", LoggerLevel::getLevelInfo())});
+        server.setHandler("stream", "/stream", NOTHING, handler);
+        server.waitForAsyncIo();
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": (protocol == "h3"),
+        }).port;
+        server.waitForAsyncIo();
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+        });
+        on_exit mgr.closeAll();
+
+        HttpClientStreamHandle sh = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh.startStreaming("GET", "/stream");
+
+        # Wait deterministically on the stream's event queue until the client receives "hello" from the server's
+        # I/O thread.  This proves the I/O thread has called reassignThread() on fis and read the first chunk,
+        # while wf remains open so fis has NOT reached EOF.
+        string received = "";
+        while (received.size() < 5) {
+            auto item = sh.readData(10s);
+            assertTrue(exists item, sprintf("%s client received stream event before EOF (got %y)", protocol, received));
+            if (item.typeCode() == NT_HASH) {
+                if (item.body) {
+                    received += item.body.typeCode() == NT_BINARY ? item.body.toString() : string(item.body);
+                }
+            } else if (item.typeCode() == NT_BINARY) {
+                received += item.toString();
+            } else if (item.typeCode() == NT_STRING) {
+                received += item;
+            }
+        }
+        assertEq("hello", received, sprintf("%s client received initial chunk from half-read stream", protocol));
+        handler.waitSubmitted();
+
+        # Destroy the server session FIRST while the client is still open and fis is half-read (!eof),
+        # so processStreamInputStreams() never runs a post-EOF cleanup pass before ~Http2Session() / ~QuicSession()
+        delete server;
+        sh.cancel();
+        mgr.closeAll();
+
+        return {
+            "wf": wf,
+            "fis": fis,
+        };
+    }
+
+    private testHalfReadRelease(string protocol) {
+        hash<auto> st = setupHalfRead(protocol);
+        on_exit {
+            try { st.wf.close(); } catch () {}
+        }
+
+        # Write remaining data and close write end; main thread must be able to reclaim fis cleanly
+        st.wf.write("world");
+        st.wf.close();
+
+        st.fis.reassignThread();
+        *binary rest = st.fis.read(16);
+        assertEq(binary("world"), rest, sprintf("%s half-read stream readable on main thread after session destroy",
+            protocol));
+        assertEq(NOTHING, st.fis.read(16), sprintf("%s stream reaches EOF cleanly", protocol));
+    }
+
+    private testEofAfterRelease(string protocol) {
+        hash<auto> st = setupHalfRead(protocol);
+        on_exit {
+            try { st.wf.close(); } catch () {}
+        }
+
+        st.wf.close();
+
+        # Reclaiming must succeed (not STREAM-THREAD-ERROR), and reading at EOF returns NOTHING
+        st.fis.reassignThread();
+        assertEq(NOTHING, st.fis.read(16), sprintf("%s half-read stream reaches EOF cleanly without STREAM-THREAD-ERROR",
+            protocol));
+    }
+
+    private testRegularFileHalfReadRelease(string protocol) {
+        # Use a regular file larger than the initial flow-control window + server staging buffer so the server's
+        # I/O thread claims the FileInputStream (or uses io_uring on Linux for H2) and sends initial chunks while
+        # the stream remains half-read (!eof) when the session is destroyed:
+        # - H2 initial window is 1 MiB -> 8 MiB (128 x 64 KiB) exceeds it
+        # - H3 client initial stream window is 16 MiB (+ 1 MiB QUIC_MAX_STREAM_BODY staging) -> 24 MiB (384 x 64 KiB)
+        #   exceeds it so QuicSession::cleanupStreamInputStreams() runs with a claimed, half-read stream
+        int chunk_count = (protocol == "h3") ? 384 : 128;
+        string path = tmp.path + DirSep + sprintf("reg-%s-%d.bin", protocol, ++seq);
+        {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            string chunk = strmul("A", 65536);
+            for (int i = 0; i < chunk_count; ++i) {
+                f.write(chunk);
+            }
+        }
+        on_exit unlink(path);
+
+        FileInputStream fis(path);
+        fis.unassignThread();
+        HalfReadStreamHandler handler(fis);
+
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("s", LoggerLevel::getLevelInfo())});
+        server.setHandler("stream", "/stream", NOTHING, handler);
+        server.waitForAsyncIo();
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": (protocol == "h3"),
+        }).port;
+        server.waitForAsyncIo();
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+        });
+        on_exit mgr.closeAll();
+
+        HttpClientStreamHandle sh = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh.startStreaming("GET", "/stream");
+
+        # Wait deterministically for the first body byte to arrive (proves the I/O thread claimed fis)
+        int got_bytes = 0;
+        while (got_bytes == 0) {
+            auto item = sh.readData(10s);
+            assertTrue(exists item, sprintf("%s regular-file client received stream event before EOF", protocol));
+            if (item.typeCode() == NT_HASH) {
+                if (item.body) {
+                    got_bytes += item.body.size();
+                }
+            } else if (item.typeCode() == NT_BINARY || item.typeCode() == NT_STRING) {
+                got_bytes += item.size();
+            }
+        }
+        handler.waitSubmitted();
+
+        # Destroy server while regular-file body stream is still active (!eof)
+        delete server;
+        sh.cancel();
+        mgr.closeAll();
+
+        # Reclaiming must succeed (not STREAM-THREAD-ERROR) and remaining unread bytes must still be present
+        # (rejects EOF to prove the stream was genuinely half-read at session destruction)
+        fis.reassignThread();
+        *binary rest = fis.read(16);
+        assertTrue(exists rest && rest.size() > 0 && rest == binary(strmul("A", rest.size())),
+            sprintf("%s regular-file stream remains half-read and readable on main thread after session destroy",
+                protocol));
+    }
+
+    private testDestroyBeforeFirstIoPass() {
+        # Submit a body InputStream on a direct HTTP/2 Socket and destroy the session before any I/O pass
+        # runs processStreamInputStreams(), so claim_tid remains -1 in cleanupStreamInputStreams().
+        string path = tmp.path + DirSep + sprintf("unclaimed-%d.bin", ++seq);
+        {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("unclaimed-body");
+        }
+        on_exit unlink(path);
+
+        FileInputStream fis(path);
+        fis.unassignThread();
+
+        Socket ls();
+        ls.setCertificate(new SSLCertificate(CertPem));
+        ls.setPrivateKey(new SSLPrivateKey(KeyPem));
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        int port = ls.getPort();
+
+        Queue server_res();
+        background sub () {
+            try {
+                Socket s = ls.accept(10s);
+                s.setAlpnProtocols(("h2",));
+                s.upgradeServerToSSL(10s);
+                AbstractPollOperation read_op = s.startPollReadHttp2Request();
+                hash<SocketPollResultInfo> r = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": read_op,
+                    "owner": "read-unclaimed",
+                    "to": 10s,
+                });
+                if (r.ex) {
+                    throw r.ex.err, r.ex.desc;
+                }
+                int sid = read_op.getOutput().stream_id;
+                s.submitHttp2StreamingResponseWithStream(sid, 200, {"content-type": "application/octet-stream"}, fis);
+                # Destroy socket/Http2Session immediately without ever running a send/I/O pass
+                s.close();
+                delete s;
+                server_res.push("OK");
+            } catch (hash<ExceptionInfo> ex) {
+                server_res.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+        });
+        on_exit mgr.closeAll();
+
+        HttpClientStreamHandle sh = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh.startStreaming("GET", "/unclaimed");
+        assertEq("OK", server_res.get(10s), "server submitted stream and destroyed session before first I/O pass");
+        sh.cancel();
+        mgr.closeAll();
+        ls.close();
+
+        # Unclaimed stream must still be cleanly reclaimable and completely unread
+        fis.reassignThread();
+        assertEq(binary("unclaimed-body"), fis.read(64), "unclaimed stream retains full unread body");
+        assertEq(NOTHING, fis.read(16), "unclaimed stream reaches EOF cleanly");
+    }
+}

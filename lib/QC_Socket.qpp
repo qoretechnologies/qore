@@ -7604,6 +7604,13 @@ sock.setSslVerifyMode(SSL_VERIFY_PEER|SSL_VERIFY_FAIL_IF_NO_PEER_CERT);
 
     @param mode the SSL verfication mode, see @ref ssl_mode_constants for more information
 
+    @throw SOCKET-SSL-ERROR if an SSL connection is already established and the peer host name or CA verification
+    configuration cannot be applied; the session fails closed on any subsequent certificate verification
+
+    @note Starting in %Qore 3.0.0, any exception raised by the underlying socket setup call (such as an invalid
+    socket state, async I/O controller error, or thread cancellation, in addition to \c SOCKET-SSL-ERROR) is
+    propagated to the caller rather than silently ignored.
+
     @see
     - @ref Qore::Socket::getAcceptAllCertificates() "Socket::getAcceptAllCertificates()"
     - @ref Qore::Socket::getSslVerifyMode() "Socket::getSslVerifyMode()"
@@ -7612,7 +7619,7 @@ sock.setSslVerifyMode(SSL_VERIFY_PEER|SSL_VERIFY_FAIL_IF_NO_PEER_CERT);
     @since %Qore 0.8.13
 */
 Socket::setSslVerifyMode(int mode) [flags=NAMED_ARGS] {
-    s->setSslVerifyMode((int)mode);
+    qore_socket_object_private(s).setSslVerifyMode((int)mode, xsink);
 }
 
 //! returns the current SSL verification mode
@@ -7644,6 +7651,14 @@ sock.acceptAllCertificates();
 
     @param accept_all if @ref True "True", then self-signed certificates are accepted, if @ref False "False", then they are not
 
+    @throw SOCKET-SSL-ERROR if an SSL connection is already established, \a accept_all is @ref False "False", and
+    the peer host name or CA verification configuration cannot be applied; the session fails closed on any subsequent
+    certificate verification
+
+    @note Starting in %Qore 3.0.0, any exception raised by the underlying socket setup call (such as an invalid
+    socket state, async I/O controller error, or thread cancellation, in addition to \c SOCKET-SSL-ERROR) is
+    propagated to the caller rather than silently ignored.
+
     @see
     - @ref Qore::Socket::getAcceptAllCertificates() "Socket::getAcceptAllCertificates()"
     - @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()"
@@ -7652,7 +7667,7 @@ sock.acceptAllCertificates();
     @since %Qore 0.8.13
 */
 Socket::acceptAllCertificates(bool accept_all = True) [flags=NAMED_ARGS] {
-    s->acceptAllCertificates(accept_all);
+    qore_socket_object_private(s).acceptAllCertificates(accept_all, xsink);
 }
 
 //! returns the current value of the "accept all certificates" flag

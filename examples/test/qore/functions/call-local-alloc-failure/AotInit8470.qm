@@ -1,0 +1,36 @@
+# a module of call-local-alloc-failure.qtest (qore#8470) that qcc compiles: the variables of the foreach loops of its
+# init closure are body locals that the module's load instantiates for the compiled body
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module AotInit8470 {
+    version = "1.0";
+    desc = "qore#8470: the body locals of an AOT module's init closure";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        int sum = 0;
+        foreach int i in (1, 2) {
+            sum += i;
+        }
+        foreach int j in (3, 4) {
+            sum += j;
+        }
+        foreach int k in (5, 6) {
+            sum += k;
+        }
+        AotInit8470::value = sum;
+    };
+}
+
+public namespace AotInit8470 {
+    our int value;
+
+    #! returns the value that the init closure set
+    public int sub get_value() {
+        return value;
+    }
+}
