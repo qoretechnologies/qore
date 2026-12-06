@@ -7598,7 +7598,7 @@ struct AOTSerializeState {
 
         @note The table and its flag are \c mutable so that functions that take a const reference to the state can
         build them on first use.  This is safe only because exactly one thread serializes an image: the state is a
-        local of the serialization of one image (see the serializer that declares \c AOTSerializeState state), and
+        local of the serialization of one image (see serializeSymbolIndex() and serializeNamespaceTree()), and
         concurrent serializations of other images each have their own state.  If an image is ever serialized by
         more than one thread at a time, the table must be built eagerly before the threads start, or its lazy build
         must be guarded (for example with \c std::call_once), since readers would otherwise race the build.
