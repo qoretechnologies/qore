@@ -1653,11 +1653,21 @@ getHandlerNames
     }
 
     #! Returns the current connection filter, if any
-    /** @return the current connection filter, if any
+    /** @return the current connection filter, if any; @ref nothing for code that a sandbox governs, also a trusted
+        (governed) sandbox, for restricted code or code that acts for it, and for code restricted from process control
+        (@ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL"), which cannot set the filter either: the filter is
+        the code of the Program that set it, which runs with that Program's access (see
+        @ref sandbox_process_wide_registries)
 
         @since FileLocationHandler 3.0
     */
     static *code<bool(string, bool)> getConnectionFilter() {
+        # the filter is not handed to code that a sandbox governs, that is restricted or that may not set it
+        # (qore#8802)
+        if (SandboxManager::isSandboxed() || SandboxManager::isRestricted()
+            || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            return;
+        }
         handler_lock.lock();
         on_exit handler_lock.unlock();
 
