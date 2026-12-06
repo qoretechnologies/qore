@@ -58,6 +58,7 @@ class ReflectionRuntimeTypedHashTest inherits QUnit::Test {
         addTestCase("parity with a source declaration", \parityWithSource());
         addTestCase("schema refresh", \schemaRefresh());
         addTestCase("same label in two Programs", \sameLabelTwoPrograms());
+        addTestCase("field name that is an inline short string", \inlineShortFieldName());
         addTestCase("two schemas in one process", \twoSchemas());
         addTestCase("reflection of an unnamed declaration", \reflectionOfUnnamed());
         addTestCase("created while a module loads", \createdDuringModuleLoad());
@@ -161,6 +162,35 @@ class ReflectionRuntimeTypedHashTest inherits QUnit::Test {
         assertThrows("TYPED-HASH-CREATE-ERROR", sub () { TypedHash::create(({"name": "a\0b", "type": ti},)); });
         assertThrows("TYPED-HASH-CREATE-ERROR", sub () { TypedHash::create((field("a", "int"),), "la\0bel"); });
         assertThrows("TYPED-HASH-CREATE-ERROR", sub () { TypedHash::create((field("a", "int"), field("a", "string"))); });
+    }
+
+    # a field name that is an inline short string (<= 6 bytes) with no string node behind it (#7062)
+    inlineShortFieldName() {
+        string name = shortName("float");
+        string other = shortName("float");
+        TypedHash th = TypedHash::create(({"name": name, "type": new Type("int")},), "Short");
+        assertEq(("float",), (map $1.getName(), th.getMembers()));
+        assertEq({"float": 1}, th.doCast({"float": 1}));
+        # a duplicate of an inline name is found
+        assertThrows("TYPED-HASH-CREATE-ERROR", sub () {
+            TypedHash::create(({"name": name, "type": new Type("int")}, {"name": other, "type": new Type("int")}));
+        });
+        # an inline name with a NUL byte is rejected
+        string bad = shortName("a");
+        bad += "\0";
+        assertThrows("TYPED-HASH-CREATE-ERROR", sub () { TypedHash::create(({"name": bad, "type": new Type("int")},)); });
+        # an empty name is rejected, and a name that is not a string
+        assertThrows("TYPED-HASH-CREATE-ERROR", sub () { TypedHash::create(({"name": "", "type": new Type("int")},)); });
+        assertThrows("TYPED-HASH-CREATE-ERROR", sub () { TypedHash::create(({"name": 2.5, "type": new Type("int")},)); });
+    }
+
+    #! returns the string as an inline short string where the build can make one
+    private static string shortName(string str) {
+%ifdef QoreDebug
+        return dbg_make_short_string(str);
+%else
+        return str;
+%endif
     }
 
     atomicRejection() {

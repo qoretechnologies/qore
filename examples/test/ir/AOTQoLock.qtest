@@ -8,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestInterpreter.qm
+%requires ../TestFifoGuard.qm
 %requires FsUtil
 %requires Util
 
@@ -110,11 +111,25 @@ class AOTQoLockTest inherits QUnit::Test {
     /** The case continues while the command runs and later waits for it on the queue, so it never sleeps and
         never polls for the command's end.
     */
-    private Queue runInBackground(string command) {
+    private Queue runInBackground(string command, *softlist<TestFifoGuard::FifoGuard> guards) {
         Queue q();
         background sub () {
-            int rc;
-            string output = backquote(command, \rc);
+            int rc = -1;
+            string output = "";
+            *string err;
+            on_exit {
+                string msg = err ?? sprintf("background command exited with rc=%d before opening FIFO: %s", rc,
+                    output);
+                foreach TestFifoGuard::FifoGuard g in (guards) {
+                    g.peerExited(msg);
+                }
+            }
+            try {
+                output = backquote(command, \rc);
+            } catch (hash<ExceptionInfo> ex) {
+                err = sprintf("%s: %s", ex.err, ex.desc);
+                output = err;
+            }
             q.push({"rc": rc, "output": output});
         }();
         return q;
@@ -180,23 +195,27 @@ class AOTQoLockTest inherits QUnit::Test {
         string trace = fifo(tmp, "trace");
         on_exit release(leave);
 
+        TestFifoGuard::FifoGuard inside_guard(inside);
+        TestFifoGuard::FifoGuard trace_guard(trace);
+
         # the holder stays in its critical section until the case writes a line to "leave"; it ends on the line, not on
         # the end of the FIFO, which a reader that waits in read(2) when the writer closes can miss on macOS (#8000)
         Queue holder = runInBackground(sprintf("%s %s %s /bin/sh -c %s 2>&1",
             q(qore_bin), q(lock_tool), q(lock),
             q(sprintf("echo A-enter-$QORE_QO_LOCK_WAITED >> %s; echo in > %s; read -r go < %s; "
-                "echo A-leave >> %s", log, inside, leave, log))));
+                "echo A-leave >> %s", log, inside, leave, log))), (inside_guard,));
         # the holder is inside its critical section
         {
-            ReadOnlyFile f(inside);
+            ReadOnlyFile f = inside_guard.openForRead();
             assertEq("in", readFifoLine(f));
         }
 
         # the waiter's trace goes to a FIFO
         Queue waiter = runInBackground(sprintf("QORE_QO_LOCK_TRACE=1 %s %s %s /bin/sh -c %s 2> %s",
             q(qore_bin), q(lock_tool), q(lock),
-            q(sprintf("echo B-enter-$QORE_QO_LOCK_WAITED >> %s; echo B-leave >> %s", log, log)), q(trace)));
-        ReadOnlyFile trace_reader(trace);
+            q(sprintf("echo B-enter-$QORE_QO_LOCK_WAITED >> %s; echo B-leave >> %s", log, log)), q(trace)),
+            (trace_guard,));
+        ReadOnlyFile trace_reader = trace_guard.openForRead();
         # the waiter found the lock held and is blocked on it
         assertEq("qore-qo-lock: waiting for " + lock, readFifoLine(trace_reader),
             "the waiter blocks on the held lock");
@@ -240,11 +259,15 @@ class AOTQoLockTest inherits QUnit::Test {
         # the command of the holder waits for a line on "hold" (not for its end: see testContendedSerialises())
         on_exit release(hold);
 
+        TestFifoGuard::FifoGuard trace_guard(trace);
+        TestFifoGuard::FifoGuard inside_guard(inside);
+
         # the shell's report that the holder was killed goes to the output of the shell, not to the test's
         Queue holder = runInBackground(sprintf("{ QORE_QO_LOCK_TRACE=1 %s %s %s /bin/sh -c %s 2> %s; } 2>&1",
             q(qore_bin), q(lock_tool), q(lock),
-            q(sprintf("echo held > %s; read -r go < %s", inside, hold)), q(trace)));
-        ReadOnlyFile trace_reader(trace);
+            q(sprintf("echo held > %s; read -r go < %s", inside, hold)), q(trace)),
+            (trace_guard, inside_guard));
+        ReadOnlyFile trace_reader = trace_guard.openForRead();
         *string line = readFifoLine(trace_reader);
         *list<*string> m = (line =~ x/^qore-qo-lock: locked .* pid ([0-9]+)$/);
         assertTrue(exists m[0], sprintf("the holder reports its pid: %y", line));
@@ -252,7 +275,7 @@ class AOTQoLockTest inherits QUnit::Test {
         # Wait for the holder to be inside its critical section before killing it;
         # killing it earlier would prove nothing about a held lock.
         {
-            ReadOnlyFile f(inside);
+            ReadOnlyFile f = inside_guard.openForRead();
             assertEq("held", readFifoLine(f));
         }
         # SIGKILL: no handler, no cleanup, nothing the process itself can do.
