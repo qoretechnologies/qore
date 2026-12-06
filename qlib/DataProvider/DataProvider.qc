@@ -2235,8 +2235,8 @@ if (action.data_provider_info) {
 
         @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs, also a trusted (governed) sandbox, cannot shut
         down the services: they are shared by every caller of the process, and the handlers are the host's code
-        @throw DATA-PROVIDER-CALLBACK-ERROR code that is restricted or acts for restricted code cannot shut down the
-        services
+        @throw DATA-PROVIDER-CALLBACK-ERROR code that is restricted or acts for restricted code and that no sandbox
+        governs (such as a method of a class that restricted code declared) cannot shut down the services
 
         @since DataProvider 3.0
     */
