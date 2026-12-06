@@ -2982,6 +2982,8 @@
       - a message can be logged as it is, with no formatting, with
         @ref Qore::Logger::Logger::logPreformatted() "Logger::logPreformatted()"
         (<a href="https://github.com/qoretechnologies/qore/issues/3420">issue 3420</a>)
+      - @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper" masks everything that it logs
+        (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
       - see @ref logger_v1_1 for all changes
 
     - @ref mailmessageintro "MailMessage" module
@@ -3118,6 +3120,10 @@
       - OAuth2 client credentials that trusted code supplies can be sealed into a client: they are used for its token
         requests but never given out (see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials";
         <a href="https://github.com/qoretechnologies/qore/issues/7248">issue 7248</a>)
+      - a client can mask secret URL path segments in its logs and exceptions
+        (@ref RestClient::RestClient::setUrlPathMask() "RestClient::setUrlPathMask()",
+        @ref RestClientIo::RestClientIo::setUrlPathMask() "RestClientIo::setUrlPathMask()";
+        <a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
       - see @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
