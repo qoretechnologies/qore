@@ -9058,6 +9058,7 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         table_resolve = new_table_resolve;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the table resolver registered with sqlutil_register_table_resolver(), if any
     /** @return the registered resolver or @ref nothing if none has been registered
 
@@ -9069,6 +9070,7 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         return table_resolve;
     }
 
+    # process-wide registry getter (qore#8245)
     #! A table resolver that caches the tables it resolves, keyed by connection and table name
     /** @par Example:
         @code{.py}

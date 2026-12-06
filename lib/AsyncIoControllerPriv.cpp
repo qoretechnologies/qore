@@ -9188,6 +9188,7 @@ void AsyncIoControllerPriv::setLogger(QoreObject* logger_obj, ExceptionSink* xsi
     }
 }
 
+// process-wide registry getter (qore#8245)
 QoreObject* AsyncIoControllerPriv::getLogger() const {
     AutoLocker al(m);
     if (!logger) {

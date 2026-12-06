@@ -250,6 +250,7 @@ public class VoyageRestClientBase {
             exists requests_per_minute || exists tokens_per_minute);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the process-wide REST client of a Voyage account
     /** Every embedder and reranker of the same account (endpoint host, port and API key), endpoint URL and
         default request and connection timeouts uses one

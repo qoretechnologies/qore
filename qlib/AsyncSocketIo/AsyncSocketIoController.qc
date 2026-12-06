@@ -469,6 +469,7 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         Qore::AsyncIoController::setLogger(logger: logger);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the logger that the methods of LoggerWrapper log through and change the level of
     /** The process-wide wrapper (see @ref getGlobalAsyncIoController()) has no logger for code that is sandboxed or
         acts for sandboxed code, which therefore can neither log through the logger that trusted code set nor change
@@ -663,6 +664,7 @@ int timer_id = controller.addTimerDelay(1s, sub () { checkConnection(); });
 
 }
 
+# process-wide registry getter (qore#8245)
 #! Returns the global async I/O controller singleton
 /** The Qore wrapper is created lazily on first access; the underlying C++ singleton
     is created and managed by libqore with \c autostop=True.
