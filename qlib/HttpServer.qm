@@ -3209,8 +3209,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                     # the listener may not be registered (it did not start, or the server is stopping); another error
                     # does not keep the other listener from stopping to accept connections
                     if (ex.err != "CONTROLLER-REMOVE-LISTENER-ERROR" && ex.err != "ASYNCSOCKETIO-CANCEL-ERROR") {
-                        logError("error refusing new connections on listener %d: %s: %s: %s", sl.getID(),
-                            get_ex_pos(ex), ex.err, ex.desc);
+                        # a logger that fails does not keep the other listener from refusing new connections (qore#8731)
+                        try {
+                            logError("error refusing new connections on listener %d: %s: %s: %s", sl.getID(),
+                                get_ex_pos(ex), ex.err, ex.desc);
+                        } catch () {
+                        }
                     }
                 }
             }
@@ -3271,8 +3275,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                     step.call();
                 } catch (hash<ExceptionInfo> ex) {
                     if (!silent) {
-                        logError("deleted listener %d: error %s: %s: %s: %s", id, step.action, get_ex_pos(ex),
-                            ex.err, ex.desc);
+                        # a logger that fails does not keep the other steps from being taken (qore#8731)
+                        try {
+                            logError("deleted listener %d: error %s: %s: %s: %s", id, step.action, get_ex_pos(ex),
+                                ex.err, ex.desc);
+                        } catch () {
+                        }
                     }
                 }
             }
@@ -3282,8 +3290,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 quic_l.stop(silent);
             } catch (hash<ExceptionInfo> ex) {
                 if (!silent) {
-                    logError("deleted listener %d: error stopping its QUIC listener: %s: %s: %s", id, get_ex_pos(ex),
-                        ex.err, ex.desc);
+                    # a logger that fails does not keep the other steps from being taken (qore#8731)
+                    try {
+                        logError("deleted listener %d: error stopping its QUIC listener: %s: %s: %s", id,
+                            get_ex_pos(ex), ex.err, ex.desc);
+                    } catch () {
+                    }
                 }
             }
         }
@@ -3291,13 +3303,21 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             end_threads();
         } catch (hash<ExceptionInfo> ex) {
             if (!silent) {
-                logError("deleted listener %d: error ending its connection threads: %s: %s: %s", id, get_ex_pos(ex),
-                    ex.err, ex.desc);
+                # a logger that fails does not keep the listener from being removed (qore#8731)
+                try {
+                    logError("deleted listener %d: error ending its connection threads: %s: %s: %s", id, get_ex_pos(ex),
+                        ex.err, ex.desc);
+                } catch () {
+                }
             }
         }
         listenerStoppedIntern(lid, lhash, address, name);
         if (!silent) {
-            log("deleted listener %d (%y) stopped", id, name);
+            # the stop has ended: a logger that fails does not keep it from being returned (qore#8731)
+            try {
+                log("deleted listener %d (%y) stopped", id, name);
+            } catch () {
+            }
         }
         return True;
     }
@@ -3484,8 +3504,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 # keep the listener's paired QUIC listener from being stopped below (qore#7690)
                 if (ex.err != "CONTROLLER-REMOVE-LISTENER-ERROR"
                         && ex.err != "ASYNCSOCKETIO-CANCEL-ERROR") {
-                    logError("error removing listener %s from the async I/O controller: %s: %s: %s", lid,
-                        get_ex_pos(ex), ex.err, ex.desc);
+                    # a logger that fails does not keep the listener from being removed from the server (qore#8731)
+                    try {
+                        logError("error removing listener %s from the async I/O controller: %s: %s: %s", lid,
+                            get_ex_pos(ex), ex.err, ex.desc);
+                    } catch () {
+                    }
                 }
             }
         }
@@ -3525,13 +3549,21 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 } catch (hash<ExceptionInfo> ex) {
                     # best effort: the QUIC listener, which accepts no new session since the stop of this listener
                     # started, is removed from the async I/O controller in any case (qore#7690)
-                    logError("error stopping QUIC listener %d of listener %s: %s: %s: %s", quic_lid, lid,
-                        get_ex_pos(ex), ex.err, ex.desc);
+                    # a logger that fails does not keep the QUIC listener from being removed (qore#8731)
+                    try {
+                        logError("error stopping QUIC listener %d of listener %s: %s: %s: %s", quic_lid, lid,
+                            get_ex_pos(ex), ex.err, ex.desc);
+                    } catch () {
+                    }
                     try {
                         removeAsyncListener(quic_l);
                     } catch (hash<ExceptionInfo> ex1) {
-                        logError("error removing QUIC listener %d from the async I/O controller: %s: %s: %s", quic_lid,
-                            get_ex_pos(ex1), ex1.err, ex1.desc);
+                        # a logger that fails does not keep the listener from being removed from the server (qore#8731)
+                        try {
+                            logError("error removing QUIC listener %d from the async I/O controller: %s: %s: %s",
+                                quic_lid, get_ex_pos(ex1), ex1.err, ex1.desc);
+                        } catch () {
+                        }
                     }
                 }
             }
@@ -3780,8 +3812,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             asyncIo.signalPersistentQueuesToClose();
             int remaining_ms = drain_timeout - (clock_get_monotonic_us() - drain_start_us) / 1000;
             if (remaining_ms <= 0 || !asyncIo.waitDrain(remaining_ms)) {
-                log("stop: the requests in progress did not finish in the drain timeout (%y); closing the connections "
-                    "that are left", drain_timeout);
+                # a logger that fails does not keep the stop from closing the connections (qore#8731)
+                try {
+                    log("stop: the requests in progress did not finish in the drain timeout (%y); closing the "
+                        "connections that are left", drain_timeout);
+                } catch () {
+                }
             }
         }
 
@@ -3794,9 +3830,21 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # callback decrements the counter.
         AsyncSocketIo::AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
         string ownerId = self.uniqueHash();
-        @debug(log("stop: calling cancelByOwner(%s)", ownerId));
+        # a logger that fails does not keep the stop from canceling the operations (qore#8731)
+        @debug {
+            try {
+                log("stop: calling cancelByOwner(%s)", ownerId);
+            } catch () {
+            }
+        }
         int canceled = ctrl.cancelByOwner(ownerId);
-        @debug(log("stop: cancelByOwner() canceled %d operations", canceled));
+        # a logger that fails does not keep the stop from going on (qore#8731)
+        @debug {
+            try {
+                log("stop: cancelByOwner() canceled %d operations", canceled);
+            } catch () {
+            }
+        }
 
         # Flush callbacks from the cancelByOwner above so that handler tasks
         # blocked in execAsyncPollOperation() are unblocked before we stop
@@ -3905,7 +3953,11 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             }
         }
         HttpListener::closeHandlerConnections(handlers, NOTHING, sub (string fmt, ...) {
-            logError("%s", vsprintf(fmt, argv));
+            # a logger that fails does not keep the other dedicated connections from being closed (qore#8731)
+            try {
+                logError("%s", vsprintf(fmt, argv));
+            } catch () {
+            }
         });
     }
 

@@ -2928,9 +2928,12 @@
         @ref HttpServer::HttpServerOptionInfo::request_query_log_masking "request_query_log_masking" selects
         (see @ref httpserverutil_query_log_masking;
         <a href="https://github.com/qoretechnologies/qore/issues/8627">issue 8627</a>)
-      - a logger that raises an exception on the message of a drain or a stop of the server or of a listener no
-        longer cuts the drain or stop off part-way (which left accepts and timers running and connections open): the
-        logger's error is ignored, and the drain or stop runs to completion
+      - a logger that raises an exception no longer cuts a drain or a stop of the server or of a listener off
+        part-way (which left accepts and timers running, connections and listening sockets open, persistent sessions
+        and delayed responses pending, and listeners listed, and made \c stop() raise the logger's error): the
+        messages of the drains and stops, their debug messages and the errors that they log are logged without letting
+        an error of the logger escape, and an error of the logger on the message that a listener was removed is no
+        longer reported as an error of the removal
         (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
       - see @ref http1_7 for all changes
 

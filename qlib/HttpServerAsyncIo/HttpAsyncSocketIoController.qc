@@ -1094,14 +1094,22 @@ public class HttpAsyncSocketIoController {
     private bool wakeSocketIfPresent(*AbstractPollableIoObjectBase sock, *string uh, string phase) {
         string id = uh ?? "<unknown>";
         if (!exists sock) {
-            log(LoggerLevel::DEBUG, "Skipping socket wake for %s during %s: no socket", id, phase);
+            # a logger that fails does not keep the drain from going on (qore#8731)
+            try {
+                log(LoggerLevel::DEBUG, "Skipping socket wake for %s during %s: no socket", id, phase);
+            } catch () {
+            }
             return False;
         }
         try {
             controller.wakeSocket(sock);
             return True;
         } catch () {
-            log(LoggerLevel::DEBUG, "Socket wake failed for %s during %s", id, phase);
+            # a logger that fails does not keep the drain from going on (qore#8731)
+            try {
+                log(LoggerLevel::DEBUG, "Socket wake failed for %s during %s", id, phase);
+            } catch () {
+            }
             return False;
         }
     }
@@ -1484,8 +1492,12 @@ public class HttpAsyncSocketIoController {
         } catch (hash<ExceptionInfo> ex) {
             # a connection that is gone already needs no drain
             if (ex.err =~ /^SOCKET-/) {
-                log(LoggerLevel::DEBUG, "Async HTTP drain: HTTP/2 connection closed already: %s: %s", ex.err,
-                    ex.desc);
+                # a logger that fails does not keep the drain from going on (qore#8731)
+                try {
+                    log(LoggerLevel::DEBUG, "Async HTTP drain: HTTP/2 connection closed already: %s: %s", ex.err,
+                        ex.desc);
+                } catch () {
+                }
             } else {
                 logShutdownException("starting the drain of an HTTP/2 connection", ex);
             }
@@ -2158,8 +2170,12 @@ public class HttpAsyncSocketIoController {
                     } catch (hash<ExceptionInfo> ex) {
                         # a connection that is gone already needs no GOAWAY
                         if (ex.err =~ /^SOCKET-/) {
-                            log(LoggerLevel::DEBUG, "Async HTTP shutdown: no HTTP/2 GOAWAY sent on a closed "
-                                "connection: %s: %s", ex.err, ex.desc);
+                            # a logger that fails does not keep the stop from closing the connections (qore#8731)
+                            try {
+                                log(LoggerLevel::DEBUG, "Async HTTP shutdown: no HTTP/2 GOAWAY sent on a closed "
+                                    "connection: %s: %s", ex.err, ex.desc);
+                            } catch () {
+                            }
                         } else {
                             HttpAsyncSocketIoController::logShutdownExceptionOf(self, "sending HTTP/2 GOAWAY", ex);
                         }
@@ -3592,11 +3608,19 @@ public class HttpAsyncSocketIoController {
     private:internal bool signalPersistentQueueIntern(string uh, *Queue close_ack, *object owner) {
         # a session is closed for an owner only if that owner registered it (qore#6921)
         if (owner && persistent_queues{uh} && persistent_queues{uh}.owner !== owner) {
-            log(LoggerLevel::DEBUG, "persistent queue %y not signalled: registered by another handler", uh);
+            # a logger that fails does not keep the result from being returned (qore#8731)
+            try {
+                log(LoggerLevel::DEBUG, "persistent queue %y not signalled: registered by another handler", uh);
+            } catch () {
+            }
             return False;
         }
         if (persistent_queues{uh}) {
-            log(LoggerLevel::DEBUG, "signalling persistent queue for closed connection: %y", uh);
+            # a logger that fails does not keep the session from being told to close (qore#8731)
+            try {
+                log(LoggerLevel::DEBUG, "signalling persistent queue for closed connection: %y", uh);
+            } catch () {
+            }
             persistent_queues{uh}.queue.push({
                 "type": "close",
                 "close_ack": close_ack,
@@ -3621,7 +3645,11 @@ public class HttpAsyncSocketIoController {
         AutoLock pqm_al(pqm_pin);
         foreach string key in (keys persistent_queues) {
             if (key.startsWith(prefix)) {
-                log(LoggerLevel::DEBUG, "signalling persistent queue for closed connection: %y", key);
+                # a logger that fails does not keep the session from being told to close (qore#8731)
+                try {
+                    log(LoggerLevel::DEBUG, "signalling persistent queue for closed connection: %y", key);
+                } catch () {
+                }
                 persistent_queues{key}.queue.push({"type": "close"});
             }
         }
@@ -4355,8 +4383,12 @@ public class HttpAsyncSocketIoController {
                 try {
                     cast<Http2PollOperation>(sop).sendShutdownGoaway();
                 } catch (hash<ExceptionInfo> ex) {
-                    log(LoggerLevel::DEBUG, "Async HTTP listener %y: no HTTP/2 GOAWAY sent: %s: %s", lhash, ex.err,
-                        ex.desc);
+                    # a logger that fails does not keep the connections from being closed (qore#8731)
+                    try {
+                        log(LoggerLevel::DEBUG, "Async HTTP listener %y: no HTTP/2 GOAWAY sent: %s: %s", lhash, ex.err,
+                            ex.desc);
+                    } catch () {
+                    }
                 }
             } else if (!(sop instanceof Http3ServerPollOperation)) {
                 continue;
@@ -4365,7 +4397,11 @@ public class HttpAsyncSocketIoController {
                 sop.abort();
             } catch (hash<ExceptionInfo> ex) {
                 # an operation that has ended already
-                log(LoggerLevel::DEBUG, "Async HTTP listener %y: abort: %s: %s", lhash, ex.err, ex.desc);
+                # a logger that fails does not keep the connections from being closed (qore#8731)
+                try {
+                    log(LoggerLevel::DEBUG, "Async HTTP listener %y: abort: %s: %s", lhash, ex.err, ex.desc);
+                } catch () {
+                }
             }
         }
         if (h3) {
@@ -4580,7 +4616,13 @@ public class HttpAsyncSocketIoController {
             }
         }
 
-        @debug(log(LoggerLevel::DEBUG, "removeListener: removing listener %s", lhash));
+        # a logger that fails does not keep the listener from being removed (qore#8731)
+        @debug {
+            try {
+                log(LoggerLevel::DEBUG, "removeListener: removing listener %s", lhash);
+            } catch () {
+            }
+        }
         # the listener is recorded as removed before its connections are taken below, under the lock that a
         # connection is registered with: a connection that is not in that snapshot is submitted after this, and
         # submitConnectionOpIntern() ends it (qore#5991)
@@ -4681,7 +4723,11 @@ public class HttpAsyncSocketIoController {
         cancelAcceptTimers(retry_timers);
         # released outside the lock: its destructor decrements the Counter of the listener's drain
         delete h3_token;
-        log(LoggerLevel::INFO, "Removed listener %y", lhash);
+        # the listener has been removed: an error of the logger is not reported as an error of the removal (qore#8731)
+        try {
+            log(LoggerLevel::INFO, "Removed listener %y", lhash);
+        } catch () {
+        }
     }
 
     #! Updates the SSL certificate and private key for the QUIC paired listener
@@ -7230,8 +7276,12 @@ public class HttpAsyncSocketIoController {
             try {
                 controller.cancelTimer(timer_id);
             } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "failed to cancel delayed response timer %d: %s: %s",
-                    timer_id, ex.err, ex.desc);
+                # a logger that fails does not keep the other delayed responses from being canceled (qore#8731)
+                try {
+                    log(LoggerLevel::ERROR, "failed to cancel delayed response timer %d: %s: %s",
+                        timer_id, ex.err, ex.desc);
+                } catch () {
+                }
             }
         }
         # waits for a timer callback that is running
@@ -7239,8 +7289,12 @@ public class HttpAsyncSocketIoController {
             try {
                 controller.flushCallbacksByOwner(getDelayedResponseOwner(owner));
             } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "failed to flush delayed response callbacks for %y: %s: %s",
-                    owner, ex.err, ex.desc);
+                # a logger that fails does not keep the other delayed responses from being canceled (qore#8731)
+                try {
+                    log(LoggerLevel::ERROR, "failed to flush delayed response callbacks for %y: %s: %s",
+                        owner, ex.err, ex.desc);
+                } catch () {
+                }
             }
         }
         foreach Socket sock in (sockets) {
@@ -7251,7 +7305,11 @@ public class HttpAsyncSocketIoController {
             try {
                 dispatchResponseSendResult(cinfo.target, cinfo.after_send, False);
             } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "failed to report a delayed response as not sent: %s: %s", ex.err, ex.desc);
+                # a logger that fails does not keep the other delayed responses from being reported (qore#8731)
+                try {
+                    log(LoggerLevel::ERROR, "failed to report a delayed response as not sent: %s: %s", ex.err, ex.desc);
+                } catch () {
+                }
             }
         }
     }
@@ -7782,7 +7840,11 @@ public class HttpAsyncSocketIoController {
             return;
         }
         if (result.canceled) {
-            log(LoggerLevel::DEBUG, "connection op canceled: %s state=%y", uh, orig_state);
+            # a logger that fails does not keep the connection from being removed and closed (qore#8731)
+            try {
+                log(LoggerLevel::DEBUG, "connection op canceled: %s state=%y", uh, orig_state);
+            } catch () {
+            }
             # Close the socket so the remote peer detects the disconnection
             *hash<HttpActiveConnectionInfo> cancel_cinfo;
             {
@@ -10018,7 +10080,11 @@ public class HttpAsyncSocketIoController {
         try {
             cb = cast<HttpSseStreamPollOperation>(op).takeCloseCallback();
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "cannot take the SSE close callback for %s: %s: %s", uh, ex.err, ex.desc);
+            # a logger that fails does not keep the connection's other stream from being ended (qore#8731)
+            try {
+                log(LoggerLevel::ERROR, "cannot take the SSE close callback for %s: %s: %s", uh, ex.err, ex.desc);
+            } catch () {
+            }
             return;
         }
         if (!cb) {
