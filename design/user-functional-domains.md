@@ -152,10 +152,11 @@ rest (class domain, builtins) is checked as before.
   modules that declare no domain.  The decision and the relief that follows it read the declared domains separately
   (`qore_program_private::getModuleTrustedDomainsForDecision()`): a call made while the Program declares none is not
   decided, and if the domains are applied before its options are checked, the relief applies to it, whatever code
-  made it.  A module's own Program gets its domains while its header is parsed, before any code runs in it; only a
-  Program container that a library module is loaded into (`Program::loadApplyToUserModule()`) could run code before,
-  and no host code can be parsed into the container before the load, so no path reaches the window.  The rule is a second line behind #7202 for Qore code, which runs in the Program
-  that compiled it (a class's methods in its source Program, closures and call references in their compiling
+  made it.  A module's own Program gets its domains while its header is parsed, before any code runs in it; a Program
+  container that a library module is loaded into (`Program::loadApplyToUserModule()`) can already run code, as the
+  comment of `getModuleTrustedDomainsForDecision()` says.  No host code can be parsed into the container before the
+  load, and no path to the window was found.  The rule is a second line behind #7202 for Qore code, which runs in the
+  Program that compiled it (a class's methods in its source Program, closures and call references in their compiling
   Program), so that the code of another Program reaches the module's Program only with the marker, and the
   restrictions of that code are refused by #7202 in any case.  Tests: `ut_module_trust_relieves_own_code_only()`
   (`run_unit_tests()`; the states, as both captures take them, the options taken before a call enters another Program,

@@ -6331,9 +6331,11 @@ static void ut_module_trust_relieves_own_code_only_cases(UnitTestCounters& c, Ex
         return o;
     };
 
-    // the override of a call of the module's code that keeps a restriction of the declared domain, as for a sandboxed
-    // caller with it (qore_set_module_call_runtime_po_override()): without a sandbox the module's code runs with the
-    // module's own options, which do not have the restriction once its domains are declared
+    // the override of a call of the module's code, made to keep a restriction of the declared domain: a synthetic
+    // state, as a real call of it takes the options of PO_NO_FILESYSTEM from the module's own Program (the override's
+    // replace mask, qore_set_module_call_runtime_po_override()), which does not have the restriction once its domains
+    // are declared; with it, what the checks allow depends on the decision alone, which reads the override's Program,
+    // mask and foreign-code marker and not its value (runtime_runs_library_own_code())
     auto restricted_module_call_override = [fs, lib]() -> QoreCallParseOptionsOverride {
         QoreCallParseOptionsOverride o = qore_get_module_call_runtime_po_override(lib, fs, lib);
         o.value = o.value | fs;
