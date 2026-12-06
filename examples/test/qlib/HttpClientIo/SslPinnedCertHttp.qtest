@@ -1,7 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-platform: macos - TLS certificate pinning of HTTP/1.1, HTTP/2, HTTP/3 (QUIC session tickets) and WebSocket client connections
+# test-platform: macos - TLS certificate pinning of HTTP/1.1, HTTP/2, HTTP/3 (QUIC session tickets and the peer certificate of a QUIC session) and WebSocket client connections
 # test-loopback: localhost - a pinned certificate is accepted for a host name that it is not issued for; the TLS servers listen on both loopback addresses with the same port
 
 %modern
@@ -22,6 +22,9 @@
 %requires ConnectionProvider
 %requires RestClient
 %requires RestClientIo
+%requires HttpClientDataProvider
+%requires FileLocationHandler
+%requires AsyncSocketIo
 %requires ../../TestCertificates.qm
 %requires ../../ServiceTlsTestPki.qm
 
@@ -104,6 +107,10 @@ class SslPinnedCertHttpTest inherits QUnit::Test {
         addTestCase("WebSocketClient", \webSocketTest());
         addTestCase("RestClient and RestClientIo", \restTest());
         addTestCase("HttpConnection and RestConnection", \connectionTest());
+        addTestCase("HttpClientDataProvider", \dataProviderTest());
+        addTestCase("HTTP and REST file locations, also of an HttpConnection", \fileLocationTest());
+        addTestCase("RestClientIo: the OAuth2 token client of the server's origin keeps the pin", \oauth2TokenTest());
+        addTestCase("QUIC: a pinned connection gives the certificate of the server", \quicPeerCertTest());
         set_return_value(main());
     }
 
@@ -436,5 +443,209 @@ class SslPinnedCertHttpTest inherits QUnit::Test {
             m.request(ep.trusted.url(), "GET", "/", NOTHING);
         }) ?? "", "HttpConnection::getAsync()");
         assertEq((), ep.trusted.takeProtocols());
+    }
+    #! Returns the error of a GET request of an HttpClientDataProvider, or NOTHING if it succeeds
+    private *string dataProvider(code make) {
+        try {
+            HttpClientDataProvider prov = make();
+            prov.getChildProviderEx("get").doRequest({"path": "/"});
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    dataProviderTest() {
+        # the options are integer numbers of milliseconds
+        hash<auto> base = {"connect_timeout": 10000, "timeout": 20000, "http_version": "1.1"};
+        # a data provider made from an HTTPClient keeps the client's pin
+        hash<auto> hc_opts = httpClientOpts(ep.other.url(), "1.1") + {"ssl_pinned_cert": pki.other_cert};
+        assertNothing(dataProvider(HttpClientDataProvider sub () {
+            return new HttpClientDataProvider(new HTTPClient(hc_opts + {"ssl_verify_cert": False}));
+        }), "HTTPClient, pinned");
+        assertRegex("pinned certificate", dataProvider(HttpClientDataProvider sub () {
+            return new HttpClientDataProvider(new HTTPClient(hc_opts + {"url": ep.trusted.url(),
+                "ssl_verify_cert": False}));
+        }) ?? "", "HTTPClient, ssl_verify_cert False, another one pinned");
+        assertEq(new SSLCertificate(pki.other_cert).getPEM(), HttpClientDataProviderBase::getOptionsFromClient(
+            new HTTPClient(hc_opts)).ssl_pinned_cert, "the options of the client have the pin");
+        # the constructor option: the pinned server is accepted, another one is refused, also with ssl_verify_cert
+        # False
+        assertNothing(dataProvider(HttpClientDataProvider sub () {
+            return new HttpClientDataProvider(base + {"url": ep.other.url(), "ssl_pinned_cert": pki.other_cert,
+                "ssl_verify_cert": False});
+        }), "options, pinned");
+        assertRegex("pinned certificate", dataProvider(HttpClientDataProvider sub () {
+            return new HttpClientDataProvider(base + {"url": ep.trusted.url(), "ssl_pinned_cert": pki.other_cert,
+                "ssl_verify_cert": False});
+        }) ?? "", "options, ssl_verify_cert False, another one pinned");
+        # without a verification setting, under the Tolerant process-wide mode
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        assertRegex("pinned certificate", dataProvider(HttpClientDataProvider sub () {
+            return new HttpClientDataProvider(base + {"url": ep.trusted.url(), "ssl_pinned_cert": pki.other_cert});
+        }) ?? "", "options, Tolerant, another one pinned");
+        assertRegex("pinned certificate", dataProvider(HttpClientDataProvider sub () {
+            return new HttpClientDataProvider(new HTTPClient(hc_opts + {"url": ep.trusted.url()}));
+        }) ?? "", "HTTPClient, Tolerant, another one pinned");
+        assertNothing(dataProvider(HttpClientDataProvider sub () {
+            return new HttpClientDataProvider(new HTTPClient(hc_opts));
+        }), "HTTPClient, Tolerant, pinned");
+        ep.trusted.takeProtocols();
+        ep.other.takeProtocols();
+    }
+
+    #! Returns the error of reading a file location with the given handler, or NOTHING if it succeeds
+    private *string readLocation(AbstractFileLocationHandler handler, string scheme, string location,
+            *hash<auto> opts) {
+        try {
+            handler.getTextFile(scheme, location, opts);
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            # the REST handler connects and reads the response, a JSON hash, which is not a text file
+            if (ex.err == "REST-DATA-ERROR") {
+                return NOTHING;
+            }
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    fileLocationTest() {
+        # the options are integer numbers of milliseconds
+        hash<auto> base = {"connect_timeout": 10000, "timeout": 20000, "http_version": "1.1"};
+        string other_loc = sprintf("localhost:%d/x", ep.other.port);
+        string trusted_loc = sprintf("localhost:%d/x", ep.trusted.port);
+        # an HTTP handler bound to an HTTPClient keeps the client's pin
+        hash<auto> hc_opts = httpClientOpts(ep.other.url(), "1.1") + {"ssl_pinned_cert": pki.other_cert,
+            "ssl_verify_cert": False};
+        assertNothing(readLocation(FileLocationHandler::getHttpHandlerForClient(new HTTPClient(hc_opts)), "https",
+            "/x"), "bound HTTPClient, pinned");
+        assertRegex("pinned certificate", readLocation(FileLocationHandler::getHttpHandlerForClient(
+            new HTTPClient(hc_opts + {"url": ep.trusted.url()})), "https", "/x") ?? "",
+            "bound HTTPClient, ssl_verify_cert False, another one pinned");
+
+        # the file locations of an HttpConnection (conn://) are read with the connection's pin
+        hash<auto> copts = base + {"ssl_pinned_cert": pki.other_cert, "ssl_verify_cert": False};
+        HttpConnection good("pin-loc", "pin-loc", ep.other.url(), {"monitor": False}, copts);
+        hash<auto> r = good.getFileLocationRedirect("x", False);
+        assertEq(pki.other_cert, r.opts.ssl_pinned_cert, "the redirect has the pin");
+        assertNothing(readLocation(FileLocationHandler::getHandler(r.scheme), r.scheme, r.location, r.opts),
+            "connection, pinned");
+        HttpConnection bad("pin-loc2", "pin-loc2", ep.trusted.url(), {"monitor": False}, copts);
+        r = bad.getFileLocationRedirect("x", False);
+        assertRegex("pinned certificate", readLocation(FileLocationHandler::getHandler(r.scheme), r.scheme,
+            r.location, r.opts) ?? "", "connection, ssl_verify_cert False, another one pinned");
+
+        foreach string scheme in (("https", "rests")) {
+            AbstractFileLocationHandler handler = FileLocationHandler::getHandler(scheme);
+            # the option is a location option of the handler
+            assertEq(pki.other_cert, FileLocationHandler::checkOptions(scheme + "://" + other_loc, handler,
+                base + {"ssl_pinned_cert": pki.other_cert}, True).ssl_pinned_cert,
+                scheme + ": the option is supported");
+            assertNothing(readLocation(handler, scheme, other_loc, base + {"ssl_pinned_cert": pki.other_cert,
+                "ssl_verify_cert": False}), scheme + ": pinned");
+            assertRegex("pinned certificate", readLocation(handler, scheme, trusted_loc, base
+                + {"ssl_pinned_cert": pki.other_cert, "ssl_verify_cert": False}) ?? "",
+                scheme + ": ssl_verify_cert False, another one pinned");
+        }
+
+        # without a verification setting, under the Tolerant process-wide mode
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        assertRegex("pinned certificate", readLocation(FileLocationHandler::getHandler("https"), "https",
+            trusted_loc, base + {"ssl_pinned_cert": pki.other_cert}) ?? "", "Tolerant, another one pinned");
+        HttpConnection bad2("pin-loc3", "pin-loc3", ep.trusted.url(), {"monitor": False},
+            base + {"ssl_pinned_cert": pki.other_cert});
+        r = bad2.getFileLocationRedirect("x", False);
+        assertRegex("pinned certificate", readLocation(FileLocationHandler::getHandler(r.scheme), r.scheme,
+            r.location, r.opts) ?? "", "connection, Tolerant, another one pinned");
+        assertRegex("pinned certificate", readLocation(FileLocationHandler::getHttpHandlerForClient(
+            new HTTPClient(httpClientOpts(ep.trusted.url(), "1.1") + {"ssl_pinned_cert": pki.other_cert})), "https",
+            "/x") ?? "", "bound HTTPClient, Tolerant, another one pinned");
+        ep.trusted.takeProtocols();
+        ep.other.takeProtocols();
+    }
+
+    #! Returns the error of a GET request with the client of the OAuth2 token request of a RestClientIo
+    private *string oauth2TokenClient(string url, string token_url, hash<auto> opts) {
+        try {
+            RestClientIo rest({"url": url, "connect_timeout": 10s, "timeout": 20s, "http_version": "1.1",
+                "oauth2_grant_type": "client_credentials", "oauth2_client_id": "id", "oauth2_client_secret": "secret",
+                "oauth2_token_url": token_url, "skip_login": True} + opts);
+            hash<auto> h = rest.startOAuth2PollRefreshToken();
+            RestClientIo token_client = h.rcio;
+            token_client.restDoRequest("GET", "/");
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    oauth2TokenTest() {
+        hash<auto> opts = {"ssl_pinned_cert": pki.other_cert, "ssl_verify_cert": False};
+        # a token endpoint of the server's origin, given by its path or by an absolute URL, is reached with the pin
+        foreach string ep_name in (("other", "trusted")) {
+            ProtocolEndpoint e = ep{ep_name};
+            # the client's URL has a path, which the origin of an absolute token URL does not have
+            foreach string token_url in (("/token", e.url() + "/token", e.url("LOCALHOST") + "/token")) {
+                *string err = oauth2TokenClient(e.url() + "/api", token_url, opts);
+                if (ep_name == "other") {
+                    assertNothing(err, "pinned, token URL " + token_url);
+                } else {
+                    assertRegex("pinned certificate", err ?? "",
+                        "ssl_verify_cert False, another one pinned, token URL " + token_url);
+                }
+            }
+        }
+        # also without a verification setting, under the Tolerant process-wide mode
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        assertRegex("pinned certificate", oauth2TokenClient(ep.trusted.url() + "/api", ep.trusted.url() + "/token",
+            {"ssl_pinned_cert": pki.other_cert}) ?? "", "Tolerant, another one pinned, absolute token URL");
+        # the pin is that of the client's server: a token endpoint of another origin (here another host name for the
+        # same server) is reached with the other TLS options only
+        assertNothing(oauth2TokenClient(ep.trusted.url() + "/api", ep.trusted.url("127.0.0.1") + "/token", opts),
+            "another origin: no pin");
+        ep.trusted.takeProtocols();
+        ep.other.takeProtocols();
+    }
+
+    #! Makes a QUIC connection with a pinned certificate; returns the certificate of the server or the error
+    private hash<auto> quicConnect(int port, SSLCertificate pin) {
+        AsyncSocketIo::AsyncSocketIoController ctrl(True);
+        ctrl.start();
+        on_exit ctrl.stop();
+        Socket sock();
+        sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        sock.setSslPinnedCertificate(pin);
+        AbstractPollOperation op = sock.startPollQuicConnect("127.0.0.1", port);
+        # the controller reports the client's change into "reading" (handshake and HTTP/3 setup done), and the end
+        # of the operation if it ends before
+        Queue<hash<SocketPollStateInfo>> states();
+        Queue q = ctrl.submit(<SocketPollOperationInfo>{
+            "sock": sock,
+            "spop": op,
+            "owner": "client",
+            "to": 20s,
+            "stateQueue": states,
+            "notifyStates": "reading",
+        });
+        # the operation's own timeout ends a stalled handshake; the bound of the wait is a hang guard only
+        hash<SocketPollStateInfo> event = states.get(60s);
+        if (event.done) {
+            hash<SocketPollResultInfo> result = q.get(60s);
+            return {"err": result.ex ? result.ex.err + ": " + result.ex.desc : sprintf("%y", result)};
+        }
+        return {"cert": sock.getQuicPeerCertificate(sock.getQuicSessionId())};
+    }
+
+    quicPeerCertTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("this build has no HTTP/3 support");
+        }
+        SSLCertificate other(pki.other_cert);
+        hash<auto> r = quicConnect(ep.other.port, other);
+        assertNothing(r.err, "pinned");
+        assertEq(other.getDER(), r.cert ? r.cert.getDER() : NOTHING, "the session gives the server's certificate");
+        r = quicConnect(ep.trusted.port, other);
+        assertRegex("pinned certificate", r.err ?? "", "another one pinned");
+        assertNothing(r.cert);
     }
 }
