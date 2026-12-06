@@ -392,6 +392,9 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
 
 
     @section filelocationhandler_v3_0 FileLocationHandler v3.0
+    - the \c ssl_verify_cert option of \c ftps:// locations; HTTP, REST and FTP locations that do not set it follow
+      the process-wide TLS verification mode (see set_global_tls_verify_mode(),
+      <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)
     - added @ref FileLocationHandler::FileLocationHandler::checkCallerLocation() "FileLocationHandler::checkCallerLocation()",
       which library code that uses a location that its caller gives calls first; it also refuses the code that a lent
       object was lent to, which the read and write methods do not refuse, and
