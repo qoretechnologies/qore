@@ -12,6 +12,7 @@
 %requires FsUtil
 %requires Util
 %requires cppapiuser
+%requires ../../TestInterpreter.qm
 
 %exec-class ScannerIncludeCloexecStdDescriptorTest
 
@@ -25,6 +26,7 @@
 class ScannerIncludeCloexecStdDescriptorTest inherits QUnit::Test {
     private {
         string tmp_dir;
+        bool has_python3 = False;
     }
 
     constructor() : Test("ScannerIncludeCloexecStdDescriptorTest", "1.0") {
@@ -40,6 +42,15 @@ class ScannerIncludeCloexecStdDescriptorTest inherits QUnit::Test {
 
     globalSetUp() {
         tmp_dir = make_tmp_dir("qore-8652-");
+        int rc;
+        backquote("command -v python3 >/dev/null 2>&1", \rc);
+        has_python3 = (rc == 0);
+    }
+
+    private requirePython3() {
+        if (!has_python3) {
+            testSkip("python3 is not available in PATH");
+        }
     }
 
     globalTearDown() {
@@ -139,7 +150,7 @@ class ScannerIncludeCloexecStdDescriptorTest inherits QUnit::Test {
         f.write(child_code);
         f.close();
 
-        string qore_bin = ENV.QORE_BINARY ?? QORE_ARGV[0];
+        string qore_bin = TestInterpreter::qore_interpreter();
         string err_file = tmp_dir + sprintf("/child_%s_%d.err", mode, closed_fd);
         string cmd = sprintf("%s -b %s </dev/null >/dev/null 2>%s",
             shQuote(qore_bin), shQuote(child_script), shQuote(err_file));
@@ -152,6 +163,7 @@ class ScannerIncludeCloexecStdDescriptorTest inherits QUnit::Test {
     }
 
     includeCloexecTest() {
+        requirePython3();
         string mod_name = "ProbeIncCloexec";
         string inc_path = writeSourceWithProbe("inc_cloexec.q", mod_name);
         string report_path = tmp_dir + "/report_inc_cloexec.txt";
@@ -168,6 +180,7 @@ class ScannerIncludeCloexecStdDescriptorTest inherits QUnit::Test {
     }
 
     includeClosedStdioTest() {
+        requirePython3();
         foreach int fd in (0, 1) {
             string mod_name = sprintf("ProbeIncStd%d", fd);
             string inc_path = writeSourceWithProbe(sprintf("inc_std_%d.q", fd), mod_name);
@@ -181,6 +194,7 @@ class ScannerIncludeCloexecStdDescriptorTest inherits QUnit::Test {
     }
 
     parseFileTest() {
+        requirePython3();
         foreach int fd in (0, 1) {
             string mod_name = sprintf("ProbeParseFileStd%d", fd);
             string outer_mod = sprintf("OuterParseFile%d", fd);
