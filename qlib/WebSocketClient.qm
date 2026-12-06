@@ -39,6 +39,7 @@
 %requires(reexport) Logger
 %requires AsyncSocketIo
 %requires HttpClientIo
+%requires HttpUtil
 %requires AsyncApi >= 1.0
 
 %requires yaml
@@ -5760,11 +5761,11 @@ ws.setEventQueue();
     private processExtensions(hash<auto> rh) {
         active_extensions = NOTHING;
         extension_rsv_mask = 0;
-        if (offered_extensions && rh."sec-websocket-extensions") {
-            list<hash<WsExtensionInfo>> server_exts = WebSocketExtensionRegistry::parseExtensionHeader(
-                rh."sec-websocket-extensions"
-            );
-            logDebug("Server accepted extensions: %y", rh."sec-websocket-extensions");
+        # a list field: several lines mean the same as one line with their values joined (RFC 9110 section 5.3)
+        *string exts = http_get_list_field(rh, "sec-websocket-extensions");
+        if (offered_extensions && exts) {
+            list<hash<WsExtensionInfo>> server_exts = WebSocketExtensionRegistry::parseExtensionHeader(exts);
+            logDebug("Server accepted extensions: %y", exts);
 
             # Match server's extensions with our offers and activate them
             active_extensions = ();

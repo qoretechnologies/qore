@@ -1,0 +1,301 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-platform: macos - HTTP/1.1 and HTTP/2 (TLS) connections and WebSocket connections of the async I/O controller
+# A field whose value is a comma-separated list that a request has more than once is received as a list of values,
+# one for each field line; RFC 9110 section 5.3 makes the lines equivalent to one line with the values joined with
+# commas.  The handlers of the server modules must give such a request the answer of the request with the joined line
+# (qore#8720), while the fields that frame a message (Content-Length and Transfer-Encoding) in several lines are
+# refused, never joined.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../.."
+%requires QUnit
+%requires json
+%requires Logger
+%requires Mime
+%requires FsUtil
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires McpServerHandler
+%requires A2aClient
+%requires A2aServerHandler
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerRepeatedFieldsHandlersTest
+
+#! a hang guard only
+const Timeout = 30s;
+
+class EchoConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
+    }
+
+    gotMessage(string msg) {
+        send("echo:" + msg);
+    }
+}
+
+class EchoHandler inherits WebSocketHandler {
+    constructor(*hash<auto> opts) : WebSocketHandler(NOTHING, opts) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new EchoConnection(self);
+    }
+}
+
+class HttpServerRepeatedFieldsHandlersTest inherits QUnit::Test {
+    public {
+        const ExtUri = "https://example.com/extensions/repeated/v1";
+        const OtherUri = "https://example.com/extensions/other/v1";
+    }
+
+    private {
+        TmpDir root;
+        HttpServer server;
+        A2aServerHandler a2a;
+        int port;
+        int ssl_port;
+    }
+
+    constructor() : Test("HttpServerRepeatedFieldsHandlersTest", "1.0", \ARGV) {
+        root = new TmpDir("repeated-fields-");
+        File f();
+        f.open2(root.path + DirSep + "file.txt", O_CREAT | O_TRUNC | O_WRONLY);
+        f.write("file contents");
+        f.close();
+
+        Logger logger("repeated-fields-handlers-test", LoggerLevel::getLevelInfo());
+        if (m_options.verbose > 2) {
+            logger.addAppender(new StdoutAppender());
+        }
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        server.setHandler("files", "files", NOTHING, new FileHandler(root.path, "files"));
+        server.setHandler("ws", "^ws", NOTHING, new EchoHandler({"extensions": ("permessage-deflate",)}));
+        server.setHandler("mcp", "^mcp", NOTHING, new McpServerHandler(logger, new PermissiveAuthenticator()));
+        a2a = new A2aServerHandler(logger, {
+            "name": "RepeatedAgent", "description": "repeated", "url": "http://127.0.0.1", "version": "1.0",
+            "capabilities": <A2aAgentCapabilities>{"streaming": True, "pushNotifications": False},
+            "defaultInputModes": ("text/plain",), "defaultOutputModes": ("text/plain",),
+            "skills": (<A2aAgentSkill>{"id": "s", "name": "S", "description": "s", "tags": ("t",)},),
+        });
+        a2a.registerExtension(<A2aAgentExtension>{"uri": ExtUri, "description": "a test extension"});
+        server.setHandler("a2a", "^a2a", NOTHING, a2a);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        ssl_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+
+        addTestCase("FileHandler: repeated If-None-Match", \testIfNoneMatch());
+        addTestCase("WebSocketHandler: repeated Sec-WebSocket-Extensions (HTTP/1.1)", \testWsExtensionsHttp1());
+        addTestCase("WebSocketHandler: repeated Sec-WebSocket-Extensions (HTTP/2)", \testWsExtensionsHttp2());
+        addTestCase("McpServerHandler: repeated Accept", \testMcpAccept());
+        addTestCase("A2aServerHandler: repeated Accept", \testA2aAccept());
+        addTestCase("A2aServerHandler: repeated A2A-Extensions", \testA2aExtensions());
+        addTestCase("Content-Length and Transfer-Encoding in several lines are refused", \testFramingFields());
+        set_return_value(main());
+    }
+
+    destructor() {
+        delete server;
+    }
+
+    #! returns the request head with the given field lines
+    private static string makeRequest(string method, string path, list<auto> lines) {
+        string req = sprintf("%s %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n", method, path);
+        foreach string line in (lines) {
+            req += line + "\r\n";
+        }
+        return req + "\r\n";
+    }
+
+    #! returns the field lines of a field with the given values
+    private static list<string> fieldLines(string name, list<auto> values) {
+        return map sprintf("%s: %s", name, $1), values;
+    }
+
+    #! sends a request on a new connection and returns the response head, and its body if it has a length
+    private hash<auto> sendRequest(string req) {
+        Socket s();
+        s.connect("127.0.0.1:" + port, Timeout);
+        on_exit s.close();
+        s.send(req);
+        hash<auto> hdr = s.readHTTPHeader(Timeout);
+        if (int(hdr."content-length")) {
+            hdr.body = s.recv(int(hdr."content-length"), Timeout);
+        }
+        return hdr;
+    }
+
+    #! sends the request with the field in several lines and in one line, and returns both responses
+    private list<hash<auto>> sendBoth(string method, string path, string name, list<auto> values,
+            list<string> other = ()) {
+        return (
+            sendRequest(makeRequest(method, path, fieldLines(name, values) + other)),
+            sendRequest(makeRequest(method, path, fieldLines(name, (values.join(", "),)) + other)),
+        );
+    }
+
+    testIfNoneMatch() {
+        HTTPClient hc({"url": "http://127.0.0.1:" + port, "timeout": Timeout});
+        on_exit hc.disconnect();
+        hash<auto> first = hc.send(NOTHING, "GET", "/files/file.txt");
+        assertEq(200, first.status_code);
+        string etag = first.etag;
+        assertTrue(etag.val(), "the response has an entity tag");
+
+        # an entity tag in any of the lines matches
+        foreach list<auto> values in (("\"other\"", etag), (etag, "\"other\"")) {
+            list<hash<auto>> r = sendBoth("GET", "/files/file.txt", "If-None-Match", values);
+            assertEq(304, r[0].status_code, sprintf("repeated %y", values));
+            assertEq(304, r[1].status_code, sprintf("joined %y", values));
+        }
+        # with the HTTP client's list value, which it sends in several lines
+        int code;
+        try {
+            code = hc.send(NOTHING, "GET", "/files/file.txt", {"If-None-Match": ("\"other\"", etag)}).status_code;
+        } catch (hash<ExceptionInfo> ex) {
+            code = ex.arg.status_code ?? -1;
+        }
+        assertEq(304, code, "the HTTP client's list value");
+        # no line matches
+        list<hash<auto>> r = sendBoth("GET", "/files/file.txt", "If-None-Match", ("\"a\"", "\"b\""));
+        assertEq(200, r[0].status_code);
+        assertEq("file contents", r[0].body);
+        assertEq(200, r[1].status_code);
+    }
+
+    #! returns the head of a WebSocket upgrade request with the given extension lines
+    private static string wsUpgrade(list<string> ext_lines) {
+        return makeRequest("GET", "/ws", (
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+            "Sec-WebSocket-Version: 13",
+        ) + ext_lines);
+    }
+
+    testWsExtensionsHttp1() {
+        # the offer of the second line is accepted, as in the joined line
+        foreach list<string> values in (("x-unknown", "permessage-deflate"), ("permessage-deflate", "x-unknown")) {
+            foreach bool repeat in ((True, False)) {
+                string lbl = sprintf("%s %y", repeat ? "repeated" : "joined", values);
+                Socket s();
+                s.connect("127.0.0.1:" + port, Timeout);
+                on_exit s.close();
+                s.send(wsUpgrade(fieldLines("Sec-WebSocket-Extensions", repeat ? values : (values.join(", "),))));
+                hash<auto> hdr = s.readHTTPHeader(Timeout);
+                assertEq(101, hdr.status_code, lbl);
+                assertRegex("^permessage-deflate", hdr."sec-websocket-extensions", lbl);
+            }
+        }
+    }
+
+    testWsExtensionsHttp2() {
+        # offers that the handler does not support: the connection is opened without an extension
+        Queue msgs();
+        WebSocketClient wsc(sub (*data msg) {
+            if (exists msg) {
+                msgs.push(msg);
+            }
+        }, {
+            "url": "wss://127.0.0.1:" + ssl_port + "/ws",
+            "http_version": "2.0",
+            "ssl_verify_cert": False,
+            "timeout": Timeout,
+            "headers": {"Sec-WebSocket-Extensions": ("x-unknown-a", "x-unknown-b")},
+        });
+        on_exit {
+            try {
+                wsc.disconnect();
+            } catch () {
+            }
+        }
+        wsc.connect();
+        assertTrue(wsc.isHttp2(), "an HTTP/2 connection");
+        wsc.send("hello");
+        assertEq("echo:hello", msgs.get(Timeout));
+    }
+
+    testMcpAccept() {
+        # no SSE media type in any line: the GET request is refused as the joined line is
+        list<hash<auto>> r = sendBoth("GET", "/mcp", "Accept", (MimeTypeJson, MimeTypeHtml));
+        assertEq(405, r[1].status_code, "joined");
+        assertEq(r[1].status_code, r[0].status_code, "repeated");
+        assertEq(r[1].body, r[0].body, "repeated");
+
+        # the SSE media type in the second line: the stream is opened
+        foreach bool repeat in ((True, False)) {
+            Socket s();
+            s.connect("127.0.0.1:" + port, Timeout);
+            on_exit s.close();
+            s.send(makeRequest("GET", "/mcp", fieldLines("Accept", repeat
+                ? (MimeTypeJson, MimeTypeSse)
+                : (MimeTypeJson + ", " + MimeTypeSse,))));
+            hash<auto> hdr = s.readHTTPHeader(Timeout);
+            assertEq(200, hdr.status_code, repeat ? "repeated" : "joined");
+            assertRegex("^" + MimeTypeSse, hdr."content-type", repeat ? "repeated" : "joined");
+        }
+    }
+
+    testA2aAccept() {
+        # no SSE media type in any line: the GET request gets the answer of the joined line
+        list<hash<auto>> r = sendBoth("GET", "/a2a", "Accept", (MimeTypeJson, MimeTypeHtml));
+        assertNeq(500, r[1].status_code, "joined");
+        assertEq(r[1].status_code, r[0].status_code, "repeated");
+        assertEq(r[1].body, r[0].body, "repeated");
+    }
+
+    testA2aExtensions() {
+        HTTPClient hc({"url": "http://127.0.0.1:" + port, "timeout": Timeout});
+        on_exit hc.disconnect();
+        hash<auto> req = {"jsonrpc": "2.0", "method": "tasks/get", "id": 1, "params": {"id": "nope"}};
+        # the supported extension in either line is activated and echoed
+        foreach list<string> values in ((OtherUri, ExtUri), (ExtUri, OtherUri)) {
+            hash<auto> resp = hc.send(make_json(req), "POST", "/a2a", {
+                "Content-Type": MimeTypeJson,
+                A2aExtensionsHeader: values,
+            });
+            assertEq(200, resp.status_code, sprintf("%y", values));
+            assertEq(ExtUri, resp{A2aExtensionsHeader.lwr()}, sprintf("%y", values));
+            assertTrue(parse_json(resp.body).hasKey("error"), "the call itself runs");
+        }
+    }
+
+    testFramingFields() {
+        # a request with one of these heads is refused and its connection closed, so that no request is read from
+        # its body
+        list<list<string>> heads = (
+            ("Content-Length: 5", "Content-Length: 5"),
+            ("Content-Length: 0", "Content-Length: 41"),
+            ("Content-Length: 0, 41",),
+            ("Transfer-Encoding: gzip", "Transfer-Encoding: chunked", "Content-Length: 41"),
+            ("Transfer-Encoding: chunked", "Transfer-Encoding: chunked"),
+        );
+        string smuggled = "GET /files/file.txt HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+        foreach list<string> lines in (heads) {
+            Socket s();
+            s.connect("127.0.0.1:" + port, Timeout);
+            on_exit s.close();
+            string req = sprintf("POST /files/file.txt HTTP/1.1\r\nHost: 127.0.0.1\r\n%s\r\n",
+                (map $1 + "\r\n", lines).join(""));
+            s.send(req + "0\r\n\r\n" + smuggled);
+            hash<auto> hdr = s.readHTTPHeader(Timeout);
+            assertEq(400, hdr.status_code, sprintf("%y", lines));
+            if (int(hdr."content-length")) {
+                s.recv(int(hdr."content-length"), Timeout);
+            }
+            # the request in the body gets no response: the connection is closed
+            assertThrows("SOCKET-CLOSED", \s.readHTTPHeader(), (Timeout,), sprintf("%y", lines));
+        }
+    }
+}
