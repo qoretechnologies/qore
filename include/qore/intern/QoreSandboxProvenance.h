@@ -68,6 +68,8 @@ public:
         uint64_t retired = 0;
         //! the retired rule sets not freed at the end of the call
         uint64_t pending = 0;
+        //! the number of retired rule sets that starts a reclamation pass
+        uint64_t batch = 0;
     };
 
     //! for the tests: holds a read of the file-system and the network rules of @p sm while @p change runs (qore#8727)

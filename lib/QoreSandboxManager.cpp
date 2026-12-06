@@ -168,8 +168,9 @@ QoreNeverDestroyed<QoreSandboxRulesReclaimForkHandler> sandbox_rules_reclaim_for
 /** The set stays valid while this object lives, also when a change replaces it: a check applies one consistent set,
     and a check that began before a change completes with the rules from before it.  The read takes no lock; only if
     the calling thread's record of the reclamation domain cannot be allocated does it read under the lock of the
-    policy's changes, which keeps the set from being replaced (and so retired) while it is read; no code reads a
-    policy within a read of the same policy or changes it within one, so that lock is never taken twice by a thread
+    policy's changes, which keeps the set from being replaced (and so retired) while it is read.  No check reads a
+    policy within a read of the same policy or changes it within one, so that lock is never taken twice by a thread;
+    the only nested reads (QoreSandboxComposition::dbgHeldRuleRead()) refuse the fallback
 */
 template <typename Rules>
 class DLLLOCAL QoreSandboxRulesRead {
@@ -206,8 +207,8 @@ private:
 };
 
 //! changes the rule set of a policy: copies the current set, applies @p change to the copy and publishes it
-/** @p change returns 0 to publish the copy, or -1 to keep the current set (an error raised in its exception sink);
-    an exception thrown by it (std::bad_alloc) also keeps the current set.  Changes of one policy are serialized by
+/** @p change returns 0 to publish the copy, or nonzero to keep the current set; an exception thrown by it
+    (std::bad_alloc) also keeps the current set.  Changes of one policy are serialized by
     @p change_lock; the replaced set is retired after the lock is released, and freed once no check can read it
 
     @return the value of @p change
@@ -2842,7 +2843,8 @@ QoreSandboxManager* QoreSandboxManager::copy() const {
 }
 
 QoreSandboxManager* QoreSandboxManager::createLockdown() {
-    QoreSandboxManager* sm = new QoreSandboxManager();
+    // released if a change below throws (std::bad_alloc)
+    SimpleRefHolder<QoreSandboxManager> sm(new QoreSandboxManager());
 
     // No filesystem access - leave empty allow list
     sm->fs_mgr.setDefaultPolicy(false);
@@ -2863,11 +2865,12 @@ QoreSandboxManager* QoreSandboxManager::createLockdown() {
     // 10MB of data
     sm->setMemoryLimit(10 * 1024 * 1024);
 
-    return sm;
+    return sm.release();
 }
 
 QoreSandboxManager* QoreSandboxManager::createWebSafe() {
-    QoreSandboxManager* sm = new QoreSandboxManager();
+    // released if a change below throws (std::bad_alloc)
+    SimpleRefHolder<QoreSandboxManager> sm(new QoreSandboxManager());
 
     // No filesystem access
     sm->fs_mgr.setDefaultPolicy(false);
@@ -2889,7 +2892,7 @@ QoreSandboxManager* QoreSandboxManager::createWebSafe() {
     // 100MB of data
     sm->setMemoryLimit(100 * 1024 * 1024);
 
-    return sm;
+    return sm.release();
 }
 
 //------------------------------------------------------------------------------
@@ -3770,9 +3773,10 @@ int QoreSandboxComposition::dbgHeldRuleRead(QoreSandboxManager& sm, const std::f
         return -1;
     }
     std::vector<std::string> paths = fs->denied_paths;
-    size_t ranges = net->denied_ranges.size();
+    std::vector<CIDRRange> ranges = net->denied_ranges;
     info.held_paths_before = paths.size();
-    info.held_ranges_before = ranges;
+    info.held_ranges_before = ranges.size();
+    info.batch = QoreSandboxRulesReclaimer::reclaimBatch();
     QoreSandboxRulesReclaimer::Stats before = QoreSandboxRulesReclaimer::getStats();
     change();
     QoreSandboxRulesReclaimer::Stats after = QoreSandboxRulesReclaimer::getStats();
@@ -3780,7 +3784,9 @@ int QoreSandboxComposition::dbgHeldRuleRead(QoreSandboxManager& sm, const std::f
     info.pending = after.pending;
     info.held_paths_after = fs->denied_paths.size();
     info.held_ranges_after = net->denied_ranges.size();
-    info.held_intact = fs->denied_paths == paths && net->denied_ranges.size() == ranges;
+    // CIDRRange is trivially copyable, so the copies have the bytes of the held ranges
+    info.held_intact = fs->denied_paths == paths && net->denied_ranges.size() == ranges.size()
+        && (ranges.empty() || !memcmp(net->denied_ranges.data(), ranges.data(), ranges.size() * sizeof(CIDRRange)));
     info.new_paths = sm.fs_mgr.priv->read()->denied_paths.size();
     info.new_ranges = sm.net_mgr.priv->read()->denied_ranges.size();
     return 0;

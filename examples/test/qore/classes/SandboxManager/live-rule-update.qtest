@@ -247,10 +247,20 @@ string sub open_file(File f, string path) {
 
     #! a read held across more changes than a reclamation batch keeps its rule sets, and they are not freed
     heldReadTest() {
+%ifndef QoreDebug
+        testSkip("dbg_sandbox_held_rule_read() is only registered in a debug build of the Qore library");
+%endif
+%ifdef QoreDebug
         SandboxManager sm = allowAll();
         sm.addFilesystemDeniedPath("/qore-8727-held/0");
         sm.addNetworkDeniedIPRange("192.0.2.1/32");
-        int changes = 40;
+        # the batch size of the reclamation domain, from a call that changes nothing
+        int batch = dbg_sandbox_held_rule_read(sm, sub () {}).batch;
+        assertGt(0, batch);
+        # more changes than a batch, so that a reclamation pass runs while the read is held; an even number, as each
+        # step makes two changes
+        int changes = (batch / 2 + 4) * 2;
+        assertGt(batch, changes);
         hash<auto> h = dbg_sandbox_held_rule_read(sm, sub () {
             for (int i = 1; i <= changes / 2; ++i) {
                 sm.addFilesystemDeniedPath("/qore-8727-held/" + i);
@@ -267,6 +277,7 @@ string sub open_file(File f, string path) {
         assertEq(changes, h.retired);
         # none of the sets retired while the read was held was freed, though a reclamation pass ran
         assertGe(changes, h.pending);
+%endif
     }
 
     #! races one call that adds several denied ranges against checks of the first and the last of them
@@ -348,7 +359,6 @@ string sub open_file(File f, string path) {
             }();
             ++count;
         }
-        # the readers not started do not count themselves
         started.waitForZero();
         change();
         changing.dec();

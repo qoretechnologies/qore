@@ -32011,7 +32011,8 @@ static QoreValue f_dbg_sandbox_unresolve_program(const QoreListNode* params, Run
 /** Returns a hash with the denied paths and ranges that the held reads see before (\c held_paths_before,
     \c held_ranges_before) and after the call (\c held_paths_after, \c held_ranges_after), those of a new read after
     the call (\c new_paths, \c new_ranges), \c held_intact (the held sets kept their contents), \c retired (the
-    rule sets retired during the call) and \c pending (the retired sets not freed at its end)
+    rule sets retired during the call), \c pending (the retired sets not freed at its end) and \c batch (the number
+    of retired sets that starts a reclamation pass)
 */
 static QoreValue f_dbg_sandbox_held_rule_read(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     const QoreObject* smobj = get_param_value(params, 0).get<const QoreObject>();
@@ -32041,6 +32042,7 @@ static QoreValue f_dbg_sandbox_held_rule_read(const QoreListNode* params, Runtim
     h->setKeyValue("held_intact", info.held_intact, xsink);
     h->setKeyValue("retired", static_cast<int64>(info.retired), xsink);
     h->setKeyValue("pending", static_cast<int64>(info.pending), xsink);
+    h->setKeyValue("batch", static_cast<int64>(info.batch), xsink);
     return h.release();
 }
 
@@ -53077,11 +53079,11 @@ void init_debug_functions(QoreNamespace& qns) {
         hashTypeInfo, 1, hashTypeInfo, QORE_PARAM_NO_ARG, "plan");
     qns.addBuiltinVariant("dbg_standard_refill_last", f_dbg_standard_refill_last, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         listTypeInfo);
-    // no functional domain: it does no I/O and changes nothing, so that sandboxed code whose uncontrolled APIs are
-    // refused (its policy cannot be resolved) can still describe a capture of its sandbox
     qns.addBuiltinVariant("dbg_sandbox_held_rule_read", f_dbg_sandbox_held_rule_read, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 2, QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm", codeTypeInfo,
         QORE_PARAM_NO_ARG, "call");
+    // no functional domain: it does no I/O and changes nothing, so that sandboxed code whose uncontrolled APIs are
+    // refused (its policy cannot be resolved) can still describe a capture of its sandbox
     qns.addBuiltinVariant("dbg_sandbox_capture_policy", f_dbg_sandbox_capture_policy, QCF_NO_FLAGS,
         QDOM_DEFAULT, hashTypeInfo);
     qns.addBuiltinVariant("dbg_sandbox_unresolve_program", f_dbg_sandbox_unresolve_program, QCF_NO_FLAGS,

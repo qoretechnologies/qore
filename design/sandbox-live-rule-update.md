@@ -21,8 +21,8 @@ published set is never changed: the checks of the rules (`checkRules()`, `isDeni
   current set with acquire ordering.  The set stays valid while the read object lives, also if a change replaces it,
   so a check applies one consistent set from its start to its end, and a check that began before a change completes
   with the rules from before it.  A check that reads several fields (`checkConnect()`, `checkBind()`,
-  `checkHostname()`, `getConfiguration()`) takes one read object for all of them.  The read takes no lock.  Read
-  section is entered within another read of the same policy.
+  `checkHostname()`, `getConfiguration()`) takes one read object for all of them.  The read takes no lock.  No check
+  enters a read section within another read of the same policy.
 - **Changes.** `priv->change(F)` (`qore_sandbox_change_rules()`) allocates a `Retirement` first, then, under the
   policy's `rules_lock`, copies the current set, applies the change to the copy and publishes the copy with release
   ordering; after the lock is released, it retires the replaced set, which the reclaimer frees once no read section
@@ -50,8 +50,9 @@ method dispatch cache do (include/qore/intern/QoreAOTMethodDispatchReclaim.h).
 
 If the calling thread's record of the reclamation domain cannot be allocated, the `ReadGuard` is not entered; the read
 then takes the policy's `rules_lock` for its lifetime, which keeps the set from being replaced, and so retired, while
-it is read.  No code reads a policy within a read of the same policy or changes a policy within a read of it, so the
-lock is never taken twice by one thread.
+it is read.  No check reads a policy within a read of the same policy, and no code changes a policy within a read of
+it, so the lock is never taken twice by one thread.  The debug hook `QoreSandboxComposition::dbgHeldRuleRead()` reads
+within its reads and changes the policy while it holds them; it refuses to run if its reads fall back to the lock.
 
 ## Cost of a change
 
@@ -66,7 +67,8 @@ The fork handler `sandbox_rules_reclaim` (`QFLR_LEAF`) holds the domain's lock a
 (`forkPrepare()`/`forkParent()`/`forkChild()`), so a child never inherits it locked.  The `rules_lock` of a policy is
 not held across `fork()`: a child forked while another thread of the parent was in a change of a policy inherits that
 lock held, and a change of that policy in the child waits forever, as do the other per-manager locks of a sandbox
-manager (its `domain_lock`).  Checks in the child are not affected, as they take no lock.
+manager (its `domain_lock`).  Checks in the child are not affected unless their thread's record cannot be
+allocated, as only the fallback read takes the lock.
 
 ## What is not covered
 
@@ -83,4 +85,4 @@ other (each check sees every rule added before the newest that an earlier check 
 when the threads overlap; the deterministic case uses the debug hook `dbg_sandbox_held_rule_read()`
 (`QoreSandboxComposition::dbgHeldRuleRead()`), which holds a read of both rule sets while a call makes more changes
 than a reclamation batch: the held sets keep their contents, a new read sees the changes, and none of the sets retired
-during the call is freed while the read is held.
+during the call is freed while the read is held (a debug build only: the hook is registered only with `DEBUG`).
