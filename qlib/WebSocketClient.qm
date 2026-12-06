@@ -354,8 +354,8 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_5 v2.5
-    - an exception of the \c raw_callback is logged and its frame is skipped; the frames received with it are
-      delivered at once; before, they waited until more data arrived
+    - an exception of the \c raw_callback is logged and its frame is skipped; the other frames received with it are
+      delivered
       (<a href="https://github.com/qoretechnologies/qore/issues/8735">issue 8735</a>)
     - the client honors \c ssl_verify_cert @ref True "True" (and \c ssl_verify_mode), \c ssl_ca_file,
       \c ssl_ca_path and \c ssl_trust_store on every protocol, as @ref restclientiointro "RestClientIo" does
