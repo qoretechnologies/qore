@@ -6255,14 +6255,63 @@ static void ut_module_trust_relieves_own_code_only_cases(UnitTestCounters& c, Ex
         runtime_get_call_caller_parse_options(code_pgm);
         return code_pgm;
     };
+    // the Program of the code running now as the capture that a call makes takes it
+    // (runtime_take_call_caller_parse_options(), lib/Function.cpp); outside a callback made on behalf of a Program
+    // (QoreCallbackCallerHelper), which the take consumes, it takes nothing else
+    auto take_caller_code_pgm = []() -> const QoreProgram* {
+        const QoreProgram* code_pgm = nullptr;
+        runtime_take_call_caller_parse_options(code_pgm);
+        return code_pgm;
+    };
     // true if the restriction of the declared domain is relieved for the code running now; the checks that take the
     // calling code's Program from the current Program (variants found by argument types, fixed by the caller, listed
-    // for a call) decide it as the capture does (runtime_caller_code_program())
-    auto relieved = [&c, fs, lib, &caller_code_pgm]() -> bool {
+    // for a call) decide it as the capture does (runtime_caller_code_program()), and so does the capture that a call
+    // takes
+    auto relieved = [&c, fs, lib, &caller_code_pgm, &take_caller_code_pgm]() -> bool {
         const QoreProgram* code_pgm = caller_code_pgm();
         UT_ASSERT(c, runtime_caller_code_program(lib) == code_pgm, "module relief: the Program of the calling code "
             "taken from the current Program is decided as the capture decides it");
+        UT_ASSERT(c, take_caller_code_pgm() == code_pgm, "module relief: the capture that a call takes decides the "
+            "Program of the calling code as the capture that it reads");
         return !qore_relieve_module_declared_domains(fs, code_pgm).hasAny(fs);
+    };
+    // the three checks that take the calling code's Program from the current Program (qore#8634), with a builtin
+    // function of the declared domain while the current options have its restriction: the variants listed for a call
+    // (QoreFunction::runtimeGetCallVariants()), the variant found by argument types (QoreFunction::runtimeFindVariant(),
+    // checked by QoreFunction::checkVariantDomain()) and the variant fixed by the caller
+    // (qore_check_fixed_call_variant_domains()); \a own: the code running now is the module's own code
+    const QoreFunction* is_file = reinterpret_cast<const QoreFunction*>(lib->findFunction("is_file"));
+    UT_ASSERT(c, is_file, "module relief: is_file() is found in the module's Program");
+    const AbstractQoreFunctionVariant* is_file_v = nullptr;
+    if (is_file) {
+        // the module's Program has no filesystem restriction of its own once it declares the domain
+        is_file_v = is_file->runtimeFindVariant(&xsink, type_vec_t{stringTypeInfo}, nullptr);
+        UT_ASSERT(c, is_file_v && !xsink, "module relief: is_file(string) is found for the module's own code");
+        xsink.clear();
+    }
+    auto check_sites = [&c, fs, lib, is_file, is_file_v](bool own, const char* state) {
+        if (!is_file || !is_file_v) {
+            return;
+        }
+        const QoreParseOptions po = runtime_get_parse_options();
+        UT_ASSERT(c, po.hasAny(fs), (std::string("module relief: the current options have the restriction: ")
+            + state).c_str());
+        ReferenceHolder<QoreListNode> l(is_file->runtimeGetCallVariants(), nullptr);
+        UT_ASSERT(c, own == (l && !l->empty()), (std::string("module relief: the variants listed for a call: ")
+            + state).c_str());
+        ExceptionSink vxsink;
+        const AbstractQoreFunctionVariant* v = is_file->runtimeFindVariant(&vxsink, type_vec_t{stringTypeInfo},
+            nullptr);
+        UT_ASSERT(c, own == (v != nullptr), (std::string("module relief: the variant found by argument types: ")
+            + state).c_str());
+        UT_ASSERT(c, own == !vxsink, (std::string("module relief: the variant found by argument types raises "
+            "no exception only for the module's own code: ") + state).c_str());
+        vxsink.clear();
+        int rc = qore_check_fixed_call_variant_domains(is_file, is_file_v, po, po, lib, lib, &vxsink);
+        UT_ASSERT(c, own == !rc, (std::string("module relief: the variant fixed by the caller: ") + state).c_str());
+        UT_ASSERT(c, own == !vxsink, (std::string("module relief: the variant fixed by the caller raises no "
+            "exception only for the module's own code: ") + state).c_str());
+        vxsink.clear();
     };
     UT_ASSERT(c, runtime_caller_code_program(host) == host, "module relief: a Program whose module declares no domain "
         "is the calling code's Program as it is");
@@ -6282,6 +6331,14 @@ static void ut_module_trust_relieves_own_code_only_cases(UnitTestCounters& c, Ex
         return o;
     };
 
+    // the override of a call of the module's code that keeps a restriction of the declared domain, as for a sandboxed
+    // caller with it (qore_set_module_call_runtime_po_override()): without a sandbox the module's code runs with the
+    // module's own options, which do not have the restriction once its domains are declared
+    auto restricted_module_call_override = [fs, lib]() -> QoreCallParseOptionsOverride {
+        QoreCallParseOptionsOverride o = qore_get_module_call_runtime_po_override(lib, fs, lib);
+        o.value = o.value | fs;
+        return o;
+    };
     UT_ASSERT(c, relieved(), "module relief: the module's own code is relieved");
     {
         // the code of the restricted Program runs in the module's Program, as a call of a user variant of a class
@@ -6317,7 +6374,18 @@ static void ut_module_trust_relieves_own_code_only_cases(UnitTestCounters& c, Ex
         // the restrictions of the foreign code as a call of it sets them
         RuntimeParseOptionsOverrideHelper foreign_po(foreign_call_override(restricted));
         UT_ASSERT(c, caller_code_pgm() == nullptr, "module relief: foreign code has no own Program as a caller");
+        UT_ASSERT(c, take_caller_code_pgm() == nullptr, "module relief: foreign code has no own Program as the "
+            "caller that a call takes");
         UT_ASSERT(c, !relieved(), "module relief: foreign code with its restrictions is not relieved");
+        check_sites(false, "foreign code with its restrictions");
+        {
+            // that code calls the module's code, whose own override has the restriction of its caller
+            RuntimeParseOptionsOverrideHelper module_po(restricted_module_call_override());
+            UT_ASSERT(c, take_caller_code_pgm() == lib, "module relief: the module's code that foreign code calls "
+                "is the caller that a call takes");
+            check_sites(true, "the module's code called by foreign code with its restrictions");
+        }
+        check_sites(false, "foreign code with its restrictions, after the module's code returned");
     }
     {
         // the module's own code makes a call that enters another Program and sets its override before the
@@ -6342,11 +6410,16 @@ static void ut_module_trust_relieves_own_code_only_cases(UnitTestCounters& c, Ex
         other.value = fs;
         RuntimeParseOptionsOverrideHelper other_po(other);
         UT_ASSERT(c, !relieved(), "module relief: the options of another override are not relieved");
+        check_sites(false, "another override");
         {
             // a call of the module's code in it sets the module's own override: relieved
             RuntimeParseOptionsOverrideHelper module_po(qore_get_module_call_runtime_po_override(lib, fs, lib));
             UT_ASSERT(c, relieved(), "module relief: the module's code called under another override is "
                 "relieved");
+        }
+        {
+            RuntimeParseOptionsOverrideHelper module_po(restricted_module_call_override());
+            check_sites(true, "the module's code called under another override");
         }
         UT_ASSERT(c, !relieved(), "module relief: not relieved again under the other override");
     }
@@ -6365,6 +6438,7 @@ static void ut_module_trust_relieves_own_code_only_cases(UnitTestCounters& c, Ex
         {
             QoreReflectionCallCheckHelper check(*caller, lib);
             UT_ASSERT(c, !relieved(), "module relief: a reflection call check's override is not relieved");
+            check_sites(false, "a reflection call check");
         }
         UT_ASSERT(c, relieved(), "module relief: relieved again once the reflection call check has been left");
     }
