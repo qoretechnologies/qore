@@ -549,7 +549,9 @@ enum HTTP3Mode : int {
     A TLS client connection without the name of a target host (for example over a UNIX domain socket, or on a
     connection accepted from a peer) cannot verify the host name of the peer, and with
     @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict" it is refused with a \c SOCKET-SSL-ERROR exception unless it
-    sets verification itself.
+    sets verification itself.  Such a connection that sets @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" explicitly
+    (with @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()", for example) is not refused: it verifies
+    only the certificate chain of the peer, as before %Qore 3.0.
 
     @since %Qore 3.0
 */

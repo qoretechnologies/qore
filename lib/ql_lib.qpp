@@ -2289,7 +2289,8 @@ set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
     @param mode the TLS verification mode:
     - @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict" (default): the certificate chain and the host name of the peer
       are verified, and a connection fails with an exception if they are not valid; a TLS client connection without
-      the name of a target host (such as over a UNIX domain socket) is refused
+      the name of a target host (such as over a UNIX domain socket) that does not set verification itself is refused
+      with a \c SOCKET-SSL-ERROR exception, as the host name cannot be verified
     - @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant": the behavior of %Qore before 3.0; the peer is not verified
       unless the connection asks for verification
 
@@ -2301,6 +2302,13 @@ set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
     the client classes of the user modules that take the \c ssl_verify_cert option.  An explicit setting of a
     connection always takes precedence over the process-wide mode, in either direction.  Server connections are not
     affected.
+
+    A connection without a target host name that sets verification explicitly (for example
+    @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" with
+    @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" before @ref Qore::Socket::connectUNIXSSL() "Socket::connectUNIXSSL()")
+    is not refused: it verifies only the certificate chain of the peer, as before %Qore 3.0, since there is no host
+    name to check; the refusal applies only to verification that comes from
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict".
 
     The mode is read when a connection is set up; it has no effect on connections that are already established.
     The setting is atomic and can be changed and read in any thread.

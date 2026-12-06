@@ -18,7 +18,8 @@
 #! Tests the process-wide TLS verification mode of Socket client connections (qore#8721)
 /** With the default TlsVerifyMode::Strict, a TLS client connection that does not set verification itself verifies the
     certificate chain and the host name of the server and fails if they are not valid, and a connection without a
-    target host name is refused; with TlsVerifyMode::Tolerant such a connection does not verify the server.  An
+    target host name is refused (one that sets SSL_VERIFY_PEER explicitly verifies only the certificate chain); with
+    TlsVerifyMode::Tolerant such a connection does not verify the server.  An
     explicit setting of the socket wins in either direction under either mode.  Server connections are not affected.
 */
 class GlobalTlsVerifyModeTest inherits QUnit::Test {
@@ -44,7 +45,8 @@ class GlobalTlsVerifyModeTest inherits QUnit::Test {
         addTestCase("Tolerant: an unset client does not verify", \tolerantTest());
         addTestCase("Tolerant: an explicit opt-in wins", \tolerantOptInTest());
         addTestCase("resetSslVerifyMode() and isSslVerifyModeSet()", \resetTest());
-        addTestCase("Strict: a connection without a target host name is refused", \noTargetTest());
+        addTestCase("without a target host name: Strict refuses an unset client, an explicit SSL_VERIFY_PEER "
+            "verifies the chain only", \noTargetTest());
         addTestCase("an established connection is not affected by a change of the mode", \establishedTest());
         addTestCase("the server side is not affected", \serverTest());
         addTestCase("PO_NO_PROCESS_CONTROL refuses the setter", \processControlTest());
@@ -206,6 +208,33 @@ class GlobalTlsVerifyModeTest inherits QUnit::Test {
         assertEq(NOTHING, r.err, "explicit opt-out: " + r.desc);
         r = unix_connect(sub (Socket c) { c.acceptAllCertificates(); });
         assertEq(NOTHING, r.err, "acceptAllCertificates(): " + r.desc);
+
+        # an explicit SSL_VERIFY_PEER without a target host name verifies only the certificate chain: the refusal
+        # applies only to verification that comes from the process-wide Strict mode
+        foreach TlsVerifyMode mode in (TlsVerifyMode::Strict, TlsVerifyMode::Tolerant) {
+            set_global_tls_verify_mode(mode);
+            # a trusted chain is accepted, also for a certificate of another host name (other.invalid)
+            foreach string cert_kind in ("localhost", "other") {
+                r = unix_connect(sub (Socket c) {
+                    c.setSslVerifyMode(SSL_VERIFY_PEER);
+                    c.setSslCaLocations(pki.ca_file);
+                });
+                assertEq(NOTHING, r.err, sprintf("%y: explicit SSL_VERIFY_PEER, trusted chain (%s certificate): %s",
+                    mode, cert_kind, r.desc));
+                if (cert_kind == "localhost") {
+                    # serve the certificate of another host name for the next round
+                    server.setCertificate(pki.other_cert);
+                    server.setPrivateKey(pki.other_key);
+                }
+            }
+            server.setCertificate(pki.localhost_cert);
+            server.setPrivateKey(pki.localhost_key);
+            # an untrusted chain is refused by the verification of the chain, not for the missing host name
+            r = unix_connect(sub (Socket c) { c.setSslVerifyMode(SSL_VERIFY_PEER); });
+            assertEq("SOCKET-SSL-ERROR", r.err, sprintf("%y: explicit SSL_VERIFY_PEER, untrusted chain", mode));
+            assertRegex("verify error", r.desc ?? "");
+            assertFalse((r.desc ?? "") =~ /no target host name/, r.desc);
+        }
 
         set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
         r = unix_connect();

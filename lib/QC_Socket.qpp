@@ -4142,6 +4142,15 @@ sock.connectUNIXSSL("/tmp/socket"); @endcode
     @par Events:
     @ref EVENT_CONNECTING, @ref EVENT_CONNECTED, @ref EVENT_START_SSL, @ref EVENT_SSL_ESTABLISHED
 
+    @par TLS Verification
+    The connection has no target host name, so the host name of the server cannot be verified: a socket that does not
+    set verification itself is refused with a \c SOCKET-SSL-ERROR exception under the process-wide
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict" (the default; see set_global_tls_verify_mode()); with
+    @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" set with
+    @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()", only the certificate chain of the server is
+    verified, and with @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" or
+    @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()", the server is not verified
+
     @param path The socket will try to connect to a UNIX domain socket file on the local filesystem with the given name
     @param socket_type The type of socket; see @ref socket_type_constants; typically @ref SOCK_STREAM for TCP sockets
     @param protocol The protocol number for the socket (if not sure leave this 0)
@@ -7607,6 +7616,12 @@ sock.setSslVerifyMode(SSL_VERIFY_PEER|SSL_VERIFY_FAIL_IF_NO_PEER_CERT);
     the TLS client connections of the socket; a socket that does not set a mode follows the process-wide mode, which
     verifies the certificate and host name of the server by default (since %Qore 3.0); see
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()"
+
+    A TLS client connection without a target host name (for example with
+    @ref Qore::Socket::connectUNIXSSL() "Socket::connectUNIXSSL()") cannot verify the host name of the server: with
+    @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" set with this method, it verifies only the certificate chain of the
+    server, while a socket that does not set a mode is refused under the process-wide
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict" with a \c SOCKET-SSL-ERROR exception
 
     @param mode the SSL verfication mode, see @ref ssl_mode_constants for more information
 
