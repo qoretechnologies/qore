@@ -21,9 +21,16 @@
 
 #! Aligning partitioned PostgreSQL tables whose partitions have catalog rows derived from the partitioned table
 /** PostgreSQL records a foreign constraint that references a partitioned table once more for each partition of the
-    referenced table (qore#8773); these rows are not foreign constraints of the table
+    referenced table (qore#8773), and clones the triggers of a partitioned table to its partitions with the same
+    names (qore#8775); neither may be described as a constraint or trigger column of the partitioned table
 */
 class PgsqlPartitionAlignmentTest inherits QUnit::Test {
+    public {
+        #! the source of the trigger function, as PostgreSQL returns it
+        const TriggerFunctionSource = "returns trigger language plpgsql as $function$ begin return new; end "
+            "$function$";
+    }
+
     constructor() : Test("PgsqlPartitionAlignmentTest", "1.0", \ARGV) {
         addTestCase("an unchanged partitioned table with a foreign constraint referencing a partitioned table is "
             "aligned without SQL (qore#8773)", \unchangedForeignConstraint());
@@ -31,6 +38,12 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             "(qore#8773)", \changedForeignConstraint());
         addTestCase("the foreign constraints of a partition are its own and the ones it inherits (qore#8773)",
             \partitionForeignConstraints());
+        addTestCase("an unchanged UPDATE OF trigger of a partitioned table is aligned without SQL (qore#8775)",
+            \unchangedPartitionedTrigger());
+        addTestCase("a changed column list of an UPDATE OF trigger of a partitioned table is aligned (qore#8775)",
+            \changedPartitionedTrigger());
+        addTestCase("UPDATE OF triggers of the same name on unrelated tables keep their own columns (qore#8775)",
+            \unrelatedSameNamedTriggers());
         set_return_value(main());
     }
 
@@ -64,7 +77,7 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "PgsqlPartitionAlignment");
         Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
         # the partitioned tables of these tests need PostgreSQL 12 or later: foreign constraints that reference a
-        # partitioned table
+        # partitioned table, and row triggers on partitioned tables
         if (ds.getServerVersion() < 120000) {
             testSkip(sprintf("PostgreSQL %d does not support the partitioned tables of the test",
                 ds.getServerVersion()));
@@ -210,5 +223,95 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
 
         PgsqlTable p2(ds, "pa_src_p2");
         assertEq(("fk_pa_src_ref",), p2.getForeignConstraints().keys());
+    }
+
+    #! Creates the partitioned table pa_trg with two partitions and a trigger on it that PostgreSQL clones to them
+    private static createPartitionedTrigger(Datasource ds) {
+        ds.execRaw("create function pa_tf() " + TriggerFunctionSource);
+        ds.execRaw("create table pa_trg (id integer not null, c1 integer, c2 integer, c3 integer) "
+            "partition by range (id)");
+        ds.execRaw("create table pa_trg_p1 partition of pa_trg for values from (0) to (10)");
+        ds.execRaw("create table pa_trg_p2 partition of pa_trg for values from (10) to (20)");
+        ds.execRaw("create trigger pa_trg_upd before update of c3, c1, c2 on pa_trg for each row execute function "
+            "pa_tf()");
+    }
+
+    #! Returns the description of pa_trg with the trigger's columns
+    private static hash<auto> trgDescription(string columns) {
+        return {
+            "columns": {
+                "id": {"native_type": "integer", "notnull": True},
+                "c1": {"native_type": "integer"},
+                "c2": {"native_type": "integer"},
+                "c3": {"native_type": "integer"},
+            },
+            "partition_strategy": {"method": "range", "columns": ("id",)},
+            "partitions": {
+                "pa_trg_p1": {"bound_from": 0, "bound_to": 10},
+                "pa_trg_p2": {"bound_from": 10, "bound_to": 20},
+            },
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "pa_trg_upd": sprintf("before update of %s on pa_trg for each row execute function pa_tf()",
+                    columns),
+            },
+        };
+    }
+
+    #! Returns the columns of the trigger in its description, as they follow "update of"
+    private static *string getTriggerColumns(Datasource ds, string table, string trigger) {
+        return ((new PgsqlTable(ds, table)).getTriggers(){trigger}.src =~ x/update of (.*) on /)[0];
+    }
+
+    #! The triggers that a partitioned table's trigger is cloned to have its name, and their columns are not its
+    unchangedPartitionedTrigger() {
+        Datasource ds = datasource();
+        on_exit ds.rollback();
+        createPartitionedTrigger(ds);
+        # the trigger and its clones on the partitions
+        assertEq(3, ds.selectRow("select count(*) as c from pg_catalog.pg_trigger where tgname = 'pa_trg_upd'").c);
+
+        assertEq("c3, c1, c2", getTriggerColumns(ds, "pa_trg", "pa_trg_upd"), "the order of the trigger's list");
+        assertEq("c3, c1, c2", getTriggerColumns(ds, "pa_trg_p1", "pa_trg_upd"));
+        assertEq((), preview(ds, "pa_trg", trgDescription("c3, c1, c2")));
+    }
+
+    #! A trigger whose columns differ from the template's is created again with the template's columns
+    changedPartitionedTrigger() {
+        Datasource ds = datasource();
+        on_exit ds.rollback();
+        createPartitionedTrigger(ds);
+
+        list<auto> sql = preview(ds, "pa_trg", trgDescription("c1, c2"));
+        assertEq(2, sql.size(), sprintf("%y", sql));
+        assertRegex("^drop trigger (if exists )?pa_trg_upd on ", sql[0]);
+        assertRegex("^create trigger pa_trg_upd before update of c1, c2 on ", sql[1]);
+        run(ds, sql);
+        assertEq("c1, c2", getTriggerColumns(ds, "pa_trg", "pa_trg_upd"));
+        assertEq("c1, c2", getTriggerColumns(ds, "pa_trg_p2", "pa_trg_upd"));
+        assertEq((), preview(ds, "pa_trg", trgDescription("c1, c2")));
+    }
+
+    #! Tables that are not related can have triggers of the same name in a schema
+    unrelatedSameNamedTriggers() {
+        Datasource ds = datasource();
+        on_exit ds.rollback();
+        ds.execRaw("create function pa_tf() " + TriggerFunctionSource);
+        ds.execRaw("create table pa_u1 (id integer not null, a integer, b integer)");
+        ds.execRaw("create table pa_u2 (id integer not null, x integer, y integer, z integer)");
+        ds.execRaw("create trigger pa_same before update of b, a on pa_u1 for each row execute function pa_tf()");
+        ds.execRaw("create trigger pa_same before update of z on pa_u2 for each row execute function pa_tf()");
+
+        assertEq("b, a", getTriggerColumns(ds, "pa_u1", "pa_same"));
+        assertEq("z", getTriggerColumns(ds, "pa_u2", "pa_same"));
+        assertEq((), preview(ds, "pa_u1", {
+            "columns": {
+                "id": {"native_type": "integer", "notnull": True},
+                "a": {"native_type": "integer"},
+                "b": {"native_type": "integer"},
+            },
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {"pa_same": "before update of b, a on pa_u1 for each row execute function pa_tf()"},
+        }));
     }
 }

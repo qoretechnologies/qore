@@ -3610,6 +3610,10 @@
       PostgreSQL adds for the referenced partitions (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19")
       (<a href="https://github.com/qoretechnologies/qore/issues/8773">issue 8773</a>)
 
+    - a PostgreSQL <tt>UPDATE OF</tt> trigger was described with the columns of every trigger of its name in the
+      schema, such as its clones on partitions (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8775">issue 8775</a>)
+
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
       rejected (<a href="https://github.com/qoretechnologies/qore/issues/8610">issue 8610</a>)

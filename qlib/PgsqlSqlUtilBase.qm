@@ -247,6 +247,10 @@ $function$
       unchanged table dropped them; a partition is still described with the foreign constraints declared on it and
       the ones it inherits from its partitioned table
       (<a href="https://github.com/qoretechnologies/qore/issues/8773">issue 8773</a>)
+    - fixed the column list of an <tt>UPDATE OF</tt> trigger, which was read for every trigger of its name in the
+      schema, so that the triggers that PostgreSQL clones to the partitions of a partitioned table, or triggers of
+      the same name on other tables, added their columns to it and aligning an unchanged table created it again
+      (<a href="https://github.com/qoretechnologies/qore/issues/8775">issue 8775</a>)
     - implemented the \c "nowait" and \c "skip_locked" modes of the SqlUtil
       @ref select_option_lock_wait "lock_wait" select option (PostgreSQL 9.5 and later), and the
       classification of the lock-not-available error (SQLSTATE \c 55P03), also with the \c jdbc driver
@@ -6092,13 +6096,19 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 continue;
             }
 
-            # issue #3466: get any column restrictions
-            *hash<auto> cols = ds.select("select * from information_schema.triggered_update_columns where "
-                "event_object_schema = %v and trigger_name = %v", schema, row.trigger_name);
+            # issue #3466: get any column restrictions, in the order of the trigger's column list; a trigger name is
+            # unique only on its table, so the trigger is read from this table: reading it by its schema and name
+            # merged the columns of the triggers of that name on every table of the schema, such as the triggers
+            # that a partitioned table's trigger is cloned to on its partitions (qore#8775)
+            *hash<auto> cols = ds.select("select a.attname from (select t.tgrelid, t.tgattr, "
+                "pg_catalog.generate_subscripts(t.tgattr, 1) as pos from pg_catalog.pg_trigger t "
+                "where t.tgrelid = %v::regclass and t.tgname = %v) ta "
+                "join pg_catalog.pg_attribute a on a.attrelid = ta.tgrelid and a.attnum = ta.tgattr[ta.pos] "
+                "order by ta.pos", getSqlName(), row.trigger_name);
             string src = sprintf("%s %s", row.action_timing, row.event_manipulation);
-            if (cols.event_object_column) {
+            if (cols.attname) {
                 src += " of ";
-                src += foldl $1 + ", " + $2, cols.event_object_column;
+                src += foldl $1 + ", " + $2, cols.attname;
             }
             src += sprintf(" on %s for each %s %s", getSqlTableName(), row.action_orientation,
                 row.action_statement);
