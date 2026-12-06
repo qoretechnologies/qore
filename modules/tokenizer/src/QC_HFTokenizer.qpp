@@ -298,6 +298,18 @@ int HFTokenizer::getPadTokenId() [flags=CONSTANT] {
     return tok->getPadTokenId();
 }
 
+//! Returns the number of special tokens added by the post-processor
+/** Matches HuggingFace \c Tokenizer.num_special_tokens_to_add(is_pair).
+
+    @param is_pair if \c True, returns the count for a sequence pair; otherwise for a single sequence (default: \c False)
+    @return the number of special tokens added by the post-processor (0 if no post-processor is configured)
+
+    @since tokenizer 1.2
+*/
+int HFTokenizer::numAddedTokens(softbool is_pair = False) [flags=CONSTANT] {
+    return tok->numAddedTokens(is_pair);
+}
+
 //! Encodes pre-tokenized word list (skips normalization and pre-tokenization)
 /** @param words list of pre-tokenized words to encode
     @param options optional hash with the same options as encodeAdvanced
