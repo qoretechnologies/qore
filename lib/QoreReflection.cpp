@@ -1324,31 +1324,6 @@ QoreReflectionCallCheckHelper::QoreReflectionCallCheckHelper(const QoreReflectio
     priv = p.release();
 }
 
-QoreReflectionLentCallHelper::QoreReflectionLentCallHelper(const QoreReflectionCaller& caller, QoreProgram* target,
-        ExceptionSink* xsink) {
-    // priv holds the target Program of the record pushed onto the thread's lent Program records, which the destructor
-    // pops, or nullptr if no record was made
-    // a call of code of the caller's own Program is not lent
-    if (!target || target == caller.getProgram()) {
-        return;
-    }
-    // the record is decided in the caller's context, as Program::callFunction() decides it, before the call enters
-    // the Program (qore#8670); the helper fails closed (raises) if the record cannot be made, and makes none when the
-    // caller may read external information, or in a process where no Program ever had a restriction
-    QoreLentProgramInfoHelper lent_info(target, xsink);
-    if (*xsink) {
-        return;
-    }
-    // the Program of the record, kept as the private data: no allocation is made for the call
-    priv = const_cast<QoreProgram*>(lent_info.release());
-}
-
-QoreReflectionLentCallHelper::~QoreReflectionLentCallHelper() {
-    if (priv) {
-        QoreLentProgramInfoHelper::popRecord(static_cast<const QoreProgram*>(priv));
-    }
-}
-
 QoreReflectionCallCheckHelper::~QoreReflectionCallCheckHelper() {
     QoreReflectionCallCheckPriv* p = static_cast<QoreReflectionCallCheckPriv*>(priv);
     if (p->restore_rc) {

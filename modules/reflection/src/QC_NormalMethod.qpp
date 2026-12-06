@@ -42,12 +42,6 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue NormalMethod_call_VoVV_impl(Lexi
         return QoreValue();
     }
     // get read access to program object
-    // a call into another Program is recorded as a lent Program call in the caller's context, before the
-    // Program is entered, as Program::callFunction() records it (qore#8670)
-    QoreReflectionLentCallHelper lent_call(caller, m->pgm, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
     QoreExternalProgramContextHelper tch(xsink, m->pgm);
     if (*xsink) {
         return QoreValue();
@@ -97,12 +91,6 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue NormalMethod_callArgs_VoC15_soft
         return QoreValue();
     }
     // get read access to program object
-    // a call into another Program is recorded as a lent Program call in the caller's context, before the
-    // Program is entered, as Program::callFunction() records it (qore#8670)
-    QoreReflectionLentCallHelper lent_call(caller, m->pgm, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
     QoreExternalProgramContextHelper tch(xsink, m->pgm);
     if (*xsink) {
         return QoreValue();

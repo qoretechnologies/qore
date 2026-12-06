@@ -1160,8 +1160,8 @@ private:
     restriction override (QoreReflectionCaller::getCallRestrictionOverride()), so the functional domain of a builtin method variant selected for
     the arguments of a call made through reflection is checked against the caller and the target Program.
 
-    A call that runs code of another Program is also recorded as a lent Program call with QoreReflectionLentCallHelper,
-    which must be created before the call enters the Program.
+    A call that runs code of another Program is also recorded as a lent Program call by the entry into the Program
+    (QoreExternalProgramContextHelper), which must be created before the call runs code there.
 
     @since %Qore 3.0
 */
@@ -1190,56 +1190,6 @@ private:
 
     QoreReflectionCallCheckHelper(const QoreReflectionCallCheckHelper&) = delete;
     QoreReflectionCallCheckHelper& operator=(const QoreReflectionCallCheckHelper&) = delete;
-};
-
-//! the library provides QoreReflectionLentCallHelper
-#define QORE_HAS_REFLECTION_LENT_CALL_HELPER 1
-
-//! Records a call that runs code of another Program through reflection as a lent Program call while the object exists
-/** A call through the reflection API that runs code of \a target, when \a target is not the caller's Program, is
-    recorded as a call of the same code with Program::callFunction() or another call method of a Program object is:
-    while the call runs, the code of \a target answers for the caller to the questions of external information that
-    code asks about its caller (the user, the environment, the caller's temporary directory) as it answers them in a
-    call with Program::callFunction().
-
-    The record is decided in the context of the calling code, so the object must be created before the reflection
-    call enters \a target (QoreExternalProgramContextHelper), and destroyed after the call returns.
-
-    @par Example
-    @code{.cpp}
-// the privileges of the calling code, captured before switching to the target Program
-QoreReflectionCaller caller;
-QoreReflectionLentCallHelper lent_call(caller, pgm, xsink);
-if (*xsink) {
-    return QoreValue();
-}
-QoreExternalProgramContextHelper tch(xsink, pgm);
-if (*xsink) {
-    return QoreValue();
-}
-    @endcode
-
-    @since %Qore 3.0 (check @ref QORE_HAS_REFLECTION_LENT_CALL_HELPER)
-*/
-class DLLEXPORT QoreReflectionLentCallHelper {
-public:
-    //! Records the call of code of \a target on behalf of \a caller, if \a target is not the caller's Program
-    /** @param caller the calling code, captured before the call enters \a target
-        @param target the Program whose code the call runs; nullptr records nothing
-        @param xsink raises an exception if the call could not be recorded (no memory could be allocated): the call
-        must then be refused
-    */
-    DLLEXPORT QoreReflectionLentCallHelper(const QoreReflectionCaller& caller, QoreProgram* target,
-            ExceptionSink* xsink);
-
-    //! Removes the record of the call, if it was made
-    DLLEXPORT ~QoreReflectionLentCallHelper();
-
-private:
-    void* priv = nullptr;
-
-    QoreReflectionLentCallHelper(const QoreReflectionLentCallHelper&) = delete;
-    QoreReflectionLentCallHelper& operator=(const QoreReflectionLentCallHelper&) = delete;
 };
 
 #endif

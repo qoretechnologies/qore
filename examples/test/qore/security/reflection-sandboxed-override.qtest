@@ -33,7 +33,14 @@
       calls of Class, the default value of a member, and the casts of a typed hash), answers the questions of external
       information for the restricted caller, as a call with Program::callFunction() has it answer (qore#7678): before
       qore#8670, the reflection call was not recorded as a lent Program call, and the code read the user and the
-      environment and gave no temporary directory of the caller
+      environment and gave no temporary directory of the caller.  The record is made in the library, by the entry
+      into the Program (QoreExternalProgramContextHelper), not by the reflection module, which makes none of its own
+    - the same calls made by RsoM's code on a thread and in a timer that RsoM starts (\c thread-* and
+      \c module-timer-* cases), where no Program of the caller is on the stack: the reflection call is recorded as a
+      lent Program call with a borrower that is not known, as the direct call is; before the fix of the review of
+      qore#8670, the call Program context of the reflection object's method (its Program, the helper Program) was
+      taken for the caller, the call was taken for one of the helper Program's own code, and its code read the user
+      and the environment
     - a timer that the helper Program's code adds in the call, and one that the reflection API adds directly with the
       builtin method of the helper Program, run with the caller's restrictions; the second carries the restrictions
       of the sandboxed caller that the reflection call keeps without a module Program (the assertion of the

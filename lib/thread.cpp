@@ -12827,7 +12827,7 @@ QoreParseOptions qore_get_caller_restricted_domains() {
     result is never less restricted than qore_get_calling_code_restrictions() (qore#7262)
 */
 static const QoreProgram* qore_get_nearest_non_module_program(ThreadData* td,
-        const ThreadData::ModuleInitBarrier* mib);
+        const ThreadData::ModuleInitBarrier* mib, bool call_ctx = true);
 
 //! returns the lent-to restrictions of the code that submitted the work that the thread runs for it (qore#6844)
 /** Work continued on another thread (QoreSandboxCaptureHelper) runs with the calling code's restrictions of its
@@ -13352,8 +13352,11 @@ bool qore_caller_may_receive_host_secrets() {
 //! returns the nearest Program on the call stack that is not a module's, as qore_get_caller_domain_restrictions()
 //! walks to it, or nullptr if there is none (only module code is on the stack, or the walk stops at the barrier of
 //! the initialization of library code, or of a trusted build)
+/** @param call_ctx if false, the thread's call Program context is not taken when no Program on the stack is found: it
+    can name the Program of an object whose builtin method runs (CodeContextHelperBase), whose code is not on the stack
+*/
 static const QoreProgram* qore_get_nearest_non_module_program(ThreadData* td,
-        const ThreadData::ModuleInitBarrier* mib) {
+        const ThreadData::ModuleInitBarrier* mib, bool call_ctx) {
     const QoreProgram* pgm = td->current_pgm;
     if (pgm && (!mib || mib->build || td->current_pgm_ctx != mib->ctx || pgm != mib->pgm)) {
         if (!qore_program_is_module_inline(pgm)) {
@@ -13369,7 +13372,7 @@ static const QoreProgram* qore_get_nearest_non_module_program(ThreadData* td,
             return old_pgm;
         }
     }
-    if (!mib && td->call_program_context && !qore_program_is_module_inline(td->call_program_context)) {
+    if (call_ctx && !mib && td->call_program_context && !qore_program_is_module_inline(td->call_program_context)) {
         return td->call_program_context;
     }
     return nullptr;
@@ -13732,7 +13735,16 @@ void QoreLentProgramInfoHelper::init(QoreProgram* target, ExceptionSink* xsink) 
     // recorded all the same, and gives no Program's information (fails closed)
     const QoreProgram* borrower = qore_get_information_calling_program();
     if (borrower && borrower == target) {
-        return;
+        // the code of the target calls it: no lent call.  Unless the borrower is the borrower of a lent call, the
+        // target's code must be on the stack: the call Program context alone names the Program of an object whose
+        // builtin method makes the call (a reflection object of the target, made in module code on a thread that it
+        // started, where no Program of the borrower is on the stack), which is not the target's code; the borrower
+        // is then not known, and the call is recorded without one (fails closed; qore#8670)
+        if (qore_lent_program_record(t) || qore_get_nearest_non_module_program(t,
+                qore_get_caller_module_init_barrier(t), false) == target) {
+            return;
+        }
+        borrower = nullptr;
     }
     try {
         t->lent_program_info.push_back({target, borrower});
@@ -13746,12 +13758,6 @@ void QoreLentProgramInfoHelper::init(QoreProgram* target, ExceptionSink* xsink) 
     }
     td = t;
     tgt = target;
-}
-
-void QoreLentProgramInfoHelper::popRecord(const QoreProgram* target) {
-    ThreadData* t = thread_data.get();
-    assert(t && !t->lent_program_info.empty() && t->lent_program_info.back().target == target);
-    t->lent_program_info.pop_back();
 }
 
 void QoreLentProgramInfoHelper::pop() {

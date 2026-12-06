@@ -253,12 +253,33 @@ hash<string, list<code>> sub helper_cases() {
     };
 }
 
+#! returns the results of each call with a call method of the Program object and through the reflection API
+/** @param prefix the prefix of the name of each case
+    @param tmp the temporary directory of the caller's Program, which the output gives as \c "<caller-tmp>"
+*/
+string sub case_results(string prefix, string tmp) {
+    string rv;
+    foreach hash<auto> i in ((module_cases() + helper_cases()).pairIterator()) {
+        rv += sprintf("%s%s: direct: %s; reflection: %s\n", prefix, i.key, run(i.value[0], tmp), run(i.value[1], tmp));
+    }
+    return rv;
+}
+
 #! runs each call with a call method of the Program object and through the reflection API, and prints both results
-/** @param tmp the temporary directory of the caller's Program, which the output gives as \c "<caller-tmp>"
+/** The calls are made by the module's code called by the caller, then by the module's code on a thread and in a
+    timer that the module starts, where no Program of the caller is on the stack: each reflection call must be decided
+    as the direct call there as well (qore#8670)
+
+    @param tmp the temporary directory of the caller's Program, which the output gives as \c "<caller-tmp>"
 */
 public sub all(string tmp) {
-    foreach hash<auto> i in ((module_cases() + helper_cases()).pairIterator()) {
-        printf("%s: direct: %s; reflection: %s\n", i.key, run(i.value[0], tmp), run(i.value[1], tmp));
+    print(case_results("", tmp));
+    {
+        Queue tq();
+        background tq.push(case_results("thread-", tmp));
+        print(tq.get(60000));
+        auto unused = AsyncIoController::addTimer(now_us(), sub () { tq.push(case_results("module-timer-", tmp)); });
+        print(tq.get(60000));
     }
     # a timer that the helper Program's code adds runs as part of the call, with the caller's restrictions
     # (qore#7693), and so does a timer that the reflection API adds directly (qore#8670); the queue is filled by the

@@ -8912,12 +8912,35 @@ QoreObject* QoreBreakpoint::getQoreObject() {
 void QoreBreakpoint::setQoreObject(QoreObject *n_qo) {
 }
 
-QoreExternalProgramContextHelper::QoreExternalProgramContextHelper(ExceptionSink* xsink, QoreProgram* pgm) {
-    // a C++ exception of the entry propagates to the C++ code that enters the Program, once the thread is as it was
-    // (issue #6198); the interpreter's entries raise it as a Qore exception instead (issue #6255)
-    std::unique_ptr<ProgramThreadCountContextHelper> p(new ProgramThreadCountContextHelper);
-    p->setRethrow(xsink, pgm, true);
-    priv = p.release();
+//! the state of a QoreExternalProgramContextHelper: the record of the lent Program call, then the entry, which is left
+//! before the record is removed
+class QoreExternalProgramContextPriv {
+public:
+    //! records the entry as a lent Program call if the code that makes it may not read external information, then
+    //! enters the Program
+    /** The record is decided in the context of the code that makes the entry, before it switches to the Program, as
+        Program::callFunction() decides it; in the library, so that every binary module that enters another Program
+        with this helper (the reflection module's entries, also of a module built before the record was made by the
+        module: qore#8670) makes it.  In a process where no Program ever had a restriction, nothing can be lent and
+        nothing is allocated.  The record raises nothing into \a xsink, which can already hold an exception (an entry
+        made by a destructor that runs while an exception propagates): a record that cannot be made ends the process
+        (ExceptionSink::outOfMemory()), so no entry is made without it.
+    */
+    DLLLOCAL QoreExternalProgramContextPriv(ExceptionSink* xsink, QoreProgram* pgm) : lent_info(pgm, xsink) {
+        // a C++ exception of the entry propagates to the C++ code that enters the Program, once the thread is as it
+        // was (issue #6198); the interpreter's entries raise it as a Qore exception instead (issue #6255)
+        pch.setRethrow(xsink, pgm, true);
+    }
+
+private:
+    //! the record of the lent Program call, if made; declared first, so that it is removed after the entry is left
+    QoreLentProgramInfoHelper lent_info;
+    //! the entry
+    ProgramThreadCountContextHelper pch;
+};
+
+QoreExternalProgramContextHelper::QoreExternalProgramContextHelper(ExceptionSink* xsink, QoreProgram* pgm)
+        : priv(new QoreExternalProgramContextPriv(xsink, pgm)) {
 }
 
 QoreExternalProgramContextHelper::~QoreExternalProgramContextHelper() {

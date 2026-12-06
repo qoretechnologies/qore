@@ -625,12 +625,6 @@ hash<auto> TypedHash::doCast(hash<auto> h) {
     if (reflection_check_typed_hash_init(caller, thd->pgm, thd->th, xsink)) {
         return QoreValue();
     }
-    // a call into another Program is recorded as a lent Program call in the caller's context, before the
-    // Program is entered, as Program::callFunction() records it (qore#8670)
-    QoreReflectionLentCallHelper lent_call(caller, thd->pgm, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
     QoreExternalProgramContextHelper tch(xsink, thd->pgm);
     if (*xsink) {
         return QoreValue();
@@ -670,12 +664,6 @@ hash<auto> TypedHash::doCastWithOverrides(hash<auto> h, hash<auto> overrides) {
     if (reflection_check_typed_hash_init(caller, thd->pgm, thd->th, xsink)) {
         return QoreValue();
     }
-    // a call into another Program is recorded as a lent Program call in the caller's context, before the
-    // Program is entered, as Program::callFunction() records it (qore#8670)
-    QoreReflectionLentCallHelper lent_call(caller, thd->pgm, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
     QoreExternalProgramContextHelper tch(xsink, thd->pgm);
     if (*xsink) {
         return QoreValue();
@@ -711,12 +699,6 @@ hash<auto> TypedHash::doCastValues(hash<auto> values) {
     // in the language, or the typed hash is exported by the user module that declares it: visibility decides, not the
     // Program of the handle (see reflection_check_typed_hash_init())
     if (reflection_check_typed_hash_init(caller, thd->pgm, thd->th, xsink)) {
-        return QoreValue();
-    }
-    // a call into another Program is recorded as a lent Program call in the caller's context, before the
-    // Program is entered, as Program::callFunction() records it (qore#8670)
-    QoreReflectionLentCallHelper lent_call(caller, thd->pgm, xsink);
-    if (*xsink) {
         return QoreValue();
     }
     QoreExternalProgramContextHelper tch(xsink, thd->pgm);
@@ -783,12 +765,6 @@ hash<auto> TypedHash::doCastValuesWithOverrides(hash<auto> values, hash<auto> ov
     // in the language, or the typed hash is exported by the user module that declares it: visibility decides, not the
     // Program of the handle (see reflection_check_typed_hash_init())
     if (reflection_check_typed_hash_init(caller, thd->pgm, thd->th, xsink)) {
-        return QoreValue();
-    }
-    // a call into another Program is recorded as a lent Program call in the caller's context, before the
-    // Program is entered, as Program::callFunction() records it (qore#8670)
-    QoreReflectionLentCallHelper lent_call(caller, thd->pgm, xsink);
-    if (*xsink) {
         return QoreValue();
     }
     QoreExternalProgramContextHelper tch(xsink, thd->pgm);
