@@ -2611,18 +2611,20 @@ pgm.setTempDir(tmp);
     information, carry the record of the call: each of their calls answers as the borrower, wherever, whenever and by
     whatever code it is made (on another thread, after the call returned, or by trusted code that the borrower gave the
     reference to).  What cannot carry the record is refused when a builtin makes it by name in such a call (fails
-    closed): a call reference to a method of an object of a class of a %Program that answers for the host, also to a
-    static method that the name resolves to through the object (\c CALL-REFERENCE-ERROR), and an object of such a
-    class, made with @ref Qore::create_object() "create_object()" or
+    closed): a call reference to a method of an object (\c CALL-REFERENCE-ERROR), and an object of a class of a
+    %Program that answers for the host, made with @ref Qore::create_object() "create_object()" or
     @ref Qore::create_object_args() "create_object_args()", with the constructors of the reflection API (such as
     <tt>Class::newObject()</tt>), from a class name in the data of
     @ref Qore::Serializable::deserialize() "Serializable::deserialize()" or
     @ref Qore::Program::deserialize() "Program::deserialize()", or by the C++ code of a binary module that makes it
     with the library's constructor API (<tt>QoreClass::execConstructor()</tt>), as the foreign-language bridges (the
     \c jni, \c python and \c v8 modules) do (\c CREATE-OBJECT-ERROR), whose methods would run outside of the call.
-    The methods of a builtin class, of a module's class and of a class of the borrower's own %Program act for their
-    caller: a reference to one of them, and an object of such a class, are made.  The borrower of a carried record is
-    the one of the call in which the reference was made: a reference that another borrower fetches is refused (see
+    An object of a builtin class, of a module's class or of a class of the borrower's own %Program is made, as its
+    methods act for their caller; of the references to a method of an object, only one to a method of a class of the
+    borrower's own %Program written in %Qore, on an object without a class of the host, is made, as it runs as the
+    borrower's code (a reference to a builtin method would run it as the host's code).  The borrower of a carried
+    record is the one of the call in which the reference was made: a reference that another borrower fetches is
+    refused (see
     below).  What the %Program's own code makes without a name is a hand-out: a closure, a call reference made with
     the <tt>\\</tt> operator or an object made with the @ref new "new" operator answers for the host when the borrower
     calls it later:

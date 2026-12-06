@@ -4040,18 +4040,24 @@ int qore_call_reference_carry_lent_call(QoreValue v, const QoreCarriedLentCall& 
         static_cast<StaticMethodCallReferenceNode*>(n)->carryLentCall(rec);
         return 0;
     }
-    // a reference to a method of an object whose class hierarchy has no class of a Program that answers for the host
-    // in the call (a builtin or a module's class, or one of the borrower's own) needs no record: the methods are
-    // library code or the borrower's own code, which act for their caller, as an object of the class made in the call
-    // does (qore_lent_call_check_object_by_name())
+    // a reference to a user method of a class of the borrower's own Program, on an object whose class hierarchy has
+    // no class of a Program that answers for the host in the call, needs no record: the method is the borrower's own
+    // code, which a call of it runs (in the Program of its class) as the borrower's; a builtin method, also of a
+    // builtin class, runs in the Program that made the reference (the host's), and a method of a module's class can
+    // call code of the host, so they are refused, as the methods of the host's classes, also a static method that
+    // the name resolves to through an object of another class (fails closed)
     if (typeid(*n) == typeid(RunTimeResolvedMethodReferenceNode)) {
-        const QoreObject* obj = static_cast<RunTimeResolvedMethodReferenceNode*>(n)->getObject();
-        if (obj && !qore_lent_call_host_class(*obj->getClass(), rec)) {
+        const RunTimeResolvedMethodReferenceNode* r = static_cast<RunTimeResolvedMethodReferenceNode*>(n);
+        const QoreObject* obj = r->getObject();
+        const QoreMethod* m = r->getMethod();
+        const QoreProgram* borrower = rec.getBorrower();
+        if (obj && m && borrower && rec.getTarget() && m->isUser() && m->getClass()->getProgram() == borrower
+                && !qore_lent_call_host_class(*m->getClass(), rec)
+                && !qore_lent_call_host_class(*obj->getClass(), rec)) {
             return 0;
         }
     }
-    // any other reference to a method of an object (also a static method that the reference was made with through an
-    // object) cannot carry the record (fails closed)
+    // any other reference to a method of an object cannot carry the record (fails closed)
     xsink->raiseException("CALL-REFERENCE-ERROR", "a call reference to a method of an object cannot be made by name "
         "in a call of a Program for code restricted from external information (see Program::callFunction())");
     return -1;

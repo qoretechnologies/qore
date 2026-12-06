@@ -33,8 +33,9 @@ class H {
 our *H keep_h;
 code sub obj_ref() { if (!keep_h) { keep_h = new H(); } return keep_h.mref(); }
 code sub obj_static_ref() { if (!keep_h) { keep_h = new H(); } return keep_h.smref(); }
-# a call reference to a method of an object of a builtin class or of the borrower's class, made by name in a lent
-# call: library code or the borrower's own code, which acts for its caller: made, without the record
+# a call reference to a method of an object made by name in a lent call: made, without the record, only for a method
+# of the borrower's own class, which runs as the borrower's code; a builtin method would run as hp's code, and a
+# static method of hp's class that the name resolves to through an object of another class is hp's code: refused
 our *Queue keep_q;
 code sub builtin_obj_ref() {
     if (!keep_q) {
@@ -43,7 +44,14 @@ code sub builtin_obj_ref() {
     }
     return keep_q.getCallReference(\"size\");
 }
-code sub caller_obj_ref(object o) { return o.getCallReference(\"who\"); }
+code sub caller_obj_ref(object o, string name = \"who\") { return o.getCallReference(name); }
+code sub builtin_obj_static_ref() {
+    if (!keep_q) {
+        keep_q = new Queue();
+        keep_q.push(1);
+    }
+    return keep_q.getCallReference(\"H::uid_now\");
+}
 # a call reference that hp's own code makes by name in a lent call: it carries the record of the call
 code sub own_ref() { return get_call_reference(\"uid_now\"); }
 # an object that hp's own code makes by name in a lent call: refused, as it cannot carry the record
@@ -145,6 +153,13 @@ hash<auto> sub run(Program hp, Program hp2, code handout, binary ser_data) {
     rv.\"by-name ref to a method of an object of the caller's class\" = try_call(auto sub () {
         CO co();
         return hp.callFunction(\"caller_obj_ref\", co)();
+    });
+    rv.\"by-name ref to a host static method through an object of a builtin class\" = try_call(auto sub () {
+        return hp.callFunction(\"builtin_obj_static_ref\")();
+    });
+    rv.\"by-name ref to a host static method through an object of the caller's class\" = try_call(auto sub () {
+        CO co();
+        return hp.callFunction(\"caller_obj_ref\", co, \"H::uid_now\")();
     });
     # a call reference that the Program object gives, called by the caller
     rv.\"Program::getCallReference() ref\" = try_call(hp.getCallReference(\"uid_now\"));
