@@ -6124,6 +6124,13 @@ public:
         released when the call returns instead (see the IR interpreter's buildValueUseCounts()).  The pass can run
         again on the same function (qore#5712).
 
+        A read of a local that can hold a reference (the load's \c is_ref: an untyped parameter, which the caller can
+        pass a reference for, or a local assigned a value that can be one, such as the value of a call) is released in
+        the same way: it gives the value of the referenced lvalue if the local holds a reference, which the engines
+        hold and release as they do the value of a plain read, and the AST interpreter does not keep either value past
+        the use that this pass releases it after (qore#8702).  A read through a closure-bound local or of a local of a
+        reference type is not released.
+
         In a function that creates no reference, the release that a map-select or a hash map-select makes of such a
         read whose value its predicate borrows (the predicate itself, or under an object cast or a Phi) right after
         the predicate's conversion to a bool (elidable_predicate_reads) is removed when the statement does not write

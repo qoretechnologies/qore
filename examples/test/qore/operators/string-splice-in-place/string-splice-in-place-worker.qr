@@ -189,6 +189,156 @@ string sub check_live_arg() {
     return sprintf("%s:%d", r, s.size());
 }
 
+# an untyped variable assigned the value of a call, which can be a reference, so the variable can hold one: its read
+# is released after its last use as well (qore#8702)
+string sub check_auto_splice_read() {
+    Sandbox sb();
+    auto s = sb.makeString();
+    for (int i = 0; i < Ops; ++i) {
+        splice s, s.size() - 1;
+    }
+    return sb.result(s);
+}
+
+string sub check_auto_extract_read() {
+    Sandbox sb();
+    auto s = sb.makeString();
+    string removed;
+    for (int i = 0; i < Ops; ++i) {
+        removed += extract s, s.size() - 1;
+    }
+    return sb.result(s) + ":" + removed.size();
+}
+
+string sub check_auto_binary_splice_read() {
+    Sandbox sb();
+    auto b = sb.makeBinary();
+    for (int i = 0; i < Ops; ++i) {
+        splice b, b.size() - 1;
+    }
+    return sb.result(b);
+}
+
+#! splices the end of the value of an untyped parameter, which the caller can pass a reference for
+sub splice_param(auto s) {
+    for (int i = 0; i < Ops; ++i) {
+        splice s, s.size() - 1;
+    }
+}
+
+# the parameter is a reference to the caller's variable: the splices change the caller's string, in place
+string sub check_param_ref_splice_read() {
+    Sandbox sb();
+    string s = sb.makeString();
+    splice_param(\s);
+    return sb.result(s);
+}
+
+#! splices the end of the value of the reference that a hash member holds; returns the size of the value
+int sub splice_member(hash<auto> h) {
+    # += of a variable with no value assigns it the reference itself, as the AST interpreter does
+    auto t;
+    t += h.r;
+    for (int i = 0; i < Ops; ++i) {
+        splice t, t.size() - 1;
+    }
+    return t.size();
+}
+
+# the variable holds the reference that a hash member holds: the splices change the referenced variable, in place
+string sub check_hash_ref_splice_read() {
+    Sandbox sb();
+    string s = sb.makeString();
+    int size = splice_member({"r": \s});
+    return sprintf("%s:%d", sb.result(s), size);
+}
+
+string sub check_auto_shared() {
+    Sandbox sb();
+    auto s = sb.makeString();
+    string original = s;
+    for (int i = 0; i < Ops; ++i) {
+        splice s, s.size() - 1;
+    }
+    return sprintf("%d:%d", s.size(), original.size());
+}
+
+string sub check_auto_live_read() {
+    Sandbox sb();
+    auto s = sb.makeString();
+    hash<auto> h;
+    for (int i = 0; i < Ops; ++i) {
+        h = {"before": s, "removed": extract s, s.size() - 1};
+    }
+    return sprintf("%d:%d:%d", h.before.size(), h.removed.size(), s.size());
+}
+
+string sub check_auto_live_arg() {
+    Sandbox sb();
+    auto s = sb.makeString();
+    string r;
+    for (int i = 0; i < Ops; ++i) {
+        r = sizes(s, s.size(), extract s, s.size() - 1);
+    }
+    return sprintf("%s:%d", r, s.size());
+}
+
+#! records the destruction of an object
+class Recorder {
+    public {
+        list<string> events;
+    }
+}
+
+#! an object whose destruction is recorded
+class Logged {
+    private {
+        Recorder rec;
+    }
+
+    constructor(Recorder rec) {
+        self.rec = rec;
+    }
+
+    destructor() {
+        push rec.events, "destroyed";
+    }
+
+    int m() {
+        return 1;
+    }
+}
+
+#! returns a new Logged object
+Logged sub make_logged(Recorder rec) {
+    return new Logged(rec);
+}
+
+# the read of an untyped variable that holds an object is released after the call whose receiver it is, so the
+# object is destroyed when the statement replaces it, before the next statement, as in the AST interpreter
+string sub check_auto_object_release() {
+    Recorder rec();
+    auto o = make_logged(rec);
+    o = o.m() ? NOTHING : o;
+    push rec.events, "next";
+    return rec.events.join(",");
+}
+
+#! replaces the object of an untyped parameter
+sub release_param(auto o, Recorder rec) {
+    o = o.m() ? NOTHING : o;
+    push rec.events, "next";
+}
+
+# the same through a reference parameter: the caller's variable is the one replaced
+string sub check_param_ref_object_release() {
+    Recorder rec();
+    auto o = make_logged(rec);
+    release_param(\o, rec);
+    push rec.events, "caller " + o.typeCode();
+    return rec.events.join(",");
+}
+
 hash<string, code<string()>> checks = {
     "splice-read": \check_splice_read(),
     "splice-append": \check_splice_append(),
@@ -202,6 +352,16 @@ hash<string, code<string()>> checks = {
     "shared": \check_shared(),
     "live-read": \check_live_read(),
     "live-arg": \check_live_arg(),
+    "auto-splice-read": \check_auto_splice_read(),
+    "auto-extract-read": \check_auto_extract_read(),
+    "auto-binary-splice-read": \check_auto_binary_splice_read(),
+    "param-ref-splice-read": \check_param_ref_splice_read(),
+    "hash-ref-splice-read": \check_hash_ref_splice_read(),
+    "auto-shared": \check_auto_shared(),
+    "auto-live-read": \check_auto_live_read(),
+    "auto-live-arg": \check_auto_live_arg(),
+    "auto-object-release": \check_auto_object_release(),
+    "param-ref-object-release": \check_param_ref_object_release(),
 };
 
 # each check is made twice: the second run of a function in tiered mode can be the IR's or native code's

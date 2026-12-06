@@ -14,7 +14,7 @@
 
 %exec-class StringSpliceInPlaceTest
 
-#! Tests that splice, extract and += change a string or a binary in place in every execution mode (issue #8695)
+#! Tests that splice, extract and += change a string or a binary in place in every execution mode (issues #8695, #8702)
 /** In the IR, the JIT and programs compiled with qcc, <tt>splice s, s.size() - 2</tt> copied the whole string for
     every splice: the read of the variable for <tt>s.size()</tt> held a reference to the string until the end of the
     statement, as the release of such a read before a later write of the variable (qore#8126) was not made for a
@@ -23,6 +23,11 @@
     well, and a softstring variable was appended to by a copy everywhere.  The AST interpreter changes the value in
     place in every case.  In top-level code, a variable that can hold a string or no value, or a string or a binary
     (<tt>*string</tt>, <tt>data</tt>), was copied by the IR as well.
+
+    In a function, the read of an untyped variable that can hold a reference (a parameter, or a variable assigned the
+    value of a call) was not released either, so its splices copied the string too (issue #8702); such a read is
+    released after its last use, also when the variable holds a reference, and an object that it read is destroyed
+    when the statement replaces it, as in the AST interpreter.
 
     The checks are in string-splice-in-place-worker.qr, which is run in each execution mode, on the IR tier and as a
     program compiled with qcc at -O0 and -O3.  Each check tells whether every operation was made in place, which a
@@ -46,6 +51,16 @@ class StringSpliceInPlaceTest inherits QUnit::Test {
             "shared": "8000:10000",
             "live-read": "8001:1:8000",
             "live-arg": "8001:8001:1:8000",
+            "auto-splice-read": "in-place|8000:xxxxxx",
+            "auto-extract-read": "in-place|8000:xxxxxx:2000",
+            "auto-binary-splice-read": "in-place|8000:xxxxxx",
+            "param-ref-splice-read": "in-place|8000:xxxxxx",
+            "hash-ref-splice-read": "in-place|8000:xxxxxx:8000",
+            "auto-shared": "8000:10000",
+            "auto-live-read": "8001:1:8000",
+            "auto-live-arg": "8001:8001:1:8000",
+            "auto-object-release": "destroyed,next",
+            "param-ref-object-release": "destroyed,next,caller 0",
             "top-append": "in-place|14000:ababab",
             "top-splice-read": "in-place|8000:xxxxxx",
             "top-splice-append": "in-place|8000:xxxxxb",

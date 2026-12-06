@@ -22191,7 +22191,11 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                 continue;
             }
             const auto* load = static_cast<const QoreIRLocalInstruction*>(inst);
-            if (!load->local || load->is_ref || load->is_closure || load->local->closureUse()
+            // a read of a local that can hold a reference (is_ref: an untyped parameter, or a local assigned a value
+            // that can be one, such as the value of a call) is taken as well: it gives the value of the referenced
+            // lvalue, which the engines release as they release a plain read (a read through a reference keeps its
+            // reference in a slot of its own), and the AST interpreter does not keep it past the use either (qore#8702)
+            if (!load->local || load->is_closure || load->local->closureUse()
                     || QoreTypeInfo::isReference(load->local->getTypeInfo())) {
                 continue;
             }
@@ -22212,7 +22216,7 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                     continue;
                 }
                 in_place_read = true;
-            } else if (top_level || !qore_ir_is_plain_local_read(*load)) {
+            } else if (top_level || load->local->isTopLevel()) {
                 continue;
             }
             auto uses_it = uses.find(load->result.id);
