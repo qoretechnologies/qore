@@ -1311,7 +1311,9 @@ AbstractDataProviderType output_type = action.output_type;
     code.  For the same reason, sandboxed code cannot add a catalog change listener or set a process-wide callback
     (setSchemeLookupCallback(), setGenericApiCallActionBuilder()), and the listeners, which belong to trusted code,
     never run on a sandboxed thread: a worker delivers the changes that it makes, and those made on a sandboxed
-    thread; the workers are a small pool, so that a slow registration delays no other sandboxed reader.
+    thread. When the pool has capacity, a busy worker's next reader can start another worker. If that
+    start fails, the reader gets \c DATA-PROVIDER-LAZY-INIT-ERROR and can retry the pending registration.
+    At the pool limit, readers queue for an existing worker.
     Every such decision uses Qore::SandboxManager::isSandboxed(), so it is the same for callers restricted with
     @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS".  There is no worker when the module was loaded first
     by code that may not create the worker's capability (restricted with \c PO_NO_UNCONTROLLED_APIS, or sandboxed code
@@ -1640,9 +1642,16 @@ public class DataProviderActionCatalog {
         static hash<string, bool> lazy_workers = {};
 
         #! The catalog workers started that have not registered in @ref lazy_workers yet; see startLazyWorker()
-        /** Set under @ref lazy_worker_lck: a thread runs as a worker only if it takes one of them (see lazyWorkerMain())
+        /** Includes a delivery start attempted without the lock by queueDelivery(). A thread must take a
+            reservation to register (see lazyWorkerMain()).
         */
         static int lazy_workers_starting = 0;
+
+        #! Successful starts made under the worker lock, still awaiting a worker's registration
+        /** A delivery requested by an interrupted thread starts without the lock. Until a worker registers,
+            readers cannot rely on that attempt succeeding. Only these TIDs and registered workers admit readers.
+        */
+        static hash<string, bool> lazy_confirmed_starts = {};
 
         #! The jobs queued or running: each worker runs one at a time; set under @ref lazy_worker_lck
         /** Counted when a job is queued and until it has ended, so that a job that a worker has taken from the queue
@@ -2565,7 +2574,7 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
             # the child of a fork(): the worker state of the parent is reset under the lock (see startLazyWorker())
             try {
                 AutoLock al(lazy_worker_lck);
-                DataProviderActionCatalog::startLazyWorker(True);
+                DataProviderActionCatalog::startLazyWorker();
             } catch (hash<ExceptionInfo> ex) {
             }
             if (lazy_worker_pid != getpid()) {
@@ -4979,8 +4988,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     private:internal static string moduleNameFromPath(string path) {
         string name = basename(path);
         foreach string suffix in ((".qmod", ".qm")) {
-            if (name.size() > suffix.size() && name.substr(-suffix.size()) == suffix) {
-                return name.substr(0, name.size() - suffix.size());
+            if (name.length() > suffix.length() && name.substr(-suffix.length()) == suffix) {
+                return name.substr(0, name.length() - suffix.length());
             }
         }
         return name;
@@ -6629,7 +6638,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     /** An interrupt or limit of the reader ends its wait, and leaves nothing behind; the worker runs the job to its
         end, so that the registration it runs ends for every reader
 
-        @throw DATA-PROVIDER-LAZY-INIT-ERROR there is no worker and none can be started
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR the worker needed for this job could not be started
         @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for this thread
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the worker was stopped before it ran the job
     */
@@ -6663,7 +6672,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         {
             AutoLock al(lazy_worker_lck);
-            if (!DataProviderActionCatalog::startLazyWorker(True)) {
+            if (!DataProviderActionCatalog::startLazyWorker(job)) {
                 throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("%s cannot be initialized for code that a sandbox "
                     "governs: the catalog worker %s", DataProviderActionCatalog::describeJob(job),
                     lazy_worker_shutdown ? "has been stopped" : "is not available");
@@ -6675,8 +6684,6 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             queued += job;
             lazy_jobs.push(queued);
             ++lazy_pending;
-            # another worker when every worker is busy: a slow registration does not delay this job
-            DataProviderActionCatalog::startLazyWorker(False);
 %ifdef QoreDebug
             ++lazy_jobs_submitted;
             lazy_queue_cond.broadcast();
@@ -6852,44 +6859,52 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return SandboxManager::isSandboxed();
     }
 
-    #! Starts a catalog worker if none runs, or if every worker is busy; lazy_worker_lck is held
+    #! Starts a catalog worker if needed before queuing a job; lazy_worker_lck is held
     /** The workers run in threads that no sandbox governs (see initLazyWorker()), started when the sandboxed readers
         need them, at most @ref MaxLazyWorkers, counting those started that have not registered yet
         (@ref lazy_workers_starting); none is started after the exit hook stopped them
 
-        @param first @ref True to start one only if none runs, @ref False to start another one if every worker is
-        busy
+        @param job the incoming reader's job; if omitted, only ensure a worker is available for delivery
 
-        @return @ref True if a worker runs
+        @return @ref True if a worker is available
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR a worker needed for the incoming reader could not be started
     */
-    private:internal static bool startLazyWorker(bool first) {
+    private:internal static bool startLazyWorker(*hash<auto> job) {
         int pid = getpid();
         # the child of a fork() has none of the parent's threads; the jobs queued for them are dropped
         if (lazy_worker_pid != pid) {
             lazy_workers = {};
             lazy_workers_starting = 0;
+            lazy_confirmed_starts = {};
             lazy_pending = 0;
             lazy_jobs.clear();
             lazy_delivery_requests = 0;
             lazy_worker_pid = pid;
         }
-        int count = lazy_workers.size() + lazy_workers_starting;
-        if (first ? count : (lazy_pending <= count || count >= max_lazy_workers)) {
-            return count > 0;
-        }
+        int count = lazy_workers.size() + lazy_confirmed_starts.size();
         if (lazy_worker_shutdown || !lazy_worker_start) {
-            return count > 0;
+            return False;
+        }
+        # The incoming job is not in lazy_pending yet. At the pool limit it queues normally.
+        if (count && (!job || lazy_pending < count || count >= max_lazy_workers)) {
+            return True;
         }
         # reserved before the thread starts: the thread registers itself when it takes the reservation
         ++lazy_workers_starting;
         try {
             code start = lazy_worker_start;
-            start();
+            int tid = start();
+            lazy_confirmed_starts{tid.toString()} = True;
         } catch (hash<ExceptionInfo> ex) {
-            # the exit hooks have started: the process is ending
             --lazy_workers_starting;
+            # The fixed, zero-argument capability refuses starts once the exit hooks have begun.
+            if (job && ex.err != "SANDBOX-CAPABILITY-ERROR") {
+                throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("%s cannot be initialized: the catalog worker "
+                    "could not start (%s: %s)", DataProviderActionCatalog::describeJob(job), ex.err, ex.desc);
+            }
+            return False;
         }
-        return (lazy_workers.size() + lazy_workers_starting) > 0;
+        return True;
     }
 
     #! The catalog worker: runs the jobs queued until it is stopped
@@ -6908,11 +6923,17 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             if (!lazy_workers_starting || lazy_worker_pid != getpid() || SandboxManager::isSandboxed()) {
                 return;
             }
+            # A delivery thread can use an anonymous delivery reservation, never a reader's confirmed TID.
+            string key = tid.toString();
+            if (!lazy_confirmed_starts{key} && lazy_workers_starting <= lazy_confirmed_starts.size()) {
+                return;
+            }
+            remove lazy_confirmed_starts{key};
             --lazy_workers_starting;
             if (lazy_workers.size() >= max_lazy_workers) {
                 return;
             }
-            lazy_workers{tid.toString()} = True;
+            lazy_workers{key} = True;
         }
         on_exit {
             DataProviderActionCatalog::endLazyWorker(tid);
@@ -6977,7 +6998,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         AutoLock al(lazy_worker_lck);
         remove lazy_workers{tid.toString()};
         # the other workers, and those starting, run the jobs queued
-        if (lazy_workers || lazy_workers_starting) {
+        if (lazy_workers || lazy_confirmed_starts) {
             return;
         }
         bool deliver;
@@ -6999,7 +7020,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # a delivery requested is not dropped with the worker: another worker delivers it
         if (deliver && !lazy_worker_shutdown) {
             lazy_jobs.push({"deliver": True});
-            DataProviderActionCatalog::startLazyWorker(True);
+            DataProviderActionCatalog::startLazyWorker();
         }
     }
 

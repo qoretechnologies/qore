@@ -1,0 +1,431 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread pool threads, thread exit, thread cancellation and sandbox policy on sockets
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    ThreadPool::setTaskErrorCallback() (qore#8116): the pool calls the callback for each task that raises an
+    exception, with the task's callable, its cancel data and the exception, in the worker that ran the task, before
+    the task's data is released, with the context of the task's submission; never for a task that ends normally or
+    with thread_exit.  A callback that returns True handles the exception; the reports of the exceptions on the
+    process's standard error (an unhandled one of the task, one of the callback) are tested in child processes.  The
+    callback is released when the pool stops, before the stop returns, or by the call or the worker that replaces it.
+    The tests synchronize on queues and counters; timeouts only bound a failing run.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class TaskErrorCallbackTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! Reports its release on a queue: a callback that holds the only reference to it reports the callback's release
+class ReleaseRecorder {
+    private {
+        Queue q;
+        string id;
+    }
+
+    constructor(Queue q, string id) {
+        self.q = q;
+        self.id = id;
+    }
+
+    destructor() {
+        q.push("released " + id);
+    }
+
+    #! A closure that calls it holds the object
+    string getId() {
+        return id;
+    }
+}
+
+#! Connects to a port, for the sandbox policy of the context that the callback runs with
+class PolicyProbe {
+    static string connect(int port) {
+        try {
+            Socket s();
+            s.connect("127.0.0.1:" + port, HangTimeout);
+            s.close();
+            return "CONNECTED";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+class TaskErrorCallbackTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("qore-task-error-callback-");
+
+        #! A child that reports what its pool's callback does on standard output; the pool reports the exceptions that
+        #! are not handled on standard error
+        const ReportChild = "%modern
+const HangTimeout = 30s;
+Queue q();
+ThreadPool tp(1);
+tp.setTaskErrorCallback(*bool sub (code task, auto data, hash<ExceptionInfo> ex) {
+    q.push(sprintf(\"callback %s %s\", data, ex.err));
+    switch (data) {
+        case \"handled\": return True;
+        case \"raises\": throw \"CALLBACK-ERROR\", \"the callback fails\";
+        case \"raises-handled\":
+            # an exception of the callback: the task's exception is not handled, whatever it returns
+            on_exit throw \"CALLBACK-ERROR-2\", \"the callback fails after its return value\";
+            return True;
+    }
+    return False;
+});
+foreach string d in ((\"handled\", \"unhandled\", \"raises\", \"raises-handled\")) {
+    string err = \"TASK-ERROR-\" + d.upr();
+    tp.submit(sub () { throw err, \"the task fails\"; }, NOTHING, d);
+}
+# runs after the failed tasks on the only worker
+tp.submit(sub () { q.push(\"ran\"); });
+for (int i = 0; i < 5; ++i) {
+    printf(\"%s\\n\", q.get(HangTimeout));
+}
+tp.stopWait();
+printf(\"end\\n\");
+";
+    }
+
+    constructor() : QUnit::Test("ThreadPool task error callback", "1.0") {
+        addTestCase("called with the task, its cancel data and its exception", \argsTest());
+        addTestCase("not called for a task that ends normally or with thread_exit", \notCalledTest());
+        addTestCase("called in the worker, before the task's data is released", \workerContextTest());
+        addTestCase("handled and unhandled exceptions are reported or not; an exception of the callback is "
+            "contained, and the pool goes on", \reportTest());
+        addTestCase("released when the pool stops, before the stop returns", \stopReleaseTest());
+        addTestCase("a task that raises its exception while the pool stops", \stopWhileRunningTest());
+        addTestCase("replaced in the callback: the worker releases the replaced callback", \replaceInCallbackTest());
+        addTestCase("cleared with NOTHING", \clearTest());
+        addTestCase("refused after the pool stopped", \stoppedTest());
+        addTestCase("refused for code that may not use the thread classes", \permissionTest());
+        addTestCase("refused for a Program that did not create the pool", \otherProgramTest());
+        addTestCase("a cancellation request aimed at the task does not interrupt the callback", \cancelTest());
+        addTestCase("runs with the sandbox of the task's submission", \sandboxContextTest());
+        set_return_value(main());
+    }
+
+    #! Returns the next items of the queue
+    private list<auto> getItems(Queue q, int n) {
+        list<auto> rv = ();
+        while (n--) {
+            rv += q.get(HangTimeout);
+        }
+        return rv;
+    }
+
+    #! Runs a child script; returns its standard output, its standard error and its exit code
+    private hash<auto> run(string name, string code) {
+        string script = tmp.path + "/" + name + ".q";
+        File f();
+        f.open2(script, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(code);
+        f.close();
+        string err_file = sprintf("%s/%s.err", tmp.path, name);
+        int rc;
+        string out = backquote(sprintf("%s %s 2>%s", TestInterpreter::qore_interpreter(), script, err_file), \rc);
+        return {"out": out, "err": ReadOnlyFile::readTextFile(err_file), "rc": rc};
+    }
+
+    argsTest() {
+        Queue q();
+        ThreadPool tp(1);
+        on_exit tp.stopWait();
+        code task = sub () { throw "TASK-ERROR", "the task fails", 1; };
+        tp.setTaskErrorCallback(*bool sub (code t, auto data, hash<ExceptionInfo> ex) {
+            q.push({"same_task": t == task, "data": data, "err": ex.err, "desc": ex.desc, "arg": ex.arg,
+                "has_callstack": exists ex.callstack});
+            return True;
+        });
+        tp.submit(task, NOTHING, "data");
+        tp.submit(sub () { throw "OTHER-ERROR", "no data"; });
+        assertEq({"same_task": True, "data": "data", "err": "TASK-ERROR", "desc": "the task fails", "arg": 1,
+            "has_callstack": True}, q.get(HangTimeout), "the callback gets the task, its data and the exception");
+        assertEq({"same_task": False, "data": NOTHING, "err": "OTHER-ERROR", "desc": "no data", "arg": NOTHING,
+            "has_callstack": True}, q.get(HangTimeout), "a task without cancel data");
+    }
+
+    notCalledTest() {
+        Queue q();
+        ThreadPool tp(1);
+        tp.setTaskErrorCallback(sub (code t, auto data, hash<ExceptionInfo> ex) { q.push("callback " + data); });
+        tp.submit(sub () { q.push("ran 1"); }, NOTHING, 1);
+        tp.submit(sub () { q.push("ran 2"); thread_exit; }, NOTHING, 2);
+        # a task that handles its own exception
+        tp.submit(sub () { try { throw "ERR"; } catch () { q.push("ran 3"); } }, NOTHING, 3);
+        tp.stopWait();
+        assertEq(("ran 1", "ran 2", "ran 3"), getItems(q, 3));
+        assertEq(0, q.size(), "the callback is not called");
+    }
+
+    workerContextTest() {
+        Queue q();
+        ThreadPool tp(1);
+        Queue task_tid();
+        tp.setTaskErrorCallback(*bool sub (code t, auto data, hash<ExceptionInfo> ex) {
+            # the callback runs in the task's worker: the pool cannot be stopped from it, and the task's data is not
+            # released yet
+            q.push(gettid() == task_tid.get(0) ? "same thread" : "other thread");
+            try {
+                tp.stop();
+                q.push("stopped");
+            } catch (hash<ExceptionInfo> stop_ex) {
+                q.push(stop_ex.err);
+            }
+            q.push("data " + cast<ReleaseRecorder>(data).getId());
+            return True;
+        });
+        {
+            ReleaseRecorder rec(q, "data");
+            tp.submit(sub () { task_tid.push(gettid()); throw "TASK-ERROR"; }, NOTHING, rec);
+        }
+        assertEq(("same thread", "THREADPOOL-ERROR", "data data", "released data"), getItems(q, 4));
+        tp.stopWait();
+    }
+
+    reportTest() {
+        hash<auto> r = run("report", ReportChild);
+        assertEq(0, r.rc, "the child ends normally: " + r.err);
+        assertEq("callback handled TASK-ERROR-HANDLED\ncallback unhandled TASK-ERROR-UNHANDLED\n"
+            "callback raises TASK-ERROR-RAISES\ncallback raises-handled TASK-ERROR-RAISES-HANDLED\nran\nend\n", r.out,
+            r.err);
+        # the exception that the callback handled is not reported; the others are, each one once, the task's first
+        list<string> errs = (r.err =~ x/((?:TASK|CALLBACK)-ERROR[-A-Z0-9]*)/g) ?? ();
+        assertEq(("TASK-ERROR-UNHANDLED", "TASK-ERROR-RAISES", "CALLBACK-ERROR", "TASK-ERROR-RAISES-HANDLED",
+            "CALLBACK-ERROR-2"), errs, r.err);
+    }
+
+    stopReleaseTest() {
+        Queue q();
+        ThreadPool tp(1);
+        {
+            ReleaseRecorder rec(q, "callback");
+            tp.setTaskErrorCallback(*bool sub (code t, auto data, hash<ExceptionInfo> ex) {
+                q.push("callback " + rec.getId());
+                return True;
+            });
+        }
+        tp.submit(sub () { throw "TASK-ERROR"; });
+        tp.stopWait();
+        # the callback is released before the stop returns
+        assertEq(2, q.size(), "stopWait() returns after the release of the callback");
+        assertEq(("callback callback", "released callback"), getItems(q, 2));
+
+        # the same for stop() and the destructor of a pool whose callback was never called
+        foreach string how in (("stop", "delete")) {
+            ThreadPool tp2(1);
+            {
+                ReleaseRecorder rec(q, how);
+                tp2.setTaskErrorCallback(sub (code t, auto data, hash<ExceptionInfo> ex) { rec.getId(); });
+            }
+            if (how == "stop") {
+                tp2.stop();
+            } else {
+                delete tp2;
+            }
+            assertEq("released " + how, q.get(0), how + ": the callback is released before the stop returns");
+        }
+    }
+
+    stopWhileRunningTest() {
+        Queue q();
+        Counter go(1);
+        ThreadPool tp(1);
+        {
+            ReleaseRecorder rec(q, "callback");
+            tp.setTaskErrorCallback(*bool sub (code t, auto data, hash<ExceptionInfo> ex) {
+                q.push("callback " + rec.getId() + " " + ex.err);
+                return True;
+            });
+        }
+        Queue started();
+        tp.submit(sub () {
+            started.push(True);
+            go.waitForZero(HangTimeout);
+            throw "TASK-ERROR";
+        });
+        started.get(HangTimeout);
+        Counter stopped(1);
+        background sub () {
+            on_exit stopped.dec();
+            tp.stop();
+            q.push("stopped");
+        }();
+        # the stop has started and waits for the end of the pool's work, which the callback is part of; a release
+        # build has no test hook, and the order below holds all the same, as a stop waits for the worker
+        qore_test_thread_pool_wait_stop_waiters(tp, 1, HangTimeout);
+        go.dec();
+        assertEq(0, stopped.waitForZero(HangTimeout), "the stop returns");
+        assertEq(("callback callback TASK-ERROR", "released callback", "stopped"), getItems(q, 3));
+    }
+
+    replaceInCallbackTest() {
+        Queue q();
+        ThreadPool tp(1);
+        Queue replaced();
+        {
+            ReleaseRecorder rec(q, "first");
+            tp.setTaskErrorCallback(*bool sub (code t, auto data, hash<ExceptionInfo> ex) {
+                # the callback replaces itself: the worker that runs it holds it until it returns
+                tp.setTaskErrorCallback(*bool sub (code t, auto data, hash<ExceptionInfo> ex) {
+                    q.push("second");
+                    return True;
+                });
+                q.push("first " + rec.getId());
+                replaced.push(True);
+                return True;
+            });
+        }
+        tp.submit(sub () { throw "TASK-ERROR"; });
+        replaced.get(HangTimeout);
+        tp.submit(sub () { throw "TASK-ERROR"; });
+        tp.stopWait();
+        assertEq(("first first", "released first", "second"), getItems(q, 3));
+        assertEq(0, q.size());
+    }
+
+    clearTest() {
+        Queue q();
+        ThreadPool tp(1);
+        {
+            ReleaseRecorder rec(q, "cleared");
+            tp.setTaskErrorCallback(sub (code t, auto data, hash<ExceptionInfo> ex) { q.push(rec.getId()); });
+        }
+        tp.setTaskErrorCallback();
+        assertEq("released cleared", q.get(0), "the cleared callback is released at once");
+        # a callback set after the cleared one is called; the cleared one is not
+        tp.setTaskErrorCallback(*bool sub (code t, auto data, hash<ExceptionInfo> ex) {
+            q.push("new " + ex.err);
+            return True;
+        });
+        tp.submit(sub () { throw "TASK-ERROR"; });
+        tp.stopWait();
+        assertEq("new TASK-ERROR", q.get(0));
+        assertEq(0, q.size(), "the cleared callback is not called");
+    }
+
+    stoppedTest() {
+        Queue q();
+        ThreadPool tp(1);
+        tp.stop();
+        {
+            ReleaseRecorder rec(q, "refused");
+            assertThrows("THREADPOOL-ERROR", "is stopping or has stopped", \tp.setTaskErrorCallback(),
+                sub (code t, auto data, hash<ExceptionInfo> ex) { rec.getId(); });
+        }
+        assertEq("released refused", q.get(0), "the refused callback is released");
+        assertThrows("THREADPOOL-ERROR", "setTaskErrorCallback.*is stopping or has stopped",
+            \tp.setTaskErrorCallback());
+    }
+
+    permissionTest() {
+        Program p(PO_NEW_STYLE | PO_NO_THREAD_CLASSES);
+        p.parse("code sub cb() { return sub (code task, auto data, hash<ExceptionInfo> ex) {}; }",
+            "no-thread-classes");
+        code cb = p.callFunction("cb");
+        ThreadPool tp(1);
+        on_exit tp.stop();
+        assertThrows("PERMISSION-DENIED", \tp.setTaskErrorCallback(), cb);
+    }
+
+    otherProgramTest() {
+        # a Program that the pool is lent to cannot set the callback of the Program that created it
+        Program p(PO_NEW_STYLE);
+        p.parse("nothing sub set(ThreadPool tp) {
+    tp.setTaskErrorCallback(sub (code task, auto data, hash<ExceptionInfo> ex) {});
+}
+nothing sub clear(ThreadPool tp) { tp.setTaskErrorCallback(); }", "lent");
+        ThreadPool tp(1);
+        on_exit tp.stop();
+        assertThrows("PERMISSION-DENIED", "setTaskErrorCallback.*Program that created the ThreadPool",
+            \p.callFunction(), ("set", tp));
+        assertThrows("PERMISSION-DENIED", "Program that created the ThreadPool", \p.callFunction(), ("clear", tp));
+    }
+
+    cancelTest() {
+        Queue q();
+        Counter go(1);
+        ThreadPool tp(1);
+        tp.setTaskErrorCallback(*bool sub (code t, auto data, hash<ExceptionInfo> ex) {
+            # a cancellation request aimed at the task ended with it: this wait is not interrupted
+            try {
+                go.waitForZero(HangTimeout);
+                q.push("callback waited " + ex.err);
+            } catch (hash<ExceptionInfo> wait_ex) {
+                q.push("callback " + wait_ex.err);
+            }
+            return True;
+        });
+        Queue tid();
+        tp.submit(sub () {
+            tid.push(gettid());
+            # ends with the cancellation request
+            Counter forever(1);
+            forever.waitForZero(HangTimeout);
+            q.push("not canceled");
+        });
+        assertTrue(cancel_thread(tid.get(HangTimeout), "test"), "the cancellation request is delivered");
+        go.dec();
+        tp.stopWait();
+        assertEq("callback waited THREAD-CANCELLED", q.get(HangTimeout));
+        assertEq(0, q.size());
+    }
+
+    sandboxContextTest() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        on_exit listener.close();
+        int port = listener.getSocketInfo().port;
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        Program governed(PO_NEW_STYLE);
+        governed.setSandboxManager(sm);
+        governed.parse("", "governed");
+
+        Queue q();
+        ThreadPool tp(1);
+        # the callback is set by unsandboxed code: the sandbox of each task's submission applies to its call
+        tp.setTaskErrorCallback(*bool sub (code t, auto data, hash<ExceptionInfo> ex) {
+            q.push(PolicyProbe::connect(port));
+            return True;
+        });
+        tp.submit(sub () { throw "TASK-ERROR"; });
+        SandboxManager::callGoverned(sub () {
+            tp.submit(sub () { throw "TASK-ERROR"; });
+        }, governed);
+        assertEq("CONNECTED", q.get(HangTimeout), "the callback of a task submitted by unsandboxed code");
+        assertEq("NETWORK-ACCESS-DENIED", q.get(HangTimeout), "the callback of a task submitted for the sandbox");
+        tp.stopWait();
+    }
+}

@@ -61,6 +61,7 @@
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/HttpStreamConsumeHook.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/qore_url_authority.h"
 
 #include <unordered_set>
 #include <set>
@@ -3733,10 +3734,8 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
     if (const std::string* auth_val = qore_find_http_header(headers, "host")) {
         authority = *auth_val;
     } else if (!host_.empty()) {
-        authority = host_;
-        if (port_ != 0 && port_ != 443) {
-            authority += ":" + std::to_string(port_);
-        }
+        // an IPv6 address literal is given in brackets (RFC 9114 section 4.3.1, RFC 3986 section 3.2.2; qore#8645)
+        authority = qore_url_authority(host_, port_ != 443 ? port_ : 0);
     }
     if (!authority.empty()) {
         add_nv(":authority", 10, authority.c_str(), authority.size());
@@ -3881,10 +3880,8 @@ int64_t QuicSession::submitRequestStreaming(const char* method, const char* path
     if (const std::string* auth_val = qore_find_http_header(headers, "host")) {
         authority = *auth_val;
     } else if (!host_.empty()) {
-        authority = host_;
-        if (port_ != 0 && port_ != 443) {
-            authority += ":" + std::to_string(port_);
-        }
+        // an IPv6 address literal is given in brackets (RFC 9114 section 4.3.1, RFC 3986 section 3.2.2; qore#8645)
+        authority = qore_url_authority(host_, port_ != 443 ? port_ : 0);
     }
     if (!authority.empty()) {
         add_nv(":authority", 10, authority.c_str(), authority.size());
@@ -5720,6 +5717,24 @@ uint64_t QuicSession::getBytesInFlight() const {
 }
 
 #ifdef DEBUG
+bool QuicSession::isSendIdle() const {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    if (!conn_) {
+        return true;
+    }
+    if (pending_write_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    for (const auto& [sid, sbd] : streaming_body_data_) {
+        if (!sbd.data.empty() || !sbd.sent_bufs.empty()) {
+            return false;
+        }
+    }
+    ngtcp2_conn_info cinfo;
+    ngtcp2_conn_get_conn_info(conn_, &cinfo);
+    return cinfo.bytes_in_flight == 0;
+}
+
 bool QuicSession::getPacketCounts(uint64_t& sent, uint64_t& lost) const {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     if (!conn_) {
@@ -8853,6 +8868,8 @@ void QuicSession::processStreamInputStreams(ExceptionSink* /* xsink */) {
             if (it->second.claim_tid >= 0) {
                 ExceptionSink tmp;
                 it->second.input_stream->unassignThreadOf(it->second.claim_tid, &tmp);
+                assert(!tmp);
+                tmp.clear();
                 it->second.claim_tid = -1;
             }
             it = stream_input_streams_.erase(it);
@@ -8945,6 +8962,7 @@ void QuicSession::cleanupStreamInputStreams() {
         if (info.claim_tid >= 0) {
             ExceptionSink tmp;
             info.input_stream->unassignThreadOf(info.claim_tid, &tmp);
+            assert(!tmp);
             info.claim_tid = -1;
             if (tmp) {
                 tmp.clear();

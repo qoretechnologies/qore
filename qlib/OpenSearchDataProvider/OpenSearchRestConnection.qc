@@ -26,6 +26,31 @@
 public namespace OpenSearchDataProvider {
 #! OpenSearch REST connection
 public class OpenSearchRestConnection inherits RestClient::RestConnection {
+    public {
+        #! Connection entry info
+        /** The options of @ref RestClient::RestConnection "RestConnection", with \c ssl_verify_cert defaulting to
+            @ref True "True" (@ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"): the server's
+            TLS certificate and host name are verified unless the connection sets \c ssl_verify_cert to
+            @ref False "False"
+        */
+        const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("OpenSearchDataProvider",
+            "OpenSearchRestConnection", "en", <ConnectionSchemeInfo>{
+            "display_name": "OpenSearch REST connection",
+            "short_desc": "A connection to an OpenSearch server",
+            "desc": "A connection to an OpenSearch server",
+            "cls": Class::forName("OpenSearchRestConnection"),
+            "schemes": {
+                "osrest": True,
+                "osrests": True,
+            },
+            "base_scheme_map": {
+                "https": "osrests",
+                "http": "osrest",
+            },
+            "options": RestConnection::ConnectionScheme.options + RestClient::ServiceTlsConnectionOptions,
+        });
+    }
+
     #! creates the OpenSearchRestConnection object
     /** @param name the name of the connection
         @param description connection description
@@ -84,6 +109,11 @@ public class OpenSearchRestConnection inherits RestClient::RestConnection {
     */
     private RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
         return new RestClient(getConnectionOptions(), !connect);
+    }
+
+    #! Returns the connection scheme info
+    private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return ConnectionScheme;
     }
 }
 }

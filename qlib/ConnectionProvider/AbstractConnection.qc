@@ -266,6 +266,72 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
             "short_desc",
             "sensitive",
         );
+
+        #! Header names that always carry credentials and are redacted in connection information, in lower case
+        /** @since ConnectionProvider 3.1
+        */
+        const hash<string, bool> SensitiveHeaders = {
+            "authorization": True,
+            "proxy-authorization": True,
+            "cookie": True,
+            "set-cookie": True,
+            "x-api-key": True,
+            "api-key": True,
+            "apikey": True,
+            "x-auth-token": True,
+            "x-amz-security-token": True,
+            "unstructured-api-key": True,
+            "ocp-apim-subscription-key": True,
+            "x-key": True,
+        };
+
+        #! Text of the case-insensitive regex literal used by @ref isSensitiveHeader()
+        /** @since ConnectionProvider 3.1
+        */
+        const string SensitiveHeaderPattern = "token|secret|api-?key|password|auth";
+    }
+
+    private:internal {
+        #! Shortest sensitive value (in bytes) matched as a substring inside a header value
+        const int MinimumRedactedSecretLength = 4;
+
+        #! The most work that the redaction of the header options of one call (see redactHeaderOptions()) may take
+        /** Each header name, value and list element that is checked counts one unit and one per byte of its text,
+            the text of its hexadecimal digits without their separators (see headerTextShown()) one unit and one per
+            byte, and the search of a text for each long form of the sensitive values that fits in it one per byte of
+            the text (the search of the shorter forms is one native pass over the text); whatever the budget does not
+            cover is redacted without being looked at.
+
+            The work of a call is bounded by this budget, and, once for each state of the sensitive values of the
+            connection, by the building of their forms, which @ref MaximumHeaderRedactionFormBytes bounds
+        */
+        const int MaximumHeaderRedactionWork = 65536;
+
+        #! The most bytes of the forms of the sensitive values of a connection (see collectHeaderRedactionContext())
+        /** The forms are built once for each state of the sensitive values of the connection and kept with it; the
+            header options of a connection whose secrets have more forms are redacted as a whole.
+
+            The limit bounds the bytes of the forms, not the memory that they take: each form is kept as the key of a
+            hash and in the compiled search, so the forms of a connection take up to about twice the limit (about
+            2 MiB), which is freed with the connection or when its sensitive values change
+        */
+        const int MaximumHeaderRedactionFormBytes = 1048576;
+
+        #! The longest form of a sensitive value that is searched for with the compiled search of the forms
+        /** Longer forms are searched for one by one, and only in texts at least as long as they are
+        */
+        const int MaximumRedactionRegexFormLength = 128;
+
+        #! The most bytes of the pattern of the compiled search of the forms
+        /** The forms past it are searched for one by one
+        */
+        const int MaximumRedactionRegexPatternSize = 32768;
+
+        #! The value shown in place of a redacted header value or header option
+        const string RedactedValue = "<redacted>";
+
+        #! Connection option names that carry outgoing HTTP headers
+        const list<string> HeaderOptionNames = ("headers", "ping_headers");
     }
 
     #! creates the AbstractConnection object
@@ -401,6 +467,40 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
 
         #! The test hook called after a lent connection was checked (see dbgSetLentTargetHook(); qore#7327)
         static *code<nothing(AbstractConnection)> dbg_lent_target_hook;
+
+        #! The one-character byte strings of the byte values 0 - 255 (see byteString())
+        static list<string> byte_chars = AbstractConnection::makeByteChars();
+
+        #! The hexadecimal digit values of the byte values 0 - 255 (-1 for a byte that is not a digit)
+        static list<int> hex_val = AbstractConnection::makeHexValues();
+
+        #! Serializes the access to redaction_cache
+        transient Mutex redaction_cache_lock();
+
+        #! The forms of the sensitive values of the connection for header redaction, with the values they were built
+        #! from (see getHeaderRedactionContext())
+        transient *hash<auto> redaction_cache;
+
+%ifdef QoreDebug
+        #! The bytes of the forms built for header redaction (see dbgTakeHeaderRedactionBuildWork())
+        static int dbg_redaction_build_work = 0;
+
+        #! The work of the redaction of header values (see dbgTakeHeaderRedactionOps())
+        static int dbg_redaction_ops = 0;
+
+        #! Serializes the changes of dbg_redaction_ops
+        static Mutex dbg_redaction_ops_lock();
+
+        #! When set, the forms of the sensitive values cannot be built (see dbgSetHeaderRedactionContextFault())
+        static bool dbg_redaction_context_fault;
+
+        #! The number of builds of the forms that fail with an unexpected error (see
+        #! dbgSetHeaderRedactionBuildFault())
+        static int dbg_redaction_build_fault = 0;
+
+        #! The number of builds of the forms that were started (see dbgTakeHeaderRedactionBuilds())
+        static int dbg_redaction_builds = 0;
+%endif
     }
 
     #! creates the AbstractConnection object
@@ -796,6 +896,11 @@ class MyDataProvider inherits AbstractDataProvider {
         \c disable_automatic_pings option) checks nothing: it leaves @ref up, @ref status and @ref last_check as they
         are and returns \c ok @ref True "True" with \c ping_info <tt>{"skipped": True}</tt>
 
+        @throw PERMISSION-DENIED the connection is an @ref FtpConnection, an @ref HttpConnection or a
+        @ref FilesystemConnection, and the calling code is restricted from the functional domain of its clients and
+        was not lent the connection (see checkCallerClientDomains(); qore#6954); raised before the ping, whatever
+        \a ping_flags, and the state of the connection is not changed
+
         @since
         - %ConnectionProvider 2.0
         - %ConnectionProvider 3.1 a failed ping marks the connection down also when its error is thrown, and a
@@ -807,6 +912,9 @@ class MyDataProvider inherits AbstractDataProvider {
         if (SandboxManager::isRestricted()) {
             checkSandboxAccess(True);
         }
+        # the client of the ping is created by the module's code only for code that may use its domain (qore#6954);
+        # refused before the status of the connection changes
+        checkCallerClientDomains(getModuleClientDomains());
         # a ping creates a client from the connection's members, which restricted code that was lent the connection
         # can change (qore#7327); refused before the status of the connection changes; the ping, which changes the
         # status of this object, creates its client with getLentTargetSource()
@@ -962,11 +1070,850 @@ class MyDataProvider inherits AbstractDataProvider {
         return safe_url;
     }
 
+    #! Returns @ref True if a header name is considered sensitive for redaction
+    /** @param name the header name, matched without regard to case
+        @param extra optional set of additional lower-case sensitive header names
+
+        @return @ref True if the header value must be redacted in connection information or diagnostics
+
+        @since ConnectionProvider 3.1
+    */
+    static bool isSensitiveHeader(string name, *hash<string, bool> extra) {
+        string lname = name.lwr();
+        # Keep this parse-time regex literal in sync with SensitiveHeaderPattern for performance
+        return SensitiveHeaders{lname} || extra{lname} || (lname =~ /token|secret|api-?key|password|auth/);
+    }
+
+    #! Returns a byte string: a string in ISO-8859-1 that holds the given bytes, one character per byte
+    /** Byte strings compare, search and slice by bytes in constant time per position, and keep \c NUL bytes
+    */
+    private:internal static string byteString(data d) {
+        return binary_to_string(binary(d), "ISO-8859-1");
+    }
+
+    #! Returns the one-character byte strings of the byte values 0 - 255
+    private:internal static list<string> makeByteChars() {
+        return map binary_to_string(parse_hex_string(sprintf("%02x", $1)), "ISO-8859-1"), xrange(256);
+    }
+
+    #! Returns the hexadecimal digit values of the byte values 0 - 255 (-1 for a byte that is not a digit)
+    private:internal static list<int> makeHexValues() {
+        return map ($1 >= 0x30 && $1 <= 0x39)
+            ? $1 - 0x30
+            : (($1 >= 0x41 && $1 <= 0x46)
+                ? $1 - 0x37
+                : (($1 >= 0x61 && $1 <= 0x66) ? $1 - 0x57 : -1)), xrange(256);
+    }
+
+    #! Returns the bytes of a URL component with each valid \c %HH escape decoded once; never throws
+    /** Linear in the size of the component; an invalid escape is kept as it is
+    */
+    private:internal static binary percentDecodeOnce(string s) {
+        string bs = byteString(s);
+        string out = byteString(binary());
+        int n = bs.size();
+        int p = 0;
+        while (p < n) {
+            int q = bs.find("%", p);
+            if (q < 0) {
+                out += bs.substr(p);
+                break;
+            }
+            if (q > p) {
+                out += bs.substr(p, q - p);
+            }
+            int h0 = q + 1 < n ? hex_val[ord(bs, q + 1)] : -1;
+            int h1 = q + 2 < n ? hex_val[ord(bs, q + 2)] : -1;
+            if (h0 >= 0 && h1 >= 0) {
+                out += byte_chars[(h0 << 4) | h1];
+                p = q + 3;
+            } else {
+                out += byte_chars[0x25];
+                p = q + 1;
+            }
+        }
+        return binary(out);
+    }
+
+%ifdef QoreDebug
+    #! Adds to the count of the work of header redaction (see dbgTakeHeaderRedactionOps())
+    private:internal static addRedactionOps(int ops) {
+        AutoLock al(dbg_redaction_ops_lock);
+        dbg_redaction_ops += ops;
+    }
+
+    #! @cond nodoc
+    #! Returns the work that the redaction of header values took since the last call, and resets the count
+    /** A debug build only.  For tests: the count is process-wide; it counts the units of
+        @ref MaximumHeaderRedactionWork that the checks took and the steps of the searches of their texts
+    */
+    static int dbgTakeHeaderRedactionOps() {
+        AutoLock al(dbg_redaction_ops_lock);
+        int rv = dbg_redaction_ops;
+        dbg_redaction_ops = 0;
+        return rv;
+    }
+
+    #! Makes the building of the forms of the sensitive values for header redaction fail, or succeed again
+    /** A debug build only.  For tests: the header options are then redacted as a whole (see redactHeaderOptions())
+    */
+    static dbgSetHeaderRedactionContextFault(bool fault) {
+        AutoLock al(dbg_redaction_ops_lock);
+        dbg_redaction_context_fault = fault;
+    }
+
+    #! Returns the bytes of the forms built for header redaction since the last call, and resets the count
+    /** A debug build only.  For tests: the count is process-wide; the forms of a connection are built only when its
+        sensitive values change (see getHeaderRedactionContext())
+    */
+    static int dbgTakeHeaderRedactionBuildWork() {
+        AutoLock al(dbg_redaction_ops_lock);
+        int rv = dbg_redaction_build_work;
+        dbg_redaction_build_work = 0;
+        return rv;
+    }
+
+    #! Makes the next builds of the forms of the sensitive values fail with an unexpected error
+    /** A debug build only.  For tests: an unexpected error is not kept with the connection, unlike the limit of the
+        forms and a sensitive value of a type that has none (see getHeaderRedactionContext())
+
+        @param count the number of builds that fail
+    */
+    static dbgSetHeaderRedactionBuildFault(int count) {
+        AutoLock al(dbg_redaction_ops_lock);
+        dbg_redaction_build_fault = count;
+    }
+
+    #! Returns the number of builds of the forms of the sensitive values started since the last call, and resets it
+    /** A debug build only.  For tests: the count is process-wide; it includes the builds that fail
+    */
+    static int dbgTakeHeaderRedactionBuilds() {
+        AutoLock al(dbg_redaction_ops_lock);
+        int rv = dbg_redaction_builds;
+        dbg_redaction_builds = 0;
+        return rv;
+    }
+    #! @endcond
+%endif
+
+    #! Returns the canonical byte forms of a secret
+    /** Returns a hash with \c eight: the distinct single-byte-unit forms (the native bytes, the UTF-8 bytes, and the
+        ISO-8859-1 bytes where representable), \c le and \c be: the UTF-16LE and UTF-16BE bytes where the secret
+        converts, and \c bom_le and \c bom_be: the same after their byte order mark; never throws
+    */
+    private:internal static hash<auto> canonicalForms(string s) {
+        list<binary> eight = ();
+        hash<string, bool> seen = {};
+        code add = sub (binary b) {
+            string k = make_base64_string(b);
+            if (!seen{k}) {
+                seen{k} = True;
+                push eight, b;
+            }
+        };
+        add(binary(s));
+        foreach string enc in (("UTF-8", "ISO-8859-1")) {
+            if (s.encoding() != enc) {
+                try {
+                    add(binary(convert_encoding(s, enc)));
+                } catch () {
+                    # not representable in this encoding
+                }
+            }
+        }
+        *binary le;
+        *binary be;
+        try {
+            le = binary(convert_encoding(s, "UTF-16LE"));
+            be = binary(convert_encoding(s, "UTF-16BE"));
+        } catch () {
+            # the native bytes are not valid in their encoding
+        }
+        return {
+            "eight": eight,
+            "le": le,
+            "be": be,
+            # the "UTF-16" output of iconv and Java: the bytes after a byte order mark
+            "bom_le": exists le ? <fffe> + le : NOTHING,
+            "bom_be": exists be ? <feff> + be : NOTHING,
+        };
+    }
+
+    #! Returns the canonical byte forms of a secret given as bytes in an unknown encoding (read as ISO-8859-1)
+    private:internal static hash<auto> canonicalBytesForms(binary b) {
+        return AbstractConnection::canonicalForms(binary_to_string(b, "ISO-8859-1"));
+    }
+
+    #! Charges work to the budget of a redaction; returns @ref False, and takes the last unit, if it does not fit
+    private:internal static bool chargeRedactionWork(reference<int> budget, reference<int> work, int units) {
+        if (units > budget) {
+            if (budget > 0) {
+                --budget;
+                ++work;
+            }
+            return False;
+        }
+        budget -= units;
+        work += units;
+        return True;
+    }
+
+    #! Returns @ref True if a text is in the safe set of header redaction
+    /** The safe set is the printable ASCII text without the characters and sequences that introduce an escape or an
+        encoding: \c '%' (percent escapes), backslash (JSON and other escapes), \c '&' and \c '#' (HTML and XML
+        character references), \c '+' (UTF-7 and HTML form spaces), and \c '=' followed by two hexadecimal digits or
+        \c '?' (quoted-printable and RFC 2047 encoded words); a \c '=' that starts neither, as in \c "charset=utf-8"
+        or a base64 padding, and a \c ';', which ends a character reference only after a \c '&', are in the safe set
+    */
+    private:internal static bool textInSafeSet(string t) {
+        return t =~ /^[\x20-\x22\x24\x27-\x2a\x2c-\x5b\x5d-\x7e]*\z/ && t !~ /=([0-9A-Fa-f]{2}|\?)/;
+    }
+
+    #! Returns the hexadecimal digits of a text joined without the separators and \c "0x" prefixes of their pairs
+    /** Hexadecimal digit pairs with a run of one to three printable ASCII characters that are neither letters nor
+        digits between them (as \c '-', \c ':', \c '_', \c '/', \c '|', \c ", ", \c " - " or two spaces), or
+        with a \c "0x" or \c "0X" prefix (also with no separator, as in \c "0x4b0x6b"), are the hexadecimal form of
+        bytes, which the forms of the sensitive values have without separators and prefixes (see
+        collectHeaderRedactionContext())
+
+        @return the text with the prefixes of its pairs and the separators between them removed, or @ref nothing if
+        it has neither
+    */
+    private:internal static *string joinedHexText(string u) {
+        if (u !~ /0[xX][0-9a-fA-F]{2}|[0-9a-fA-F]{2}[\x20-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]{1,3}[0-9a-fA-F]{2}/) {
+            return;
+        }
+        string j = u;
+        j =~ s/0[xX](?=[0-9a-fA-F]{2})//g;
+        j =~ s/(?<=[0-9a-fA-F]{2})[\x20-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]{1,3}(?=[0-9a-fA-F]{2})//g;
+        return j != u ? j : NOTHING;
+    }
+
+    #! Returns @ref True if a text equals or holds a form of a sensitive value, or if the budget does not cover its
+    #! search (see headerTextShown())
+    private:internal static bool textHoldsForm(string u, hash<auto> ctx, reference<int> budget,
+            reference<int> work) {
+        string lower = u.lwr();
+        if (ctx.eq{lower}) {
+            return True;
+        }
+        if (ctx.re) {
+            # one native pass over the text, whose cost per byte grows with the number of forms in the search,
+            # which MaximumRedactionRegexPatternSize bounds
+            work += u.size();
+            if (ctx.re.match(u)) {
+                return True;
+            }
+        }
+        # the long forms, in the order of their size: only those that fit in the text are searched for
+        foreach string f in (ctx.long) {
+            if (f.size() > lower.size()) {
+                break;
+            }
+            if (!AbstractConnection::chargeRedactionWork(\budget, \work, lower.size())) {
+                return True;
+            }
+            if (lower.find(f) >= 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns @ref True if a text of a header (a name, or a value or element as text) may be shown
+    /** A text is shown only if the budget covers it (one unit and one per byte), and:
+        - if the connection has sensitive values: if it is in the safe set (see textInSafeSet()), and if neither it
+          nor the text of its hexadecimal digits without their separators (see joinedHexText()) equals or holds a
+          form of a sensitive value (see collectHeaderRedactionContext()), compared without regard to case;
+        - if the connection has none: if it is printable ASCII without \c '%' and backslash escapes.
+
+        Never throws.
+    */
+    private:internal static bool headerTextShown(string s, hash<auto> ctx, reference<int> budget,
+            reference<int> work) {
+        if (!AbstractConnection::chargeRedactionWork(\budget, \work, s.size() + 1)) {
+            return False;
+        }
+        try {
+            string u = s.encoding() == "UTF-8" ? s : convert_encoding(s, "UTF-8");
+            if (!ctx.secrets) {
+                # printable ASCII only, without '%' (0x25) and backslash (0x5c) escapes
+                return u =~ /^[\x20-\x24\x26-\x5b\x5d-\x7e]*\z/;
+            }
+            if (!AbstractConnection::textInSafeSet(u)
+                    || AbstractConnection::textHoldsForm(u, ctx, \budget, \work)) {
+                return False;
+            }
+            # the hexadecimal form of a secret with separators or prefixes between its bytes
+            *string joined = AbstractConnection::joinedHexText(u);
+            if (joined && (!AbstractConnection::chargeRedactionWork(\budget, \work, joined.size() + 1)
+                    || AbstractConnection::textHoldsForm(joined, ctx, \budget, \work))) {
+                return False;
+            }
+            return True;
+        } catch () {
+            # fail closed
+        }
+        return False;
+    }
+
+    #! Returns @ref True if a header value, or an element of a list value, that is not a list may be shown
+    /** \c NOTHING and \c NULL are shown; strings, and booleans, integers, floats and dates by their string form, are
+        shown if headerTextShown() shows them; values of any other type (binary, number, hash, list, object, closure,
+        reference) are redacted without being looked at.  Never throws.
+    */
+    private:internal static bool headerScalarShown(auto v, hash<auto> ctx, reference<int> budget,
+            reference<int> work) {
+        switch (v.typeCode()) {
+            case NT_NOTHING:
+            case NT_NULL:
+                return AbstractConnection::chargeRedactionWork(\budget, \work, 1);
+            case NT_STRING:
+                return AbstractConnection::headerTextShown(v, ctx, \budget, \work);
+            case NT_BOOLEAN:
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_DATE:
+                try {
+                    return AbstractConnection::headerTextShown(string(v), ctx, \budget, \work);
+                } catch () {
+                    # fail closed
+                }
+                return False;
+        }
+        return False;
+    }
+
+    #! Returns @ref True if a header value may be shown: a value that headerScalarShown() shows, or a list of them
+    /** A list is not looked into further: a list in a list is redacted with the list.  Never throws.
+    */
+    private:internal static bool headerValueShown(auto v, hash<auto> ctx, reference<int> budget,
+            reference<int> work) {
+        if (v.typeCode() != NT_LIST) {
+            return AbstractConnection::headerScalarShown(v, ctx, \budget, \work);
+        }
+        if (!AbstractConnection::chargeRedactionWork(\budget, \work, v.size() + 1)) {
+            return False;
+        }
+        # each element pays for itself: the units of the elements were only reserved
+        budget += v.size();
+        work -= v.size();
+        foreach auto elem in (v) {
+            if (!AbstractConnection::headerScalarShown(elem, ctx, \budget, \work)) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Returns the strict percent form of bytes: every byte except ASCII letters, digits and \c "-._~" as \c %HH
+    /** @param b the bytes
+        @param lower the case of the hexadecimal digits
+        @param js leave \c "!*'()" as they are too, as JavaScript's \c encodeURIComponent() does
+    */
+    private:internal static string percentForm(binary b, bool lower = False, bool js = False) {
+        string fmt = lower ? "%%%02x" : "%%%02X";
+        string rv = "";
+        for (int i = 0; i < b.size(); ++i) {
+            int c = b[i];
+            if ((c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a) || c == 0x2d
+                    || c == 0x2e || c == 0x5f || c == 0x7e
+                    || (js && (c == 0x21 || c == 0x2a || c == 0x27 || c == 0x28 || c == 0x29))) {
+                rv += chr(c);
+            } else {
+                rv += sprintf(fmt, c);
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the sensitive values of a connection that the forms for header redaction are built from
+    /** A date or number is given by its string form, which its forms are built from, so that two values with the
+        same forms are the same (see getHeaderRedactionContext()).
+
+        @param sensitive the names of the sensitive options of the connection scheme
+
+        @return a hash with \c secrets: the values of the sensitive options other than \c password, \c passwords:
+        the values of the \c password option, \c usernames: the values of the \c username option,
+        \c client_ids and \c client_secrets: the values of the \c oauth2_client_id and \c oauth2_client_secret
+        options, \c url_username and \c url_password: those of the URL, and \c extra: the values of the
+        \c token_api_key_header option; each from the options given, the options of the connection and its
+        original options
+    */
+    private:internal static hash<auto> collectHeaderRedactionSources(list<string> sensitive, *hash<auto> opts,
+            *hash<auto> self_opts, *hash<auto> orig_opts, *hash<auto> urlh) {
+        list<auto> secrets = ();
+        list<auto> passwords = ();
+        list<auto> client_secrets = ();
+        code value = auto sub (auto v) {
+            return (v.typeCode() == NT_DATE || v.typeCode() == NT_NUMBER) ? string(v) : v;
+        };
+        foreach string k in (sensitive) {
+            foreach *hash<auto> src in ((opts, self_opts, orig_opts)) {
+                if (!exists src{k}) {
+                    continue;
+                }
+                if (k == "password") {
+                    push passwords, value(src{k});
+                } else {
+                    push secrets, value(src{k});
+                    if (k == "oauth2_client_secret") {
+                        push client_secrets, value(src{k});
+                    }
+                }
+            }
+        }
+        list<auto> usernames = ();
+        list<auto> client_ids = ();
+        list<auto> extra = ();
+        foreach *hash<auto> src in ((opts, self_opts, orig_opts)) {
+            if (exists src.username) {
+                push usernames, value(src.username);
+            }
+            if (exists src.oauth2_client_id) {
+                push client_ids, value(src.oauth2_client_id);
+            }
+            if (exists src.token_api_key_header) {
+                push extra, src.token_api_key_header;
+            }
+        }
+        return {
+            "secrets": secrets,
+            "passwords": passwords,
+            "usernames": usernames,
+            "client_ids": client_ids,
+            "client_secrets": client_secrets,
+            "url_username": urlh.username,
+            "url_password": urlh.password,
+            "extra": extra,
+        };
+    }
+
+    #! Returns the canonical forms of a sensitive value (see canonicalForms()), or @ref nothing for an empty value
+    /** A string gives its own forms, binary data the forms of its bytes, and an integer, float, number, boolean or
+        date those of its string form; a value of any other type has no forms that can be built: it raises an
+        exception, and the header options are then redacted as a whole
+    */
+    private:internal static *hash<auto> headerRedactionSecretForms(auto v) {
+        switch (v.typeCode()) {
+            case NT_NOTHING:
+            case NT_NULL:
+                return;
+            case NT_STRING:
+                return v.val() ? canonicalForms(v) : NOTHING;
+            case NT_BINARY:
+                return v.size() ? canonicalBytesForms(v) : NOTHING;
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+            case NT_BOOLEAN:
+            case NT_DATE:
+                return canonicalForms(string(v));
+        }
+        throw "HEADER-REDACTION-UNSUPPORTED-VALUE", sprintf("a sensitive value of type %y has no forms", v.type());
+    }
+
+    #! Builds the forms of the sensitive values of a connection and the search for them in header texts
+    /** The forms of each secret are built from each of its byte forms (see canonicalForms(): the native, UTF-8 and
+        ISO-8859-1 bytes, and the UTF-16LE and UTF-16BE bytes with and without a byte order mark): the bytes
+        themselves, their standard and URL-safe base64 forms without padding, at each alignment (the base64 of the
+        bytes after one and two other bytes, and before others, without the characters that depend on them), with
+        padding for a secret too short to be searched for in a text, and their hexadecimal form (which a text is
+        also compared with without the separators between its bytes, see joinedHexText()); for each password, the
+        same forms of \c "user:password" for each pair of a username form and a password form (as the \c Authorization
+        header of Basic authentication holds them), from the option and URL values and from the bytes of their
+        percent-decoded URL values, and of \c "client_id:client_secret" for the OAuth2 client credentials, also
+        percent-encoded; and the base64 forms of the percent and base64 forms of the native, UTF-8 and ISO-8859-1
+        bytes.  A text with a byte outside the safe set (see headerTextShown()) is never shown, so the forms that have
+        one are not kept.  A form matches a text that equals it; a form of a secret of at least
+        @ref MinimumRedactedSecretLength bytes, and of at least as many bytes itself, matches a text that holds it; both
+        without regard to case.
+
+        The forms take at most @ref MaximumHeaderRedactionFormBytes bytes: a connection whose secrets have more
+        raises an exception, and its header options are redacted as a whole.
+
+        @param sources the sensitive values (see collectHeaderRedactionSources())
+
+        @return a hash with \c secrets: whether the connection has sensitive values, \c eq: the forms in lower case,
+        \c re: the compiled search of the shorter forms that are found in a text, \c long: the longer forms that
+        are found in a text, in lower case, in the order of their size, and \c extra_headers: the lower-case names
+        of the extra sensitive headers
+    */
+    private:internal static hash<auto> collectHeaderRedactionContext(hash<auto> sources) {
+%ifdef QoreDebug
+        {
+            AutoLock al(dbg_redaction_ops_lock);
+            ++dbg_redaction_builds;
+            if (dbg_redaction_build_fault > 0) {
+                --dbg_redaction_build_fault;
+                throw "HEADER-REDACTION-TEST-BUILD-FAULT", "an unexpected error while the forms are built";
+            }
+        }
+%endif
+        hash<string, bool> eq = {};
+        hash<string, bool> found = {};
+        int form_bytes = 0;
+%ifdef QoreDebug
+        on_exit {
+            AutoLock al(dbg_redaction_ops_lock);
+            dbg_redaction_build_work += form_bytes;
+        }
+%endif
+        code charge = sub (int n) {
+            form_bytes += n;
+            if (form_bytes > MaximumHeaderRedactionFormBytes) {
+                throw "HEADER-REDACTION-FORM-LIMIT", sprintf("the forms of the sensitive values take more than %d "
+                    "bytes", MaximumHeaderRedactionFormBytes);
+            }
+        };
+        code add_text = sub (string t, bool sub_ok) {
+            # only forms in the safe set can be in a text that is shown
+            if (!t.size() || !AbstractConnection::textInSafeSet(t)) {
+                return;
+            }
+            string l = t.lwr();
+            if (!eq{l}) {
+                charge(l.size());
+                eq{l} = True;
+            }
+            if (sub_ok && t.size() >= MinimumRedactedSecretLength) {
+                found{l} = True;
+            }
+        };
+        code add_b64 = sub (binary b, bool sub_ok) {
+            string padded = make_base64_string(b);
+            string unpadded = regex_subst(padded, "=+$", "");
+            add_text(unpadded, sub_ok);
+            add_text(replace(replace(unpadded, "+", "-"), "/", "_"), sub_ok);
+            if (!sub_ok) {
+                # a form that is only compared with whole texts: also with its padding, which a text in the safe set
+                # can hold
+                if (padded != unpadded) {
+                    add_text(padded, False);
+                    add_text(replace(replace(padded, "+", "-"), "/", "_"), False);
+                }
+                return;
+            }
+            # the base64 of the bytes after 0, 1 and 2 other bytes and before others: without the characters that
+            # depend on the other bytes (the first 0, 2 or 3 and a last partial one)
+            foreach int off in (xrange(3)) {
+                binary pb = off ? (off == 1 ? <00> : <0000>) + b : b;
+                string enc = regex_subst(make_base64_string(pb), "=+$", "");
+                int full = (8 * pb.size()) / 6;
+                int start = (0, 2, 3)[off];
+                if (full - start >= MinimumRedactedSecretLength) {
+                    string t = enc.substr(start, full - start);
+                    add_text(t, True);
+                    add_text(replace(replace(t, "+", "-"), "/", "_"), True);
+                }
+            }
+        };
+        code add_bytes = sub (binary b) {
+            if (!b.size()) {
+                return;
+            }
+            bool sub_ok = b.size() >= MinimumRedactedSecretLength;
+            charge(b.size());
+            add_text(byteString(b), sub_ok);
+            add_b64(b, sub_ok);
+            # a hexadecimal form with separators between its bytes is compared without them (see joinedHexText())
+            add_text(make_hex_string(b), sub_ok);
+        };
+        code add_canonical = sub (hash<auto> cf) {
+            foreach binary b in (cf.eight) {
+                add_bytes(b);
+                # the base64 forms of the percent and base64 forms of the bytes
+                bool sub_ok = b.size() >= MinimumRedactedSecretLength;
+                string b64 = make_base64_string(b);
+                string unpadded = regex_subst(b64, "=+$", "");
+                foreach string t in ((percentForm(b), percentForm(b, True), percentForm(b, False, True), b64, unpadded,
+                        replace(replace(unpadded, "+", "-"), "/", "_"))) {
+                    charge(t.size());
+                    add_b64(binary(t), sub_ok);
+                }
+            }
+            foreach string k in (("le", "be", "bom_le", "bom_be")) {
+                if (exists cf{k}) {
+                    add_bytes(cf{k});
+                }
+            }
+        };
+        # the canonical forms of the distinct values of a list, in their order
+        code distinct_forms = list<hash<auto>> sub (list<auto> values) {
+            list<hash<auto>> rv = ();
+            hash<string, bool> seen = {};
+            foreach auto v in (values) {
+                *hash<auto> cf = AbstractConnection::headerRedactionSecretForms(v);
+                if (!cf) {
+                    continue;
+                }
+                string k = make_base64_string(cf.eight[0]);
+                if (!seen{k}) {
+                    seen{k} = True;
+                    push rv, cf;
+                }
+            }
+            return rv;
+        };
+        # the forms of the URL value of a username or password: the value and its percent-decoded bytes
+        code url_values = list<hash<auto>> sub (auto v) {
+            if (v.typeCode() != NT_STRING || !v.val()) {
+                return ();
+            }
+            list<hash<auto>> rv = (canonicalForms(v),);
+            # the value that a client sends: decoded once, in its own encoding if it is valid UTF-8 and as bytes
+            # otherwise
+            try {
+                string d = decode_url(v);
+                if (d.val()) {
+                    push rv, canonicalForms(d);
+                }
+            } catch () {
+                push rv, canonicalBytesForms(percentDecodeOnce(v));
+            }
+            return rv;
+        };
+
+        foreach hash<auto> cf in (distinct_forms(sources.secrets)) {
+            add_canonical(cf);
+        }
+        list<hash<auto>> passwords = distinct_forms(sources.passwords) + url_values(sources.url_password);
+        foreach hash<auto> cf in (passwords) {
+            add_canonical(cf);
+        }
+
+        # the Basic credentials "user:password" for each pair of forms of the same unit size
+        hash<string, bool> seen_pair = {};
+        code add_pair = sub (binary pair) {
+            string k = make_base64_string(pair);
+            if (!seen_pair{k}) {
+                seen_pair{k} = True;
+                add_bytes(pair);
+            }
+        };
+        code add_pairs = sub (list<hash<auto>> users, list<hash<auto>> pws, bool pct) {
+            foreach hash<auto> u in (users) {
+                foreach hash<auto> pw in (pws) {
+                    foreach binary ub in (u.eight) {
+                        foreach binary pb in (pw.eight) {
+                            add_pair(ub + <3a> + pb);
+                            if (pct) {
+                                # as RFC 6749 section 2.3.1 has them: each percent-encoded
+                                add_pair(binary(percentForm(ub) + ":" + percentForm(pb)));
+                            }
+                        }
+                    }
+                    if (exists u.le && exists pw.le) {
+                        add_pair(u.le + <3a00> + pw.le);
+                    }
+                    if (exists u.be && exists pw.be) {
+                        add_pair(u.be + <003a> + pw.be);
+                    }
+                }
+            }
+        };
+        if (passwords) {
+            add_pairs(distinct_forms(sources.usernames) + url_values(sources.url_username), passwords, False);
+        }
+        if (sources.client_secrets) {
+            add_pairs(distinct_forms(sources.client_ids), distinct_forms(sources.client_secrets), True);
+        }
+
+        hash<string, bool> extra_headers = {};
+        foreach auto h in (sources.extra) {
+            if (h.typeCode() == NT_STRING && h.val()) {
+                extra_headers{h.lwr()} = True;
+            }
+        }
+
+        # the compiled search of the shorter forms, and the longer forms in the order of their size
+        list<string> forms = sort(keys found, int sub (string a, string b) { return a.size() <=> b.size(); });
+        list<string> in_re = ();
+        int pattern_size = 0;
+        list<string> long = ();
+        foreach string f in (forms) {
+            if (f.size() <= MaximumRedactionRegexFormLength
+                    && pattern_size + f.size() + 5 <= MaximumRedactionRegexPatternSize) {
+                # the forms have no backslash, so \Q...\E quotes them
+                push in_re, "\\Q" + f + "\\E";
+                pattern_size += f.size() + 5;
+            } else {
+                push long, f;
+            }
+        }
+        return {
+            "secrets": eq.size() > 0,
+            "eq": eq,
+            "re": in_re ? new Regex(in_re.join("|"), RE_Caseless) : NOTHING,
+            "long": long,
+            "extra_headers": extra_headers,
+        };
+    }
+
+    #! Returns the forms of the sensitive values of the connection for header redaction
+    /** The forms are built when the sensitive values change and kept with the connection (see
+        collectHeaderRedactionContext()), with the header options that were last redacted with them; raises an
+        exception if they cannot be built, and the header options are then redacted as a whole.  A failure that the
+        values cause (the limit of the forms, or a value of a type that has none) is kept with the forms, so that the
+        same values are not built again; after any other error, the forms are built again on the next call
+
+        @param sensitive the names of the sensitive options of the connection scheme
+        @param opts the options
+        @param hdr_in the header options to redact
+
+        @return a hash with \c ctx: the forms (see collectHeaderRedactionContext()), \c sources: the values they were
+        built from (see collectHeaderRedactionSources()), and \c out: the header options redacted, if \a hdr_in has
+        the same values (with the same types) as the header options last redacted with these forms (see
+        storeRedactedHeaderOptions())
+    */
+    private:internal hash<auto> getHeaderRedactionContext(list<string> sensitive, *hash<auto> opts,
+            hash<auto> hdr_in) {
+%ifdef QoreDebug
+        {
+            AutoLock al(dbg_redaction_ops_lock);
+            if (dbg_redaction_context_fault) {
+                throw "HEADER-REDACTION-TEST-FAULT", "the forms of the sensitive values are not built in this test";
+            }
+        }
+%endif
+        hash<auto> sources = AbstractConnection::collectHeaderRedactionSources(sensitive, opts, self.opts, orig_opts,
+            urlh);
+        {
+            AutoLock al(redaction_cache_lock);
+            # the same values (with the same types) have the same forms
+            if (redaction_cache && redaction_cache.sources === sources) {
+                if (redaction_cache.failed) {
+                    throw "HEADER-REDACTION-FORM-ERROR", "the forms of the sensitive values could not be built";
+                }
+                return {
+                    "ctx": redaction_cache.ctx,
+                    "sources": sources,
+                    # the redaction of the same header options with the same forms gives the same result
+                    "out": redaction_cache.hdr_in === hdr_in ? redaction_cache.hdr_out : NOTHING,
+                };
+            }
+        }
+        hash<auto> ctx;
+        try {
+            ctx = AbstractConnection::collectHeaderRedactionContext(sources);
+        } catch (hash<ExceptionInfo> ex) {
+            # only a failure that the values themselves cause is kept: the same values fail in the same way; after
+            # an unexpected error, the forms are built again on the next call
+            if (ex.err == "HEADER-REDACTION-FORM-LIMIT" || ex.err == "HEADER-REDACTION-UNSUPPORTED-VALUE") {
+                AutoLock al(redaction_cache_lock);
+                redaction_cache = {"sources": sources, "failed": True};
+            }
+            rethrow;
+        }
+        AutoLock al(redaction_cache_lock);
+        redaction_cache = {"sources": sources, "ctx": ctx};
+        return {"ctx": ctx, "sources": sources};
+    }
+
+    #! Keeps the header options redacted with the forms of the sensitive values (see getHeaderRedactionContext())
+    /** They are kept only if the forms were built from \a sources: the forms that are kept now, as the sensitive
+        values did not change in the meantime
+    */
+    private:internal storeRedactedHeaderOptions(hash<auto> sources, hash<auto> hdr_in, hash<auto> hdr_out) {
+        AutoLock al(redaction_cache_lock);
+        if (redaction_cache.ctx && redaction_cache.sources === sources) {
+            redaction_cache.hdr_in = hdr_in;
+            redaction_cache.hdr_out = hdr_out;
+        }
+    }
+
+    #! Returns the value of a header option to show (see redactHeaderOptions())
+    private:internal static auto redactHeaderOption(auto raw, hash<auto> ctx, reference<int> budget,
+            reference<int> work) {
+        if (raw.typeCode() == NT_STRING) {
+            if (!raw.val()) {
+                return raw;
+            }
+            if (!AbstractConnection::chargeRedactionWork(\budget, \work, raw.size() + 1)) {
+                return RedactedValue;
+            }
+            raw = parse_to_qore_value(raw);
+        }
+        if (raw.typeCode() != NT_HASH) {
+            return RedactedValue;
+        }
+        # the names first: an option whose names cannot all be shown is redacted as a whole
+        if (!AbstractConnection::chargeRedactionWork(\budget, \work, raw.size() + 1)) {
+            return RedactedValue;
+        }
+        # each name pays for itself: the units of the names were only reserved
+        budget += raw.size();
+        work -= raw.size();
+        foreach string name in (keys raw) {
+            if (!AbstractConnection::headerTextShown(name, ctx, \budget, \work)) {
+                return RedactedValue;
+            }
+        }
+        hash<auto> safe_hdrs = {};
+        foreach hash<auto> i in (raw.pairIterator()) {
+            if (isSensitiveHeader(i.key, ctx.extra_headers)
+                    || !AbstractConnection::headerValueShown(i.value, ctx, \budget, \work)) {
+                safe_hdrs{i.key} = RedactedValue;
+            } else {
+                safe_hdrs{i.key} = i.value;
+            }
+        }
+        return safe_hdrs;
+    }
+
+    #! Redacts credential values carried in header options declared by the connection scheme
+    /** Fails closed: a header value is shown only if it is \c NOTHING or \c NULL, or a boolean, integer, float, date or
+        string, or a list of them, whose text headerTextShown() shows: for a connection with sensitive values, text
+        in the safe set (see textInSafeSet()) that neither equals nor holds a form of a sensitive value (see
+        collectHeaderRedactionContext()); any other value (binary, number, hash, object, a list in a list, text with
+        other characters) is redacted without being looked at.  The work of one call has a fixed budget
+        (@ref MaximumHeaderRedactionWork) that all the options, names, values and elements share: a value that the
+        budget does not cover is redacted, and an option whose names it does not cover is redacted as a whole.
+        Never throws: an option whose check fails is redacted as a whole.
+
+        @param opts the options
+        @param header_opts the header options present in \a opts
+        @param ctx the forms of the sensitive values (see getHeaderRedactionContext()); if missing, the header options
+        are redacted as a whole
+    */
+    private:internal static *hash<auto> redactHeaderOptions(*hash<auto> opts, list<string> header_opts,
+            *hash<auto> ctx) {
+        if (!opts) {
+            return opts;
+        }
+        int budget = MaximumHeaderRedactionWork;
+        int work = 0;
+        foreach string hdr_opt in (header_opts) {
+            if (!exists opts{hdr_opt}) {
+                continue;
+            }
+            if (!ctx) {
+                opts{hdr_opt} = RedactedValue;
+                continue;
+            }
+            try {
+                opts{hdr_opt} = AbstractConnection::redactHeaderOption(opts{hdr_opt}, ctx, \budget, \work);
+            } catch () {
+                opts{hdr_opt} = RedactedValue;
+            }
+        }
+%ifdef QoreDebug
+        AbstractConnection::addRedactionOps(work);
+%endif
+        return opts;
+    }
+
     #! Returns the options of the connection without the values of its sensitive options
     /** Used for the information (getInfo() without the \c with_passwords option) and the ping results of the
-        connection: the base implementation removes the options that the connection scheme declares sensitive; a
-        connection whose options can hold credentials that its scheme does not declare reimplements it, and calls the
-        base implementation to remove the declared ones (qore#7017, qore#7070)
+        connection: the base implementation removes the options that the connection scheme declares sensitive and, for
+        schemes that declare \c headers or \c ping_headers, redacts credential header values in those options
+        (qore#7017, qore#7070, qore#8619): a header value is shown only if it is plain ASCII text without the
+        characters that introduce escapes and encodings (or a boolean, integer, float or date, or a list of such
+        values) that holds no form of a sensitive value, and only as far as a fixed budget of work covers it; every
+        other value is redacted (see redactHeaderOptions()); the forms are built when the sensitive values of the
+        connection change, not on every call (see getHeaderRedactionContext()); a
+        connection whose options can hold credentials that its scheme does not declare reimplements it, and calls
+        the base implementation to remove the declared ones
 
         @param opts the options of the connection
 
@@ -975,7 +1922,35 @@ class MyDataProvider inherits AbstractDataProvider {
         @since ConnectionProvider 3.1
     */
     private *hash<auto> getSafeOptions(*hash<auto> opts) {
-        map remove opts{$1.key}, getConnectionSchemeInfo().options.pairIterator(), $1.value.sensitive;
+        hash<ConnectionSchemeInfo> scheme = getConnectionSchemeInfo();
+        list<string> present_hdr_opts = ();
+        if (opts) {
+            foreach string hdr_opt in (HeaderOptionNames) {
+                if (scheme.options.hasKey(hdr_opt) && exists opts{hdr_opt}) {
+                    push present_hdr_opts, hdr_opt;
+                }
+            }
+        }
+        # a scheme may have no options
+        list<string> sensitive = (select keys scheme.options, scheme.options{$1}.sensitive) ?? ();
+        if (!present_hdr_opts) {
+            return opts ? opts - sensitive : opts;
+        }
+        hash<auto> hdr_in = opts{present_hdr_opts};
+        *hash<auto> red;
+        try {
+            red = getHeaderRedactionContext(sensitive, opts, hdr_in);
+        } catch () {
+            # fail closed: without the forms of the sensitive values, the header options are redacted as a whole
+        }
+        opts -= sensitive;
+        if (red.out) {
+            return opts + red.out;
+        }
+        opts = AbstractConnection::redactHeaderOptions(opts, present_hdr_opts, red.ctx);
+        if (red.ctx) {
+            storeRedactedHeaderOptions(red.sources, hdr_in, opts{present_hdr_opts});
+        }
         return opts;
     }
 
@@ -1115,6 +2090,11 @@ class MyDataProvider inherits AbstractDataProvider {
         @ref True "True" and @ref status to \c "OK") unless the last ping failed, and one that cannot be made sets
         @ref status to its error without marking the connection down; see @ref up
 
+        @throw PERMISSION-DENIED the connection is an @ref FtpConnection, an @ref HttpConnection or a
+        @ref FilesystemConnection, whose clients this module's code creates, and the calling code is restricted from
+        the functional domain of its clients (\c NETWORK or \c FILESYSTEM) and was not lent the connection (see
+        checkCallerClientDomains(); qore#6954)
+
         @since %ConnectionProvider 3.1 a connection that is made marks the connection up
     */
     object get(bool connect = True, *hash<auto> rtopts) {
@@ -1122,6 +2102,9 @@ class MyDataProvider inherits AbstractDataProvider {
         if (SandboxManager::isRestricted()) {
             checkSandboxAccess(True);
         }
+        # the module's code creates the clients of its own connection classes only for code that may use their
+        # domains itself, or that the connection was lent to (qore#6954)
+        checkCallerClientDomains(getModuleClientDomains());
         # the HTTP client that the connection creates for restricted code that was lent the connection is the
         # creator's, bound to its target (qore#7262); a caller that is not restricted takes a proof of its own, so no
         # restricted code that runs while it calls (a callback, for example) can take the connection's
@@ -1179,6 +2162,10 @@ class MyDataProvider inherits AbstractDataProvider {
         creator's, bound to the creator's target, so the borrower never owns what the connection's options give it
         (the proxy credentials, the cookies, the client's options), and the connection's current target and proxy must
         be the creator's (qore#7262, qore#7862)
+        @throw PERMISSION-DENIED the connection is an @ref FtpConnection, an @ref HttpConnection or a
+        @ref FilesystemConnection, whose clients this module's code creates, and the calling code is restricted from
+        the functional domain of its clients (\c NETWORK or \c FILESYSTEM) and was not lent the connection (see
+        checkCallerClientDomains(); qore#6954)
 
         @since ConnectionProvider 2.2
 
@@ -1189,6 +2176,9 @@ class MyDataProvider inherits AbstractDataProvider {
         if (SandboxManager::isRestricted()) {
             checkSandboxAccess(True);
         }
+        # the module's code creates the async clients of its own connection classes only for code that may use their
+        # domains itself, or that the connection was lent to, as get() (qore#6954)
+        checkCallerClientDomains(getModuleClientDomains());
         # the HTTP client that the connection creates for restricted code that was lent the connection is the
         # creator's, bound to its target (qore#7262); a caller that is not restricted takes a proof of its own, so no
         # restricted code that runs while it calls (a callback, for example) can take the connection's
@@ -1397,9 +2387,15 @@ class MyDataProvider inherits AbstractDataProvider {
     #! Returns an unconnected object for a non-blocking poll operation
     /** @return an unconnected object for a non-blocking poll operation
 
+        @throw PERMISSION-DENIED the connection is an @ref FtpConnection, an @ref HttpConnection or a
+        @ref FilesystemConnection, and the calling code is restricted from the functional domain of its clients and
+        was not lent the connection (see checkCallerClientDomains(); qore#6954)
+
         @since ConnectionProvider 1.7.1
     */
     object getPollImpl() {
+        # the client is created by the module's code only for code that may use its domain (qore#6954)
+        checkCallerClientDomains(getModuleClientDomains());
         # the client is handed to the caller as get()'s is: it is checked for code restricted from NETWORK (qore#7262)
         if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
             checkLentClientTarget();
@@ -1946,6 +2942,8 @@ class MyDataProvider inherits AbstractDataProvider {
         if (creator_proof && SandboxManager::isLentToRestricted(DOM_NETWORK)) {
             remove creator_proof;
         }
+        # the copy keeps the forms of the sensitive values that it copied with its options, under a lock of its own
+        redaction_cache_lock = new Mutex();
     }
 
     #! Returns a private copy of the connection with the file path options that its creator set
@@ -2258,7 +3256,8 @@ scheme://user:pass@hostname:port/path
         if (has_user_or_pass) {
             url += "@";
         }
-        url += urlh.host;
+        # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+        url += format_url_host(urlh.host);
         if (urlh.port)
             url += ":" + urlh.port;
         if (urlh.path && urlh.path != "/")
@@ -2459,6 +3458,66 @@ scheme://user:pass@hostname:port/path
         }
     }
 
+    #! Refuses code restricted from a functional domain that this module's code would use for it (qore#6954)
+    /** The ConnectionProvider module declares the functional domains of its own code, among them \c NETWORK and
+        \c FILESYSTEM, which it uses to create the clients of its connection classes (the @ref Qore::FtpClient
+        "FtpClient" of an @ref FtpConnection, the @ref Qore::HTTPClient "HTTPClient" of an @ref HttpConnection and the
+        @ref Qore::Dir "Dir" of a @ref FilesystemConnection, see getModuleClientDomains()) and to start the poll
+        operations of HTTP-based connections; its code does so only for code that may use the domain itself:
+        - code restricted from the domain cannot create such a connection (see checkCreation())
+        - in a method of a connection that unrestricted code created and lent to it, the domain is lent (see
+          @ref sandbox_lent_objects), so it gets the connection's clients with the target that the connection's
+          creator gave it
+        - any other connection that it reaches (one that module code created in its initialization, for example, one
+          that restricted code created, also a copy of a lent connection, or one that library code holds or uses for
+          it) gives it no client, async client, data provider, ping or poll operation, also through library code:
+          \c PERMISSION-DENIED; library code that acts for it lends nothing, also with a connection that the host lent
+          it and that it gives the library code (it calls the connection's methods itself and gives what they return)
+
+        The calling code is decided by @ref Qore::SandboxManager::isCallerRestricted()
+        "SandboxManager::isCallerRestricted()", so its parse options and the restrictions of a sandbox that governs it
+        count.
+
+        @param dom the functional domains (\c DOM_NETWORK, \c DOM_FILESYSTEM) that the module's code uses for the
+        operation; 0 for none
+
+        @throw PERMISSION-DENIED the calling code is restricted from a domain in \a dom
+
+        @since %ConnectionProvider 3.1
+    */
+    final private checkCallerClientDomains(int dom) {
+        if (!dom || !SandboxManager::isCallerRestricted(dom)) {
+            return;
+        }
+        int restricted = 0;
+        foreach int d in (ConnectionDomains) {
+            if ((dom & d) && SandboxManager::isCallerRestricted(d)) {
+                restricted |= d;
+            }
+        }
+        throw "PERMISSION-DENIED", sprintf("connection %y: the calling code is restricted from the %s functional "
+            "domain and may use only a connection that unrestricted code created and lent to it", name,
+            AbstractConnection::getDomainNames(restricted));
+    }
+
+    #! Returns the functional domains that this module's code uses to create the connection's clients (qore#6954)
+    /** The clients of an @ref FtpConnection and of an @ref HttpConnection use the network, and those of a
+        @ref FilesystemConnection the file system, also for a subclass; a connection class of another module creates
+        its clients with the code of its own module, which declares its own domains, so 0 is returned for it.  The
+        class decides, not a method that a subclass could override.
+
+        @since %ConnectionProvider 3.1
+    */
+    final private:internal int getModuleClientDomains() {
+        if (self instanceof FilesystemConnection) {
+            return DOM_FILESYSTEM;
+        }
+        if (self instanceof FtpConnection || self instanceof HttpConnection) {
+            return DOM_NETWORK;
+        }
+        return 0;
+    }
+
     #! Assigns the members of the class after deserialization (qore#7052)
     /** Deserialization creates a connection too, so it is refused to code restricted from the connection's domains;
         the transient members are assigned here, as no automatic member initialization is performed when this method
@@ -2468,6 +3527,7 @@ scheme://user:pass@hostname:port/path
         transient_info = {};
         sandbox_check = new DataProvider::DataProviderSandboxCheck();
         state_lock = new Mutex();
+        redaction_cache_lock = new Mutex();
         creator_restrictions = AbstractConnection::getCreatorRestrictions();
         creator_lent_restrictions = AbstractConnection::getCreatorLentRestrictions();
         # the deserializing code is the creator of the connection, also of the classes that its options name

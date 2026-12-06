@@ -242,6 +242,8 @@ DLLLOCAL bool qore_dbg_wait_data_watch_add_gate(int stage, int64 timeout_ms);
 DLLLOCAL void qore_dbg_release_data_watch_add_gate(int stage);
 //! Debug-only: stops the addition of a data breakpoint at the given stage of the armed add gate, with no lock held
 DLLLOCAL void qore_dbg_data_watch_add_gate(int stage);
+//! Debug-only: returns the number of records of writes for the other Programs made so far in the process (tests)
+DLLLOCAL int64 qore_dbg_data_watch_foreign_records();
 #endif
 
 #endif

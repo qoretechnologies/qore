@@ -43,7 +43,10 @@ target_include_directories(cppapiuser PRIVATE
     ${CMAKE_BINARY_DIR}/include
     ${CMAKE_CURRENT_BINARY_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_SOURCE_DIR}/include)
+    ${CMAKE_SOURCE_DIR}/include
+    # ql_cppapiuser.qpp includes <qore/QoreSocketObject.h>, which includes OpenSSL's headers (not in a default
+    # include path on macOS)
+    ${OPENSSL_INCLUDE_DIR})
 target_compile_definitions(cppapiuser PRIVATE
     BUILDING_DLL=1
     HAVE_UNIX_CONFIG_H
@@ -599,6 +602,25 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(isonote module-isolation/isonote.c)
     set_target_properties(isonote PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/isomalloc")
+endif()
+
+# qore#8518: host + probe library testing class static data members from an atexit() handler
+# registered BEFORE dlopen() loads libqore
+if (UNIX)
+    add_library(teardownclassstaticsprobe SHARED teardown-class-statics/teardown-class-statics-probe.cpp)
+    target_include_directories(teardownclassstaticsprobe PRIVATE
+        ${CMAKE_BINARY_DIR}
+        ${CMAKE_BINARY_DIR}/include
+        ${CMAKE_SOURCE_DIR}/include)
+    target_compile_definitions(teardownclassstaticsprobe PRIVATE HAVE_UNIX_CONFIG_H)
+    target_link_libraries(teardownclassstaticsprobe PRIVATE libqore)
+    set_target_properties(teardownclassstaticsprobe PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/teardownclassstatics")
+
+    add_executable(teardown-class-statics-host teardown-class-statics/teardown-class-statics-host.cpp)
+    target_link_libraries(teardown-class-statics-host PRIVATE ${CMAKE_DL_LIBS})
+    set_target_properties(teardown-class-statics-host PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/teardownclassstatics")
 endif()
 
 # remove the files of these modules built for another module API (see qore_remove_stale_module_api_files())

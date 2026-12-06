@@ -83,6 +83,8 @@ printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"
         addTestCase("an index read first by a sandboxed reader is the index of the process", \firstReadTest());
         addTestCase("a canonical index read first by a sandboxed reader is the index of the process",
             \firstReadCanonicalTest());
+        addTestCase("an index in a multi-byte directory is read first by a sandboxed reader",
+            \firstReadMultibyteDirTest());
         addTestCase("a sandboxed reader cannot read an index directory that it names", \namedDirTest());
         addTestCase("an index that a sandboxed reader could not read is not kept", \noCapabilityTest());
         addTestCase("index files that are symbolic links are not checked for a sandboxed reader",
@@ -112,6 +114,34 @@ printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"
 
     firstReadCanonicalTest() {
         checkFirstRead(True);
+    }
+
+    firstReadMultibyteDirTest() {
+        foreach bool canonical in ((False, True)) {
+            TmpDir tmp("provider-index-sandboxed-mb-");
+            string dir = tmp.path + DirSep + "Objednávky-日本";
+            mkdir(dir);
+            checkFirstReadInDir(dir, canonical);
+
+            # negative: a sandboxed reader still cannot read the multi-byte directory by name
+            if (ProviderIndexUtil::hasMessagePack()) {
+                Program reader = ProviderIndexUtilSandboxedFirstReadTest::getReader();
+                assertFalse(reader.callFunction("read_dir", dir),
+                    sprintf("named multi-byte dir refused (canonical=%y)", canonical));
+                assertEq(App, ProviderIndexUtil::readSerializedDataProviderIndex(dir).index.appinfomap.firstKey(),
+                    sprintf("trusted code reads named multi-byte dir (canonical=%y)", canonical));
+            }
+
+            # negative: symlinked index files inside the multi-byte directory are still refused
+            foreach string fname in (ProviderIndexUtilSandboxedFirstReadTest::getFiles(dir)) {
+                string fpath = dir + DirSep + fname;
+                string target = tmp.path + DirSep + "target-" + fname;
+                rename(fpath, target);
+                symlink(target, fpath);
+            }
+            useIndexDir(dir);
+            checkRefused("symbolic link");
+        }
     }
 
     namedDirTest() {
@@ -273,7 +303,11 @@ printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"
 
     private checkFirstRead(bool canonical) {
         TmpDir tmp("provider-index-sandboxed-first-");
-        useIndex(tmp.path, canonical);
+        checkFirstReadInDir(tmp.path, canonical);
+    }
+
+    private checkFirstReadInDir(string dir, bool canonical) {
+        useIndex(dir, canonical);
 
         # the sandboxed reader reads the index first; its sandbox refuses it file system access
         Program reader = ProviderIndexUtilSandboxedFirstReadTest::getReader();

@@ -1,0 +1,22 @@
+%modern
+# Copyright 2026 Qore Technologies, s.r.o.
+%requires jni
+# DependentJava creates java.util.ArrayList as the class of a Java method's return value when it is parsed, before
+# this module imports it
+%requires DependentJava
+%module-cmd(jni) import java.util.ArrayList
+module DependentJavaClient {
+    version = "1.0";
+    desc = "imports a Java class that a module that it requires created first (qore#7858)";
+    author = "Qore"; license = "MIT";
+}
+public namespace DependentJavaClient {
+    public class Lists {
+        #! returns the size of a list after adding the strings given to it
+        static int add(list<string> strs) {
+            ArrayList l();
+            map l.add($1), strs;
+            return l.size();
+        }
+    }
+}

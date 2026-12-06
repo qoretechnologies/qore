@@ -1,0 +1,82 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Q6954CpHelper.qm - test module: connections that module code creates in its initialization, which belong to no
+# Program and are not lent, and library code that uses them for its callers (qore#6954)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires ConnectionProvider
+
+module Q6954CpHelper {
+    version = "1.0";
+    desc = "test module with connections of its own";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+    # the domains of its own code: a restricted Program can load it first
+    domains = "NETWORK,FILESYSTEM";
+}
+
+#! The public definitions of the test module
+public namespace Q6954CpHelper {
+    #! holds the connections that the module creates in its initialization
+    public class Conns {
+        public {
+            #! the connections, created when the module is initialized
+            static hash<string, ConnectionProvider::AbstractConnection> c = Conns::make();
+        }
+
+        #! creates the connections; the port is closed, and no client is ever connected
+        private:internal static hash<string, ConnectionProvider::AbstractConnection> make() {
+            return {
+                "http": new HttpConnection("q6954-http", "test", "http://127.0.0.1:1"),
+                "ftp": new FtpConnection("q6954-ftp", "test", "ftp://127.0.0.1:1"),
+                "fs": new FilesystemConnection("q6954-fs", "test", "file:///"),
+            };
+        }
+    }
+
+    #! returns a connection of the module
+    public ConnectionProvider::AbstractConnection sub conn(string which) {
+        return Conns::c{which};
+    }
+
+    #! returns an unconnected client of a connection of the module: library code that uses it for its caller
+    public object sub getFor(string which) {
+        return Conns::c{which}.get(False);
+    }
+
+    #! holds a connection that the host gives the module, which the module uses for its callers
+    class Held {
+        public {
+            #! the connection that the host gave the module
+            static *ConnectionProvider::AbstractConnection c;
+        }
+    }
+
+    #! keeps a connection that the host creates: library code that holds a connection of the host privately and uses it
+    #! for whoever calls it (qore#6954)
+    public sub hold(ConnectionProvider::AbstractConnection c) {
+        Held::c = c;
+    }
+
+    #! uses the connection that the host gave the module for its caller
+    public auto sub held(string op) {
+        auto c = Held::c;
+        switch (op) {
+            case "get": return c.get(False);
+            case "async": return c.getAsync(False);
+            case "dp": return c.getDataProvider();
+            case "ping": return c.ping(PF_THROW_EXCEPTION);
+            case "poll": return c.getPollImpl();
+            case "pollreq": return c.startPollRequest("GET", "/", NOTHING, NOTHING, NOTHING);
+        }
+        throw "Q6954-ERROR", op;
+    }
+
+    #! returns an unconnected client of a connection that its caller gives it: library code that a restricted caller
+    #! gives a connection, such as one that the host lent it (qore#6954)
+    public object sub use(ConnectionProvider::AbstractConnection c) {
+        return c.get(False);
+    }
+}

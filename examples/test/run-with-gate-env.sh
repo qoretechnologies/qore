@@ -43,4 +43,7 @@ trap 'rm -rf -- "$farm"' EXIT
 export QORE_CI_NATIVE_MODULE_API_TRANSITION=${QORE_CI_NATIVE_MODULE_API_TRANSITION-1}
 qore_ci_native_module_farm "$QORE_BINARY" "$farm" "${native_dirs[@]}"
 export QORE_MODULE_DIR="$module_path:$farm" QORE_MODULE_DIR_ONLY=1
+# as in run_tests.sh: a valgrind that the command is or starts schedules its threads fairly (qore#8560); the caller's
+# options last
+export VALGRIND_OPTS="--fair-sched=yes${VALGRIND_OPTS:+ $VALGRIND_OPTS}"
 "$@"

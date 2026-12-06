@@ -81,6 +81,7 @@ class QoreCodeFormatTest inherits QUnit::Test {
         addTestCase("list operators in containers", \testListOperatorsInContainers());
         addTestCase("long slices", \testLongSlices());
         addTestCase("wrapped generic parameters", \testWrappedGenericParameters());
+        addTestCase("deprecated with a message", \testDeprecatedMessage());
         addTestCase("@override method modifier", \testOverrideModifier());
 
         set_return_value(main());
@@ -219,6 +220,59 @@ class C inherits B {
         assertRegex("constructor attribute list", "constructor\\(int x\\) \\[dom=PROCESS_CONTROL\\] : B\\(x\\)",
             result);
         assertEq(result, fmt.format(result), "attribute list formatting is idempotent");
+    }
+
+    testDeprecatedMessage() {
+        QoreCodeFormat::CodeFormatter fmt();
+
+        # the message of deprecated("...") is kept as written (qore#96)
+        string src = "%modern
+deprecated(\"use bar() instead\") sub foo() {}
+public   deprecated( 'it''s' ) int sub f2() { return 1; }
+deprecated(\"a\\tb \\\"q\\\"\"   \" c\") *int sub f3() { return 1; }
+deprecated( /* c1 */ \"x\" # c2
+    \"z\") sub f4() {}
+namespace Ns { class T {} }
+deprecated(\"root\") ::Ns::T sub f5() { return new Ns::T(); }
+class C {
+    deprecated(\"use C(int)\") constructor() {}
+    public deprecated(\"m\") static int s() { return 1; }
+    deprecated(\"abs\") abstract int a();
+    deprecated n() {}
+}
+string sub deprecated(string s) {
+    return s;
+}
+sub t() {
+    deprecated(\"call\");
+}
+";
+        string result = fmt.format(src);
+        assertRegex("function message", "\ndeprecated\\(\"use bar\\(\\) instead\"\\) sub foo\\(\\) \\{", result);
+        assertRegex("single-quoted message", "\npublic deprecated\\('it''s'\\) int sub f2\\(\\) \\{", result);
+        assertRegex("escapes kept and literals joined by one space",
+            "\ndeprecated\\(\"a\\\\tb \\\\\"q\\\\\"\" \" c\"\\) \\*int sub f3\\(\\) \\{", result);
+        # comments between the literals are kept with the comments of the declaration
+        assertRegex("literals with comments between them", "\ndeprecated\\(\"x\" \"z\"\\) sub f4\\(\\) \\{", result);
+        assertRegex("block comment kept", "/\\* c1 \\*/", result);
+        assertRegex("root namespace return type", "\ndeprecated\\(\"root\"\\) ::Ns::T sub f5\\(\\) \\{", result);
+        assertRegex("line comment kept", "# c2", result);
+        assertRegex("constructor message", "deprecated\\(\"use C\\(int\\)\"\\) constructor\\(\\) \\{", result);
+        assertRegex("static method message", "public deprecated\\(\"m\"\\) static int s\\(\\) \\{", result);
+        assertRegex("abstract method message", "deprecated\\(\"abs\"\\) abstract int a\\(\\);", result);
+        assertRegex("plain deprecated", "\n    deprecated n\\(\\) \\{", result);
+        assertRegex("call to a function named deprecated", "\n    deprecated\\(\"call\"\\);", result);
+        assertEq(result, fmt.format(result), "deprecated message formatting is idempotent");
+
+        # the formatted source parses and gives the same warnings
+        Program p0(PO_NEW_STYLE | PO_NO_TOP_LEVEL_STATEMENTS);
+        Program p1(PO_NEW_STYLE | PO_NO_TOP_LEVEL_STATEMENTS);
+        string uses = "\nsub u() { foo(); C::s(); }\n";
+        *hash<ExceptionInfo> w0 = p0.parse(src + uses, "src", WARN_DEPRECATED);
+        *hash<ExceptionInfo> w1 = p1.parse(result + uses, "fmt", WARN_DEPRECATED);
+        assertEq(w0.desc, w1.desc);
+        assertRegex(": use bar\\(\\) instead;", w1.desc);
+        assertRegex(": m;", w1.next.desc);
     }
 
     testFunctionFormatting() {

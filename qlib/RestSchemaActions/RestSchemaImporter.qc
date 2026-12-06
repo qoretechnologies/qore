@@ -990,8 +990,8 @@ public class RestSchemaImporter {
     static string normalizePath(string path) {
         string rv = path;
         # "/" itself is a path, not a trailing slash
-        if (rv.size() > 1 && rv[rv.size() - 1] == "/") {
-            rv = rv.substr(0, rv.size() - 1);
+        if (rv.length() > 1 && rv[-1] == "/") {
+            rv = rv.substr(0, rv.length() - 1);
         }
         rv =~ s/{[^}]*}/{}/g;
         return rv;

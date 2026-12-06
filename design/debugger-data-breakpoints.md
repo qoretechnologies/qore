@@ -43,10 +43,20 @@ The stop never happens inside a store, which holds the lvalue locks.
   bit (one load and branch): the only exception to +0.
 - A write of a member of an object that is not watched: +0.  The watched bit (`WG_WATCHED`) is folded into
   `qore_object_private::write_gate`, the byte that was the `shared_object` flag, beside `WG_SHARED` and
-  `WG_PROCESS_CONSTANT` (include/qore/intern/QoreObjectIntern.h).  `checkSharedChange()`, which every member write
-  runs, tests `WG_SHARED | WG_WATCHED` with one test, as it tested the flag; `setValueIntern()` tests
-  `WG_PROCESS_CONSTANT | WG_WATCHED` with one test, as it tested `process_constant` (which stays the flag that is
-  read elsewhere; `qore_object_mark_process_constant()` sets both).  Only when a bit is set do they continue in the
+  `WG_PROCESS_CONSTANT` and the registration bits `WG_REGISTERED` and `WG_REGISTERED_PENDING`
+  (include/qore/intern/QoreObjectIntern.h).  `checkSharedChange()`, which every member write runs, tests
+  `WG_MEMBER_WRITE` (the shared, watched and registration bits) with one test, as it tested the flag;
+  `setValueIntern()` tests `WG_PROCESS_CONSTANT | WG_MEMBER_WRITE` with one test, as it tested `process_constant`
+  (which stays the flag that is read elsewhere; `qore_object_mark_process_constant()` sets both).  A write of a
+  watched member of a shared or registered object is noted first and then decided by the rules of a shared or
+  registered object; the end of a watch clears only `WG_WATCHED`.  What host code stores in a registered object is
+  marked by a walk between the note and the store, with no lock held (`setValueIntern()`, the merges); code that the
+  walk runs (a destructor of a value whose last reference it released) can have a debugger event that compares the
+  noted watches before the store, so the write is noted again for the writing thread after the walk
+  (`noteWatchedWriteAfterWalk()`; the record for the other Programs is made once, from the first note).  The write
+  of an lvalue walks with the object's lock held, where no code runs.  A change of governed code of a registered
+  object whose contents are still to be read reads it first with no lock held (`completePendingForGoverned()`, for a
+  member write and for a merge), and is noted again after the read in the same way.  Only when a bit is set do they continue in the
   cold paths, which note the write (`qore_data_watch_note_object_write_pre()`) and arrange its record for the other
   Programs after the member is stored.  `takeMember()` with the C++ API makes the same test before it continues in the
   path that arranges the record.
@@ -173,8 +183,15 @@ was destroyed.
   waits for: an lvalue's write registers it in its `AutoVLock`, whose destructor makes it after the lock is released
   (`qore_data_watch_publish_object_write()`), after the release of the replaced values; a merge does the same with its
   lock; the removal of a member with the C++ API (`takeMember()`) makes it when the function returns, and
-  `setValueIntern()` after its store; a refused write and the deletion of the object note the write and make the
-  record at once.  With no memory to keep the record in the `AutoVLock`, it is made at once, before the store: a
+  `setValueIntern()` after its store.  The removal of members by an lvalue that holds the object's own lock (the object
+  is a member of itself), which releases that lock first (`LValueHelper::finishForCallback()`, which keeps the
+  lvalue's records) and then takes the members one at a time (`takeMemberForLValue()`), registers the removals in the
+  lvalue's `AutoVLock` as well, which makes one record after all of them.  A write refused by the shared-object rule
+  and the deletion of the object note the write and make the record at once; a write refused by the sandboxed write
+  rule (`checkSandboxedMemberWrite()`) is not noted there, as its check also runs before the stores of a merge (the
+  check of the members that can bind references, and a merge that the refusal of a later member ends part-way), whose
+  own note makes the record after them.  With no memory to keep the record in the `AutoVLock`, it is made at once,
+  before the store: a
   comparison that it starts can find the old value, and the change is reported with the record that the writing thread
   makes at its next event (see below), or, for a writer that cannot be stopped, only with a later write.  A
   write whose gate test ran before the watch set the bit, and that stores the value after the snapshot was taken, is

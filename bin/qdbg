@@ -159,12 +159,7 @@ class DebugProgramControlLocal inherits DebugProgramControl {
 
     public nothing broadcastDataImpl(any data) {
         debug("broadcastDataImpl: %y", data);
-        dcl.printData(data);
-        if (data.typeCode() == NT_HASH) {
-            # the state of the threads is updated before a command that waits for the event continues
-            dcl.processEvent(data);
-            dcl.eventReceived(data);
-        }
+        dcl.handleDebugEvent(data);
     }
 }
 

@@ -32,7 +32,7 @@ using namespace QoreOcr;
 
     @since ocr 1.0
 */
-qclass TesseractEngine [arg=QoreTesseractEngine* te; ns=Qore::Ocr];
+qclass TesseractEngine [arg=QoreTesseractEngine* te; ns=Qore::Ocr; flags=noQoreValues];
 
 //! Creates a new TesseractEngine
 /** @param datapath path to the tessdata directory containing trained models;

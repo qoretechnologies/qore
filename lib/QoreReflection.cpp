@@ -245,6 +245,11 @@ int64 QoreExternalVariant::getCodeFlags() const {
     return reinterpret_cast<const AbstractQoreFunctionVariant*>(this)->getFlags();
 }
 
+const QoreStringNode* QoreExternalVariant::getDeprecationMessage() const {
+    const UserVariantBase* uvb = reinterpret_cast<const AbstractQoreFunctionVariant*>(this)->getUserVariantBase();
+    return uvb ? uvb->getDeprecationMessage() : nullptr;
+}
+
 bool QoreExternalVariant::isModulePublic() const {
     const QoreClass* cls = getClass();
     return cls
@@ -855,7 +860,7 @@ int qore_class_check_deleted_owner(const QoreClass& cls, int64 domain, Exception
     const qore_class_private* qc = qore_class_private::get(cls);
     // as qore_class_private::getMethodForEval(): no source Program, not released by one, and the namespace that
     // declared the class destroyed with the namespace tree of the Program that owned it
-    if (qc->spgm.load() || qc->released_spgm_id.load() || qc->ns || !qc->namespaceIsDeleted()) {
+    if (qc->spgm.load() || qc->released_spgm_id.load() || qc->hasNamespace() || !qc->namespaceIsDeleted()) {
         return 0;
     }
     xsink->raiseException("PROGRAM-ERROR", "cannot call code of class '%s'; the Program object that owns the class "
@@ -918,7 +923,14 @@ QoreParseOptions QoreReflectionCaller::getParseOptions() const {
 }
 
 bool QoreReflectionCaller::allowsDomain(int64 domain, const QoreProgram* target, bool* caller_refused) const {
-    if (!qore_parse_options_allow_domain(po, domain)) {
+    // a library module's own code may use the domains that its module declares, also while it runs with the
+    // restrictions of a sandboxed caller, as it may in the language (qore#8643); decided when the check is made, from
+    // the state of the thread, as the caller's options do not record whose code they are; a reflection API that has
+    // entered another Program by then no longer runs with the module's override, so that the relief does not apply
+    // (it fails closed); the options themselves are not relieved: they also decide the caller's access to other
+    // Programs (checkProgramAccess())
+    if (!qore_parse_options_allow_domain(qore_relieve_running_module_code_declared_domains(po, qore_get_thread_data(),
+            pgm), domain)) {
         if (caller_refused) {
             *caller_refused = true;
         }
@@ -963,8 +975,17 @@ bool QoreReflectionCaller::allowsClassDomain(int64 domain, const QoreClass* cls,
         }
         return false;
     }
-    if (!owner && !qc->ns_copy && !qc->released_spgm_id.load() && qc->ns) {
-        owner = qc->ns->getProgram();
+    if (!owner && !qc->ns_copy && !qc->released_spgm_id.load() && qc->hasNamespace()) {
+        // the Program that owns the namespace, which the holder references unless it is the current one: the namespace
+        // is not dereferenced, as that Program can destroy it in another thread (qore#8155)
+        if (!holder.setNamespaceProgram(qc)) {
+            // that Program has been deleted: the check fails closed, as above
+            if (caller_refused) {
+                *caller_refused = false;
+            }
+            return false;
+        }
+        owner = holder.get();
     }
     if (!owner || owner == target || qore_parse_options_allow_domain(owner->getParseOptions(), domain)) {
         return true;
@@ -1238,10 +1259,29 @@ struct QoreReflectionCallCheckPriv {
     QoreParseOptions old_rc_po;
     bool restore_rc = false;
 
-    QoreReflectionCallCheckPriv(const QoreParseOptions& mask, const QoreParseOptions& value)
-            : override(mask, value) {
+    //! keeps the thread's runtime parse options (no override)
+    QoreReflectionCallCheckPriv() = default;
+
+    //! sets the caller's restrictions as the override
+    QoreReflectionCallCheckPriv(const QoreParseOptions& mask, const QoreParseOptions& value) {
+        // keeps the state of a sandboxed caller, so that the module code that the call runs inherits its restrictions
+        // as it does in a direct call, but not the module call state, which would give the module's own options and
+        // its declared domains to code that is not the module's (qore#8670)
+        override.setReflectionCall(mask, value);
     }
 };
+
+//! returns true if \a caller is the code of the module whose call override is in effect, while it runs with a
+//! sandboxed caller's restrictions, and \a target is the Program of that module
+/** The override of the module call already applies the caller's restrictions, and its module Program lifts the
+    domains that the module declares for the module's own code (qore_relieve_running_module_code_declared_domains());
+    a reflection call of the module's own Program keeps it, as the same call made directly or with call_function()
+    does (qore#8656).  A call into any other Program, or one that the caller's own code makes, does not.
+*/
+bool qore_reflection_call_keeps_module_override(const QoreReflectionCaller& caller, const QoreProgram* target) {
+    const QoreProgram* module_pgm = runtime_get_module_call_program(qore_get_thread_data());
+    return module_pgm && target == module_pgm && caller.getProgram() == module_pgm && ::getProgram() == module_pgm;
+}
 
 //! returns true if a call of a method of \a cls through a reflection object of \a target, which the reflection API
 //! has entered, does not switch to the options of \a target, which owns the class and so runs its code
@@ -1264,6 +1304,13 @@ QoreReflectionCallCheckHelper::QoreReflectionCallCheckHelper(const QoreReflectio
 
 QoreReflectionCallCheckHelper::QoreReflectionCallCheckHelper(const QoreReflectionCaller& caller,
         const QoreProgram* target, const QoreClass* cls) {
+    // module code that runs with a sandboxed caller's restrictions and calls code of its own Program keeps the
+    // override of the module call, which applies those restrictions already and lifts the module's declared domains
+    // for its own code (qore#8656); replacing it would drop the module's Program and with it the relief
+    if (qore_reflection_call_keeps_module_override(caller, target)) {
+        priv = new QoreReflectionCallCheckPriv;
+        return;
+    }
     // force the caller's restrictions as a runtime override: apply_runtime_po_override re-applies it after the
     // Program-context switch a method call makes, so the domain check and the call body see the caller's
     // restrictions on top of the target Program's options

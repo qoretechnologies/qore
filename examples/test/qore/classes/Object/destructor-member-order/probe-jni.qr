@@ -1,0 +1,171 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires jni
+%module-cmd(jni) import java.lang.Object
+
+class Log {
+    public {
+        static Mutex lck();
+        static list<string> events = ();
+        static list<int> tids = ();
+    }
+
+    static record(string ev) {
+        AutoLock al(lck);
+        events += ev;
+        tids += gettid();
+    }
+
+    static hash<auto> take() {
+        AutoLock al(lck);
+        hash<auto> rv = {"events": events, "tids": tids};
+        events = ();
+        tids = ();
+        return rv;
+    }
+}
+
+class Sentinel {
+    private {
+        string label;
+    }
+
+    constructor(string l) {
+        label = l;
+    }
+
+    destructor() {
+        Log::record(label);
+    }
+}
+
+class Svc inherits Object {
+    private {
+        Sentinel s;
+        string name;
+    }
+
+    private:internal {
+        *Sentinel internal_s;
+    }
+
+    public {
+        *code cb;
+    }
+
+    constructor(string n, bool with_internal = False) {
+        name = n;
+        s = new Sentinel("sentinel " + n);
+        if (with_internal) {
+            internal_s = new Sentinel("internal-sentinel " + n);
+        }
+    }
+
+    destructor() {
+        Log::record("destructor " + name);
+    }
+
+    code aliasCb() {
+        Svc me = self;
+        return *string sub () {
+            return me.name;
+        };
+    }
+
+    cycle() {
+        Svc me = self;
+        cb = *string sub () {
+            return me.name;
+        };
+    }
+}
+
+sub report(string case_name, int expected_tid) {
+    hash<auto> r = Log::take();
+    bool same_tid = True;
+    foreach int t in (r.tids) {
+        if (t != expected_tid) {
+            same_tid = False;
+            break;
+        }
+    }
+    printf("%s: events=%s same_tid=%y\n", case_name, r.events.join(","), same_tid);
+}
+
+int main_tid = gettid();
+
+# 1. Plain scope exit (also verify Java inheritance works)
+{
+    Svc s("plain");
+    printf("jni-ok: hashCode_is_int=%y\n", s.hashCode().typeCode() == NT_INT);
+}
+report("plain", main_tid);
+
+# 2. Member <-> alias-closure cycle collected at scope exit
+{
+    Svc s("cyc");
+    s.cycle();
+}
+report("cyc", main_tid);
+
+# 3. Explicit delete
+{
+    Svc s("del");
+    delete s;
+}
+report("del", main_tid);
+
+# 4. Drop of last strong holder (alias closure held outside)
+*code h;
+{
+    Svc s("held");
+    h = s.aliasCb();
+}
+report("held-before", main_tid);
+printf("held-call: %s\n", h());
+h = NOTHING;
+report("held-after", main_tid);
+
+# 5. Cross-thread drop of last strong holder (hand over only reference via remove xh + pushed Counter handshake)
+{
+    Queue q();
+    Counter pushed(1);
+    Counter worker_dropped(1);
+    Counter done(1);
+    int worker_tid = -1;
+    int pushed_rc = 0;
+    background sub () {
+        on_exit done.dec();
+        worker_tid = gettid();
+        *code wh = q.get(30s);
+        pushed_rc = pushed.waitForZero(30s);
+        wh = NOTHING;
+        worker_dropped.dec();
+    }();
+    *code xh;
+    {
+        Svc s("xthread");
+        xh = s.aliasCb();
+    }
+    q.push(remove xh);
+    pushed.dec();
+    int wd_rc = worker_dropped.waitForZero(30s);
+    int done_rc = done.waitForZero(30s);
+    if (pushed_rc != 0 || wd_rc != 0 || done_rc != 0) {
+        printf("xthread: ERROR waitForZero timeout pushed=%d worker_dropped=%d done=%d\n",
+            pushed_rc, wd_rc, done_rc);
+    } else if (worker_tid == main_tid) {
+        printf("xthread: ERROR worker_tid == main_tid\n");
+    } else {
+        report("xthread", worker_tid);
+    }
+}
+
+# 6. Both private and private:internal sentinel members run after destructor()
+{
+    Svc s("internal", True);
+}
+report("internal", main_tid);

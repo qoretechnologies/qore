@@ -112,7 +112,7 @@ Run the IR smoke test under Valgrind with signal handling disabled:
 
 ```
 cmake --build build --target qore-ir-smoke -- -j1
-QORE_VALGRIND=1 valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 ./build/qore-ir-smoke
+QORE_VALGRIND=1 valgrind --fair-sched=yes --leak-check=full --show-leak-kinds=all --error-exitcode=1 ./build/qore-ir-smoke
 ```
 
 If Valgrind headers are available, `test/ir/ir_smoke.cpp` also detects Valgrind via
@@ -126,7 +126,7 @@ To print IR dumps during the smoke test, set `QORE_IR_SMOKE_PRINT=1`.
 For Qore CLI scripts under Valgrind, always disable signals with `qore -b`:
 
 ```
-valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 qore -b script.q
+valgrind --fair-sched=yes --leak-check=full --show-leak-kinds=all --error-exitcode=1 qore -b script.q
 ```
 
 Qore disables PCRE2 regular-expression JIT automatically under any Valgrind tool (using the PCRE2 interpreter instead).
@@ -182,9 +182,9 @@ warnings, structured control flow, try/catch unwinding, and maybe-NOTHING tests.
 Run them under Valgrind the same way you run other CLI scripts:
 
 ```
-QORE_VALGRIND=1 valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 \
+QORE_VALGRIND=1 valgrind --fair-sched=yes --leak-check=full --show-leak-kinds=all --error-exitcode=1 \
     ./build/qore -b examples/test/ir/IRExecMode.qtest
-QORE_VALGRIND=1 valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 \
+QORE_VALGRIND=1 valgrind --fair-sched=yes --leak-check=full --show-leak-kinds=all --error-exitcode=1 \
     ./build/qore -b examples/test/ir/IRExecModeSmoke.qtest
 ```
 

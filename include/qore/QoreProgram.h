@@ -1175,20 +1175,37 @@ public:
 
     //! sets the sandbox manager for this program
     /** Each of the standard descriptors 0, 1 and 2 that the process has closed is reopened on the null device before
-        \a sm is set, so that no descriptor that sandboxed code creates takes the number of a standard stream
+        \a sm is set, so that no descriptor that sandboxed code creates takes the number of a standard stream.  This
+        variant reports no error for a descriptor that cannot be reopened: the Program's code is then also governed by
+        a manager that denies every filesystem, network and uncontrolled API access, so that it cannot create the
+        descriptors that a policy governs.  Use setSandboxManager(QoreSandboxManager*, ExceptionSink*) to get the
+        error instead.
 
         @param sm the sandbox manager to set; the program takes a strong reference
         (calls ref()), and releases it when the program is destroyed or a new
         sandbox manager is set
 
         @throw std::bad_alloc the manager that the library uses for code whose policy cannot be resolved could not be
-        created when the first Program in the process is sandboxed; nothing is changed
-        @throw std::system_error a standard descriptor (0, 1 or 2) that the process has closed cannot be reopened on
-        the null device (the error code is the \c errno of the failure); the Program gets no manager
+        created when the first Program in the process is sandboxed, or could not be combined with \a sm; nothing is
+        changed
 
         @since %Qore 3.0
     */
     DLLEXPORT void setSandboxManager(QoreSandboxManager* sm);
+
+    //! sets the sandbox manager for this program, reporting errors in an ExceptionSink
+    /** As setSandboxManager(QoreSandboxManager*), except that a standard descriptor (0, 1 or 2) that the process has
+        closed and that cannot be reopened on the null device is reported (\c SANDBOX-STANDARD-DESCRIPTOR-ERROR), as is
+        a failure to allocate memory; the Program then gets no manager.  Throws no C++ exception
+
+        @param sm the sandbox manager to set (the program takes a strong reference), or nullptr to remove it
+        @param xsink an error is raised here
+
+        @return 0 if the manager was set, -1 if not (with an exception raised in \a xsink)
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT int setSandboxManager(QoreSandboxManager* sm, ExceptionSink* xsink);
 
 protected:
     //! the destructor is private in order to prohibit the object from being allocated on the stack
@@ -1521,9 +1538,9 @@ private:
     typedef std::map<int/*tid*/, int/*count*/> TidMap_t;
     TidMap_t tidMap;
     //! protects the list of all breakpoints; a breakpoint leaves it as its reference count reaches zero
-    static QoreRWLock lck_breakpoint; // to protect breakpoint manipulation
+    DLLLOCAL static QoreRWLock& lck_breakpoint; // to protect breakpoint manipulation
     //! all breakpoints, for resolveBreakpointId(); the list holds no references
-    static bkp_list_t breakpointList;
+    DLLLOCAL static bkp_list_t& breakpointList;
     static unsigned breakpointIdCounter;   // to generate breakpointId
     unsigned breakpointId;
 
@@ -1647,6 +1664,14 @@ public:
     of another Program must enter it with this helper (or a full context entry); QoreProgramContextHelper is not an
     entry (qore#6185).
 
+    An entry made for code that may not read external information (see Qore::PO_NO_EXTERNAL_INFO) into another
+    Program (one without Qore::PO_NO_EXTERNAL_INFO, or one with it and without a temporary directory of its own) is
+    recorded as a lent Program call, as a call of a method of the Program's Program object that runs its code is:
+    while the entry lasts, the code of the Program answers the questions of external information as the code that
+    entered it would.  The record is decided in the context of the code that makes the entry, before the entry; if the
+    record cannot be made (no memory could be allocated), the process ends, so no entry is made without it
+    (qore#8670).
+
     @since %Qore 0.9
 */
 class QoreExternalProgramContextHelper {
@@ -1658,7 +1683,7 @@ public:
     DLLEXPORT ~QoreExternalProgramContextHelper();
 
 private:
-    class ProgramThreadCountContextHelper* priv;
+    class QoreExternalProgramContextPriv* priv;
 };
 
 //! the Qore library provides qore_program_thread_entry_pending()

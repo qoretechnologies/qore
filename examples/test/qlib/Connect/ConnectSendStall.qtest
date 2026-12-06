@@ -163,7 +163,10 @@ class ConnectSendStallTest inherits QUnit::Test {
         mgr.closeAll();
         delete mgr;
         *hash<auto> outcome = getOutcome(30s);
-        assertEq("STREAM-SEND-TIMEOUT", outcome.err, "the send ends with an error: " + outcome.desc);
+        # a send over the stream's limit on a closed connection raises QUIC-STREAM-CLOSED, naming the cause of the
+        # close (qore#8432), instead of being taken as backpressure until the stream is found ended
+        assertEq("QUIC-STREAM-CLOSED", outcome.err, "the send ends with an error: " + outcome.desc);
+        assertRegex("QUIC connection is closed", outcome.desc, "the error names the closed connection");
         # at once: the send timeout is an hour, and the connection was closed when the send started waiting
         assertLt(5000, outcome.ms, "the send ends at once");
         checkResult("closed");

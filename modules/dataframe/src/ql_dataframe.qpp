@@ -88,7 +88,10 @@ hashdecl Qore::DataFrame::CsvOptions {
         default encoding cannot represent raises \c DATAFRAME-ENCODING-ERROR.
     */
     *string null_string;
-    //! Number of CSV records to skip before the header (respecting quoted newlines, not physical lines)
+    //! Number of CSV records to skip before the header
+    /** Respects quoted newlines (not physical lines); skipped preamble records must still have balanced quotes,
+        while trailing characters after a closing quote in skipped records are tolerated.
+    */
     *int skip_rows;
     //! Maximum number of data rows to read
     *int max_rows;

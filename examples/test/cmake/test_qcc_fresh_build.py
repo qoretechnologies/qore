@@ -17,8 +17,7 @@ its whole mangled path, and the build failed with "File name too long" (qore#813
 so qcc names the objects of the shared parse itself (qcc -c --output-dir), and its names must be the ones that
 QORE_QCC_SOURCE_ID() gave CMake.
 
-The test needs qcc and qore: QORE_QCC_EXECUTABLE and QORE_BINARY, or the build in QORE_TEST_BUILD_DIR, or the ones in
-the PATH.
+The test uses qcc and qore from QORE_TEST_BUILD_DIR. Without it, explicit tool paths or the checkout's build/ are used.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -31,6 +30,11 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+
+if __package__:
+    from .build_tools import build_tool
+else:
+    from build_tools import build_tool
 
 ROOT = Path(__file__).resolve().parents[3]
 CMAKE = os.environ.get("CMAKE_EXECUTABLE", "cmake")
@@ -50,31 +54,18 @@ def source_id(path):
     return f"_h{digest}_{mangled[len(mangled) - (SOURCE_ID_MAX - 35):]}"
 
 
-def find_tool(env_name, name):
-    """Returns the path of a Qore tool: from the environment, the test build, or the PATH."""
-    path = os.environ.get(env_name)
-    if path:
-        return path
-    build = os.environ.get("QORE_TEST_BUILD_DIR")
-    if build and (Path(build) / name).is_file():
-        return str(Path(build) / name)
-    return shutil.which(name)
-
-
 class QccFreshBuildTest(unittest.TestCase):
     def setUp(self):
+        self.qcc = build_tool(ROOT, "qcc", "QORE_QCC_EXECUTABLE")
+        self.qore = build_tool(ROOT, "qore", "QORE_BINARY")
         if not shutil.which(CMAKE):
             self.skipTest("CMake is required")
-        self.qcc = find_tool("QORE_QCC_EXECUTABLE", "qcc")
-        self.qore = find_tool("QORE_BINARY", "qore")
-        if not self.qcc or not self.qore:
-            self.skipTest("qcc and qore are required")
         # qore runs qore-qo-source-order at configure time, which loads binary modules (json): those of the build that
         # qore belongs to, as test_user_module_resources does, and only then the ones in QORE_MODULE_DIR.  A build
         # configured without an install prefix (the macOS CI job) has no module directory of its own, and the modules
         # installed in a prefix belong to another libqore
         self.env = os.environ.copy()
-        build_dir = Path(self.env.get("QORE_TEST_BUILD_DIR", Path(self.qore).resolve().parent))
+        build_dir = self.qore.parent
         module_dirs = [ROOT / "qlib", *sorted((build_dir / "modules").glob("*/"))]
         if self.env.get("QORE_MODULE_DIR"):
             module_dirs.extend(self.env["QORE_MODULE_DIR"].split(os.pathsep))
@@ -95,8 +86,8 @@ class QccFreshBuildTest(unittest.TestCase):
         (source / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.14...3.31)
 project(QccFreshBuild NONE)
 include("{(ROOT / "cmake" / "QoreMacros.cmake").as_posix()}")
-set(QORE_QCC_EXECUTABLE "{Path(self.qcc).as_posix()}")
-set(QORE_EXECUTABLE "{Path(self.qore).as_posix()}")
+set(QORE_QCC_EXECUTABLE "{self.qcc.as_posix()}")
+set(QORE_EXECUTABLE "{self.qore.as_posix()}")
 {helpers}
 QORE_QCC_COMPILE_OBJECTS(objects GROUP Probe OUTPUT_DIR ${{CMAKE_BINARY_DIR}}/qo
     SCRIPT_DIR ${{CMAKE_BINARY_DIR}}/qo-scripts SOURCES a.q b.q ORDER_TARGETS_VAR order_targets)

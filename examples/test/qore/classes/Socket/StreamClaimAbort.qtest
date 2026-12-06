@@ -1,0 +1,227 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - socket poll operations that stream from or to a stream aborted from another thread than their asynchronous I/O thread
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestCertificates.qm
+%requires ../../../RawHttp2TestClient.qm
+
+%exec-class StreamClaimAbortTest
+
+#! the size of a body that the kernel's socket buffers cannot take at once: an operation that sends it waits for its
+#! peer, which reads nothing
+const BigBody = 32 * 1024 * 1024;
+
+#! An operation that streams aborted from a thread other than its I/O thread releases the stream (qore#8512)
+/** A socket poll operation that reads its data from an InputStream or writes it to an OutputStream assigns the
+    stream to the thread that runs its first step, an asynchronous I/O thread when the asynchronous I/O controller runs
+    it.  Its abort released the stream for the thread that aborted it, so that an abort made by another thread while
+    the operation waited for its socket raised STREAM-THREAD-ERROR and left the stream assigned to the I/O thread,
+    where no other thread could take it.  The operation now releases the stream for the thread that it assigned it to,
+    whichever thread aborts, completes or releases it.
+
+    Each case lets the I/O thread make the step that assigns the stream, and aborts the operation from the main thread
+    (or cancels it with AsyncIoController::cancel()): the abort raises no exception, and the stream can be taken by
+    another thread afterwards.  The families of operations: an HTTP response sent from a stream with a length and a
+    chunked one (the operations of Socket::startPollSendHttpResponseWithStream() and
+    Socket::startPollSendHttpChunkedResponseWithStream()), a send from an InputStream and a receive to an OutputStream
+    made by Socket::sendFromInputStream() and Socket::recvToOutputStream() (the operations that a blocking call
+    runs on the controller), and an HTTP/2 streamed response (Socket::startPollSendHttp2StreamingResponse()).  An
+    operation that completes releases the stream as well.
+*/
+class StreamClaimAbortTest inherits QUnit::Test {
+    constructor() : QUnit::Test("stream claim of an aborted socket poll operation", "1.0") {
+        addTestCase("an HTTP response with a length sent from a stream", \httpStreamTest());
+        addTestCase("a chunked HTTP response sent from a stream", \httpChunkedStreamTest());
+        addTestCase("an HTTP response sent from a stream that completes", \httpStreamCompleteTest());
+        addTestCase("a send from an InputStream canceled by another thread", \sendFromInputStreamTest());
+        addTestCase("a receive to an OutputStream canceled by another thread", \recvToOutputStreamTest());
+        addTestCase("an HTTP/2 streamed response", \http2StreamTest());
+        set_return_value(main());
+    }
+
+    httpStreamTest() {
+        hash<auto> c = connectPair();
+        InputStream is = new BinaryInputStream(binary(strmul("x", BigBody)));
+        AbstractPollOperation op = c.server.startPollSendHttpResponseWithStream(200, "OK", "1.1", NOTHING, is,
+            BigBody);
+        abortAfterClaim(c.server, op);
+        checkInputStream(is);
+    }
+
+    httpChunkedStreamTest() {
+        hash<auto> c = connectPair();
+        InputStream is = new BinaryInputStream(binary(strmul("x", BigBody)));
+        AbstractPollOperation op = c.server.startPollSendHttpChunkedResponseWithStream(200, "OK", "1.1", NOTHING,
+            is);
+        abortAfterClaim(c.server, op);
+        checkInputStream(is);
+    }
+
+    httpStreamCompleteTest() {
+        hash<auto> c = connectPair();
+        InputStream is = new BinaryInputStream(binary("abcd"));
+        AbstractPollOperation op = c.server.startPollSendHttpResponseWithStream(200, "OK", "1.1", NOTHING, is, 4);
+        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": c.server,
+            "spop": op,
+            "owner": "stream-claim-abort",
+            "to": 60s,
+        });
+        hash<auto> r = q.get(60s);
+        assertEq(NOTHING, r.ex, "the response is sent");
+        hash<auto> resp = c.client.readHTTPHeader(30s);
+        assertEq(200, resp.status_code);
+        assertEq("abcd", c.client.recv(4, 30s), "the client receives the body");
+        # the I/O thread released the stream when the operation completed: this thread takes it
+        is.reassignThread();
+        assertEq(NOTHING, is.read(1), "the stream was read to its end");
+    }
+
+    sendFromInputStreamTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug controller hooks");
+        }
+        hash<auto> c = connectPair();
+        Queue result();
+        background sub () {
+            InputStream is = new BinaryInputStream(binary(strmul("x", BigBody)));
+            try {
+                c.server.sendFromInputStream(is, BigBody, 60s);
+                result.push("the send completed");
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                # the operation was canceled
+            }
+            result.push(streamResult(sub () { is.read(1); }));
+        }();
+        assertTrue(call_function("dbg_socket_wait_controller_op", c.server, 30s), "the send waits for its peer");
+        assertTrue(AsyncIoController::cancel(c.server), "the send is canceled");
+        assertEq("ok", result.get(60s), "the sending thread takes the stream back after the cancel");
+    }
+
+    recvToOutputStreamTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug controller hooks");
+        }
+        hash<auto> c = connectPair();
+        Queue result();
+        background sub () {
+            BinaryOutputStream os();
+            try {
+                c.server.recvToOutputStream(os, 100, 60s);
+                result.push("the receive completed");
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                # the operation was canceled
+            }
+            result.push(streamResult(sub () { os.write(<00>); }));
+        }();
+        assertTrue(call_function("dbg_socket_wait_controller_op", c.server, 30s), "the receive waits for its peer");
+        assertTrue(AsyncIoController::cancel(c.server), "the receive is canceled");
+        assertEq("ok", result.get(60s), "the receiving thread takes the stream back after the cancel");
+    }
+
+    http2StreamTest() {
+        Socket ls();
+        ls.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        ls.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        Queue accepted();
+        background sub () {
+            try {
+                Socket s = ls.accept(30s);
+                s.setAlpnProtocols(("h2",));
+                s.upgradeServerToSSL(30s);
+                AbstractPollOperation read_op = s.startPollReadHttp2Request();
+                hash<SocketPollResultInfo> r = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": read_op,
+                    "owner": "stream-claim-abort",
+                    "to": 30s,
+                });
+                if (r.ex) {
+                    throw r.ex.err, r.ex.desc;
+                }
+                accepted.push({"sock": s, "stream_id": read_op.getOutput().stream_id});
+            } catch (hash<ExceptionInfo> ex) {
+                accepted.push({"err": sprintf("%s: %s", ex.err, ex.desc)});
+            }
+        }();
+        # a stream window of 0: the client takes nothing of the body, and the response waits for credit
+        RawHttp2Client c(ls.getPort(), True, 0);
+        on_exit c.close();
+        c.get("/");
+        hash<auto> h = accepted.get(60s);
+        assertEq(NOTHING, h.err, "the server reads the request");
+        Socket s = h.sock;
+        on_exit s.close();
+        InputStream is = new BinaryInputStream(binary(strmul("x", 1024 * 1024)));
+        AbstractPollOperation op = s.startPollSendHttp2StreamingResponse(h.stream_id, 200, NOTHING, is);
+        abortAfterClaim(s, op);
+        checkInputStream(is);
+    }
+
+    #! Submits @p op to the controller, waits until its I/O thread made the step that assigned its stream and the
+    #! operation waits for its peer, and aborts it from this thread
+    private abortAfterClaim(Socket sock, AbstractPollOperation op) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug step holds");
+        }
+        on_exit {
+            call_function("dbg_poll_step_release", 1);
+        }
+        call_function("dbg_poll_step_hold", op, 1);
+        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": sock,
+            "spop": op,
+            "owner": "stream-claim-abort",
+            "to": 60s,
+        });
+        assertTrue(call_function("dbg_poll_step_wait_held", 1, 30s),
+            "the I/O thread's step assigned the stream and returned");
+        assertFalse(op.goalReached(), "the operation waits for its peer");
+        # the I/O thread is not held during the abort, which an HTTP/2 operation makes with a frame that the I/O
+        # thread sends
+        call_function("dbg_poll_step_release", 1);
+        assertTrue(call_function("dbg_socket_wait_controller_op", sock, 30s), "the operation waits on the controller");
+        assertEq("ok", streamResult(sub () { op.abort(); }), "the abort releases the stream without an error");
+        if (q) {
+            # the controller ends the aborted operation
+            q.get(60s);
+        }
+    }
+
+    #! This thread takes @p is, which the aborted operation read from, and reads the rest of it
+    private checkInputStream(InputStream is) {
+        assertEq("ok", streamResult(sub () { is.reassignThread(); }), "this thread takes the stream");
+        assertEq(1, is.read(1).size(), "this thread reads the rest of the stream");
+    }
+
+    #! Returns "ok" if @p c raises no exception, else the exception's error code
+    private string streamResult(code c) {
+        try {
+            c();
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s: %s", ex.err, ex.desc);
+        }
+    }
+
+    #! Returns a connected client and server Socket
+    private hash<auto> connectPair() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept(30s);
+        return {"listener": listener, "client": client, "server": server};
+    }
+}

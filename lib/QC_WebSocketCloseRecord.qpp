@@ -60,7 +60,7 @@ if (rec && rec.isCloseSent()) {
 
     @since %Qore 3.0
 */
-qclass WebSocketCloseRecord [arg=WebSocketCloseRecord* r; ns=Qore; flags=final];
+qclass WebSocketCloseRecord [arg=WebSocketCloseRecord* r; ns=Qore; flags=final,noQoreValues];
 
 //! Objects of this class cannot be created by Qore code
 /**
