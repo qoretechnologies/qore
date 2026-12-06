@@ -346,22 +346,40 @@ class WorkspaceIndexTest inherits QUnit::Test {
     testFindStdModulesOptions() {
         list<string> all = QLS::Files::find_std_modules();
         assertGt(0, all.size(), "standard modules are found");
+        # they are the sources of the modules that this test loads, in the qlib directory of the source tree, whatever
+        # Qore is installed (qore#8719)
+        string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+        string util_source = realpath(qlib_dir + "/Util.qm");
+        assertTrue(inlist(util_source, (map realpath($1), all)), sprintf("%y is a standard module; found %d files "
+            "starting with %y", util_source, all.size(), all[0]));
         # a small file in a directory of the module path, as a user's own modules can hold, is not a standard module
         # (#6230); the module path of a module is read when it is loaded, so a child process is given one with it
         string root = makeTmpDir();
         WorkspaceIndexTest::writeFile(root + "/other/Empty.qc", "");
         string script = root + "/find-std-modules.q";
-        WorkspaceIndexTest::writeFile(script, sprintf("%%new-style\n%%prepend-module-path \"%s\"\n%%requires QLS\n"
+        # the child loads Util from the qmod of the build directory of its qore, if it has one, as the loader does for
+        # a link in qlib to a qmod of a build (whose qmods are the qmods of the qore that runs this test): the source
+        # directory is found from the qmod whatever the name and place of the build directory (qore#8697), not in an
+        # installed Qore's module directory or the module path (qore#8719)
+        string build_dir = dirname(TestInterpreter::qore_interpreter());
+        string build_util = build_dir + "/qlib-qmod/Util.qmod";
+        string requires_util;
+        if (absolute_path(build_dir) && is_file(build_dir + "/CMakeCache.txt") && is_file(build_util)) {
+            requires_util = sprintf("%%requires %s\n", build_util);
+        }
+        WorkspaceIndexTest::writeFile(script, sprintf("%%new-style\n%%prepend-module-path \"%s\"\n%s%%requires QLS\n"
             "list<string> all = QLS::Files::find_std_modules();\n"
-            "printf(\"all=%%y extra=%%y limited=%%y\\n\", all.size() > 0, "
-            "inlist(%y, all), QLS::Files::find_std_modules(<QLS::Files::FileScanOptions>{\"maxFileSize\": 1}));\n",
-            normalize_dir(get_script_dir() + "/../../../../qlib"), root + "/other/Empty.qc"));
+            "printf(\"all=%%y extra=%%y src=%%y limited=%%y\\n\", all.size() > 0, "
+            "inlist(%y, all), inlist(%y, (map realpath($1), all)), "
+            "QLS::Files::find_std_modules(<QLS::Files::FileScanOptions>{\"maxFileSize\": 1}));\n",
+            qlib_dir, requires_util ?? "", root + "/other/Empty.qc", util_source));
         string module_dir = root + "/other" + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
         int rc;
         string out = backquote(sprintf("QORE_MODULE_DIR=%s %s -b %s 2>&1", shellQuote(module_dir),
             shellQuote(TestInterpreter::qore_interpreter()), shellQuote(script)), \rc);
         assertEq(0, rc, out);
-        assertEq("all=True extra=False limited=[]\n", out, "only the first module source directory is searched");
+        assertEq("all=True extra=False src=True limited=[]\n", out,
+            "only the first module source directory, the source tree's, is searched");
     }
 
     #! Quotes a value for the shell

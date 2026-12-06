@@ -1111,7 +1111,7 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
                 continue;
             }
             # the host itself, or a host in the domain
-            if (host == entry || (host.size() > entry.size() && host.substr(-(entry.size() + 1)) == "." + entry)) {
+            if (host == entry || (host.length() > entry.length() && host.substr(-(entry.length() + 1)) == "." + entry)) {
                 return True;
             }
         }

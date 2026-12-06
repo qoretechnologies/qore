@@ -2424,7 +2424,7 @@ public class CSTTranslator {
         string rest = isExtract ? text.substr(2) : text.substr(1);
 
         # Find the last /
-        int lastSlash = rest.size() - 1;
+        int lastSlash = rest.length() - 1;
         while (lastSlash >= 0 && rest[lastSlash] != "/") {
             --lastSlash;
         }
@@ -2519,7 +2519,7 @@ public class CSTTranslator {
         list<string> parts = ();
         string current = "";
         bool escaped = False;
-        for (int i = 0; i < text.size(); ++i) {
+        for (int i = 0; i < text.length(); ++i) {
             if (escaped) {
                 current += text[i];
                 escaped = False;

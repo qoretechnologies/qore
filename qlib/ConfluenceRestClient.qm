@@ -249,8 +249,8 @@ public class ConfluenceRestClientBase {
         } else {
             url = "https://" + url;
         }
-        while (url.size() > 1 && url.substr(-1) == "/") {
-            url = url.substr(0, url.size() - 1);
+        while (url.length() > 1 && url.substr(-1) == "/") {
+            url = url.substr(0, url.length() - 1);
         }
         return url;
     }
@@ -258,8 +258,8 @@ public class ConfluenceRestClientBase {
     #! Returns @ref True if the URL is the bare gateway, which means the site is not known yet
     static bool isGatewayUrl(string url) {
         string u = regex_subst(url, "^confluence://", "https://");
-        while (u.size() > 1 && u.substr(-1) == "/") {
-            u = u.substr(0, u.size() - 1);
+        while (u.length() > 1 && u.substr(-1) == "/") {
+            u = u.substr(0, u.length() - 1);
         }
         return u == GatewayUrl;
     }

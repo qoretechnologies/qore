@@ -587,15 +587,12 @@ public namespace RestClient {
 public class RestDiagnostics {
     public {
         #! Header names that are always sensitive, in lower case
-        const SensitiveHeaders = {"authorization": True, "proxy-authorization": True, "cookie": True,
-            "set-cookie": True, "x-api-key": True, "api-key": True, "apikey": True, "x-auth-token": True,
-            "x-amz-security-token": True, "unstructured-api-key": True, "ocp-apim-subscription-key": True,
-            "x-key": True};
+        const SensitiveHeaders = ConnectionProvider::AbstractConnection::SensitiveHeaders;
 
         #! Header names matching this pattern, without regard to case, are sensitive
         /** @since RestClient 2.7
         */
-        const SensitiveHeaderPattern = "token|secret|api-?key|password|auth";
+        const SensitiveHeaderPattern = ConnectionProvider::AbstractConnection::SensitiveHeaderPattern;
 
         #! Keys whose values are message bodies, whose keys are not header names
         /** In a body, only the keys named in @ref SensitiveHeaders or declared by the client are redacted: a body key
@@ -626,6 +623,7 @@ public class RestDiagnostics {
     */
     static bool isSensitiveHeader(string name, *hash<string, bool> extra) {
         string lname = name.lwr();
+        # Keep this parse-time regex literal in sync with SensitiveHeaderPattern for performance
         return SensitiveHeaders{lname} || extra{lname} || (lname =~ /token|secret|api-?key|password|auth/);
     }
 
@@ -5083,13 +5081,17 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                         "body": body,
                         "hdr": hdr - shdr,
                     });
-                    debug("sending (signed) %y: path: %y body: %d bytes hdr: %y", m, path, body.size(),
-                        RestDiagnostics::headers(hdr, sensitive_headers));
+                    if (isDebugEnabled()) {
+                        debug("sending (signed) %y: path: %y body: %d bytes hdr: %y", m, path, body.size(),
+                            RestDiagnostics::headers(hdr, sensitive_headers));
+                    }
                 }
                 # in case of any "signer" and "shdr" args, the request could be signed twice
                 signRequest(m, path, body, \hdr);
-                debug("sending %y: path: %y body: %d bytes hdr: %y", m, path, body.size(),
-                    RestDiagnostics::headers(hdr, sensitive_headers));
+                if (isDebugEnabled()) {
+                    debug("sending %y: path: %y body: %d bytes hdr: %y", m, path, body.size(),
+                        RestDiagnostics::headers(hdr, sensitive_headers));
+                }
                 h = max_response_bytes
                     ? sendWithResponseLimit(body, m, path, hdr, \info, max_response_bytes)
                     : send(body, m, path, hdr, False, \info);
