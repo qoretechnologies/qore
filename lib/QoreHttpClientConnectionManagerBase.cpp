@@ -130,11 +130,13 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
         bool ssl = false;
         const char* host_start;
         if (scheme_end) {
+            // a scheme is case-insensitive (RFC 3986 section 3.1)
             std::string scheme(url, scheme_end - url);
-            if (scheme == "https") {
+            if (!strcasecmp(scheme.c_str(), "https")) {
                 ssl = true;
-            } else if (scheme != "http") {
-                // the proxy URL is not given in errors, since it can contain the password for the proxy
+            } else if (strcasecmp(scheme.c_str(), "http")) {
+                // the proxy URL is not given in errors, since it can contain the password for the proxy; the scheme
+                // has only scheme characters and comes before the authority, so it cannot hold the password
                 xsink->raiseException("HTTPCLIENT-OPTION-ERROR",
                     "invalid proxy URL scheme '%s'; must be http or https", scheme.c_str());
                 return;
@@ -180,10 +182,11 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
             }
         } else {
             size_t colon = hostport.find(':');
-            // an IPv6 address literal without brackets cannot be told from a host and a port (qore#8674)
+            // an IPv6 address literal without brackets cannot be told from a host and a port, nor a scheme without
+            // "//" ("http:host:80") from a host (qore#8674)
             if (colon != std::string::npos && hostport.find(':', colon + 1) != std::string::npos) {
-                xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "an IPv6 address literal in the proxy URL must be "
-                    "enclosed in brackets");
+                xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL authority has more than one colon; "
+                    "a scheme must be followed by \"//\", and an IPv6 address literal must be enclosed in brackets");
                 return;
             }
             if (colon != std::string::npos) {
@@ -215,7 +218,10 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
                 }
             }
             if (!port_ok || !port) {
-                xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "invalid proxy port '%s'", port_str.c_str());
+                // the port text is not given: a raw '/', '?' or '#' in a password ends the authority, and then the
+                // "port" is the start of the password (qore#8674)
+                xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL has an invalid port; a port is a "
+                    "decimal number from 1 to 65535");
                 return;
             }
             proxy_port = port;

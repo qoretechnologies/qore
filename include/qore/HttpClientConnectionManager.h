@@ -183,11 +183,15 @@ public:
         //! Optional proxy URL (e.g., "http://proxy.example.com:8080");
         //! empty string means no proxy.  Parsed in the constructor.
         //!
-        //! The form is [http://|https://]host[:port][/path][?query][#fragment]: an IPv6 address literal is given in
-        //! brackets ("http://[::1]:3128"), the port is a decimal number from 1 to 65535 (default 80 for http and
-        //! 443 for https), and the path, query and fragment are ignored.  User information ("user:pass@") is not
-        //! accepted; the proxy credentials are given in proxy_authorization.  The constructor raises
-        //! HTTPCLIENT-OPTION-ERROR for any other form, such as an IPv6 address without brackets (qore#8674).
+        //! The form is [scheme://]host[:port][/path][?query][#fragment]: the scheme is http or https (case
+        //! insensitive); without one, the proxy is reached with plain HTTP.  An IPv6 address literal is given in
+        //! brackets ("http://[::1]:3128"), the port defaults to 80 for http and 443 for https, and the path, query
+        //! and fragment are ignored.  User information ("user:pass@") is not accepted; the proxy credentials are
+        //! given in proxy_authorization.  The constructor raises HTTPCLIENT-OPTION-ERROR for a scheme other than
+        //! http or https, an '@' in the authority, an empty host, a malformed bracketed IPv6 address literal, a host
+        //! with more than one colon outside brackets (an IPv6 address without brackets, or a scheme without "//"),
+        //! and a port that is not a decimal number from 1 to 65535; the characters of a host name are not checked
+        //! here (qore#8674).
         std::string proxy_url;
 
         //! SSL certificate verification mode (SSL_VERIFY_NONE or SSL_VERIFY_PEER).

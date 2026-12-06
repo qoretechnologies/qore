@@ -26534,8 +26534,47 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
         UT_ASSERT(c, xsink.isException(), "invalid proxy port rejected");
         if (xsink) {
+            // the port text is not given: when a password contains a raw '/', '?' or '#', the "port" is part of the
+            // password (qore#8674)
             QoreStringValueHelper desc(xsink.getExceptionDesc());
-            UT_ASSERT(c, strstr(desc->c_str(), "port 'port'"), "invalid proxy port message gives the port");
+            UT_ASSERT(c, strstr(desc->c_str(), "invalid port"), "invalid proxy port message names the port");
+            UT_ASSERT(c, !strstr(desc->c_str(), "'port'"), "invalid proxy port message does not give the port text");
+        }
+        xsink.clear();
+    }
+
+    // a raw '/' in a password ends the authority, so the password is the "port": it is not given in the error
+    // (qore#8674)
+    {
+        HttpClientConnectionManagerBase::Options opts;
+        opts.proxy_url = "http://user:se/cret@proxy.example.com:3128";
+        ReferenceHolder<HttpClientConnectionManagerBase> mgr(
+            new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
+        UT_ASSERT(c, xsink.isException(), "a proxy URL with a raw '/' in its password is refused");
+        if (xsink) {
+            QoreStringValueHelper desc(xsink.getExceptionDesc());
+            // no text of the URL is quoted in the message, and neither the user nor the password is given
+            UT_ASSERT(c, !strchr(desc->c_str(), '\'') && !strstr(desc->c_str(), "user:")
+                    && !strstr(desc->c_str(), " se"),
+                "the error for a raw '/' in the password does not give the user or the password");
+        }
+        xsink.clear();
+    }
+
+    // a missing "//" after the scheme gives an error that does not claim an IPv6 address (qore#8674)
+    {
+        HttpClientConnectionManagerBase::Options opts;
+        opts.proxy_url = "http:proxy.example.com:80";
+        ReferenceHolder<HttpClientConnectionManagerBase> mgr(
+            new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
+        UT_ASSERT(c, xsink.isException(), "a proxy URL without \"//\" after its scheme is refused");
+        if (xsink) {
+            QoreStringValueHelper err(xsink.getExceptionErr());
+            UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                "a proxy URL without \"//\" after its scheme raises HTTPCLIENT-OPTION-ERROR");
+            QoreStringValueHelper desc(xsink.getExceptionDesc());
+            UT_ASSERT(c, strstr(desc->c_str(), "\"//\""),
+                "the error for a proxy URL without \"//\" after its scheme names the missing \"//\"");
         }
         xsink.clear();
     }
@@ -26561,6 +26600,15 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             // a "://" after the authority of a URL without a scheme is not a scheme separator
             {"proxy.example.com:3128/a://b", "proxy.example.com", 3128},
             {"proxy.example.com?u=http://x", "proxy.example.com", 80},
+            // a trailing '/' only is an empty path
+            {"http://proxy.example.com/", "proxy.example.com", 80},
+            // a scheme is case-insensitive (RFC 3986 section 3.1)
+            {"HTTP://proxy.example.com:3128", "proxy.example.com", 3128},
+            {"Https://proxy.example.com", "proxy.example.com", 443},
+            {"HTTPS://[::1]", "::1", 443},
+            // the authority ends at the first '/' (RFC 3986 section 3.2), so this is the host "user", the port 1234
+            // and the path "/x@proxy.example.com"; a password with a raw '/' is not told from a path
+            {"http://user:1234/x@proxy.example.com", "user", 1234},
         };
         for (auto& tc : ok_cases) {
             HttpClientConnectionManagerBase::Options opts;
@@ -26576,9 +26624,10 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
         }
     }
 
-    // user information in the authority (also an empty one), an unbracketed IPv6 address, an empty host and a
-    // port that is not a decimal number from 1 to 65535 are refused, and the message does not give the password
-    // (qore#8674)
+    // user information in the authority (also an empty one), a password with a raw '/', '?' or '#' (which ends the
+    // authority, so the password is taken as the port), an unbracketed IPv6 address, a scheme without "//", an empty
+    // host and a port that is not a decimal number from 1 to 65535 are refused, and the message does not give the
+    // password or any other text of the URL (qore#8674)
     for (const char* url : {"http://user:secret@[::1]:3128", "http://user:secret@proxy.example.com:3128",
             "https://user@proxy.example.com", "http://@proxy.example.com", "http://@[::1]:3128",
             "user:secret@proxy.example.com:3128", "http://proxy.example.com@other.example.com/",
@@ -26587,7 +26636,9 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             "http://proxy.example.com:+80", "http://proxy.example.com:-1", "http://proxy.example.com: 80",
             "http://proxy.example.com:0", "http://proxy.example.com:65536",
             "http://proxy.example.com:99999999999999999999", "user:secret@proxy.example.com:3128/x://y",
-            "user:secret@proxy.example.com?u=http://x"}) {
+            "user:secret@proxy.example.com?u=http://x", "http://user:secret/x@proxy.example.com:3128",
+            "http://user:secret?x@proxy.example.com", "http://user:secret#x@proxy.example.com",
+            "http:proxy.example.com:80", "HTTP:proxy.example.com:80"}) {
         HttpClientConnectionManagerBase::Options opts;
         opts.proxy_url = url;
         ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
@@ -26599,6 +26650,10 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             QoreStringValueHelper desc(xsink.getExceptionDesc());
             UT_ASSERT(c, !strstr(desc->c_str(), "secret"),
                 "the error for a malformed proxy URL authority does not give the password");
+            // no text of the URL is quoted in the message (only an invalid scheme is given, which none of these
+            // URLs has)
+            UT_ASSERT(c, !strchr(desc->c_str(), '\''),
+                "the error for a malformed proxy URL authority does not give any text of the URL");
         } else if (mgr->hasProxy()) {
             fprintf(stderr, "proxy URL '%s' gave the host '%s' and the port %d\n", url, mgr->proxyHost().c_str(),
                 mgr->proxyPort());
