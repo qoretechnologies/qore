@@ -294,18 +294,29 @@ QoreValue ConstantEntry::getParseValue(const QoreProgramLocation* consumer_loc) 
     return runtime_ref ? QoreValue(static_cast<AbstractQoreNode*>(runtime_ref)) : val;
 }
 
+// the runtime parse options of the running code, without the domains that its module declares for the module's own
+// code, as for its calls of builtin code (qore#8712)
+static QoreParseOptions constant_runtime_options() {
+    return qore_relieve_running_module_code_declared_domains(runtime_get_parse_options(), qore_get_thread_data(),
+        getProgram());
+}
+
 bool ConstantEntry::runtimeAllowsDomain() const {
-    return !domain || qore_parse_options_allow_domain(runtime_get_parse_options(), domain);
+    return !domain || qore_parse_options_allow_domain(constant_runtime_options(), domain);
 }
 
 bool ConstantEntry::checkRuntimeDomain(ExceptionSink* xsink) const {
-    if (runtimeAllowsDomain()) {
+    if (!domain) {
+        return true;
+    }
+    QoreParseOptions po = constant_runtime_options();
+    if (qore_parse_options_allow_domain(po, domain)) {
         return true;
     }
     if (xsink) {
         xsink->raiseException("INVALID-CONSTANT-ACCESS", "parse options do not allow access to constant '%s' "
             "(functional domain: %s)", getName(),
-            qore_describe_source_domains(qore_parse_options_denied_domains(runtime_get_parse_options(), domain)).c_str());
+            qore_describe_source_domains(qore_parse_options_denied_domains(po, domain)).c_str());
     }
     return false;
 }
