@@ -92,8 +92,42 @@ static DBIDriver* DBID_DBITEST_NO_BULK = nullptr;
 static DBIDriver* DBID_DBITEST_LEGACY_CLOSE = nullptr;
 static DBIDriver* DBID_DBITEST_SENSITIVE_DB = nullptr;
 static DBIDriver* DBID_DBITEST_NET = nullptr;
+static DBIDriver* DBID_DBITEST_OPT_NAMES = nullptr;
 
 static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink);
+
+//! the option names of the "dbitestoptnames" driver, all registered with option flags and declared not sensitive, for
+//! the test of the option name rule (qore#7070, qore#8811)
+/** The names that can name a credential or a connection string or URL are masked by their names, whatever the driver
+    declares; the others are shown.  examples/test/qore/classes/Datasource/option-name-rule.qtest has the table of the
+    names and of how each is shown.
+*/
+static const char* const dbitest_rule_option_names[] = {
+    // the credential-like options of the DBI drivers and generic credential names ("api_token" and "dsn_name" are
+    // registered by dbitest_add_methods(), and "secret" is declared sensitive there)
+    "conn", "url", "password", "passwd", "pwd", "client-secret", "token",
+    "auth-token", "access_token", "api-key", "apikey", "private_key", "sslkey", "ssl-key", "keyfile", "credentials",
+    "cred", "conninfo", "connstr", "connection-string", "connection_string", "ConnectionString", "jdbc-url", "dsn",
+    "sslpassword", "ssl-key-passphrase", "trustStorePassword", "keytab", "kerberos-keytab",
+    "ssl_key_file", "authToken", "OAuth2", "oauth2-token", "conn-str", "connect-string", "odbc-conn",
+    "connection", "connection-uri", "auth", "authorization", "classpath-password",
+    // the compound forms of "key"
+    "accesskey", "accountkey", "aeskey", "appkey", "clientkey", "cryptkey", "datakey", "enckey", "encryptkey",
+    "encryptionkey", "gpgkey", "hmackey", "hostkey", "licensekey", "masterkey", "pgpkey", "privkey", "privatekey",
+    "pubkey", "publickey", "rootkey", "rsakey", "serverkey", "servicekey", "sessionkey", "sharedkey", "signkey",
+    "signingkey", "sshkey", "storagekey", "tlskey", "userkey", "keychain", "keydata", "keyder", "keyfiles",
+    "keymaterial", "keypair", "keypath", "keypem", "keyring", "keys", "keystore", "keystr", "keystring", "keytext",
+    // the compound forms of "auth"
+    "apiauth", "appauth", "basicauth", "bearerauth", "clientauth", "dbauth", "digestauth", "gssauth", "httpauth",
+    "krbauth", "ntlmauth", "oauth", "proxyauth", "saslauth", "userauth", "authcert", "authcode", "authcookie",
+    "authdata", "authenticate", "authentication", "authfile", "authheader", "authinfo", "authkey", "authn",
+    "authorisation", "authority", "auths", "authstr", "authstring", "authuser", "authz",
+    // the non-secret options of the DBI drivers and names that only have a part of a word of the rule
+    "connect-timeout", "connection-timeout", "login-timeout", "application-name", "keepalives", "keepalives-idle",
+    "keepalives-interval", "keepalives-count", "tcp-user-timeout", "recv-timeout", "timezone", "qore-timezone",
+    "collation", "classpath", "lob-max-size", "tds-version", "bigint-native", "fractional-precision", "preserve-case",
+    "keyspace", "keyword", "monkey", "author", "authors", "max-connections", "security-level",
+};
 static void dbitest_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink);
 static void dbitest_module_delete();
 
@@ -1208,6 +1242,21 @@ static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
     dbitest_add_methods(net_methods, false, true);
     net_methods.add(QDBI_METHOD_GET_CONNECT_TARGETS, dbitest_get_connect_targets);
     DBID_DBITEST_NET = DBI.registerDriver("dbitestnet", net_methods,
+        DBI_CAP_TRANSACTION_MANAGEMENT | DBI_CAP_BIND_BY_VALUE | DBI_CAP_HAS_EXECRAW
+        | DBI_CAP_HAS_SELECT_ROW | DBI_CAP_HAS_DESCRIBE);
+    // A sixth name registers the option names of the test of the option name rule, all declared not sensitive, so
+    // that only their names decide whether their values are masked; "declared-sensitive" is declared sensitive and
+    // "undeclared" is registered without option flags (qore#7070, qore#8811).
+    qore_dbi_method_list opt_names_methods;
+    dbitest_add_methods(opt_names_methods, false, true);
+    for (const char* optname : dbitest_rule_option_names) {
+        opt_names_methods.registerOption(optname, "an option of the test of the option name rule", stringTypeInfo,
+            0);
+    }
+    opt_names_methods.registerOption("declared-sensitive", "an option declared sensitive", stringTypeInfo,
+        QDBI_OPT_SENSITIVE);
+    opt_names_methods.registerOption("undeclared", "an option registered without option flags", stringTypeInfo);
+    DBID_DBITEST_OPT_NAMES = DBI.registerDriver("dbitestoptnames", opt_names_methods,
         DBI_CAP_TRANSACTION_MANAGEMENT | DBI_CAP_BIND_BY_VALUE | DBI_CAP_HAS_EXECRAW
         | DBI_CAP_HAS_SELECT_ROW | DBI_CAP_HAS_DESCRIBE);
 }

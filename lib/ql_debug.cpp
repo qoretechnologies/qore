@@ -999,6 +999,26 @@ static QoreValue f_dbg_unowned_program_local_names(const QoreListNode* params, R
     return qore_dbg_unowned_program_local_names();
 }
 
+//! Returns the lists of the DBI option name rule (see q_dbi_option_name_rule_hash()) (qore#8811)
+static QoreValue f_dbg_dbi_option_name_rule(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return q_dbi_option_name_rule_hash();
+}
+
+//! Returns True if the option name names a credential under the DBI option name rule without the given entry of one
+//! of its lists (see q_dbi_option_name_is_sensitive_without()), for the test that each entry is needed (qore#8811)
+static QoreValue f_dbg_dbi_option_name_is_sensitive_without(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringValueHelper name(get_hard_value_param(params, 0));
+    QoreStringValueHelper list(get_hard_value_param(params, 1));
+    QoreStringValueHelper entry(get_hard_value_param(params, 2));
+    int rc_val = q_dbi_option_name_is_sensitive_without(name->c_str(), list->c_str(), entry->c_str());
+    if (rc_val < 0) {
+        return xsink->raiseException("DBG-DBI-OPTION-NAME-RULE-ERROR", "the option name rule has no entry '%s' in a "
+            "list '%s'", entry->c_str(), list->c_str());
+    }
+    return rc_val > 0;
+}
+
 //! Makes an instance of the generic hashdecl DbgRtNs::DbgRtGen of the calling Program with the type argument of the
 //! name given (\c "string" or \c "float"); returns True if it took its references at once, or NOTHING if it could not
 //! be made because an allocation failed (\a fail: the take of its references fails) (qore#7680)
@@ -52869,6 +52889,11 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_rt_gen_instance", f_dbg_rt_gen_instance, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolOrNothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "arg", boolTypeInfo, QORE_PARAM_NO_ARG, "fail");
     qns.addBuiltinVariant("run_debug_unit_tests", f_run_debug_unit_tests, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_dbi_option_name_rule", f_dbg_dbi_option_name_rule, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo);
+    qns.addBuiltinVariant("dbg_dbi_option_name_is_sensitive_without", f_dbg_dbi_option_name_is_sensitive_without,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "name", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "list", stringTypeInfo, QORE_PARAM_NO_ARG, "entry");
 #ifdef DEBUG
     qns.addBuiltinVariant("dbg_run_datasource_pending_tests", f_dbg_run_datasource_pending_tests, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);

@@ -67,8 +67,21 @@ struct DbiOptInfo {
 typedef std::map<const char*, DbiOptInfo, ltcstrcase> dbi_opt_map_t;
 
 //! returns true if the name of a DBI option can name a credential or a connection string or URL that can embed one
-//! (qore#7070); the value of such an option is never shown in a masked form of a datasource
+//! (qore#7070, qore#8811); the value of such an option is never shown in a masked form of a datasource
 DLLLOCAL bool q_dbi_option_name_is_sensitive(const char* key);
+
+//! the option name rule without one of its entries, for the test of the rule (qore#8811)
+/** @param key the name of the option
+    @param list the name of a list of the rule (a key of q_dbi_option_name_rule_hash())
+    @param entry the entry of the list that is left out
+
+    @return 1 if the name names a credential under the rule without the entry, 0 if not, -1 if the list or the entry
+    does not exist
+*/
+DLLLOCAL int q_dbi_option_name_is_sensitive_without(const char* key, const char* list, const char* entry);
+
+//! returns the lists of the option name rule: the name of each list to its entries (qore#8811)
+DLLLOCAL QoreHashNode* q_dbi_option_name_rule_hash();
 
 struct dbi_driver_stmt {
     q_dbi_stmt_prepare_t prepare = nullptr;

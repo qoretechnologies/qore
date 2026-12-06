@@ -226,11 +226,44 @@ nothing getDBIDriverCapabilities() [flags=NOOP,DEPRECATED] {
       @ref Qore::SQL::dbi_get_driver_options() "dbi_get_driver_options()"); an option that a driver registers without
       option flags (as drivers built before %Qore 3.0 do) counts as undeclared, as an option that the driver does not
       declare (such as an option of a driver that passes its options through)
-    - the name of the option has none of \c "pass", \c "pwd", \c "secret", \c "token", \c "key", \c "cred",
-      \c "conn", \c "url", \c "dsn" or \c "auth" in it, without case, whatever the driver declares
+    - the name of the option names no credential and no connection string or URL that can embed one under the
+      option name rule below, whatever the driver declares
     - the value is a string, a number or a boolean whose string form has only printable ASCII characters and none of
       \c "@", \c "%", \c "{", \c "}", \c "(", \c ")", \c ",", \c "=", \c ";" or \c "://", so that a URL or a
       connection string with credentials is not shown; the value is then given as a string
+
+    The option name rule is defense in depth against an option declared not sensitive by mistake (since %Qore 3.0,
+    issues #7070 and #8811).  The name of an option is read without case as words, which are separated by every
+    character other than an ASCII letter or digit, between a lower-case and an upper-case letter, and between a letter
+    and a digit (so \c "apiKey", \c "api-key" and \c "api_key" have the words \c "api" and \c "key", and
+    \c "oauth2" the words \c "oauth" and \c "2"); the name names a credential or a connection string or URL if:
+    - it has \c "pass", \c "pwd", \c "secret", \c "token", \c "cred", \c "url" or \c "dsn" anywhere in it (ex:
+      \c "password", \c "sslpassword", \c "access_token", \c "jdbc-url")
+    - its words joined without separators have \c "conninfo", \c "connstr", \c "connectstring" or
+      \c "connectionstring" in them (ex: \c "conninfo", \c "conn-str", \c "connection-string",
+      \c "ConnectionString")
+    - its last word is \c "conn" or \c "connection", which names a connection, whose value can be a connection string
+      (ex: \c "conn", \c "odbc-conn"; not \c "connect-timeout" or \c "connection-timeout")
+    - a word of it is \c "uri", or is \c "key" or \c "auth" alone or in one of the compound forms below (ex:
+      \c "api-key", \c "private_key", \c "apikey", \c "keyfile", \c "auth", \c "auth-mode", \c "oauth",
+      \c "authorization"; not \c "keyspace", \c "keyword", \c "monkey", \c "author" or \c "keepalives")
+
+    |!Word|!Compound forms: the word with a prefix, a suffix, or both
+    |\c "key"|prefixes: \c "access", \c "account", \c "aes", \c "api", \c "app", \c "client", \c "crypt", \
+        \c "data", \c "enc", \c "encrypt", \c "encryption", \c "gpg", \c "hmac", \c "host", \c "license", \
+        \c "master", \c "pgp", \c "priv", \c "private", \c "pub", \c "public", \c "root", \c "rsa", \
+        \c "server", \c "service", \c "session", \c "shared", \c "sign", \c "signing", \c "ssh", \c "ssl", \
+        \c "storage", \c "tls", \c "user" (ex: \c "sslkey"); suffixes: \c "chain", \c "data", \c "der", \
+        \c "file", \c "files", \c "material", \c "pair", \c "path", \c "pem", \c "ring", \c "s", \c "store", \
+        \c "str", \c "string", \c "tab", \c "text" (ex: \c "keystore", \c "sslkeyfile")
+    |\c "auth"|prefixes: \c "api", \c "app", \c "basic", \c "bearer", \c "client", \c "db", \c "digest", \
+        \c "gss", \c "http", \c "krb", \c "ntlm", \c "o", \c "proxy", \c "sasl", \c "user" (ex: \c "oauth"); \
+        suffixes: \c "cert", \c "code", \c "cookie", \c "data", \c "enticate", \c "entication", \c "file", \
+        \c "header", \c "info", \c "key", \c "n", \c "orisation", \c "orization", \c "ority", \c "s", \
+        \c "str", \c "string", \c "user", \c "z" (ex: \c "authorization", \c "authn")
+
+    An option that the rule does not match, such as \c "connect-timeout", \c "application-name" or \c "keyspace",
+    is shown only if its driver declares it not sensitive, as above.
 
     The values of the pool size options \c "min" and \c "max", which %Qore takes as the size of a
     @ref Qore::SQL::DatasourcePool "DatasourcePool" and never gives to the driver, have their own rule, whatever the
@@ -555,8 +588,8 @@ string mask_datasource(hash<auto> config, *hash<auto> opts) [flags=RET_VALUE_ONL
     @ref Qore::SQL::dbi_get_driver_options() "dbi_get_driver_options()"), if the name of the option names no
     credential, and only as a string, if it is a string, a number or a boolean whose string form can be shown in a
     datasource string; every other value is replaced with \c "****": the value of a sensitive option (a credential,
-    or a connection string or URL that can embed one), of an option whose name has \c "pass", \c "pwd",
-    \c "secret", \c "token", \c "key", \c "cred", \c "conn", \c "url", \c "dsn" or \c "auth" in it, a value that
+    or a connection string or URL that can embed one), of an option whose name names one under the option name rule
+    of @ref datasource_mask_options (such as \c "password", \c "api-key" or \c "conn"), a value that
     cannot be shown (such as a URL or a connection string, a hash or a list), the value of an option that the driver
     registers without option flags or does not declare, and of every option of a driver that is not loaded.  The
     driver is never loaded by this function.
