@@ -551,6 +551,10 @@ printf(\"before=%y stopped=%y after=%y static=%y call=%y alive=%y\\n\", before, 
     #! a copy of a namespace of a Program, whose classes share the data of the Program's classes (as the copy of a
     #! namespace that a binary module adds), merged at run time into a namespace of another Program: the classes stay
     #! the classes of the first Program, also when the other one is deleted
+    /** The state before the deletion is checked after the class is used once the other Program has been deleted, so
+        that a class that the merge moved to the namespace of the other Program is used after that namespace is
+        destroyed (qore#8565)
+    */
     sharedCopyTest() {
         skipIfNoDebugging();
         Program p(PO_NEW_STYLE);
@@ -560,15 +564,18 @@ printf(\"before=%y stopped=%y after=%y static=%y call=%y alive=%y\\n\", before, 
         q.parse("public namespace DbgShared { public class DbgSharedQ {} }", "q");
         object o = p.callFunction("make", "DbgShared::DbgSharedC");
         call_function("dbg_add_runtime_naming", p, 11, q);
-        # Q has the class, which is the class of P
-        assertEq(Other, call_function("dbg_decl_owner_info", "class", q, "DbgShared::DbgSharedC"));
-        assertEq(Live, call_function("dbg_decl_owner_info", "class", p, "DbgShared::DbgSharedC"));
-        assertEq(Live, call_function("dbg_decl_owner_info", "object", o, ""));
-        # the class of Q's own namespace is Q's
-        assertEq(Live, call_function("dbg_decl_owner_info", "class", q, "DbgShared::DbgSharedQ"));
+        list<hash<auto>> before = (
+            # Q has the class, which is the class of P
+            call_function("dbg_decl_owner_info", "class", q, "DbgShared::DbgSharedC"),
+            call_function("dbg_decl_owner_info", "class", p, "DbgShared::DbgSharedC"),
+            call_function("dbg_decl_owner_info", "object", o, ""),
+            # the class of Q's own namespace is Q's
+            call_function("dbg_decl_owner_info", "class", q, "DbgShared::DbgSharedQ"),
+        );
         delete q;
         # the class of P is not affected by the deletion of Q
         assertEq(1, o.m());
+        assertEq((Other, Live, Live, Live), before);
         assertTrue(call_function("dbg_class_has_callable_method", o, "m"));
         assertEq("DbgShared::DbgSharedC", call_function("dbg_class_namespace_path", o));
         assertEq(Live, call_function("dbg_decl_owner_info", "object", o, ""));
