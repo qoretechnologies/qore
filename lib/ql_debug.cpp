@@ -51252,11 +51252,12 @@ static QoreValue f_dbg_call_in_class_context(const QoreListNode* params, Runtime
     if (!pgm) {
         return QoreValue();
     }
-    const QoreStringNode* name = get_param_value(params, 1).get<const QoreStringNode>();
-    const QoreClass* cls = pgm->findClass(name->c_str(), xsink);
+    // the name can be an inline short string
+    QoreStringDataHelper name(get_param_value(params, 1));
+    const QoreClass* cls = pgm->findClass(name.c_str(), xsink);
     if (!cls) {
         if (!*xsink) {
-            xsink->raiseException("DBG-CALL-IN-CLASS-CONTEXT-ERROR", "class '%s' not found", name->c_str());
+            xsink->raiseException("DBG-CALL-IN-CLASS-CONTEXT-ERROR", "class '%s' not found", name.c_str());
         }
         return QoreValue();
     }

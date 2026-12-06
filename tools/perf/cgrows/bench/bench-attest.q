@@ -69,7 +69,6 @@ Program rp;
 switch (ENV.L) {
     case "cln": run_cl(n); break;
     case "crn": run_cr(n); break;
-    case "cra": attest(); run_cr(n); break;
     case "clr": rp = restricted(); run_cl(n); break;
     case "clb": rp = restricted(); in_thread(\run_cl(), n); break;
     case "crb": rp = restricted(); in_thread(\run_cr(), n); break;
@@ -78,4 +77,5 @@ switch (ENV.L) {
     case "tsa": attest(); run_ts(n); break;
     case "tm": run_tm(n); break;
     case "tma": attest(); run_tm(n); break;
+    case "cra": attest(); run_cr(n); break;
 }
