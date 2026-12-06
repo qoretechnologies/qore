@@ -55,6 +55,7 @@ public class Http2ClientDuplex inherits QUnit::Test {
             on_exit tls.dec();
             peer.upgradeServerToSSL(Guard);
         }();
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
         client.upgradeClientToSSL(Guard);
         assertEq(0, tls.waitForZero(Guard));
 

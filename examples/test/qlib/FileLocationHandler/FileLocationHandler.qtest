@@ -258,7 +258,8 @@ public class FileLocationHandlerTest inherits QUnit::Test {
 
         # the same file over ftps:// drives the poller through AUTH TLS, PBSZ 0 and PROT P, and reads the
         # data channel over TLS as well
-        string ftps_url = "ftps://user:pass@127.0.0.1:" + port + "/" + file_name;
+        # the server's certificate is self-signed: the test is not about its verification (qore#8721)
+        string ftps_url = "ftps://user:pass@127.0.0.1:" + port + "/" + file_name + "{ssl_verify_cert=false}";
         assertEq(random_content.toBinary(), runPoller(FileLocationHandler::getIoPollerForLocation(ftps_url)),
             "an ftps:// poller must return the same bytes as the plaintext read");
 

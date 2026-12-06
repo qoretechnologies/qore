@@ -929,6 +929,7 @@ class HttpServerFastRoutesTest inherits QUnit::Test {
         }).port;
 
         Socket c();
+        c.setSslVerifyMode(SSL_VERIFY_NONE);
         c.connectSSL("127.0.0.1:" + tls_port);
         int calls = FastRouteTestHandler::calls.getCount();
         assertEq("fast", request(c, "GET", "/tls").body, "the first request of a TLS connection is answered by the route");
@@ -945,13 +946,16 @@ class HttpServerFastRoutesTest inherits QUnit::Test {
         # the first request of other TLS connections: a path that is not a route, a request with a body and a request in
         # pieces
         Socket c2();
+        c2.setSslVerifyMode(SSL_VERIFY_NONE);
         c2.connectSSL("127.0.0.1:" + tls_port);
         assertEq("handler", request(c2, "GET", "/other").body, "a path that is not a route is answered by the handler");
         assertEq("fast", request(c2, "GET", "/tls").body);
         Socket c3();
+        c3.setSslVerifyMode(SSL_VERIFY_NONE);
         c3.connectSSL("127.0.0.1:" + tls_port);
         assertEq("handler", request(c3, "GET", "/tls", {"Content-Length": "3"}, "abc").body, "a body: the handler");
         Socket c4();
+        c4.setSslVerifyMode(SSL_VERIFY_NONE);
         c4.connectSSL("127.0.0.1:" + tls_port);
         string one_req = "GET /tls HTTP/1.1\r\nHost: x\r\n\r\n";
         for (int i = 0; i < one_req.size(); ++i) {
@@ -963,6 +967,7 @@ class HttpServerFastRoutesTest inherits QUnit::Test {
         # responses of a route, and the response headers are the same
         tls_hs.addFastRoute("/tls-same", {"public": True, "response": textResponse(200, "same")});
         Socket c5();
+        c5.setSslVerifyMode(SSL_VERIFY_NONE);
         c5.connectSSL("127.0.0.1:" + tls_port);
         hash<auto> nr = request(c5, "GET", "/normal");
         hash<auto> fr = request(c5, "GET", "/tls-same");
