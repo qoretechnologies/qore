@@ -507,7 +507,8 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         DelegatingPollOperation d(op, sub (hash<SocketPollResultInfo> r) { q.push(r); });
         submitWaiting(client, op, d);
         call_function("dbg_close_socket_directly", client);
-        assertEq("SOCKET-CLOSED", q.get(30s).ex.err, "the controller ended the delegate as its descriptor was replaced");
+        assertEq("SOCKET-CLOSED", q.get(30s).ex.err,
+            "the controller ended the delegate as its descriptor was replaced");
         checkNewOwner(listener, client, op, d);
     }
 
@@ -526,7 +527,8 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         pp.addDelegate(op);
         Queue q = submitWaiting(client, op, pp);
         call_function("dbg_close_socket_directly", client);
-        assertEq("SOCKET-CLOSED", q.get(30s).ex.err, "the controller ended the pipeline as its descriptor was replaced");
+        assertEq("SOCKET-CLOSED", q.get(30s).ex.err,
+            "the controller ended the pipeline as its descriptor was replaced");
         client.connect("127.0.0.1:" + listener.getSocketInfo().port);
         Socket server2 = listener.accept();
         server2.send("abcd");
