@@ -86,7 +86,10 @@ public class DocumentChunker {
         - \c tokenizer_runtime_config (hash): optional parsed <tt>tokenizer_config.json</tt>
           companion settings to load into the tokenizer
 
-        @throw DOCUMENT-CHUNKER-ERROR if chunk_size <= 0 or chunk_overlap >= chunk_size
+        @throw DOCUMENT-CHUNKER-ERROR if \c chunk_size <= 0, \c chunk_overlap < 0, \c chunk_size is not greater than
+        the number of special tokens added by the tokenizer when \c add_special_tokens is \c True, or
+        \c chunk_overlap >= the effective window size (\c chunk_size minus special tokens when \c add_special_tokens
+        is \c True)
     */
     constructor(hash<auto> tokenizer_config, *hash<auto> options) {
         tokenizer = new Tokenizer::HFTokenizer(tokenizer_config);
@@ -105,10 +108,19 @@ public class DocumentChunker {
             throw "DOCUMENT-CHUNKER-ERROR",
                 sprintf("chunk_overlap must be >= 0; got %d", chunk_overlap);
         }
-        if (chunk_overlap >= chunk_size) {
+        int num_special = add_special_tokens
+            ? tokenizer.encodeAdvanced("", {"add_special_tokens": True}).input_ids.size()
+            : 0;
+        int effective_window = chunk_size - num_special;
+        if (effective_window <= 0) {
             throw "DOCUMENT-CHUNKER-ERROR",
-                sprintf("chunk_overlap (%d) must be less than chunk_size (%d)",
-                    chunk_overlap, chunk_size);
+                sprintf("chunk_size (%d) must be greater than the number of special tokens (%d) when "
+                    "add_special_tokens is True", chunk_size, num_special);
+        }
+        if (chunk_overlap >= effective_window) {
+            throw "DOCUMENT-CHUNKER-ERROR",
+                sprintf("chunk_overlap (%d) must be less than the effective window size (%d = chunk_size %d - %d "
+                    "special tokens)", chunk_overlap, effective_window, chunk_size, num_special);
         }
     }
 
@@ -139,12 +151,12 @@ list<hash<auto>> chunks = chunker.chunkText("Very long document text...");
             return ();
         }
 
-        # Use tokenizer's sliding window
-        int stride = chunk_size - chunk_overlap;
+        # Use tokenizer's sliding window: HFTokenizer's stride is the overlap between
+        # consecutive windows (step = window - stride), so pass chunk_overlap directly
         hash<auto> enc = tokenizer.encodeAdvanced(text, {
             "max_length": chunk_size,
             "truncation": "longest_first",
-            "stride": stride,
+            "stride": chunk_overlap,
             "return_overflowing_tokens": True,
             "add_special_tokens": add_special_tokens,
         });
