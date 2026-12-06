@@ -1752,6 +1752,15 @@ DLLLOCAL int statvfs(const char* path, struct statvfs* buf);
 DLLLOCAL int q_fstatvfs(const char* filepath, struct statvfs* buf);
 #endif
 
+//! the fopen() mode flag that makes the stream's descriptor close-on-exec atomically, where the C library has it
+//! (glibc, musl, FreeBSD: \c "e"), or an empty string; append it to the mode:
+//! <tt>fopen(path, "r" QORE_FOPEN_CLOEXEC)</tt> (qore#8641)
+#if defined(__linux__) || defined(__FreeBSD__)
+#define QORE_FOPEN_CLOEXEC "e"
+#else
+#define QORE_FOPEN_CLOEXEC ""
+#endif
+
 //! Helps dereference values outside of locks
 class SafeDerefHelper {
 public:
