@@ -54,7 +54,7 @@ public enum IoCommand : string {
     @ref getGlobalAsyncIoController(). This avoids cross-controller deadlocks that
     can occur when object destructors fire on one controller's I/O thread and cancel
     operations on a different controller. The global controller is created on first use by
-    trusted code, with \c autostop=True; sandboxed code gets a wrapper of its own (see
+    trusted code, with \c autostop=True, and shared with sandboxed code, which cannot reach its logger (see
     @ref getGlobalAsyncIoController()).
 
     All higher-level components (\c HttpServerAsyncIo::HttpAsyncSocketIoController,
@@ -671,41 +671,44 @@ int timer_id = controller.addTimerDelay(1s, sub () { checkConnection(); });
     own controller instances. This single-controller architecture eliminates
     cross-controller deadlocks.
 
-    The logger of the wrapper (see @ref AsyncSocketIoController::setLogger()) is set by trusted code and is also the
-    logger of the process-wide controller: code that is sandboxed or acts for sandboxed code gets a new wrapper of the
-    same controller with each call instead, which has no logger (see @ref sandbox_process_wide_registries), so that
-    it cannot log through the process's logger or test which logger it is, and a logger that it gives its wrapper is
-    not used by any other caller.  The new wrapper is transferred to a caller to which the owner rules apply, which
-    a sandbox at the @ref sandbox_enforcement_level "enforcement level" of tenant isolation governs (see
-    @ref Qore::SandboxManager::isTenantIsolated() "SandboxManager::isTenantIsolated()" and
-    @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()"); code that
-    sandboxes govern only for code safety owns every object for the owner rules, as trusted code does, and keeps the
-    wrapper without a transfer.  Creating that wrapper leaves the autostop setting of the controller as it is.
+    Every caller gets the same process-wide wrapper, which is marked as shared by every %Program (see
+    @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"; issue #8816).  Its logger (see
+    @ref AsyncSocketIoController::setLogger()) is set by trusted code and is also the logger of the process-wide
+    controller; code that is sandboxed or acts for sandboxed code calls the methods that pass operations to the
+    controller, but it cannot set, read, test, use or change the level of the logger (see
+    @ref sandbox_process_wide_registries): the logging and level methods of the wrapper see no logger for it,
+    @ref AsyncSocketIoController::isLogger() "isLogger()" returns @ref False "False" for it, and setLogger() raises
+    \c SANDBOX-REGISTRATION-ERROR; as the wrapper is shared, such code can neither write its members (also through a
+    subclass or with Reflection), nor delete or serialize it (\c SHARED-OBJECT-ERROR), and a copy of it that such
+    code makes has no logger.
 
-    @return the process-wide AsyncSocketIoController singleton, or for code that is sandboxed or acts for sandboxed
-    code, a new wrapper without a logger
+    @return the process-wide AsyncSocketIoController singleton
+
+    @throw SANDBOX-ACCESS-ERROR code that is sandboxed or acts for sandboxed code called the function while the
+    process-wide wrapper is not marked as shared (it was created by code that may not mark objects as shared); the
+    wrapper is then not given to such code, as nothing would keep it from its logger
 
     @see AsyncSocketIoController
 */
 public synchronized AsyncSocketIoController sub getGlobalAsyncIoController() {
-    # the logger of the global wrapper is process-wide: not reachable by sandboxed code, which gets a wrapper of its
-    # own, as a shared one could be given a logger through a subclass or reflection (issue #6836)
-    if (!SandboxManager::isProcessWideRegistrationAllowed()) {
-        AsyncSocketIoController rv();
-        # the new wrapper is the caller's own, so that it can give it a logger: only a caller to which the owner rules
-        # apply (a sandbox at the enforcement level of tenant isolation governs it) owns objects and can be given one;
-        # code that a sandbox governs only for code safety owns every object, as trusted code does, and the transfer
-        # would be refused for it (issues #8147, #8167)
-        if (SandboxManager::isTenantIsolated()) {
-            SandboxManager::transferObjectToCaller(rv);
-        }
-        return rv;
-    }
-    # the controller is created when the module is initialized, for no caller (issue #6996); autostop is enabled when
-    # it is first returned, as when it was created here
+    # the controller is created when the module is initialized, for no caller (issue #6996)
     if (!globalController) {
         globalController = GlobalAsyncIoControllerHolder::controller;
+    }
+    if (!SandboxManager::isProcessWideRegistrationAllowed()) {
+        # restricted code gets the process-wide wrapper only while it is shared: the shared-object rules keep such code
+        # from its logger and its members (issues #6836, #7666, #8816)
+        if (!SandboxManager::isSharedObject(globalController)) {
+            throw "SANDBOX-ACCESS-ERROR", "the process-wide async I/O controller is not shared with sandboxed code: "
+                "it was not created by trusted code";
+        }
+        return globalController;
+    }
+    # autostop is enabled when the wrapper is first returned to trusted code, as when it was created here: a
+    # process-wide setting that restricted code does not change
+    if (!globalAutostopSet) {
         Qore::AsyncIoController::setAutostop(auto_stop: True);
+        globalAutostopSet = True;
     }
     return globalController;
 }
@@ -736,4 +739,6 @@ class GlobalAsyncIoControllerHolder {
 }
 
 our *AsyncSocketIoController globalController;
+#! True once getGlobalAsyncIoController() enabled autostop for trusted code
+our bool globalAutostopSet;
 }

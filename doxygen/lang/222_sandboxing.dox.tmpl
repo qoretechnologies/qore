@@ -1598,8 +1598,9 @@ authenticate();
       registers them or the registry caches them (qore#7683)
     - the release schemas of the process-wide registry of the \c EdifactUtil module, marked when trusted code places
       them in the registry (qore#7685)
-    - the process-wide async I/O controller wrapper of the \c AsyncSocketIo module, marked when the module creates it;
-      it has no logger for code that is sandboxed or acts for sandboxed code (qore#7666)
+    - the process-wide async I/O controller wrapper of the \c AsyncSocketIo module, marked when the module creates it,
+      which \c getGlobalAsyncIoController() gives every caller; it has no logger for code that is sandboxed or acts
+      for sandboxed code, which calls the methods that pass operations to the controller (qore#7666, qore#8816)
     - the entries that the process-wide type cache of the \c DataProvider module creates for the fields of a
       registered type, which sandboxed code cannot change, as it cannot change the cache's other entries (qore#7674)
 

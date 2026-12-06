@@ -129,11 +129,12 @@ sub call_host(code c) {
     c();
 }
 
-# the tenant's own wrapper is not shared
-string sub own_wrapper() {
+# the tenant gets the shared process-wide wrapper itself, which it cannot give a logger (qore#8816)
+string sub own_wrapper(AsyncSocketIoController host_ctrl) {
     AsyncSocketIoController c = getGlobalAsyncIoController();
-    base_set_logger(c, tenant_logger);
-    return sprintf(\"shared: %y, own logger: %y\", SandboxManager::isSharedObject(c), c.isLogger(tenant_logger));
+    string set = try_use(sub () { base_set_logger(c, tenant_logger); });
+    return sprintf(\"the host's: %y, shared: %y, set: %s, own logger: %y\", c == host_ctrl,
+        SandboxManager::isSharedObject(c), set, c.isLogger(tenant_logger));
 }
 ";
 
@@ -197,7 +198,7 @@ printf("the host logs through the wrapper: messages: %d, uses its logger: %y\n",
     ctrl.isLogger(host_logger));
 ctrl.setLogger();
 
-printf("the tenant's own wrapper: %s\n", tenant.callFunction("own_wrapper"));
+printf("the wrapper that the tenant gets: %s\n", tenant.callFunction("own_wrapper", ctrl));
 
 # trusted code still sets the logger of the process-wide wrapper
 printf("trusted code sets and clears the logger: %s\n", (string sub () {

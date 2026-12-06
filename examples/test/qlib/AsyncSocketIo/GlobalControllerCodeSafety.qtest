@@ -13,12 +13,12 @@
 
 %exec-class GlobalControllerCodeSafetyTest
 
-#! getGlobalAsyncIoController() hands its private wrapper only to a tenant-isolated caller (issue #8147)
-/** Code that is sandboxed or acts for sandboxed code gets a new wrapper of the process-wide controller from
-    getGlobalAsyncIoController(); the wrapper is transferred to the caller only if the owner rules apply to it (a
-    sandbox at the enforcement level of tenant isolation governs it).  Trusted code that a sandbox governs only for
-    code safety keeps the wrapper without a transfer, which would be refused for it, so that it can run an HTTP
-    server; one tenant does not own the wrapper of another, and unrestricted code gets the process-wide wrapper
+#! getGlobalAsyncIoController() gives every caller the process-wide wrapper, which is shared (issues #8147, #8816)
+/** Code that is sandboxed or acts for sandboxed code gets the process-wide wrapper from getGlobalAsyncIoController(),
+    as trusted code does: the wrapper is shared by every Program, so restricted code owns no part of it and cannot
+    delete it (SHARED-OBJECT-ERROR), at every enforcement level, and nothing is transferred to the caller.  Code that a
+    sandbox governs only for code safety and code under tenant isolation run an HTTP server with it; one tenant does
+    not own a wrapper that another one created
 */
 class GlobalControllerCodeSafetyTest inherits QUnit::Test {
     public {
@@ -45,8 +45,9 @@ string sub try_it(code c) {
     }
 }
 
-# what the caller's code gets from getGlobalAsyncIoController() and what it may do with it
-hash<auto> sub probe(AsyncSocketIoController host_ctrl) {
+# what the caller's code gets from getGlobalAsyncIoController() and what it may do with it; the wrapper is deleted
+# only if del is set (code that may change shared objects would delete the process-wide wrapper)
+hash<auto> sub probe(AsyncSocketIoController host_ctrl, bool del = True) {
     hash<auto> rv = {};
     AsyncSocketIoController c1;
     rv.get = try_it(sub () { c1 = getGlobalAsyncIoController(); });
@@ -57,18 +58,29 @@ hash<auto> sub probe(AsyncSocketIoController host_ctrl) {
     rv += {
         \"private\": c1 != host_ctrl,
         \"distinct\": c1 != c2,
+        \"shared\": SandboxManager::isSharedObject(c1),
         \"tenant_isolated\": SandboxManager::isTenantIsolated(),
         \"owned\": SandboxManager::isObjectOwnedByCaller(c1),
         \"host_owned\": SandboxManager::isObjectOwnedByCaller(host_ctrl),
-        \"delete\": try_it(sub () { delete c2; }),
-        \"deleted\": !exists c2,
     };
+    if (del) {
+        rv += {
+            \"delete\": try_it(sub () { delete c2; }),
+            # the object is kept when its deletion is refused (a deleted object raises an exception in a call)
+            \"kept\": try_it(sub () { c1.running(); }) == \"ok\",
+        };
+    }
     return rv;
 }
 
 # the wrapper that the caller's code gets, for another tenant
 AsyncSocketIoController sub get_wrapper() {
     return getGlobalAsyncIoController();
+}
+
+# a wrapper that the caller's code creates itself, for another tenant
+AsyncSocketIoController sub get_own_wrapper() {
+    return new AsyncSocketIoController();
 }
 
 # what the caller's code may do with another caller's wrapper
@@ -99,14 +111,13 @@ sub stop() {
 ";
     }
 
-    constructor() : Test("getGlobalAsyncIoController() transfers its private wrapper only to tenants", "1.0",
+    constructor() : Test("getGlobalAsyncIoController() gives every caller the shared process-wide wrapper", "1.0",
             \ARGV) {
-        addTestCase("trusted code under code safety gets a private wrapper without a transfer",
-            \codeSafetyTest());
+        addTestCase("trusted code under code safety gets the process-wide wrapper", \codeSafetyTest());
         addTestCase("trusted code under code safety runs an HTTP listener", \codeSafetyListenerTest());
-        addTestCase("restricted code under code safety gets a private wrapper without a transfer",
+        addTestCase("restricted code under code safety gets the process-wide wrapper and cannot delete it",
             \restrictedCodeSafetyTest());
-        addTestCase("a tenant gets a private wrapper that it owns", \tenantTest());
+        addTestCase("a tenant gets the process-wide wrapper and cannot delete it", \tenantTest());
         addTestCase("a tenant runs an HTTP listener", \tenantListenerTest());
         addTestCase("a tenant does not own the wrapper of another caller", \crossTenantTest());
         addTestCase("unrestricted code gets the process-wide wrapper", \unrestrictedTest());
@@ -115,18 +126,19 @@ sub stop() {
 
     codeSafetyTest() {
         Program p = getProgram(True, NOTHING, QSEL_CODE_SAFETY);
+        # code that a trusted (governed) sandbox governs changes shared objects as trusted code does, so the wrapper
+        # is not deleted here
         assertEq({
             "get": "ok",
-            # not the process-wide wrapper, and a new one with each call
-            "private": True,
-            "distinct": True,
+            # the process-wide wrapper with each call
+            "private": False,
+            "distinct": False,
+            "shared": True,
             # the owner rules do not apply: the code owns every object, as trusted code does
             "tenant_isolated": False,
             "owned": True,
             "host_owned": True,
-            "delete": "ok",
-            "deleted": True,
-        }, p.callFunction("probe", getGlobalAsyncIoController()));
+        }, p.callFunction("probe", getGlobalAsyncIoController(), False));
     }
 
     restrictedCodeSafetyTest() {
@@ -134,13 +146,15 @@ sub stop() {
         Program p = getProgram(False, NOTHING, QSEL_CODE_SAFETY);
         assertEq({
             "get": "ok",
-            "private": True,
-            "distinct": True,
+            "private": False,
+            "distinct": False,
+            "shared": True,
             "tenant_isolated": False,
             "owned": True,
             "host_owned": True,
-            "delete": "ok",
-            "deleted": True,
+            # the shared-object rule applies at every enforcement level
+            "delete": "SHARED-OBJECT-ERROR",
+            "kept": True,
         }, p.callFunction("probe", getGlobalAsyncIoController()));
     }
 
@@ -152,14 +166,15 @@ sub stop() {
         Program p = getProgram(False, "tenant-a");
         assertEq({
             "get": "ok",
-            "private": True,
-            "distinct": True,
-            # the owner rules apply: the wrapper was transferred, the process-wide one is not the tenant's
+            "private": False,
+            "distinct": False,
+            "shared": True,
+            # the owner rules apply: the process-wide wrapper is not the tenant's
             "tenant_isolated": True,
-            "owned": True,
+            "owned": False,
             "host_owned": False,
-            "delete": "ok",
-            "deleted": True,
+            "delete": "SHARED-OBJECT-ERROR",
+            "kept": True,
         }, p.callFunction("probe", getGlobalAsyncIoController()));
     }
 
@@ -171,21 +186,24 @@ sub stop() {
         Program a = getProgram(False, "tenant-a");
         Program b = getProgram(False, "tenant-b");
         Program cs = getProgram(True, NOTHING, QSEL_CODE_SAFETY);
-        AsyncSocketIoController wa = a.callFunction("get_wrapper");
-        AsyncSocketIoController wcs = cs.callFunction("get_wrapper");
-        # a tenant owns its own wrapper only
-        assertEq({"owned": True, "delete": "ok"}, a.callFunction("foreign", a.callFunction("get_wrapper")));
-        # another tenant owns neither the first tenant's wrapper nor the one of the code-safety caller, which was not
-        # transferred to any sandbox
+        AsyncSocketIoController wa = a.callFunction("get_own_wrapper");
+        AsyncSocketIoController wcs = cs.callFunction("get_own_wrapper");
+        # a tenant owns the wrapper that it creates
+        assertEq({"owned": True, "delete": "ok"}, a.callFunction("foreign", a.callFunction("get_own_wrapper")));
+        # another tenant owns neither the first tenant's wrapper nor the one of the code-safety caller, which is owned
+        # by no sandbox
         hash<auto> denied = {"owned": False, "delete": "SANDBOX-OBJECT-ACCESS-ERROR"};
         assertEq(denied, b.callFunction("foreign", wa));
         assertEq(denied, b.callFunction("foreign", wcs));
         # nor the process-wide wrapper, which is shared: restricted code cannot delete it
         assertEq({"owned": False, "delete": "SHARED-OBJECT-ERROR"},
             b.callFunction("foreign", getGlobalAsyncIoController()));
-        # the wrappers still exist
+        # the wrappers still exist, and every caller still gets the process-wide wrapper
         assertTrue(exists wa);
         assertTrue(exists wcs);
+        assertTrue(a.callFunction("get_wrapper") == getGlobalAsyncIoController());
+        assertTrue(b.callFunction("get_wrapper") == getGlobalAsyncIoController());
+        assertTrue(cs.callFunction("get_wrapper") == getGlobalAsyncIoController());
     }
 
     unrestrictedTest() {
@@ -195,7 +213,8 @@ sub stop() {
         # a Program without a sandbox gets the same wrapper
         Program p(PO_NEW_STYLE);
         p.parse(ProgramSource, "unrestricted");
-        hash<auto> r = p.callFunction("probe", g);
+        # trusted code would delete the process-wide wrapper
+        hash<auto> r = p.callFunction("probe", g, False);
         assertEq("ok", r.get);
         assertFalse(r."private");
         assertFalse(r.distinct);
