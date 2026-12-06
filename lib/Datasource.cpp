@@ -1051,7 +1051,8 @@ static int qore_dbi_recheck_tcp_target(const char* driver, const QoreHashNode& t
     QoreValue host = t.getKeyValue("host");
     QoreValue port = t.getKeyValue("port");
     QoreValue addresses = t.getKeyValue("addresses");
-    if (host.getType() != NT_STRING || port.getType() != NT_INT || addresses.getType() != NT_LIST) {
+    if (host.getType() != NT_STRING || port.getType() != NT_INT || addresses.getType() != NT_LIST
+            || addresses.get<const QoreListNode>()->empty()) {
         xsink->raiseException("NETWORK-ACCESS-DENIED", "a destination of the %s connection that was checked when it "
             "was opened cannot be read, so its reconnect cannot be checked against the sandbox", driver);
         return -1;
@@ -1063,7 +1064,8 @@ static int qore_dbi_recheck_tcp_target(const char* driver, const QoreHashNode& t
     while (i.next()) {
         QoreValue a = i.getValue();
         struct addrinfo hints = {};
-        hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV;
+        // the address and the port are numeric: nothing is resolved
+        hints.ai_flags = AI_NUMERICHOST;
         hints.ai_family = AF_UNSPEC;
         hints.ai_socktype = SOCK_STREAM;
         struct addrinfo* res = nullptr;
@@ -1111,6 +1113,12 @@ int qore_ds_private::checkReconnect(ExceptionSink* xsink) const {
         xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s connection was opened while no sandbox restricted it, "
             "and a sandbox restricts it now: it cannot reconnect, and must be reopened, so that its destinations are "
             "checked", drv->name);
+        return -1;
+    }
+    if (checked_targets->empty()) {
+        // checkConnectTargets() never keeps an empty list; refused all the same
+        xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s connection has no checked destination, so its "
+            "reconnect cannot be checked against the sandbox", drv->name);
         return -1;
     }
     ConstListIterator i(checked_targets);

@@ -970,12 +970,6 @@ static int dbitest_stmt_close(SQLStatement* stmt, ExceptionSink* xsink) {
 
 /* ------------------------------------------------------------------------------ module glue */
 
-//! registers the driver's methods
-/** @param methods the method list to populate
-    @param bulk_load registers the native bulk-load methods
-    @param close_sink registers the close method that reports errors as well as the one that cannot, as a driver
-    that also supports earlier %Qore versions does; otherwise only the one that cannot report errors is registered
-*/
 //! reports the destination of a dbitestnet connection: the host name and port of the datasource, or the UNIX socket
 //! named by a host name that is an absolute path; the driver connects to nothing
 static QoreListNode* dbitest_get_connect_targets(Datasource* ds, ExceptionSink* xsink) {
@@ -997,6 +991,12 @@ static QoreListNode* dbitest_get_connect_targets(Datasource* ds, ExceptionSink* 
     return rv.release();
 }
 
+//! registers the driver's methods
+/** @param methods the method list to populate
+    @param bulk_load registers the native bulk-load methods
+    @param close_sink registers the close method that reports errors as well as the one that cannot, as a driver
+    that also supports earlier %Qore versions does; otherwise only the one that cannot report errors is registered
+*/
 static void dbitest_add_methods(qore_dbi_method_list& methods, bool bulk_load, bool close_sink) {
     methods.add(QDBI_METHOD_OPEN, dbitest_open);
     methods.add(QDBI_METHOD_CLOSE, dbitest_close);

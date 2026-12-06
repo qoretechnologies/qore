@@ -1017,10 +1017,10 @@ authenticate();
       \c db:// connection, the snapshot of the code that created the connection
       (@ref DbDataProvider::DatasourceConnection::getCreatorSnapshot() "DatasourceConnection::getCreatorSnapshot()")
       keeps that code's choice instead; the pool limits are given to the constructor
-    - the policy is read at each open and at each reconnect that a driver makes on its own (see
+    - the policy is read at each open and at each reconnect that a driver checks (see
       @ref sandbox_dbi_reconnect): a connection that is open when the host denies raw datasources later stays open
-      until it is lost, as do the open connections of a pool, and is not made again; a host that revokes a sandbox's access closes or destroys the
-      datasources and pools that its code created
+      until it is lost, as do the open connections of a pool, and a driver that checks its reconnects does not make it
+      again; a host that revokes a sandbox's access closes or destroys the datasources and pools that its code created
     - the copies that code makes of a lent datasource or pool with \c copy() keep its event queue (and the warning
       callback of a pool), so their events reach the host's queue with the host's argument; \c newDatasource() and
       \c newPool() keep neither.  A host that does not want that lends datasources and pools without them
@@ -3264,7 +3264,7 @@ sm.addNetworkAllowedPortRange(8000, 9000, QSEC_NET_TCP);  # Custom range
     therefore be used by sandboxed code, while a datasource whose host sandboxed code set is checked against the
     sandbox also when trusted code opens it.  The policy is read when the connection is opened, so every new
     connection, including a reconnection after the datasource was closed, is checked with the policy as it is then;
-    a driver that connects again on its own checks the reconnect with the policy as it is then too (see
+    a driver that connects again on its own can check the reconnect with the policy as it is then too (see
     @ref sandbox_dbi_reconnect).
 
     The driver reports the destinations of the connection, as its client library determines them (with the defaults
@@ -3310,7 +3310,7 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     @anchor sandbox_dbi_reconnect
     <b>A driver's own reconnect</b>: a DBI driver whose client library makes a connection again without
     @ref Qore::SQL::Datasource::open() "Datasource::open()" (a reset of a connection that the server closed, for
-    example) checks the reconnect as an open of the connection is checked, with the policies in force when it
+    example) can check the reconnect as an open of the connection is checked, with the policies in force when it
     reconnects (qore#8669):
     - the code that chose the connection target must still be allowed to choose one (see
       @ref sandbox_raw_datasources), or the reconnect is refused with \c DATASOURCE-ACCESS-DENIED
@@ -3324,9 +3324,10 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     When the reconnect is refused, the driver does not connect, the operation that needed the reconnect raises the
     exception, and the connection is aborted: the next use of the datasource (or the next connection of a pool) opens
     it again, which is checked with the policies then.  A sandbox that restricts a connection that is open therefore
-    takes effect at its next reconnect, and not only at its next open.  A driver does this with
-    \c qore_dbi_check_reconnect() of the C++ API (\c QORE_HAS_DBI_CHECK_RECONNECT); a driver built for an earlier
-    %Qore library reconnects to the checked addresses without checking them again.
+    takes effect at its next reconnect, and not only at its next open, for a driver that checks its reconnects with
+    \c qore_dbi_check_reconnect() of the C++ API (\c QORE_HAS_DBI_CHECK_RECONNECT).  A driver that does not (one built
+    for an earlier %Qore library, or not updated yet; see the documentation of each driver) reconnects to the checked
+    addresses without checking them again: there a tightened sandbox takes effect at the next open.
 
     @subsection sandbox_net_cached_data Data Cached from a Network Destination
     Code that is shared by several sandboxes, such as a library module, and that serves data it obtained from a network

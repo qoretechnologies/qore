@@ -976,10 +976,11 @@ public:
         - the creators of the datasource: the code that created it (also by deserialization), and, for a copy, the
           code that copied it and the creators of the original; for a connection of a DatasourcePool, the creators of
           the pool, whatever thread grows it
-        - the setters of the connection values in use: the user name, password, database name, host name and port
-          that the connection is opened with, each recorded when it was set and copied to the values in use when the
-          connection is opened (so a value that was set since then judges the next open, while a driver's own
-          reconnect with the values in use is judged by their setters, see qore_dbi_check_reconnect()); the last setter of a value replaces the previous one.  The encoding is not one of them
+        - the setters of the connection values in use: the user name, password, database name, host name and port that
+          the connection is opened with, each recorded when it was set and copied to the values in use when the
+          connection is opened (so a value that was set since then judges the next open, while a driver's own reconnect
+          with the values in use is judged by their setters, see qore_dbi_check_reconnect()); the last setter of a value
+          replaces the previous one.  The encoding is not one of them
         - the setters of the options that choose the destination (qore#8343): for a driver that declares
           @ref DBI_CAP_DESTINATION_OPTIONS, the setters of the options that it registers with
           @ref QDBI_OPT_DESTINATION; for a driver that does not, the setter of every option (fail-closed); an option
