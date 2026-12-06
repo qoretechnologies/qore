@@ -67,6 +67,34 @@ class CustomSecretRestConnection inherits RestConnection {
                     "desc": "A sensitive option for testing byte-threshold redaction",
                     "sensitive": True,
                 },
+                "int_secret": <ConnectionOptionInfo>{
+                    "display_name": "Integer Secret",
+                    "short_desc": "An integer sensitive option",
+                    "type": "int",
+                    "desc": "An integer sensitive option for testing header redaction",
+                    "sensitive": True,
+                },
+                "float_secret": <ConnectionOptionInfo>{
+                    "display_name": "Float Secret",
+                    "short_desc": "A float sensitive option",
+                    "type": "float",
+                    "desc": "A float sensitive option for testing header redaction",
+                    "sensitive": True,
+                },
+                "binary_secret": <ConnectionOptionInfo>{
+                    "display_name": "Binary Secret",
+                    "short_desc": "A binary sensitive option",
+                    "type": "data",
+                    "desc": "A binary sensitive option for testing header redaction",
+                    "sensitive": True,
+                },
+                "hash_secret": <ConnectionOptionInfo>{
+                    "display_name": "Hash Secret",
+                    "short_desc": "A hash sensitive option",
+                    "type": "hash",
+                    "desc": "A hash sensitive option, whose forms cannot be built",
+                    "sensitive": True,
+                },
             },
         });
     }
@@ -167,6 +195,12 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             \hiddenSecretsTest());
         addTestCase("Ordinary header values are shown", \ordinaryHeadersShownTest());
         addTestCase("A form of one secret found inside the form of another is found", \overlappingFormsTest());
+        addTestCase("Escapes and encodings in ASCII text are redacted", \escapeSpellingsTest());
+        addTestCase("Sensitive values that are not strings have forms", \nonStringSecretsTest());
+        addTestCase("The forms are built once for each state of the sensitive values", \cachedFormsTest());
+        addTestCase("The units reserved for a list are given back once", \listReservationTest());
+        addTestCase("Base64 at every alignment, separated hex and client credentials are redacted",
+            \alignedFormsTest());
         addTestCase("The header options are redacted as a whole when the forms of the secrets cannot be built",
             \contextFaultTest());
 
@@ -1283,6 +1317,16 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
     }
 
     #! returns the percent spelling of bytes: every byte as %HH, lower case if \a lower
+    #! returns a control value in the safe set of the redaction: base64 without padding and with '-' for '+'
+    private static string ctl(string b64) {
+        return replace(regex_subst(b64, "=+$", ""), "+", "-");
+    }
+
+    #! returns the URL-safe base64 of bytes without padding, which is in the safe set of the redaction
+    private static string b64u(binary b) {
+        return replace(replace(regex_subst(make_base64_string(b), "=+$", ""), "+", "-"), "/", "_");
+    }
+
     private static string pct(binary b, bool lower = False) {
         string rv = "";
         for (int i = 0; i < b.size(); ++i) {
@@ -1319,7 +1363,7 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
                 "X-F": "q=" + pct(l_be),
                 "X-G": make_base64_string(binary(l)),
                 "X-H": "q=" + pct(l_lat1),
-                "X-Z": make_base64_string("pässwört_lat2"),
+                "X-Z": ctl(make_base64_string("pässwört_lat2")),
             },
         });
         checkHeaders(rc_utf8, {
@@ -1331,7 +1375,7 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             "X-F": "<redacted>",
             "X-G": "<redacted>",
             "X-H": "<redacted>",
-            "X-Z": make_base64_string("pässwört_lat2"),
+            "X-Z": ctl(make_base64_string("pässwört_lat2")),
         }, "UTF-8 secret");
 
         # an ISO-8859-1 secret: base64 of its UTF-8 and UTF-16 bytes
@@ -1394,14 +1438,14 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
                 "X-A": wire_auth,
                 "X-B": regex_subst(wire_auth, "=+$", ""),
                 "X-C": "Basic " + make_base64_string(binary("José:päss-wörd9")),
-                "X-Z": "Basic " + make_base64_string(binary("José:päss-wörd8")),
+                "X-Z": "Basic " + ctl(make_base64_string(binary("José:other-pw-77"))),
             },
         });
         checkHeaders(rc_basic_iso, {
             "X-A": "<redacted>",
             "X-B": "<redacted>",
             "X-C": "<redacted>",
-            "X-Z": "Basic " + make_base64_string(binary("José:päss-wörd8")),
+            "X-Z": "Basic " + ctl(make_base64_string(binary("José:other-pw-77"))),
         }, "Basic of ISO-8859-1 credentials", True);
 
         # UTF-8 username and password options: Basic of their ISO-8859-1 and UTF-16 bytes
@@ -1412,14 +1456,16 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
                 "X-A": "Basic " + make_base64_string(binary(convert_encoding("josé x:päss-wörd9", "ISO-8859-1"))),
                 "X-B": "Basic " + make_base64_string(binary(convert_encoding("josé x:päss-wörd9", "UTF-16LE"))),
                 "X-C": "Basic " + make_base64_string(binary(convert_encoding("josé x:päss-wörd9", "UTF-16BE"))),
-                "X-Z": "Basic " + make_base64_string(binary(convert_encoding("josé y:päss-wörd8", "ISO-8859-1"))),
+                "X-Z": "Basic "
+                    + ctl(make_base64_string(binary(convert_encoding("josé y:other-pw-77", "ISO-8859-1")))),
             },
         });
         checkHeaders(rc_basic_utf8, {
             "X-A": "<redacted>",
             "X-B": "<redacted>",
             "X-C": "<redacted>",
-            "X-Z": "Basic " + make_base64_string(binary(convert_encoding("josé y:päss-wörd8", "ISO-8859-1"))),
+            "X-Z": "Basic " + ctl(make_base64_string(binary(convert_encoding("josé y:other-pw-77",
+                "ISO-8859-1")))),
         }, "Basic of UTF-8 credentials");
 
         # URL credentials: Basic of the ISO-8859-1 bytes of the decoded URL password
@@ -1429,13 +1475,13 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             "headers": {
                 "X-A": "Basic " + make_base64_string(binary(convert_encoding("alice:Pw#ä!1 x", "ISO-8859-1"))),
                 "X-B": "Basic " + make_base64_string(binary("al%69ce:Pw#ä!1 x")),
-                "X-Z": "Basic " + make_base64_string(binary(convert_encoding("alice:Pw#ä!1 y", "ISO-8859-1"))),
+                "X-Z": "Basic " + b64u(binary(convert_encoding("alice:other-pw-77", "ISO-8859-1"))),
             },
         });
         checkHeaders(rc_basic_url, {
             "X-A": "<redacted>",
             "X-B": "<redacted>",
-            "X-Z": "Basic " + make_base64_string(binary(convert_encoding("alice:Pw#ä!1 y", "ISO-8859-1"))),
+            "X-Z": "Basic " + b64u(binary(convert_encoding("alice:other-pw-77", "ISO-8859-1"))),
         }, "Basic of URL credentials");
 
         # the percent form of a secret whose last escape the value continues ("%25" "41" decodes to 'A'), and a
@@ -1448,7 +1494,7 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
                 "X-B": "v=Pw%252541-secret",
                 "X-Z1": "v=Kx7%20q%2Fw%40e13%2541",
                 "X-Z2": "v=Pw%252542-secret",
-                "X-Z3": "v=Kx7 q/w@e13A",
+                "X-Z3": "v Kx7 q/w@e13A",
             },
         });
         checkHeaders(rc_pct_edge, {
@@ -1457,7 +1503,7 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             # values with escapes are redacted, with or without a secret
             "X-Z1": "<redacted>",
             "X-Z2": "<redacted>",
-            "X-Z3": "v=Kx7 q/w@e13A",
+            "X-Z3": "v Kx7 q/w@e13A",
         }, "percent and normal forms of secrets");
     }
 
@@ -1886,30 +1932,52 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
 
     #! ordinary header values (plain ASCII text, numbers, booleans, dates, lists) are shown, in every info path and ping
     ordinaryHeadersShownTest() {
-        hash<auto> hdrs = {
-            "Content-Type": "application/json; charset=utf-8",
-            "Accept": "application/vnd.api+json, text/plain;q=0.9, */*;q=0.8",
-            "Accept-Language": "en-US,en;q=0.5",
+        # ordinary values in the safe set are shown, also for a connection with secrets
+        hash<auto> shown = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "en-US, en",
             "X-Tags": ("blue", "green", "red"),
             "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 "
                 "Safari/537.36",
             "X-Request-Id": "3f2b8c1e-9a4d-4e6b-8f21-7c5d0e9a1b34",
-            "Cache-Control": "no-cache, no-store, max-age=0",
+            "Cache-Control": "no-cache, no-store",
             "If-Modified-Since": "Sun, 06 Dec 2026 07:00:00 GMT",
+            "Origin": "https://app.example.com",
+            "X-Path": "/api/v1/items?limit:10",
             "X-Retries": 3,
             "X-Ratio": 0.75,
             "X-Flag": False,
             "X-Since": 2026-12-06T07:00:00Z,
             "X-Empty": "",
         };
+        # values with a character that introduces an escape or an encoding ('=', '+', '&', '#', '%', backslash)
+        # are redacted for a connection with secrets: the over-redaction of the safe set; they are shown for a
+        # connection without any
+        hash<auto> over = {
+            "X-Content-Type": "application/json; charset=utf-8",
+            "X-Accept": "application/vnd.api+json, text/plain;q=0.9, */*;q=0.8",
+            "X-Cache-Control": "no-cache, no-store, max-age=0",
+            "X-Range": "bytes=0-1023",
+            "X-Link": "</items?page=2&limit=10>; rel=next",
+            "X-Fragment": "#top",
+            "X-Padded": make_base64_string("ordinary"),
+        };
         RestConnection rc("ordinary", "test",
             sprintf("rest://ordinary-user:ordinary-Pass-1234@127.0.0.1:%d", port), {}, {
             "token": "ordinary-token-5678",
             "ping_method": "GET",
             "ping_path": "/health",
-            "headers": hdrs,
+            "headers": shown + over,
         });
-        checkHeaders(rc, hdrs, "ordinary headers", True);
+        checkHeaders(rc, shown + (map {$1: "<redacted>"}, keys over), "ordinary headers", True);
+
+        RestConnection rc_none("ordinary-none", "test", baseRestUrl(), {}, {
+            "ping_method": "GET",
+            "ping_path": "/health",
+            "headers": shown + over,
+        });
+        checkHeaders(rc_none, shown + over, "ordinary headers without secrets", True);
     }
 
     #! a form of one secret that the scan meets inside the form of another, or after a partial match, is found
@@ -1933,6 +2001,420 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             "X-Z1": "abcd-l8-secret-x",
             "X-Z2": "aaab-secret-2",
         }, "overlapping forms");
+    }
+
+    #! returns the quoted-printable spelling of bytes: every byte, or only those that are not printable ASCII and '='
+    private static string qp(binary b, bool all, bool lower = False, bool q = False) {
+        string rv = "";
+        for (int i = 0; i < b.size(); ++i) {
+            int c = b[i];
+            if (q && c == 0x20) {
+                rv += "_";
+            } else if (all || c >= 0x7f || c < 0x20 || c == 0x3d || (q && (c == 0x3f || c == 0x5f))) {
+                rv += sprintf(lower ? "=%02x" : "=%02X", c);
+            } else {
+                rv += chr(c);
+            }
+        }
+        return rv;
+    }
+
+    #! returns the HTML/XML character reference spelling of text: every character, or only those that are not ASCII
+    private static string charRefs(string s, bool all, bool hex = False) {
+        string rv = "";
+        for (int i = 0; i < s.length(); ++i) {
+            string ch = s.substr(i, 1);
+            int cp = ch.getUnicode();
+            rv += (all || cp >= 0x80) ? sprintf(hex ? "&#x%x;" : "&#%d;", cp) : ch;
+        }
+        return rv;
+    }
+
+    #! returns the UTF-7 spelling of text (RFC 2152): each run of non-ASCII characters as modified base64
+    private static string utf7(string s) {
+        string rv = "";
+        string run = "";
+        code flush = sub () {
+            if (run) {
+                rv += "+" + regex_subst(make_base64_string(binary(convert_encoding(run, "UTF-16BE"))), "=+$", "")
+                    + "-";
+                run = "";
+            }
+        };
+        for (int i = 0; i < s.length(); ++i) {
+            string ch = s.substr(i, 1);
+            if (ch.getUnicode() >= 0x80 || ch == "+") {
+                run += ch;
+            } else {
+                flush();
+                rv += ch;
+            }
+        }
+        flush();
+        return rv;
+    }
+
+    #! ASCII spellings of a secret behind an escape or an encoding are redacted in every info path
+    escapeSpellingsTest() {
+        string na = "pässwört€Ω-9";
+        binary u = binary(na);
+        string eqs = "k3y=v4l-9x";
+        CustomSecretRestConnection rc("escapes", "test", baseRestUrl(), {}, {
+            "token": na,
+            "custom_secret": eqs,
+            "headers": {
+                # quoted-printable: every byte, only the 8-bit bytes, lower-case hex
+                "X-A": qp(u, True),
+                "X-B": qp(u, False),
+                "X-C": qp(u, False, True),
+                # RFC 2047 Q and B encoded words
+                "X-D": "=?UTF-8?Q?" + qp(u, False, False, True) + "?=",
+                "X-E": "=?utf-8?b?" + make_base64_string(u) + "?=",
+                # quoted-printable of an ASCII secret holding '='
+                "X-F": qp(binary(eqs), False),
+                # HTML/XML character references: every character, decimal and hex, only the non-ASCII ones, named
+                "X-G": charRefs(na, True),
+                "X-H": charRefs(na, True, True),
+                "X-I": charRefs(na, False),
+                "X-J": "p&auml;ssw&ouml;rt&euro;&Omega;-9",
+                # UTF-7
+                "X-K": utf7(na),
+                "X-L": "msg " + utf7(na) + " end",
+                # an HTML form spelling of a secret with a space
+                "X-M": "prefix+" + replace(eqs, "=", "+"),
+                "X-Z": "plain control value (no secret)",
+            },
+        });
+        checkHeaders(rc, {
+            "X-A": "<redacted>",
+            "X-B": "<redacted>",
+            "X-C": "<redacted>",
+            "X-D": "<redacted>",
+            "X-E": "<redacted>",
+            "X-F": "<redacted>",
+            "X-G": "<redacted>",
+            "X-H": "<redacted>",
+            "X-I": "<redacted>",
+            "X-J": "<redacted>",
+            "X-K": "<redacted>",
+            "X-L": "<redacted>",
+            "X-M": "<redacted>",
+            "X-Z": "plain control value (no secret)",
+        }, "escapes", True);
+    }
+
+    #! sensitive values that are not strings: their forms are redacted, and a value of a type without forms
+    #! redacts the header options as a whole
+    nonStringSecretsTest() {
+        binary key = <3082025c020100028181> + binary("der-key-bytes-0123456789");
+        string hex = make_hex_string(key);
+        HttpConnection hc("non-string-binary", "test", baseHttpUrl(), {}, {
+            "ssl_key_data": key,
+            "headers": {
+                "X-A": b64u(key),
+                "X-B": "k " + b64u(key) + " end",
+                "X-C": hex,
+                "X-D": hex.upr(),
+                "X-E": "key " + regex_subst(hex, "(..)(?!$)", "$1:", RE_Global),
+                "X-F": "raw " + binary_to_string(key, "ISO-8859-1"),
+                "X-Z": "visible",
+            },
+        });
+        checkHeaders(hc, {
+            "X-A": "<redacted>",
+            "X-B": "<redacted>",
+            "X-C": "<redacted>",
+            "X-D": "<redacted>",
+            "X-E": "<redacted>",
+            "X-F": "<redacted>",
+            "X-Z": "visible",
+        }, "binary ssl_key_data");
+
+        CustomSecretRestConnection rc("non-string", "test", baseRestUrl(), {}, {
+            "int_secret": 98765432,
+            "float_secret": 3.14159265,
+            "binary_secret": <deadbeef00112233>,
+            "headers": {
+                "X-I": 98765432,
+                "X-J": "id-98765432-x",
+                "X-K": "pi 3.14159265",
+                "X-L": "deadbeef00112233",
+                "X-M": b64u(<deadbeef00112233>),
+                "X-Z": 12345678,
+            },
+        });
+        checkHeaders(rc, {
+            "X-I": "<redacted>",
+            "X-J": "<redacted>",
+            "X-K": "<redacted>",
+            "X-L": "<redacted>",
+            "X-M": "<redacted>",
+            "X-Z": 12345678,
+        }, "int, float and binary secrets");
+
+        # a sensitive value whose forms cannot be built: the header options are redacted as a whole
+        CustomSecretRestConnection rc_hash("non-string-hash", "test", baseRestUrl(), {}, {
+            "hash_secret": {"key": "hash-secret-value"},
+            "headers": {"X-Z": "visible"},
+            "ping_headers": {"X-Z": "visible"},
+        });
+        foreach hash<auto> info in ((rc_hash.getInfo(), rc_hash.getInfoAsData(), rc_hash.getExtendedInfo(),
+                rc_hash.getExtendedInfoAsData())) {
+            assertEq("<redacted>", info.opts.headers, "hash secret: headers");
+            assertEq("<redacted>", info.opts.ping_headers, "hash secret: ping_headers");
+        }
+    }
+
+    #! returns a PEM-like key of about the given size
+    private static string pem(int n) {
+        string body = make_base64_string(binary(strmul("pem-key-material-", n / 17 + 1))).substr(0, n - 60);
+        return "-----BEGIN PRIVATE KEY-----\n" + body + "\n-----END PRIVATE KEY-----\n";
+    }
+
+    #! the forms are built once for each state of the sensitive values, within their limit, and the redaction of
+    #! the same header options is not repeated
+    cachedFormsTest() {
+        RestConnection rc("cached", "test", baseRestUrl(), {}, {
+            "token": "cached-token-value-1234",
+            "headers": {"X-A": "cached-token-value-1234", "X-B": "new-token-value-5678", "X-Z": "visible"},
+        });
+%ifdef QoreDebug
+        AbstractConnection::dbgTakeHeaderRedactionBuildWork();
+        AbstractConnection::dbgTakeHeaderRedactionOps();
+%endif
+        hash<auto> h = rc.getInfo().opts.headers;
+        assertEq({"X-A": "<redacted>", "X-B": "new-token-value-5678", "X-Z": "visible"}, h, "first call");
+        int build;
+        int ops;
+%ifdef QoreDebug
+        build = AbstractConnection::dbgTakeHeaderRedactionBuildWork();
+        ops = AbstractConnection::dbgTakeHeaderRedactionOps();
+%endif
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertGt(0, build, "the forms are built on the first call");
+            assertGt(0, ops, "the header options are checked on the first call");
+        }
+        for (int i = 0; i < 3; ++i) {
+            foreach hash<auto> info in ((rc.getInfo(), rc.getInfoAsData(), rc.getExtendedInfo(),
+                    rc.getExtendedInfoAsData())) {
+                assertEq(h, info.opts.headers, sprintf("call %d", i));
+            }
+        }
+%ifdef QoreDebug
+        build = AbstractConnection::dbgTakeHeaderRedactionBuildWork();
+        ops = AbstractConnection::dbgTakeHeaderRedactionOps();
+%endif
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(0, build, "the forms are not built again");
+            assertEq(0, ops, "the same header options are not checked again");
+        }
+
+        # a change of the header options is checked with the same forms
+        # the information shows the original options
+        rc.orig_opts.headers."X-C" = "another cached-token-value-1234";
+        h = rc.getInfo().opts.headers;
+        assertEq("<redacted>", h."X-C", "a new header");
+        assertEq("visible", h."X-Z", "a new header: the others");
+%ifdef QoreDebug
+        build = AbstractConnection::dbgTakeHeaderRedactionBuildWork();
+        ops = AbstractConnection::dbgTakeHeaderRedactionOps();
+%endif
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(0, build, "a new header: the forms are not built again");
+            assertGt(0, ops, "a new header is checked");
+        }
+
+        # a change of a sensitive value builds the forms again
+        rc.opts.token = "new-token-value-5678";
+        h = rc.getInfo().opts.headers;
+        assertEq("<redacted>", h."X-B", "the new secret");
+        # the original options keep the first secret
+        assertEq("<redacted>", h."X-A", "the original secret");
+        assertEq("visible", h."X-Z", "the new secret: the others");
+%ifdef QoreDebug
+        build = AbstractConnection::dbgTakeHeaderRedactionBuildWork();
+%endif
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertGt(0, build, "the forms are built for the new secret");
+        }
+
+        # a PEM key: the forms of a key of an ordinary size are built once within their limit; those of a very
+        # large one exceed it, and the header options are then redacted as a whole, also on later calls
+        foreach list<auto> c in (((1700, True), (3300, True), (64000, False))) {
+            HttpConnection hc("cached-pem-" + c[0], "test", baseHttpUrl(), {}, {
+                "ssl_key_data": pem(c[0]),
+                "headers": {"X-Z": "visible"},
+            });
+%ifdef QoreDebug
+            AbstractConnection::dbgTakeHeaderRedactionBuildWork();
+%endif
+            for (int i = 0; i < 3; ++i) {
+                auto shown = hc.getInfo().opts.headers;
+                assertEq(c[1] ? {"X-Z": "visible"} : "<redacted>", shown, sprintf("PEM %d, call %d", c[0], i));
+%ifdef QoreDebug
+                build = AbstractConnection::dbgTakeHeaderRedactionBuildWork();
+%endif
+                if (Option::HAVE_LIBRARY_DEBUGGING) {
+                    if (!i) {
+                        assertGt(0, build, sprintf("PEM %d: built", c[0]));
+                        # the limit of the forms, with the bytes of the step that exceeds it
+                        assertLe(1048576 + 8 * c[0], build, sprintf("PEM %d: bounded", c[0]));
+                    } else {
+                        assertEq(0, build, sprintf("PEM %d, call %d: not built again", c[0], i));
+                    }
+                }
+            }
+        }
+
+        # a sensitive value that is equal to the last one, but has another type, has other forms, which are built
+        CustomSecretRestConnection rc_type("cached-type", "test", baseRestUrl(), {}, {
+            "float_secret": 98761.0,
+            "headers": {"X-F": "98761", "X-Z": "visible"},
+        });
+        # the premise: the text of the float is not that of the integer
+        assertEq("98761.0", string(rc_type.opts.float_secret));
+        assertEq({"X-F": "98761", "X-Z": "visible"}, rc_type.getInfo().opts.headers, "float secret");
+        rc_type.opts.float_secret = 98761;
+        rc_type.orig_opts.float_secret = 98761;
+        assertEq({"X-F": "<redacted>", "X-Z": "visible"}, rc_type.getInfo().opts.headers, "int secret");
+
+        # concurrent calls on a connection whose sensitive values change give consistent results
+        RestConnection rcc("cached-concurrent", "test", baseRestUrl(), {}, {
+            "token": "concurrent-token-0001",
+            "headers": {"X-A": "concurrent-token-0001", "X-Z": "visible"},
+        });
+        Queue errors();
+        Counter done();
+        for (int t = 0; t < 8; ++t) {
+            done.inc();
+            background sub () {
+                on_exit done.dec();
+                try {
+                    for (int i = 0; i < 50; ++i) {
+                        hash<auto> sh = rcc.getInfo().opts.headers;
+                        if (sh."X-A" != "<redacted>" || sh."X-Z" != "visible") {
+                            errors.push(sprintf("thread %d call %d: %y", t, i, sh));
+                        }
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(get_exception_string(ex));
+                }
+            }();
+        }
+        for (int i = 0; i < 50; ++i) {
+            rcc.opts.token = sprintf("concurrent-token-%04d", i % 3 + 1);
+        }
+        done.waitForZero();
+        assertEq(0, errors.size(), "concurrent calls");
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the build and step counts need a debug build of the library");
+        }
+    }
+
+    #! the units reserved for the elements of a list are given back once: a list just under the budget leaves too
+    #! little for a large value after it
+    listReservationTest() {
+        RestConnection rc("list-reservation", "test", baseRestUrl(), {}, {
+            "token": "list-token-value-1234",
+            "headers": {
+                "X-A": (map "a", xrange(30000)),
+                "X-B": strmul("b", 6000),
+                "X-C": "v",
+            },
+        });
+%ifdef QoreDebug
+        AbstractConnection::dbgTakeHeaderRedactionOps();
+%endif
+        hash<auto> h = rc.getInfo().opts.headers;
+        assertEq(30000, h."X-A".size(), "the list is shown");
+        assertEq("<redacted>", h."X-B", "the value that the rest of the budget does not cover");
+        assertEq("v", h."X-C", "a small value after it");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+%ifdef QoreDebug
+            assertLe(5 * 65536, AbstractConnection::dbgTakeHeaderRedactionOps(), "steps");
+%endif
+        } else {
+            testSkip("the step count needs a debug build of the library");
+        }
+    }
+
+    #! base64 of a secret after one or two other bytes and before others, hex with separators between the bytes, and
+    #! the Basic credentials of the OAuth2 client
+    alignedFormsTest() {
+        string tok = "aligned-secret-value-77";
+        string cid = "client-12";
+        string csec = "client-secret-value-88";
+        RestConnection rc("aligned", "test", baseRestUrl(), {}, {
+            "token": tok,
+            "oauth2_client_id": cid,
+            "oauth2_client_secret": csec,
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_token_url": baseRestUrl() + "/token",
+            "headers": {
+                "X-A": b64u(binary("x" + tok)),
+                "X-B": b64u(binary("xy" + tok)),
+                "X-C": b64u(binary(tok + " and more data")),
+                "X-D": "v " + b64u(binary("xy" + tok + "zz")) + " end",
+                "X-E": regex_subst(make_hex_string(binary(tok)), "(..)(?!$)", "$1 ", RE_Global),
+                "X-F": regex_subst(make_hex_string(binary(tok)).upr(), "(..)(?!$)", "$1:", RE_Global),
+                "X-G": "Basic " + b64u(binary(cid + ":" + csec)),
+                "X-H": "Basic " + b64u(binary("x" + cid + ":" + csec)),
+                "X-Z": b64u(binary("xy" + "other-value-entirely-1")),
+            },
+        });
+        checkHeaders(rc, {
+            "X-A": "<redacted>",
+            "X-B": "<redacted>",
+            "X-C": "<redacted>",
+            "X-D": "<redacted>",
+            "X-E": "<redacted>",
+            "X-F": "<redacted>",
+            "X-G": "<redacted>",
+            "X-H": "<redacted>",
+            "X-Z": b64u(binary("xy" + "other-value-entirely-1")),
+        }, "aligned forms");
+
+        # a client secret too short to be searched for alone is found in its client credentials, as they are and
+        # percent-encoded
+        string short_cid = "client ab";
+        string short_csec = "k9p";
+        assertLt(4, short_csec.size(), "the premise: the secret is shorter than the search minimum");
+        RestConnection rc_short("aligned-short", "test", baseRestUrl(), {}, {
+            "oauth2_client_id": short_cid,
+            "oauth2_client_secret": short_csec,
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_token_url": baseRestUrl() + "/token",
+            "headers": {
+                "X-A": "Basic " + b64u(binary(short_cid + ":" + short_csec)),
+                "X-B": "Basic " + b64u(binary("client%20ab:" + short_csec)),
+                "X-Z": "Basic " + b64u(binary(short_cid + ":k8p")),
+            },
+        });
+        checkHeaders(rc_short, {
+            "X-A": "<redacted>",
+            "X-B": "<redacted>",
+            "X-Z": "Basic " + b64u(binary(short_cid + ":k8p")),
+        }, "short client secret");
+
+        # the forms longer than those of the compiled search are found one by one
+        string long_tok = "long-secret-" + strmul("q7-", 100);
+        string long_other = "long-secrex-" + strmul("q7-", 100);
+        assertGt(128, long_tok.size(), "the premise: the secret is longer than the forms of the compiled search");
+        RestConnection rc_long("aligned-long", "test", baseRestUrl(), {}, {
+            "token": long_tok,
+            "headers": {
+                "X-A": "v " + long_tok + " end",
+                "X-B": b64u(binary(long_tok)),
+                "X-C": make_hex_string(binary(long_tok)),
+                "X-Z": "v " + long_other + " end",
+            },
+        });
+        checkHeaders(rc_long, {
+            "X-A": "<redacted>",
+            "X-B": "<redacted>",
+            "X-C": "<redacted>",
+            "X-Z": "v " + long_other + " end",
+        }, "long forms");
     }
 
     #! the header options are redacted as a whole when the forms of the secrets cannot be built (a debug build only)
