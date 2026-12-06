@@ -264,7 +264,7 @@ class HttpClientInterimResponsesTest inherits QUnit::Test {
             first = hc.send(NOTHING, "GET", "/first", NOTHING, True);
             second = hc.send(NOTHING, "GET", "/second", NOTHING, True);
         } else {
-            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1", "ssl_verify_mode": SSL_VERIFY_NONE});
             # the client's connections are closed before the server is stopped
             on_exit delete mgr;
             first = mgr.request(url, "GET", "/first", NOTHING, NOTHING, RequestTimeout);
@@ -300,7 +300,7 @@ class HttpClientInterimResponsesTest inherits QUnit::Test {
         *hash<ExceptionInfo> ex;
         int start = clock_get_monotonic_us();
         if (client =~ /^HTTPClient/) {
-            HTTPClient hc({"url": url, "error_passthru": True, "timeout": RequestTimeout});
+            HTTPClient hc({"ssl_verify_cert": False, "url": url, "error_passthru": True, "timeout": RequestTimeout});
             # the client's connections are closed before the server is stopped
             on_exit delete hc;
             try {
@@ -325,6 +325,7 @@ class HttpClientInterimResponsesTest inherits QUnit::Test {
             # an idempotent request that fails with the error is sent again on a new connection, as for any invalid
             # response, which the server here answers otherwise: it is not, so that the error is seen
             HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "ssl_verify_mode": SSL_VERIFY_NONE,
                 "protocol": "h1",
                 "request_timeout": RequestTimeout,
                 "max_request_retries": 0,
@@ -382,7 +383,7 @@ class HttpClientInterimResponsesTest inherits QUnit::Test {
         list<int> codes = ();
         binary body;
         if (client == "HTTPClient") {
-            HTTPClient hc({"url": url, "timeout": RequestTimeout});
+            HTTPClient hc({"ssl_verify_cert": False, "url": url, "timeout": RequestTimeout});
             # the client's connections are closed before the server is stopped
             on_exit delete hc;
             hc.sendWithRecvCallback(sub (hash<auto> h) {
@@ -395,6 +396,7 @@ class HttpClientInterimResponsesTest inherits QUnit::Test {
             }, NOTHING, "GET", "/first");
         } else {
             HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "ssl_verify_mode": SSL_VERIFY_NONE,
                 "protocol": "h1",
                 "request_timeout": RequestTimeout,
             });
@@ -431,7 +433,7 @@ class HttpClientInterimResponsesTest inherits QUnit::Test {
         InterimServer server(P103 + Final);
         on_exit server.stop();
         Queue events();
-        HTTPClient hc({"url": server.getUrl(), "timeout": RequestTimeout});
+        HTTPClient hc({"ssl_verify_cert": False, "url": server.getUrl(), "timeout": RequestTimeout});
         # the client's connections are closed before the server is stopped
         on_exit delete hc;
         hc.setEventQueue(events);

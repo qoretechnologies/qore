@@ -144,24 +144,24 @@ DlzqJCYj569YNnMxXATrUXWlZKA2gUadYwrQYdoIe4eI8pAa5q2BgY7PsaqyFN0q
             foreach string version in (t.versions) {
                 string msg = sprintf("HTTPClient %s %s", t.url, version);
                 # the proxy receives the credentials; the target server never does
-                HTTPClient hc({"url": t.url, "http_version": version, "proxy": getProxyUrl(), "timeout": 10s});
+                HTTPClient hc({"ssl_verify_cert": False, "url": t.url, "http_version": version, "proxy": getProxyUrl(), "timeout": 10s});
                 hc.setSslVerifyMode(SSL_VERIFY_NONE);
                 assertEq(TargetResponse, hc.get("/"), msg);
 
                 # no credentials
-                hc = new HTTPClient({"url": t.url, "http_version": version, "proxy": getProxyUrl(False),
+                hc = new HTTPClient({"ssl_verify_cert": False, "url": t.url, "http_version": version, "proxy": getProxyUrl(False),
                     "timeout": 10s});
                 assertRegex("407", getError(\hc.get(), "/"), msg + " (no credentials)");
 
                 # wrong credentials
-                hc = new HTTPClient({"url": t.url, "http_version": version, "proxy": getProxyUrl(True, "wrong"),
+                hc = new HTTPClient({"ssl_verify_cert": False, "url": t.url, "http_version": version, "proxy": getProxyUrl(True, "wrong"),
                     "timeout": 10s});
                 assertRegex("407", getError(\hc.get(), "/"), msg + " (wrong credentials)");
             }
         }
 
         # a Proxy-Authorization header given for a request through a tunnel is not sent to the target server
-        HTTPClient hc({"url": sprintf("https://127.0.0.1:%d", tls_port), "http_version": "1.1",
+        HTTPClient hc({"ssl_verify_cert": False, "url": sprintf("https://127.0.0.1:%d", tls_port), "http_version": "1.1",
             "proxy": getProxyUrl(), "timeout": 10s});
         assertEq(TargetResponse, hc.get("/", {"Proxy-Authorization": "Basic secret"}));
 
