@@ -3968,7 +3968,9 @@ public class HttpAsyncSocketIoController {
         stops nothing
 
         @return @ref True "True" if this call stopped the listener's accepts, @ref False "False" if the listener is not
-        registered, is registered with another registration than the one given, or stopped accepting already
+        registered, is registered with another registration than the one given, or stopped accepting already; once the
+        stop is claimed, no exception is raised (the errors of the cancellation, of the close and of the logger are
+        logged or ignored), so that the caller always learns of the stop (qore#8699)
     */
     private:internal bool stopAcceptingIntern(string lhash, int registration = 0) {
         # pinned for the method: see @ref httpasyncio_lock_pin
@@ -4042,7 +4044,12 @@ public class HttpAsyncSocketIoController {
         foreach hash<auto> e in (errors) {
             logShutdownException(e.action, e.ex);
         }
-        log(LoggerLevel::INFO, "Listener %y accepts no new connections", lhash);
+        # the stop has been claimed: a logger that fails does not keep it from being returned, as the stops that this
+        # controller decides tell the listener only when this call returns True (qore#8699)
+        try {
+            log(LoggerLevel::INFO, "Listener %y accepts no new connections", lhash);
+        } catch () {
+        }
         return True;
     }
 
@@ -5427,10 +5434,6 @@ public class HttpAsyncSocketIoController {
         bool stopped;
         try {
             stopped = stopAcceptingIntern(owner, registration);
-            if (stopped) {
-                log(LoggerLevel::ERROR, "the %s of listener %y was deleted: the listener accepts no new connections",
-                    what, owner);
-            }
         } catch (hash<ExceptionInfo> ex) {
             try {
                 log(LoggerLevel::ERROR, "the %s of listener %y was deleted, and its accepts cannot be stopped: %s: %s",
@@ -5439,6 +5442,12 @@ public class HttpAsyncSocketIoController {
             }
         }
         if (stopped) {
+            # a logger that fails does not keep the listener from being told of the stop (qore#8699)
+            try {
+                log(LoggerLevel::ERROR, "the %s of listener %y was deleted: the listener accepts no new connections",
+                    what, owner);
+            } catch () {
+            }
             notifyStoppedAccepting(owner, sprintf("its %s was deleted", what));
         }
     }

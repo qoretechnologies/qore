@@ -34,6 +34,9 @@ class StopCapture inherits LoggerAppenderWithLayout {
         Queue stop_errors();
         #! the controller's messages about the stop of a listener whose accept operation could not be submitted
         Queue submit_stops();
+        #! when set, a message that says that a listener accepts no new connections raises an error after it was
+        #! captured, as an application's appender that fails can (qore#8699)
+        bool raise_on_stop;
     }
 
     constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
@@ -52,6 +55,9 @@ class StopCapture inherits LoggerAppenderWithLayout {
             stop_errors.push(params);
         } else if (params =~ /^FAILED to submit accept op for owner=.*: the listener accepts no new connections$/) {
             submit_stops.push(params);
+        }
+        if (raise_on_stop && params =~ /accepts no new connections/) {
+            throw "APPENDER-ERROR", "the appender fails";
         }
     }
 }
@@ -119,6 +125,17 @@ class TargetDroppingServer inherits HttpServer {
         }
     }
 
+    #! hands the controller an accept of the listener with the given ID that failed while its listening socket was not
+    #! open, as the controller handles one: it stops the accepts of that listener only (qore#8666)
+    failAcceptAsClosed(int id) {
+        HttpListener l = listeners{id};
+        # a socket that was never opened, given as the listening socket of the result
+        Socket closed();
+        asyncIo.handleAcceptResult(<SocketPollResultInfo>{
+            "ex": <ExceptionInfo>{"err": "SOCKET-ACCEPT-ERROR", "desc": "the listening socket is not open"},
+        }, closed, asyncTarget, False, NOTHING, NOTHING, HttpVersionMode::Auto, l.uniqueHash());
+    }
+
     #! makes the additions of listeners to the controller fail, or succeed again
     failAdditions(bool fail) {
         cast<FailingSubmitController>(asyncIo).fail_add = fail;
@@ -149,6 +166,15 @@ class TargetDroppingServer inherits HttpServer {
 }
 
 class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
+    public {
+        #! the stops that the controller decides on its own, with the reason that the server logs for each
+        const StopPaths = {
+            "deleted": "its listening socket was deleted",
+            "closed": "its listening socket is not open",
+            "submit": "its accept operation could not be submitted: ASYNC-IO-ERROR",
+        };
+    }
+
     constructor() : QUnit::Test("HttpServerControllerStoppedListener", "1.0") {
         addTestCase("a listener stopped by the controller is stopped by the server", \stoppedTest());
         addTestCase("a listener stopped by the controller is stopped, and the server's other listener serves on",
@@ -157,6 +183,10 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
             "server's other listener serves on", \failedSubmissionTest());
         addTestCase("a listener that cannot be added on the bind address of a listener stopped by the controller "
             "leaves a stop by that address doing nothing", \failedAddTest());
+        foreach string path in (StopPaths.keys()) {
+            addTestCase(sprintf("a logger that fails on the controller's message of a stop does not keep the server "
+                "from stopping the listener: %s", path), \raisingLoggerTest(), path);
+        }
         addTestCase("the protected last listener stopped by the controller is stopped by the server",
             \lastListenerTest());
         addTestCase("a stop of the server waits for the thread that stops a listener stopped by the controller",
@@ -302,6 +332,46 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         assertFalse(srv.getListeners().hasKey(nid), "a stop by the path stops the new listener");
         assertThrows("INVALID-LISTENER-ERROR", \srv.stopListener(), path);
         assertEq("HTTP/1.1 200 OK", get(s.ports[0]), "the other listener serves on");
+    }
+
+    #! the controller's messages that a listener accepts no new connections raise in the logger: the stop that the
+    #! controller decides still tells the listener, and the server stops it, rather than leaving it registered with no
+    #! accept operations (qore#8699)
+    raisingLoggerTest(string path) {
+        hash<auto> s = startServer(False, 2, True);
+        TargetDroppingServer srv = s.server;
+        on_exit srv.stop();
+        StopCapture cap = s.capture;
+        int id = s.ids[0];
+        assertEq("HTTP/1.1 200 OK", get(s.ports[0]), "the listener serves before its accepts are stopped");
+
+        cap.raise_on_stop = True;
+        switch (path) {
+            case "deleted":
+                srv.failAcceptAsDeleted(id);
+                break;
+            case "closed":
+                srv.failAcceptAsClosed(id);
+                break;
+            case "submit":
+                srv.failSubmissions(id);
+                # the connection whose accept cannot be replaced is accepted after the listener's stop started
+                assertNeq("HTTP/1.1 200 OK", get(s.ports[0]), "the connection is not served");
+                break;
+        }
+        string msg = cap.server_stops.get(HangGuard);
+        assertRegex(sprintf("listener %d .*: %s", id, StopPaths{path}), msg, "the server is told and logs the stop");
+        # a stop by the application waits for the server's stop of the listener, and raises no error
+        srv.stopListenerID(id);
+        assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
+        assertRegex("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
+        assertEq(0, cap.server_stops.size(), "the server logs the stop once");
+        cap.raise_on_stop = False;
+
+        # the other listener serves on, with its accept operations
+        assertTrue(srv.getListeners().hasKey(s.ids[1]), "the other listener is still listed");
+        assertEq("HTTP/1.1 200 OK", get(s.ports[1]), "the other listener serves on");
+        assertEq(2, srv.acceptCount(s.ids[1]), "the other listener keeps its accept operations");
     }
 
     lastListenerTest() {
