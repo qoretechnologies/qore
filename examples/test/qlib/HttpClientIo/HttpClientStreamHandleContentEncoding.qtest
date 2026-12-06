@@ -150,10 +150,18 @@ class ThrowingCancelStreamHandle inherits HttpClientIo::Http1ClientStreamHandle 
         Http1ClientStreamHandle::cancel();
         throw "TEST-CANCEL-ERROR", "simulated cancel() failure";
     }
+
+    int getCancelCalls() {
+        return cancel_calls;
+    }
 }
 
 #! Test manager returning ThrowingCancelStreamHandle from acquireStream()
 class ThrowingCancelManager inherits HttpClientIo::HttpClientConnectionManager {
+    public {
+        *ThrowingCancelStreamHandle last_handle;
+    }
+
     private {
         bool fail_first_without_close;
     }
@@ -167,7 +175,8 @@ class ThrowingCancelManager inherits HttpClientIo::HttpClientConnectionManager {
             *reference<bool> expired_before_wait) {
         HttpClientIo::HttpClientStreamHandle h = HttpClientConnectionManager::acquireStream(
             url, non_blocking, timeout_ms, \expired_before_wait);
-        return new ThrowingCancelStreamHandle(h, fail_first_without_close);
+        last_handle = new ThrowingCancelStreamHandle(h, fail_first_without_close);
+        return last_handle;
     }
 }
 
@@ -602,6 +611,8 @@ class HttpClientStreamHandleContentEncodingTest inherits QUnit::Test {
             assertThrows("ENCODING-ERROR", "unsupported Content-Encoding", sub () {
                 h.getBinaryStream("http", "/ka-bound-cancel-throws");
             });
+            assertEq(1, mgr.last_handle.getCancelCalls(),
+                "case 8 premise: catch #2 calls cancel() once");
             assertEq("SOCKET-CLOSED", d.get(HangGuard),
                 "bound FileLocationHandlerHttp preserves ENCODING-ERROR when catch #2 cancel() throws");
         }
@@ -621,6 +632,8 @@ class HttpClientStreamHandleContentEncodingTest inherits QUnit::Test {
             assertThrows("HTTP-CLIENT-RECEIVE-ERROR", "500", sub () {
                 h.getBinaryStream("http", "/ka-bound-500-cancel-throws");
             });
+            assertEq(2, mgr.last_handle.getCancelCalls(),
+                "case 9 premise: error_stream destructor cancels first (1) and catch #1 second (2)");
             assertEq("SOCKET-CLOSED", d.get(HangGuard),
                 "bound FileLocationHandlerHttp catch #1 closes open stream and preserves HTTP-CLIENT-RECEIVE-ERROR");
         }
