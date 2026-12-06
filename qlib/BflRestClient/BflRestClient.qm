@@ -99,7 +99,9 @@ binary image = job.media.data;
 
     The clients of this module always verify the TLS certificate chain and the host name of an \c https server (see
     @ref restclient_service_tls): with the system's CA certificates, or with a private CA given with the
-    \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store option; an opt-out in the options is not honored.
+    \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store option of the client; an opt-out in the options is not
+    honored.  The connections have no trust options: they verify their server with the system's CA certificates,
+    which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment variables.
 
     @section BflRestClientRelnotes Release Notes
 

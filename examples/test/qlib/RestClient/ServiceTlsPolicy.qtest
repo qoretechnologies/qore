@@ -6,7 +6,7 @@
 # Copyright 2026 Qore Technologies, s.r.o.
 #
 # rest_service_tls_options(): the TLS verification policy of the cloud and AI service clients
-# (qoretechnologies/qore#8679)
+# (qoretechnologies/qore#8679, qoretechnologies/qore#8696)
 
 %modern
 
@@ -32,6 +32,7 @@ class ServiceTlsPolicyTest inherits QUnit::Test {
         addTestCase("the trust and verification option constants", \constantsTest());
         addTestCase("verification is the default", \defaultTest());
         addTestCase("missing trust options are taken from the trust source", \trustTest());
+        addTestCase("an empty trust value is not given", \emptyTrustTest());
         addTestCase("an explicit opt-out is kept", \optOutTest());
         addTestCase("a verification mode selects ssl_verify_cert", \modeTest());
         addTestCase("forced verification overrides an opt-out", \forceTest());
@@ -104,8 +105,46 @@ class ServiceTlsPolicyTest inherits QUnit::Test {
         opts = rest_service_tls_options({"ssl_ca_file": NOTHING}, {"ssl_ca_path": "/src/ca",
             "ssl_trust_store": NOTHING});
         assertEq("/src/ca", opts.ssl_ca_path);
-        assertFalse(exists opts.ssl_ca_file);
+        assertFalse(opts.hasKey("ssl_ca_file"));
         assertFalse(opts.hasKey("ssl_trust_store"));
+    }
+
+    emptyTrustTest() {
+        SSLTrustStore ts = SSLTrustStore::getDefault();
+        # an empty string (ex: an empty form field) gives no trust: it is removed, and the source's trust is taken
+        hash<auto> opts = rest_service_tls_options({"url": "https://api.example.invalid", "ssl_ca_file": ""},
+            {"ssl_ca_file": "/src/ca.pem"});
+        assertEq({"url": "https://api.example.invalid", "ssl_ca_file": "/src/ca.pem", "ssl_verify_cert": True},
+            opts);
+        opts = rest_service_tls_options({"ssl_ca_file": "", "ssl_ca_path": "", "ssl_trust_store": ""},
+            {"ssl_trust_store": ts});
+        assertEq({"ssl_trust_store": ts, "ssl_verify_cert": True}, opts);
+        # without a source, the empty values are removed, and the system's CA certificates verify the server
+        opts = rest_service_tls_options({"ssl_ca_file": "", "ssl_ca_path": ""});
+        assertEq({"ssl_verify_cert": True}, opts);
+        # the empty values of the source are not taken
+        opts = rest_service_tls_options({}, {"ssl_ca_file": "", "ssl_ca_path": "/src/ca"});
+        assertEq({"ssl_ca_path": "/src/ca", "ssl_verify_cert": True}, opts);
+        assertEq({"ssl_verify_cert": True}, rest_service_tls_options({}, {"ssl_ca_file": "", "ssl_ca_path": ""}));
+        # an empty value next to one of the caller's values is removed, and the caller's trust is used alone
+        opts = rest_service_tls_options({"ssl_ca_file": "", "ssl_ca_path": "/own/ca"}, {"ssl_ca_file": "/src/ca.pem"});
+        assertEq({"ssl_ca_path": "/own/ca", "ssl_verify_cert": True}, opts);
+        # an object counts as a value
+        opts = rest_service_tls_options({"ssl_trust_store": ts, "ssl_ca_file": ""}, {"ssl_ca_file": "/src/ca.pem"});
+        assertEq({"ssl_trust_store": ts, "ssl_verify_cert": True}, opts);
+        # a non-empty string counts, also one of whitespace
+        opts = rest_service_tls_options({"ssl_ca_file": " "}, {"ssl_ca_path": "/src/ca"});
+        assertEq({"ssl_ca_file": " ", "ssl_verify_cert": True}, opts);
+        # an empty value does not change the opt-out or forced verification
+        assertEq({"ssl_verify_cert": False, "ssl_ca_file": "/src/ca.pem"},
+            rest_service_tls_options({"ssl_verify_cert": False, "ssl_ca_file": ""}, {"ssl_ca_file": "/src/ca.pem"}));
+        opts = rest_service_tls_options({"ssl_ca_file": "", "accept_all_certs": True}, {"ssl_ca_path": "/src/ca"},
+            True);
+        assertEq({"ssl_ca_path": "/src/ca", "accept_all_certs": False, "ssl_verify_cert": True}, opts);
+        # a narrowed hash with an empty value
+        hash<string, string> narrowed = {"url": "https://api.example.invalid", "ssl_ca_file": ""};
+        opts = rest_service_tls_options(narrowed, {"ssl_ca_path": "/src/ca"});
+        assertEq({"url": "https://api.example.invalid", "ssl_ca_path": "/src/ca", "ssl_verify_cert": True}, opts);
     }
 
     optOutTest() {
@@ -154,7 +193,8 @@ class ServiceTlsPolicyTest inherits QUnit::Test {
         list<hash<auto>> inputs = ({}, {"url": "https://x.invalid"}, {"ssl_verify_cert": False},
             {"ssl_verify_cert": True}, {"accept_all_certs": True}, {"accept_all_certs": False},
             {"ssl_verify_mode": SSL_VERIFY_NONE}, {"ssl_verify_mode": SSL_VERIFY_PEER},
-            {"ssl_ca_file": "/a.pem", "ssl_verify_cert": False});
+            {"ssl_ca_file": "/a.pem", "ssl_verify_cert": False}, {"ssl_ca_file": ""},
+            {"ssl_ca_file": "", "ssl_ca_path": "/own/ca"});
         foreach hash<auto> opts in (inputs) {
             foreach bool force in ((False, True)) {
                 foreach *hash<auto> src in ((NOTHING, {"ssl_ca_path": "/src/ca"})) {
@@ -266,7 +306,16 @@ class ServiceTlsPolicyTest inherits QUnit::Test {
                 assertEq(1, hits, sprintf("%s %y: %s", kind, keys trust, ex ? tls_error_text(ex) : ""));
                 (hits, ex) = request(kind, ep.trusted, opts(ep.trusted, NOTHING, trust));
                 assertEq(1, hits, sprintf("%s source %y: %s", kind, keys trust, ex ? tls_error_text(ex) : ""));
+                # an empty trust value of the caller (ex: an empty form field) does not block the source's trust
+                (hits, ex) = request(kind, ep.trusted, opts(ep.trusted, {"ssl_ca_file": "", "ssl_ca_path": ""},
+                    trust));
+                assertEq(1, hits, sprintf("%s empty + source %y: %s", kind, keys trust,
+                    ex ? tls_error_text(ex) : ""));
             }
+            # an empty trust value gives no trust: the system's CA certificates do not trust the test CA
+            (hits, ex) = request(kind, ep.trusted, opts(ep.trusted, {"ssl_ca_file": ""}));
+            assertEq(0, hits, kind + ": an empty ssl_ca_file");
+            assertTrue(exists ex, kind + ": an empty ssl_ca_file");
             # system trust
             {
                 SslCertFileScope scope(pki.ca_file);
