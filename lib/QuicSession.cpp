@@ -2905,6 +2905,10 @@ int QuicSession::clientVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx
 int QuicSession::pinnedCertVerifyCallback(X509_STORE_CTX* x509_ctx, void* arg) {
     QuicSession* session = static_cast<QuicSession*>(arg);
     assert(session);
+    // unlike SSLSocketHelper::pinnedCertVerifyCallback(), the certificate of the peer is not captured here: a QUIC
+    // connection gives it with getPeerCertificate() from its TLS session (Socket::getQuicPeerCertificate()), which
+    // keeps it after a handshake with a pin as after one without, and no verification callback of a QUIC client
+    // connection captures it for Socket::getRemoteCertificate()
     int rc = q_ssl_check_pinned_cert(x509_ctx, session->pinned_cert_der_);
     if (!rc) {
         // NOTE: called from OpenSSL (C code): C++ exceptions must not propagate

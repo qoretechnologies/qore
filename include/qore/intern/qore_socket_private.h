@@ -6646,8 +6646,10 @@ public:
         return ssl_verify_mode_set ? ssl_verify_mode : QORE_SSL_VERIFY_MODE_UNSET;
     }
 
-    //! Copies the verification settings of another socket, keeping a mode that is not set unset
     //! Returns true if a certificate is pinned for the TLS client connections of the socket (qore#8723)
+    /** A TLS client connection of a socket with a pinned certificate is accepted only if the certificate of the peer
+        is identical (in DER format) to the pinned certificate, whatever the verification mode
+    */
     DLLLOCAL bool hasSslPinnedCert() const {
         return !ssl_pinned_cert_der.empty();
     }
@@ -6661,6 +6663,10 @@ public:
         ssl_pinned_cert_der = std::move(der);
     }
 
+    //! Copies the verification settings of another socket, keeping a mode that is not set unset
+    /** Used for the sockets accepted by a listening socket; the pinned certificate, which applies only to client
+        connections, is not copied
+    */
     DLLLOCAL void copySslVerifySettings(const qore_socket_private& src) {
         setSslVerifyMode(src.getSslVerifyModeSetting());
         acceptAllCertificates(src.ssl_accept_all_certs);
