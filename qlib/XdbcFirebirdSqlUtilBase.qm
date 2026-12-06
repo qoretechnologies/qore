@@ -715,6 +715,18 @@ public namespace XdbcFirebirdSqlUtilBase {
 
     #! represents a XdbcFirebird-specific column
     public class XdbcFirebirdColumn inherits SqlUtil::AbstractColumn {
+
+        #! Classifies native timestamp types whose conversion changes the meaning of existing values
+        private *bool timestampHasZone() {
+            if (native_type =~ /^\s*(date|(time|timestamp)(\s+without\s+time\s+zone)?)\s*$/i) {
+                return False;
+            }
+            if (native_type =~ /^\s*(time|timestamp)\s+with\s+time\s+zone\s*$/i) {
+                return True;
+            }
+            return NOTHING;
+        }
+
         #! empty constructor for subclasses
         private constructor() {
         }
@@ -2898,6 +2910,7 @@ string sql = db.getSqlIdentifier("Order Date");
                         break;
                     }
                     case 27: typename = "double"; remove row.length; break;
+                    case 28: typename = "time with time zone"; remove row.length; break;
                     case 29: typename = "timestamp with time zone"; remove row.length; break;
                     case 35: typename = "timestamp"; remove row.length; break;
                     case 37: typename = typename = row.subtype == 1 ? "varbinary" : "varchar"; break;

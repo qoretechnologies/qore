@@ -1427,6 +1427,42 @@ public class PgsqlCheckConstraint inherits SqlUtil::AbstractCheckConstraint {
 
 #! represents a PostgreSQL-specific column
 public class PgsqlColumn inherits SqlUtil::AbstractColumn {
+
+    #! Classifies native timestamp types whose conversion changes the meaning of existing values
+    private *bool timestampHasZone() {
+        string element = array_bind_type ?? native_type;
+        element =~ s/(\[\])+$//;
+        element =~ s/\([0-9]\)//;
+        if (element =~ /^(date|(timestamp|time)( without time zone)?)$/i) {
+            return False;
+        }
+        if (element =~ /^(timestamptz|timetz|(timestamp|time) with time zone)$/i) {
+            return True;
+        }
+        return NOTHING;
+    }
+
+    private bool supportsTimestampSourceZone(AbstractTable t, string zone) {
+        string element = array_bind_type ?? native_type;
+        if (element !~ /^time(?!stamp)/i) {
+            return True;
+        }
+        # A time alone has no calendar date for DST. Casting a timetz array to time[] would discard
+        # the individual offsets before the destination wall times had been computed.
+        return (zone == "UTC" || zone =~ /^[+-]/)
+            && !(timestampHasZone() && (array_bind_type || native_type =~ /\[\]$/));
+    }
+
+    private int countTimestampValues(AbstractTable t) {
+        if (pgsql_get_server_version_num(t.getDatasource()) >= 90500
+                && t.getDatasource().selectRow("select pg_catalog.row_security_active(%v::regclass) as active",
+                    t.getSqlName()).active) {
+            throw "TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.%s: row security prevents a complete timestamp count",
+                t.getName(), name);
+        }
+        return AbstractColumn::countTimestampValues(t);
+    }
+
     public {
         #! byte size of the column
         int byte_size;
@@ -1463,6 +1499,11 @@ public class PgsqlColumn inherits SqlUtil::AbstractColumn {
 
     #! returns a string giving the native type of the column
     string getNativeTypeString() {
+        # Array declarations carry element precision in the type name. Without an explicit precision,
+        # PostgreSQL keeps fractional seconds; appending (0) here would round every converted element.
+        if (native_type =~ /^time.*\[\]$/i && (!size || native_type =~ /\([0-9]\)/)) {
+            return native_type;
+        }
         switch (native_type) {
             case =~ /^timestamptz/: {
                 string sql = native_type;
@@ -1548,7 +1589,44 @@ list l = col.getModifySql(t, newcol);
             if (!(identity_driver && c.identity_driver) && def_val !== c.def_val)
                 l += sprintf("alter table %s alter %s drop default", t.getSqlName(), ddl_name);
 
-            l += sprintf("alter table %s alter %s type %s", t.getSqlName(), ddl_name, nts);
+            string alter = sprintf("alter table %s alter %s type %s", t.getSqlName(), ddl_name, nts);
+            if (changesTimestampZone(c)) {
+                *string zone = opt.timestamp_source_zones{t.getName()}{c.name};
+                if (exists zone && supportsTimestampSourceZone(t, zone)) {
+                    string literal = pgsql_get_string_literal(zone);
+                    string zone_sql = (zone =~ /^[+-]/ ? "interval " : "") + literal;
+                    string element = array_bind_type ?? native_type;
+                    bool time_only = element =~ /^time(?!stamp)/i;
+                    if (time_only && timestampHasZone() && !array_bind_type && native_type !~ /\[\]$/) {
+                        alter += sprintf(" using ((%s at time zone %s)::time)", ddl_name, zone_sql);
+                    } else if (array_bind_type || native_type =~ /\[\]$/ || time_only) {
+                        # Native casts preserve array dimensions, lower bounds and NULLs. A date-less time needs
+                        # a fixed offset: a DST region cannot supply an offset without a calendar date.
+                        string body = sprintf("declare prior text := current_setting('TimeZone'); begin execute %s; "
+                            + "execute %s; perform pg_catalog.set_config('TimeZone',prior,true); end;",
+                            pgsql_get_string_literal("set local time zone " + zone_sql), pgsql_get_string_literal(alter));
+                        alter = "do " + pgsql_get_string_literal(body);
+                    } else {
+                        string source = native_type == "date" ? ddl_name + "::timestamp" : ddl_name;
+                        alter += sprintf(" using (%s at time zone %s)", source, zone_sql);
+                    }
+                } else {
+                    # A returned plan can run later. Recheck under the same lock as ALTER to cover intervening inserts.
+                    string visibility = "";
+                    if (pgsql_get_server_version_num(t.getDatasource()) >= 90500) {
+                        visibility = sprintf("if pg_catalog.row_security_active(%s::regclass) then "
+                            + "raise exception using message = %s; end if; ", pgsql_get_string_literal(t.getSqlName()),
+                            pgsql_get_string_literal(t.getName() + "." + name + ": row security prevents a complete timestamp count"));
+                    }
+                    string body = sprintf("declare n bigint; begin lock table %s in access exclusive mode; %s"
+                        + "select count(%s) into n from %s; if n > 0 then raise exception using message = "
+                        + "%s || n || ' non-NULL timestamp row(s) require an explicit zone'; end if; execute %s; end;",
+                        t.getSqlName(), visibility, ddl_name, t.getSqlName(), pgsql_get_string_literal(t.getName() + "." + name
+                            + ": "), pgsql_get_string_literal(alter));
+                    alter = "do " + pgsql_get_string_literal(body);
+                }
+            }
+            l += alter;
 
             if (def_val !== c.def_val && exists c.def_val && c.def_val !== NULL)
                 l += sprintf("alter table %s alter %s set default %s", t.getSqlName(), ddl_name, c.def_val);

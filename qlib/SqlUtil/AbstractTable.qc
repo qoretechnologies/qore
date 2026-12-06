@@ -230,6 +230,8 @@ public class AbstractTable inherits AbstractSqlUtilBase {
 
         #! table alignment options
         /** currently this option is a combination of @ref SqlUtil::AbstractTable::TableCreationOptions and the following options:
+            - @c timestamp_source_zones: a hash keyed by target table, then target column, giving the source zone
+              of wall-clock values; see @ref sqlutil_timestamp_alignment
             - \c column_map: (@ref hash_type) a hash for automatically renaming columns; if the source name (key) exists and the target name (value) does not exist, then the source column is automatically renamed
             - \c index_map: (@ref hash_type) a hash for automatically renaming indexes; if the source name (key) exists and the target name (value) does not exist, then the source index is automatically renamed
             - \c constraint_map: (@ref hash_type) a hash for automatically renaming constraints; if the source name (key) exists and the target name (value) does not exist, then the source constraint is automatically renamed
@@ -241,6 +243,7 @@ public class AbstractTable inherits AbstractSqlUtilBase {
               @ref SqlUtil::AbstractDatabase::getAlignSql() "AbstractDatabase::getAlignSql()"
         */
         const AlignTableOptions = TableCreationOptions + {
+            "timestamp_source_zones": Type::Hash,
             "column_map": Type::Hash,
             "index_map": Type::Hash,
             "constraint_map": Type::Hash,
@@ -2236,6 +2239,8 @@ table.modifyColumn("name", ("qore_type": Type::String, "size": 240), False);
         - \c default_value: the default value for the column
         - \c default_value_native: a boolean flag to say if a \c default_value should be validated against table column type (False) or used as it is (True) to allow to use DBMS native functions or features. Defaults to False. It is strongly recommended to use \c default_value_native for \c default_value in \c driver specific sub-hash to avoid non-portable schema hashes
         @param lsql an optional reference to a list of strings to retrieve the SQL used to modify the table (only executed if the table is already in the database)
+        @param alignment optional alignment options, including @c timestamp_source_zones
+        @since SqlUtil 3.11.0 added the @a alignment argument
 
         @param nullable if @ref True "True" then the column can hold NULL values; note that primary key columns cannot be nullable
 
@@ -2244,8 +2249,12 @@ table.modifyColumn("name", ("qore_type": Type::String, "size": 240), False);
         @note make sure and add a \c default_value value when modifying a column to have a \c "not null" constraint with existing data
 
         @see inDb() for a method that tells if the table is already in the database or not
+        @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
+        @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
     */
-    AbstractColumn modifyColumn(string cname, hash<auto> opt, bool nullable = True, *reference lsql) {
+    AbstractColumn modifyColumn(string cname, hash<auto> opt, bool nullable = True, *reference lsql,
+            *hash<auto> alignment) {
+        validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \alignment);
         l.lock();
         on_exit l.unlock();
         getColumnsUnlocked();
@@ -2258,7 +2267,7 @@ table.modifyColumn("name", ("qore_type": Type::String, "size": 240), False);
         AbstractColumn c = makeColumn(cname, opt, nullable);
 
         # add column in table if the table already exists in the DB
-        execSql(lsql = columns{cname}.getModifySql(self, c));
+        execSql(lsql = columns{cname}.getModifySql(self, c, alignment));
 
         # replaces the column in the internal column representation with the new definition
         addColumnToTableUnlocked(c);
@@ -2292,6 +2301,8 @@ list l = table.getModifyColumnSql("name", ("qore_type": Type::String, "size": 24
         - if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
         @see inDb() for a method that tells if the table is already in the database or not
+        @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
+        @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
     */
     list<auto> getModifyColumnSql(string cname, hash<auto> copt, bool nullable = True, *hash<auto> opt) {
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
@@ -2310,7 +2321,7 @@ list l = table.getModifyColumnSql("name", ("qore_type": Type::String, "size": 24
         on_success if (opt.sql_callback_executed)
             addColumnToTableUnlocked(c);
 
-        return AbstractDatabase::doCallback(opt, columns{cname}.getModifySql(self, c), AbstractDatabase::AC_Modify, "column", cname, name, NOTHING, c.getNativeTypeString());
+        return AbstractDatabase::doCallback(opt, columns{cname}.getModifySql(self, c, opt), AbstractDatabase::AC_Modify, "column", cname, name, NOTHING, c.getNativeTypeString());
     }
 
     #! renames an existing column; if the table is already known to be in the database, then the changes are effected in the database also immediately; otherwise it is only updated internally
@@ -11940,8 +11951,13 @@ string sql = table.getCreateTableSql();
         @see AbstractTable::inDb()
     */
     bool checkExistence() {
-        l.lock();
-        on_exit l.unlock();
+        bool acquire = !l.lockOwner();
+        if (acquire) {
+            l.lock();
+        }
+        on_exit if (acquire) {
+            l.unlock();
+        }
         if (inDb)
             return True;
         return checkExistenceImpl();
@@ -13126,8 +13142,29 @@ list<auto> l = table.getAlignSql(table2);
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the
         changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for
         more information)
+        @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
+        @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
     */
     list<auto> getAlignSql(AbstractTable t, *hash<auto> opt) {
+        return alignTable(t, opt);
+    }
+
+    #! Checks schema-wide timestamp changes under catalog names before generating any DDL.
+    /** The returned function applies that checked plan to the table copy used for preview or to the live
+        table when the SQL callback executes the rename. Both use the same source column population check.
+        @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR a populated conversion requires a valid explicit zone
+        @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a populated conversion requires a manual migration
+    */
+    *code<list<auto>()> prepareSchemaTableAlignment(AbstractTable t, *hash<auto> opt) {
+        auto prepared = prepareTimestampAlignments(t, opt);
+        if (!prepared) {
+            return NOTHING;
+        }
+        return list<auto> sub () { return alignTable(t, opt, prepared); };
+    }
+
+    private list<auto> alignTable(AbstractTable t, *hash<auto> opt,
+            *hash<string, code<list<auto>(AbstractTable, AbstractColumn)>> prepared) {
         if (self.className() != t.className())
             throw "ALIGN-TABLE-ERROR", sprintf("cannot align %s of class %y with %s of class %y", getDesc(),
                 self.className(), t.getDesc(), t.className());
@@ -13173,10 +13210,25 @@ list<auto> l = table.getAlignSql(table2);
         AbstractTable this = opt.sql_callback_executed ? self : self.copy();
         this.validatePartitionStrategyAlignmentUnlocked(t);
 
-        return this.getAlignSqlUnlocked(t, opt);
+        return this.getAlignSqlUnlocked(t, opt, prepared);
     }
 
-    private list<auto> getAlignSqlUnlocked(AbstractTable t, *hash<auto> opt) {
+    #! Checks populated timestamp changes under the catalog names before a callback can execute any DDL
+    private hash<string, code<list<auto>(AbstractTable, AbstractColumn)>> prepareTimestampAlignments(AbstractTable target, *hash<auto> opt) {
+        hash<string, code<list<auto>(AbstractTable, AbstractColumn)>> plans = {};
+        Columns desired = target.describe();
+        foreach AbstractColumn current in (describe().iterator()) {
+            string dest = opt.column_map{current.name} ?? current.name;
+            if (desired.hasKey(dest) && current.changesTimestampZone(desired{dest})) {
+                plans{dest} = current.prepareTimestampAlignment(self, desired{dest}, opt, target.getName());
+            }
+        }
+        return plans;
+    }
+
+    private list<auto> getAlignSqlUnlocked(AbstractTable t, *hash<auto> opt,
+            *hash<string, code<list<auto>(AbstractTable, AbstractColumn)>> prepared) {
+        auto timestamp_changes = prepared ?? prepareTimestampAlignments(t, opt);
         list<auto> l = ();
 
         hash<string, bool> preserved_checks;
@@ -13550,7 +13602,8 @@ list<auto> l = table.getAlignSql(table2);
                     c.name, name);
             } else {
                 # get any delta SQL
-                list<auto> cl = columns{c.name}.getModifySql(self, c);
+                list<auto> cl = timestamp_changes{c.name} ? timestamp_changes{c.name}(self, columns{c.name})
+                    : columns{c.name}.getModifySql(self, c, opt);
                 if (cl) {
                     on_error rethrow $1.err, sprintf("%s (%y table: %y desc: %y)", $1.desc, c.name,
                         columns{c.name}.getDescriptionHash(){"native_type", "qore_type"},

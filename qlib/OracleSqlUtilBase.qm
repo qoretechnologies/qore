@@ -753,6 +753,18 @@ public class OracleNumberDataType inherits SqlUtil::AbstractNumericDataType {
 
 #! represents an Oracle column
 public class OracleColumn inherits SqlUtil::AbstractColumn {
+
+    #! Classifies native timestamp types whose conversion changes the meaning of existing values
+    private *bool timestampHasZone() {
+        if (native_type =~ /^\s*(date|timestamp(\s*\(\s*[0-9]\s*\))?)\s*$/i) {
+            return False;
+        }
+        if (native_type =~ /^\s*timestamp(\s*\(\s*[0-9]\s*\))?\s+with\s+(local\s+)?time\s+zone\s*$/i) {
+            return True;
+        }
+        return NOTHING;
+    }
+
     public {
         #! the column uses character semantics
         bool char_used;
