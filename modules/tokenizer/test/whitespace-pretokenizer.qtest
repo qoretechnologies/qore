@@ -1,0 +1,74 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  whitespace-pretokenizer.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+# test-platform: macos - Unicode general categories of the platform's utf8proc library
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires Util
+%requires QUnit
+
+%requires json
+
+%requires tokenizer
+
+%exec-class WhitespacePreTokenizerTest
+
+#! The Whitespace and WhitespaceSplit pre-tokenizers split as Hugging Face tokenizers' do (qore#8765)
+/** The reference is data/whitespace-pretokenizer-hf.json, which data/gen-whitespace-pretokenizer-hf.py generates with
+    Hugging Face tokenizers (the version is in the file)
+*/
+class WhitespacePreTokenizerTest inherits QUnit::Test {
+    private {
+        hash<auto> ref;
+    }
+
+    constructor() : Test("WhitespacePreTokenizerTest", "1.0") {
+        ref = parse_json(ReadOnlyFile::readTextFile(get_script_dir() + "/data/whitespace-pretokenizer-hf.json"));
+        addTestCase("Hugging Face reference", \hfReference());
+        addTestCase("the Prepend normalizer's U+2581", \prepend());
+        set_return_value(main());
+    }
+
+    hfReference() {
+        assertEq("0.23.3", ref.tokenizers_version, "the version of the reference");
+        foreach hash<auto> c in (ref.cases) {
+            Tokenizer::HFTokenizer tok({
+                "model": {
+                    "type": "WordPiece",
+                    "unk_token": "[UNK]",
+                    "vocab": ref.vocab,
+                    "continuing_subword_prefix": "##",
+                },
+                "pre_tokenizer": {"type": c.pre_tokenizer},
+            });
+            string label = sprintf("%s %y", c.pre_tokenizer, c.text);
+            hash<auto> enc = tok.encode(c.text);
+            assertEq(c.tokens, enc.tokens, label + ": tokens");
+            assertEq((map ref.vocab.($1), c.tokens), enc.input_ids, label + ": IDs");
+            assertEq(c.offsets, enc.offset_mapping, label + ": offsets");
+        }
+    }
+
+    prepend() {
+        hash<auto> p = ref.prepend;
+        Tokenizer::HFTokenizer tok({
+            "model": {
+                "type": "WordPiece",
+                "unk_token": "[UNK]",
+                "vocab": p.vocab,
+                "continuing_subword_prefix": "##",
+            },
+            "normalizer": {"type": "Prepend", "prepend": "▁"},
+            "pre_tokenizer": {"type": "Whitespace"},
+        });
+        hash<auto> enc = tok.encode(p.text);
+        assertEq(p.tokens, enc.tokens);
+        assertEq(p.ids, enc.input_ids);
+    }
+}
