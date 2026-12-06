@@ -717,7 +717,7 @@ static int resolve_descriptor_alias(const char* path, std::string& target) {
     int fd;
     for (int flags : {O_RDONLY, O_WRONLY}) {
         do {
-            fd = open(path, flags | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+            fd = qore_move_internal_descriptor(open(path, flags | O_NONBLOCK | O_NOCTTY | O_CLOEXEC));
         } while (fd < 0 && errno == EINTR);
         if (fd >= 0 || errno != EACCES) {
             break;
@@ -785,7 +785,7 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
     {
         int pfd;
         do {
-            pfd = open(path, O_PATH | O_CLOEXEC);
+            pfd = qore_move_internal_descriptor(open(path, O_PATH | O_CLOEXEC));
         } while (pfd < 0 && errno == EINTR);
         if (pfd >= 0) {
             ON_BLOCK_EXIT(close, pfd);
@@ -4809,8 +4809,10 @@ static FILE* qore_registered_mark_trace_open() {
     // created readable and writable by the owner only, whatever the umask: it names the classes and members of the
     // host.  A symbolic link is not followed (also /dev/stderr and /dev/fd/N, which are links: only "1" and "stderr"
     // log to the standard error output), and the file is opened without waiting, so that a FIFO cannot block the
-    // initialization of the library; anything but a regular file is refused
-    int fd = open(v, O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+    // initialization of the library; anything but a regular file is refused.  The file is the library's own: never on
+    // a standard descriptor number (qore#8540)
+    int fd = qore_move_internal_descriptor(open(v, O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK,
+        0600));
     if (fd < 0) {
         if (errno == ELOOP) {
             fprintf(stderr, "QORE_REGISTERED_MARK_TRACE: refused: '%s' is a symbolic link: the mark trace is off\n",
@@ -7335,7 +7337,7 @@ static int open_dir_nofollow(const std::string& dir) {
     assert(!dir.empty() && dir[0] == '/');
     int fd;
     do {
-        fd = open("/", dflags & ~O_NOFOLLOW);
+        fd = qore_move_internal_descriptor(open("/", dflags & ~O_NOFOLLOW));
     } while (fd < 0 && errno == EINTR);
     if (fd < 0) {
         return -1;
@@ -7350,7 +7352,7 @@ static int open_dir_nofollow(const std::string& dir) {
             std::string comp = dir.substr(pos, end - pos);
             int nfd;
             do {
-                nfd = openat(fd, comp.c_str(), dflags);
+                nfd = qore_move_internal_descriptor(openat(fd, comp.c_str(), dflags));
             } while (nfd < 0 && errno == EINTR);
             int err = errno;
             // a link is refused as ENOTDIR by some systems with O_DIRECTORY (ex: Linux with O_PATH): it is reported as
@@ -7443,7 +7445,7 @@ static int pin_descriptor_alias(QoreSandboxManager& sm, const char* name, int mo
     int fd;
     for (int flags : {O_RDONLY, O_WRONLY}) {
         do {
-            fd = open(name, flags | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+            fd = qore_move_internal_descriptor(open(name, flags | O_NONBLOCK | O_NOCTTY | O_CLOEXEC));
         } while (fd < 0 && errno == EINTR);
         if (fd >= 0 || errno != EACCES) {
             break;
@@ -7609,7 +7611,7 @@ int q_fchmodat_nofollow(int dirfd, const char* leaf, int mode) {
     // which reaches the object itself
     int fd;
     do {
-        fd = openat(dirfd, leaf, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+        fd = qore_move_internal_descriptor(openat(dirfd, leaf, O_PATH | O_NOFOLLOW | O_CLOEXEC));
     } while (fd < 0 && errno == EINTR);
     if (fd < 0) {
         return -1;
@@ -7667,7 +7669,7 @@ int q_sandbox_pinned_statvfs(QoreSandboxManager& sm, const char* name, struct st
     }
 #ifdef O_PATH
     // the object is reached without following a link and without opening it
-    int fd = openat(pin.dirfd, pin.leaf.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    int fd = qore_move_internal_descriptor(openat(pin.dirfd, pin.leaf.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC));
     if (fd < 0) {
         return -1;
     }
@@ -7691,8 +7693,8 @@ int q_sandbox_pinned_statvfs(QoreSandboxManager& sm, const char* name, struct st
     if (lsb.st_dev == dsb.st_dev) {
         return fstatvfs(pin.dirfd, &vfs) ? -1 : 0;
     }
-    int fd = openat(pin.dirfd, pin.leaf.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY
-        | O_CLOEXEC);
+    int fd = qore_move_internal_descriptor(openat(pin.dirfd, pin.leaf.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW
+        | O_NONBLOCK | O_NOCTTY | O_CLOEXEC));
     if (fd < 0) {
         return -1;
     }
@@ -7737,8 +7739,9 @@ int q_sandbox_pinned_access(QoreSandboxManager& sm, const char* name, int mode, 
     }
     // without a check of access that does not follow a link, the object is opened for the access without following a
     // link, blocking or making a terminal the controlling terminal
-    int fd = openat(pin.dirfd, pin.leaf.c_str(), ((amode & W_OK) ? ((amode & R_OK) ? O_RDWR : O_WRONLY) : O_RDONLY)
-        | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+    int fd = qore_move_internal_descriptor(openat(pin.dirfd, pin.leaf.c_str(),
+        ((amode & W_OK) ? ((amode & R_OK) ? O_RDWR : O_WRONLY) : O_RDONLY) | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY
+        | O_CLOEXEC));
     if (fd < 0) {
         return -1;
     }

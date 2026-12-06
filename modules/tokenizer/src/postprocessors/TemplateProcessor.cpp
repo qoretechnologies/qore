@@ -498,8 +498,15 @@ EncodingResult SequencePostProcessor::process(
         const std::vector<std::string>& tokens_a,
         const std::vector<std::string>& tokens_b,
         bool add_special) const {
-    if (processors.empty()) {
-        // No processors: passthrough
+    // Skip leading passthrough processors (e.g. ByteLevel before TemplateProcessing) so that
+    // pair sequences stay separate for the first real processor
+    size_t first = 0;
+    while (first < processors.size() && processors[first]->isPassthrough()) {
+        ++first;
+    }
+
+    if (first == processors.size()) {
+        // No non-passthrough processors: passthrough
         EncodingResult result;
         result.ids = ids_a;
         result.type_ids.assign(ids_a.size(), 0);
@@ -513,12 +520,15 @@ EncodingResult SequencePostProcessor::process(
         return result;
     }
 
-    // Apply the first processor
-    EncodingResult result = processors[0]->process(ids_a, ids_b, tokens_a, tokens_b, add_special);
+    // Apply the first non-passthrough processor
+    EncodingResult result = processors[first]->process(ids_a, ids_b, tokens_a, tokens_b, add_special);
 
-    // Apply subsequent processors: they receive the previous result as sequence A
+    // Apply subsequent non-passthrough processors: they receive the previous result as sequence A
     // and an empty sequence B
-    for (size_t i = 1; i < processors.size(); ++i) {
+    for (size_t i = first + 1; i < processors.size(); ++i) {
+        if (processors[i]->isPassthrough()) {
+            continue;
+        }
         std::vector<int> empty_ids;
         std::vector<std::string> empty_tokens;
         result = processors[i]->process(result.ids, empty_ids, result.tokens, empty_tokens,
@@ -526,6 +536,53 @@ EncodingResult SequencePostProcessor::process(
     }
 
     return result;
+}
+
+EncodingResult SequencePostProcessor::processWithOffsets(
+        const std::vector<int>& ids_a,
+        const std::vector<int>& ids_b,
+        const std::vector<std::string>& tokens_a,
+        const std::vector<std::string>& tokens_b,
+        const std::vector<std::pair<size_t, size_t>>& offsets_a,
+        const std::vector<std::pair<size_t, size_t>>& offsets_b,
+        const std::vector<int>& word_ids_a,
+        const std::vector<int>& word_ids_b,
+        bool add_special) const {
+    size_t first = 0;
+    while (first < processors.size() && processors[first]->isPassthrough()) {
+        ++first;
+    }
+
+    if (first == processors.size()) {
+        return AbstractPostProcessor::processWithOffsets(
+            ids_a, ids_b, tokens_a, tokens_b, offsets_a, offsets_b, word_ids_a, word_ids_b, add_special);
+    }
+
+    EncodingResult result = processors[first]->processWithOffsets(
+        ids_a, ids_b, tokens_a, tokens_b, offsets_a, offsets_b, word_ids_a, word_ids_b, add_special);
+
+    for (size_t i = first + 1; i < processors.size(); ++i) {
+        if (processors[i]->isPassthrough()) {
+            continue;
+        }
+        std::vector<int> empty_ids;
+        std::vector<std::string> empty_tokens;
+        std::vector<std::pair<size_t, size_t>> empty_offsets;
+        std::vector<int> empty_word_ids;
+        result = processors[i]->processWithOffsets(
+            result.ids, empty_ids, result.tokens, empty_tokens,
+            result.offsets, empty_offsets, result.word_ids, empty_word_ids, add_special);
+    }
+
+    return result;
+}
+
+int SequencePostProcessor::numAddedTokens(bool has_pair) const {
+    int total = 0;
+    for (const auto& proc : processors) {
+        total += proc->numAddedTokens(has_pair);
+    }
+    return total;
 }
 
 int TemplateProcessor::numAddedTokens(bool has_pair) const {

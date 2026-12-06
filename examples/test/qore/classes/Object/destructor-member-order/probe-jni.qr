@@ -136,11 +136,12 @@ report("held-after", main_tid);
     Counter worker_dropped(1);
     Counter done(1);
     int worker_tid = -1;
+    int pushed_rc = 0;
     background sub () {
         on_exit done.dec();
         worker_tid = gettid();
         *code wh = q.get(30s);
-        pushed.waitForZero(30s);
+        pushed_rc = pushed.waitForZero(30s);
         wh = NOTHING;
         worker_dropped.dec();
     }();
@@ -151,9 +152,12 @@ report("held-after", main_tid);
     }
     q.push(remove xh);
     pushed.dec();
-    worker_dropped.waitForZero(30s);
-    done.waitForZero(30s);
-    if (worker_tid == main_tid) {
+    int wd_rc = worker_dropped.waitForZero(30s);
+    int done_rc = done.waitForZero(30s);
+    if (pushed_rc != 0 || wd_rc != 0 || done_rc != 0) {
+        printf("xthread: ERROR waitForZero timeout pushed=%d worker_dropped=%d done=%d\n",
+            pushed_rc, wd_rc, done_rc);
+    } else if (worker_tid == main_tid) {
         printf("xthread: ERROR worker_tid == main_tid\n");
     } else {
         report("xthread", worker_tid);

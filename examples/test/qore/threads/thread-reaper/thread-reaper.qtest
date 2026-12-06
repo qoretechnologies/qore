@@ -32,6 +32,11 @@ class ThreadReaperTest inherits QUnit::Test {
 Counter c(1);
 background sub () { c.dec(); }();
 c.waitForZero();
+# the reapers name themselves when they start (qore#8598): the names are read once every reaper has
+if (!call_function(\"dbg_wait_thread_reapers_named\", 30000)) {
+    printf(\"the reapers did not name themselves\\n\");
+    exit(2);
+}
 Dir d();
 d.chdir(\"/proc/self/task\");
 int reapers;
@@ -103,6 +108,11 @@ printf(\"joined while the other thread was held: %y\\n\", joined);
     testSignalMask() {
         if (!is_dir("/proc/self/task")) {
             testSkip("the signal masks of threads are read from /proc");
+            return;
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build (dbg_wait_thread_reapers_named()): the reapers are found by the names that "
+                "they give themselves");
             return;
         }
         # without signal handling the thread that starts the reaper has no signal blocked; with it, the main thread
