@@ -2365,15 +2365,17 @@ static size_t qore_jit_budget_size(const llvm::Module& module, size_t split_help
       records exactly for each function (QoreIRToLLVM::SizeReductions::slot_saved), from bodies that were not copied
       or removed after the lowering: the lowered \a module is checked with those instructions added to its functions
       (\a added; qore#8317), which gives their sizes in the size reference mode;
-    - only step events of a debugger, which make the code smaller by a number of instructions that they bound, in a
-      function that is not split and whose bodies were not copied or removed after the lowering, with those of the
-      slots or not: the lowered \a module (with \a added) is checked if its size is over the budget (the code of the
-      size reference mode is larger) or if its size plus the most instructions that the step events save is within
-      the budget (the code of the size reference mode is within it as well);
+    - only step events of a debugger and/or exact scalar stores (qore#8143), which bound the instructions (and exit
+      PHI inputs) that they save, in a function that is not split and whose bodies were not copied or removed after
+      the lowering, with those of the slots or not: the lowered \a module (with \a added) is checked if its size plus
+      the most instructions that the reductions save is within the budget (the code of the size reference mode is
+      within it as well), or, when no exact scalar stores were skipped, if its size is already over the budget (with
+      exact scalar stores, the extra coercion cleanup slots can push the reference module over the inline-exit cap
+      into a smaller table release, so only the upper bound decides);
     - otherwise (the release of locals or iterators with the cleanup table, whose saving has no bound, a split
       function, a batch whose owning fast entries copy reduced bodies or whose templates are removed
-      (QoreIRToLLVM::SizeReductions::body_changes), or a size in the bounds of the step events around the budget), the
-      code is lowered again with
+      (QoreIRToLLVM::SizeReductions::body_changes), or a size in the bounds of the step events / exact scalar stores
+      around the budget), the code is lowered again with
       \a lower in the size reference mode, into a module of its own in a context of its own, and that module is
       checked; nothing of it reaches the compile.
 
@@ -2404,19 +2406,25 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
     const std::map<std::string, size_t>* slot_saved = reductions.slot_saved.empty() ? nullptr
         : &reductions.slot_saved;
     const bool check_reference = QORE_ENV_IS_SET("QORE_JIT_CHECK_SIZE_REFERENCE");
-    if (exact && !reductions.step_events && !check_reference) {
+    if (exact && !reductions.step_events && !reductions.exact_scalar_stores && !check_reference) {
         added = slot_saved;
         return &module;
     }
-    // the bounds of the step events bound the difference to the code of the size reference mode only for the bodies
-    // that the lowerings made, in a function that is not split; the budget is a compile cost (qore#8296), which the
-    // instructions that the step events saved add most to when they are all in the largest function
+    // the bounds of the step events and exact scalar stores bound the difference to the code of the size reference
+    // mode only for the bodies that the lowerings made, in a function that is not split; the budget is a compile cost
+    // (qore#8296), which the saved instructions add most to when they are all in the largest function.
+    // With exact_scalar_stores, the reference module's extra coercion cleanup slots can push it over the inline-exit
+    // cap into a smaller table release, so only the upper bound (cost(saved_max) <= limit) decides without re-lowering.
     const bool bounded = exact && !split_helpers;
     if (bounded && !check_reference) {
         const uint64_t k = qore_jit_cost_k(opt_level);
         const qore_jit_cost_t limit = qore_jit_function_cost(budget, k);
-        if (qore_jit_module_cost(module, k, 0, slot_saved) > limit
-                || qore_jit_module_cost(module, k, reductions.step_saved_max, slot_saved) <= limit) {
+        const uint64_t saved_max = reductions.exact_scalar_saved_max
+            > std::numeric_limits<uint64_t>::max() - reductions.step_saved_max
+            ? std::numeric_limits<uint64_t>::max()
+            : reductions.step_saved_max + reductions.exact_scalar_saved_max;
+        if ((!reductions.exact_scalar_stores && qore_jit_module_cost(module, k, 0, slot_saved) > limit)
+                || qore_jit_module_cost(module, k, saved_max, slot_saved) <= limit) {
             added = slot_saved;
             return &module;
         }
@@ -2447,18 +2455,26 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
     }
 #ifdef DEBUG
     // the step events save a number of instructions in the bounds that they record
-    if (bounded && !slot_saved) {
+    if (bounded && !slot_saved && !reductions.exact_scalar_stores) {
         const size_t size = qore_jit_budget_size(module, split_helpers);
         const size_t ref_size = qore_jit_budget_size(*ref.module, split_helpers);
         assert(ref_size >= size + reductions.step_saved_min && ref_size <= size + reductions.step_saved_max);
+    }
+    if (bounded && reductions.exact_scalar_stores) {
+        const uint64_t k = qore_jit_cost_k(opt_level);
+        const uint64_t saved_max = reductions.exact_scalar_saved_max
+            > std::numeric_limits<uint64_t>::max() - reductions.step_saved_max
+            ? std::numeric_limits<uint64_t>::max()
+            : reductions.step_saved_max + reductions.exact_scalar_saved_max;
+        assert(qore_jit_module_cost(*ref.module, k) <= qore_jit_module_cost(module, k, saved_max, slot_saved));
     }
 #endif
     // each function of the reference module has the size of the lowered one with the instructions that its slots
     // lost (qore#8317) and those that its step events saved, which are in the bounds that they record
 #ifdef DEBUG
-    const bool check_sizes = exact;
+    const bool check_sizes = exact && !reductions.exact_scalar_stores;
 #else
-    const bool check_sizes = exact && check_reference;
+    const bool check_sizes = exact && !reductions.exact_scalar_stores && check_reference;
 #endif
     if (check_sizes) {
         size_t functions = 0;
