@@ -1671,8 +1671,8 @@
     host-chosen datasource (see @ref sandbox_raw_datasource_host_duties and <a href="https://github.com/qoretechnologies/qore/issues/8320">issue 8320</a>).
 
     @par Cloud and AI Service Clients Verify TLS Peers by Default
-    The OpenAI and AWS clients and connections, and the Google API Discovery requests, verify the server's TLS
-    certificate and host name with the configured or system CA certificates; \c ssl_verify_cert set to
+    The OpenAI, AWS and Google API clients and connections, and the Google API Discovery requests, verify the
+    server's TLS certificate and host name with the configured or system CA certificates; \c ssl_verify_cert set to
     @ref False "False" opts out (see @ref restclient_service_tls).
 
     @subsection qore_3_0_0_new_features New Features in Qore
@@ -2898,6 +2898,7 @@
       - see @ref googledataprovider_v2_2 for all changes
 
     - @ref googlerestclientintro "GoogleRestClient" module
+      - the clients and connections verify TLS peers by default (see @ref googlerestclient_tls_verification)
       - see @ref Googlerestclientv1_0_1 for all changes
 
     - @ref httpclientdataproviderintro "HttpClientDataProvider" module
