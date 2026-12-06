@@ -1,8 +1,10 @@
 #!/usr/bin/env qore
 # Copyright 2026 Qore Technologies, s.r.o.
-# CI's disposable schema owns the tables, writes all fixture data and runs the refusal checks.
-# The configured migration administrator performs only the schema-qualified online redefinitions.
-# Standalone qualification uses the supplied owner when no administrator is configured.
+# In CI the disposable owner creates the data and dependents for each case. Its ordinary connection
+# tests the missing package privilege in dependentObjects. SYSTEM plans and runs the migrations and
+# the identity, index and temporary-table eligibility checks. Temporary rows are session-private,
+# so the migration connection creates that table and its row together with CTAS. The comment-copy check runs an owner procedure
+# on the disposable interim table before redefinition starts. Standalone runs can use an owner with the required migration privileges.
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %prepend-module-path "${SCRIPT_DIR}"
@@ -22,6 +24,11 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
         addTestCase("unavailable online redefinition refuses before changing a populated column", \unsupportedTable());
         addTestCase("failed conversion cleans up its own interim and a leftover blocks alignment", \recovery());
         addTestCase("Oracle DATE preserves the local time of day across zoned migrations", \dateRoundTrip());
+        addTestCase("identity columns refuse a populated online migration during preflight", \unsupportedShape(), (True,));
+        addTestCase("a function-based index on the target refuses online migration during preflight", \unsupportedShape(), (False,));
+        addTestCase("both comments reach the interim before Oracle starts redefinition", \commentCopy());
+        addTestCase("an interrupted final synchronization aborts the active redefinition", \finishFailure());
+        addTestCase("a region zone resolves spring and autumn transitions", \regionConversion());
         set_return_value(main());
     }
 
@@ -160,18 +167,161 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
     private unsupportedTable() {
         Datasource ds = connection();
         string name = "tz_temp_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
-        ds.execRaw("create global temporary table " + name + " (stamp timestamp(6)) on commit preserve rows");
+        Datasource migration = migrationConnection(ds);
+        string qualified = ds.getUserName() + "." + name;
+        # CTAS seeds a session-private row in the same session that checks the real table.
+        migration.execRaw("create global temporary table " + qualified + " on commit preserve rows as "
+            + "select timestamp '2026-03-08 02:30:00' stamp from dual");
         on_exit {
-            ds.execRaw("truncate table " + name);
-            ds.execRaw("drop table " + name);
-            ds.commit();
+            migration.execRaw("truncate table " + qualified);
+            migration.execRaw("drop table " + qualified);
+            migration.commit();
         }
-        ds.execRaw("insert into " + name + " values(timestamp '2026-03-08 02:30:00')");
-        OracleTable live(ds, name);
-        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "online redefinition unavailable.*ORA-",
+        OracleTable live(migration, qualified);
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "ORA-42036",
             \live.getModifyColumnSql(), ("stamp", {"native_type": "timestamp(6) with time zone"}, True,
                 {"timestamp_source_zones": {name: {"stamp": "UTC"}}}));
-        assertEq(1, ds.selectRow("select count(*) n from " + name).n);
+        assertEq(1, migration.selectRow("select count(*) n from " + qualified).n);
+    }
+
+    private unsupportedShape(bool identity) {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = "tz_shape_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        ds.execRaw("create table " + name + " (id number " + (identity ? "generated always as identity " : "")
+            + "primary key, stamp timestamp(6))");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name + " purge");
+            ds.commit();
+        }
+        ds.execRaw("insert into " + name + (identity ? " (stamp) values (" : " values (1,")
+            + "timestamp '2026-07-14 12:00:00')");
+        ds.commit();
+        OracleTable live(migration, ds.getUserName() + "." + name);
+        hash<auto> target = {"native_type": "timestamp(6) with time zone"};
+        hash<auto> options = {"timestamp_source_zones": {name: {"stamp": "UTC"}}};
+        list<auto> saved;
+        if (!identity) {
+            saved = live.getModifyColumnSql("stamp", target, True, options);
+            ds.execRaw("create index " + name + "_ix on " + name + "(trunc(stamp))");
+        }
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", identity ? "identity column.*ID" : "function-based index.*_IX",
+            \live.getModifyColumnSql(), ("stamp", target, True, options));
+        if (saved) {
+            assertThrows("DBI:ORACLE:OCI-ERROR", "ORA-20007.*function-based index", \migration.execRaw(), (saved[0],));
+        }
+        assertEq("2026-07-14 12:00", ds.selectRow("select to_char(stamp,'YYYY-MM-DD HH24:MI') v from " + name).v);
+    }
+
+    private commentCopy() {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = "tz_copy_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        string interim = "QORE_TZ_" + SHA256(name.upr()).substr(0, 22).upr();
+        string owner = ds.getUserName();
+        ds.execRaw("create table " + name + " (id number primary key, stamp timestamp(6))");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name + " purge");
+            ds.commit();
+        }
+        ds.execRaw("insert into " + name + " values (1, timestamp '2026-07-14 12:00:00')");
+        ds.commit();
+        ds.execRaw("comment on table " + name + " is 'today''s table'");
+        ds.execRaw("comment on column " + name + ".stamp is 'today''s column'");
+        # At START the interim is still an ordinary table; COPY_TABLE_DEPENDENTS has not run.
+        string probe = name + "_probe";
+        ds.execRaw("create procedure " + probe + " is t varchar2(4000); c varchar2(4000); begin "
+            + "select max(comments) into t from user_tab_comments where table_name='" + interim + "'; "
+            + "select max(comments) into c from user_col_comments where table_name='" + interim + "' and column_name='STAMP'; "
+            + "if t='today''s table' and c='today''s column' then raise_application_error(-20123,'comment copies verified'); "
+            + "else raise_application_error(-20124,'missing comment on interim table or column'); end if; end;");
+        on_exit {
+            ds.execRaw("drop procedure " + probe);
+            ds.commit();
+        }
+        OracleTable table(migration, owner + "." + name);
+        string plan = table.getModifyColumnSql("stamp", {"native_type": "timestamp(6) with time zone"}, True,
+            {"timestamp_source_zones": {name: {"stamp": "+05:00"}}})[0];
+        int offset = plan.find("sys.dbms_redefinition.start_redef_table(");
+        assertTrue(offset >= 0, "Oracle migration has no START step");
+        splice plan, offset, 0, owner + "." + probe + "; ";
+        assertThrows("DBI:ORACLE:OCI-ERROR", "ORA-20123.*comment copies verified", \migration.execRaw(), (plan,));
+        assertEq(0, ds.selectRow("select count(*) n from user_objects where object_name=%v", interim).n);
+    }
+
+    private finishFailure() {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = "tz_copy_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        string interim = "QORE_TZ_" + SHA256(name.upr()).substr(0, 22).upr();
+        string owner = ds.getUserName();
+        ds.execRaw("create table " + name + " (id number primary key, stamp timestamp(6))");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name + " purge");
+            ds.commit();
+        }
+        ds.execRaw("insert into " + name + " values (1, timestamp '2026-07-14 12:00:00')");
+        ds.commit();
+        OracleTable table(migration, owner + "." + name);
+        hash<auto> target = {"native_type": "timestamp(6) with time zone"};
+        hash<auto> opt = {"timestamp_source_zones": {name: {"stamp": "+05:00"}}};
+        string plan = table.getModifyColumnSql("stamp", target, True, opt)[0];
+        # Interrupt the issued plan at final synchronization, with the live redefinition and its log in place.
+        int offset = plan.find("sys.dbms_redefinition.finish_redef_table(");
+        assertTrue(offset >= 0, "Oracle migration has no FINISH step");
+        splice plan, offset, 0, "raise_application_error(-20125,''interrupted synchronization''); ";
+        assertThrows("DBI:ORACLE:OCI-ERROR", "ORA-20125.*interrupted synchronization", \migration.execRaw(), (plan,));
+        assertEq(0, ds.selectRow("select count(*) n from user_objects where object_name=%v", interim).n);
+        assertEq(0, ds.selectRow("select count(*) n from user_mview_logs where master=%v", name.upr()).n);
+        if (ENV.QORE_DB_CONNSTR_ORACLE_SYS) {
+            assertEq(0, migration.selectRow("select count(*) n from dba_redefinition_status "
+                + "where base_table_owner=%v and base_table_name=%v", owner.upr(), name.upr()).n);
+        }
+        assertEq("TIMESTAMP(6)", ds.selectRow("select data_type from user_tab_columns where table_name=%v "
+            + "and column_name='STAMP'", name.upr()).data_type);
+        map migration.execRaw($1), table.getModifyColumnSql("stamp", target, True, opt);
+        assertEq("2026-07-14 07:00", ds.selectRow("select to_char(sys_extract_utc(stamp),'YYYY-MM-DD HH24:MI') v from "
+            + name).v);
+    }
+
+    private regionConversion() {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = "tz_region_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        string stamp = name + "_stamp";
+        ds.execRaw("create function " + stamp + "(v date) return date deterministic is begin return trunc(v); end;");
+        on_exit {
+            ds.execRaw("drop function " + stamp);
+            ds.commit();
+        }
+        ds.execRaw("create table " + name + " (id number primary key, " + stamp + " timestamp(6), other_date date)");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name + " purge");
+            ds.commit();
+        }
+        # Function-based indexes on other columns and descending indexes on the target can be copied.
+        ds.execRaw("create index " + name + "_ix on " + name + "(" + ds.getUserName() + "." + stamp + "(other_date))");
+        ds.execRaw("create index " + name + "_desc on " + name + "(" + stamp + " desc)");
+        ds.execRaw("insert into " + name + " (id," + stamp + ") values(1,timestamp '2026-03-08 01:30:00')");
+        ds.execRaw("insert into " + name + " (id," + stamp + ") values(2,timestamp '2026-03-08 03:30:00')");
+        ds.execRaw("insert into " + name + " (id," + stamp + ") values(3,timestamp '2026-11-01 01:30:00')");
+        ds.commit();
+        migration.execRaw("alter session set error_on_overlap_time=false");
+        OracleTable table(migration, ds.getUserName() + "." + name);
+        map migration.execRaw($1), table.getModifyColumnSql(stamp, {"native_type": "timestamp(6) with time zone"},
+            True, {"timestamp_source_zones": {name: {stamp: "America/New_York"}}});
+        assertEq(2, ds.selectRow("select count(*) n from user_indexes where table_name=%v and status='VALID' "
+            + "and index_name in (%v,%v)", name.upr(), name.upr() + "_IX", name.upr() + "_DESC").n);
+        assertEq(("2026-03-08 06:30", "2026-03-08 07:30", "2026-11-01 06:30"),
+            ds.select("select to_char(sys_extract_utc(" + stamp + "),'YYYY-MM-DD HH24:MI') v from " + name + " order by id").v);
     }
 
     private recovery() {
@@ -226,7 +376,7 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
             ds.execRaw("drop table " + name);
             ds.commit();
         }
-        ds.execRaw(sprintf("insert into %s values (localtimestamp, current_timestamp, current_timestamp, date '2026-07-14')", name));
+        ds.execRaw(sprintf("insert into %s values (localtimestamp, current_timestamp, from_tz(timestamp '2026-07-14 01:02:03','+05:00'), date '2026-07-14')", name));
         ds.commit();
         OracleTable live(migration, ds.getUserName() + "." + name);
         foreach hash<auto> change in (({"col": "plain", "type": "timestamp(6) with time zone"},
@@ -268,6 +418,8 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
             True, options);
         assertEq("TIMESTAMP(6) WITH TIME ZONE", ds.selectRow("select data_type from user_tab_columns "
             + "where table_name=upper(%v) and column_name='LOCAL_STAMP'", name).data_type);
+        assertEq("2026-07-13 20:02:03", ds.selectRow("select to_char(sys_extract_utc(local_stamp), "
+            + "'YYYY-MM-DD HH24:MI:SS') v from " + name).v);
         ds.execRaw("delete from " + name);
         ds.commit();
         map migration.execRaw($1), live.getModifyColumnSql("plain", {"native_type": "timestamp(6) with time zone"});

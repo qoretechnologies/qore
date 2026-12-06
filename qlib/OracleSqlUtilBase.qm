@@ -392,6 +392,8 @@ hash schema = (
 /** @page ora_relnotes Release Notes
 
     @section oracle17 OracleSqlUtilBase v1.7
+    - populated timestamp conversions with an explicit zone use @c DBMS_REDEFINITION on eligible tables;
+      see @ref oracle_timestamp_migration (<a href="https://github.com/qoretechnologies/qore/issues/8685">issue 8685</a>)
     - @ref OracleSqlUtilBase::OracleDatabase::OracleDatabaseOptions "base_tables_only" limits table listings and
       lookups to directly named base tables (<a href="https://github.com/qoretechnologies/qore/issues/1681">issue 1681</a>)
     - @ref OracleSqlUtilBase::OracleIndex "OracleIndex" supports creating, describing, and aligning reverse-key
@@ -4735,6 +4737,8 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         return "QORE_TZ_" + SHA256(name.upr()).substr(0, 22).upr();
     }
 
+    #! Checks the reserved interim name even when an interrupted cutover already installed the target type
+    /** @since OracleSqlUtilBase 1.7 */
     checkAlignmentRecovery() {
         if (!dblink && ds.selectRow("select 1 as found from all_objects where owner=%v and object_name=%v "
                 + "and rownum=1", schema.upr(), timestampInterimTable())) {
@@ -4743,17 +4747,63 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         }
     }
 
+    # Shared by plan generation and execution: columns and indexes can change after the plan is saved.
+    private static string timestampEligibilitySql() {
+        return "select case when count(*)=0 then sys.dbms_redefinition.cons_use_rowid
+               else sys.dbms_redefinition.cons_use_pk end into mode_
+          from all_constraints where owner=own and table_name=src and constraint_type='P' and status='ENABLED';
+        sys.dbms_redefinition.can_redef_table(own,src,mode_);
+        $if dbms_db_version.version >= 12 $then
+        for r in (select column_name from all_tab_identity_cols where owner=own and table_name=src) loop
+            raise_application_error(-20006,'Mapped identity column ' || r.column_name || ' requires manual migration');
+        end loop;
+        $end
+        declare
+            quoted_col varchar2(300) := sys.dbms_assert.enquote_name(target_col,false);
+            expr varchar2(32767);
+            token varchar2(32767);
+            pos_ pls_integer;
+        begin
+            for r in (select index_name,column_expression from all_ind_expressions
+                      where table_owner=own and table_name=src) loop
+                expr := r.column_expression;
+                -- Oracle represents a descending column as the bare quoted identifier. Its index is copyable.
+                if expr <> quoted_col then
+                    pos_ := 1;
+                    loop
+                        -- Oracle quotes column identifiers in catalog expressions. Consume whole identifiers
+                        -- and string literals. A qualifier or function name ends with a dot or opening parenthesis.
+                        token := regexp_substr(expr,q'~\"[^\"]*\"([[:space:]]*[.(])?|'(''|[^'])*'~',1,pos_);
+                        exit when token is null;
+                        if token = quoted_col then
+                            raise_application_error(-20007,'Unsupported function-based index ' || r.index_name
+                                || ' on column ' || target_col);
+                        end if;
+                        pos_ := pos_ + 1;
+                    end loop;
+                end if;
+            end loop;
+        end;";
+    }
+
+    private static string timestampCatalogColumn(string ddl_column) {
+        return ddl_column.startsWith("\"") ? ddl_column.substr(1, ddl_column.size() - 2) : ddl_column.upr();
+    }
+
     #! Asks the package about this session and table before returning SQL or invoking DDL callbacks
+    /** @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED the table or a dependent object cannot be redefined
+        @since OracleSqlUtilBase 1.7
+    */
     checkTimestampRedefinition(string column, int rows) {
         string reason;
         if (dblink) {
             reason = "a local Oracle table is required";
         } else {
             try {
-                ds.exec("declare m pls_integer; begin select case when count(*)=0 then 2 else 1 end into m "
-                    + "from all_constraints where owner=%v and table_name=%v and constraint_type='P' and "
-                    + "status='ENABLED'; sys.dbms_redefinition.can_redef_table(%v,%v,m); end;",
-                    schema.upr(), name.upr(), schema.upr(), name.upr());
+                ds.exec("declare own constant varchar2(128) := %v; src constant varchar2(128) := %v; "
+                    + "target_col constant varchar2(128) := %v; mode_ pls_integer; begin "
+                    + timestampEligibilitySql() + " end;", schema.upr(), name.upr(),
+                    timestampCatalogColumn(oracle_get_sql_identifier(column)));
                 return;
             } catch (hash<ExceptionInfo> ex) {
                 reason = ex.desc;
@@ -4765,6 +4815,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     }
 
     #! Builds a server-side online redefinition of one timestamp column
+    /** @since OracleSqlUtilBase 1.7 */
     string getTimestampRedefinitionSql(string column, string source_type, string target_type, bool source_zoned,
             string zone) {
         string original = getSqlName();
@@ -4776,13 +4827,12 @@ public class OracleTable inherits SqlUtil::AbstractTable {
             ? sprintf("(%s at time zone %s)", column, getSqlValue(zone))
             : sprintf("from_tz(%s,%s)", wall_time, getSqlValue(zone));
         string conversion = sprintf("cast(%s as %s)", value, target_type);
-        # Oracle folds unquoted identifiers to upper case and preserves the spelling between delimiters.
-        string catalog_column = column.startsWith("\"") ? column.substr(1, column.size() - 2) : column.upr();
         string redefine = sprintf("declare
     own constant varchar2(128) := %s;
     src constant varchar2(128) := %s;
     tmp constant varchar2(30) := %s;
     target_col constant varchar2(128) := %s;
+    original_type constant varchar2(128) := %s;
     h number;
     m number;
     d number;
@@ -4795,18 +4845,17 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     created_interim boolean := false;
     attempted_start boolean := false;
     attempted_finish boolean := false;
+    finished boolean := false;
+    unchanged_source pls_integer := 1;
     failure varchar2(1024);
 begin
-    select case when count(*)=0 then sys.dbms_redefinition.cons_use_rowid
-           else sys.dbms_redefinition.cons_use_pk end into mode_
-      from all_constraints where owner=own and table_name=src and constraint_type='P' and status='ENABLED';
-    sys.dbms_redefinition.can_redef_table(own,src,mode_);
+    %s
     for r in (select column_name,data_type from all_tab_cols where owner=own and table_name=src
               and user_generated='YES' and virtual_column='NO' order by internal_column_id) loop
         col := sys.dbms_assert.enquote_name(r.column_name,false);
         if mapping is not null then mapping := mapping || ','; end if;
         if r.column_name=target_col then
-            if r.data_type <> %s then raise_application_error(-20002,'Source timestamp type changed'); end if;
+            if r.data_type <> original_type then raise_application_error(-20002,'Source timestamp type changed'); end if;
             found_target := true;
             mapping := mapping || %s;
         else
@@ -4831,10 +4880,6 @@ begin
     execute immediate ddl;
     created_interim := true;
     execute immediate %s;
-    attempted_start := true;
-    sys.dbms_redefinition.start_redef_table(own,src,tmp,mapping,mode_);
-    sys.dbms_redefinition.copy_table_dependents(own,src,tmp,num_errors=>errors,copy_statistics=>true,copy_mvlog=>true);
-    if errors <> 0 then raise_application_error(-20001,'Oracle could not copy every table dependency'); end if;
     for r in (select comments from all_tab_comments where owner=own and table_name=src and comments is not null) loop
         execute immediate 'comment on table ' || %s || ' is ' || chr(39)
             || replace(r.comments,chr(39),chr(39)||chr(39)) || chr(39);
@@ -4844,8 +4889,13 @@ begin
         execute immediate 'comment on column ' || %s || '.' || sys.dbms_assert.enquote_name(r.column_name,false)
             || ' is ' || chr(39) || replace(r.comments,chr(39),chr(39)||chr(39)) || chr(39);
     end loop;
+    attempted_start := true;
+    sys.dbms_redefinition.start_redef_table(own,src,tmp,mapping,mode_);
+    sys.dbms_redefinition.copy_table_dependents(own,src,tmp,num_errors=>errors,copy_statistics=>true,copy_mvlog=>true);
+    if errors <> 0 then raise_application_error(-20001,'Oracle could not copy every table dependency'); end if;
     attempted_finish := true;
     sys.dbms_redefinition.finish_redef_table(own,src,tmp);
+    finished := true;
     -- Oracle leaves disabled copies of inbound foreign keys pointing at the old primary key.
     -- An enabled reference still pointing there requires inspection before cleanup.
     select count(*) into errors from all_constraints fk join all_constraints pk
@@ -4854,18 +4904,25 @@ begin
     if errors <> 0 then raise_application_error(-20003,'Enabled reference to interim table after switch'); end if;
     execute immediate %s;
 exception when others then
-    -- Clean up only the object created by this invocation and only before a possible cutover.
-    if created_interim and not attempted_finish then
+    if created_interim and not finished then
         failure := substr(sqlerrm,1,1000);
         begin
-            if attempted_start then
-                begin
-                    sys.dbms_redefinition.abort_redef_table(own,src,tmp);
-                exception when others then
-                    if sqlcode not in (-23540,-42024) then raise; end if;
-                end;
+            -- FINISH may fail during synchronization. Only discard the interim when the live
+            -- column still has its original type. Preserve the old copy if cutover already happened.
+            if attempted_finish then
+                select count(*) into unchanged_source from all_tab_cols where owner=own
+                    and table_name=src and column_name=target_col and data_type=original_type;
             end if;
-            execute immediate %s;
+            if unchanged_source=1 then
+                if attempted_start then
+                    begin
+                        sys.dbms_redefinition.abort_redef_table(own,src,tmp);
+                    exception when others then
+                        if sqlcode not in (-23540,-42024) then raise; end if;
+                    end;
+                end if;
+                execute immediate %s;
+            end if;
         exception when others then
             raise_application_error(-20005,substrb(failure || '; cleanup of ' || own || '.' || tmp ||
                 ' failed: ' || sqlerrm,1,1800),true);
@@ -4873,7 +4930,8 @@ exception when others then
     end if;
     raise;
 end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
-            getSqlValue(catalog_column), getSqlValue(source_type.upr()), getSqlValue(conversion),
+            getSqlValue(timestampCatalogColumn(column)), getSqlValue(source_type.upr()), timestampEligibilitySql(),
+            getSqlValue(conversion),
             getSqlValue(sprintf("alter table %s modify (%s %s)", shadow, column, target_type)),
             getSqlValue(shadow), getSqlValue(shadow), getSqlValue("drop table " + shadow + " cascade constraints purge"),
             getSqlValue("drop table " + shadow + " purge"));

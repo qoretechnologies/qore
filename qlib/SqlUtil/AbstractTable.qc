@@ -13218,7 +13218,9 @@ list<auto> l = table.getAlignSql(table2);
     }
 
     #! Checks for interrupted driver-specific table migrations before column or table alignment
-    /** @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection */
+    /** @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
+        @since SqlUtil 3.11.0
+    */
     checkAlignmentRecovery() {
     }
 
