@@ -295,6 +295,12 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         #! Shortest sensitive value (in bytes) matched as a substring inside a header value
         const int MinimumRedactedSecretLength = 4;
 
+        #! The most bytes and rewrites that the normalization of one header value handles one at a time
+        /** A value that needs more is redacted without being compared (see normalizeBytes()); runs of bytes that
+            take part in no rewrite, and a \c '%' followed by repeated \c "25", do not count
+        */
+        const int MaximumHeaderDecodeSteps = 16384;
+
         #! Connection option names that carry outgoing HTTP headers
         const list<string> HeaderOptionNames = ("headers", "ping_headers");
     }
@@ -432,6 +438,23 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
 
         #! The test hook called after a lent connection was checked (see dbgSetLentTargetHook(); qore#7327)
         static *code<nothing(AbstractConnection)> dbg_lent_target_hook;
+
+        #! The one-character byte strings of the byte values 0 - 255 (see byteString())
+        static list<string> byte_chars = AbstractConnection::makeByteChars();
+
+        #! The hexadecimal digit values of the byte values 0 - 255 (-1 for a byte that is not a digit)
+        static list<int> hex_val = AbstractConnection::makeHexValues();
+
+        #! The kinds of the byte values 0 - 255 for normalizeBytes(): 1: a hexadecimal digit, 2: a UTF-8 continuation byte, 3: a byte that starts a rewrite (\c '%', \c 0xc0, \c 0xc1, \c 0xe0, \c 0xf0), 0: another byte
+        static list<int> byte_kind = AbstractConnection::makeByteKinds();
+
+%ifdef QoreDebug
+        #! The steps of the normalization of header values for redaction (see dbgTakeHeaderRedactionOps())
+        static int dbg_redaction_ops;
+
+        #! Serializes the changes of dbg_redaction_ops
+        static Mutex dbg_redaction_ops_lock();
+%endif
     }
 
     #! creates the AbstractConnection object
@@ -1007,297 +1030,515 @@ class MyDataProvider inherits AbstractDataProvider {
         return SensitiveHeaders{lname} || extra{lname} || (lname =~ /token|secret|api-?key|password|auth/);
     }
 
-    #! Best-effort percent-decoding of a URL userinfo component; never throws
-    /** Returns a hash with optional \c decoded (string, when different from \a s) and \c raw_bin
-        (binary, when \c decode_url() failed due to invalid UTF-8 percent-encoding so binary/Latin-1
-        base64 forms can still be matched).
+    #! Returns a byte string: a string in ISO-8859-1 that holds the given bytes, one character per byte
+    /** Byte strings compare, search and slice by bytes in constant time per position, and keep \c NUL bytes
     */
-    private:internal static hash<auto> decodeUrlComponentSafe(string s) {
-        hash<auto> rv = {};
-        try {
-            string decoded = decode_url(s);
-            if (decoded != s) {
-                rv.decoded = decoded;
-            }
-            return rv;
-        } catch () {
-            # fall through to best-effort non-throwing decode for invalid UTF-8 percent-encoding
+    private:internal static string byteString(data d) {
+        return binary_to_string(binary(d), "ISO-8859-1");
+    }
+
+    #! Returns the one-character byte strings of the byte values 0 - 255
+    private:internal static list<string> makeByteChars() {
+        return map binary_to_string(parse_hex_string(sprintf("%02x", $1)), "ISO-8859-1"), xrange(256);
+    }
+
+    #! Returns the hexadecimal digit values of the byte values 0 - 255 (-1 for a byte that is not a digit)
+    private:internal static list<int> makeHexValues() {
+        return map ($1 >= 0x30 && $1 <= 0x39)
+            ? $1 - 0x30
+            : (($1 >= 0x41 && $1 <= 0x46)
+                ? $1 - 0x37
+                : (($1 >= 0x61 && $1 <= 0x66) ? $1 - 0x57 : -1)), xrange(256);
+    }
+
+    #! Returns the kinds of the byte values 0 - 255 (see byte_kind)
+    private:internal static list<int> makeByteKinds() {
+        list<int> hex = AbstractConnection::makeHexValues();
+        return map hex[$1] >= 0
+            ? 1
+            : (($1 & 0xc0) == 0x80
+                ? 2
+                : (($1 == 0x25 || $1 == 0xc0 || $1 == 0xc1 || $1 == 0xe0 || $1 == 0xf0) ? 3 : 0)), xrange(256);
+    }
+
+    #! Returns the shortest UTF-8 bytes of a code point (surrogates as their 3-byte form)
+    private:internal static list<int> utf8CodePoint(int cp) {
+        if (cp < 0x80) {
+            return (cp,);
         }
-        try {
-            string best_effort = "";
-            binary raw_bin = binary();
-            int len = s.length();
-            int i = 0;
-            while (i < len) {
-                string ch = s[i];
-                if (ch == "%" && i + 2 < len) {
-                    string hex = s.substr(i + 1, 2);
-                    if (hex =~ /^[0-9A-Fa-f]{2}$/) {
-                        binary byte_val = parse_hex_string(hex);
-                        raw_bin += byte_val;
-                        int b = byte_val[0];
-                        if (b >= 0x00 && b <= 0x7F) {
-                            best_effort += chr(b);
-                        } else {
-                            best_effort += s.substr(i, 3);
+        if (cp < 0x800) {
+            return (0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
+        }
+        if (cp < 0x10000) {
+            return (0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+        }
+        return (0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+    }
+
+    #! Returns the bytes of a URL component with each valid \c %HH escape decoded once; never throws
+    /** Linear in the size of the component; an invalid escape is kept as it is
+    */
+    private:internal static binary percentDecodeOnce(string s) {
+        string bs = byteString(s);
+        string out = byteString(binary());
+        int n = bs.size();
+        int p = 0;
+        while (p < n) {
+            int q = bs.find("%", p);
+            if (q < 0) {
+                out += bs.substr(p);
+                break;
+            }
+            if (q > p) {
+                out += bs.substr(p, q - p);
+            }
+            int h0 = q + 1 < n ? hex_val[ord(bs, q + 1)] : -1;
+            int h1 = q + 2 < n ? hex_val[ord(bs, q + 2)] : -1;
+            if (h0 >= 0 && h1 >= 0) {
+                out += byte_chars[(h0 << 4) | h1];
+                p = q + 3;
+            } else {
+                out += byte_chars[0x25];
+                p = q + 1;
+            }
+        }
+        return binary(out);
+    }
+
+    #! Returns the normal form of a byte string: every percent escape decoded and every overlong UTF-8 form folded
+    /** The result is the byte string that decoding \c %HH and \c %uXXXX escapes (a \c %uXXXX escape gives the UTF-8
+        bytes of its code point, and a surrogate pair gives its 4-byte form) and folding overlong 2-, 3- and 4-byte
+        UTF-8 forms to their shortest form, again and again until none is left, gives.  Each of these rewrites
+        replaces a sequence that no other rewrite overlaps, so the order does not matter and the normal form is
+        unique: any number of encoding passes, at any depth per byte, reduce to the same bytes.
+
+        Runs in time linear in the size of \a bs: the bytes go onto a stack once, each rewrite at the top of the stack
+        removes at least one byte from it, and runs of bytes that cannot take part in a rewrite are copied in one
+        step.  A \c '%' followed by repeated \c "25" is reduced in one regular expression pass first.
+    */
+    private:internal static *string normalizeBytes(string bs) {
+        # local references to the static tables
+        list<int> hex_val = AbstractConnection::hex_val;
+        list<int> byte_kind = AbstractConnection::byte_kind;
+        list<string> byte_chars = AbstractConnection::byte_chars;
+        int n = bs.size();
+        bool has_pct = bs.find("%") >= 0;
+        bool has_lead = bs.find(byte_chars[0xc0]) >= 0 || bs.find(byte_chars[0xc1]) >= 0
+            || bs.find(byte_chars[0xe0]) >= 0 || bs.find(byte_chars[0xf0]) >= 0;
+        if (!has_pct && !has_lead) {
+%ifdef QoreDebug
+            AbstractConnection::addRedactionOps(n);
+%endif
+            return bs;
+        }
+        int ops = n;
+        # the bytes and rewrites handled one at a time
+        int steps = 0;
+        if (bs.find("%25") >= 0) {
+            # each "%25" after a '%' reduces to the '%'
+            bs = regex_subst(bs, "%(?:25)+", "%", RE_Global);
+            n = bs.size();
+            ops += n;
+        }
+        list<string> starts = has_lead
+            ? (byte_chars[0x25], byte_chars[0xc0], byte_chars[0xc1], byte_chars[0xe0], byte_chars[0xf0])
+            : (byte_chars[0x25],);
+        int ns = starts.size();
+        # the next position of each starting byte at or after p (-2: not searched yet, -1: none)
+        list<int> next = (-2, -2, -2, -2, -2);
+        string done = byteString(binary());
+        # the top of the stack: the bytes that can still take part in a rewrite
+        list<int> act = ();
+        int p = 0;
+        int q = -1;
+        while (p < n) {
+            if (q < p) {
+                q = n;
+                for (int i = 0; i < ns; ++i) {
+                    int x = next[i];
+                    if (x != -1 && x < p) {
+                        x = bs.find(starts[i], p);
+                        next[i] = x;
+                    }
+                    if (x >= 0 && x < q) {
+                        q = x;
+                    }
+                }
+            }
+            int b = ord(bs, p);
+            if (p < q) {
+                # a rewrite that the next byte takes part in starts in the last 5 bytes of the stack
+                int l = act.size();
+                bool live = False;
+                for (int i = l - 1; i >= 0 && i >= l - 5; --i) {
+                    if (byte_kind[act[i]] == 3) {
+                        live = True;
+                        break;
+                    }
+                }
+                if (!live) {
+                    # no rewrite reaches into the run before q: it is final, and so is the stack
+                    foreach int c in (act) {
+                        done += byte_chars[c];
+                    }
+                    ops += l + 1;
+                    act = ();
+                    done += bs.substr(p, q - p);
+                    p = q;
+                    continue;
+                }
+                ++p;
+            } else if (b == 0x25 && p + 2 < n && hex_val[ord(bs, p + 1)] >= 0 && hex_val[ord(bs, p + 2)] >= 0) {
+                # an escape in the input: only this '%' can start a rewrite with these bytes
+                b = (hex_val[ord(bs, p + 1)] << 4) | hex_val[ord(bs, p + 2)];
+                p += 3;
+                ++ops;
+            } else if (b == 0x25 && p + 5 < n && (ord(bs, p + 1) == 0x75 || ord(bs, p + 1) == 0x55)
+                    && hex_val[ord(bs, p + 2)] >= 0 && hex_val[ord(bs, p + 3)] >= 0
+                    && hex_val[ord(bs, p + 4)] >= 0 && hex_val[ord(bs, p + 5)] >= 0) {
+                int cp = (hex_val[ord(bs, p + 2)] << 12) | (hex_val[ord(bs, p + 3)] << 8)
+                    | (hex_val[ord(bs, p + 4)] << 4) | hex_val[ord(bs, p + 5)];
+                p += 6;
+                ++ops;
+                if (cp < 0x80) {
+                    b = cp;
+                } else {
+                    list<int> u = AbstractConnection::codePointBytes(\act, cp);
+                    # only the last byte can end a rewrite
+                    b = pop u;
+                    act += u;
+                }
+            } else {
+                ++p;
+            }
+            push act, b;
+            ++ops;
+            if (++steps > MaximumHeaderDecodeSteps) {
+%ifdef QoreDebug
+                AbstractConnection::addRedactionOps(ops);
+%endif
+                return;
+            }
+            # apply the rewrites that end at the top of the stack
+            while (byte_kind[b]) {
+                int l = act.size();
+                if (byte_kind[b] == 1) {
+                    int h3 = hex_val[b];
+                    if (l >= 3 && act[l - 3] == 0x25 && hex_val[act[l - 2]] >= 0) {
+                        b = (hex_val[act[l - 2]] << 4) | h3;
+                        pop act;
+                        pop act;
+                        pop act;
+                        push act, b;
+                        ++ops;
+                        ++steps;
+                        continue;
+                    }
+                    if (l >= 6 && act[l - 6] == 0x25 && (act[l - 5] == 0x75 || act[l - 5] == 0x55)
+                            && hex_val[act[l - 4]] >= 0 && hex_val[act[l - 3]] >= 0 && hex_val[act[l - 2]] >= 0) {
+                        int cp = (hex_val[act[l - 4]] << 12) | (hex_val[act[l - 3]] << 8)
+                            | (hex_val[act[l - 2]] << 4) | h3;
+                        for (int i = 0; i < 6; ++i) {
+                            pop act;
                         }
-                        i += 3;
+                        list<int> u = AbstractConnection::codePointBytes(\act, cp);
+                        b = pop u;
+                        act += u;
+                        push act, b;
+                        ++ops;
+                        ++steps;
+                        continue;
+                    }
+                    break;
+                }
+                if (byte_kind[b] == 2 && l >= 2) {
+                    int b2 = act[l - 2];
+                    int cp = -1;
+                    int len;
+                    if (b2 == 0xc0 || b2 == 0xc1) {
+                        cp = ((b2 & 0x1f) << 6) | (b & 0x3f);
+                        len = 2;
+                    } else if (l >= 3 && act[l - 3] == 0xe0 && b2 >= 0x80 && b2 <= 0x9f) {
+                        cp = ((b2 & 0x3f) << 6) | (b & 0x3f);
+                        len = 3;
+                    } else if (l >= 4 && act[l - 4] == 0xf0 && act[l - 3] >= 0x80 && act[l - 3] <= 0x8f
+                            && byte_kind[b2] == 2) {
+                        cp = ((act[l - 3] & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b & 0x3f);
+                        len = 4;
+                    }
+                    if (cp >= 0) {
+                        for (int i = 0; i < len; ++i) {
+                            pop act;
+                        }
+                        list<int> u = AbstractConnection::utf8CodePoint(cp);
+                        b = pop u;
+                        act += u;
+                        push act, b;
+                        ++ops;
+                        ++steps;
                         continue;
                     }
                 }
-                best_effort += ch;
-                raw_bin += binary(ch);
-                ++i;
+                break;
             }
-            if (best_effort != s) {
-                rv.decoded = best_effort;
+        }
+        foreach int c in (act) {
+            done += byte_chars[c];
+        }
+        ops += act.size();
+%ifdef QoreDebug
+        AbstractConnection::addRedactionOps(ops);
+%endif
+        return done;
+    }
+
+    #! Returns the UTF-8 bytes of a code point from a \c %uXXXX escape for the top of a stack of bytes
+    /** A low surrogate after the 3-byte form of a high surrogate at the top of \a act removes that form and gives the
+        4-byte form of the pair
+    */
+    private:internal static list<int> codePointBytes(reference<list<int>> act, int cp) {
+        int l = act.size();
+        if (cp >= 0xdc00 && cp <= 0xdfff && l >= 3 && act[l - 3] == 0xed && act[l - 2] >= 0xa0
+                && act[l - 2] <= 0xaf && (act[l - 1] & 0xc0) == 0x80) {
+            int hi = 0xd000 | ((act[l - 2] & 0x3f) << 6) | (act[l - 1] & 0x3f);
+            cp = 0x10000 + ((hi - 0xd800) << 10) + (cp - 0xdc00);
+            pop act;
+            pop act;
+            pop act;
+        }
+        return AbstractConnection::utf8CodePoint(cp);
+    }
+
+%ifdef QoreDebug
+    #! Adds to the count of normalization steps of header redaction (see dbgTakeHeaderRedactionOps())
+    private:internal static addRedactionOps(int ops) {
+        AutoLock al(dbg_redaction_ops_lock);
+        dbg_redaction_ops += ops;
+    }
+
+    #! @cond nodoc
+    #! Returns the steps that the normalization of header values for redaction took since the last call, and resets the count; a debug build only
+    /** For tests: the count is process-wide; each byte that the normalization handles on its own, each rewrite and
+        each byte copied in a run counts one step
+    */
+    static int dbgTakeHeaderRedactionOps() {
+        AutoLock al(dbg_redaction_ops_lock);
+        int rv = dbg_redaction_ops;
+        dbg_redaction_ops = 0;
+        return rv;
+    }
+    #! @endcond
+%endif
+
+    #! Returns the canonical byte forms of a secret
+    /** Returns a hash with \c eight: the distinct single-byte-unit forms (the native bytes, the UTF-8 bytes, and the
+        ISO-8859-1 bytes where representable) and \c le and \c be: the UTF-16LE and UTF-16BE bytes where the secret
+        converts; never throws
+    */
+    private:internal static hash<auto> canonicalForms(string s) {
+        list<binary> eight = ();
+        hash<string, bool> seen = {};
+        code add = sub (binary b) {
+            string k = make_base64_string(b);
+            if (!seen{k}) {
+                seen{k} = True;
+                push eight, b;
             }
-            if (raw_bin.size()) {
-                rv.raw_bin = raw_bin;
+        };
+        add(binary(s));
+        foreach string enc in (("UTF-8", "ISO-8859-1")) {
+            if (s.encoding() != enc) {
+                try {
+                    add(binary(convert_encoding(s, enc)));
+                } catch () {
+                    # not representable in this encoding
+                }
             }
+        }
+        *binary le;
+        *binary be;
+        try {
+            le = binary(convert_encoding(s, "UTF-16LE"));
+            be = binary(convert_encoding(s, "UTF-16BE"));
         } catch () {
-            # info and redaction paths must never throw
+            # the native bytes are not valid in their encoding
+        }
+        return {"eight": eight, "le": le, "be": be};
+    }
+
+    #! Returns the canonical byte forms of a secret given as bytes in an unknown encoding (read as ISO-8859-1)
+    private:internal static hash<auto> canonicalBytesForms(binary b) {
+        return AbstractConnection::canonicalForms(binary_to_string(b, "ISO-8859-1"));
+    }
+
+    #! Returns @ref True if a header value, or any element or value it holds, equals or contains a secret's form
+    /** Checks string values by their native and UTF-8 bytes, int, float, number and boolean values by their string
+        form, binary values by their bytes, and list and hash values element by element.  Each byte form is compared
+        as it is, in its normal form (see normalizeBytes()), and in its normal form with \c '+' read as a space,
+        against each form of the secrets (see collectHeaderRedactionContext(), which also adds the normal forms of
+        the secrets' forms): a form equal to the value, or of at least @ref MinimumRedactedSecretLength bytes and
+        found in the value, matches.  Never throws.
+    */
+    private:internal static bool headerValueContainsSecret(auto val, *list<string> forms) {
+        if (!forms) {
+            return False;
+        }
+        switch (val.typeCode()) {
+            case NT_LIST: {
+                foreach auto elem in (val) {
+                    if (headerValueContainsSecret(elem, forms)) {
+                        return True;
+                    }
+                }
+                return False;
+            }
+            case NT_HASH: {
+                foreach auto elem in (val.iterator()) {
+                    if (headerValueContainsSecret(elem, forms)) {
+                        return True;
+                    }
+                }
+                return False;
+            }
+            case NT_BINARY:
+                return AbstractConnection::bytesContainSecret(byteString(val), forms);
+            case NT_STRING: {
+                string s = val;
+                if (AbstractConnection::bytesContainSecret(byteString(s), forms)) {
+                    return True;
+                }
+                if (s.encoding() != "UTF-8") {
+                    try {
+                        return AbstractConnection::bytesContainSecret(byteString(convert_encoding(s, "UTF-8")),
+                            forms);
+                    } catch () {
+                        # the native bytes were checked
+                    }
+                }
+                return False;
+            }
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+            case NT_BOOLEAN:
+                return AbstractConnection::bytesContainSecret(byteString(string(val)), forms);
+        }
+        return False;
+    }
+
+    #! Returns @ref True if a byte string, its normal form or its normal form with '+' as space holds a secret's form
+    private:internal static bool bytesContainSecret(string bs, list<string> forms) {
+        if (!bs.size()) {
+            return False;
+        }
+        list<string> cands = (bs,);
+        *string norm = normalizeBytes(bs);
+        if (!exists norm) {
+            # fail closed: the value needs more work than a header value is given
+            return True;
+        }
+        if (norm != bs) {
+            push cands, norm;
+        }
+        if (norm.find("+") >= 0) {
+            push cands, replace(norm, "+", " ");
+        }
+        foreach string cand in (cands) {
+            foreach string form in (forms) {
+                if (cand == form || (form.size() >= MinimumRedactedSecretLength && cand.find(form) >= 0)) {
+                    return True;
+                }
+            }
+        }
+        return False;
+    }
+
+    #! Returns the strict percent form of bytes: every byte except ASCII letters, digits and \c "-._~" as \c %HH
+    private:internal static string percentForm(binary b) {
+        string rv = "";
+        for (int i = 0; i < b.size(); ++i) {
+            int c = b[i];
+            if ((c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a) || c == 0x2d
+                    || c == 0x2e || c == 0x5f || c == 0x7e) {
+                rv += chr(c);
+            } else {
+                rv += sprintf("%%%02X", c);
+            }
         }
         return rv;
     }
 
-    #! Returns the UTF-8 bytes of a string, falling back to its native bytes if conversion fails
-    private:internal static binary utf8Bytes(string s) {
-        if (s.encoding() == "UTF-8") {
-            return binary(s);
-        }
-        try {
-            return binary(convert_encoding(s, "UTF-8"));
-        } catch () {
-            return binary(s);
-        }
-    }
-
-    #! Folds overlong 2-byte UTF-8 sequences (C0/C1 80-BF) to their corresponding ASCII byte
-    private:internal static binary foldOverlong(binary raw_bin) {
-        int n = raw_bin.size();
-        binary out = binary();
-        int i = 0;
-        while (i < n) {
-            int b0 = raw_bin[i];
-            if ((b0 == 0xC0 || b0 == 0xC1) && i + 1 < n) {
-                int b1 = raw_bin[i + 1];
-                if (b1 >= 0x80 && b1 <= 0xBF) {
-                    out += binary(chr(((b0 & 0x03) << 6) | (b1 & 0x3F)));
-                    i += 2;
-                    continue;
-                }
-            }
-            out += raw_bin.substr(i, 1);
-            ++i;
-        }
-        return out;
-    }
-
-    #! Returns @ref True if a string equals or contains any sensitive value
-    /** Normalizes strings to UTF-8 before comparing; fails closed (returns @ref True) if encoding conversion
-        fails so info and redaction paths never throw.
+    #! Collects the byte forms of the sensitive option values and the extra sensitive header names
+    /** The forms of each secret are built from each of its canonical byte forms (see canonicalForms()): the bytes,
+        their padded, unpadded and URL-safe base64 forms and their strict percent form; for each password, the
+        base64 forms of \c "user:password" for each pair of a username form and a password form, from the option
+        and URL values and from the bytes of their percent-decoded URL values; and the normal form of each form
+        and its normal form with \c '+' read as a space (see normalizeBytes()).  All forms are byte strings (see
+        byteString()); never throws.
     */
-    private:internal static bool stringMatchesSecret(string candidate, list<string> sensitive_values) {
-        try {
-            if (candidate.encoding() != "UTF-8") {
-                candidate = convert_encoding(candidate, "UTF-8");
-            }
-            foreach string sv in (sensitive_values) {
-                string sv_u = sv.encoding() != "UTF-8" ? convert_encoding(sv, "UTF-8") : sv;
-                if (candidate == sv_u) {
-                    return True;
-                }
-                # Byte threshold applies to each raw and derived form
-                if (sv_u.size() >= MinimumRedactedSecretLength && candidate.find(sv_u) >= 0) {
-                    return True;
-                }
-            }
-        } catch () {
-            # Info and redaction paths must never throw; fail closed on encoding conversion failure
-            return True;
-        }
-        return False;
-    }
-
-    #! Returns @ref True if raw decoded bytes equal or contain the canonical bytes of any sensitive value
-    /** Compares raw bytes (and an overlong-UTF-8-folded copy) against each sensitive value's canonical UTF-8 bytes
-        and, when representable, its ISO-8859-1 bytes using the exact-match and @ref MinimumRedactedSecretLength
-        byte-threshold rule.
-    */
-    private:internal static bool binaryMatchesSecret(binary raw_bin, list<string> sensitive_values) {
-        string raw_iso = binary_to_string(raw_bin, "ISO-8859-1");
-        binary folded = foldOverlong(raw_bin);
-        *string folded_iso = folded != raw_bin ? binary_to_string(folded, "ISO-8859-1") : NOTHING;
-        code match_bytes = bool sub (binary sv_bin) {
-            if (!sv_bin.size()) {
-                return False;
-            }
-            string sv_iso = binary_to_string(sv_bin, "ISO-8859-1");
-            if (raw_iso == sv_iso || (exists folded_iso && folded_iso == sv_iso)) {
-                return True;
-            }
-            # Byte threshold applies to each raw and derived form
-            if (sv_bin.size() >= MinimumRedactedSecretLength
-                    && (raw_iso.find(sv_iso) >= 0 || (exists folded_iso && folded_iso.find(sv_iso) >= 0))) {
-                return True;
-            }
-            return False;
-        };
-        foreach string sv in (sensitive_values) {
-            binary sv_utf8 = utf8Bytes(sv);
-            if (match_bytes(sv_utf8)) {
-                return True;
-            }
-            try {
-                binary sv_lat1 = binary(convert_encoding(sv, "ISO-8859-1"));
-                if (sv_lat1 != sv_utf8 && match_bytes(sv_lat1)) {
-                    return True;
-                }
-            } catch () {
-                # secret contains characters outside ISO-8859-1
-            }
-            if (sv.encoding() != "UTF-8") {
-                binary sv_native = binary(sv);
-                if (sv_native != sv_utf8 && match_bytes(sv_native)) {
-                    return True;
-                }
-            }
-        }
-        return False;
-    }
-
-    #! Matches a string against sensitive values by percent-decoding until stable (plus raw-byte fallback)
-    private:internal static bool matchesPercentDecodedSecret(string s, list<string> sensitive_values) {
-        string cur = s;
-        while (cur.find("%") >= 0) {
-            hash<auto> dec = decodeUrlComponentSafe(cur);
-            if (dec.raw_bin && binaryMatchesSecret(dec.raw_bin, sensitive_values)) {
-                return True;
-            }
-            if (!dec.decoded.val() || dec.decoded == cur || dec.decoded.size() >= cur.size()) {
-                break;
-            }
-            cur = dec.decoded;
-            if (stringMatchesSecret(cur, sensitive_values)) {
-                return True;
-            }
-            if (cur.find("+") >= 0 && stringMatchesSecret(replace(cur, "+", " "), sensitive_values)) {
-                return True;
-            }
-        }
-        return False;
-    }
-
-    #! Returns @ref True if a header value equals or contains any sensitive value
-    /** Compares the raw value (including string forms of scalar values and raw bytes of binary values), a
-        \c '+'-to-space copy, and repeatedly percent-decoded copies until stable (plus canonical byte-domain and
-        overlong-UTF-8-folded matching when invalid UTF-8 escapes occur) using the same exact-match and
-        @ref MinimumRedactedSecretLength substring threshold rule. Normalizes non-UTF-8 strings to UTF-8 and
-        fails closed (returns @ref True) on encoding conversion failure so info and ping paths never throw.
-    */
-    private:internal static bool headerValueContainsSecret(auto val, *list<string> sensitive_values) {
-        if (!sensitive_values) {
-            return False;
-        }
-        int tc = val.typeCode();
-        if (tc == NT_LIST) {
-            foreach auto elem in (val) {
-                if (headerValueContainsSecret(elem, sensitive_values)) {
-                    return True;
-                }
-            }
-            return False;
-        }
-        if (tc == NT_BINARY) {
-            return val.size() > 0 && binaryMatchesSecret(val, sensitive_values);
-        }
-        string s;
-        if (tc == NT_STRING) {
-            if (!val.val()) {
-                return False;
-            }
-            s = val;
-        } else if (tc == NT_INT || tc == NT_FLOAT || tc == NT_NUMBER || tc == NT_BOOLEAN) {
-            s = string(val);
-        } else {
-            return False;
-        }
-        if (s.encoding() != "UTF-8") {
-            try {
-                s = convert_encoding(s, "UTF-8");
-            } catch () {
-                # Info and redaction paths must never throw; fail closed on encoding conversion failure
-                return True;
-            }
-        }
-        if (stringMatchesSecret(s, sensitive_values)) {
-            return True;
-        }
-        # Match against +-to-space and percent-decoded copies until stable (plus canonical byte-domain matching)
-        # so any encoder spelling (JS encodeURIComponent, HTML form +, Python quote(), lower-case hex, multi-pass
-        # encoded copies, Latin-1 percent spellings, overlong UTF-8 escapes, or multibyte secrets alongside invalid
-        # UTF-8 escapes) is redacted without throwing.
-        if (s.find("%") >= 0 && matchesPercentDecodedSecret(s, sensitive_values)) {
-            return True;
-        }
-        if (s.find("+") >= 0) {
-            string plus_space = replace(s, "+", " ");
-            if (stringMatchesSecret(plus_space, sensitive_values)) {
-                return True;
-            }
-            if (plus_space.find("%") >= 0 && matchesPercentDecodedSecret(plus_space, sensitive_values)) {
-                return True;
-            }
-        }
-        return False;
-    }
-
-    #! Collects sensitive option values (including derived base64/percent-encoded/decoded forms) and extra sensitive header names
     private:internal static hash<auto> collectHeaderRedactionContext(hash<ConnectionSchemeInfo> scheme,
             *hash<auto> opts, *hash<auto> self_opts, *hash<auto> orig_opts, *hash<auto> urlh) {
-        list<string> sensitive_values = ();
-        hash<string, bool> seen_vals = {};
-        code add_val = sub (string s) {
-            if (s.val() && !seen_vals{s}) {
-                seen_vals{s} = True;
-                push sensitive_values, s;
+        list<string> forms = ();
+        hash<string, bool> seen_forms = {};
+        code add_form = sub (string bs) {
+            if (!bs.size()) {
+                return;
+            }
+            if (bs.encoding() != "ISO-8859-1") {
+                bs = byteString(bs);
+            }
+            foreach string f in ((bs, normalizeBytes(bs) ?? bs)) {
+                foreach string g in ((f, replace(f, "+", " "))) {
+                    string k = make_base64_string(binary(g));
+                    if (!seen_forms{k}) {
+                        seen_forms{k} = True;
+                        push forms, g;
+                    }
+                }
             }
         };
-        code add_b64 = sub (data raw) {
-            string b64 = make_base64_string(raw);
-            add_val(b64);
-            # Add unpadded standard base64 and unpadded base64url (-_ instead of +/)
+        code add_bytes = sub (binary b) {
+            if (!b.size()) {
+                return;
+            }
+            add_form(byteString(b));
+            string b64 = make_base64_string(b);
+            add_form(b64);
+            # unpadded standard base64 and unpadded base64url ('-' and '_' instead of '+' and '/')
             string unpadded = regex_subst(b64, "=+$", "");
-            add_val(unpadded);
-            string b64url = replace(replace(unpadded, "+", "-"), "/", "_");
-            add_val(b64url);
+            add_form(unpadded);
+            add_form(replace(replace(unpadded, "+", "-"), "/", "_"));
+            add_form(percentForm(b));
+        };
+        code add_canonical = sub (hash<auto> cf) {
+            map add_bytes($1), cf.eight;
+            if (exists cf.le) {
+                add_bytes(cf.le);
+            }
+            if (exists cf.be) {
+                add_bytes(cf.be);
+            }
         };
         code add_secret = sub (auto v) {
             if (v.typeCode() == NT_STRING && v.val()) {
-                add_val(v);
-                add_b64(v);
-                try {
-                    string enc = encode_url(v, True);
-                    if (enc != v) {
-                        add_val(enc);
-                    }
-                } catch () {
-                    # info and redaction paths must never throw
-                }
+                add_canonical(canonicalForms(v));
             }
         };
 
-        list<string> passwords = ();
-        list<binary> raw_passwords = ();
+        # the canonical forms of each distinct password and username
+        list<hash<auto>> passwords = ();
         hash<string, bool> seen_pw = {};
-        code add_password = sub (auto v) {
+        code add_password = sub (hash<auto> cf) {
+            string k = make_base64_string(cf.eight[0]);
+            if (!seen_pw{k}) {
+                seen_pw{k} = True;
+                add_canonical(cf);
+                push passwords, cf;
+            }
+        };
+        code add_password_value = sub (auto v) {
             if (v.typeCode() == NT_STRING && v.val()) {
-                add_secret(v);
-                if (!seen_pw{v}) {
-                    seen_pw{v} = True;
-                    push passwords, v;
-                }
+                add_password(canonicalForms(v));
             }
         };
 
@@ -1307,9 +1548,9 @@ class MyDataProvider inherits AbstractDataProvider {
             }
             string k = opt_info.key;
             if (k == "password") {
-                add_password(opts{k});
-                add_password(self_opts{k});
-                add_password(orig_opts{k});
+                add_password_value(opts{k});
+                add_password_value(self_opts{k});
+                add_password_value(orig_opts{k});
             } else {
                 add_secret(opts{k});
                 add_secret(self_opts{k});
@@ -1317,57 +1558,66 @@ class MyDataProvider inherits AbstractDataProvider {
             }
         }
         if (urlh.password.typeCode() == NT_STRING && urlh.password.val()) {
-            add_password(urlh.password);
-            hash<auto> dec_pw = decodeUrlComponentSafe(urlh.password);
-            if (dec_pw.decoded.val()) {
-                add_password(dec_pw.decoded);
-            }
-            if (dec_pw.raw_bin) {
-                add_b64(dec_pw.raw_bin);
-                push raw_passwords, dec_pw.raw_bin;
+            add_password_value(urlh.password);
+            # the password that a client sends: the URL value decoded once, in its own encoding if it is valid UTF-8
+            # and as bytes otherwise
+            try {
+                add_password_value(decode_url(urlh.password));
+            } catch () {
+                add_password(canonicalBytesForms(percentDecodeOnce(urlh.password)));
             }
         }
 
-        if (passwords || raw_passwords) {
-            list<string> usernames = ();
-            list<binary> raw_usernames = ();
+        if (passwords) {
+            list<hash<auto>> usernames = ();
             hash<string, bool> seen_user = {};
-            code add_user = sub (auto u) {
-                if (u.typeCode() == NT_STRING && u.val() && !seen_user{u}) {
-                    seen_user{u} = True;
-                    push usernames, u;
+            code add_user = sub (hash<auto> cf) {
+                string k = make_base64_string(cf.eight[0]);
+                if (!seen_user{k}) {
+                    seen_user{k} = True;
+                    push usernames, cf;
+                }
+            };
+            code add_user_value = sub (auto u) {
+                if (u.typeCode() == NT_STRING && u.val()) {
+                    add_user(canonicalForms(u));
                 }
             };
             if (urlh.username.typeCode() == NT_STRING && urlh.username.val()) {
-                add_user(urlh.username);
-                hash<auto> dec_user = decodeUrlComponentSafe(urlh.username);
-                if (dec_user.decoded.val()) {
-                    add_user(dec_user.decoded);
-                }
-                if (dec_user.raw_bin) {
-                    push raw_usernames, dec_user.raw_bin;
+                add_user_value(urlh.username);
+                try {
+                    add_user_value(decode_url(urlh.username));
+                } catch () {
+                    add_user(canonicalBytesForms(percentDecodeOnce(urlh.username)));
                 }
             }
             foreach *hash<auto> src in ((opts, self_opts, orig_opts)) {
                 if (src) {
-                    add_user(src.username);
+                    add_user_value(src.username);
                 }
             }
-            foreach string u in (usernames) {
-                binary ub = utf8Bytes(u);
-                foreach string p in (passwords) {
-                    add_b64(ub + <3a> + utf8Bytes(p));
+            # the Basic credentials "user:password" for each pair of forms of the same unit size
+            hash<string, bool> seen_pair = {};
+            code add_pair = sub (binary pair) {
+                string k = make_base64_string(pair);
+                if (!seen_pair{k}) {
+                    seen_pair{k} = True;
+                    add_bytes(pair);
                 }
-                foreach binary rp in (raw_passwords) {
-                    add_b64(ub + <3a> + rp);
-                }
-            }
-            foreach binary ru in (raw_usernames) {
-                foreach string p in (passwords) {
-                    add_b64(ru + <3a> + utf8Bytes(p));
-                }
-                foreach binary rp in (raw_passwords) {
-                    add_b64(ru + <3a> + rp);
+            };
+            foreach hash<auto> u in (usernames) {
+                foreach hash<auto> pw in (passwords) {
+                    foreach binary ub in (u.eight) {
+                        foreach binary pb in (pw.eight) {
+                            add_pair(ub + <3a> + pb);
+                        }
+                    }
+                    if (exists u.le && exists pw.le) {
+                        add_pair(u.le + <3a00> + pw.le);
+                    }
+                    if (exists u.be && exists pw.be) {
+                        add_pair(u.be + <003a> + pw.be);
+                    }
                 }
             }
         }
@@ -1379,7 +1629,7 @@ class MyDataProvider inherits AbstractDataProvider {
             }
         }
         return {
-            "sensitive_values": sensitive_values,
+            "sensitive_values": forms,
             "extra_headers": extra_headers,
         };
     }
@@ -1432,8 +1682,10 @@ class MyDataProvider inherits AbstractDataProvider {
     /** Used for the information (getInfo() without the \c with_passwords option) and the ping results of the
         connection: the base implementation removes the options that the connection scheme declares sensitive and, for
         schemes that declare \c headers or \c ping_headers, redacts credential header values in those options
-        (qore#7017, qore#7070, qore#8619); a connection whose options can hold credentials that its scheme does not
-        declare reimplements it, and calls the base implementation to remove the declared ones
+        (qore#7017, qore#7070, qore#8619): a header value of any type is redacted if it holds a sensitive value in
+        any encoding or spelling, and a value that needs more decoding work than a header value is given is redacted
+        too; a connection whose options can hold credentials that its scheme does not declare reimplements it, and
+        calls the base implementation to remove the declared ones
 
         @param opts the options of the connection
 

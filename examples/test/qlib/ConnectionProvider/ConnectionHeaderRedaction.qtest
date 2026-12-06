@@ -146,6 +146,11 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             \siblingConnectionTypesHeaderRedactionTest());
         addTestCase("String headers, unparseable string headers, and list header values",
             \stringHeadersAndListHeaderValuesTest());
+        addTestCase("Each derived form is built from each canonical form of a secret", \canonicalDerivedFormsTest());
+        addTestCase("Overlong UTF-8 forms of every length are folded", \overlongFormsTest());
+        addTestCase("%uXXXX escapes and UTF-16 percent spellings", \utf16SpellingsTest());
+        addTestCase("Header values of every type are checked by value", \valueTypesByValueTest());
+        addTestCase("The decoding of a header value is linear in its size", \linearCostTest());
 
         set_return_value(main());
     }
@@ -977,10 +982,10 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             sprintf("rest://127.0.0.1:%d", port), {}, {
                 "token": "12345678",
                 "headers": {
-                    "X-Int-Secret": 12345678,
-                    "X-Int-Safe": 42,
-                    "X-Bin-Secret": binary("Bearer 12345678"),
-                    "X-Bin-Safe": binary("plain-bytes"),
+                    "X-Num-Val": 12345678,
+                    "X-Num-Other": 42,
+                    "X-Raw-Val": binary("Bearer 12345678"),
+                    "X-Raw-Other": binary("plain-bytes"),
                 },
             });
         foreach hash<auto> info in ((
@@ -989,12 +994,12 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             rc_scalar_bin.getExtendedInfo(),
             rc_scalar_bin.getExtendedInfoAsData(),
         )) {
-            assertEq("<redacted>", info.opts.headers."X-Int-Secret",
+            assertEq("<redacted>", info.opts.headers."X-Num-Val",
                 "numeric header value matching secret must be redacted");
-            assertEq(42, info.opts.headers."X-Int-Safe", "non-secret numeric header stays visible");
-            assertEq("<redacted>", info.opts.headers."X-Bin-Secret",
+            assertEq(42, info.opts.headers."X-Num-Other", "non-secret numeric header stays visible");
+            assertEq("<redacted>", info.opts.headers."X-Raw-Val",
                 "binary header value containing secret must be redacted");
-            assertEq(binary("plain-bytes"), info.opts.headers."X-Bin-Safe",
+            assertEq(binary("plain-bytes"), info.opts.headers."X-Raw-Other",
                 "non-secret binary header stays visible");
         }
     }
@@ -1242,5 +1247,406 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
         assertEq("<redacted>", info2.opts.headers."X-Multi");
         assertEq(("a", "b"), info2.opts.headers."X-Benign-List");
         assertEq(-1, sprintf("%y", info2).find(list_secret));
+    }
+
+    #! checks the headers of a connection in every info path (and its ping, if \a ping is set) by value
+    private checkHeaders(AbstractConnection c, hash<auto> expected, string label, bool ping = False) {
+        list<hash<auto>> infos = (c.getInfo(), c.getInfoAsData(), c.getExtendedInfo(), c.getExtendedInfoAsData());
+        if (ping) {
+            push infos, c.ping(True);
+        }
+        foreach hash<auto> info in (infos) {
+            int path = $#;
+            foreach hash<auto> i in (expected.pairIterator()) {
+                assertEq(i.value, info.opts.headers{i.key}, sprintf("%s: %s (info path %d)", label, i.key, path));
+            }
+        }
+    }
+
+    #! returns the percent spelling of bytes: every byte as %HH, lower case if \a lower
+    private static string pct(binary b, bool lower = False) {
+        string rv = "";
+        for (int i = 0; i < b.size(); ++i) {
+            rv += sprintf(lower ? "%%%02x" : "%%%02X", b[i]);
+        }
+        return rv;
+    }
+
+    #! returns the %uXXXX spelling of a string: every UTF-16 code unit as %uXXXX
+    private static string pctU(string s, bool upper_u = False) {
+        binary b = binary(convert_encoding(s, "UTF-16BE"));
+        string rv = "";
+        for (int i = 0; i < b.size(); i += 2) {
+            rv += sprintf(upper_u ? "%%U%04X" : "%%u%04X", (b[i] << 8) | b[i + 1]);
+        }
+        return rv;
+    }
+
+    #! each derived form (base64, base64url, Basic, percent) is built from each canonical form of a secret
+    canonicalDerivedFormsTest() {
+        string l = "pässwört_lat1";
+        binary l_lat1 = binary(convert_encoding(l, "ISO-8859-1"));
+        binary l_le = binary(convert_encoding(l, "UTF-16LE"));
+        binary l_be = binary(convert_encoding(l, "UTF-16BE"));
+        # a UTF-8 secret: base64 of its ISO-8859-1 and UTF-16 bytes, and percent spellings of them
+        RestConnection rc_utf8("canon-utf8", "test", baseRestUrl(), {}, {
+            "token": l,
+            "headers": {
+                "X-A": make_base64_string(l_lat1),
+                "X-B": regex_subst(make_base64_string(l_lat1), "=+$", ""),
+                "X-C": "v=" + make_base64_string(l_le),
+                "X-D": "v=" + make_base64_string(l_be),
+                "X-E": "q=" + pct(l_le, True),
+                "X-F": "q=" + pct(l_be),
+                "X-G": make_base64_string(binary(l)),
+                "X-H": "q=" + pct(l_lat1),
+                "X-Z": make_base64_string("pässwört_lat2"),
+            },
+        });
+        checkHeaders(rc_utf8, {
+            "X-A": "<redacted>",
+            "X-B": "<redacted>",
+            "X-C": "<redacted>",
+            "X-D": "<redacted>",
+            "X-E": "<redacted>",
+            "X-F": "<redacted>",
+            "X-G": "<redacted>",
+            "X-H": "<redacted>",
+            "X-Z": make_base64_string("pässwört_lat2"),
+        }, "UTF-8 secret");
+
+        # an ISO-8859-1 secret: base64 of its UTF-8 and UTF-16 bytes
+        RestConnection rc_iso("canon-iso", "test", baseRestUrl(), {}, {
+            "token": convert_encoding(l, "ISO-8859-1"),
+            "headers": {
+                "X-A": make_base64_string(binary(l)),
+                "X-B": regex_subst(make_base64_string(binary(l)), "=+$", ""),
+                "X-C": make_base64_string(l_le),
+                "X-D": make_base64_string(l_lat1),
+                "X-Z": "visible",
+            },
+        });
+        checkHeaders(rc_iso, {
+            "X-A": "<redacted>",
+            "X-B": "<redacted>",
+            "X-C": "<redacted>",
+            "X-D": "<redacted>",
+            "X-Z": "visible",
+        }, "ISO-8859-1 secret");
+
+        # a secret in a single-byte encoding other than ISO-8859-1: the percent spelling of its native bytes
+        string k = "секрет-ключ";
+        binary k_koi8 = binary(convert_encoding(k, "KOI8-R"));
+        RestConnection rc_koi8("canon-koi8", "test", baseRestUrl(), {}, {
+            "token": convert_encoding(k, "KOI8-R"),
+            "headers": {
+                "X-A": "q=" + pct(k_koi8),
+                "X-B": "q=" + pct(k_koi8, True),
+                "X-C": make_base64_string(k_koi8),
+                "X-D": "q=" + pct(binary(k)),
+                "X-Z": "q=" + pct(binary(convert_encoding("секрет-клюю", "KOI8-R"))),
+            },
+        });
+        checkHeaders(rc_koi8, {
+            "X-A": "<redacted>",
+            "X-B": "<redacted>",
+            "X-C": "<redacted>",
+            "X-D": "<redacted>",
+            "X-Z": "q=" + pct(binary(convert_encoding("секрет-клюю", "KOI8-R"))),
+        }, "KOI8-R secret");
+
+        # the Basic credentials that RestClient sends for ISO-8859-1 username and password options
+        string iso_user = convert_encoding("José", "ISO-8859-1");
+        string iso_pw = convert_encoding("päss-wörd9", "ISO-8859-1");
+        RestConnection rc_wire("canon-wire", "test", baseRestUrl(), {}, {
+            "username": iso_user,
+            "password": iso_pw,
+        });
+        rc_wire.get().get("/api");
+        list<hash<auto>> reqs = handler.getRequests();
+        string wire_auth = reqs[reqs.size() - 1].headers.authorization;
+        assertEq("Basic " + make_base64_string(binary(iso_user) + <3a> + binary(iso_pw)), wire_auth,
+            "RestClient sends the native bytes of the credentials");
+        RestConnection rc_basic_iso("canon-basic-iso", "test", baseRestUrl(), {}, {
+            "username": iso_user,
+            "password": iso_pw,
+            "headers": {
+                "X-A": wire_auth,
+                "X-B": regex_subst(wire_auth, "=+$", ""),
+                "X-C": "Basic " + make_base64_string(binary("José:päss-wörd9")),
+                "X-Z": "Basic " + make_base64_string(binary("José:päss-wörd8")),
+            },
+        });
+        checkHeaders(rc_basic_iso, {
+            "X-A": "<redacted>",
+            "X-B": "<redacted>",
+            "X-C": "<redacted>",
+            "X-Z": "Basic " + make_base64_string(binary("José:päss-wörd8")),
+        }, "Basic of ISO-8859-1 credentials", True);
+
+        # UTF-8 username and password options: Basic of their ISO-8859-1 and UTF-16 bytes
+        RestConnection rc_basic_utf8("canon-basic-utf8", "test", baseRestUrl(), {}, {
+            "username": "josé x",
+            "password": "päss-wörd9",
+            "headers": {
+                "X-A": "Basic " + make_base64_string(binary(convert_encoding("josé x:päss-wörd9", "ISO-8859-1"))),
+                "X-B": "Basic " + make_base64_string(binary(convert_encoding("josé x:päss-wörd9", "UTF-16LE"))),
+                "X-C": "Basic " + make_base64_string(binary(convert_encoding("josé x:päss-wörd9", "UTF-16BE"))),
+                "X-Z": "Basic " + make_base64_string(binary(convert_encoding("josé y:päss-wörd8", "ISO-8859-1"))),
+            },
+        });
+        checkHeaders(rc_basic_utf8, {
+            "X-A": "<redacted>",
+            "X-B": "<redacted>",
+            "X-C": "<redacted>",
+            "X-Z": "Basic " + make_base64_string(binary(convert_encoding("josé y:päss-wörd8", "ISO-8859-1"))),
+        }, "Basic of UTF-8 credentials");
+
+        # URL credentials: Basic of the ISO-8859-1 bytes of the decoded URL password
+        # (and of the URL username as the URL gives it)
+        RestConnection rc_basic_url("canon-basic-url", "test",
+            sprintf("rest://al%%69ce:Pw%%23%%C3%%A4!1%%20x@127.0.0.1:%d", port), {}, {
+            "headers": {
+                "X-A": "Basic " + make_base64_string(binary(convert_encoding("alice:Pw#ä!1 x", "ISO-8859-1"))),
+                "X-B": "Basic " + make_base64_string(binary("al%69ce:Pw#ä!1 x")),
+                "X-Z": "Basic " + make_base64_string(binary(convert_encoding("alice:Pw#ä!1 y", "ISO-8859-1"))),
+            },
+        });
+        checkHeaders(rc_basic_url, {
+            "X-A": "<redacted>",
+            "X-B": "<redacted>",
+            "X-Z": "Basic " + make_base64_string(binary(convert_encoding("alice:Pw#ä!1 y", "ISO-8859-1"))),
+        }, "Basic of URL credentials");
+
+        # the percent form of a secret whose last escape the value continues ("%25" "41" decodes to 'A'), and a
+        # secret that holds an escape itself, encoded twice
+        CustomSecretRestConnection rc_pct_edge("canon-pct-edge", "test", baseRestUrl(), {}, {
+            "token": "Kx7 q/w@e12%",
+            "custom_secret": "Pw%41-secret",
+            "headers": {
+                "X-A": "v=Kx7%20q%2Fw%40e12%2541",
+                "X-B": "v=Pw%252541-secret",
+                "X-Z1": "v=Kx7%20q%2Fw%40e13%2541",
+                "X-Z2": "v=Pw%252542-secret",
+            },
+        });
+        checkHeaders(rc_pct_edge, {
+            "X-A": "<redacted>",
+            "X-B": "<redacted>",
+            "X-Z1": "v=Kx7%20q%2Fw%40e13%2541",
+            "X-Z2": "v=Pw%252542-secret",
+        }, "percent and normal forms of secrets");
+    }
+
+    #! overlong UTF-8 forms of every length (2, 3 and 4 bytes) are folded before comparing
+    overlongFormsTest() {
+        string a = "Kx7 q/w@e123";
+        string m = "pässwörd€Ω";
+        CustomSecretRestConnection rc("overlong-all", "test", baseRestUrl(), {}, {
+            "token": a,
+            "custom_secret": m,
+            "headers": {
+                # 3-byte overlong forms of ' ' and '/'
+                "X-A": "v=Kx7%E0%80%A0q%E0%80%AFw@e123",
+                # 4-byte overlong forms of ' ', '/' and '@'
+                "X-B": "v=Kx7%F0%80%80%A0q%F0%80%80%AFw%F0%80%81%80e123",
+                # 2-, 3- and 4-byte overlong forms of letters, mixed
+                "X-C": "v=%C1%8Bx7%E0%80%A0%F0%80%81%B1/w@e123",
+                # 3-byte overlong form of 'ä' (U+E4) and 4-byte overlong forms of 'ö' and '€'
+                "X-D": "p%E0%83%A4ssw%F0%80%83%B6rd%F0%82%82%ACΩ",
+                # double-encoded 3-byte overlong form
+                "X-E": "v=Kx7%25E0%2580%25A0q/w@e123",
+                # the overlong form of a '%' that starts an escape
+                "X-F": "v=Kx7%C0%A520q/w@e123",
+                # escapes whose digits later escapes give: "%" "%32" "%30" is "%20", and "%" "%75" "%30" "%30"
+                # "%32" "%30" is "%u0020"
+                "X-G": "v=Kx7%%32%30q/w@e123",
+                "X-H": "v=Kx7%%75%30%30%32%30q/w@e123",
+                # a %u escape that an escape in the input completes 5 bytes after its '%': "%u00" "%32" "0"
+                "X-I": "v=Kx7%u00%320q/w@e123",
+                "X-Z1": "%E0%80%AFx",
+                "X-Z2": "%F0%80%80%AFetc%2Fpasswd",
+                "X-Z3": "Kx7%E0%80%A0q/w@e124",
+                "X-Z4": "v=Kx7%%32%30q/w@e124",
+            },
+        });
+        # raw overlong bytes in binary and ISO-8859-1 string values
+        RestConnection rc_raw("overlong-raw", "test", baseRestUrl(), {}, {
+            "token": a,
+            "headers": {
+                "X-A": <4b7837e080a071f08080af77406531323300>,
+                "X-B": binary_to_string(<4b7837c0a0712f774065313233>, "ISO-8859-1"),
+                "X-Z": <4b7837e080a071f08080af77406531323400>,
+            },
+        });
+        checkHeaders(rc, {
+            "X-A": "<redacted>",
+            "X-B": "<redacted>",
+            "X-C": "<redacted>",
+            "X-D": "<redacted>",
+            "X-E": "<redacted>",
+            "X-F": "<redacted>",
+            "X-G": "<redacted>",
+            "X-H": "<redacted>",
+            "X-I": "<redacted>",
+            "X-Z1": "%E0%80%AFx",
+            "X-Z2": "%F0%80%80%AFetc%2Fpasswd",
+            "X-Z3": "Kx7%E0%80%A0q/w@e124",
+            "X-Z4": "v=Kx7%%32%30q/w@e124",
+        }, "overlong escapes");
+        checkHeaders(rc_raw, {
+            "X-A": "<redacted>",
+            "X-B": "<redacted>",
+            "X-Z": <4b7837e080a071f08080af77406531323400>,
+        }, "raw overlong bytes");
+    }
+
+    #! %uXXXX escapes and percent spellings of UTF-16 bytes
+    utf16SpellingsTest() {
+        string m = "pässwörd€Ω";
+        string e = "k😀ey-9z";
+        CustomSecretRestConnection rc("utf16", "test", baseRestUrl(), {}, {
+            "token": m,
+            "custom_secret": e,
+            "headers": {
+                "X-A": "v=" + pctU(m),
+                "X-B": "v=p%u00E4ssw%u00f6rd%u20AC%u03A9",
+                "X-C": "v=" + pctU(m, True),
+                # a surrogate pair
+                "X-D": "v=k%uD83D%uDE00ey-9z",
+                # an encoded %u escape
+                "X-E": "v=p%25u00E4ssw%25%2575%2530%2530%2546%2536rd€Ω",
+                # the percent spellings of the UTF-16LE and UTF-16BE bytes
+                "X-F": "v=" + pct(binary(convert_encoding(m, "UTF-16LE"))),
+                "X-G": "v=" + pct(binary(convert_encoding(e, "UTF-16BE")), True),
+                # %u escapes of ASCII letters
+                "X-H": "v=k%uD83D%uDE00%u0065%u0079-9z",
+                "X-Z1": "%u0041%u0042",
+                "X-Z2": "%uZZZZ%uD83D",
+                "X-Z3": "v=p%u00E4ssw%u00f6rd%u20AC%u03A8",
+            },
+        });
+        checkHeaders(rc, {
+            "X-A": "<redacted>",
+            "X-B": "<redacted>",
+            "X-C": "<redacted>",
+            "X-D": "<redacted>",
+            "X-E": "<redacted>",
+            "X-F": "<redacted>",
+            "X-G": "<redacted>",
+            "X-H": "<redacted>",
+            "X-Z1": "%u0041%u0042",
+            "X-Z2": "%uZZZZ%uD83D",
+            "X-Z3": "v=p%u00E4ssw%u00f6rd%u20AC%u03A8",
+        }, "UTF-16 spellings");
+    }
+
+    #! every header value type is checked by its value, not by the name of its header
+    valueTypesByValueTest() {
+        string a = "Kx7 q/w@e!r(t)*'~z";
+        CustomSecretRestConnection rc("value-types", "test", baseRestUrl(), {}, {
+            "custom_secret": a,
+            "token": "12345678",
+            "headers": {
+                "X-A": 12345678,
+                "X-B": 12345678.0,
+                "X-C": 12345678n,
+                "X-D": binary("v=" + encode_url(a, True)),
+                "X-E": binary("Bearer " + make_base64_string(a)),
+                "X-F": {"k": a},
+                "X-G": {"k": {"l": ("x", "v=" + encode_url(encode_url(a, True), True))}},
+                "X-H": (1, {"k": binary(a)}),
+                "X-I": binary(convert_encoding(a, "UTF-16LE")),
+                "X-Z1": 42,
+                "X-Z2": 1.5,
+                "X-Z3": 7n,
+                "X-Z4": binary("plain-bytes"),
+                "X-Z5": {"k": "plain", "l": (1, "two")},
+                "X-Z6": True,
+            },
+        });
+        checkHeaders(rc, {
+            "X-A": "<redacted>",
+            "X-B": "<redacted>",
+            "X-C": "<redacted>",
+            "X-D": "<redacted>",
+            "X-E": "<redacted>",
+            "X-F": "<redacted>",
+            "X-G": "<redacted>",
+            "X-H": "<redacted>",
+            "X-I": "<redacted>",
+            "X-Z1": 42,
+            "X-Z2": 1.5,
+            "X-Z3": 7n,
+            "X-Z4": binary("plain-bytes"),
+            "X-Z5": {"k": "plain", "l": (1, "two")},
+            "X-Z6": True,
+        }, "value types");
+
+        # a boolean value by its string form
+        CustomSecretRestConnection rc_bool("value-bool", "test", baseRestUrl(), {}, {
+            "short_secret": "1",
+            "headers": {
+                "X-A": True,
+                "X-Z": False,
+            },
+        });
+        checkHeaders(rc_bool, {"X-A": "<redacted>", "X-Z": False}, "boolean value");
+    }
+
+    #! the work of the decoding of a header value is linear in its size
+    linearCostTest() {
+        string tok = "Kx7 q/w@e123";
+        int n = 500000;
+        # the values: '%' followed by "25" n times; non-ASCII text and an invalid escape; the first with the JS
+        # spelling of the secret after it; a chain that needs a rewrite for each 2 bytes, more than
+        # AbstractConnection::MaximumHeaderDecodeSteps (redacted without a comparison); and as many escapes as half of
+        # them, which are decoded and compared; and %uXXXX escapes, each of which takes one step
+        hash<string, code<string(int)>> values = {
+            "X-A": string sub (int k) { return "%" + strmul("25", k); },
+            "X-B": string sub (int k) { return strmul("é", k) + "%ff"; },
+            "X-C": string sub (int k) { return "%" + strmul("25", k) + encode_url(tok, True); },
+            "X-D": string sub (int k) { return "%" + strmul("%325", k / 2); },
+            "X-E": string sub (int k) { return "q=" + strmul("%41", 4000) + strmul("b", k); },
+            "X-F": string sub (int k) { return "q=" + strmul("%u0041", 3000) + strmul("b", k); },
+        };
+        hash<string, string> expected = {
+            "X-A": "visible",
+            "X-B": "visible",
+            "X-C": "<redacted>",
+            "X-D": "<redacted>",
+            "X-E": "visible",
+            "X-F": "visible",
+        };
+        bool count_ops = Option::HAVE_LIBRARY_DEBUGGING;
+        foreach string hdr in (keys values) {
+            hash<string, int> ops;
+            foreach int k in ((n / 2, n)) {
+                string val = values{hdr}(k);
+                RestConnection rc("linear-" + hdr, "test", baseRestUrl(), {}, {
+                    "token": tok,
+                    "headers": {hdr: val},
+                });
+%ifdef QoreDebug
+                AbstractConnection::dbgTakeHeaderRedactionOps();
+%endif
+                auto shown = rc.getInfo().opts.headers{hdr};
+%ifdef QoreDebug
+                ops{k} = AbstractConnection::dbgTakeHeaderRedactionOps();
+%endif
+                assertEq(expected{hdr} == "visible" ? val : "<redacted>", shown, sprintf("%s (%d bytes)", hdr,
+                    val.size()));
+            }
+            if (count_ops) {
+                # at most 4 steps per byte, and twice the bytes take at most twice the steps (plus the forms of the
+                # secrets, which are normalized for each call)
+                int size = values{hdr}(n).size();
+                assertLe(4 * size, ops{n}, sprintf("%s: steps of %d bytes", hdr, size));
+                assertLe(2 * ops{n / 2} + 10000, ops{n}, sprintf("%s: steps grow linearly", hdr));
+            }
+        }
+        if (!count_ops) {
+            testSkip("the step counts need a debug build of the library");
+        }
     }
 }
