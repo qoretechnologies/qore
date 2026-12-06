@@ -1755,6 +1755,7 @@ struct qore_httpclient_priv {
                         || opts.ssl_ca_file != msock->socket->priv->ssl_ca_file
                         || opts.ssl_ca_path != msock->socket->priv->ssl_ca_path
                         || opts.ssl_trust_store != msock->socket->priv->getEffectiveTrustStore()
+                        || opts.ssl_pinned_cert_der != msock->socket->priv->ssl_pinned_cert_der
                         || opts.client_cert != httpCertificate()
                         || opts.client_key != httpKey()) {
                     old_mgr = std::move(conn_mgr);
@@ -1782,6 +1783,8 @@ struct qore_httpclient_priv {
                 opts.ssl_ca_file = msock->socket->priv->ssl_ca_file;
                 opts.ssl_ca_path = msock->socket->priv->ssl_ca_path;
                 opts.ssl_trust_store = msock->socket->priv->getEffectiveTrustStore();
+                // the certificate pinned for the server, if any (qore#8723)
+                opts.ssl_pinned_cert_der = msock->socket->priv->ssl_pinned_cert_der;
                 opts.client_cert = httpCertificate();
                 opts.client_key = httpKey();
                 // Proxy URL from the existing connection info
@@ -2056,6 +2059,13 @@ struct qore_httpclient_priv {
         }
         if (!sock.getReportedCaPath().empty()) {
             h->setKeyValueIntern("ssl_ca_path", new QoreStringNode(sock.getReportedCaPath()));
+        }
+        // the pinned certificate in PEM format, which can be serialized and given to a client in another process
+        // (qore#8723)
+        if (sock.hasSslPinnedCert()) {
+            if (QoreStringNode* pem = q_ssl_get_cert_pem(sock.ssl_pinned_cert_der)) {
+                h->setKeyValueIntern("ssl_pinned_cert", pem);
+            }
         }
         // the trust store object, which cannot be serialized: a client that uses one is not serialized without it
         // (qoretechnologies/qore#7248)
@@ -4352,6 +4362,18 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
     n = opts->getKeyValue("ssl_verify_cert");
     if (!n.isNothing()) {
         priv->socket->setSslVerifyMode(n.getAsBool() ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
+    }
+
+    // ssl_pinned_cert: the certificate pinned for the server, as an SSLCertificate object or in PEM format; it takes
+    // precedence over the verification settings (qore#8723)
+    n = opts->getKeyValue("ssl_pinned_cert");
+    if (!n.isNothing()) {
+        std::string der;
+        if (q_ssl_get_pinned_cert_der(n, der, "HTTP-CLIENT-OPTION-ERROR", "the \"ssl_pinned_cert\" option",
+                xsink)) {
+            return -1;
+        }
+        qore_socket_private::get(*priv->socket)->setSslPinnedCert(std::move(der));
     }
 
     // the CA certificates that the server certificate is verified against instead of the default CAs; under a sandbox
@@ -7880,6 +7902,8 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     opts.ssl_ca_file = msock->socket->priv->ssl_ca_file;
     opts.ssl_ca_path = msock->socket->priv->ssl_ca_path;
     opts.ssl_trust_store = msock->socket->priv->getEffectiveTrustStore();
+    // the certificate pinned for the server, if any (qore#8723)
+    opts.ssl_pinned_cert_der = msock->socket->priv->ssl_pinned_cert_der;
     opts.client_cert = httpCertificate();
     opts.client_key = httpKey();
     opts.proxy_url = getConnMgrProxyUrl();

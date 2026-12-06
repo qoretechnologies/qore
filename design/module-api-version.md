@@ -146,6 +146,11 @@ under API 2.4 (#8721); the default of `HttpClientConnectionManagerBase::Options:
 no layout change: a module built with the previous headers sets an explicit `SSL_VERIFY_NONE`, which turns
 verification off as before.
 
+`HttpClientConnectionManagerBase::Options::ssl_pinned_cert_der` (qore/HttpClientConnectionManager.h), the certificate
+pinned for the servers, is appended to the struct under API 2.4 (#8723): it changes the size of the struct, which no
+binary module creates or embeds (the in-tree modules do not use the manager), and the offsets of its other members are
+unchanged.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

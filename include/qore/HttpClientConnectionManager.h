@@ -241,6 +241,16 @@ public:
             @since %Qore 3.0
         */
         const QoreEncoding* assumed_encoding = nullptr;
+
+        //! The DER bytes of the certificate pinned for the TLS connections to the servers; empty = no pin
+        /** A connection accepts the server if and only if the server's leaf certificate has these bytes: no
+            certificate chain and no host name is verified, and the pin takes precedence over ssl_verify_mode,
+            accept_all_certs, the trust settings and the process-wide TLS verification mode; it applies to the
+            HTTP/1.1, HTTP/2 and HTTP/3 connections, and not to the TLS connection to an HTTPS proxy
+
+            @since %Qore 3.0 (qore#8723)
+        */
+        std::string ssl_pinned_cert_der;
     };
 
     //! Creates a new manager with the given options.

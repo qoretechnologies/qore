@@ -70,6 +70,7 @@ Http1ClientConnection::Http1ClientConnection(const char* target_host, int target
     ssl_ca_file = ssl_config.ca_file;
     ssl_ca_path = ssl_config.ca_path;
     ssl_trust_store = ssl_config.trust_store;
+    ssl_pinned_cert_der = ssl_config.pinned_cert_der;
     // a reference of its own: the connection can outlive its manager
     if (ssl_trust_store) {
         ssl_trust_store->ref();
@@ -100,6 +101,7 @@ Http1ClientConnection::Http1ClientConnection(const char* target_host, int target
     ssl_ca_file = ssl_config.ca_file;
     ssl_ca_path = ssl_config.ca_path;
     ssl_trust_store = ssl_config.trust_store;
+    ssl_pinned_cert_der = ssl_config.pinned_cert_der;
     // a reference of its own: the connection can outlive its manager
     if (ssl_trust_store) {
         ssl_trust_store->ref();
@@ -218,6 +220,14 @@ int Http1ClientConnection::buildAndSubmit(ExceptionSink* xsink) {
         // the socket is not submitted yet, so it is configured directly
         qore_socket_object_private(sock_priv_raw).setSslCaLocationsForAsyncPoll(ssl_ca_file.empty() ? nullptr : ssl_ca_file.c_str(),
             ssl_ca_path.empty() ? nullptr : ssl_ca_path.c_str(), xsink);
+        if (*xsink) {
+            return -1;
+        }
+    }
+    if (!ssl_pinned_cert_der.empty()) {
+        // the certificate pinned for the server, which applies to the TLS connection to the server and not to that
+        // to an HTTPS proxy (qore#8723); the socket is not submitted yet, so it is configured directly
+        qore_socket_object_private(sock_priv_raw).setSslPinnedCertForAsyncPoll(ssl_pinned_cert_der, xsink);
         if (*xsink) {
             return -1;
         }
