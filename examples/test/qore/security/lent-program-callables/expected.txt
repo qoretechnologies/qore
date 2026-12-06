@@ -1,0 +1,28 @@
+direct: INVALID-FUNCTION-ACCESS
+by-name ref: INVALID-FUNCTION-ACCESS
+by-name ref, other thread: INVALID-FUNCTION-ACCESS
+by-name ref (callFunctionArgs): INVALID-FUNCTION-ACCESS
+by-name static method ref: INVALID-FUNCTION-ACCESS
+by-name static method ref, other thread: INVALID-FUNCTION-ACCESS
+nested lent call ref: INVALID-FUNCTION-ACCESS
+reference made by name by hp's code in a lent call: INVALID-FUNCTION-ACCESS
+by-name ref to a method of an object: CALL-REFERENCE-ERROR
+Program::getCallReference() ref: INVALID-FUNCTION-ACCESS
+create_object() of a host class: CREATE-OBJECT-ERROR
+create_object_args() of a host class: CREATE-OBJECT-ERROR
+create_object() by hp's code in a lent call: CREATE-OBJECT-ERROR
+create_object() of a builtin class: Queue
+timer added by hp's code, after the call: INVALID-FUNCTION-ACCESS
+timer added by hp's code, by-name ref: INVALID-FUNCTION-ACCESS
+timer added with Program::callStaticMethod(): uid integer
+closure made by hp in a lent call: uid integer
+\ reference made by hp in a lent call: uid integer
+object made with new by hp in a lent call: uid integer
+hand-out closure: uid integer
+caller's own timer in a callback: uid integer
+by-name ref, called by trusted code: INVALID-FUNCTION-ACCESS
+by-name ref, called by trusted code on another thread: INVALID-FUNCTION-ACCESS
+Program::getCallReference() ref, called by trusted code: INVALID-FUNCTION-ACCESS
+trusted Program::getCallReference() ref, called by the caller: INVALID-FUNCTION-ACCESS
+trusted by-name ref: uid integer
+trusted by-name ref to a method of an object: uid integer
