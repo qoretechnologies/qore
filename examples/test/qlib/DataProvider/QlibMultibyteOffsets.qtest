@@ -816,12 +816,10 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
     }
 
     restClientIoByteLimitFuzzTest() {
-        # Extract the real UTF-8 byte-limit helpers verbatim from RestClientIo.qm so small caps (1..8)
+        # Extract the real UTF-8 byte-limit helpers verbatim from the repo source RestClientIo.qm (never
+        # from get_module_hash(), which resolves to the binary .qmod under AOT builds) so small caps (1..8)
         # can be exhaustively byte-wise fuzzed against the reference longest-valid-UTF-8-prefix model.
-        *string rc_path = get_module_hash(){"RestClientIo"}.filename;
-        if (!rc_path || !is_readable(rc_path)) {
-            rc_path = get_script_dir() + "/../../../../qlib/RestClientIo.qm";
-        }
+        string rc_path = get_script_dir() + "/../../../../qlib/RestClientIo.qm";
         string rc_src = ReadOnlyFile::readTextFile(rc_path);
         int start_idx = rc_src.find("int sub utf8_trailing_drop_bytes(");
         assertTrue(start_idx >= 0, "found utf8_trailing_drop_bytes() in RestClientIo.qm");
@@ -844,6 +842,17 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
             "}\n",
             "RestClientIoByteLimitFuzz"
         );
+
+        code<bool(string)> is_valid_utf8 = bool sub (string s) {
+            try {
+                return s == convert_encoding(convert_encoding(s, "UTF-16"), "UTF-8");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "ENCODING-CONVERSION-ERROR") {
+                    return False;
+                }
+                rethrow;
+            }
+        };
 
         # Mixed 1-, 2-, 3-, and 4-byte UTF-8 inputs exercising every adjacent pair of sequence lengths
         list<string> inputs = (
@@ -872,8 +881,7 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
                 # 1. Single-chunk feed
                 string res1 = fuzz_pgm.callFunction("feed_chunks", (b,), cap);
                 assertTrue(res1.size() <= cap, sprintf("cap=%d single %y size <= cap", cap, s));
-                assertEq(res1, convert_encoding(convert_encoding(res1, "UTF-16"), "UTF-8"),
-                    sprintf("cap=%d single %y valid UTF-8", cap, s));
+                assertTrue(is_valid_utf8(res1), sprintf("cap=%d single %y valid UTF-8", cap, s));
                 assertEq(expected, res1, sprintf("cap=%d single %y longest valid prefix", cap, s));
                 ++cases_checked;
 
@@ -883,27 +891,88 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
                     string res2 = fuzz_pgm.callFunction("feed_chunks", chunks, cap);
                     assertTrue(res2.size() <= cap,
                         sprintf("cap=%d split=%d %y size <= cap", cap, split, s));
-                    assertEq(res2, convert_encoding(convert_encoding(res2, "UTF-16"), "UTF-8"),
+                    assertTrue(is_valid_utf8(res2),
                         sprintf("cap=%d split=%d %y valid UTF-8", cap, split, s));
                     assertEq(expected, res2,
                         sprintf("cap=%d split=%d %y longest valid prefix", cap, split, s));
                     ++cases_checked;
                 }
 
-                # 3. 1-byte-at-a-time streaming feed
+                # 3. 3-chunk splits across every pair of byte offsets (for inputs up to 10 bytes)
+                if (b.size() >= 3 && b.size() <= 10) {
+                    for (int s1 = 1; s1 < b.size() - 1; ++s1) {
+                        for (int s2 = s1 + 1; s2 < b.size(); ++s2) {
+                            list<binary> chunks3 = (
+                                b.substr(0, s1),
+                                b.substr(s1, s2 - s1),
+                                b.substr(s2),
+                            );
+                            string res3 = fuzz_pgm.callFunction("feed_chunks", chunks3, cap);
+                            assertTrue(res3.size() <= cap,
+                                sprintf("cap=%d split3=(%d,%d) %y size <= cap", cap, s1, s2, s));
+                            assertTrue(is_valid_utf8(res3),
+                                sprintf("cap=%d split3=(%d,%d) %y valid UTF-8", cap, s1, s2, s));
+                            assertEq(expected, res3,
+                                sprintf("cap=%d split3=(%d,%d) %y longest valid prefix", cap, s1, s2, s));
+                            ++cases_checked;
+                        }
+                    }
+                }
+
+                # 4. 1-byte-at-a-time streaming feed
                 list<binary> byte_chunks = ();
                 for (int i = 0; i < b.size(); ++i) {
                     byte_chunks += b.substr(i, 1);
                 }
                 string res_by1 = fuzz_pgm.callFunction("feed_chunks", byte_chunks, cap);
                 assertTrue(res_by1.size() <= cap, sprintf("cap=%d 1-byte %y size <= cap", cap, s));
-                assertEq(res_by1, convert_encoding(convert_encoding(res_by1, "UTF-16"), "UTF-8"),
-                    sprintf("cap=%d 1-byte %y valid UTF-8", cap, s));
+                assertTrue(is_valid_utf8(res_by1), sprintf("cap=%d 1-byte %y valid UTF-8", cap, s));
                 assertEq(expected, res_by1, sprintf("cap=%d 1-byte %y longest valid prefix", cap, s));
                 ++cases_checked;
             }
+
+            # Invalid UTF-8 byte inputs (stray continuations, overlong/invalid leads, truncated sequences,
+            # complete multibyte + orphan continuation): must never throw, never exceed cap, always return
+            # a prefix of the input, and never cut inside a complete valid leading character
+            list<hash<auto>> invalid_inputs = (
+                {"name": "orphan 0x80", "bin": <80>, "valid_prefix": ""},
+                {"name": "two orphans", "bin": <8080>, "valid_prefix": ""},
+                {"name": "lone lead F0", "bin": <f0>, "valid_prefix": ""},
+                {"name": "truncated F0 9F", "bin": <f09f>, "valid_prefix": ""},
+                {"name": "overlong C0 AF", "bin": <c0af>, "valid_prefix": ""},
+                {"name": "overlong E0 80 AF", "bin": <e080af>, "valid_prefix": ""},
+                {"name": "invalid F8 FF", "bin": <f8ff>, "valid_prefix": ""},
+                {"name": "C3 C3 A9", "bin": <c3c3a9>, "valid_prefix": ""},
+                {"name": "emoji+orphan", "bin": ("😀").toBinary() + <80>, "valid_prefix": "😀"},
+                {"name": "euro+orphan", "bin": ("€").toBinary() + <80>, "valid_prefix": "€"},
+                {"name": "2byte+orphan", "bin": ("é").toBinary() + <80>, "valid_prefix": "é"},
+                {"name": "a+emoji+orphan", "bin": ("a😀").toBinary() + <80>, "valid_prefix": "a😀"},
+            );
+            foreach hash<auto> row in (invalid_inputs) {
+                binary b = row.bin;
+                int min_valid = row.valid_prefix.size() <= cap ? row.valid_prefix.size() : 0;
+                list<list<binary>> splits = ((b,),);
+                for (int s1 = 1; s1 < b.size(); ++s1) {
+                    splits += ((b.substr(0, s1), b.substr(s1)),);
+                    for (int s2 = s1 + 1; s2 < b.size(); ++s2) {
+                        splits += ((b.substr(0, s1), b.substr(s1, s2 - s1), b.substr(s2)),);
+                    }
+                }
+                foreach list<binary> chunks in (splits) {
+                    string res = fuzz_pgm.callFunction("feed_chunks", chunks, cap);
+                    assertTrue(res.size() <= cap,
+                        sprintf("cap=%d invalid %s size <= cap", cap, row.name));
+                    assertEq(b.substr(0, res.size()), res.toBinary(),
+                        sprintf("cap=%d invalid %s result is input prefix", cap, row.name));
+                    if (min_valid > 0) {
+                        assertGe(min_valid, res.size(),
+                            sprintf("cap=%d invalid %s preserves complete valid prefix", cap, row.name));
+                    }
+                    ++cases_checked;
+                }
+            }
         }
-        assertTrue(cases_checked > 1000, sprintf("checked %d deterministic byte-wise fuzz cases", cases_checked));
+        assertTrue(cases_checked > 4000, sprintf("checked %d deterministic byte-wise fuzz cases", cases_checked));
     }
 
     documentChunkerUtf8Test() {
@@ -958,17 +1027,14 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
         assertEq("café résumé", fallback_chunk.text,
             "DocumentChunker::buildChunk() fallback decodes pre-converted utf8_bytes as UTF-8");
 
-        # Behavioral check (no timing): parse the real DocumentChunker.qc in an isolated Program with
-        # PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS where convert_encoding() is imported as a counting wrapper.
+        # Behavioral check (no timing): parse the real DocumentChunker.qc from the repo source tree (never
+        # from get_module_hash(), which resolves to the binary .qmod under AOT builds) in an isolated Program
+        # with PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS where convert_encoding() is imported as a counting wrapper.
         # A per-chunk convert_encoding() inside chunkText()'s overflow loop (DocumentChunker.qc:163, mutant K9b)
         # or inside buildChunk() increments dc_conv_calls once per chunk instead of once per document.
-        # Note: this resolves DocumentChunker.qc from the loaded QoreTokenizerUtils module path (falling back to
-        # the repo-relative path) and relies on DocumentChunker.qc being standalone (depending only on Tokenizer
-        # and standard functions); it specifically counts convert_encoding() calls.
-        *string qtu_mod = get_module_hash(){"QoreTokenizerUtils"}.filename;
-        string dc_path = (qtu_mod && is_readable(dirname(qtu_mod) + "/DocumentChunker.qc"))
-            ? dirname(qtu_mod) + "/DocumentChunker.qc"
-            : get_script_dir() + "/../../../../qlib/QoreTokenizerUtils/DocumentChunker.qc";
+        # Note: this relies on DocumentChunker.qc being standalone (depending only on Tokenizer and standard
+        # functions) and specifically counts convert_encoding() calls.
+        string dc_path = get_script_dir() + "/../../../../qlib/QoreTokenizerUtils/DocumentChunker.qc";
         string dc_src = ReadOnlyFile::readTextFile(dc_path);
         Program probe_pgm(PO_NEW_STYLE | PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS | PO_NO_INHERIT_USER_CLASSES);
         probe_pgm.importFunction("counting_convert_encoding", "convert_encoding");
