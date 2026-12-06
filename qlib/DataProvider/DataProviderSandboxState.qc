@@ -132,15 +132,14 @@ class DataProviderSandboxState {
         if (Priv::_trusted_deferred_init || DataProviderSandboxState::inCheckedRegistration()) {
             return;
         }
-        if (publication) {
-            DataProvider::checkPublication(value);
-            return;
-        }
         if (!SandboxManager::isProcessWideRegistrationAllowedFor(value)) {
             throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted code "
                 "cannot %s %s %y in the process-wide data provider catalog, nor code that a sandbox governs a value "
                 "that records the provenance of a sandbox or runs the code of a sandboxed Program",
                 removal ? "remove" : "register", what, name);
+        }
+        if (publication) {
+            DataProvider::checkPublication(value);
         }
     }
 

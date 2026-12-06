@@ -112,7 +112,7 @@ public hashdecl DataProviderFactoryModuleLoadFailureInfo {
     native member storage, so this class requires no callbacks and DataProvider does not load a schema module.
     Private instances and per-Program caches are not published by construction.
 */
-public class PublishedSchemaObject {
+public class PublishedSchemaObject inherits Qore::Serializable {
 }
 
 #! Data provider class
@@ -1177,16 +1177,31 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
     }
 
     #! Protects the data types and fields a process-wide catalog entry publishes
-    /** Call after checking the registration and before invoking methods on supplied objects or storing the entry.
+    /** Call after @ref checkPublication() and destination validation, before storing the entry.
         The native check examines member storage without dispatching to the supplied classes. A refusal leaves the
-        previous catalog entry in place. SANDBOX-REGISTRATION-BUSY is retryable.
+        previous catalog entry in place. \c SANDBOX-REGISTRATION-BUSY is retryable.
+
+        @param value the value to publish
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the value cannot be published
+        @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock needed by the publication walk
+
+        @since DataProvider 3.13
     */
     static freezePublishedObjects(auto value) {
         DataProvider::publishObjects(value, False);
     }
 
     #! Checks a publication candidate before a registry validates its destination or calls its accessors
-    /** The check preserves existing marks. The final publication checks the graph again. */
+    /** The check preserves existing marks. The final publication checks the graph again.
+
+        @param value the publication candidate to check
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the value cannot be published
+        @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock needed by the check
+
+        @since DataProvider 3.13
+    */
     static checkPublication(auto value) {
         DataProvider::publishObjects(value, True);
     }

@@ -1320,7 +1320,13 @@ AbstractDataProviderType output_type = action.output_type;
     never run on a sandboxed thread: a worker delivers the changes that it makes, and those made on a sandboxed
     thread. When the pool has capacity, a busy worker's next reader can start another worker. If that
     start fails, the reader gets \c DATA-PROVIDER-LAZY-INIT-ERROR and can retry the pending registration.
-    At the pool limit, readers queue for an existing worker.
+    At the pool limit, readers queue for an existing worker.  The same \c DATA-PROVIDER-LAZY-INIT-ERROR applies when a
+    sandboxed or restricted first reader requests an unresolved deferred output type (\c get_output_type) while loading
+    a module or from a context that cannot wait on a catalog worker; the callback stays pending for a later reader.
+    When an application's objects are being published outside the catalog mutex, concurrent writers for that
+    application wait until the publication finishes, except when waiting would risk deadlock (an enclosing catalog-lock
+    owner, a nested publication, or a module load context), in which case \c SANDBOX-REGISTRATION-BUSY is thrown and
+    can be retried.
     Every such decision uses Qore::SandboxManager::isSandboxed(), so it is the same for callers restricted with
     @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS".  There is no worker when the module was loaded first
     by code that may not create the worker's capability (restricted with \c PO_NO_UNCONTROLLED_APIS, or sandboxed code
@@ -1530,10 +1536,11 @@ public class DataProviderActionCatalog {
         static Mutex listener_lck();
 
         #! Signalled when a call of a listener being removed has ended
-        # An application being published keeps its destination while the native walk runs outside lck.
-        static hash<string, hash<auto>> publishing;
-
         static Condition listener_cond();
+
+        #! Applications currently being published outside the catalog mutex
+        /** Each entry holds \c pid and \c done (a Counter) so concurrent writers wait until the native walk ends. */
+        static hash<string, hash<auto>> publishing;
 
         #! Catalog change listeners by handle
         /** Each entry has \c listener (a weak reference), \c since (the revision when it was added; it is called
@@ -1697,6 +1704,13 @@ public class DataProviderActionCatalog {
         */
         static *code lazy_worker_start = DataProviderActionCatalog::initLazyWorker();
 
+        #! Queue of one-shot trusted deferred init jobs run on a clean host thread when a worker re-enters
+        #! initPending() through a sandboxed closure (qore#6947)
+        static Queue trusted_deferred_host_jobs();
+
+        #! Capability that runs one job from @ref trusted_deferred_host_jobs on a host thread with no sandbox on stack
+        static *code trusted_deferred_host_start = DataProviderActionCatalog::initTrustedDeferredHost();
+
         #! Lazy values: ID -> \c value (the @ref Qore::Thread::LazySharedValue "LazySharedValue") and \c owner; see
         #! registerLazyValue()
         /** \c owner is the ID of the Program of the code that registered the value, the only code that getLazyValue()
@@ -1834,6 +1848,8 @@ public class DataProviderActionCatalog {
             # registration again.  SHARED-INIT-ERROR (a builder that needs its own value, a value refused before it
             # is published, a LazySharedMap at its maximum size) repeats on every read: it is retained
             "SHARED-INIT-CYCLE": True,
+            # a concurrent publication for the same app is in progress and could not wait (qore#6947)
+            "SANDBOX-REGISTRATION-BUSY": True,
         };
 
         #! Valid file API write formats
@@ -4498,16 +4514,20 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             return;
         }
         Counter done(1);
-        publishing{app} = {"pid": getpid(), "done": done};
         *bool prior = Priv::_publishing_catalog_entry;
-        Priv::_publishing_catalog_entry = True;
-        lck.unlock();
+        bool unlocked = False;
         on_exit defer_thread_cancel(sub () {
-            lck.lock();
+            if (unlocked) {
+                lck.lock();
+            }
             Priv::_publishing_catalog_entry = prior;
             remove publishing{app};
             done.dec();
         });
+        publishing{app} = {"pid": getpid(), "done": done};
+        Priv::_publishing_catalog_entry = True;
+        lck.unlock();
+        unlocked = True;
         DataProvider::freezePublishedObjects(value);
     }
 
@@ -6504,12 +6524,17 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     */
     private:internal static publishDynamicOptions(string app, string action, hash<DataProviderActionInfo> registered,
             hash<DataProviderActionInfo> info) {
+        DataProviderActionCatalog::waitForPublication(app);
         string key = app + "/" + action;
         *hash<DataProviderActionInfo> top_action = top_actionmap{key};
         *hash<DataProviderActionInfo> app_action = app_actionmap{app}{action};
         if (!top_action || !app_action || app_action != registered || top_action != registered) {
             return;
         }
+        # the completed action is published before the catalog holds it: what the callback built (option types,
+        # allowed values, ...) is then shared by every caller of the process (qore#6947); the application stays
+        # reserved while the catalog lock is released for the walk, so the action cannot change meanwhile
+        DataProviderActionCatalog::publishForCatalog(app, info);
         top_actionmap{key} = info;
         app_actionmap{app}{action} = info;
         ++catalog_revision;
@@ -7259,6 +7284,33 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
     }
 
+    #! Creates the capability that runs a trusted deferred registration on a clean host thread when a lazy worker
+    #! re-enters initPending() through a sandboxed closure (qore#6947)
+    private:internal static *code initTrustedDeferredHost() {
+        try {
+            return call_static_method("SandboxManager", "createSystemThreadCall",
+                \DataProviderActionCatalog::trustedDeferredHostMain());
+        } catch (hash<ExceptionInfo> ex) {
+            # no host-thread capability available
+        }
+    }
+
+    #! Runs one trusted deferred registration job on a host thread with no sandbox on its call stack
+    private:internal static trustedDeferredHostMain() {
+        hash<auto> job = trusted_deferred_host_jobs.get();
+        *list<string> save_frames = Priv::_lazy_frames;
+        on_exit {
+            Priv::_lazy_frames = save_frames;
+            job.done.dec();
+        }
+        Priv::_lazy_frames = job.frames;
+        try {
+            DataProviderActionCatalog::doInitIntern(job.h);
+        } catch (hash<ExceptionInfo> ex) {
+            job.result.push(ex);
+        }
+    }
+
     #! Runs a registration's initialization now, on this thread: for code that a sandbox governs, detached from it
     /** The initialization, which the caller registered and which therefore records no sandbox (see
         DataProviderSandboxState::checkRegistrationOf()), registers in the catalog values that every caller uses; for
@@ -7739,6 +7791,28 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Runs initialization in the registration context of its module
     private:internal static doInitIntern(hash<auto> h) {
+        # If a lazy worker re-entered initPending() through a sandboxed closure, run the trusted deferred
+        # registration on a clean host thread so the objects it creates carry no sandbox provenance and native
+        # publication succeeds (qore#6947)
+        if (DataProviderActionCatalog::isGoverned() && DataProviderActionCatalog::isLazyWorker()
+                && trusted_deferred_host_start) {
+            Counter done(1);
+            Queue result();
+            trusted_deferred_host_jobs.push({
+                "h": h,
+                "frames": Priv::_lazy_frames,
+                "done": done,
+                "result": result,
+            });
+            code start = trusted_deferred_host_start;
+            start();
+            done.waitForZero();
+            if (result.size()) {
+                hash<ExceptionInfo> ex = result.get();
+                throw ex.err, ex.desc, ex.arg;
+            }
+            return;
+        }
         *string save = _mod_init_ctx;
         *string save_load = _mod_init_load_ctx;
         *string save_name = _mod_init_name;

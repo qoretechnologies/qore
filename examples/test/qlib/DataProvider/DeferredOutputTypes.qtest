@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
 %requires DataProvider
 %requires ConnectionProvider
 
@@ -114,6 +115,8 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
             \reregistrationTest());
         addTestCase("cache recovery reports a diagnostic for a caller without terminal I/O", \recoveryLogTest());
         addTestCase("metadata and options do not build a deferred output type", \metadataTest());
+        addTestCase("a sandboxed reader in module load context gets DATA-PROVIDER-LAZY-INIT-ERROR for deferred output",
+            \moduleContextDeferredOutputTest());
         set_return_value(main());
     }
 
@@ -579,6 +582,45 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
         assertTrue(first.output_type === second_type, "the first reader returns the published type");
         assertEq(2, calls.getCount(), "each reader called the callback once");
         assertEq((), getFailures(app));
+    }
+
+    moduleContextDeferredOutputTest() {
+        string app = registerFixture(("modctx",));
+        string dir = make_tmp_dir("qore-6947-modctx-");
+        on_exit remove_tree(dir);
+        string mod_name = sprintf("QoreTestDeferredModCtx%d", ++fixture_id);
+        string mod_path = dir + DirSep + mod_name + ".qm";
+        {
+            File f();
+            f.open2(mod_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(sprintf("%%modern\n"
+                "%%requires DataProvider\n"
+                "module %s {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"deferred output module-context test\";\n"
+                "    author = \"Qore\";\n"
+                "    init = sub () {\n"
+                "        DataProviderActionCatalog::getAppActionEx(%y, \"modctx\");\n"
+                "    };\n"
+                "}\n", mod_name, app));
+        }
+
+        Program tenant(PO_NEW_STYLE, True);
+        tenant.parse("%requires DataProvider\n"
+            "sub load_mod(string path) { load_module(path); }\n", "deferred-modctx-tenant");
+        SandboxManager sm();
+        sm.addFilesystemAllowedPath(dir, QSEC_READ);
+        tenant.setSandboxManager(sm);
+
+        assertThrows("DATA-PROVIDER-LAZY-INIT-ERROR", sub () {
+            tenant.callFunction("load_mod", mod_path);
+        });
+        assertEq(0, Callbacks::count(app, "modctx"),
+            "callback was not run from sandboxed module load context");
+        # The callback remains pending and succeeds for a subsequent host reader
+        hash<DataProviderActionInfo> act = DataProviderActionCatalog::getAppActionEx(app, "modctx");
+        assertTrue(exists act.output_type, "host reader resolves deferred output type after module-context refusal");
+        assertEq(1, Callbacks::count(app, "modctx"));
     }
 }
 

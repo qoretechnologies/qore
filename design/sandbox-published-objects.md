@@ -194,7 +194,10 @@ The cache and catalog use `SandboxManager::checkPublication()` to validate input
 They publish the graph retained by the successful registration, including derived field types and the result of an
 action's output-type factory. The catalog reserves the application during publication and releases its catalog mutex
 for the walk. Readers can continue to read the previous entry. A failed deferred publication follows the callback's
-existing retry rules. A governed first reader requests resolution on the trusted catalog worker.
+existing retry rules. A governed first reader requests resolution on the trusted catalog worker. The action that
+a `get_dynamic_options` callback completes (`checkAppActionOptions()`) is published and stored only for a caller that
+no sandbox governs, and only if the catalog still holds the action that the callback completed (qore#8803); a governed
+caller gets the completed action for itself, and the callback stays registered.
 
 A type build on a published REST schema holds the schema's build lock while resolving nested fields and recursive
 references. When the caller cannot publish, the transaction restores its cache writes before returning the private

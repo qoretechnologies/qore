@@ -54,7 +54,10 @@ DataProvider::HashDataType sub private_type() { return new PrivateType(); }
         codec.type = root;
         RestSchemaActionCodecs::registerCodec(codec);
         on_exit RestSchemaActionCodecs::deregisterCodec(name);
-        assertTrue(RestSchemaActionCodecs::getCodecEx(name).type.getFields().hasKey("child"));
+        AbstractDataProviderType reg_type = RestSchemaActionCodecs::getCodecEx(name).type;
+        assertEq("root", reg_type.getName());
+        assertTrue(reg_type.getFields().hasKey("child"));
+        assertEq("nested", reg_type.getFields().child.getType().getName());
         assertTrue(SandboxManager::isSharedObject(root), "published type");
         assertTrue(SandboxManager::isSharedObject(field), "nested field");
         assertTrue(SandboxManager::isSharedObject(nested), "nested type");
@@ -66,6 +69,9 @@ DataProvider::HashDataType sub private_type() { return new PrivateType(); }
         root.addField(new QoreDataField("later", "later", late));
         assertTrue(SandboxManager::isSharedObject(root.getFields().later), "added field is shared");
         assertTrue(SandboxManager::isSharedObject(late), "added child type is shared");
+        # Observable identity: mutating root as host is visible through the registered codec's type
+        assertTrue(RestSchemaActionCodecs::getCodecEx(name).type.getFields().hasKey("later"),
+            "registered codec holds the configured root type instance");
     }
 
     busyTest() {

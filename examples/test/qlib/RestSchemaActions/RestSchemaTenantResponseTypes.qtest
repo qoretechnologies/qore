@@ -150,6 +150,7 @@ class RestSchemaTenantResponseTypesTest inherits QUnit::Test {
         AbstractDataProviderType later = asTenant(op, "getResponseType");
         assertTrue(SandboxManager::isSharedObject(later), "later readers see the published type");
         assertEq(kept.getName(), later.getName());
+        assertTrue(kept === later, "later reader received the exact cached response type instance");
     }
 
     conversionTest() {

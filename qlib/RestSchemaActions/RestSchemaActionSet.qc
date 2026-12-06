@@ -240,6 +240,12 @@ public class RestSchemaActionSet inherits DataProvider::PublishedSchemaObject {
             *hash<string, hash<RestSchemaHostSourceInfo>> host_sources, *hash<RestSchemaActionSetOptionInfo> opts) {
         self.schema = schema;
         lazy_response_types = opts.lazy_response_types && !eager_response_types;
+        bool publish_incremental = !SandboxManager::isSandboxed() && SandboxManager::createsSharedObjects();
+        if (publish_incremental) {
+            # Publish the shared schema first so incremental per-operation publication and final set publication
+            # do not re-walk the entire schema graph for every operation (qore#6947)
+            DataProvider::freezePublishedObjects(schema);
+        }
         self.manifest = manifest;
         self.refdata = refdata ?? {};
         self.peers = peers ?? ();
@@ -292,7 +298,16 @@ public class RestSchemaActionSet inherits DataProvider::PublishedSchemaObject {
             # cached schema types makes the reference cycle detection scan the graph, which every operation
             # built from the schema extends, so doing it for each operation would scan the graph once per
             # operation
+            # the operation is not referenced again here: releasing a reference to an object in the graph of
+            # cached schema types makes the reference cycle detection scan the graph, which every operation
+            # built from the schema extends, so doing it for each operation would scan the graph once per
+            # operation
             opmap{info.action} = new RestSchemaActionOperation(schema, info, hs, lazy_response_types);
+            if (publish_incremental) {
+                # Publish each operation incrementally so large eager action sets stay within the native walk limit
+                # while still failing closed if any operation's graph exceeds it (qore#6947)
+                DataProvider::freezePublishedObjects(opmap{info.action});
+            }
         }
         checkReferenceData();
         checkHostSources();

@@ -5646,6 +5646,15 @@ private:
         if (!deep) {
             return true;
         }
+        // A host publication skips re-walking objects that are already registered (done) and shared
+        // (matching QoreRegisteredGraphMarker::markObject()), enabling incremental publication of large graphs
+        // without exceeding MaxValues (qore#6947)
+        if (pub_host) {
+            const qore_object_private* opriv = qore_object_private::get(*obj);
+            if (opriv->isRegistered() && !opriv->isRegisteredContentsPending() && opriv->isShared()) {
+                return true;
+            }
+        }
         return checkObjectContents(obj, depth);
     }
 
