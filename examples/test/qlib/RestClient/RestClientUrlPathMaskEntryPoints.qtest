@@ -59,6 +59,8 @@ public class RestClientUrlPathMaskEntryPointsTest inherits QUnit::Test {
     private {
         HttpServer server;
         int port;
+        #! a TLS listener of the same server, for a sealed OAuth2 token endpoint
+        int tls_port;
         string sec;
         string base_path;
         string url;
@@ -109,6 +111,7 @@ auto sub set_own_logger(object rc) {
         addTestCase("request methods", \requestTest());
         addTestCase("poll operations", \pollTest());
         addTestCase("HTTP errors", \httpErrorTest());
+        addTestCase("sealed OAuth2 token errors", \sealedTokenTest());
         addTestCase("ping poll operation", \pingTest());
         addTestCase("the client's own logging methods", \ownLoggingTest());
         addTestCase("copies and logger orders", \copyAndOrderTest());
@@ -127,6 +130,9 @@ auto sub set_own_logger(object rc) {
         server = new HttpServer(<HttpServerOptionInfo>{"logger": srv_logger});
         server.setDefaultHandler("loop", new LoopHandler());
         port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string pem_text = ReadOnlyFile::readTextFile(get_script_dir() + "/sealed-oauth2-localhost.pem");
+        tls_port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
+            "cert": new SSLCertificate(pem_text), "key": new SSLPrivateKey(pem_text)}).port;
         sec = "rcep-secret-" + get_random_string(12);
         base_path = sprintf("/links/%s/api/v1", sec);
         url = sprintf("http://127.0.0.1:%d%s", port, base_path);
@@ -215,6 +221,51 @@ auto sub set_own_logger(object rc) {
         assertNeq(-1, logs.find("RestClient sent:"), label + ": premise: the client logged");
         assertEq(-1, logs.find(sec), label + ": the logs have no secret");
         assertNeq(-1, logs.find("<masked>"), label + ": the logs have the masked path");
+    }
+
+    #! the error of a client whose sealed OAuth2 token endpoint, under the secret path, returns no token: it is
+    #! raised when the client logs in, before the request (RestClient::checkLogin()), so only the boundary of each
+    #! request method masks it (qore#8630)
+    sealedTokenTest() {
+        string pem = get_script_dir() + "/sealed-oauth2-localhost.pem";
+        foreach string kind in (Masks) {
+            CaptureLogAppender app();
+            app.open();
+            SealedOAuth2Credentials creds({
+                "client_id": "mask-client",
+                "client_secret": "mask-client-secret",
+                # the token endpoint is the loop handler, which returns {"ok": true}: no access token
+                "token_url": sprintf("https://127.0.0.1:%d/links/%s/token", tls_port, sec),
+                "grant_types": ("client_credentials",),
+                "ssl_ca_file": pem,
+            });
+            RestClient rc({"url": url, "logger": getLogger(app), "data": "json",
+                "oauth2_grant_type": "client_credentials", "oauth2_sealed_credentials": creds}, True);
+            rc.setUrlPathMask(getMask(kind));
+            string k = kind + ": sealed token: ";
+            code check = sub (string label, code c) {
+                try {
+                    c();
+                    fail(label + ": no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "TEST-EXCEPTION") {
+                        rethrow;
+                    }
+                    assertNeq(-1, ex.desc.find("returned no access token"),
+                        label + ": premise: the token endpoint returned no token: " + ex.desc);
+                    checkMasked(label, ex, "OAUTH2-SEALED-ERROR");
+                }
+            };
+            check(k + "doSignedRequest", sub () {
+                rc.doSignedRequest("X-Sig", string sub (hash<auto> h) { return "sig"; }, "GET", "ok", NOTHING);
+            });
+            check(k + "get", sub () { rc.get("ok"); });
+            check(k + "doRequest", sub () { rc.doRequest("GET", "ok"); });
+            check(k + "doRequestWithResponseLimit",
+                sub () { rc.doRequestWithResponseLimit("GET", "ok", NOTHING, 100000); });
+            check(k + "restGet", sub () { rc.restGet("ok"); });
+            assertEq(-1, app.getMessages().join("\n").find(sec), kind + ": sealed token: the logs have no secret");
+        }
     }
 
     drivePoll(AbstractPollOperation op) {

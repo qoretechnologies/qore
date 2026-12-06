@@ -64,6 +64,8 @@ ThreadPoolThread::ThreadPoolThread(ThreadPool& n_tp, ExceptionSink* xsink) : tp(
 }
 
 void ThreadPoolThread::worker(ExceptionSink* xsink) {
+    // the worker's loop runs no Qore code below its tasks: each task's captured origin decides (qore#8257)
+    qore_set_thread_worker_root();
     SafeLocker sl(m);
 
     while (!stopflag || task) {
@@ -298,6 +300,8 @@ bool ThreadPool::detachCurrentThread() {
 }
 
 void ThreadPool::worker(ExceptionSink* xsink) {
+    // the manager's loop runs no Qore code below the cancel callbacks of its tasks (qore#8257)
+    qore_set_thread_worker_root();
     // a stop of the pool in a cancel callback that this thread runs does not wait for this thread (see waitStopped())
     current_manager_state = finish_state;
     SafeLocker sl(m);

@@ -369,6 +369,7 @@ set(LIBQORE_QPP_SRC
     lib/QC_Queue.qpp
     lib/QC_RWLock.qpp
     lib/QC_SandboxManager.qpp
+    lib/QC_HostAttestation.qpp
     lib/QC_SQLStatement.qpp
     lib/QC_Sequence.qpp
     lib/QC_Socket.qpp
@@ -2570,6 +2571,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_BINARY_DIR}/QC_Condition.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_RWLock.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_SandboxManager.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_HostAttestation.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Gate.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Sequence.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Channel.cpp\"

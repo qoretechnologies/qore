@@ -52,6 +52,7 @@ class RuntimeConfig;
 #include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/QoreTypeOwner.h"
 #include "qore/QoreSandboxManager.h"
+#include "qore/intern/QoreChainOrigin.h"
 
 #ifndef QORE_THREAD_STACK_SIZE
 #define QORE_THREAD_STACK_SIZE 1024*512
@@ -2077,6 +2078,39 @@ public:
         work that code hands off acts for the application that the code acted for when it handed it off
     */
     qore_program_id_t app_id = 0;
+    //! The origin of the call chain of the capturing code, for work that the context continues (qore#8257)
+    /** Set by the captures of work (a ThreadPool task, an asynchronous I/O operation or timer) and applied with
+        QoreChainOriginScope where the work runs; QCO_UNKNOWN unless set (also before the first host attestation)
+    */
+    QoreChainOrigin chain_origin;
+    //! True for the provenance of a call reference or closure to code that is not a module's, created by untrusted
+    //! code or by code on a thread whose chain origin is not clean (qore#8257)
+    /** Counted only by the host attestation's walk of the call chain: it restricts nothing and is governed by no
+        manager, so the other rules that look at provenance frames are unaffected
+    */
+    std::atomic<bool> attest_untrusted{false};
+    //! The ID of the Program whose code created a call reference to the code of another Program that is not a
+    //! module's, when the creating Program is not in every allowed set of a host attestation that the code's Program
+    //! is in, or 0 (qore#8257)
+    /** Counted only by the host attestation's walk, as a frame of that Program: a reference that an unrestricted
+        Program outside an attestation's allowed set created to the host's code is not attested when the host calls it
+    */
+    qore_program_id_t attest_creator_id = 0;
+    //! The attestation mask of the chain origin of a thread on which a reference or closure to the code of a Program
+    //! that is not a module's was created, when it lacks bits of that Program's mask; all bits otherwise (qore#8257)
+    /** Counted only by the host attestation's walk: a host closure created on a thread that an unrestricted Program
+        outside an attestation's allowed set started is not attested when the host calls it later
+    */
+    uint64_t attest_origin_mask = ~static_cast<uint64_t>(0);
+
+    //! returns true if the context records nothing but the host attestation's tag (qore#8257): the rules other than
+    //! the attestation treat it as no context
+    DLLLOCAL bool isAttestTagOnly() const {
+        return (attest_untrusted.load(std::memory_order_relaxed) || attest_creator_id || ~attest_origin_mask)
+            && !manager && !policy_manager && !provenance_manager && !provenance_policy_manager
+            && !origin_restrictions && !restricted && !origin_sandboxed && !capturer_sandboxed && program_ids.empty()
+            && !program_creation.carries();
+    }
 };
 
 //! Makes the sandbox manager lookups of the current thread return a captured context while the object exists
@@ -2234,6 +2268,12 @@ struct QoreThreadOriginFacts {
     //! true if a sandbox context of the thread (of an operation or task that it continues, or the one that it inherited
     //! from the code that started it) is untrusted (qore_sandbox_context_is_untrusted())
     bool untrusted_context = false;
+    //! true if such a context is also restricted (qore_sandbox_context_is_restricted(), the #7737 classification that
+    //! counts only code that a restricting sandbox governs or that runs for restricted code), as opposed to a context
+    //! that is only untrusted (code of a sandbox that trusts it with uncontrolled APIs, or that sandboxed code
+    //! captured); implies \a untrusted_context; computed only on request (see qore_get_thread_origin_facts()), as no
+    //! rule of the library uses it yet (qore#8257)
+    bool restricted_context = false;
     //! the restricting functional-domain restrictions of the code that started the thread or submitted the work that
     //! it runs (ThreadData::thread_caller_restrictions)
     QoreParseOptions caller_restrictions;
@@ -2243,7 +2283,10 @@ struct QoreThreadOriginFacts {
 };
 
 //! Returns what the current thread runs for below the start of the thread or of its work (qore#8256)
-DLLLOCAL void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts);
+/** @param with_restricted if true, QoreThreadOriginFacts::restricted_context is computed as well (the debug hooks
+    that report the facts); false otherwise
+*/
+DLLLOCAL void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts, bool with_restricted = false);
 
 //! The caller Program of the code that submits work that runs later on another thread (qore#6852)
 /** Captured where a thread is started (the \c background operator, q_start_thread()) or a task is submitted (a
@@ -3574,6 +3617,14 @@ DLLLOCAL bool qore_program_code_is_restricted_or_untrusted(const QoreProgram* pg
     issues a module command, and passing such an API what a sandboxed caller supplied is that code's responsibility.
 */
 DLLLOCAL bool qore_calling_code_is_untrusted();
+
+//! Returns qore_calling_code_is_untrusted() for a caller that knows that the code of \a trusted is trusted
+/** Skips the test of a Program of the calling code that is \a trusted (the common case of the host attestation's
+    capture of a closure or call reference created by the code of its own Program, qore#8257).
+
+    @param trusted a Program whose code the caller tested with qore_program_code_is_untrusted() and found trusted
+*/
+DLLLOCAL bool qore_calling_code_is_untrusted_besides(const QoreProgram* trusted);
 
 //! Returns true if the code that calls the current builtin is the code of a sandboxed Program (qore#6749)
 /** For a builtin that returns process-wide state that the host configures, such as the application registry: the

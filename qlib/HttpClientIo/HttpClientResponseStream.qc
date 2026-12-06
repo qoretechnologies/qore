@@ -119,8 +119,8 @@ public class HttpClientResponseStream {
         #! the error that ended the body, if any; raised again by further reads
         *hash<auto> receive_error;
 
-        #! the decompressor, if the body is decoded
-        *HttpBodyDecompressor decoder;
+        #! the decompressor chain (in reverse order of Content-Encoding), if the body is decoded
+        list<HttpBodyDecompressor> decoders = ();
 
         #! the number of body bytes received from the server
         int received = 0;
@@ -147,9 +147,10 @@ public class HttpClientResponseStream {
         self.pending = pending;
         self.ended = ended;
         if (decode) {
-            *string ce = getHeaderValue("content-encoding");
-            if (ce.val() && ce.lwr() != "identity") {
-                decoder = new HttpBodyDecompressor(ce);
+            list<string> codings = HttpClientStreamHandle::getContentCodings(response.headers."content-encoding");
+            # RFC 9110 section 8.4: decode in reverse order
+            for (int i = codings.size() - 1; i >= 0; --i) {
+                push decoders, new HttpBodyDecompressor(codings[i]);
             }
         }
         foreach binary chunk in (pending) {
@@ -238,7 +239,7 @@ public class HttpClientResponseStream {
 
     #! Returns @ref True "True" if the body is decompressed as it is read
     bool isDecoded() {
-        return exists decoder;
+        return !decoders.empty();
     }
 
     #! Returns the number of body bytes received from the server so far
@@ -372,7 +373,14 @@ public class HttpClientResponseStream {
 
     #! Returns a decoded chunk
     private binary decodeChunk(binary chunk) {
-        return decoder ? decoder.decompressToBinary(chunk) : chunk;
+        binary data = chunk;
+        foreach HttpBodyDecompressor dec in (decoders) {
+            if (!data) {
+                break;
+            }
+            data = dec.decompressToBinary(data);
+        }
+        return data;
     }
 
     #! Returns the rest of a decoded body at the end of the body, or NOTHING if there is none
@@ -380,10 +388,19 @@ public class HttpClientResponseStream {
     */
     private *binary finishIntern() {
         done = True;
-        if (decoder) {
-            binary rest = decoder.finish();
-            if (rest) {
-                return rest;
+        if (decoders) {
+            binary data = binary();
+            foreach HttpBodyDecompressor dec in (decoders) {
+                if (data) {
+                    data = dec.decompressToBinary(data);
+                }
+                binary rest = dec.finish();
+                if (rest) {
+                    data += rest;
+                }
+            }
+            if (data) {
+                return data;
             }
         }
     }

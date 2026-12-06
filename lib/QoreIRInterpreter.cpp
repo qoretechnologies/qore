@@ -664,15 +664,36 @@ static QoreValue evalTmpCallAndRef(AbstractFunctionCallNode* node, ExceptionSink
 }
 
 //! Calls a self call (also a scoped one, Class::method(args) within the class hierarchy, lowered through a CallStatic
-//! slot) through a copy of its node with the evaluated arguments \a args
-/** Out of line: the frame of QoreIRInterpreter::execute() is on the stack at every level of a recursion of IR code,
-    and the node copy, which cannot share its stack slot with the lvalue helpers there, took a slot of its own
-    (qore#8081).
+//! slot) with the evaluated arguments \a args, which it releases when the call has returned
+/** An unqualified call of a method with positional arguments is made without a copy of the node
+    (SelfFunctionCallNode::tryEvalTmpArgs()), which also leaves this function a small frame; another one (a copy()
+    call, a scoped or named call, a method that is not found) through a copy of the node (#5578).  Out of line: the
+    frame of QoreIRInterpreter::execute() is on the stack at every level of a recursion of IR code, and the node copy,
+    which cannot share its stack slot with the lvalue helpers there, took a slot of its own (qore#8081).
 */
-static QORE_INTERN_NOINLINE QoreValue evalTmpSelfCall(const SelfFunctionCallNode& call, QoreListNode* args,
+static QORE_INTERN_NOINLINE QoreValue evalTmpSelfCallCopy(const SelfFunctionCallNode& call, QoreListNode* args,
         ExceptionSink* xsink) {
     SelfFunctionCallNode clone(call, args);
     return evalTmpCallAndRef(&clone, xsink);
+}
+
+// documented above
+static QORE_INTERN_NOINLINE QoreValue evalTmpSelfCall(const SelfFunctionCallNode& call, QoreListNode* args,
+        ExceptionSink* xsink) {
+    QoreValue result;
+    {
+        // also released when a C++ exception unwinds the call
+        QoreCallArgsHolder holder(args, xsink);
+        if (!call.tryEvalTmpArgs(args, result, xsink)) {
+            // the copy takes the arguments
+            return evalTmpSelfCallCopy(call, holder.release(), xsink);
+        }
+    }
+    if (xsink && *xsink) {
+        result.discard(xsink);
+        return QoreValue();
+    }
+    return result;
 }
 
 //! Calls a function through its call node with the evaluated arguments \a args (buildArgList(),
@@ -24493,7 +24514,8 @@ load_local_done:
                         }
                     } else if (effective_opcode == QoreIROpcode::CallMethod) {
                         if (auto* call = qore_get_self_function_call_node(call_expr.getInternalNode())) {
-                            // through a copy of the node, out of line (evalTmpSelfCall())
+                            // out of line (evalTmpSelfCall()): without a copy of the node where it can
+                            // (SelfFunctionCallNode::tryEvalTmpArgs()), else through a copy
                             res = evalTmpSelfCall(*call, arg_list, xsink);
                             used_operands = true;
                         } else if (auto* dot = dynamic_cast<const QoreDotEvalOperatorNode*>(

@@ -18580,9 +18580,12 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_t(uint64_t 
     uint64_t raw_args[QORE_AOT_CALLREF_MAX_PARAMS];
     fill(raw_args, *entry);
     // the reference's sandbox provenance is not applied (QoreSandboxProvenanceHelper): the admission found none
-    // recorded for it (creatorContextIsCurrent(), which looks it up in the same registry; a reference has it from its
-    // construction on, or never), so the helper would apply nothing
-    assert(!qore_call_reference_has_provenance(admitted.ref));
+    // recorded for it (creatorContextIsCurrent(), which looks it up in the same registry; a reference has a recorded
+    // context from its construction on, or never), so the helper would apply nothing.  A reference flagged with an
+    // unclean origin gains the host attestation's tag when the first attestation exists (qore#8257): a call admitted
+    // just before that runs without the tag, the residual of a call that started before the first attestation
+    // (design/host-attestation.md), so only the recorded context is asserted
+    assert(!qore_call_reference_has_recorded_provenance(admitted.ref));
     // the frame is named by the function, at the caller's current location, as AOT code names the frame of a direct
     // call
     // the function runs in another Program than the caller's (admitted.cross_pgm), tested on the Programs themselves

@@ -3025,6 +3025,12 @@ public:
     //! true once \c module_name is set
     std::atomic<bool> module_name_set{false};
 
+    //! bit k is set if the Program is in the allowed set of the host attestation with the index k (qore#8257)
+    /** Set once when an attestation is created and never cleared: the indices are never reused, so a bit of an
+        attestation that was destroyed is inert
+    */
+    std::atomic<uint64_t> attestation_mask{0};
+
     //! Returns the block of an AOT closure at the given location, which the debugger's events of the debug IR of the
     //! closure are given with, as the entry block of an AOT function (#5795)
     /** Made and registered once per location, and owned by the Program, as the closure functions of AOT code are made
@@ -9157,6 +9163,16 @@ public:
             programIdCounter = next;
         }
         return rv;
+    }
+
+    //! returns the host attestation mask of the registered Program with the given ID, or 0 (qore#8257)
+    /** A registered Program is alive while the registry lock is held (see unregisterLastReference())
+    */
+    DLLLOCAL static uint64_t getAttestationMaskById(qore_program_id_t programId) {
+        QoreAutoRWReadLocker al(&lck_programMap);
+        programid_to_program_map_t::iterator i = programid_to_program_map.find(programId);
+        return i == programid_to_program_map.end() ? 0
+            : get(*i->second)->attestation_mask.load(std::memory_order_acquire);
     }
 
     //! returns the registered Program with the given ID without a reference, or nullptr
