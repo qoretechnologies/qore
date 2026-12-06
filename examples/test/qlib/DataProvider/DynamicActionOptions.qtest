@@ -35,6 +35,24 @@ class Calls {
     }
 }
 
+#! A dynamic-options callback given as a call reference, which registers its application again the first time
+class Reregister {
+    public {
+        #! The application to register again, if any
+        static *string app;
+    }
+
+    #! Registers the application again with the same callback and another description, then completes the action
+    static run(reference<hash<DataProviderActionInfo>> info) {
+        if (*string app = remove Reregister::app) {
+            DataProviderActionCatalog::deregisterDynamicApp(app);
+            DynamicActionOptionsTest::registerApp(app);
+            DynamicActionOptionsTest::registerAction(app, \Reregister::run(), "replacement");
+        }
+        info.desc = "options of the replaced action";
+    }
+}
+
 #! Verifies that checkAppActionOptions() publishes the dynamic options of an action only for trusted callers
 /** The options that a callback builds for code that a sandbox governs belong to that code: the catalog is shared by
     every caller of the process (qore#8803)
@@ -70,6 +88,8 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         addTestCase("a sandboxed caller gets the options for itself", \sandboxedTest());
         addTestCase("a trusted governed caller gets the options for itself", \trustedGovernedTest());
         addTestCase("options are not published into an action replaced while they were built", \replacedTest());
+        addTestCase("options are not published into an action registered again with the same call reference",
+            \sameCallbackTest());
         set_return_value(main());
     }
 
@@ -115,6 +135,25 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         assertEq("options of the replaced action", info.desc, "the caller gets the options it asked for");
         # the action registered meanwhile is kept
         assertPublished(app, "replacement");
+    }
+
+    sameCallbackTest() {
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        registerAction(app, \Reregister::run());
+        Reregister::app = app;
+
+        hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
+        assertEq("options of the replaced action", info.desc, "the caller gets the options it asked for");
+        # the action registered meanwhile is kept, with its callback, which the next caller runs
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "act");
+        assertEq("replacement", action.desc);
+        assertTrue(exists action.get_dynamic_options);
+        assertEq("replacement", getTopAction(app).desc);
+        info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
+        assertEq("options of the replaced action", info.desc);
+        assertPublished(app, "options of the replaced action");
     }
 
     #! Checks that code that a sandbox governs gets the options and leaves the catalog unchanged
@@ -191,7 +230,7 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
     }
 
     #! Registers a dynamic application with the test scheme
-    private static registerApp(string app) {
+    static registerApp(string app) {
         DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
             "name": app,
             "display_name": app,
@@ -207,7 +246,7 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
     }
 
     #! Registers the action \c "act" of an application
-    private static registerAction(string app, *code get_dynamic_options, string desc = Registered) {
+    static registerAction(string app, *code get_dynamic_options, string desc = Registered) {
         hash<DataProviderActionInfo> action = <DataProviderActionInfo>{
             "app": app,
             "action": "act",
