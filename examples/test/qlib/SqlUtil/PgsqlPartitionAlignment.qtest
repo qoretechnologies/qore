@@ -1,0 +1,214 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%prepend-module-path "${SCRIPT_DIR}"
+%requires ./PgsqlTestIsolation.qm
+%requires ./TestRunIsolation.qm
+
+%try-module pgsql
+%define NO_PGSQL
+%endtry
+
+%exec-class PgsqlPartitionAlignmentTest
+
+#! Aligning partitioned PostgreSQL tables whose partitions have catalog rows derived from the partitioned table
+/** PostgreSQL records a foreign constraint that references a partitioned table once more for each partition of the
+    referenced table (qore#8773); these rows are not foreign constraints of the table
+*/
+class PgsqlPartitionAlignmentTest inherits QUnit::Test {
+    constructor() : Test("PgsqlPartitionAlignmentTest", "1.0", \ARGV) {
+        addTestCase("an unchanged partitioned table with a foreign constraint referencing a partitioned table is "
+            "aligned without SQL (qore#8773)", \unchangedForeignConstraint());
+        addTestCase("a foreign constraint of a partitioned table that is dropped, added or changed is aligned "
+            "(qore#8773)", \changedForeignConstraint());
+        addTestCase("the foreign constraints of a partition are its own and the ones it inherits (qore#8773)",
+            \partitionForeignConstraints());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        PgsqlRunSchema::teardown();
+    }
+
+    #! Skips the test case if the server of a connection string cannot be reached
+    /** The CI test jobs set connection strings for servers that they cannot reach; the database tests of SqlUtil
+        skip their tests then as well ("no DB connection")
+    */
+    private skipIfNoConnection(string connstr) {
+        Datasource ds(connstr);
+        try {
+            ds.open();
+        } catch (hash<ExceptionInfo> ex) {
+            TestRun::failOrSkipConnect("no DB connection", ex);
+        }
+        ds.close();
+    }
+
+    #! Returns a datasource whose tables are created in the run's own schema
+    private Datasource datasource() {
+%ifdef NO_PGSQL
+        testSkip("pgsql module unavailable");
+%endif
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        skipIfNoConnection(ENV.QORE_DB_CONNSTR_PGSQL);
+        PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "PgsqlPartitionAlignment");
+        Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+        # the partitioned tables of these tests need PostgreSQL 12 or later: foreign constraints that reference a
+        # partitioned table
+        if (ds.getServerVersion() < 120000) {
+            testSkip(sprintf("PostgreSQL %d does not support the partitioned tables of the test",
+                ds.getServerVersion()));
+        }
+        return ds;
+    }
+
+    #! Returns the alignment SQL of the table for a template with the description, without running it
+    private list<auto> preview(Datasource ds, string table, hash<auto> desc) {
+        PgsqlTable template(ds, table);
+        template.setupTable(desc);
+        PgsqlTable current(ds, table);
+        return current.getAlignSql(template) ?? ();
+    }
+
+    #! Runs SQL in the database
+    private static run(Datasource ds, list<auto> sql) {
+        map ds.execRaw($1), sql;
+    }
+
+    #! Returns the number of foreign constraint rows of the table in the catalog, derived ones included
+    private static int countCatalogForeignConstraints(Datasource ds, string table) {
+        return ds.selectRow("select count(*) as c from pg_catalog.pg_constraint where conrelid = %v::regclass "
+            "and contype = 'f'", table).c;
+    }
+
+    #! Creates partitioned tables: pa_src has a composite foreign constraint that references the partitioned pa_ref
+    private static createForeignConstraintTables(Datasource ds) {
+        ds.execRaw("create table pa_plain (id integer not null, constraint pk_pa_plain primary key (id))");
+        ds.execRaw("create table pa_ref (id integer not null, b integer not null, "
+            "constraint pk_pa_ref primary key (id, b)) partition by range (b)");
+        ds.execRaw("create table pa_ref_p1 partition of pa_ref for values from (0) to (10)");
+        ds.execRaw("create table pa_ref_p2 partition of pa_ref for values from (10) to (20)");
+        ds.execRaw("create table pa_src (id integer not null, ref_id integer not null, ref_b integer not null, "
+            "plain_id integer, constraint pk_pa_src primary key (id, ref_b), "
+            "constraint fk_pa_src_ref foreign key (ref_id, ref_b) references pa_ref (id, b)) "
+            "partition by range (ref_b)");
+        ds.execRaw("create table pa_src_p1 partition of pa_src for values from (0) to (10)");
+        ds.execRaw("create table pa_src_p2 partition of pa_src for values from (10) to (20)");
+    }
+
+    #! Returns the description of pa_src that created it, with the given foreign constraints
+    private static hash<auto> srcDescription(hash<auto> foreign_constraints = {
+            "fk_pa_src_ref": {"columns": ("ref_id", "ref_b"), "table": "pa_ref", "target_columns": ("id", "b")},
+        }) {
+        return {
+            "columns": {
+                "id": {"native_type": "integer", "notnull": True},
+                "ref_id": {"native_type": "integer", "notnull": True},
+                "ref_b": {"native_type": "integer", "notnull": True},
+                "plain_id": {"native_type": "integer"},
+            },
+            "primary_key": {"name": "pk_pa_src", "columns": ("id", "ref_b")},
+            "foreign_constraints": foreign_constraints,
+            "partition_strategy": {"method": "range", "columns": ("ref_b",)},
+            "partitions": {
+                "pa_src_p1": {"bound_from": 0, "bound_to": 10},
+                "pa_src_p2": {"bound_from": 10, "bound_to": 20},
+            },
+        };
+    }
+
+    #! The rows that PostgreSQL derives for the partitions of the referenced table are not foreign constraints
+    unchangedForeignConstraint() {
+        Datasource ds = datasource();
+        on_exit ds.rollback();
+        createForeignConstraintTables(ds);
+        # the logical constraint and one row for each partition of pa_ref
+        assertEq(3, countCatalogForeignConstraints(ds, "pa_src"));
+
+        PgsqlTable src(ds, "pa_src");
+        assertEq(("fk_pa_src_ref",), src.getForeignConstraints().keys());
+        AbstractForeignConstraint fk = src.getForeignConstraints().fk_pa_src_ref;
+        assertEq(("ref_id", "ref_b"), fk.keys());
+        assertEq("pa_ref", fk.target.table);
+        assertEq(("id", "b"), fk.target.columns.keys());
+        assertEq((), preview(ds, "pa_src", srcDescription()));
+        # the partitioned referenced table has no foreign constraints
+        assertEq((), (new PgsqlTable(ds, "pa_ref")).getForeignConstraints().keys());
+    }
+
+    #! A foreign constraint that the template drops, adds or changes is aligned, and the result needs no SQL
+    changedForeignConstraint() {
+        Datasource ds = datasource();
+        on_exit ds.rollback();
+        createForeignConstraintTables(ds);
+        string src_name = (new PgsqlTable(ds, "pa_src")).getSqlName();
+
+        # dropped
+        list<auto> sql = preview(ds, "pa_src", srcDescription({}));
+        assertEq((sprintf("alter table %s drop constraint if exists fk_pa_src_ref cascade", src_name),), sql);
+        run(ds, sql);
+        assertEq(0, countCatalogForeignConstraints(ds, "pa_src"));
+        assertEq((), preview(ds, "pa_src", srcDescription({})));
+
+        # added again, with another to a table that is not partitioned
+        hash<auto> fks = {
+            "fk_pa_src_ref": {"columns": ("ref_id", "ref_b"), "table": "pa_ref", "target_columns": ("id", "b")},
+            "fk_pa_src_plain": {"columns": ("plain_id",), "table": "pa_plain", "target_columns": ("id",)},
+        };
+        sql = preview(ds, "pa_src", srcDescription(fks));
+        assertEq((
+            sprintf("alter table %s add constraint fk_pa_src_plain foreign key (plain_id) references pa_plain (id)",
+                src_name),
+            sprintf("alter table %s add constraint fk_pa_src_ref foreign key (ref_id, ref_b) references pa_ref "
+                "(id, b)", src_name),
+        ), sort(sql));
+        run(ds, sql);
+        assertEq((), preview(ds, "pa_src", srcDescription(fks)));
+
+        # changed: the referential action of the constraint that references the partitioned table
+        fks.fk_pa_src_ref.on_delete = "cascade";
+        sql = preview(ds, "pa_src", srcDescription(fks));
+        assertEq((
+            sprintf("alter table %s drop constraint if exists fk_pa_src_ref cascade", src_name),
+            sprintf("alter table %s add constraint fk_pa_src_ref foreign key (ref_id, ref_b) references pa_ref "
+                "(id, b) on delete cascade", src_name),
+        ), sql);
+        run(ds, sql);
+        assertEq((), preview(ds, "pa_src", srcDescription(fks)));
+        assertEq(("fk_pa_src_plain", "fk_pa_src_ref"), sort((new PgsqlTable(ds, "pa_src")).getForeignConstraints()
+            .keys()));
+    }
+
+    #! A partition has the constraints declared on it and the ones it inherits from its partitioned table
+    partitionForeignConstraints() {
+        Datasource ds = datasource();
+        on_exit ds.rollback();
+        createForeignConstraintTables(ds);
+        ds.execRaw("alter table pa_src_p1 add constraint fk_pa_src_p1_plain foreign key (plain_id) references "
+            "pa_plain (id)");
+
+        # the partitioned table is unchanged
+        assertEq((), preview(ds, "pa_src", srcDescription()));
+
+        PgsqlTable p1(ds, "pa_src_p1");
+        hash<auto> fks = p1.getForeignConstraints().getHash();
+        assertEq(("fk_pa_src_p1_plain", "fk_pa_src_ref"), sort(keys fks));
+        assertEq("pa_plain", fks.fk_pa_src_p1_plain.target.table);
+        assertEq(("plain_id",), fks.fk_pa_src_p1_plain.keys());
+        assertEq("pa_ref", fks.fk_pa_src_ref.target.table);
+        assertEq(("ref_id", "ref_b"), fks.fk_pa_src_ref.keys());
+
+        PgsqlTable p2(ds, "pa_src_p2");
+        assertEq(("fk_pa_src_ref",), p2.getForeignConstraints().keys());
+    }
+}

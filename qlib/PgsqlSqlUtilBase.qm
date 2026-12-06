@@ -242,6 +242,11 @@ $function$
 
 
     @section pgsqlsqlutilbasev119 PgsqlSqlUtilBase v1.19
+    - fixed the foreign constraints of a table that references a partitioned table, which were described with the
+      rows that PostgreSQL adds to the catalog for each partition of the referenced table, so that aligning an
+      unchanged table dropped them; a partition is still described with the foreign constraints declared on it and
+      the ones it inherits from its partitioned table
+      (<a href="https://github.com/qoretechnologies/qore/issues/8773">issue 8773</a>)
     - implemented the \c "nowait" and \c "skip_locked" modes of the SqlUtil
       @ref select_option_lock_wait "lock_wait" select option (PostgreSQL 9.5 and later), and the
       classification of the lock-not-available error (SQLSTATE \c 55P03), also with the \c jdbc driver
@@ -5927,6 +5932,17 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     private ForeignConstraints getForeignConstraintsImpl(*hash<auto> opts) {
         hash<string, PgsqlForeignConstraint> rv;
+        # a foreign constraint that references a partitioned table has a row in pg_constraint for each partition of
+        # the referenced table as well, on the same table and with the constraint (or another of these rows) as its
+        # parent (pg_constraint.conparentid); these rows implement the constraint and are not constraints of their
+        # own (qore#8773).  A constraint that a partition inherits from its partitioned table has its parent on
+        # another table: it is a constraint of the partition, as is one declared on the partition itself.
+        # conparentid exists in PostgreSQL 11 and later; earlier versions have no foreign constraints on partitioned
+        # tables or that reference them
+        string derived_filter = pgsql_get_server_version_num(ds) >= 110000
+            ? "and not exists (select 1 from pg_catalog.pg_constraint pcon where pcon.oid = con1.conparentid "
+                "and pcon.conrelid = con1.conrelid) "
+            : "";
         # get foreign referential constraints
         *hash<auto> qh = ds.select("select constraint_name, condeferrable, condeferred, confdeltype, confupdtype, "
             "att2.attname source_column, ns.nspname \"schema\", cl.relname target_table, "
@@ -5935,7 +5951,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "generate_subscripts(con1.conkey, 1) AS rn, unnest(con1.conkey) parent, unnest(con1.confkey) child, "
             "con1.confrelid, con1.conrelid from pg_class cl join pg_namespace ns on cl.relnamespace = ns.oid "
             "join pg_constraint con1 on con1.conrelid = cl.oid where cl.relname = %v and ns.nspname = %v "
-            "and con1.contype = 'f' order by conname, rn) con join pg_attribute att on "
+            "and con1.contype = 'f' " + derived_filter + "order by conname, rn) con join pg_attribute att on "
             "att.attrelid = con.confrelid and att.attnum = con.child join pg_class cl on cl.oid = con.confrelid "
             "join pg_attribute att2 on att2.attrelid = con.conrelid and att2.attnum = con.parent "
             "join pg_namespace ns on cl.relnamespace = ns.oid "
