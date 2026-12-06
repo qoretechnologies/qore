@@ -564,6 +564,12 @@ class SslPinnedCertHttpTest inherits QUnit::Test {
         ep.other.takeProtocols();
     }
 
+    #! checks that an error is a failed verification of the server's certificate, not a pinned certificate mismatch
+    private checkVerifyFailure(*string err, string label) {
+        assertRegex("verif", err ?? "", label + ": verification failed");
+        assertFalse((err ?? "") =~ /pinned certificate/, label + ": not a pinned certificate mismatch");
+    }
+
     #! Returns the error of a GET request with the client of the OAuth2 token request of a RestClientIo
     private *string oauth2TokenClient(string url, string token_url, hash<auto> opts) {
         try {
@@ -604,8 +610,18 @@ class SslPinnedCertHttpTest inherits QUnit::Test {
         # pin, so the process-wide mode applies: under Strict, the test server's certificate (whose CA is not
         # trusted by the system) is refused although the client sets ssl_verify_cert False
         set_global_tls_verify_mode(TlsVerifyMode::Strict);
-        assertRegex("verify|certificate", oauth2TokenClient(ep.trusted.url() + "/api",
-            ep.trusted.url("127.0.0.1") + "/token", opts) ?? "", "another origin: no pin and no inherited opt-out");
+        checkVerifyFailure(oauth2TokenClient(ep.trusted.url() + "/api", ep.trusted.url("127.0.0.1") + "/token", opts),
+            "another origin: no pin and no inherited opt-out");
+        # the client's settings that turn verification on are kept for that endpoint: under the Tolerant mode, which
+        # does not verify, it is still verified
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        checkVerifyFailure(oauth2TokenClient(ep.trusted.url() + "/api", ep.trusted.url("127.0.0.1") + "/token",
+            {"ssl_pinned_cert": pki.localhost_cert, "ssl_verify_cert": True}),
+            "another origin, Tolerant: the client's ssl_verify_cert True is kept");
+        checkVerifyFailure(oauth2TokenClient(ep.trusted.url() + "/api", ep.trusted.url("127.0.0.1") + "/token",
+            {"ssl_pinned_cert": pki.localhost_cert, "ssl_verify_mode": SSL_VERIFY_PEER}),
+            "another origin, Tolerant: the client's ssl_verify_mode SSL_VERIFY_PEER is kept");
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
         # with trust options for the other origin, it is verified with them
         assertNothing(oauth2TokenClient(ep.trusted.url() + "/api", ep.trusted.url("127.0.0.1") + "/token",
             opts + {"ssl_ca_file": pki.ca_file}), "another origin: verified with the client's trust options");
