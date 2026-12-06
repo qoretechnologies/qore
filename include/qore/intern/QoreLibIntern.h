@@ -2130,6 +2130,21 @@ DLLLOCAL extern std::atomic<void (*)(bool waiting)> qore_dbg_cloexec_window_wait
 #endif
 #endif
 
+#ifndef _Q_WINDOWS
+//! Opens a file that the library reads or writes for itself: close-on-exec, never on a standard descriptor number
+/** As \c open() with \a flags (\c O_CLOEXEC is added), retried on \c EINTR, with the descriptor moved as with
+    qore_move_internal_descriptor(); the one open of qore_fopen_internal() and qore_read_file_internal() (qore#8540,
+    qore#8732).  POSIX only.
+
+    @param path the file
+    @param flags the flags of \c open()
+    @param mode the mode of a file created
+
+    @return the descriptor, or -1 with errno set
+*/
+DLLLOCAL int qore_open_internal(const char* path, int flags, int mode = 0666);
+#endif
+
 //! Opens a stream on a file that the library reads or writes for itself, never on a standard descriptor number
 //! (qore#8540)
 /** As \c fopen() with \a mode (\c "r", \c "rb", \c "re", \c "w", \c "wb"; the stream's descriptor is always

@@ -1981,6 +1981,16 @@ int qore_pipe_cloexec(int (&fds)[2], bool nonblock) {
 }
 #endif
 
+#ifndef _Q_WINDOWS
+int qore_open_internal(const char* path, int flags, int mode) {
+    int fd;
+    do {
+        fd = ::open(path, flags | O_CLOEXEC, mode);
+    } while (fd < 0 && errno == EINTR);
+    return qore_move_internal_descriptor(fd);
+}
+#endif
+
 FILE* qore_fopen_internal(const char* path, const char* mode) {
 #ifdef _Q_WINDOWS
     return fopen(path, mode);
@@ -1993,11 +2003,7 @@ FILE* qore_fopen_internal(const char* path, const char* mode) {
             errno = EINVAL;
             return nullptr;
     }
-    int fd;
-    do {
-        fd = ::open(path, flags | O_CLOEXEC, 0666);
-    } while (fd < 0 && errno == EINTR);
-    fd = qore_move_internal_descriptor(fd);
+    int fd = qore_open_internal(path, flags);
     if (fd < 0) {
         return nullptr;
     }
@@ -2016,11 +2022,7 @@ DIR* qore_opendir_internal(const char* path) {
 #ifdef _Q_WINDOWS
     return opendir(path);
 #else
-    int fd;
-    do {
-        fd = ::open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    } while (fd < 0 && errno == EINTR);
-    fd = qore_move_internal_descriptor(fd);
+    int fd = qore_open_internal(path, O_RDONLY | O_DIRECTORY);
     if (fd < 0) {
         return nullptr;
     }

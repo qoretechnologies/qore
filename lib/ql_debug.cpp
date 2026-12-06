@@ -3299,6 +3299,80 @@ static void ut_qorefile_open_sandbox_policy(UnitTestCounters& c) {
 }
 
 #ifndef _Q_WINDOWS
+//! true if the descriptor is close-on-exec
+static bool ut_fd_is_cloexec(int fd) {
+    int flags = fcntl(fd, F_GETFD);
+    return flags != -1 && (flags & FD_CLOEXEC);
+}
+
+// the files that the library opens for itself (sources, hosts files, AOT labels, the QORE_SCAN_STATS file) are opened
+// through qore_open_internal(): close-on-exec and never on a standard descriptor number (qore#8540, qore#8732)
+static void ut_internal_open_cloexec(UnitTestCounters& c) {
+    char dir_template[] = "/tmp/qore-ut-internal-open-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    UT_ASSERT(c, dir, "the test directory is created");
+    if (!dir) {
+        return;
+    }
+    std::string dir_str(dir);
+    std::string path = dir_str + "/file.txt";
+    // the directory and its file are removed however the test ends
+    struct Cleanup {
+        const std::string& dir;
+        const std::string& path;
+        ~Cleanup() {
+            unlink(path.c_str());
+            rmdir(dir.c_str());
+        }
+    };
+    Cleanup cleanup{dir_str, path};
+
+    int fd = qore_open_internal(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    UT_ASSERT(c, fd > 2, "qore_open_internal() creates the file above the standard descriptors");
+    if (fd >= 0) {
+        UT_ASSERT(c, ut_fd_is_cloexec(fd), "qore_open_internal() creates the file close-on-exec");
+        UT_ASSERT_EQ(c, 5, (int)write(fd, "8732\n", 5), "the file is written");
+        close(fd);
+    }
+
+    fd = qore_open_internal(path.c_str(), O_RDONLY);
+    UT_ASSERT(c, fd > 2, "qore_open_internal() opens the file above the standard descriptors");
+    if (fd >= 0) {
+        UT_ASSERT(c, ut_fd_is_cloexec(fd), "qore_open_internal() opens the file close-on-exec");
+        close(fd);
+    }
+
+    {
+        std::unique_ptr<FILE, int (*)(FILE*)> f(qore_fopen_internal(path.c_str(), "r"), fclose);
+        UT_ASSERT(c, (bool)f, "qore_fopen_internal() opens the file");
+        if (f) {
+            UT_ASSERT(c, fileno(f.get()) > 2, "qore_fopen_internal() opens it above the standard descriptors");
+            UT_ASSERT(c, ut_fd_is_cloexec(fileno(f.get())), "qore_fopen_internal() opens the file close-on-exec");
+        }
+    }
+    {
+        std::unique_ptr<DIR, int (*)(DIR*)> d(qore_opendir_internal(dir_str.c_str()), closedir);
+        UT_ASSERT(c, (bool)d, "qore_opendir_internal() opens the directory");
+        if (d) {
+            UT_ASSERT(c, dirfd(d.get()) > 2, "qore_opendir_internal() opens it above the standard descriptors");
+            UT_ASSERT(c, ut_fd_is_cloexec(dirfd(d.get())), "qore_opendir_internal() opens it close-on-exec");
+        }
+    }
+
+    std::string contents;
+    UT_ASSERT(c, qore_read_file_internal(path.c_str(), contents), "qore_read_file_internal() reads the file");
+    UT_ASSERT(c, contents == "8732\n", "qore_read_file_internal() reads the whole file");
+
+    errno = 0;
+    std::string missing = dir_str + "/missing";
+    int missing_fd = qore_open_internal(missing.c_str(), O_RDONLY);
+    int missing_errno = errno;
+    UT_ASSERT_EQ(c, -1, missing_fd, "qore_open_internal() fails for a missing file");
+    UT_ASSERT_EQ(c, ENOENT, missing_errno, "qore_open_internal() sets errno");
+}
+#endif
+
+#ifndef _Q_WINDOWS
 // the sandbox filesystem policy is checked for the file actually opened, which can differ from the one that the name
 // it was opened with appears to name; the exception names the file as given, never the file reached
 static void ut_opened_file_policy(UnitTestCounters& c) {
@@ -39150,6 +39224,7 @@ static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfi
     ut_qorefile_open_sandbox_policy(c);
 #ifndef _Q_WINDOWS
     ut_opened_file_policy(c);
+    ut_internal_open_cloexec(c);
 #endif
     ut_rsection_try_notify_does_not_block_on_writer(c);
     ut_dgc_scan_generation(c);
@@ -40915,6 +40990,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_qorefile_open_sandbox_policy(c);
 #ifndef _Q_WINDOWS
     ut_opened_file_policy(c);
+    ut_internal_open_cloexec(c);
 #endif
     ut_rsection_try_notify_does_not_block_on_writer(c);
     ut_dgc_scan_generation(c);

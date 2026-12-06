@@ -1,0 +1,158 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - AOT sibling preload of qcc with a source path that names a named pipe or /dev/zero
+# test-exec-mode: children - every check runs in qcc child processes, which compile and run no program
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class AOTSourceHashNonRegularLabelTest
+
+#! a sibling object whose source path now names a file that is not a regular file is imported without reading it
+/** qcc -L preloads the sibling objects of a directory and checks each one against its source, whose path the object
+    records: it computes the hash of the source to see whether the object is out of date.  A path that now names a
+    named pipe made the check wait for a writer forever, and one that names a device such as /dev/zero made it read
+    without end.  Only a regular file has a source hash (qore#8732): any other file gives none, as a missing file
+    does, so the sibling is imported.
+
+    The script compiled calls a function that only the sibling declares, so it compiles only if the sibling is
+    imported.  Each compile is bounded with timeout(1) (gtimeout on macOS) and an address-space limit, so that a check
+    that does not end fails the case instead of the test run.
+*/
+class AOTSourceHashNonRegularLabelTest inherits QUnit::Test {
+    public {
+        #! the time limit of a compile in seconds; a compile takes a few seconds
+        const TimeLimit = 300;
+
+        #! the address-space limit of a compile in KiB, which ends a read of /dev/zero in a few seconds
+        const MemoryLimitKb = 4000000;
+
+        #! the source of the sibling
+        const SiblingSource = "%new-style\npublic int sub sibling_value() { return 8732; }\n";
+
+        #! the source of the script compiled, which needs the sibling's function
+        const ScriptSource = "%new-style\nint sub script_value() { return sibling_value(); }\n";
+    }
+
+    private {
+        #! the environment of the compiles
+        string env;
+
+        #! timeout(1), if found
+        *string timeout_cmd;
+    }
+
+    constructor() : QUnit::Test("AOTSourceHashNonRegularLabelTest", "1.0", \ARGV) {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", quote(libqore_dir), quote(libqore_dir));
+
+        addTestCase("a regular source is checked", \regularSource());
+        addTestCase("a source replaced by a named pipe gives no source hash", \fifoSource());
+        addTestCase("a source replaced by a link to /dev/zero gives no source hash", \deviceSource());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        foreach string cmd in (("timeout", "gtimeout")) {
+            *string path = trim(backquote(sprintf("command -v %s 2>/dev/null", cmd)));
+            if (path) {
+                timeout_cmd = path;
+                break;
+            }
+        }
+    }
+
+    #! the sibling's source is unchanged: the object is current and imported; without the sibling's directory, the
+    #! script does not compile
+    regularSource() {
+        TmpDir tmp("qore-aot-source-hash-");
+        checkSibling(tmp.path, sub (string source) {
+        });
+        string script_qo = tmp.path + DirSep + "script.qo";
+        unlink(script_qo);
+        hash<auto> r = compile(sprintf("%s -c -o %s %s", quote(TestInterpreter::require_qcc_compiler()),
+            quote(script_qo), quote(tmp.path + DirSep + "script.qc")));
+        assertNeq(0, r.rc, "the script needs the sibling: " + r.out);
+        assertRegex("sibling_value", r.out, "the error names the sibling's function");
+    }
+
+    #! the sibling's source is now a named pipe without a writer
+    fifoSource() {
+        if (!HAVE_UNIX_FILEMGT) {
+            testSkip("named pipes need UNIX file management");
+        }
+        TmpDir tmp("qore-aot-source-hash-");
+        checkSibling(tmp.path, sub (string source) {
+            unlink(source);
+            assertEq(0, mkfifo(source), "the named pipe is made");
+        });
+    }
+
+    #! the sibling's source is now a link to /dev/zero
+    deviceSource() {
+        if (!HAVE_UNIX_FILEMGT || !is_dev("/dev/zero")) {
+            testSkip("/dev/zero is needed");
+        }
+        TmpDir tmp("qore-aot-source-hash-");
+        checkSibling(tmp.path, sub (string source) {
+            unlink(source);
+            symlink("/dev/zero", source);
+        });
+    }
+
+    #! compiles the sibling in \a dir, changes its source with \a change, and compiles the script with the sibling's
+    #! directory
+    private checkSibling(string dir, code change) {
+        if (!timeout_cmd) {
+            testSkip("timeout(1) is needed to bound the compiles");
+        }
+        string qcc = TestInterpreter::require_qcc_compiler();
+        string lib = dir + DirSep + "lib";
+        mkdir(lib);
+        string sibling = lib + DirSep + "sibling.qc";
+        string sibling_qo = lib + DirSep + "sibling.qo";
+        write(sibling, SiblingSource);
+        string script = dir + DirSep + "script.qc";
+        string script_qo = dir + DirSep + "script.qo";
+        write(script, ScriptSource);
+
+        hash<auto> r = compile(sprintf("%s -c -o %s %s", quote(qcc), quote(sibling_qo), quote(sibling)));
+        assertEq(0, r.rc, "the sibling is compiled: " + r.out);
+        assertTrue(is_file(sibling_qo), "the sibling's object is written");
+
+        change(sibling);
+
+        r = compile(sprintf("%s -c -L %s -o %s %s", quote(qcc), quote(lib), quote(script_qo), quote(script)));
+        assertNeq(124, r.rc, "the compile ends within the time limit: " + r.out);
+        assertEq(0, r.rc, "the script is compiled with the sibling's function: " + r.out);
+        assertTrue(is_file(script_qo), "the script's object is written");
+    }
+
+    #! runs a compile with the time and memory limits; returns its exit code and output
+    private hash<auto> compile(string cmd) {
+        hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("ulimit -v %d; %s %d %s </dev/null",
+            MemoryLimitKb, quote(timeout_cmd), TimeLimit, cmd), NOTHING, env);
+        return {"rc": r.rc, "out": r.out};
+    }
+
+    #! writes a file
+    private static write(string path, string body) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(body);
+        f.close();
+    }
+
+    #! returns the argument quoted for the shell
+    private static string quote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+}

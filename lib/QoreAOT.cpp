@@ -2520,13 +2520,51 @@ static void appendBuildInfoSection(QoreAOTBinaryWriter& writer, const char* bina
 }
 
 //! Compute xxHash64 of source file bytes
+/** Only a regular file has a source hash (qore#8732): a label can name any kind of file, and reading another kind to
+    its end would not end for a device such as \c /dev/zero, and opening a named pipe would wait for a writer.  The
+    label is opened without waiting (\c O_NONBLOCK, which is cleared before the read) and checked on its descriptor,
+    so a path replaced after a check is never read; the descriptor is close-on-exec and never on a standard descriptor
+    number (qore#8540).
+
+    @return the hash, or 0 if the label names no regular file that can be read, or an empty one: an object that
+    records 0 has no source hash, and its staleness is not checked
+*/
 static uint64_t computeSourceHash(const char* label) {
     if (!label) {
         return 0;
     }
-    // never on a standard descriptor number (qore#8540)
+    int fd = qore_open_internal(label, O_RDONLY | O_NONBLOCK);
+    if (fd < 0) {
+        return 0;
+    }
+    std::unique_ptr<FILE, int (*)(FILE*)> f(nullptr, fclose);
+    {
+        struct stat st;
+        int flags;
+        if (fstat(fd, &st) || !S_ISREG(st.st_mode) || (flags = fcntl(fd, F_GETFL)) == -1
+                || fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) == -1) {
+            close(fd);
+            return 0;
+        }
+        f.reset(fdopen(fd, "rb"));
+        if (!f) {
+            close(fd);
+            return 0;
+        }
+    }
     std::string src;
-    if (!qore_read_file_internal(label, src) || src.empty()) {
+    char buf[16384];
+    while (true) {
+        size_t n = fread(buf, 1, sizeof(buf), f.get());
+        src.append(buf, n);
+        if (n < sizeof(buf)) {
+            if (ferror(f.get())) {
+                return 0;
+            }
+            break;
+        }
+    }
+    if (src.empty()) {
         return 0;
     }
     return XXH64(src.data(), src.size(), 0);
