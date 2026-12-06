@@ -16,11 +16,51 @@
 class MysqlTimestampZoneAlignment inherits QUnit::Test {
     constructor() : Test("MysqlTimestampZoneAlignment", "1.0", \ARGV) {
         addTestCase("DATETIME and TIMESTAMP alignment accounts for the session zone", \conversion());
+        addTestCase("DATE and TIMESTAMP alignment uses midnight in the supplied zone", \dateConversion());
         set_return_value(main());
     }
 
     globalTearDown() {
         MysqlRunDatabase::teardown();
+    }
+
+    private dateConversion() {
+%ifdef NoMysql
+        testSkip("mysql module unavailable");
+%else
+        if (!ENV.QORE_DB_CONNSTR_MYSQL) {
+            testSkip("QORE_DB_CONNSTR_MYSQL is unset");
+        }
+        Datasource ds(MysqlRunDatabase::getConnectionString(ENV.QORE_DB_CONNSTR_MYSQL, "MysqlTimestampZoneAlignment"));
+        string name = sprintf("tz_date_%d", getpid());
+        ds.execRaw("set time_zone='+00:00'");
+        ds.execRaw("create table " + name + " (wall date null, instant timestamp null)");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name);
+            ds.commit();
+        }
+        ds.execRaw("insert into " + name + " values ('2026-07-14', '2026-07-13 19:00:00'), (null, null)");
+        bool mariadb = ds.selectRow("select version() as v").v =~ /MariaDB/i;
+        foreach hash<auto> change in (({"col": "wall", "type": "timestamp", "expected": "2026-07-13 19:00:00"},
+                {"col": "instant", "type": "date", "expected": "2026-07-14 00:00:00"})) {
+            MysqlTable live(ds, name);
+            hash<auto> field = {"native_type": change.type};
+            hash<auto> options = {"timestamp_source_zones": {name: {change.col: "+05:00"}}};
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.*%s.*1 non-NULL", name, change.col),
+                \live.getModifyColumnSql(), (change.col, field));
+            if (!mariadb) {
+                assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", \live.getModifyColumnSql(),
+                    (change.col, field, True, options));
+                continue;
+            }
+            map ds.execRaw($1), live.getModifyColumnSql(change.col, field, True, options);
+            assertEq(change.expected, ds.selectRow("select date_format(max(" + change.col
+                + "), '%Y-%m-%d %H:%i:%s') as v from " + name).v);
+            assertEq(1, ds.selectRow(sprintf("select count(*) as n from %s where %s is null", name, change.col)).n);
+            assertEq("+00:00", ds.selectRow("select @@session.time_zone as tz").tz);
+        }
+%endif
     }
 
     private conversion() {

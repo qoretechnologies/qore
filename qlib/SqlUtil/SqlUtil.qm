@@ -2328,7 +2328,10 @@ if (sh) {
     @subsection sqlutil_timestamp_alignment Aligning timestamp columns with different time-zone semantics
 
     Changing a populated wall-clock timestamp to a zoned timestamp requires the time zone in which its values
-    were written. In the reverse direction, supply the zone whose wall time the new column should store.
+    were written. This includes a DATE converted to a zoned timestamp: a date-only value represents midnight in
+    the supplied zone, while an Oracle DATE also carries a time of day. In the reverse direction, supply the zone
+    whose local date or wall time the new column should store. Firebird TIME and TIME WITH TIME ZONE also
+    differ in zone semantics.
     Alignment raises @c TIMESTAMP-ZONE-ALIGNMENT-ERROR with the table, column, and number of non-NULL values
     when a zone is missing. SQL callbacks run after this preflight. New columns, empty tables, all-NULL
     columns, and changes of precision alone retain their usual driver behavior.

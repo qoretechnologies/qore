@@ -756,10 +756,10 @@ public class OracleColumn inherits SqlUtil::AbstractColumn {
 
     #! Classifies native timestamp types whose conversion changes the meaning of existing values
     private *bool timestampHasZone() {
-        if (native_type =~ /^timestamp(\([0-9]\))?$/i) {
+        if (native_type =~ /^\s*(date|timestamp(\s*\(\s*[0-9]\s*\))?)\s*$/i) {
             return False;
         }
-        if (native_type =~ /^timestamp(\([0-9]\))? with (local )?time zone$/i) {
+        if (native_type =~ /^\s*timestamp(\s*\(\s*[0-9]\s*\))?\s+with\s+(local\s+)?time\s+zone\s*$/i) {
             return True;
         }
         return NOTHING;

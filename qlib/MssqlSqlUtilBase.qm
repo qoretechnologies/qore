@@ -723,10 +723,10 @@ public class MssqlColumn inherits SqlUtil::AbstractColumn {
 
     #! Classifies native timestamp types whose conversion changes the meaning of existing values
     private *bool timestampHasZone() {
-        if (native_type =~ /^(smalldatetime|datetime2?)(\([0-9]\))?$/i) {
+        if (native_type =~ /^\s*(date|(smalldatetime|datetime2?)(\s*\(\s*[0-9]\s*\))?)\s*$/i) {
             return False;
         }
-        if (native_type =~ /^datetimeoffset(\([0-9]\))?$/i) {
+        if (native_type =~ /^\s*datetimeoffset(\s*\(\s*[0-9]\s*\))?\s*$/i) {
             return True;
         }
         return NOTHING;
