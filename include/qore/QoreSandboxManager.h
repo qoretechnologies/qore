@@ -2131,4 +2131,113 @@ DLLEXPORT void* q_sb_realloc(void* ptr, size_t size, ExceptionSink* xsink);
 */
 DLLEXPORT void q_sb_free(void* ptr);
 
+//! defined if the host attestation API is available: QoreAttestationReason, qore_check_call_chain_trusted(),
+//! qore_check_host_attestation(), qore_get_host_attestation() and QoreForeignRuntimeFrameHelper (qore#8257)
+#define _QORE_HAS_HOST_ATTESTATION 1
+
+//! @defgroup host_attestation_reasons Host Attestation Reason Codes
+/** The reasons that qore_check_host_attestation() and qore_check_call_chain_trusted() give for a result (qore#8257);
+    for the logs of the host only: a reason names no Program
+    @{
+*/
+enum QoreAttestationReason : int {
+    //! the chain is attested (or, for qore_check_call_chain_trusted(), free of untrusted code)
+    QAR_OK = 0,
+    //! code of a sandboxed or restricted Program (or a module whose Program has a restriction) is on the chain
+    QAR_UNTRUSTED_FRAME = 1,
+    //! code of a Program that is not in the attestation's allowed set (nor a library module's) is on the chain
+    QAR_DISALLOWED_FRAME = 2,
+    //! a call reference, closure or object that untrusted code created, or that has the provenance of a sandbox, was
+    //! called on the chain
+    QAR_TAINTED_PROVENANCE = 3,
+    //! code compiled in an untrusted Program runs in another Program on the chain, or foreign-language code is on it
+    QAR_FOREIGN_CODE = 4,
+    //! the thread runs in a sandbox context inherited from or continued for other code, or with the restrictions of
+    //! the code that started it
+    QAR_INHERITED_CONTEXT = 5,
+    //! the code that started the thread or submitted the work was not attested (the captured origin)
+    QAR_STARTER_CHAIN = 6,
+    //! the thread's root is not known to be clean (a thread or work item captured before the first attestation, a
+    //! worker outside of a work item, a foreign thread, a thread that does not inherit its starter's context)
+    QAR_UNKNOWN_ROOT = 7,
+    //! a module initialization or trusted build barrier is active
+    QAR_BARRIER = 8,
+    //! the code that asks is not the code of the attestation's owner Program
+    QAR_NOT_OWNER = 9,
+    //! the thread's records of its Program switches are not consistent, or a record was lost
+    QAR_BROKEN_NESTING = 10,
+};
+/** @} */
+
+class QoreHostAttestation;
+
+//! Returns 0 if the call chain of the current thread is known and free of untrusted code, -1 if not (qore#8257)
+/** The C++ equivalent of @ref Qore::SandboxManager::isCallChainFreeOfRestrictedCode()
+    "SandboxManager::isCallChainFreeOfRestrictedCode()".  It is not an authorization check: it tells only that no
+    restricted or sandboxed code supplied any code that the chain runs, and it fails closed for any unknown context
+
+    @param reason if not nullptr, set to the reason (see @ref host_attestation_reasons)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_check_call_chain_trusted(QoreAttestationReason* reason = nullptr);
+
+//! Returns 0 if the code that calls it is attested by the given host attestation, -1 if not (qore#8257)
+/** The C++ equivalent of @ref Qore::HostAttestation::check() "HostAttestation::check()": the code of the current
+    Program must be the owner's, and the chain must be clean for the attestation's allowed set
+
+    @param a the attestation, the private data of a @ref Qore::HostAttestation "HostAttestation" object
+    @param reason if not nullptr, set to the reason (see @ref host_attestation_reasons)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_check_host_attestation(const QoreHostAttestation* a, QoreAttestationReason* reason = nullptr);
+
+//! Returns the private data of a @ref Qore::HostAttestation "HostAttestation" object, or nullptr if it is not one
+/** The data is not referenced: it is valid while the object is
+
+    @since %Qore 3.0
+*/
+DLLEXPORT const QoreHostAttestation* qore_get_host_attestation(const QoreObject* obj);
+
+//! Marks foreign-language code (Python, Java, JavaScript) on the current thread's stack while the object exists
+//! (qore#8257)
+/** A binary module that runs code of another language creates one on the thread's stack before it runs such code
+    and destroys it when that code returns.  While one is on the stack, the host attestation counts the code as the
+    code of \a defining_pgm, the Program that defined (imported) it, or fails closed if \a defining_pgm is nullptr.
+
+    The library also fails closed while a stack location of an external module
+    (@ref QoreExternalStackLocation) is on the thread's call stack, which the language modules push when their code
+    calls Qore code.
+
+    @since %Qore 3.0
+*/
+class DLLEXPORT QoreForeignRuntimeFrameHelper {
+public:
+    //! marks the foreign code of \a defining_pgm on the stack; nullptr: the defining Program is not known
+    DLLEXPORT QoreForeignRuntimeFrameHelper(const QoreProgram* defining_pgm = nullptr);
+
+    //! removes the mark
+    DLLEXPORT ~QoreForeignRuntimeFrameHelper();
+
+    //! returns the Program that defined the code, or nullptr
+    DLLEXPORT const QoreProgram* getDefiningProgram() const {
+        return pgm;
+    }
+
+    //! returns the next outer frame, or nullptr
+    DLLEXPORT const QoreForeignRuntimeFrameHelper* getPrevious() const {
+        return prev;
+    }
+
+private:
+    const QoreProgram* pgm;
+    const QoreForeignRuntimeFrameHelper* prev = nullptr;
+    void* td = nullptr;
+    void* reserved = nullptr;
+
+    QoreForeignRuntimeFrameHelper(const QoreForeignRuntimeFrameHelper&) = delete;
+    QoreForeignRuntimeFrameHelper& operator=(const QoreForeignRuntimeFrameHelper&) = delete;
+};
+
 #endif // _QORE_QORE_SANDBOX_MANAGER_H

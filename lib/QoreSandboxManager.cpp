@@ -4724,7 +4724,13 @@ private:
         }
         QoreSandboxContext* creation = qore_get_call_reference_provenance(ref);
         if (creation) {
-            creation->deref();
+            // the host attestation's tag alone is not a provenance for this check (qore#8257)
+            if (creation->isAttestTagOnly()) {
+                creation->deref();
+                creation = nullptr;
+            } else {
+                creation->deref();
+            }
         }
         // the code that the reference runs: a closure's, function's or method's Program
         const QoreProgram* code_pgm = qore_call_reference_code_program(ref);
