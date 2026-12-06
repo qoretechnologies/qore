@@ -663,6 +663,10 @@ hash<RestResponseInfo> resp = f.get(30s);
         - \c ssl_ca_path: a directory of CA certificates in PEM format used to verify the server certificate
           instead of the default CA certificates of the system
         - \c accept_all_certs: if \c True, accept all certificates including self-signed
+        - \c ssl_pinned_cert: the certificate pinned for the server, as an @ref Qore::SSLCertificate "SSLCertificate"
+          object or in PEM format: the server is accepted if and only if its certificate is this certificate, without
+          verifying the certificate chain and the host name; it takes precedence over the other TLS options; see
+          @ref HttpClientIo::HttpClientConnectionManagerOptions::ssl_pinned_cert "HttpClientConnectionManagerOptions::ssl_pinned_cert"
         - \c no_charset: if \c True, do not add charset to Content-Type header
         - \c allow_any_response: if \c True, return raw body on deserialization errors instead
           of throwing
@@ -1179,6 +1183,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 "ssl_key_password": True,
                 "ssl_ca_file": True,
                 "ssl_ca_path": True,
+                "ssl_pinned_cert": True,
                 # Logging
                 "logger": True,
                 # Serialization / encoding
@@ -3829,6 +3834,11 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (!token_mgr) {
                 token_opts += map {$1: saved_opts{$1}}, ("ssl_verify_cert", "ssl_verify_mode", "accept_all_certs",
                     "ssl_ca_file", "ssl_ca_path", "ssl_trust_store"), exists saved_opts{$1};
+                # the pinned certificate is that of the client's server: it applies to a token endpoint given by its
+                # path, on that server, and not to one on another server (qore#8723)
+                if (exists saved_opts.ssl_pinned_cert && base_url_str == url) {
+                    token_opts.ssl_pinned_cert = saved_opts.ssl_pinned_cert;
+                }
             }
             RestClientIo token_client(token_opts, token_mgr);
             if (token_mgr) {

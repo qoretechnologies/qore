@@ -343,6 +343,18 @@
           "source": "The location of the private key file",
           "message": "秘密鍵ファイルの場所"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.desc": {
+          "source": "The X.509 certificate pinned for the server in PEM format (string) or in DER format (binary); if set, the server is accepted if and only if its certificate is this certificate, without verifying the certificate chain and the host name; the pin takes precedence over `ssl_verify_cert`",
+          "message": "サーバー用に固定された PEM 形式 (文字列) または DER 形式 (バイナリ) の X.509 証明書。設定すると、サーバーの証明書がこの証明書である場合に限りサーバーが受け入れられ、証明書チェーンとホスト名は検証されません。固定は `ssl_verify_cert` より優先されます"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.display_name": {
+          "source": "Pinned server certificate",
+          "message": "固定されたサーバー証明書"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.short_desc": {
+          "source": "The certificate pinned for the server",
+          "message": "サーバー用に固定された証明書"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.desc": {
           "source": "if `True` then the server's certificate will only be accepted if it's verified",
           "message": "`True` が指定されている場合、サーバーの証明書は検証済みである場合にのみ受け入れられます"

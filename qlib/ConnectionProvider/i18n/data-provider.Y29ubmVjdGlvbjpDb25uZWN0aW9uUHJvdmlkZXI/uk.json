@@ -343,6 +343,18 @@
           "source": "The location of the private key file",
           "message": "Розташування файлу приватного ключа"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.desc": {
+          "source": "The X.509 certificate pinned for the server in PEM format (string) or in DER format (binary); if set, the server is accepted if and only if its certificate is this certificate, without verifying the certificate chain and the host name; the pin takes precedence over `ssl_verify_cert`",
+          "message": "Сертифікат X.509, закріплений для сервера, у форматі PEM (рядок) або у форматі DER (двійкові дані); якщо задано, сервер приймається тоді й лише тоді, коли його сертифікат є цим сертифікатом, без перевірки ланцюжка сертифікатів та імені хоста; закріплення має пріоритет над `ssl_verify_cert`"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.display_name": {
+          "source": "Pinned server certificate",
+          "message": "Закріплений сертифікат сервера"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.short_desc": {
+          "source": "The certificate pinned for the server",
+          "message": "Сертифікат, закріплений для сервера"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.desc": {
           "source": "if `True` then the server's certificate will only be accepted if it's verified",
           "message": "якщо `True`, то сертифікат сервера буде прийнятий лише у разі його перевірки"

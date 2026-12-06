@@ -343,6 +343,18 @@
           "source": "The location of the private key file",
           "message": "私鑰檔案的位置"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.desc": {
+          "source": "The X.509 certificate pinned for the server in PEM format (string) or in DER format (binary); if set, the server is accepted if and only if its certificate is this certificate, without verifying the certificate chain and the host name; the pin takes precedence over `ssl_verify_cert`",
+          "message": "為伺服器固定的 X.509 憑證，採用 PEM 格式（字串）或 DER 格式（二進位）；設定後，只有在伺服器的憑證就是此憑證時才會接受該伺服器，且不驗證憑證鏈與主機名稱；固定的優先順序高於 `ssl_verify_cert`"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.display_name": {
+          "source": "Pinned server certificate",
+          "message": "已固定的伺服器憑證"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.short_desc": {
+          "source": "The certificate pinned for the server",
+          "message": "為伺服器固定的憑證"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.desc": {
           "source": "if `True` then the server's certificate will only be accepted if it's verified",
           "message": "若 `True` 則僅當伺服器憑證經過驗證時才接受"
