@@ -31,17 +31,20 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
         Datasource ds(OracleRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_ORACLE, "OracleTimestampZoneAlignment"));
         string name = sprintf("tz_align_%d", getpid());
         ds.execRaw(sprintf("create table %s (plain timestamp(6), aware timestamp(6) with time zone, "
-            + "local_stamp timestamp(6) with local time zone)", name));
+            + "local_stamp timestamp(6) with local time zone, wall_date date)", name));
         on_exit {
             ds.rollback();
             ds.execRaw("drop table " + name);
             ds.commit();
         }
-        ds.execRaw(sprintf("insert into %s values (localtimestamp, current_timestamp, current_timestamp)", name));
+        ds.execRaw(sprintf("insert into %s values (localtimestamp, current_timestamp, current_timestamp, date '2026-07-14')", name));
         ds.commit();
         OracleTable live(ds, name);
         foreach hash<auto> change in (({"col": "plain", "type": "timestamp(6) with time zone"},
                 {"col": "plain", "type": "timestamp(6) with local time zone"},
+                {"col": "wall_date", "type": "timestamp(6) with local time zone"},
+                {"col": "wall_date", "type": "timestamp(6) with time zone"},
+                {"col": "local_stamp", "type": "date"}, {"col": "aware", "type": "date"},
                 {"col": "aware", "type": "timestamp(6)"}, {"col": "local_stamp", "type": "timestamp(6)"})) {
             hash<auto> field = {"native_type": change.type};
             string reason = sprintf("%s.*%s.*1 non-NULL", name, change.col);
