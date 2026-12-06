@@ -2206,19 +2206,42 @@ public:
     }
 
     //! records a descriptor found open, with the file that it refers to; a reopened one stays recorded as such
+    /** A descriptor that cannot be identified was closed after its check by the thread that held it: it is recorded
+        as gone, with no file, and never with the file of an earlier check, which another descriptor on the number
+        referred to (qore#8593)
+    */
     void open(int fd) {
         if (rec.state[fd] == QoreDbgStandardRefillRecord::Reopened) {
             return;
         }
-        rec.state[fd] = QoreDbgStandardRefillRecord::Open;
         struct stat sbuf;
-        if (!fstat(fd, &sbuf)) {
+        if (identify(fd, sbuf)) {
+            rec.state[fd] = QoreDbgStandardRefillRecord::Open;
             rec.dev[fd] = static_cast<int64>(sbuf.st_dev);
             rec.ino[fd] = static_cast<int64>(sbuf.st_ino);
+        } else {
+            rec.state[fd] = QoreDbgStandardRefillRecord::Gone;
+            rec.dev[fd] = 0;
+            rec.ino[fd] = 0;
         }
     }
 
     QoreDbgStandardRefillRecord rec;
+
+private:
+    //! fstat() of the descriptor, or the failure of the debug plan; returns true if the descriptor was identified
+    static bool identify(int fd, struct stat& sbuf) {
+        QoreDbgStandardRefillPlan* plan = qore_dbg_standard_refill_plan;
+        if (plan && plan->record_gone_fd == fd) {
+            if (plan->record_gone_skip > 0) {
+                --plan->record_gone_skip;
+            } else {
+                plan->record_gone_fd = -1;
+                return false;
+            }
+        }
+        return !fstat(fd, &sbuf);
+    }
 };
 }
 #endif

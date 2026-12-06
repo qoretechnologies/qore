@@ -34203,11 +34203,14 @@ static QoreValue f_dbg_standard_refill_set_manager(const QoreListNode* params, R
 }
 
 //! Returns the record of the last reopening of the standard descriptors as a list of hashes (qore#8533)
-/** One hash per standard descriptor: \c state (\c "unchecked", \c "open", \c "reopened" or \c "closed"), and
-    \c dev and \c ino, the device and inode of the file of a descriptor found open (0 otherwise)
+/** One hash per standard descriptor: \c state (\c "unchecked", \c "open", \c "reopened", \c "closed" or \c "gone":
+    found open, and closed before it could be identified, qore#8593), and \c dev and \c ino, the device and inode of
+    the file of a descriptor found open (0 otherwise)
 */
 static QoreListNode* dbg_standard_refill_record_list(ExceptionSink* xsink) {
-    static const char* states[] = {"unchecked", "open", "reopened", "closed"};
+    static const char* states[] = {"unchecked", "open", "reopened", "closed", "gone"};
+    static_assert(sizeof(states) / sizeof(states[0]) == QoreDbgStandardRefillRecord::Gone + 1,
+        "a name for each state of the record");
     QoreDbgStandardRefillRecord rec = qore_dbg_last_standard_refill();
     ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
     for (int fd = 0; fd < 3; ++fd) {
@@ -34230,9 +34233,10 @@ static QoreValue f_dbg_standard_refill_last(const QoreListNode* params, RuntimeC
 //! Runs qore_refill_standard_descriptors() with a plan of faults and concurrent changes of the descriptor table
 //! (qore#8347)
 /** The keys of \a plan are the members of QoreDbgStandardRefillPlan (\c open_fails, \c setfd_fails, \c getfd_eintr,
-    \c open_eintr, \c race_fd, \c race_path, \c race_close_mask).  Returns a hash with \c rc, \c err and \c desc (the
-    exception raised, if any; it is not raised), \c race_opened_fd, the faults left unused (\c getfd_eintr,
-    \c open_eintr, \c race_fd), and \c record (see dbg_standard_refill_record_list())
+    \c open_eintr, \c race_fd, \c race_path, \c race_close_mask, \c record_gone_fd, \c record_gone_skip).  Returns a
+    hash with \c rc, \c err and \c desc (the exception raised, if any; it is not raised), \c race_opened_fd, the
+    faults left unused (\c getfd_eintr, \c open_eintr, \c race_fd, \c record_gone_fd), and \c record (see
+    dbg_standard_refill_record_list())
 */
 static QoreValue f_dbg_standard_refill_run(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     const QoreHashNode* h = get_param_value(params, 0).get<const QoreHashNode>();
@@ -34248,6 +34252,9 @@ static QoreValue f_dbg_standard_refill_run(const QoreListNode* params, RuntimeCo
         plan.race_path = race_path->c_str();
     }
     plan.race_close_mask = static_cast<int>(h->getKeyValue("race_close_mask").getAsBigInt());
+    QoreValue record_gone_fd = h->getKeyValue("record_gone_fd");
+    plan.record_gone_fd = record_gone_fd.isNothing() ? -1 : static_cast<int>(record_gone_fd.getAsBigInt());
+    plan.record_gone_skip = static_cast<int>(h->getKeyValue("record_gone_skip").getAsBigInt());
     ExceptionSink refill_xsink;
     int refill_rc;
     {
@@ -34264,6 +34271,7 @@ static QoreValue f_dbg_standard_refill_run(const QoreListNode* params, RuntimeCo
         refill_xsink.clear();
     }
     rv->setKeyValue("race_opened_fd", plan.race_opened_fd, xsink);
+    rv->setKeyValue("record_gone_fd", plan.record_gone_fd, xsink);
     rv->setKeyValue("getfd_eintr", plan.getfd_eintr, xsink);
     rv->setKeyValue("open_eintr", plan.open_eintr, xsink);
     rv->setKeyValue("race_fd", plan.race_fd, xsink);

@@ -137,9 +137,22 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
         if (own_null && state == "open-null") {
             return False;
         }
-        assertEq("open-other", state, sprintf("%s: descriptor %d was reopened, or found open on another thread's "
-            "file", label, fd));
+        assertForeign(state, sprintf("%s: descriptor %d was reopened, or found open on another thread's file", label,
+            fd));
         return False;
+    }
+
+    #! returns True if a descriptor that the reopening found open was another thread's, according to its record state
+    /** \c "open-other": open on a file that is not the null device; \c "gone": found open by its check, and closed by
+        the thread that held it before the record could identify its file (qore#8593)
+    */
+    private static bool foreign(*string state) {
+        return state == "open-other" || state == "gone";
+    }
+
+    #! asserts that a descriptor that the reopening found open was another thread's (see foreign())
+    private assertForeign(*string state, string label) {
+        assertTrue(foreign(state), sprintf("%s: %y", label, state));
     }
 
     #! asserts that the closed descriptors were reopened on the null device and are inherited
@@ -288,6 +301,12 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
         assertFalse(foundClosed({"r 0": "open-null", "r 1": "open-null", "r 2": "open-other"}, "r", "2", "held 2"));
         assertFalse(foundClosed({"r 0": "open-other", "r 1": "open-other", "r 2": "open-other"}, "r", "all",
             "held all"));
+        # another thread's descriptor that was found open and closed before it could be identified (qore#8593)
+        assertFalse(foundClosed({"r 0": "gone", "r 1": "open-other", "r 2": "gone"}, "r", "all", "gone"));
+        assertFalse(reopened({"record 1": "gone"}, "record", 1, "gone"));
+        assertFalse(reopened({"record 1": "gone"}, "record", 1, "gone, own null", True));
+        assertFalse(raceRan({"branch race-opened": "-1", "branch unused": "0 0 2", "record 2": "gone"}, 2,
+            "held at check, gone"));
         # the simulated thread took the descriptor as planned
         assertTrue(raceRan({"branch race-opened": "0", "branch unused": "0 0 -1"}, 0, "race"));
         assertTrue(raceRan({"branch race-opened": "2", "branch unused": "0 0 -1"}, 2, "restart"));
@@ -314,8 +333,8 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
             return True;
         }
         foreach int fd in (fds) {
-            assertEq("open-other", r{prefix + " " + fd}, sprintf("%s: %s: descriptor %d was found closed, or open "
-                "on another thread's file", label, prefix, fd));
+            assertForeign(r{prefix + " " + fd}, sprintf("%s: %s: descriptor %d was found closed, or open on another "
+                "thread's file", label, prefix, fd));
         }
         return False;
     }
@@ -329,6 +348,10 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
         # the runs in which the thread that the plan simulates took the descriptor of its case
         int race_ran;
         int restart_ran;
+        int gone_ran;
+        # the runs in which the interruptions and the fault of close-on-exec were met
+        int eintr_ran;
+        int setfd_ran;
         foreach string mode in (Modes) {
             # another thread takes descriptor 0 between its check and the open: its descriptor is kept, and the one
             # opened for the reopening is closed
@@ -355,15 +378,42 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
                     ++restart_ran;
                 }
                 # another thread of the process can open a descriptor on 0 or 1 while they are closed (qore#8533);
-                # when the simulated thread did not take descriptor 2, it closed neither of them, and they are still
-                # open on the null device that the child was started with
+                # when the simulated thread was not started (another thread held descriptor 2 at its check), it closed
+                # neither of them, and they are still open on the null device that the child was started with; when it
+                # was started, it closed them whatever number its open got
+                bool own_null = r."branch race-opened".toInt() == -1;
                 foreach int fd in ((0, 1)) {
-                    if (reopened(r, "record", fd, label, !ran)) {
+                    if (reopened(r, "record", fd, label, own_null)) {
                         assertEq("null", r{"is " + fd}, sprintf("%s: descriptor %d is reopened", label, fd));
                         assertEq("True", r{"inherited " + fd}, sprintf("%s: descriptor %d is inherited", label, fd));
                     }
                 }
                 if (ran) {
+                    assertEq("race", r."is 2", label + ": descriptor 2 is still the other thread's");
+                }
+                assertEq("none", r."branch next", label + ": no descriptor is left open");
+            }
+            # as restart, with descriptor 0 closed by the simulated thread: on the second check, descriptor 1 is found
+            # open and cannot be identified, as when another thread's descriptor on it is closed between the check and
+            # the fstat(): it is recorded as gone, never with the file of the first check (qore#8593)
+            {
+                string label = sprintf("branch gone/%s", mode);
+                hash<string, string> r = runChild("2", mode, "branch-gone");
+                assertEq("0", r."branch rc", label + ": the reopening succeeds");
+                if (raceRan(r, 2, label)) {
+                    # another thread of the process can take descriptor 0 between the simulated thread's close and the
+                    # open (qore#8533): the open then gets a number above 2, the descriptors are not checked again, and
+                    # descriptor 1 is identified once only
+                    if (r."record 0" != "reopened") {
+                        assertForeign(r."record 0", label + ": descriptor 0 was reopened, or another thread's");
+                        assertEq("1", r."branch gone-unused", label + ": descriptor 1 was identified once");
+                    } else {
+                        ++gone_ran;
+                        assertEq("-1", r."branch gone-unused", label + ": the second identification of 1 failed");
+                        assertEq("gone", r."record 1", label + ": descriptor 1 is recorded as gone, with no file");
+                        assertTrue(foreign(r."record 1"), label + ": a gone descriptor is another thread's");
+                        assertEq("open-other", r."record 2", label + ": descriptor 2 is the simulated thread's");
+                    }
                     assertEq("race", r."is 2", label + ": descriptor 2 is still the other thread's");
                 }
                 assertEq("none", r."branch next", label + ": no descriptor is left open");
@@ -383,6 +433,7 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
                 }
                 # the interrupted opens are made only for a descriptor that is reopened
                 if (any_reopened) {
+                    ++eintr_ran;
                     assertEq("0 0 -1", r."branch unused", label + ": the interruptions were met");
                 }
                 assertEq("none", r."branch next", label + ": no descriptor is left open");
@@ -396,6 +447,7 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
                 if (!reopened(r, "record", 1, label)) {
                     continue;
                 }
+                ++setfd_ran;
                 assertEq("-1", r."branch rc", label + ": the reopening fails");
                 assertEq("SANDBOX-STANDARD-DESCRIPTOR-ERROR", r."branch err", label + ": the error");
                 assertEq("True", r."branch inheritable-msg", label + ": the message names the failure");
@@ -406,6 +458,9 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
         }
         assertGt(0, race_ran, "branch race: the simulated thread took descriptor 0 in a run");
         assertGt(0, restart_ran, "branch restart: the simulated thread took descriptor 2 in a run");
+        assertGt(0, gone_ran, "branch gone: the simulated thread took descriptor 2 in a run");
+        assertGt(0, eintr_ran, "branch eintr: the interruptions were met in a run");
+        assertGt(0, setfd_ran, "branch setfd: the fault of close-on-exec was met in a run");
     }
 
     #! returns True if the thread that the debug plan simulates took descriptor \a fd, which the reopening found
@@ -422,8 +477,8 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
             return True;
         }
         if (opened == -1) {
-            assertEq("open-other", r{"record " + fd}, sprintf("%s: descriptor %d was found open on another "
-                "thread's file", label, fd));
+            assertForeign(r{"record " + fd}, sprintf("%s: descriptor %d was found open on another thread's file",
+                label, fd));
             assertEq(sprintf("0 0 %d", fd), r."branch unused", label + ": the simulated thread was not started");
         } else {
             assertGt(2, opened, sprintf("%s: the simulated thread's open got descriptor %d, or one above the "
@@ -433,8 +488,8 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
             # the reopening then reopened the number once that thread closed it, or found it open on that thread's
             # file and left it; either way the simulated thread's file is not on it
             *string state = r{"record " + fd};
-            assertTrue(state == "reopened" || state == "open-other", sprintf("%s: descriptor %d was reopened, or "
-                "found open on another thread's file: %y", label, fd, state));
+            assertTrue(state == "reopened" || foreign(state), sprintf("%s: descriptor %d was reopened, or found "
+                "open on another thread's file: %y", label, fd, state));
             if (state == "reopened") {
                 assertEq("null", r{"is " + fd}, sprintf("%s: descriptor %d is reopened", label, fd));
             } else {

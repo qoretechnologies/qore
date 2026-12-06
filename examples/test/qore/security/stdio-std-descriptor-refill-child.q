@@ -17,8 +17,8 @@
 # - cpp, cpp-xsink: as restricting, with the C++ API variants (debug builds)
 # - failure: the activation while reopening a standard descriptor fails, with the Qore API and both C++ API variants,
 #   then again without the failure (debug builds)
-# - branch-race, branch-restart, branch-eintr, branch-setfd: no activation; the reopening runs alone with a debug plan
-#   of a concurrent change of the descriptor table or of a fault (debug builds)
+# - branch-race, branch-restart, branch-eintr, branch-setfd, branch-gone: no activation; the reopening runs alone with a
+#   debug plan of a concurrent change of the descriptor table or of a fault (debug builds)
 # - unauthorized: the code of a sandboxed Program tries to replace the manager of another Program, which is refused
 # - transient: another thread of the host puts a file on the standard descriptor (which is not closed before), holds
 #   it across the activation of a restricting manager and closes it afterwards; the code of the Program then creates
@@ -196,7 +196,7 @@ if (run_ctx == "unauthorized") {
     p3 = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
     p3.setSandboxManager(new_manager());
 }
-# the file that another thread opens in the "branch-race" and "branch-restart" contexts
+# the file that another thread opens in the "branch-race", "branch-restart" and "branch-gone" contexts
 string race_path = out_path + ".race";
 {
     File rf();
@@ -241,6 +241,7 @@ list<string> sub run_branch(hash<auto> plan) {
         sprintf("branch inheritable-msg %y", (r.desc ?? "") =~ /inheritable/),
         sprintf("branch race-opened %d", r.race_opened_fd),
         sprintf("branch unused %d %d %d", r.getfd_eintr, r.open_eintr, r.race_fd),
+        sprintf("branch gone-unused %d", r.record_gone_fd),
     );
     # a descriptor that the reopening left open above the standard descriptors would be open on the null device,
     # which no other descriptor above them is now; the number of the host's next descriptor would not show it
@@ -285,6 +286,13 @@ try {
         # another thread takes descriptor 2 between its check and the open and closes descriptors 0 and 1
         case "branch-restart":
             lines += run_branch({"race_fd": 2, "race_path": race_path, "race_close_mask": 3});
+            break;
+        # another thread takes descriptor 2 between its check and the open and closes descriptor 0, so the descriptors
+        # are checked again; on the second check, descriptor 1 is found open but cannot be identified, as when another
+        # thread's descriptor on it is closed between the check and the fstat() (qore#8593)
+        case "branch-gone":
+            lines += run_branch({"race_fd": 2, "race_path": race_path, "race_close_mask": 1, "record_gone_fd": 1,
+                "record_gone_skip": 1});
             break;
         # the checks and the opens are interrupted
         case "branch-eintr":
