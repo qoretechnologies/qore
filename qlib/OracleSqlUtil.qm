@@ -93,7 +93,13 @@ module OracleSqlUtil {
     Keep concurrent schema and permission changes out of the migration window. Budget extra disk space
     for the interim table, its indexes, and the materialized view log.
 
+    A populated DATE, TIMESTAMP, or TIMESTAMP WITH TIME ZONE cannot be redefined to TIMESTAMP WITH
+    LOCAL TIME ZONE through this mapping. Oracle rejects the interim shape with ORA-42016. SqlUtil raises
+    @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED before returning a plan. The reverse directions support an
+    explicit zone. An Oracle DATE preserves its time of day to the second.
+
     @par Recovery after an interruption
+    A conversion error before cutover aborts the operation and removes its own interim table.
     The next alignment raises @c TIMESTAMP-ZONE-ALIGNMENT-RECOVERY if the reserved interim name still
     exists. Check the owner, both tables' definitions, and the operation in @c DBA_REDEFINITION_OBJECTS.
     If another session is migrating the table, allow it to finish. If an abandoned operation has started

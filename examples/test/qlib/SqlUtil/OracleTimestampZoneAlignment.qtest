@@ -20,12 +20,54 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
         addTestCase("populated Oracle timestamp changes require an explicit migration", \transitions());
         addTestCase("explicit source zone preserves data and dependent Oracle objects", \dependentObjects());
         addTestCase("unavailable online redefinition refuses before changing a populated column", \unsupportedTable());
-        addTestCase("failed conversion retains the source and is detected on the next alignment", \recovery());
+        addTestCase("failed conversion cleans up its own interim and a leftover blocks alignment", \recovery());
+        addTestCase("Oracle DATE preserves the local time of day across zoned migrations", \dateRoundTrip());
         set_return_value(main());
     }
 
     globalTearDown() {
         OracleRunSchema::teardown();
+    }
+
+    private dateRoundTrip() {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = "tz_date_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        ds.execRaw("create table " + name + " (id number primary key, stamp date, local_stamp timestamp(6) with local time zone)");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name);
+            ds.commit();
+        }
+        ds.execRaw("alter session set time_zone = '+00:00'");
+        OracleTable empty(migration, ds.getUserName() + "." + name);
+        list<auto> empty_sql = empty.getModifyColumnSql("stamp", {"native_type": "timestamp with local time zone", "size": 0},
+            True, {"timestamp_source_zones": {name: {"stamp": "+05:00"}}});
+        ds.execRaw("insert into " + name + " values(1, to_date('2026-07-14 02:15:43', 'YYYY-MM-DD HH24:MI:SS'), "
+            + "from_tz(timestamp '2026-07-14 02:15:43','+05:00'))");
+        ds.execRaw("insert into " + name + " values(2, null, null)");
+        ds.commit();
+        assertThrows("DBI:ORACLE:OCI-ERROR", "ORA-20004.*ORA-42016", \migration.execRaw(), (empty_sql[0],));
+        string interim = "QORE_TZ_" + SHA256(name.upr()).substr(0,22).upr();
+        assertEq(0, ds.selectRow("select count(*) n from user_objects where object_name=%v", interim).n);
+        foreach hash<auto> change in (({"col": "stamp", "type": "timestamp(3) with time zone", "zone": "+05:00",
+                "value": "2026-07-13 21:15:43"}, {"col": "stamp", "type": "date", "zone": "-04:00", "value": "2026-07-13 17:15:43"},
+                {"col": "local_stamp", "type": "date", "zone": "-04:00", "value": "2026-07-13 17:15:43"})) {
+            OracleTable table(migration, ds.getUserName() + "." + name);
+            hash<auto> field = change.type == "date" ? {"native_type": "date"}
+                : {"native_type": "timestamp with time zone", "size": 3};
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.*%s.*1 non-NULL", name, change.col),
+                \table.getModifyColumnSql(), (change.col, field));
+            map migration.execRaw($1), table.getModifyColumnSql(change.col, field, True,
+                {"timestamp_source_zones": {name: {change.col: change.zone}}});
+            assertEq(change.type.upr(), ds.selectRow("select data_type from user_tab_columns where "
+                + "table_name=upper(%v) and column_name=upper(%v)", name, change.col).data_type);
+            string value = change.type == "date" ? change.col : sprintf("sys_extract_utc(%s)", change.col);
+            assertEq(change.value, ds.selectRow("select to_char(" + value + ", 'YYYY-MM-DD HH24:MI:SS') as val from "
+                + name + " where id=1").val);
+            assertEq(1, ds.selectRow("select count(*) n from " + name + " where id=2 and " + change.col + " is null").n);
+        }
     }
 
     private dependentObjects() {
@@ -153,17 +195,7 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
         assertThrows("DBI:ORACLE:OCI-ERROR", "ORA-01878", \migration.execRaw(), (sql[0],));
         assertEq("2026-03-08 02:30", ds.selectRow("select to_char(stamp,'YYYY-MM-DD HH24:MI') v from " + name).v);
         OracleTable retry(migration, ds.getUserName() + "." + name);
-        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-RECOVERY", interim, \retry.getModifyColumnSql(), ("stamp", field, True, opt));
-        # START_REDEF_TABLE may have already cleaned up its own state after the mapping failed.
-        try {
-            migration.exec("begin sys.dbms_redefinition.abort_redef_table(%v,%v,%v); end;",
-                ds.getUserName().upr(), name.upr(), interim);
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.desc !~ /ORA-23540|ORA-42024/) {
-                rethrow;
-            }
-        }
-        ds.execRaw("drop table " + interim + " purge");
+        assertEq(0, ds.selectRow("select count(*) n from user_objects where object_name=%v", interim).n);
         opt.timestamp_source_zones{name}.stamp = "-05:00";
         map migration.execRaw($1), retry.getModifyColumnSql("stamp", field, True, opt);
         assertEq("2026-03-08 07:30", ds.selectRow("select to_char(sys_extract_utc(stamp),'YYYY-MM-DD HH24:MI') v from "
@@ -202,12 +234,18 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
                 {"col": "wall_date", "type": "timestamp(6) with local time zone"},
                 {"col": "wall_date", "type": "timestamp(6) with time zone"},
                 {"col": "local_stamp", "type": "date"}, {"col": "aware", "type": "date"},
+                {"col": "aware", "type": "timestamp(6) with local time zone"},
                 {"col": "aware", "type": "timestamp(6)"}, {"col": "local_stamp", "type": "timestamp(6)"})) {
             hash<auto> field = {"native_type": change.type};
             string reason = sprintf("%s.*%s.*1 non-NULL", name, change.col);
             assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", reason, \live.getModifyColumnSql(), (change.col, field));
-            assertEq(1, live.getModifyColumnSql(change.col, field, True,
-                {"timestamp_source_zones": {name: {change.col: "America/New_York"}}}).size());
+            hash<auto> options = {"timestamp_source_zones": {name: {change.col: "America/New_York"}}};
+            if (change.type.endsWith("with local time zone")) {
+                assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", reason + ".*ORA-42016",
+                    \live.getModifyColumnSql(), (change.col, field, True, options));
+            } else {
+                assertEq(1, live.getModifyColumnSql(change.col, field, True, options).size());
+            }
         }
         # A regional spring-forward gap needs the recorded offset, as in the staged migration guide.
         ds.execRaw("update " + name + " set plain = timestamp '2026-03-08 02:30:00'");

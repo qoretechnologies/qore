@@ -770,14 +770,19 @@ public class OracleColumn inherits SqlUtil::AbstractColumn {
             return True;
         }
         return timestampHasZone() && cast<OracleColumn>(target).timestampHasZone()
-            && (native_type =~ / with local time zone$/i) != (target.native_type =~ / with local time zone$/i);
+            && (native_type =~ /\s+with\s+local\s+time\s+zone\s*$/i) != (target.native_type =~ /\s+with\s+local\s+time\s+zone\s*$/i);
     }
 
-    private bool supportsTimestampSourceZone(AbstractTable t, string zone) {
+    private bool supportsTimestampSourceZone(AbstractTable t, AbstractColumn target, string zone) {
         OracleTable table = t;
         if (table.inDb() || table.checkExistence()) {
             int rows = countTimestampValues(t);
             if (rows) {
+                if (target.native_type =~ /\s+with\s+local\s+time\s+zone\s*$/i) {
+                    throw "TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", sprintf("%s.%s has %d non-NULL timestamp row(s); "
+                        + "%s to %s: Oracle rejects the interim column mapping (ORA-42016); see the Oracle manual "
+                        + "timestamp migration", table.getSqlName(), name, rows, native_type, target.native_type);
+                }
                 table.checkTimestampRedefinition(name, rows);
             }
         }
@@ -810,6 +815,10 @@ public class OracleColumn inherits SqlUtil::AbstractColumn {
     string getNativeTypeString() {
         if (char_used) {
             return sprintf("%s(%d char)", native_type, size);
+        }
+        if (native_type =~ /^timestamp( with (local )?time zone)?$/i) {
+            # Oracle places fractional precision before the time-zone qualifier.
+            return sprintf("timestamp(%d)%s", size, native_type.substr(9));
         }
         return AbstractColumn::getNativeTypeString();
     }
@@ -3140,9 +3149,9 @@ public class OracleTable inherits SqlUtil::AbstractTable {
                 "default_size": AbstractColumn::DefaultVarcharSize,
             },
             "date": ("qore": Type::Date,),
-            "timestamp": ("qore": Type::Date, "size": SZ_OPT, "size_range": (0, 9)),
-            "timestamp with time zone": ("qore": Type::Date, "size": SZ_OPT, "size_range": (0, 9)),
-            "timestamp with local time zone": ("qore": Type::Date, "size": SZ_OPT, "size_range": (0, 9)),
+            "timestamp": ("qore": Type::Date, "size": SZ_OPT, "size_range": (0, 9), "default_size": 6),
+            "timestamp with time zone": ("qore": Type::Date, "size": SZ_OPT, "size_range": (0, 9), "default_size": 6),
+            "timestamp with local time zone": ("qore": Type::Date, "size": SZ_OPT, "size_range": (0, 9), "default_size": 6),
             "interval year to month": ("qore": Type::Date,),
             "interval day to second": ("qore": Type::Date,),
             "timestamp(0)": ("qore": Type::Date,),
@@ -4761,9 +4770,11 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         string original = getSqlName();
         string interim = timestampInterimTable();
         string shadow = oracle_get_sql_identifier(schema) + "." + interim;
+        # Oracle DATE carries hours, minutes and seconds. FROM_TZ takes an unzoned TIMESTAMP.
+        string wall_time = source_type.lwr() == "date" ? sprintf("cast(%s as timestamp(0))", column) : column;
         string value = source_zoned
             ? sprintf("(%s at time zone %s)", column, getSqlValue(zone))
-            : sprintf("from_tz(%s,%s)", column, getSqlValue(zone));
+            : sprintf("from_tz(%s,%s)", wall_time, getSqlValue(zone));
         string conversion = sprintf("cast(%s as %s)", value, target_type);
         # Oracle folds unquoted identifiers to upper case and preserves the spelling between delimiters.
         string catalog_column = column.startsWith("\"") ? column.substr(1, column.size() - 2) : column.upr();
@@ -4781,6 +4792,10 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     mode_ pls_integer;
     errors pls_integer;
     found_target boolean := false;
+    created_interim boolean := false;
+    attempted_start boolean := false;
+    attempted_finish boolean := false;
+    failure varchar2(1024);
 begin
     select case when count(*)=0 then sys.dbms_redefinition.cons_use_rowid
            else sys.dbms_redefinition.cons_use_pk end into mode_
@@ -4814,7 +4829,9 @@ begin
     end;
     sys.dbms_metadata.close(h);
     execute immediate ddl;
+    created_interim := true;
     execute immediate %s;
+    attempted_start := true;
     sys.dbms_redefinition.start_redef_table(own,src,tmp,mapping,mode_);
     sys.dbms_redefinition.copy_table_dependents(own,src,tmp,num_errors=>errors,copy_statistics=>true,copy_mvlog=>true);
     if errors <> 0 then raise_application_error(-20001,'Oracle could not copy every table dependency'); end if;
@@ -4827,6 +4844,7 @@ begin
         execute immediate 'comment on column ' || %s || '.' || sys.dbms_assert.enquote_name(r.column_name,false)
             || ' is ' || chr(39) || replace(r.comments,chr(39),chr(39)||chr(39)) || chr(39);
     end loop;
+    attempted_finish := true;
     sys.dbms_redefinition.finish_redef_table(own,src,tmp);
     -- Oracle leaves disabled copies of inbound foreign keys pointing at the old primary key.
     -- An enabled reference still pointing there requires inspection before cleanup.
@@ -4835,10 +4853,36 @@ begin
       where pk.owner=own and pk.table_name=tmp and fk.status='ENABLED' and fk.constraint_type='R';
     if errors <> 0 then raise_application_error(-20003,'Enabled reference to interim table after switch'); end if;
     execute immediate %s;
+exception when others then
+    -- Clean up only the object created by this invocation and only before a possible cutover.
+    if created_interim and not attempted_finish then
+        failure := substr(sqlerrm,1,1000);
+        begin
+            if attempted_start then
+                begin
+                    sys.dbms_redefinition.abort_redef_table(own,src,tmp);
+                exception when others then
+                    if sqlcode not in (-23540,-42024) then raise; end if;
+                end;
+            end if;
+            execute immediate %s;
+        exception when others then
+            raise_application_error(-20005,substrb(failure || '; cleanup of ' || own || '.' || tmp ||
+                ' failed: ' || sqlerrm,1,1800),true);
+        end;
+    end if;
+    raise;
 end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
             getSqlValue(catalog_column), getSqlValue(source_type.upr()), getSqlValue(conversion),
             getSqlValue(sprintf("alter table %s modify (%s %s)", shadow, column, target_type)),
-            getSqlValue(shadow), getSqlValue(shadow), getSqlValue("drop table " + shadow + " cascade constraints purge"));
+            getSqlValue(shadow), getSqlValue(shadow), getSqlValue("drop table " + shadow + " cascade constraints purge"),
+            getSqlValue("drop table " + shadow + " purge"));
+
+        if (target_type =~ /\s+with\s+local\s+time\s+zone\s*$/i) {
+            string reason = sprintf("%s.%s: %s to %s: Oracle rejects the interim column mapping (ORA-42016)",
+                original, column, source_type, target_type);
+            redefine = sprintf("begin raise_application_error(-20004,%s); end;", getSqlValue(reason));
+        }
 
         # An empty column needs no package privilege. Compile the privileged branch only when it will run.
         return sprintf("declare n number; begin select count(*) into n from %s where %s is not null and rownum=1; "

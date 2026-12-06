@@ -10389,6 +10389,11 @@ list l = col.getModifySql(t, newcol);
             return False;
         }
 
+        #! Target-aware support check for drivers whose online migration supports only certain destination types
+        private bool supportsTimestampSourceZone(AbstractTable t, AbstractColumn target, string zone) {
+            return supportsTimestampSourceZone(t, zone);
+        }
+
         #! True for a change between a wall clock and a timestamp representing an instant
         bool changesTimestampZone(AbstractColumn target) {
             *bool old_zone = timestampHasZone();
@@ -10409,7 +10414,7 @@ list l = col.getModifySql(t, newcol);
                     throw "TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.%s requires a nonempty source zone (UTC, an IANA region, or a signed HH:MM offset)",
                         target_table, target.name);
                 }
-                if (supportsTimestampSourceZone(t, zone)) {
+                if (supportsTimestampSourceZone(t, target, zone)) {
                     return;
                 }
             }
