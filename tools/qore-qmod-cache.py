@@ -204,6 +204,10 @@ def file_record(path):
 # the depth of the links and directories that content_record() follows at most
 CONTENT_RECORD_MAX_DEPTH = 100
 
+# the number of files, directories and links that the content of the compile hook's dependencies of one module may
+# have at most (each real path is read once)
+CONTENT_RECORD_MAX_ENTRIES = 100000
+
 
 def canonical_entry(path):
     """The path of a directory entry with the directories that contain it resolved, but not the entry itself: the
@@ -211,39 +215,92 @@ def canonical_entry(path):
     return os.path.join(os.path.realpath(os.path.dirname(path) or "."), os.path.basename(path))
 
 
-def content_record(path, seen=frozenset(), depth=0):
-    """The content of a file that the build reads, for a key: as file_record(), but a symbolic link is followed
-    (qore#8654)
-
-    A link is recorded by its target and by the content behind it, and a directory by the name and content of each of
-    its entries, links followed; a link to a directory that contains it, or to a link that leads back to it, is
-    recorded as CYCLE, and a file that is neither a regular file nor a directory (a FIFO or a device, which could block
-    or never end) by its type only.  For the dependencies of the compile hook (QORE_QMOD_COMPILE_DEPENDS), such as a
-    versioned jar behind a link (foo.jar -> foo-1.2.jar), which make and ninja follow too.  @p seen are the real paths
-    of the directories that contain @p path and the locations of the links that lead to it; a CacheError (the module
-    is compiled without the cache) beyond CONTENT_RECORD_MAX_DEPTH links and directories.
-    """
-    if depth > CONTENT_RECORD_MAX_DEPTH:
-        raise CacheError("'%s' is nested more than %d links and directories deep" % (path, CONTENT_RECORD_MAX_DEPTH))
+def stat_signature(path):
+    """What a change of a file, directory or link at @p path changes (not following a link): None if it is missing"""
     try:
         st = os.lstat(path)
     except FileNotFoundError:
-        return "MISSING"
+        return None
+    sig = [st.st_mode, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns]
     if stat.S_ISLNK(st.st_mode):
-        target = os.readlink(path)
-        resolved = os.path.join(os.path.dirname(path), target)
-        if canonical_entry(resolved) in seen or os.path.realpath(resolved) in seen:
-            return ["LINK", target, "CYCLE"]
-        return ["LINK", target, content_record(resolved, seen | {canonical_entry(path)}, depth + 1)]
-    if stat.S_ISDIR(st.st_mode):
-        seen = seen | {os.path.realpath(path)}
-        entries = []
-        for name in sorted(os.listdir(path)):
-            entries.append([name, content_record(os.path.join(path, name), seen, depth + 1)])
-        return ["DIR", digest_items(entries)]
-    if not stat.S_ISREG(st.st_mode):
-        return "SPECIAL:%o" % stat.S_IFMT(st.st_mode)
-    return sha256_file(path)
+        sig.append(os.readlink(path))
+    return sig
+
+
+class ContentRecorder:
+    """Records the content of the files that the compile hook's dependencies give, for a key (qore#8654)
+
+    Each real path is read once per recorder, so that a directory reached through several links is not read again
+    (nested aliases would otherwise be read an exponential number of times); the paths that a record read and their
+    status are kept, so that a change made while the module was compiled is found afterwards (unchanged()).
+    """
+
+    def __init__(self):
+        # the records by the real path of a file or directory
+        self.memo = {}
+        # the number of files, directories and links read
+        self.entries = 0
+        # the status of each path read (stat_signature())
+        self.stats = {}
+
+    def record(self, path, seen=frozenset(), depth=0):
+        """The content of a file that the build reads, for a key: as file_record(), but a symbolic link is followed
+
+        A link is recorded by its target and by the content behind it, and a directory by the name and content of
+        each of its entries, links followed; a link to a directory that contains it, or to a link that leads back to
+        it, is recorded as CYCLE, and a file that is neither a regular file nor a directory (a FIFO or a device, which
+        could block or never end) by its type only.  For the dependencies of the compile hook
+        (QORE_QMOD_COMPILE_DEPENDS), such as a versioned jar behind a link (foo.jar -> foo-1.2.jar), which make and
+        ninja follow too.  @p seen are the real paths of the directories that contain @p path and the locations of
+        the links that lead to it; a CacheError (the module is compiled without the cache) beyond
+        CONTENT_RECORD_MAX_DEPTH links and directories deep, or beyond CONTENT_RECORD_MAX_ENTRIES entries.
+        """
+        if depth > CONTENT_RECORD_MAX_DEPTH:
+            raise CacheError("'%s' is nested more than %d links and directories deep"
+                             % (path, CONTENT_RECORD_MAX_DEPTH))
+        self.entries += 1
+        if self.entries > CONTENT_RECORD_MAX_ENTRIES:
+            raise CacheError("the compile dependencies have more than %d files, directories and links"
+                             % CONTENT_RECORD_MAX_ENTRIES)
+        sig = stat_signature(path)
+        self.stats[path] = sig
+        if sig is None:
+            return "MISSING"
+        mode = sig[0]
+        if stat.S_ISLNK(mode):
+            target = sig[-1]
+            resolved = os.path.join(os.path.dirname(path), target)
+            if canonical_entry(resolved) in seen or os.path.realpath(resolved) in seen:
+                return ["LINK", target, "CYCLE"]
+            return ["LINK", target, self.record(resolved, seen | {canonical_entry(path)}, depth + 1)]
+        real = os.path.realpath(path)
+        rec = self.memo.get(real)
+        if rec is not None:
+            return rec
+        if stat.S_ISDIR(mode):
+            seen = seen | {real}
+            entries = []
+            for name in sorted(os.listdir(path)):
+                entries.append([name, self.record(os.path.join(path, name), seen, depth + 1)])
+            rec = ["DIR", digest_items(entries)]
+        elif not stat.S_ISREG(mode):
+            rec = "SPECIAL:%o" % stat.S_IFMT(mode)
+        else:
+            rec = sha256_file(path)
+        self.memo[real] = rec
+        return rec
+
+    def unchanged(self):
+        """Raises CacheError if a path that a record read has changed since (a dependency rewritten while the module
+        was compiled is no stable input)"""
+        for path, sig in self.stats.items():
+            if stat_signature(path) != sig:
+                raise CacheError("compile dependency '%s' changed while the module was compiled" % path)
+
+
+def content_record(path):
+    """The content of a file that the build reads, for a key (ContentRecorder.record())"""
+    return ContentRecorder().record(path)
 
 
 def tree_digest(root, exclude=None):
@@ -740,10 +797,10 @@ def is_module_artifact(path):
     return path.endswith(".qmod")
 
 
-def own_sources_digest(source_root, extra_sources, content_sources=()):
+def own_sources_digest(source_root, extra_sources, content_sources=(), recorder=None):
     """The content of a module's own sources: a module directory as a whole (but not the qmods linked into it), or a
     single-file module, the sources the build lists for it, and the files of the compile hook (@p content_sources,
-    with links followed: content_record())"""
+    with links followed, recorded with @p recorder, a ContentRecorder, or a new one)"""
     if os.path.isdir(source_root):
         own = tree_digest(source_root, lambda rel: is_module_artifact(rel) or ".qmod." in os.path.basename(rel))
     else:
@@ -752,19 +809,21 @@ def own_sources_digest(source_root, extra_sources, content_sources=()):
     items = [["root", source_root, own], ["sources", extra]]
     # (only with the hook, so that the keys of modules without it stay as they were)
     if content_sources:
-        items.append(["content", [[p, content_record(p)] for p in sorted(set(content_sources))]])
+        recorder = recorder or ContentRecorder()
+        items.append(["content", [[p, recorder.record(p)] for p in sorted(set(content_sources))]])
     return digest_items(items)
 
 
-def base_key(context_digest, argv, cwd, env, source_root, extra_sources, key_names=(), content_sources=()):
-    """The key of the inputs known before a module is compiled"""
+def base_key(context_digest, argv, cwd, env, source_root, extra_sources, key_names=(), content_sources=(),
+             recorder=None):
+    """The key of the inputs known before a module is compiled (@p recorder: see own_sources_digest())"""
     return digest_items([
         ["schema", SCHEMA],
         ["context", context_digest],
         ["argv", list(argv)],
         ["cwd", cwd],
         ["env", key_environment(env, key_names)],
-        ["own", own_sources_digest(source_root, extra_sources, content_sources)],
+        ["own", own_sources_digest(source_root, extra_sources, content_sources, recorder)],
     ])
 
 
@@ -1722,6 +1781,27 @@ def audit_selected(key, setting):
     return value < rate
 
 
+def resolve_content_path(path, source_dir, binary_dir):
+    """The file of a compile dependency of the compile hook (--source-content), as CMake takes it (qore#8654)
+
+    An absolute path is taken as it is; a relative one, which a generator expression of QORE_QMOD_COMPILE_DEPENDS can
+    give (the macro resolves the other entries), is the file in the current source directory of the module if it
+    exists there, otherwise the one in the current binary directory, as CMake resolves a relative DEPENDS entry; an
+    empty one, or a relative one without the directories, raises CacheError (the module is compiled without the
+    cache), as it would name the working directory of the rule.
+    """
+    if not path:
+        raise CacheError("a compile dependency is empty")
+    if os.path.isabs(path):
+        return os.path.abspath(path)
+    if not source_dir or not binary_dir:
+        raise CacheError("compile dependency '%s' is relative, and no directories are given to resolve it in" % path)
+    candidate = os.path.join(source_dir, path)
+    if os.path.exists(candidate):
+        return os.path.abspath(candidate)
+    return os.path.abspath(os.path.join(binary_dir, path))
+
+
 class Module:
     """One module compile: the qcc command and everything the cache knows about it"""
 
@@ -1733,7 +1813,10 @@ class Module:
         self.source_root = os.path.abspath(args.source_root)
         self.build_dir = os.path.abspath(args.build_dir)
         self.extra = [os.path.abspath(p) for p in args.source]
-        self.content = [os.path.abspath(p) for p in args.source_content]
+        self.content = [resolve_content_path(p, args.source_content_dir, args.source_content_binary_dir)
+                        for p in args.source_content]
+        # the content of the compile dependencies, and the status of the paths read for it, which describe() checks
+        self.recorder = ContentRecorder()
         self.key_names = frozenset(args.key_env)
         self.out, self.depfile = parse_qcc_argv(self.argv)
         if os.path.basename(self.out) != self.name + ".qmod":
@@ -1755,7 +1838,7 @@ class Module:
         if self.signer and not self.sign_after_build:
             self.readonly = True
         self.base = base_key(self.context["digest"], self.argv, self.cwd, env, self.source_root, self.extra,
-                             self.key_names, self.content)
+                             self.key_names, self.content, self.recorder)
 
     def files(self):
         return {"": self.out, ".d": self.out + ".d", ".d.fingerprints": self.out + ".d.fingerprints",
@@ -1926,6 +2009,8 @@ class Module:
                 raise CacheError("source '%s' has gone" % path)
             if st.st_size != size or st.st_mtime_ns != mtime_ns:
                 raise CacheError("source '%s' changed while the module was compiled" % path)
+        # and each compile dependency as it was keyed
+        self.recorder.unchanged()
         includes = module_include_files(self.source_root, deps)
         check_no_module_path_directives(self.source_root, deps)
         records = classify_dependencies(self.build_dir, self.source_root, deps, set(includes))
@@ -2625,7 +2710,13 @@ def main(argv=None):
     e.add_argument("--source-root", required=True)
     e.add_argument("--source", action="append", default=[])
     e.add_argument("--source-content", action="append", default=[], metavar="PATH",
-                   help="a file that the compile reads, keyed by its content with symbolic links followed")
+                   help="a file that the compile reads, keyed by its content with symbolic links followed; a "
+                        "relative one is resolved in --source-content-dir if it exists there, else in "
+                        "--source-content-binary-dir")
+    e.add_argument("--source-content-dir", metavar="DIR",
+                   help="the current source directory of the module, for a relative --source-content")
+    e.add_argument("--source-content-binary-dir", metavar="DIR",
+                   help="the current binary directory of the module, for a relative --source-content")
     e.add_argument("--key-env", action="append", default=[], metavar="NAME",
                    help="an environment variable that is part of the module's key whatever its name")
     e.add_argument("--read-cache-dir", action="append", default=[],

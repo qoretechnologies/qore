@@ -970,6 +970,107 @@ class KeyTest(unittest.TestCase):
         (self.dir / "loop-b").symlink_to("loop-a")
         self.assertEqual(["LINK", "loop-b", ["LINK", "loop-a", "CYCLE"]], qc.content_record(str(self.dir / "loop-a")))
 
+    def test_compile_dependency_shared_directories(self):
+        """A directory reached through several links is read once per key (qore#8654): nested aliases are not read an
+        exponential number of times, and the record still changes with the file at the bottom"""
+        levels = 18
+        dirs = [self.dir / ("dag-%02d" % i) for i in range(levels + 1)]
+        for d in dirs:
+            d.mkdir()
+        for upper, lower in zip(dirs, dirs[1:]):
+            (upper / "a").symlink_to(lower)
+            (upper / "b").symlink_to(lower)
+        leaf = dirs[-1] / "leaf.jar"
+        leaf.write_text("1")
+        start = time.monotonic()
+        recorder = qc.ContentRecorder()
+        rec = recorder.record(str(dirs[0]))
+        elapsed = time.monotonic() - start
+        # 2^18 = 262144 reads without the memo; one per real path with it
+        self.assertLess(recorder.entries, 4 * (levels + 1) + 10)
+        self.assertLess(elapsed, 5.0)
+        self.assertEqual(rec, qc.content_record(str(dirs[0])))
+        leaf.write_text("2")
+        self.assertNotEqual(rec, qc.content_record(str(dirs[0])))
+
+    def test_compile_dependency_entry_cap(self):
+        """Dependencies with more entries than CONTENT_RECORD_MAX_ENTRIES are not keyed: the module is compiled
+        without the cache (qore#8654)"""
+        d = self.dir / "many"
+        d.mkdir()
+        for i in range(20):
+            (d / ("f%02d.jar" % i)).write_text(str(i))
+        saved = qc.CONTENT_RECORD_MAX_ENTRIES
+        qc.CONTENT_RECORD_MAX_ENTRIES = 10
+        try:
+            with self.assertRaises(qc.CacheError):
+                qc.content_record(str(d))
+        finally:
+            qc.CONTENT_RECORD_MAX_ENTRIES = saved
+        qc.content_record(str(d))
+
+    def test_compile_dependency_changed_after_key(self):
+        """The paths that a key's record of the compile dependencies read are checked again after the compile
+        (qore#8654): a file rewritten, a link retargeted or a file added to a directory since is found"""
+        jar = self.dir / "dep.jar"
+        jar.write_text("1")
+        other = self.dir / "other.jar"
+        other.write_text("2")
+        link = self.dir / "dep-link.jar"
+        link.symlink_to(jar.name)
+        d = self.dir / "dep-dir"
+        d.mkdir()
+        (d / "in.jar").write_text("3")
+        recorder = qc.ContentRecorder()
+        for p in (link, d, self.dir / "missing.jar"):
+            recorder.record(str(p))
+        recorder.unchanged()
+
+        def changed(make, undo=None):
+            make()
+            try:
+                with self.assertRaises(qc.CacheError):
+                    recorder.unchanged()
+            finally:
+                if undo:
+                    undo()
+            if undo:
+                recorder.unchanged()
+
+        def restore_times(path):
+            st = path.stat()
+            return lambda: os.utime(str(path), ns=(st.st_atime_ns, st.st_mtime_ns))
+
+        def retarget(target):
+            link.unlink()
+            link.symlink_to(target)
+
+        jar_times = restore_times(jar)
+        changed(lambda: jar.write_text("1x"), lambda: (jar.write_text("1"), jar_times()))
+        missing = self.dir / "missing.jar"
+        changed(lambda: missing.write_text("now"), missing.unlink)
+        dir_times = restore_times(d)
+        changed(lambda: (d / "new.jar").write_text("4"), lambda: ((d / "new.jar").unlink(), dir_times()))
+        # (a link made again is a change, even with the same target)
+        changed(lambda: retarget(other.name))
+
+    def test_relative_content_path(self):
+        """A relative compile dependency, which a generator expression can give, is the file in the source directory
+        if it exists there, otherwise the one in the binary directory, as CMake takes it; an empty one is refused
+        (qore#8654)"""
+        src = self.dir / "src"
+        bld = self.dir / "bld"
+        src.mkdir()
+        bld.mkdir()
+        (src / "s.jar").write_text("s")
+        self.assertEqual(str(src / "s.jar"), qc.resolve_content_path("s.jar", str(src), str(bld)))
+        self.assertEqual(str(bld / "g.jar"), qc.resolve_content_path("g.jar", str(src), str(bld)))
+        self.assertEqual("/abs/a.jar", qc.resolve_content_path("/abs/a.jar", str(src), str(bld)))
+        self.assertEqual("/abs/a.jar", qc.resolve_content_path("/abs/a.jar", None, None))
+        for bad in (("", str(src), str(bld)), ("rel.jar", None, None), ("rel.jar", str(src), None)):
+            with self.assertRaises(qc.CacheError):
+                qc.resolve_content_path(*bad)
+
     def test_split_module_sources(self):
         k = self.key(root=self.split)
         (self.split / "A.qc").write_text("class A { int x; }\n")
@@ -1131,6 +1232,10 @@ out = Path(args[args.index("-o") + 1])
 depfile = Path(next(a for a in args if a.startswith("--depfile=")).split("=", 1)[1])
 src = Path(args[args.index("-m") + 1])
 qlib = here / "qlib"
+# a file that the compile rewrites, as a dependency changed while the module is compiled (qore#8654)
+if os.environ.get("QMOD_TEST_REWRITE"):
+    with open(os.environ["QMOD_TEST_REWRITE"], "a") as f:
+        f.write("rewritten during the compile\n")
 def sources(p):
     return sorted(p.glob("*.q[mc]")) if p.is_dir() else [p]
 def module_path(name):
@@ -1348,14 +1453,16 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         log = self.source / "compiles.log"
         return log.read_text().splitlines() if log.exists() else []
 
-    def build_all(self, fresh=True, env=None, expect_rc=0, cache=None, read_dirs=None, target=None):
-        """Builds every module (in a new build tree with @p fresh) and returns the modules qcc compiled"""
+    def build_all(self, fresh=True, env=None, expect_rc=0, cache=None, read_dirs=None, target=None,
+                  generator="Unix Makefiles", cmake_args=()):
+        """Builds every module (in a new build tree with @p fresh, generated with @p generator and configured with
+        @p cmake_args too) and returns the modules qcc compiled"""
         if fresh:
             shutil.rmtree(self.build, ignore_errors=True)
-            res = subprocess.run([CMAKE, "-G", "Unix Makefiles", "-S", str(self.source), "-B", str(self.build),
+            res = subprocess.run([CMAKE, "-G", generator, "-S", str(self.source), "-B", str(self.build),
                                   "-DQORE_QMOD_CACHE_DIR=%s" % (cache or self.cache),
                                   "-DQORE_QMOD_CACHE_READ_DIRS=%s" % ";".join(str(d) for d in read_dirs or []),
-                                  "-DPython3_EXECUTABLE=%s" % sys.executable],
+                                  "-DPython3_EXECUTABLE=%s" % sys.executable] + list(cmake_args),
                                  capture_output=True, text=True, timeout=120, env=hermetic_env())
             self.assertEqual(0, res.returncode, res.stdout + res.stderr)
         before = len(self.compiles())
@@ -1582,6 +1689,145 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         self.assertTrue(all(("--source-content=%s" % rel.as_posix()) in line for line in launcher), launcher)
         self.assertTrue(all(("--source-content=%s" % (self.build / "gen.jar").as_posix()) in line
                             for line in launcher), launcher)
+
+    def generators(self):
+        """The generators that the tests of generator expressions run with: Makefiles, and Ninja if available"""
+        return ["Unix Makefiles"] + (["Ninja"] if shutil.which("ninja") else [])
+
+    def launcher_lines(self):
+        """The lines of the generated build files that run the cache tool with compile dependencies"""
+        files = list((self.build / "CMakeFiles").rglob("build.make")) + list(self.build.glob("*.ninja"))
+        return [line for f in files for line in f.read_text().splitlines() if "--source-content-dir=" in line]
+
+    def run_genex_case(self, case):
+        """Runs @p case (a callable taking the generator and a function that builds with it) with each generator,
+        each with a cache of its own and the Debug configuration"""
+        for gen in self.generators():
+            with self.subTest(generator=gen):
+                cache = self.root / ("cache-" + gen.replace(" ", "-"))
+
+                def build(fresh=True, expect_rc=0):
+                    return self.build_all(fresh=fresh, cache=cache, generator=gen, expect_rc=expect_rc,
+                                          cmake_args=["-DCMAKE_BUILD_TYPE=Debug"])
+                # (the content that a case writes names the generator, so that it differs from what the case wrote
+                # with another generator, which the cold build of this one stores)
+                case(build, gen)
+
+    def test_compile_hook_relative_generator_expression(self):
+        """A generator expression of QORE_QMOD_COMPILE_DEPENDS_<name> that gives a relative path is keyed by the file
+        that CMake takes for it, the one in the current source directory (qore#8654), not one in the working
+        directory of the rule: a change to it compiles the module again, in a new build tree and in the same one"""
+        rel = self.source / "relg.jar"
+        rel.write_text("relg 0\n")
+        (self.source / "hook.cmake").write_text('set(QORE_QMOD_COMPILE_DEPENDS_Other "$<1:relg.jar>")\n')
+
+        def case(build, gen):
+            build()
+            self.assertEqual([], build(), self.output)
+            self.assertEqual("hit", self.origins()["Other"])
+            for i, fresh in ((1, True), (2, False)):
+                rel.write_text("relg %d %s\n" % (i, gen))
+                self.assertEqual(["Other"], build(fresh=fresh))
+                self.assertEqual("miss", self.origins()["Other"])
+        self.run_genex_case(case)
+
+    def test_compile_hook_list_generator_expression(self):
+        """A generator expression of QORE_QMOD_COMPILE_DEPENDS_<name> that gives a list is keyed by each file of the
+        list (qore#8654): the build does not fail, and a change to any of them compiles the module again"""
+        a = self.root / "a.jar"
+        b = self.root / "b.jar"
+        a.write_text("a 0\n")
+        b.write_text("b 0\n")
+        (self.source / "hook.cmake").write_text(
+            'add_custom_target(jars)\n'
+            'set_property(TARGET jars PROPERTY JARS "%s;%s")\n'
+            'set(QORE_QMOD_COMPILE_DEPENDS_Other "$<TARGET_PROPERTY:jars,JARS>")\n' % (a.as_posix(), b.as_posix()))
+
+        def case(build, gen):
+            build()
+            self.assertEqual([], build(), self.output)
+            self.assertEqual("hit", self.origins()["Other"])
+            lines = self.launcher_lines()
+            self.assertTrue(lines)
+            for line in lines:
+                self.assertIn("--source-content=%s" % a.as_posix(), line)
+                self.assertIn("--source-content=%s" % b.as_posix(), line)
+            for i, (f, fresh) in enumerate(((b, True), (a, False), (b, False))):
+                f.write_text("%s %d %s\n" % (f.name, i + 1, gen))
+                self.assertEqual(["Other"], build(fresh=fresh))
+                self.assertEqual("miss", self.origins()["Other"])
+        self.run_genex_case(case)
+
+    def test_compile_hook_empty_generator_expression(self):
+        """A generator expression of QORE_QMOD_COMPILE_DEPENDS_<name> that gives nothing in the configuration adds
+        nothing to the key (qore#8654): not the working directory of the rule, which would key the module by the
+        other qmods of its directory, so that a new build tree is supplied from the cache"""
+        x = self.root / "x.jar"
+        x.write_text("x 0\n")
+        (self.source / "hook.cmake").write_text(
+            'set(QORE_QMOD_COMPILE_DEPENDS_Other "$<$<CONFIG:NoSuchConfig>:%s>")\n' % x.as_posix())
+
+        def case(build, gen):
+            build()
+            self.assertEqual("miss", self.origins()["Other"])
+            for _ in range(2):
+                self.assertEqual([], build(), self.output)
+                self.assertEqual("hit", self.origins()["Other"])
+            lines = self.launcher_lines()
+            self.assertTrue(lines)
+            for line in lines:
+                self.assertNotIn("--source-content=", line)
+            # the file is no dependency in this configuration, for CMake as for the key
+            x.write_text("x 1 %s\n" % gen)
+            self.assertEqual([], build(), self.output)
+            self.assertEqual("hit", self.origins()["Other"])
+        self.run_genex_case(case)
+
+    def test_compile_hook_config_generator_expression(self):
+        """A generator expression of QORE_QMOD_COMPILE_DEPENDS_<name> that gives a relative path in the configuration
+        is keyed by the file that CMake takes for it, the one in the current source directory (qore#8654)"""
+        y = self.source / "y.jar"
+        y.write_text("y 0\n")
+        (self.source / "hook.cmake").write_text('set(QORE_QMOD_COMPILE_DEPENDS_Other "$<$<CONFIG:Debug>:y.jar>")\n')
+
+        def case(build, gen):
+            build()
+            self.assertEqual([], build(), self.output)
+            self.assertEqual("hit", self.origins()["Other"])
+            for i, fresh in ((1, True), (2, False)):
+                y.write_text("y %d %s\n" % (i, gen))
+                self.assertEqual(["Other"], build(fresh=fresh))
+                self.assertEqual("miss", self.origins()["Other"])
+        self.run_genex_case(case)
+
+    def test_compile_hook_dependency_changed_during_compile(self):
+        """A compile dependency that changes while the module is compiled is no stable input (qore#8654): the module
+        is not stored in the cache, as it was compiled with content that its key does not record"""
+        jar = self.root / "during.jar"
+        jar.write_text("during 0\n")
+        (self.source / "hook.cmake").write_text(
+            'set(QORE_QMOD_COMPILE_ENV_Other "QMOD_TEST_REWRITE=%s")\n'
+            'set(QORE_QMOD_COMPILE_DEPENDS_Other "%s")\n' % (jar.as_posix(), jar.as_posix()))
+        self.assertEqual(["Base", "Mid", "Other", "Top"], self.build_all())
+        self.assertIn("changed while the module was compiled", self.output)
+        self.assertIn("rewritten during the compile", jar.read_text())
+        names = sorted(json.loads(e.read_text())["name"] for e in self.entries())
+        self.assertEqual(["Base", "Mid", "Top"], names)
+
+    def test_compile_hook_dependency_and_requiring_modules(self):
+        """A compile dependency of one module (QORE_QMOD_COMPILE_DEPENDS_<name>) and the modules that require it
+        (qore#8654): a change to it compiles the module again; in the same build tree, a module that requires it is
+        compiled again only if its qmod changed, as for any change to the module; with the cache, the entries of the
+        modules that require it are keyed by its inputs, so a new build tree compiles them again too"""
+        jar = self.root / "base.jar"
+        jar.write_text("base 0\n")
+        (self.source / "hook.cmake").write_text('set(QORE_QMOD_COMPILE_DEPENDS_Base "%s")\n' % jar.as_posix())
+        self.assertEqual(["Base", "Mid", "Other", "Top"], self.build_all())
+        jar.write_text("base 1\n")
+        self.assertEqual(["Base"], self.build_all(fresh=False))
+        jar.write_text("base 2\n")
+        self.assertEqual(["Base", "Mid", "Top"], self.build_all())
+        self.assertEqual({"Base": "miss", "Mid": "miss", "Top": "miss", "Other": "hit"}, self.origins())
 
     def test_damaged_entry_is_a_miss(self):
         self.build_all()

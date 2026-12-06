@@ -3468,10 +3468,23 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
         # links followed, as make and ninja follow them.  A relative entry is a target, or else the file that CMake
         # takes for it: the one in the current source directory if it exists there, otherwise the one in the current
         # binary directory (the output of a command, for example); a name that can be a target is known to be one only
-        # when the build system is generated, as the target can be defined after the module.  An entry that is a
-        # generator expression is keyed by the file that it gives.
+        # when the build system is generated, as the target can be defined after the module.  An entry with a
+        # generator expression is keyed by each file of the list that it gives (none for an empty value), a relative
+        # one resolved by the tool as CMake resolves it, in the current source directory if it exists there, else in
+        # the current binary directory.
+        if (_qmod_compile_depends)
+            list(APPEND _qmod_cache_launcher --source-content-dir=${CMAKE_CURRENT_SOURCE_DIR}
+                --source-content-binary-dir=${CMAKE_CURRENT_BINARY_DIR})
+        endif()
         foreach(_qmod_cache_source IN LISTS _qmod_compile_depends)
-            if (IS_ABSOLUTE "${_qmod_cache_source}" OR "${_qmod_cache_source}" MATCHES "^\\$<")
+            if ("${_qmod_cache_source}" MATCHES "\\$<")
+                # one argument per element: COMMAND_EXPAND_LISTS splits the value at the separators of the join
+                set(_qmod_cache_join "$<JOIN:${_qmod_cache_source},$<SEMICOLON>--source-content=>")
+                list(APPEND _qmod_cache_launcher
+                    "$<$<NOT:$<STREQUAL:${_qmod_cache_source},>>:--source-content=${_qmod_cache_join}>")
+                continue()
+            endif()
+            if (IS_ABSOLUTE "${_qmod_cache_source}")
                 list(APPEND _qmod_cache_launcher --source-content=${_qmod_cache_source})
                 continue()
             endif()
@@ -4590,12 +4603,15 @@ endfunction()
 # - QORE_QMOD_COMPILE_ENV_<name>: the same for the module <name> only, applied after QORE_QMOD_COMPILE_ENV
 # - QORE_QMOD_COMPILE_DEPENDS, QORE_QMOD_COMPILE_DEPENDS_<name>: files (absolute paths) that the compile reads without
 #   qcc recording them, so that the qmod is rebuilt when they change, and targets (any other entry), which the build
-#   only runs before the compile: name the files that a target writes too
+#   only runs before the compile: name the files that a target writes too; an entry can be a generator expression,
+#   which can give a list of files or nothing, a relative path in it resolved as CMake resolves a relative entry
 # A value can contain spaces and '=', but not ';' (which separates the entries) nor a newline, and cannot end with a
 # backslash (which joins the entry to the next one); an entry that is neither NAME=value nor --unset=NAME is a
 # configuration error.  A changed value changes only the compile commands of the modules that it applies to, so only
-# their qmods are rebuilt.  With the qmod build cache (QORE_QMOD_CACHE_DIR), the files and the variables assigned are
-# part of the module's key.  QORE_HAVE_QMOD_COMPILE_ENV is TRUE with a QoreMacros that has these variables.
+# their qmods are rebuilt; a module that requires one of them is rebuilt only if that module's qmod changed.  With
+# the qmod build cache (QORE_QMOD_CACHE_DIR), the files and the variables assigned are part of the module's key, and
+# so of the keys of the modules that require it; a module whose files change while it is compiled is not stored.
+# QORE_HAVE_QMOD_COMPILE_ENV is TRUE with a QoreMacros that has these variables.
 #
 # Example (a module that imports Java classes of a jar that the target my-provider-jar generates):
 #     set(QORE_QMOD_COMPILE_ENV_MyDataProvider "QORE_JNI_CLASSPATH=${CMAKE_BINARY_DIR}/my-provider.jar")
