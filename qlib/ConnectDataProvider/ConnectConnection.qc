@@ -117,8 +117,8 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
                 "display_name": "Accept all certs",
                 "short_desc": "Accept all TLS certificates",
                 "type": "bool",
-                "desc": "Accept all server TLS certificates without validation (for testing only; "
-                    "default: True)",
+                "desc": "Accept all server TLS certificates without validation (default: True); if False, the "
+                    "server is verified according to the process-wide TLS verification mode",
                 "default_value": True,
             },
             "use_discovery": <ConnectionOptionInfo>{
@@ -188,9 +188,12 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
         # creator's target (qore#7327)
         ConnectConnection src = cast<ConnectConnection>(getLentTargetSource());
         # the ping verifies the server as the connection's client does: accept_all_certs (default True) turns
-        # verification off (qore#8721)
-        HTTPClient client({"url": src.getHttpUrl(), "timeout": 5s,
-            "ssl_verify_cert": !(src.opts.accept_all_certs ?? True)});
+        # verification off; otherwise the process-wide TLS verification mode applies (qore#8721)
+        hash<auto> client_opts = {"url": src.getHttpUrl(), "timeout": 5s};
+        if (src.opts.accept_all_certs ?? True) {
+            client_opts.ssl_verify_cert = False;
+        }
+        HTTPClient client(client_opts);
         client.connect();
     }
 
