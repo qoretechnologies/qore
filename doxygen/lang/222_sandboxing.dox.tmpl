@@ -2620,14 +2620,13 @@ pgm.setTempDir(tmp);
     with the library's constructor API (<tt>QoreClass::execConstructor()</tt>), as the foreign-language bridges (the
     \c jni, \c python and \c v8 modules) do (\c CREATE-OBJECT-ERROR), whose methods would run outside of the call.
     An object of a builtin class, of a module's class or of a class of the borrower's own %Program is made, as its
-    methods act for their caller; of the references to a method of an object, only one to a method of a class of the
-    borrower's own %Program written in %Qore, on an object without a class of the host, is made, as it runs as the
-    borrower's code (a reference to a builtin method would run it as the host's code).  The borrower of a carried
-    record is the one of the call in which the reference was made: a reference that another borrower fetches is
-    refused (see
-    below).  What the %Program's own code makes without a name is a hand-out: a closure, a call reference made with
-    the <tt>\\</tt> operator or an object made with the @ref new "new" operator answers for the host when the borrower
-    calls it later:
+    methods act for their caller; of the references to a method of an object, only one to a method written in %Qore
+    whose class and parent classes are all defined by the borrower's own %Program, on an object without a class of
+    the host, is made, as it runs as the borrower's code (a builtin method or variant would run as the host's code).
+    The borrower of a carried record is the one of the call in which the reference was made: a reference that another
+    borrower fetches is refused (see below).  What the %Program's own code makes without a name is a hand-out: a
+    closure, a call reference made with the <tt>\\</tt> operator or an object made with the @ref new "new" operator
+    answers for the host when the borrower calls it later:
     @code{.py}
 # in the host Program hp, which is not restricted from external information
 string sub user_name() { return getusername(); }

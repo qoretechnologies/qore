@@ -61,7 +61,12 @@ borrower's own Program.  A helper that cannot push refuses the call (`outOfMemor
   admission only (`QoreCarriedLentCallHelper::endApplied()`), so a call of the same reference in the callee pushes
   the record again.
 - What cannot carry the record is refused when a builtin makes it by name in a lent call (fails closed): a
-  reference to a method of an object (`qore_call_reference_carry_lent_call()`, `CALL-REFERENCE-ERROR`) and an object
+  reference to a method of an object (`qore_call_reference_carry_lent_call()`, `CALL-REFERENCE-ERROR`; except a
+  reference to a method written in Qore whose class hierarchy is all the borrower's own code, by the Program that
+  defined each class (`qore_lent_call_borrower_code_class()`), on an object without a class of the host: it runs as
+  the borrower's code and is made without the record, while a builtin method or variant would run in the Program
+  that made the reference or of the object, and a static method of a host class that a name with a class resolves
+  to through any object is the host's code) and an object
   of a class of a Program that answers for the host (`qore_lent_call_check_object_by_name()`, `CREATE-OBJECT-ERROR`),
   whose methods would run outside the call: in `create_object()` and `create_object_args()`, in the library's
   constructor API for C++ code (`QoreClass::execConstructor()`, `execConstructorVariant()`,

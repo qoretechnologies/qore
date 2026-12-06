@@ -90,8 +90,20 @@ sub add_timer(code f) { AsyncIoController::addTimer(now_us(), f); }
 ";
 
 const CallerCode = "
+# a class of the caller's own: its methods run as the caller's code, which is restricted from external information
 class CO {
-    string who() { return \"the caller's method\"; }
+    string who() { return CO::swho(); }
+    static string swho() {
+        try {
+            return sprintf(\"the caller's method: uid %s\", call_function(\"getuid\").type());
+        } catch (hash<ExceptionInfo> ex) {
+            return \"the caller's method: \" + ex.err;
+        }
+    }
+}
+# a class of the caller's own with a builtin parent class, whose variants run in the Program of the object
+class CQ inherits Queue {
+    int size(int n) { return n; }
 }
 
 # runs a callable on another thread and returns its result or error
@@ -153,6 +165,18 @@ hash<auto> sub run(Program hp, Program hp2, code handout, binary ser_data) {
     rv.\"by-name ref to a method of an object of the caller's class\" = try_call(auto sub () {
         CO co();
         return hp.callFunction(\"caller_obj_ref\", co)();
+    });
+    rv.\"by-name ref to a static method of the caller's class through its object\" = try_call(auto sub () {
+        CO co();
+        return hp.callFunction(\"caller_obj_ref\", co, \"swho\")();
+    });
+    rv.\"by-name ref to a method of the caller's class, called on another thread\" = on_thread(auto sub () {
+        CO co();
+        return hp.callFunction(\"caller_obj_ref\", co)();
+    });
+    rv.\"by-name ref to a method of the caller's class with a builtin parent class\" = try_call(auto sub () {
+        CQ cq();
+        return hp.callFunction(\"caller_obj_ref\", cq, \"size\")();
     });
     rv.\"by-name ref to a host static method through an object of a builtin class\" = try_call(auto sub () {
         return hp.callFunction(\"builtin_obj_static_ref\")();

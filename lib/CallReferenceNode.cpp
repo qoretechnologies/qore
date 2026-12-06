@@ -49,7 +49,9 @@
 
 #include <type_traits>
 #include <cstring>
+#include <set>
 #include <shared_mutex>
+#include <vector>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -4026,6 +4028,37 @@ QoreParseOptions qore_program_authored_restrictions_po(const QoreProgram* pgm) {
     return qore_non_module_program_restrictions(pgm) & restricting;
 }
 
+//! returns true if every class of the hierarchy of \a cls is a user class whose code is that of the borrower of the
+//! lent Program call of \a rec (the Program that defined it), false if not, or if the borrower is not known or the
+//! record could not be made (qore#8690)
+static bool qore_lent_call_borrower_code_class(const QoreClass& cls, const QoreCarriedLentCall& rec) {
+    const QoreProgram* borrower = rec.getBorrower();
+    if (!borrower || !rec.getTarget()) {
+        return false;
+    }
+    std::vector<const QoreClass*> todo = {&cls};
+    std::set<const QoreClass*> seen;
+    while (!todo.empty()) {
+        const QoreClass* c = todo.back();
+        todo.pop_back();
+        if (!seen.insert(c).second) {
+            continue;
+        }
+        if (c->isSystem()) {
+            return false;
+        }
+        const QoreProgram* pgm = c->getSourceProgram();
+        if ((pgm ? pgm : c->getProgram()) != borrower) {
+            return false;
+        }
+        QoreParentClassIterator i(*c);
+        while (i.next()) {
+            todo.push_back(&i.getParentClass());
+        }
+    }
+    return true;
+}
+
 int qore_call_reference_carry_lent_call(QoreValue v, const QoreCarriedLentCall& rec, ExceptionSink* xsink) {
     assert(rec);
     if (v.getType() != NT_FUNCREF) {
@@ -4040,19 +4073,20 @@ int qore_call_reference_carry_lent_call(QoreValue v, const QoreCarriedLentCall& 
         static_cast<StaticMethodCallReferenceNode*>(n)->carryLentCall(rec);
         return 0;
     }
-    // a reference to a user method of a class of the borrower's own Program, on an object whose class hierarchy has
-    // no class of a Program that answers for the host in the call, needs no record: the method is the borrower's own
-    // code, which a call of it runs (in the Program of its class) as the borrower's; a builtin method, also of a
-    // builtin class, runs in the Program that made the reference (the host's), and a method of a module's class can
-    // call code of the host, so they are refused, as the methods of the host's classes, also a static method that
-    // the name resolves to through an object of another class (fails closed)
+    // a reference to a user method of the borrower's own code, on an object whose class hierarchy has no class of a
+    // Program that answers for the host in the call, needs no record: a call of it runs (in the Program of its class)
+    // as the borrower's code.  Every class of the method's class hierarchy must be a user class whose code is the
+    // borrower's (the Program that defined it, also for a class that the borrower inherited or imported, see
+    // qore_method_code_program()): a variant that the method inherits from a builtin parent class runs in the Program
+    // of the object, and one of another Program's class as that Program's code.  A builtin method runs in the Program
+    // that made the reference (the host's), and a method of a module's class can call code of the host: they are
+    // refused, as the methods of the host's classes, also a static method that the name resolves to through an
+    // object of another class (fails closed)
     if (typeid(*n) == typeid(RunTimeResolvedMethodReferenceNode)) {
         const RunTimeResolvedMethodReferenceNode* r = static_cast<RunTimeResolvedMethodReferenceNode*>(n);
         const QoreObject* obj = r->getObject();
         const QoreMethod* m = r->getMethod();
-        const QoreProgram* borrower = rec.getBorrower();
-        if (obj && m && borrower && rec.getTarget() && m->isUser() && m->getClass()->getProgram() == borrower
-                && !qore_lent_call_host_class(*m->getClass(), rec)
+        if (obj && m && m->isUser() && qore_lent_call_borrower_code_class(*m->getClass(), rec)
                 && !qore_lent_call_host_class(*obj->getClass(), rec)) {
             return 0;
         }

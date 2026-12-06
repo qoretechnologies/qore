@@ -4952,10 +4952,10 @@ auto get_app_registry(string key) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=PROCESS] 
 
     @throw CALL-REFERENCE-ERROR cannot resolve call reference; method not accessible in the calling context; a
     non-static method (which needs an object; use <object>::getCallReference() in the object's code); the identifier
-    contains a NUL character (since %Qore 3.0); a method of an object (other than a method written in %Qore of a class
-    of the borrower's own %Program, on an object without a class of the host) in a call of a %Program for code
-    restricted from external information, which the reference cannot carry (see @ref sandbox_lent_program_callables;
-    since %Qore 3.0)
+    contains a NUL character (since %Qore 3.0); a method of an object (other than a method written in %Qore whose class
+    and parent classes are all defined by the borrower's own %Program, on an object without a class of the host) in a
+    call of a %Program for code restricted from external information, which the reference cannot carry (see
+    @ref sandbox_lent_program_callables; since %Qore 3.0)
 
     @note
     - use <object>::getCallReference() to get call references to non-public class methods; this builtin function

@@ -385,9 +385,9 @@ string <object>::uniqueHash() [const;flags=CONSTANT] {
 
     @throw CALL-REFERENCE-ERROR cannot resolve call reference; method not accessible in the calling context, or the
     identifier contains a NUL character (since %Qore 3.0); a method of an object (other than a method written in %Qore
-    of a class of the borrower's own %Program, on an object without a class of the host) in a call of a %Program for
-    code restricted from external information, which the reference cannot carry (see @ref
-    sandbox_lent_program_callables; since %Qore 3.0)
+    whose class and parent classes are all defined by the borrower's own %Program, on an object without a class of the
+    host) in a call of a %Program for code restricted from external information, which the reference cannot carry (see
+    @ref sandbox_lent_program_callables; since %Qore 3.0)
     @throw ILLEGAL-CALL-REFERENCE the identifier names the \c constructor(), \c destructor() or \c copy() method of the object's class or of one of its parent classes, which run only when an object is created, deleted or copied (since %Qore 3.0)
 
     @note
