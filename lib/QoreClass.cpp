@@ -10061,6 +10061,28 @@ namespace {
 std::atomic<void (*)(const QoreProgram*, int)> root_ns_hook{nullptr};
 }
 
+namespace {
+//! a test hook called by the readers of the path of a hashdecl or an enum (qore#8592); see
+//! qore_dbg_set_decl_path_hook()
+std::atomic<void (*)(const char*, int)> decl_path_hook{nullptr};
+}
+
+DLLLOCAL void qore_decl_path_test_hook(const char* name, int point) {
+    if (void (*hook)(const char*, int) = decl_path_hook.load(std::memory_order_acquire)) {
+        hook(name, point);
+    }
+}
+
+//! sets the test hook called by the readers of the path of a hashdecl or an enum after they have read its namespace
+//! and before they use it (qore#8592): 9 in TypedHashDecl::getNamespacePath(), 10 in QoreEnumDecl::getNamespacePath(),
+//! 11 when a new instance of a generic hashdecl added at run time reads the root of the generic's namespace,
+//! with the name of the declaration; debug builds only
+/** The hook is called with no lock held: it can wait for another thread that destroys the namespace
+*/
+extern "C" DLLEXPORT void qore_dbg_set_decl_path_hook(void (*hook)(const char*, int)) {
+    decl_path_hook.store(hook, std::memory_order_release);
+}
+
 DLLLOCAL void qore_root_ns_test_hook(const QoreProgram* pgm, int point) {
     if (void (*hook)(const QoreProgram*, int) = root_ns_hook.load(std::memory_order_acquire)) {
         hook(pgm, point);

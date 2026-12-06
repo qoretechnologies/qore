@@ -472,6 +472,12 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
     if (program_local.load(std::memory_order_acquire)) {
         try {
             std::vector<QoreTypeOwner*> owners = {&priv->type_owner};
+#ifdef DEBUG
+            // the root of the generic's namespace is read next (qore#8592)
+            if (ns) {
+                qore_decl_path_test_hook(name.c_str(), 11);
+            }
+#endif
             if (!qore_type_owner_take_runtime_refs(owners, ns ? ns->getRoot() : nullptr)) {
                 throw std::bad_alloc();
             }
@@ -1593,6 +1599,9 @@ std::string TypedHashDecl::getNamespacePath(bool anchored) const {
     // when called during construction, this is nullptr
     if (priv) {
         if (priv->ns) {
+#ifdef DEBUG
+            qore_decl_path_test_hook(getName(), 9);
+#endif
             priv->ns->getPath(path);
             if (!path.empty()) {
                 path += "::";

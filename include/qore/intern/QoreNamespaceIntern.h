@@ -107,6 +107,9 @@ DLLLOCAL void qore_class_ns_test_hook(const QoreClass* cls, int point);
 //! calls the test hook of the destruction of the root namespace of a Program (qore#8155); see
 //! qore_dbg_set_root_ns_hook()
 DLLLOCAL void qore_root_ns_test_hook(const QoreProgram* pgm, int point);
+//! calls the test hook of the readers of the path of a hashdecl (point 9) or an enum (point 10) after they have read
+//! its namespace and before they use it (qore#8592); see qore_dbg_set_decl_path_hook()
+DLLLOCAL void qore_decl_path_test_hook(const char* name, int point);
 #endif
 
 //! Returns true if a definition of the system API that a run-time import (Program::importSystemApi() and the like)

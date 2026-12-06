@@ -1,0 +1,668 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads that use the declarations of a Program while another thread tears it down, and the I/O thread of the async I/O controller
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires QUnit
+%requires FsUtil
+%requires ../../../../TestInterpreter.qm
+# a class of a user module, whose Program has module lifetime
+%requires DeclOwnerMod
+
+%exec-class DeclOwnerLifetimeTest
+
+#! A thread of one Program that uses a declaration of another Program while that Program is torn down (qore#8565,
+#! qore#8592)
+/** The teardown of a Program frees its namespace tree, also while its classes, hashdecls and enums live on (held by
+    an object or a value of another Program, for example).  A class reads its namespace under its lock, which the
+    teardown takes to clear it before the tree is freed, and a reader outside the Program holds the runtime namespace
+    lock of the Program's root namespace while it uses the namespace (qore#8155); a class whose Program has been
+    deleted finds no methods and runs no code.
+
+    Each reader is held at a hold point of the library (dbg_hold_decl_ns_loaded()) while the main thread deletes the
+    Program, and released either when the root namespace of the Program has cleared the namespaces of its
+    declarations (mode 1) or after the destructor of the Program returned (mode 0).  A reader that has entered the
+    Program is released by the teardown's wait for the threads in it.  The hold points are debug hooks of the library,
+    so the test needs a library with debugging.
+*/
+public class DeclOwnerLifetimeTest inherits QUnit::Test {
+    public {
+        #! the source of the Program whose declarations are used: makes an object of the class with the given name
+        const MakeSource = "object sub make(string cls) { return create_object(cls); }";
+
+        #! the source of a function of the Program that waits in it for the test, then calls the given code
+        const BlockSource = "auto sub block(Queue qin, Queue qout, code cb) { qout.push(True); qin.get(); "
+            "return cb(); }";
+
+        #! the source of a user class of the Program, whose objects can be copied
+        const CopySource = "class DbgOwnK { public { int v = 1; } }";
+
+        #! the time limit of a wait for another thread in milliseconds, which is never reached unless the test fails
+        const Timeout = 60000;
+
+        #! the namespace state of a declaration of a Program that is alive (dbg_decl_owner_info())
+        const Live = {"namespace": True, "same_program": True, "deleted": False};
+        #! the namespace state of a class of a deleted Program (dbg_decl_owner_info())
+        const Gone = {"namespace": False, "same_program": False, "deleted": True};
+        #! the namespace state of a class of another Program or of no Program that is alive, compared with a Program
+        #! (dbg_decl_owner_info())
+        const Other = {"namespace": True, "same_program": False, "deleted": False};
+    }
+
+    constructor() : QUnit::Test("declaration owner lifetime", "1.0") {
+        addTestCase("a method call of an object of a class of a deleted Program", \methodCallTest());
+        addTestCase("method lookups in a class of a deleted Program", \lookupTest());
+        addTestCase("the deletion of a Program waits for a lookup that entered it", \enteredLookupTest());
+        addTestCase("an object of a class of a deleted Program", \constructorTest());
+        addTestCase("the namespaces of declarations added at run time", \ownerRecordTest());
+        addTestCase("a lookup on the I/O thread that holds the last reference to the Program", \ioThreadTest());
+        addTestCase("a thread in a deleted Program uses its classes during the final wait", \finalWaitTest());
+        addTestCase("an instance of a generic hashdecl of a deleted Program", \genericInstanceTest());
+        addTestCase("an object of a class of a deleted Program made in another Program", \objectProgramTest());
+        addTestCase("the code of a class of a deleted Program is restricted", \restrictionTest());
+        addTestCase("the lookups of a class of a user module from another Program", \moduleTest());
+        addTestCase("a copy of an object of a class of a Program", \copyTest());
+        addTestCase("a copy of a namespace merged into another Program at run time", \sharedCopyTest());
+        addTestCase("a user module loaded at run time into a Program with a namespace of the same name",
+            \moduleMergeTest());
+        addTestCase("a copy of a namespace of no Program merged into two Programs at run time",
+            \staticSharedCopyTest());
+        set_return_value(main());
+    }
+
+    private skipIfNoDebugging() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING || !exists_function("dbg_hold_decl_ns_loaded")) {
+            testSkip("the library has no debugging");
+        }
+    }
+
+    #! returns a Program with the namespace \a name of dbg_add_runtime_namespace() variant 6 (the class DbgRtM, with
+    #! the method m() and the static method sm()), with the source \a extra after MakeSource
+    private static Program getProgram(string name, string extra = "") {
+        Program p(PO_NEW_STYLE);
+        call_function("dbg_add_runtime_namespace", name, 6, p);
+        p.parse(MakeSource + extra, "make");
+        return p;
+    }
+
+    #! runs \a reader in a background thread, which is held at the hold point "decl-ns-loaded" for the class of \a o
+    #! (\a phase), while the Program \a p is deleted; returns the reader's result, or its exception
+    /** @param mode 1: the reader is released when the namespace of the class is destroyed; 0: when the destructor of
+        the Program has returned
+    */
+    private hash<auto> runHeld(reference<Program> p, object o, int phase, int mode, code reader, *string name) {
+        call_function("dbg_hold_decl_ns_loaded", o, phase, mode, name);
+        # releases the reader if a check below fails
+        on_exit call_function("dbg_release_decl_ns_loaded");
+        hash<auto> rv;
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                rv.value = reader();
+            } catch (hash<ExceptionInfo> ex) {
+                rv.ex = ex;
+            }
+        }();
+        if (!call_function("dbg_wait_decl_ns_loaded_held", Timeout)) {
+            throw "TEST-ERROR", "the reader did not reach the hold point";
+        }
+        delete p;
+        if (!mode) {
+            assertTrue(call_function("dbg_release_decl_ns_loaded"), "the reader was released by the test");
+        }
+        done.waitForZero();
+        rv.info = call_function("dbg_decl_ns_loaded_info");
+        assertEq(mode ? "purge" : "test", rv.info.released_by);
+        return rv;
+    }
+
+    #! a method call of an object of a builtin class that a binary module added to the deleted Program at run time
+    methodCallTest() {
+        skipIfNoDebugging();
+        foreach int mode in (0, 1) {
+            string name = sprintf("DbgOwnM%d", mode);
+            Program p = getProgram(name);
+            object o = p.callFunction("make", name + "::DbgRtM");
+            assertEq(1, o.m());
+            # point 5: a method call by name, after the deleted owner is tested
+            hash<auto> rv = runHeld(\p, o, 5, mode, auto sub () { return o.m(); });
+            assertEq("PROGRAM-ERROR", rv.ex.err, sprintf("mode %d: %y", mode, rv));
+            assertNothing(rv.value);
+            # the object outlives its Program, whose code cannot run any more
+            assertThrows("PROGRAM-ERROR", sub () { o.m(); });
+        }
+    }
+
+    #! the lookups of a normal and a static method of a class find none once the class's Program is deleted, also
+    #! when the Program is deleted while they look the method up (qore#8592)
+    lookupTest() {
+        skipIfNoDebugging();
+        foreach int mode in (0, 1) {
+            foreach string kind in ("callable", "static", "callable-static") {
+                string name = sprintf("DbgOwnL%s%d%d", kind.substr(0, 3), kind.size(), mode);
+                Program p = getProgram(name);
+                object o = p.callFunction("make", name + "::DbgRtM");
+                code reader = getReader(kind, o);
+                assertTrue(reader(), kind);
+                if (kind == "callable-static") {
+                    # the call of the static method in the Program (Program::callStaticMethod() runs inside it),
+                    # which looks the method up with the same function as the reader (sm() returns the number of its
+                    # arguments)
+                    assertEq(0, p.callStaticMethod(name + "::DbgRtM", "sm"));
+                }
+                # point 7: before the reader takes the read lock of the runtime namespace
+                hash<auto> rv = runHeld(\p, o, 7, mode, reader);
+                assertNothing(rv.ex, sprintf("%s mode %d: %y", kind, mode, rv.ex));
+                assertFalse(rv.value, sprintf("%s mode %d", kind, mode));
+            }
+        }
+    }
+
+    #! returns the reader of a lookup in the class of \a o: \c "callable" (hasCallableMethod()), \c "static"
+    #! (QoreClass::findStaticMethod()) or \c "callable-static" (the lookup of call_static_method(),
+    #! qore_class_private::runtimeFindCallableStaticMethod())
+    private static code getReader(string kind, object o) {
+        switch (kind) {
+            case "callable": return auto sub () { return call_function("dbg_class_has_callable_method", o, "m"); };
+            case "static": return auto sub () { return call_function("dbg_class_find_static_method", o, "sm"); };
+        }
+        return auto sub () { return call_function("dbg_class_find_callable_static_method", o, "sm"); };
+    }
+
+    #! a lookup that has entered the Program is waited for by its deletion, and finds the method
+    enteredLookupTest() {
+        skipIfNoDebugging();
+        foreach string kind in ("callable", "static", "callable-static") {
+            string name = sprintf("DbgOwnE%s%d", kind.substr(0, 3), kind.size());
+            Program p = getProgram(name);
+            object o = p.callFunction("make", name + "::DbgRtM");
+            code reader = getReader(kind, o);
+            # point 4: the reader has the read lock of the runtime namespace
+            call_function("dbg_hold_decl_ns_loaded", o, 4, 0);
+            on_exit call_function("dbg_release_decl_ns_loaded");
+            hash<auto> rv;
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                try {
+                    rv.value = reader();
+                } catch (hash<ExceptionInfo> ex) {
+                    rv.ex = ex;
+                }
+            }();
+            if (!call_function("dbg_wait_decl_ns_loaded_held", Timeout)) {
+                throw "TEST-ERROR", "the reader did not reach the hold point";
+            }
+            # the deletion waits for the reader, which its wait for the threads in the Program releases
+            delete p;
+            done.waitForZero();
+            hash<auto> info = call_function("dbg_decl_ns_loaded_info");
+            assertEq("thread-wait", info.released_by, kind);
+            assertNothing(rv.ex, sprintf("%s: %y", kind, rv.ex));
+            assertTrue(rv.value, kind);
+        }
+    }
+
+    #! an object of the class of an object of the deleted Program is made in the Program of the caller, as an object
+    #! of a class whose namespace has been destroyed is, not in the Program torn down
+    constructorTest() {
+        skipIfNoDebugging();
+        foreach int mode in (0, 1) {
+            string name = sprintf("DbgOwnC%d", mode);
+            Program p = getProgram(name);
+            object o = p.callFunction("make", name + "::DbgRtM");
+            object n = call_function("dbg_exec_constructor_of", o);
+            assertEq("DbgRtM", get_class_name(n));
+            # the object has the Program of its class
+            assertTrue(call_function("dbg_decl_owner_info", "object", n, "").same_program);
+            delete n;
+            # point 1: QoreClass::getProgram()
+            hash<auto> rv = runHeld(\p, o, 1, mode,
+                auto sub () { return call_function("dbg_exec_constructor_of", o); });
+            assertNothing(rv.ex, sprintf("mode %d: %y", mode, rv.ex));
+            assertEq("DbgRtM", get_class_name(rv.value));
+            # the class has no namespace any more
+            assertEq(Gone, call_function("dbg_decl_owner_info", "object", rv.value, ""), sprintf("mode %d", mode));
+            delete rv.value;
+            n = call_function("dbg_exec_constructor_of", o);
+            assertFalse(call_function("dbg_decl_owner_info", "object", n, "").same_program);
+        }
+    }
+
+    #! the namespaces of declarations added at run time to a namespace that is attached to the root of a Program
+    #! later, to a namespace attached to it before (QoreNamespace::addSystemClass()) and to a subnamespace of an
+    #! attached namespace are the Program's; a class keeps its namespace while the Program's teardown is held, and has
+    #! none once the Program is deleted
+    ownerRecordTest() {
+        skipIfNoDebugging();
+        foreach int mode in (0, 1) {
+            Program p(PO_NEW_STYLE);
+            p.parse(MakeSource, "make");
+            string pfx = sprintf("DbgOwnR%d", mode);
+            # a namespace with a class, a hashdecl, an enum and a generic hashdecl, attached when it is complete
+            call_function("dbg_add_runtime_namespace", pfx + "A", 1, p);
+            # a namespace attached empty, to which a class is added then
+            call_function("dbg_add_runtime_namespace", pfx + "E", 5, p);
+            # a subnamespace of an attached namespace
+            call_function("dbg_add_runtime_namespace", pfx + "O::" + pfx + "I", 0, p);
+            call_function("dbg_add_runtime_namespace", pfx + "M", 6, p);
+            foreach list<string> decl in ((
+                    ("class", pfx + "A::DbgRtClass"),
+                    ("hashdecl", pfx + "A::DbgRtHash"),
+                    ("hashdecl", pfx + "A::DbgRtGen"),
+                    ("enum", pfx + "A::DbgRtEnum"),
+                    ("class", pfx + "E::DbgRtOne"),
+                    ("class", pfx + "O::" + pfx + "I::DbgRtClass"),
+                )) {
+                assertEq(Live, call_function("dbg_decl_owner_info", decl[0], p, decl[1]), decl[1]);
+            }
+            object o = p.callFunction("make", pfx + "M::DbgRtM");
+            assertEq(Live, call_function("dbg_decl_owner_info", "object", o, ""));
+            if (mode) {
+                # the teardown is held after the cleanup callback, before it marks the Program: the Program is alive
+                call_function("dbg_hold_program_teardown", p);
+                Counter deleted(1);
+                background sub () {
+                    on_exit deleted.dec();
+                    delete p;
+                }();
+                {
+                    on_exit call_function("dbg_continue_program_teardown", Timeout);
+                    assertTrue(call_function("dbg_wait_program_teardown_held", Timeout));
+                    assertEq(Live, call_function("dbg_decl_owner_info", "object", o, ""));
+                }
+                deleted.waitForZero();
+            } else {
+                delete p;
+            }
+            # the namespace of the class has been cleared, and the class tells that it was deleted
+            assertEq(Gone, call_function("dbg_decl_owner_info", "object", o, ""));
+        }
+    }
+
+    #! the reference that a lookup on the I/O thread of the async I/O controller takes to the Program of a class (as
+    #! PollInfo::hasDataReadyStreams() does) can be the last one: the Program is then torn down by another thread, as
+    #! its teardown waits for the I/O threads (the cleanup callback of the controller)
+    /** The Program is held only by a reference of the library (dbg_detached_program_create()), which is released
+        while the lookup is held (mode 1), or after it (mode 0)
+    */
+    ioThreadTest() {
+        skipIfNoDebugging();
+        # a timer that never fires starts the I/O thread of the controller
+        int timer_id = AsyncIoController::addTimerDelay(1h, "decl-owner-lifetime");
+        on_exit AsyncIoController::cancelTimer(timer_id);
+        assertTrue(AsyncIoController::waitReady(Timeout));
+        foreach int mode in (0, 1) {
+            object o = call_function("dbg_detached_program_create");
+            # the reference of the library is released if a check below fails
+            on_exit call_function("dbg_detached_program_release");
+            call_function("dbg_async_io_hold_io_commands", True);
+            on_exit call_function("dbg_async_io_hold_io_commands", False);
+            if (!call_function("dbg_async_io_wait_io_commands_held", Timeout)) {
+                throw "TEST-ERROR", "the I/O thread was not held";
+            }
+            # point 7: before the reader takes the read lock of the runtime namespace
+            call_function("dbg_hold_decl_ns_loaded", o, 7, 0);
+            on_exit call_function("dbg_release_decl_ns_loaded");
+            hash<auto> rv;
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                try {
+                    rv.value = call_function("dbg_async_io_has_callable_method_on_io_thread", o, "m", Timeout);
+                } catch (hash<ExceptionInfo> ex) {
+                    rv.ex = ex;
+                }
+            }();
+            if (!call_function("dbg_wait_decl_ns_loaded_held", Timeout)) {
+                throw "TEST-ERROR", "the lookup did not reach the hold point";
+            }
+            if (mode) {
+                # the lookup holds no reference to the Program, so this release is the last one; the teardown
+                # releases the reader held at point 7 before its cleanup callback, which waits for the operation of
+                # the lookup on the I/O thread, whose completion the other I/O threads deliver: they are not held
+                call_function("dbg_async_io_hold_io_commands", False);
+                assertTrue(call_function("dbg_detached_program_release"));
+            }
+            # in mode 1 the teardown has released the reader (before its cleanup callback)
+            assertEq(!mode, call_function("dbg_release_decl_ns_loaded"),
+                sprintf("mode %d: released by the test", mode));
+            assertEq(mode ? "cleanup-callback" : "test", call_function("dbg_decl_ns_loaded_info").released_by,
+                sprintf("mode %d", mode));
+            done.waitForZero();
+            # the teardown of the Program waits for the I/O threads (the cleanup callback of the controller)
+            call_function("dbg_async_io_hold_io_commands", False);
+            assertNothing(rv.ex, sprintf("mode %d: %y", mode, rv.ex));
+            assertTrue(rv.value, sprintf("mode %d", mode));
+            if (!mode) {
+                assertTrue(call_function("dbg_detached_program_release"));
+            }
+            hash<auto> td = call_function("dbg_detached_program_wait_torn_down", Timeout);
+            assertTrue(td.torn_down, sprintf("mode %d", mode));
+            assertFalse(td.on_io_thread, sprintf("mode %d", mode));
+        }
+    }
+
+    #! a thread that the teardown of a Program waits for after it marked the Program (its final wait) uses the classes
+    #! of the Program through code of another Program, which it called from the Program: its entry in the Program
+    #! counts for them, as the teardown waits for it, and an object of a class of the Program that it makes is bound
+    #! to the Program
+    finalWaitTest() {
+        skipIfNoDebugging();
+        Program p = getProgram("DbgOwnW", " " + BlockSource + " " + CopySource);
+        object o = p.callFunction("make", "DbgOwnW::DbgRtM");
+        object ko = p.callFunction("make", "DbgOwnK");
+        code blk = p.getCallReference("block");
+        Queue qin();
+        Queue qout();
+        hash<auto> rv;
+        Counter done();
+        Counter deleted(1);
+        bool continued;
+        # the teardown is held after the cleanup callback, before it marks the Program; other threads can enter it then
+        call_function("dbg_hold_program_teardown", p);
+        background sub () {
+            on_exit deleted.dec();
+            delete p;
+        }();
+        {
+            # the thread and the teardown continue if a check below fails
+            on_exit {
+                if (!continued) {
+                    try {
+                        call_function("dbg_continue_program_teardown", Timeout);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # no teardown was held: the hold is disarmed
+                    }
+                }
+                qin.push(True);
+                done.waitForZero();
+                deleted.waitForZero();
+            }
+            assertTrue(call_function("dbg_wait_program_teardown_held", Timeout));
+            done.inc();
+            background sub () {
+                on_exit done.dec();
+                try {
+                    rv.value = blk(qin, qout, auto sub () {
+                        # an object of a class of the Program made by the thread, which the teardown waits for, is
+                        # bound to the Program, as one made by a thread whose current Program it is
+                        object n = call_function("dbg_exec_constructor_of", o);
+                        return (
+                            o.m(),
+                            call_function("dbg_class_has_callable_method", o, "m"),
+                            call_function("dbg_class_find_static_method", o, "sm"),
+                            call_function("dbg_decl_owner_info", "object", n, "").same_program,
+                            # a copy of an object of a class of the Program is bound to it as well
+                            call_function("dbg_decl_owner_info", "object", ko.copy(), "").same_program,
+                        );
+                    });
+                } catch (hash<ExceptionInfo> ex) {
+                    rv.ex = ex;
+                }
+            }();
+            # the thread is in the Program
+            assertTrue(qout.get(Timeout));
+            continued = True;
+            assertTrue(call_function("dbg_continue_program_teardown", Timeout));
+            # the teardown has marked the Program and waits for the thread: the namespace tree is intact until the
+            # thread has left the Program
+            assertTrue(call_function("dbg_wait_program_teardown_final_waiting", Timeout));
+            assertEq(Live, call_function("dbg_decl_owner_info", "object", o, ""));
+        }
+        assertNothing(rv.ex, sprintf("%y", rv.ex));
+        assertEq((1, True, True, True, True), rv.value);
+        assertEq(Gone, call_function("dbg_decl_owner_info", "object", o, ""));
+    }
+
+    #! an instance of a generic hashdecl that a binary module added to the deleted Program at run time is made after
+    #! the Program is torn down: the root of its namespace tree, which takes the references of the instance, is not read
+    genericInstanceTest() {
+        skipIfNoDebugging();
+        foreach int mode in (0, 1) {
+            string name = sprintf("DbgOwnG%d", mode);
+            Program p = getProgram(name);
+            call_function("dbg_add_runtime_namespace", name + "G", 1, p);
+            object o = p.callFunction("make", name + "::DbgRtM");
+            string path = name + "G::DbgRtGen";
+            assertTrue(call_function("dbg_generic_hashdecl_instance_of", p, path, "string"));
+            # point 11: the root of the generic's namespace is read next
+            hash<auto> rv = runHeld(\p, o, 11, mode,
+                auto sub () { return call_function("dbg_generic_hashdecl_instance_of", p, path, "float"); },
+                "DbgRtGen");
+            assertNothing(rv.ex, sprintf("mode %d: %y", mode, rv.ex));
+            assertTrue(rv.value, sprintf("mode %d", mode));
+        }
+    }
+
+    #! an object of a class of the deleted Program made in the Program of the caller: its constructor holds the
+    #! Program of the class while it reads its restrictions; held before (phase 2) and after (phase 0) the reference
+    #! is taken
+    objectProgramTest() {
+        skipIfNoDebugging();
+        foreach int phase in (0, 2) {
+            foreach int mode in (0, 1) {
+                string name = sprintf("DbgOwnO%d%d", phase, mode);
+                Program p = getProgram(name);
+                object o = p.callFunction("make", name + "::DbgRtM");
+                assertTrue(call_function("dbg_new_object_in_current", o));
+                # point 1: QoreClass::getProgram()
+                hash<auto> rv = runHeld(\p, o, 1, mode,
+                    auto sub () { return call_function("dbg_new_object_in_current", o); });
+                assertNothing(rv.ex, sprintf("phase %d mode %d: %y", phase, mode, rv.ex));
+                assertTrue(rv.value, sprintf("phase %d mode %d", phase, mode));
+            }
+        }
+    }
+
+    #! the lookups of a class of a user module from the test's Program, which is another one than the module's, whose
+    #! Program has module lifetime; also on an I/O thread, and in a child process after the module cleanup stopped the
+    #! entries without the thread count, when the Program is entered with its thread count
+    moduleTest() {
+        skipIfNoDebugging();
+        DeclOwnerMod::DeclOwnerModClass mo();
+        # the object is bound to the module's Program
+        assertEq(Live, call_function("dbg_decl_owner_info", "object", mo, ""));
+        foreach int i in (1, 2) {
+            assertTrue(call_function("dbg_class_has_callable_method", mo, "m"), "callable " + i);
+            assertTrue(call_function("dbg_class_find_callable_static_method", mo, "sm"), "static " + i);
+            assertEq(3, call_static_method("DeclOwnerMod::DeclOwnerModClass", "sm", 1, 2), "call_static_method " + i);
+            assertEq(1, mo.m(), "m " + i);
+        }
+        assertEq(Live, call_function("dbg_decl_owner_info", "object", mo, ""));
+        # on the I/O thread of the async I/O controller, which is in no Program; a timer that never fires starts it
+        int timer_id = AsyncIoController::addTimerDelay(1h, "decl-owner-lifetime-module");
+        on_exit AsyncIoController::cancelTimer(timer_id);
+        assertTrue(AsyncIoController::waitReady(Timeout));
+        call_function("dbg_async_io_hold_io_commands", True);
+        on_exit call_function("dbg_async_io_hold_io_commands", False);
+        if (!call_function("dbg_async_io_wait_io_commands_held", Timeout)) {
+            throw "TEST-ERROR", "the I/O thread was not held";
+        }
+        assertTrue(call_function("dbg_async_io_has_callable_method_on_io_thread", mo, "m", Timeout));
+        call_function("dbg_async_io_hold_io_commands", False);
+
+        # the module cleanup stops the entries without the thread count, for good: in a child process
+        hash<auto> r = runChild("%modern
+%prepend-module-path \"" + get_script_dir() + "\"
+%requires DeclOwnerMod
+DeclOwnerMod::DeclOwnerModClass mo();
+bool before = call_function(\"dbg_class_has_callable_method\", mo, \"m\")
+    && call_function(\"dbg_class_has_callable_method\", mo, \"m\");
+call_function(\"dbg_stop_module_uncounted_entries_async\");
+bool stopped = call_function(\"dbg_wait_module_uncounted_stopped\", " + Timeout + ");
+bool after = call_function(\"dbg_class_has_callable_method\", mo, \"m\");
+bool sfound = call_function(\"dbg_class_find_callable_static_method\", mo, \"sm\");
+int call = mo.m();
+bool alive = call_function(\"dbg_decl_owner_info\", \"object\", mo, \"\").same_program;
+printf(\"before=%y stopped=%y after=%y static=%y call=%y alive=%y\\n\", before, stopped, after, sfound, call, alive);
+");
+        assertEq("0", r.rc, sprintf("the child exits normally: %s", r.output));
+        assertRegex("before=True stopped=True after=True static=True call=1 alive=True", r.output,
+            sprintf("the lookups find the methods after the entries without the thread count stopped: %s",
+            r.output));
+    }
+
+    #! a copy of an object of a user class of a Program is bound to the class's Program while the Program is alive;
+    #! once the Program is deleted, the copy of an object of the class is refused, as a call of its methods is
+    copyTest() {
+        skipIfNoDebugging();
+        Program p = getProgram("DbgOwnC2", " " + CopySource);
+        object o = p.callFunction("make", "DbgOwnK");
+        object c = o.copy();
+        assertEq(1, c.v);
+        assertEq(Live, call_function("dbg_decl_owner_info", "object", c, ""));
+        delete p;
+        # the copy of an object of the class, also of one made in the test's Program once the Program is deleted
+        # (bound to the test's Program), is refused: its copy() method cannot be called
+        object n = call_function("dbg_exec_constructor_of", o);
+        assertFalse(call_function("dbg_decl_owner_info", "object", n, "").same_program);
+        assertThrows("PROGRAM-ERROR", sub () { o.copy(); });
+        assertThrows("PROGRAM-ERROR", sub () { n.copy(); });
+        # the class of the copy made before tells that its Program is gone
+        assertEq(Gone, call_function("dbg_decl_owner_info", "object", c, ""));
+
+        # a Program deleted by a call that its code made is torn down when the thread has left it: its code copies an
+        # object of its class after the call, bound to the Program, whose namespace tree is still there (so no copy
+        # of an object of a class of the Program is made by the Program's code once its namespace is destroyed)
+        p = getProgram("DbgOwnC3", " " + CopySource + " hash<auto> sub copy_after(code del, object k) { del(); "
+            + "object c = k.copy(); return {\"info\": call_function(\"dbg_decl_owner_info\", \"object\", k, \"\"), "
+            + "\"cinfo\": call_function(\"dbg_decl_owner_info\", \"object\", c, \"\"), \"c\": c}; }");
+        o = p.callFunction("make", "DbgOwnK");
+        hash<auto> rv = p.callFunction("copy_after", sub () { delete p; }, o);
+        assertNothing(p);
+        # the Program is alive after the call that deleted it, and the copy is bound to it
+        assertEq(Live, rv.info);
+        assertEq(Live, rv.cinfo);
+        assertEq(1, rv.c.v);
+        # torn down once the call returned
+        assertEq(Gone, call_function("dbg_decl_owner_info", "object", o, ""));
+        assertEq(Gone, call_function("dbg_decl_owner_info", "object", rv.c, ""));
+    }
+
+    #! a copy of a namespace of a Program, whose classes share the data of the Program's classes (as the copy of a
+    #! namespace that a binary module adds), merged at run time into a namespace of another Program: the classes stay
+    #! the classes of the first Program, also when the other one is deleted
+    sharedCopyTest() {
+        skipIfNoDebugging();
+        Program p(PO_NEW_STYLE);
+        p.parse("public namespace DbgShared { public class DbgSharedC { int m() { return 1; } } } " + MakeSource,
+            "p");
+        Program q(PO_NEW_STYLE);
+        q.parse("public namespace DbgShared { public class DbgSharedQ {} }", "q");
+        object o = p.callFunction("make", "DbgShared::DbgSharedC");
+        call_function("dbg_add_runtime_naming", p, 11, q);
+        # Q has the class, which is the class of P
+        assertEq(Other, call_function("dbg_decl_owner_info", "class", q, "DbgShared::DbgSharedC"));
+        assertEq(Live, call_function("dbg_decl_owner_info", "class", p, "DbgShared::DbgSharedC"));
+        assertEq(Live, call_function("dbg_decl_owner_info", "object", o, ""));
+        # the class of Q's own namespace is Q's
+        assertEq(Live, call_function("dbg_decl_owner_info", "class", q, "DbgShared::DbgSharedQ"));
+        delete q;
+        # the class of P is not affected by the deletion of Q
+        assertEq(1, o.m());
+        assertTrue(call_function("dbg_class_has_callable_method", o, "m"));
+        assertEq("DbgShared::DbgSharedC", call_function("dbg_class_namespace_path", o));
+        assertEq(Live, call_function("dbg_decl_owner_info", "object", o, ""));
+        assertEq(Live, call_function("dbg_decl_owner_info", "class", p, "DbgShared::DbgSharedC"));
+        object o2 = p.callFunction("make", "DbgShared::DbgSharedC");
+        assertEq(1, o2.m());
+    }
+
+    #! a user module loaded at run time into a Program that declares a namespace of the module's name: the classes of
+    #! the module's namespace, which the copy that the Program imports shares, stay the module's when the copy is
+    #! merged into the Program's namespace, also once the Program is deleted
+    moduleMergeTest() {
+        skipIfNoDebugging();
+        DeclOwnerMod::DeclOwnerModClass mo();
+        Program q(PO_NEW_STYLE);
+        q.parse("public namespace DeclOwnerMod { public class DbgMergeQ {} }", "q");
+        q.loadModule("DeclOwnerMod");
+        # Q has the module's class, which is not Q's
+        assertEq(Other, call_function("dbg_decl_owner_info", "class", q, "DeclOwnerMod::DeclOwnerModClass"));
+        assertEq(Live, call_function("dbg_decl_owner_info", "class", q, "DeclOwnerMod::DbgMergeQ"));
+        assertEq(Live, call_function("dbg_decl_owner_info", "object", mo, ""));
+        delete q;
+        # the module's class is not affected by the deletion of Q
+        assertEq(Live, call_function("dbg_decl_owner_info", "object", mo, ""));
+        assertEq("DeclOwnerMod::DeclOwnerModClass", call_function("dbg_class_namespace_path", mo));
+        assertEq(1, mo.m());
+        assertTrue(call_function("dbg_class_has_callable_method", mo, "m"));
+        assertEq(3, call_static_method("DeclOwnerMod::DeclOwnerModClass", "sm", 1, 2));
+    }
+
+    #! returns \a str quoted for the shell
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+
+    #! a copy of a namespace of no Program, whose class shares the data of the namespace's class (as the copy of a
+    #! binary module's namespace), merged at run time into a namespace of one Program, then of another: the class
+    #! keeps its namespace of no Program, also when the first Program is deleted
+    staticSharedCopyTest() {
+        skipIfNoDebugging();
+        # (the first Program is deleted below)
+        list<*Program> l = map new Program(PO_NEW_STYLE), (0, 1);
+        foreach Program q in (l) {
+            q.parse("public namespace DbgStaticShared { public class DbgStaticSharedQ {} } " + MakeSource,
+                "q" + $#);
+            call_function("dbg_add_runtime_naming", q, 12, q);
+            assertEq(Other,
+                call_function("dbg_decl_owner_info", "class", q, "DbgStaticShared::DbgStaticSharedC"));
+            # the Program's own class is the Program's
+            assertEq(Live, call_function("dbg_decl_owner_info", "class", q, "DbgStaticShared::DbgStaticSharedQ"));
+        }
+        object o1 = l[0].callFunction("make", "DbgStaticShared::DbgStaticSharedC");
+        object o2 = l[1].callFunction("make", "DbgStaticShared::DbgStaticSharedC");
+        string path = call_function("dbg_class_namespace_path", o2);
+        # the path of the namespace that declared the class (the path does not tell that namespace, of no Program,
+        # from the Programs' namespaces of the same name: the namespace state above does)
+        assertEq("DbgStaticShared::DbgStaticSharedC", path);
+        assertEq(path, call_function("dbg_class_namespace_path", o1));
+        assertEq(1, o1.m());
+        assertEq(1, o2.m());
+        delete o1;
+        delete l[0];
+        assertNothing(l[0]);
+        # the class works in the other Program (o2.m(), and o3.m() for an object made after the deletion), with the
+        # same path and namespace
+        assertEq(1, o2.m());
+        assertEq(path, call_function("dbg_class_namespace_path", o2));
+        assertEq(Other,
+            call_function("dbg_decl_owner_info", "class", l[1], "DbgStaticShared::DbgStaticSharedC"));
+        object o3 = l[1].callFunction("make", "DbgStaticShared::DbgStaticSharedC");
+        assertEq(1, o3.m());
+    }
+
+    #! runs the script \a code in a child process of the test's interpreter; returns its exit code and its output
+    private static hash<auto> runChild(string code) {
+        TmpDir tmp("qore-decl-owner-lifetime-");
+        string script = tmp.path + "/child.q";
+        File f();
+        f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(code);
+        f.close();
+        string output = backquote(sprintf("%s %s 2>&1; echo \"rc=$?\"",
+            shellQuote(TestInterpreter::qore_interpreter()), shellQuote(script)));
+        *list<*string> rc = (output =~ x/rc=([0-9]+)\s*$/);
+        return {"rc": rc[0], "output": output};
+    }
+
+    #! the restrictions of the code of a method of a class of a deleted Program are unknown: it is restricted
+    #! (qore#8592)
+    restrictionTest() {
+        skipIfNoDebugging();
+        Program p = getProgram("DbgOwnX");
+        object o = p.callFunction("make", "DbgOwnX::DbgRtM");
+        code c = \o.m();
+        assertFalse(SandboxManager::isCodeFromRestrictedProgram(c));
+        delete p;
+        assertTrue(SandboxManager::isCodeFromRestrictedProgram(c));
+    }
+}

@@ -518,6 +518,35 @@ static QoreProgram* dbg_target_program(const QoreListNode* params, size_t i, Ref
     return *holder;
 }
 
+//! the private data of an object of the class of dbg_add_runtime_namespace() variant 6 (qore#8592)
+class DbgRtMPriv : public AbstractPrivateData {
+};
+
+//! the constructor of the class of dbg_add_runtime_namespace() variant 6: sets the private data that the builtin
+//! method m() is called with (qore#8592)
+static void f_dbg_rt_m_constructor(const QoreMethod& method, const void* ptr, QoreObject* self,
+        const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    self->setPrivate(method.getClass()->getID(), new DbgRtMPriv);
+}
+
+//! the normal method m() of the class of dbg_add_runtime_namespace() variant 6: returns 1 (qore#8592)
+static QoreValue f_dbg_rt_m(const QoreMethod& method, const void* ptr, QoreObject* self,
+        AbstractPrivateData* private_data, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return static_cast<int64>(1);
+}
+
+//! adds the namespace \a name with the class DbgRtM, with the normal method m() and the static method sm(), to the
+//! root namespace of \a pgm at run time (dbg_add_runtime_namespace() variant 6, qore#8592)
+static void dbg_add_runtime_namespace_variant6(QoreProgram* pgm, const char* name) {
+    std::unique_ptr<QoreNamespace> ns(new QoreNamespace(name));
+    QoreClass* qc = new QoreClass("DbgRtM", (std::string("::") + name + "::DbgRtM").c_str());
+    qc->addConstructor(nullptr, f_dbg_rt_m_constructor);
+    qc->addMethod(nullptr, "m", f_dbg_rt_m, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+    qc->addStaticMethod("sm", f_dbg_rt_func, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+    ns->addSystemClass(qc);
+    pgm->getRootNS()->addNamespace(ns.release());
+}
+
 static QoreValue f_dbg_add_runtime_namespace(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     // a short string value is inline: read through the helper
     QoreStringValueHelper name(get_hard_value_param(params, 0));
@@ -533,6 +562,14 @@ static QoreValue f_dbg_add_runtime_namespace(const QoreListNode* params, Runtime
     size_t sep = full.find("::");
     std::string inner = sep == std::string::npos ? full : full.substr(sep + 2);
     std::string path = std::string("::") + full;
+    // variant 6: a class with a normal and a static method (qore#8592)
+    if (variant == 6) {
+        if (sep != std::string::npos) {
+            return xsink->raiseException("DBG-ADD-RUNTIME-NAMESPACE-ERROR", "variant 6 takes a name without '::'");
+        }
+        dbg_add_runtime_namespace_variant6(target, inner.c_str());
+        return QoreValue();
+    }
     // variant 5: a namespace is attached empty, then a class is added to it one at a time (addSystemClass()), then a
     // function whose parameter names the class (qore#7649)
     if (variant == 5) {
@@ -702,6 +739,26 @@ static QoreValue f_dbg_add_runtime_namespace(const QoreListNode* params, Runtime
 //! the number of classes that dbg_add_runtime_naming() added to the static system namespace (qore#7680)
 static std::atomic<int> dbg_rt_static_count{0};
 
+//! the namespace DbgStaticShared of no Program, with the class DbgStaticSharedC (a constructor and the normal method
+//! m(), which returns 1), as a binary module keeps its namespace, whose copies dbg_add_runtime_naming() kind 12 adds to
+//! Programs (qore#8592)
+/** Made once and never destroyed, as a binary module's namespace outlives the Programs that it is copied to (the
+    copies of its classes share their data)
+*/
+static const QoreNamespace& dbg_static_shared_ns() {
+    static const QoreNamespace* ns = [] () {
+        std::unique_ptr<QoreNamespace> n(new QoreNamespace("DbgStaticShared"));
+        // held until the namespace takes it (the destructor of QoreClass is not public)
+        QoreClassHolder holder(new QoreClass("DbgStaticSharedC", "::DbgStaticShared::DbgStaticSharedC"));
+        QoreClass* qc = holder;
+        qc->addConstructor(nullptr, f_dbg_rt_m_constructor);
+        qc->addMethod(nullptr, "m", f_dbg_rt_m, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+        n->addSystemClass(holder.release());
+        return n.release();
+    }();
+    return *ns;
+}
+
 //! Returns the class, hashdecl and enum of the namespace DbgRtNs that dbg_add_runtime_namespace() added to \a pgm
 static int dbg_rt_find_decls(QoreProgram* pgm, const QoreClass*& qc, const TypedHashDecl*& hd,
         const QoreEnumDecl*& ed, ExceptionSink* xsink) {
@@ -746,22 +803,29 @@ static QoreTypeOwner* dbg_rt_find_owner(QoreProgram* pgm, const char* path, Exce
     - kind 3: adds the variant dbg_rt_shared(*DbgRtClass) to Q's copy of the function Qore::dbg_rt_shared(), which the
       static system namespace shares with every Program: Q gets its own copy of the function (copy on write,
       qore#7588), and the variant is Q's
-    - kind 8: as kind 3, adding the variant to the static system namespace itself: refused (\c
-      RUNTIME-DECLARATION-ERROR)
     - kind 4: adds the class Qore::DbgRtStatic<n> with a static method take(*DbgRtClass) to the static system namespace
     - kind 5: attaches namespaces DbgRtMP to \a src and DbgRtMQ to Q whose classes DbgRtMP and DbgRtMQ have members of
       each other's types (\a src needs no namespace of its own)
-    - kind 9: in a module context, as a binary module's namespace initialization runs, adds the variant of kind 8 to
-      the static system namespace as the new function dbg_rt_mod_shared() (refused when it is added) and the function dbg_rt_mod_ok() to Q
-    - kind 10: as kind 9, with the variant naming the class DbgRtMod::DbgRtModClass of a namespace added to Q in the
-      same module context, which is marked when it is committed: the variant is refused when it is committed, after
-      the namespace, and dbg_rt_mod_ok() is still added (\a src is not used)
-    - kind 7: as kind 5, with both namespaces (DbgRtSA, DbgRtSB) attached to Q, one after the other
     - kind 6: attaches the namespace DbgRtF to Q and adds the class DbgRtFOne to it with the next two takes of the
       references failing: returns a hash with the number of pending declarations and whether the class's references
       are taken after the failure (\c pending1, \c taken1) and after the attach of an empty namespace (\c pending2,
       \c taken2), then adds a generic hashdecl with an instance made before, with the next take failing: the
       number pending and whether the instance's references are taken after that (\c pending3, \c taken3)
+    - kind 7: as kind 5, with both namespaces (DbgRtSA, DbgRtSB) attached to Q, one after the other
+    - kind 8: as kind 3, adding the variant to the static system namespace itself: refused (\c
+      RUNTIME-DECLARATION-ERROR)
+    - kind 9: in a module context, as a binary module's namespace initialization runs, adds the variant of kind 8 to
+      the static system namespace as the new function dbg_rt_mod_shared() (refused when it is added) and the function dbg_rt_mod_ok() to Q
+    - kind 10: as kind 9, with the variant naming the class DbgRtMod::DbgRtModClass of a namespace added to Q in the
+      same module context, which is marked when it is committed: the variant is refused when it is committed, after
+      the namespace, and dbg_rt_mod_ok() is still added (\a src is not used)
+    - kind 11: adds a copy of the namespace DbgShared of \a src (whose classes share the data of the classes of
+      \a src, as in the copy of a namespace that a binary module adds) to Q, which has a namespace DbgShared: the
+      copy is merged into it at run time (qore#8592)
+    - kind 12: adds a copy of the namespace DbgStaticShared of no Program (whose class DbgStaticSharedC shares the
+      data of the class of that namespace, as the copy of a binary module's namespace) to Q, which has a namespace
+      DbgStaticShared: the copy is merged into it at run time, and the class keeps its namespace and its record (none;
+      \a src is not used, qore#8592)
 */
 static QoreValue f_dbg_add_runtime_naming(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
@@ -777,6 +841,30 @@ static QoreValue f_dbg_add_runtime_naming(const QoreListNode* params, RuntimeCon
         return QoreValue();
     }
     RootQoreNamespace* root = pgm->getRootNS();
+    if (kind == 11) {
+        // a copy of the namespace DbgShared of the source, whose classes share the data of the source's classes (as a
+        // binary module adds a copy of its namespace), added to the target, which has a namespace of that name:
+        // merged at run time (qore_ns_private::runtimeAssimilate(), qore#8592)
+        std::unique_ptr<QoreNamespace> cns;
+        {
+            qore_root_ns_private::RuntimeNamespaceReadLocker rnl(qore_root_ns_private::get(*src->getRootNS()));
+            const QoreNamespace* sns = static_cast<const QoreProgram*>(*src)->findNamespace(QoreString("DbgShared"));
+            if (!sns) {
+                xsink->raiseException("DBG-ARGUMENT-ERROR", "the source Program has no namespace DbgShared");
+                return QoreValue();
+            }
+            cns.reset(sns->copy());
+        }
+        root->addNamespace(cns.release());
+        return QoreValue();
+    }
+    if (kind == 12) {
+        // a copy of a namespace of no Program, as a binary module adds a copy of its namespace, added to the target,
+        // which has a namespace of that name: merged at run time (qore#8592)
+        std::unique_ptr<QoreNamespace> cns(dbg_static_shared_ns().copy());
+        root->addNamespace(cns.release());
+        return QoreValue();
+    }
     if (kind == 5) {
         QoreClass* a = new QoreClass("DbgRtMP", "::DbgRtMP::DbgRtMP");
         QoreClass* b = new QoreClass("DbgRtMQ", "::DbgRtMQ::DbgRtMQ");
@@ -43240,6 +43328,172 @@ static QoreValue f_dbg_reference_bind_strict(const QoreListNode* params, Runtime
     return qore_dbg_reference_bind_strict.exchange(strict);
 }
 
+// qore#8155's test hook setters (QoreClass.cpp)
+extern "C" void qore_dbg_set_class_ns_hook(void (*hook)(const QoreClass*, int));
+extern "C" void qore_dbg_set_root_ns_hook(void (*hook)(const QoreProgram*, int));
+extern "C" void qore_dbg_set_decl_path_hook(void (*hook)(const char*, int));
+
+namespace {
+//! the hold point "decl-ns-loaded" of the tests of qore#8592 on qore#8155's test hooks: holds the first reader of a
+//! class of the armed Program at a point of qore_dbg_set_class_ns_hook(), or the first reader of the path of the
+//! hashdecl or enum of the armed name at a point of qore_dbg_set_decl_path_hook()
+/** The reader is released by dbg_release_decl_ns_loaded(), by the root namespace of the Program before it waits for
+    the readers of its classes (point 6 of qore_dbg_set_root_ns_hook(), release mode 1), or, in any mode, when the
+    teardown of the Program waits for the threads in it: a reader that has entered the Program is waited for, and would
+    otherwise never be released
+*/
+struct DeclNsLoadedHold {
+    std::mutex m;
+    std::condition_variable cond;
+    //! the Program whose readers are held; null if not armed; only compared, never dereferenced
+    const QoreProgram* pgm = nullptr;
+    //! the point of the reader to hold: a point of qore_dbg_set_class_ns_hook() (1-5, 7), or 9 (hashdecl path) or 10
+    //! (enum path) of qore_dbg_set_decl_path_hook()
+    int phase = 0;
+    //! the name of the hashdecl or enum whose path reader is held (points 9 and 10)
+    std::string name;
+    //! 1: released when the namespace of a class of the Program is destroyed
+    int mode = 0;
+    //! a reader has reached the hold
+    bool held = false;
+    //! the reader may continue
+    bool released = false;
+    //! a reader waits in the hook and has not woken yet
+    bool waiting = false;
+    //! the held reader runs on an I/O thread of the async I/O controller
+    bool on_io_thread = false;
+    //! what released the reader: "test", "purge", "thread-wait" or "cleanup-callback"
+    const char* released_by = "";
+};
+
+DeclNsLoadedHold& decl_ns_loaded_hold() {
+    // not destroyed, as Programs can be torn down while static objects are destroyed
+    static DeclNsLoadedHold* h = new DeclNsLoadedHold;
+    return *h;
+}
+
+//! releases the held reader, if any, with the lock held
+void decl_ns_loaded_release(DeclNsLoadedHold& h, const char* by) {
+    if (h.held && !h.released) {
+        h.released = true;
+        h.released_by = by;
+        h.cond.notify_all();
+    }
+}
+
+}
+
+// see below
+static void dbg_uninstall_unused_hooks_locked(DeclNsLoadedHold& h);
+
+namespace {
+//! holds the reader of the Program \a pgm (a class's reader) or of the declaration \a name (a path reader)
+void dbg_decl_ns_loaded(const QoreProgram* pgm, int phase, const char* name = nullptr) {
+    DeclNsLoadedHold& h = decl_ns_loaded_hold();
+    std::unique_lock<std::mutex> l(h.m);
+    if (!h.pgm || phase != h.phase || h.held || (name ? h.name != name : (!h.name.empty() || pgm != h.pgm))) {
+        return;
+    }
+    h.held = true;
+    h.waiting = true;
+    h.on_io_thread = qore_on_async_io_thread();
+    h.cond.notify_all();
+    h.cond.wait(l, [&h]() { return h.released; });
+    h.waiting = false;
+    // one reader only
+    h.pgm = nullptr;
+    h.cond.notify_all();
+    // the hold is single-use: its hooks are not needed any more, unless another hold uses them
+    dbg_uninstall_unused_hooks_locked(h);
+}
+
+//! the hook of qore_dbg_set_class_ns_hook(): the Program that owns the namespace of the class (qore#8155's owner cache)
+//! is read only if a hold for the point is armed
+void dbg_class_ns_point(const QoreClass* cls, int point) {
+    {
+        DeclNsLoadedHold& h = decl_ns_loaded_hold();
+        std::lock_guard<std::mutex> l(h.m);
+        if (!h.pgm || point != h.phase || h.held || !h.name.empty()) {
+            return;
+        }
+    }
+    dbg_decl_ns_loaded(qore_class_private::get(*cls)->getNamespaceProgram(), point);
+}
+
+//! the hook of qore_dbg_set_decl_path_hook()
+void dbg_decl_path_point(const char* name, int point) {
+    dbg_decl_ns_loaded(nullptr, point, name);
+}
+
+//! the hook of qore_dbg_set_root_ns_hook(): point 6 is reached by the root namespace of a Program before it waits for
+//! the readers of the namespaces of its classes, after it has cleared them
+void dbg_root_ns_point(const QoreProgram* pgm, int point) {
+    if (point != 6) {
+        return;
+    }
+    DeclNsLoadedHold& h = decl_ns_loaded_hold();
+    std::lock_guard<std::mutex> l(h.m);
+    if (!h.pgm || pgm != h.pgm) {
+        return;
+    }
+    if (h.mode == 1) {
+        decl_ns_loaded_release(h, "purge");
+    } else if (h.phase == 4) {
+        // a reader that holds the read lock of the runtime namespace is waited for by the root namespace, as the
+        // teardown waits for a reader that entered the Program ("thread-wait")
+        decl_ns_loaded_release(h, "thread-wait");
+    }
+}
+
+//! the Program that the last dbg_detached_program_create() created, held by this reference only until
+//! dbg_detached_program_release() (qore#8592)
+struct DetachedProgram {
+    std::mutex m;
+    std::condition_variable cond;
+    //! the Program, referenced; null once released
+    QoreProgram* pgm = nullptr;
+    //! the Program created last; only compared, never dereferenced
+    const QoreProgram* last = nullptr;
+    //! the teardown of the last Program has reached its final wait
+    bool torn_down = false;
+    //! the teardown ran on an I/O thread of the async I/O controller
+    bool on_io_thread = false;
+};
+
+DetachedProgram& detached_program() {
+    static DetachedProgram* d = new DetachedProgram;
+    return *d;
+}
+
+//! signals the hold point "decl-ns-loaded" and the detached Program at the points of a Program's teardown
+void decl_ns_teardown_point(QoreProgram* pgm, qore_program_private::DbgTeardownPoint point) {
+    if (point == qore_program_private::DbgTeardownPoint::WaitForThreads) {
+        DeclNsLoadedHold& h = decl_ns_loaded_hold();
+        std::lock_guard<std::mutex> l(h.m);
+        if (h.pgm && pgm == h.pgm) {
+            decl_ns_loaded_release(h, "thread-wait");
+        }
+    } else if (point == qore_program_private::DbgTeardownPoint::BeforeCleanupCallback) {
+        // a reader on an I/O thread held before the read lock of the runtime namespace (point 7) is not in the
+        // Program: the teardown does not wait for it as a thread in the Program, but the cleanup callback waits for
+        // the asynchronous I/O operation that it runs in (qore#8592)
+        DeclNsLoadedHold& h = decl_ns_loaded_hold();
+        std::lock_guard<std::mutex> l(h.m);
+        if (h.pgm && pgm == h.pgm && h.phase == 7 && h.on_io_thread) {
+            decl_ns_loaded_release(h, "cleanup-callback");
+        }
+    } else if (point == qore_program_private::DbgTeardownPoint::BeforeFinalWait) {
+        DetachedProgram& d = detached_program();
+        std::lock_guard<std::mutex> l(d.m);
+        if (d.last && pgm == d.last) {
+            d.torn_down = true;
+            d.on_io_thread = qore_on_async_io_thread();
+            d.cond.notify_all();
+        }
+    }
+}
+}
+
 namespace {
 //! holds the thread that tears down a Program after the cleanup callback, before it marks the Program as torn down
 /** While the thread is held, other threads can enter the Program, as they could while the callback ran
@@ -43276,6 +43530,8 @@ ProgramTeardownHold& program_teardown_hold() {
 }
 
 void dbg_hold_program_teardown(QoreProgram* pgm, qore_program_private::DbgTeardownPoint point) {
+    // the hold point "decl-ns-loaded" and the detached Program share the hook (qore#8592)
+    decl_ns_teardown_point(pgm, point);
     ProgramTeardownHold& h = program_teardown_hold();
     std::unique_lock<std::mutex> l(h.m);
     // the wait after the mark is reported also once dbg_continue_program_teardown() has disarmed the hold
@@ -43301,6 +43557,9 @@ void dbg_hold_program_teardown(QoreProgram* pgm, qore_program_private::DbgTeardo
     if (point == qore_program_private::DbgTeardownPoint::WaitForThreads) {
         h.thread_wait = true;
         h.cond.notify_all();
+        return;
+    }
+    if (point == qore_program_private::DbgTeardownPoint::BeforeCleanupCallback) {
         return;
     }
     if (h.released) {
@@ -43355,14 +43614,23 @@ static QoreValue f_dbg_wait_program_teardown_waiting(const QoreListNode* params,
     return h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&h]() { return h.pgm && h.thread_wait; });
 }
 
+// see below
+static void dbg_uninstall_unused_hooks();
+
 //! waits for the teardown of the Program of the last hold to wait for the threads in it after it marked it; returns
 //! False if it did not within the timeout (qore#5702)
 static QoreValue f_dbg_wait_program_teardown_final_waiting(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
-    ProgramTeardownHold& h = program_teardown_hold();
-    std::unique_lock<std::mutex> l(h.m);
-    return h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&h]() { return h.final_thread_wait; });
+    bool rv;
+    {
+        ProgramTeardownHold& h = program_teardown_hold();
+        std::unique_lock<std::mutex> l(h.m);
+        rv = h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&h]() { return h.final_thread_wait; });
+    }
+    // the teardown hook is not needed for the hold any more (qore#8592)
+    dbg_uninstall_unused_hooks();
+    return rv;
 }
 
 //! waits for the teardown of the armed Program to reach the hold; returns False if it did not within the timeout
@@ -43413,6 +43681,9 @@ static QoreValue f_dbg_continue_program_teardown(const QoreListNode* params, Run
     bool rv = h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&h]() { return h.final_wait; });
     // "released" stays set, so that a held thread that has not woken yet continues
     h.pgm = nullptr;
+    l.unlock();
+    // the teardown hook is uninstalled if no hold or wait uses it any more (qore#8592)
+    dbg_uninstall_unused_hooks();
     return rv;
 }
 
@@ -44196,6 +44467,458 @@ static QoreValue f_dbg_continue_class_release(const QoreListNode* params, Runtim
     h.released = true;
     h.cond.notify_all();
     return h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&h]() { return !h.held; });
+}
+
+//! Returns the Program that owns the namespace of the class of the object (qore#8155's owner cache), only to compare
+//! it
+static const QoreProgram* dbg_object_class_program(const QoreObject* obj) {
+    return qore_class_private::get(*obj->getClass())->getNamespaceProgram();
+}
+
+//! uninstalls the hooks of the hold point "decl-ns-loaded" if no hold of it is armed and no reader waits in it, and
+//! the teardown hook if no hold or wait that uses it is armed either (the decl-ns-loaded hold releases a reader of
+//! phase 1 through it, and the Program teardown hold and the detached Program use it), so that they are not called
+//! for the rest of the process (qore#8592); \a h's lock is held
+/** The locks of the three are taken in this order here only (with \a h's taken first); each is taken alone
+    everywhere else, and the hooks are installed under them, so a hold armed meanwhile keeps its hook
+*/
+static void dbg_uninstall_unused_hooks_locked(DeclNsLoadedHold& h) {
+    ProgramTeardownHold& th = program_teardown_hold();
+    DetachedProgram& d = detached_program();
+    std::lock_guard<std::mutex> l2(th.m);
+    std::lock_guard<std::mutex> l3(d.m);
+    if (h.pgm || h.waiting) {
+        return;
+    }
+    qore_dbg_set_class_ns_hook(nullptr);
+    qore_dbg_set_root_ns_hook(nullptr);
+    qore_dbg_set_decl_path_hook(nullptr);
+    // the wait after the mark of the Program of the last teardown hold is reported through the hook until it is
+    if (!th.pgm && !th.waiting && (!th.final_pgm || th.final_thread_wait) && !d.pgm && (!d.last || d.torn_down)) {
+        qore_program_private::dbg_teardown_hook.store(nullptr);
+    }
+}
+
+//! dbg_uninstall_unused_hooks_locked() with the lock of the decl-ns-loaded hold taken here
+static void dbg_uninstall_unused_hooks() {
+    DeclNsLoadedHold& h = decl_ns_loaded_hold();
+    std::lock_guard<std::mutex> l1(h.m);
+    dbg_uninstall_unused_hooks_locked(h);
+}
+
+//! arms the hold point "decl-ns-loaded" for the readers of the class of the object (see DeclNsLoadedHold)
+/** @param obj an object of a class of the Program to hold the readers of
+    @param phase the point: of qore_dbg_set_class_ns_hook() (1: QoreClass::getProgram(), 2: getNamespace(), 3:
+    getNamespacePath(), 4: a reader outside the Program has the read lock of its runtime namespace, 7: before it takes
+    it, 5: a method call by name after the deleted owner is tested), or 9 (TypedHashDecl::getNamespacePath()) or 10
+    (QoreEnumDecl::getNamespacePath()) of qore_dbg_set_decl_path_hook(), with \a name
+    @param mode 1: the reader is released when the root namespace of the Program waits for the readers of its classes
+    @param name the name of the hashdecl or enum for points 9 and 10
+
+    @throw DBG-ARGUMENT-ERROR a hold is armed, or the class of the object belongs to no Program
+*/
+static QoreValue f_dbg_hold_decl_ns_loaded(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    const QoreProgram* pgm = dbg_object_class_program(obj);
+    if (!pgm) {
+        return xsink->raiseException("DBG-ARGUMENT-ERROR", "the class of the object belongs to no Program");
+    }
+    DeclNsLoadedHold& h = decl_ns_loaded_hold();
+    std::lock_guard<std::mutex> l(h.m);
+    if (h.pgm || h.waiting) {
+        return xsink->raiseException("DBG-ARGUMENT-ERROR", "a decl-ns-loaded hold is armed already");
+    }
+    h.pgm = pgm;
+    h.phase = static_cast<int>(get_param_value(params, 1).getAsBigInt());
+    h.mode = static_cast<int>(get_param_value(params, 2).getAsBigInt());
+    h.held = false;
+    h.released = false;
+    h.released_by = "";
+    {
+        QoreValue n = get_param_value(params, 3);
+        if (n.getType() == NT_STRING) {
+            h.name = n.get<const QoreStringNode>()->c_str();
+        } else {
+            h.name.clear();
+        }
+    }
+    qore_dbg_set_class_ns_hook(dbg_class_ns_point);
+    qore_dbg_set_root_ns_hook(dbg_root_ns_point);
+    qore_dbg_set_decl_path_hook(dbg_decl_path_point);
+    qore_program_private::dbg_teardown_hook.store(dbg_hold_program_teardown);
+    return QoreValue();
+}
+
+//! waits for a reader to reach the armed hold point "decl-ns-loaded"; returns False if none did within the timeout
+static QoreValue f_dbg_wait_decl_ns_loaded_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    DeclNsLoadedHold& h = decl_ns_loaded_hold();
+    std::unique_lock<std::mutex> l(h.m);
+    return h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&h]() { return h.held; });
+}
+
+//! releases the reader held at the hold point "decl-ns-loaded" and disarms it; returns True if this call released
+//! it, False if it was released before (see DeclNsLoadedHold) or no reader was held (the hold is disarmed then)
+static QoreValue f_dbg_release_decl_ns_loaded(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    bool rv;
+    {
+        DeclNsLoadedHold& h = decl_ns_loaded_hold();
+        std::lock_guard<std::mutex> l(h.m);
+        if (!h.held) {
+            h.pgm = nullptr;
+            rv = false;
+        } else {
+            rv = !h.released;
+            decl_ns_loaded_release(h, "test");
+        }
+    }
+    // the hold is single-use: its hooks are not needed any more
+    dbg_uninstall_unused_hooks();
+    return rv;
+}
+
+//! returns the state of the hold point "decl-ns-loaded": \c held (a reader reached it), \c released_by ("test",
+//! "purge", "thread-wait" or an empty string) and \c waiting (the reader has not woken yet)
+static QoreValue f_dbg_decl_ns_loaded_info(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    DeclNsLoadedHold& h = decl_ns_loaded_hold();
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    std::lock_guard<std::mutex> l(h.m);
+    rv->setKeyValue("held", h.held, xsink);
+    rv->setKeyValue("released_by", new QoreStringNode(h.released_by), xsink);
+    rv->setKeyValue("waiting", h.waiting, xsink);
+    return rv.release();
+}
+
+//! returns True if the class of the object has a method with the given name that the calling code can call, as the
+//! I/O thread of the async I/O controller looks it up (qore_class_private::runtimeHasCallableMethod(), qore#8592)
+static QoreValue f_dbg_class_has_callable_method(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    QoreStringValueHelper m(get_param_value(params, 1));
+    return qore_class_private::runtimeHasCallableMethod(*obj->getClass(), m->c_str());
+}
+
+//! returns True if the class of the object has a static method with the given name (QoreClass::findStaticMethod(),
+//! qore#8592)
+static QoreValue f_dbg_class_find_static_method(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    QoreStringValueHelper m(get_param_value(params, 1));
+    return obj->getClass()->findStaticMethod(m->c_str()) != nullptr;
+}
+
+//! runs qore_class_private::runtimeFindCallableStaticMethod() for the class of the given object from the calling
+//! code, as call_static_method() does for a class that it resolves, and returns True if it found the method
+//! (qore#8592)
+static QoreValue f_dbg_class_find_callable_static_method(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    QoreStringValueHelper m(get_param_value(params, 1));
+    return qore_class_private::get(*obj->getClass())->runtimeFindCallableStaticMethod(m->c_str(), nullptr, xsink)
+        != nullptr;
+}
+
+//! returns the namespace path of the class of the given object (QoreClass::getNamespacePath()): the path stored for
+//! a class of a Program, also once the Program is torn down, or the path of the namespace of a class of no Program;
+//! an empty string for a class of no Program whose namespace has been destroyed (qore#8592)
+/** The caller must keep the Program of the class alive (or, for a class of no Program, the module that declares its
+    namespace), as a test that holds the Program does; a test that checks the path kept once the Program of the class
+    is torn down reads the path stored with the class, never the namespace
+*/
+static QoreValue f_dbg_class_namespace_path(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    return new QoreStringNode(obj->getClass()->getNamespacePath());
+}
+
+//! creates an object of the class of the given object with no arguments, from the calling code (qore#8592)
+static QoreValue f_dbg_exec_constructor_of(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    return obj->getClass()->execConstructor(nullptr, xsink);
+}
+
+//! makes an instance of the generic hashdecl at \a path of the given Program with the type argument of the name given
+//! (\c "string" or \c "float") from the calling thread, which reads the root of the Program's namespace tree to take
+//! the references of the instance (qore#8592); returns True if an instance was returned
+/** The generic is looked up and referenced while the Program is alive; the instance is made with the reference, also
+    while the Program is torn down (the hold point "decl-ns-loaded")
+*/
+static QoreValue f_dbg_generic_hashdecl_instance_of(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const TypedHashDecl* gen;
+    {
+        ReferenceHolder<QoreProgram> pgm_holder(xsink);
+        QoreProgram* pgm = dbg_target_program(params, 0, pgm_holder, xsink);
+        if (!pgm) {
+            return QoreValue();
+        }
+        QoreStringValueHelper path(get_hard_value_param(params, 1));
+        const QoreNamespace* pns = nullptr;
+        gen = pgm->findHashDecl(path->c_str(), pns);
+        if (!gen) {
+            return xsink->raiseException("DBG-GENERIC-HASHDECL-INSTANCE-ERROR", "no hashdecl %s", path->c_str());
+        }
+        typed_hash_decl_private::get(*gen)->ref();
+    }
+    // the generic's reference is released however the call ends
+    ON_BLOCK_EXIT([gen] () { typed_hash_decl_private::get(*const_cast<TypedHashDecl*>(gen))->deref(); });
+    QoreStringValueHelper arg(get_hard_value_param(params, 2));
+    const QoreTypeInfo* ti = !strcmp(arg->c_str(), "float") ? floatTypeInfo : stringTypeInfo;
+    return typed_hash_decl_private::get(*gen)->getParameterizedHashDecl(type_vec_t{ti}) != nullptr;
+}
+
+//! makes and releases an object of the class of the given object without a constructor, in the calling Program
+//! (qore#8592): the constructor of QoreObject holds the Program of the class's namespace while it reads the Program's
+//! restrictions, unless it is the given Program; returns True
+static QoreValue f_dbg_new_object_in_current(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreObject> n(new QoreObject(obj->getClass(), getProgram()), xsink);
+    return true;
+}
+
+//! the state of the namespace of a declaration (qore#8155, qore#8592): \c namespace (it has a namespace),
+//! \c same_program (the Program that owns the namespace is the given one) and \c deleted (the namespace has been
+//! destroyed: a class only, which records it)
+static QoreHashNode* dbg_ns_state_info(bool has_ns, bool same_program, bool deleted, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("namespace", has_ns, xsink);
+    rv->setKeyValue("same_program", same_program, xsink);
+    rv->setKeyValue("deleted", deleted, xsink);
+    return rv.release();
+}
+
+//! the state of the namespace of a class (qore#8155): read without dereferencing the namespace
+static QoreHashNode* dbg_class_ns_state(const QoreClass& qc, const QoreProgram* pgm, ExceptionSink* xsink) {
+    const qore_class_private* priv = qore_class_private::get(qc);
+    bool has_ns = priv->hasNamespace();
+    return dbg_ns_state_info(has_ns, has_ns && priv->getNamespaceProgram() == pgm,
+        !has_ns && priv->namespaceIsDeleted(), xsink);
+}
+
+//! the state of the namespace of a hashdecl or an enum found in the given Program, which is alive
+static QoreHashNode* dbg_decl_ns_state(const qore_ns_private* ns, const QoreProgram* pgm, ExceptionSink* xsink) {
+    const qore_root_ns_private* r = ns ? ns->getRoot() : nullptr;
+    return dbg_ns_state_info(ns != nullptr, r && r->pgm == pgm, false, xsink);
+}
+
+//! returns the state of the namespace of the class, hashdecl or enum with the given path in the Program (see
+//! dbg_ns_state_info()), or of the class of an object, compared with the object's Program
+/** @param kind "class", "hashdecl", "enum" or "object" (then \a pgm is an object and \a path is ignored)
+*/
+static QoreValue f_dbg_decl_owner_info(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringValueHelper kind(get_param_value(params, 0));
+    const QoreObject* obj = get_param_value(params, 1).get<const QoreObject>();
+    if (!strcmp(kind->c_str(), "object")) {
+        return dbg_class_ns_state(*obj->getClass(), obj->getProgram(), xsink);
+    }
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM, xsink)),
+        xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    QoreStringValueHelper path(get_param_value(params, 2));
+    const QoreNamespace* pns = nullptr;
+    if (!strcmp(kind->c_str(), "class")) {
+        const QoreClass* qc = pgm->findClass(path->c_str(), xsink);
+        if (!qc) {
+            return *xsink ? QoreValue() : xsink->raiseException("DBG-ARGUMENT-ERROR", "no class '%s'", path->c_str());
+        }
+        return dbg_class_ns_state(*qc, *pgm, xsink);
+    }
+    if (!strcmp(kind->c_str(), "hashdecl")) {
+        const TypedHashDecl* hd = pgm->findHashDecl(path->c_str(), pns);
+        if (!hd) {
+            return xsink->raiseException("DBG-ARGUMENT-ERROR", "no hashdecl '%s'", path->c_str());
+        }
+        return dbg_decl_ns_state(typed_hash_decl_private::get(*hd)->getNamespace(), *pgm, xsink);
+    }
+    if (!strcmp(kind->c_str(), "enum")) {
+        const QoreEnumDecl* ed = pgm->findEnum(path->c_str(), pns);
+        if (!ed) {
+            return xsink->raiseException("DBG-ARGUMENT-ERROR", "no enum '%s'", path->c_str());
+        }
+        return dbg_decl_ns_state(qore_enum_decl_private::get(*ed)->getNamespace(), *pgm, xsink);
+    }
+    return xsink->raiseException("DBG-ARGUMENT-ERROR", "unknown kind '%s'", kind->c_str());
+}
+
+//! the path of a namespace without the leading "::" and whether it is exported (each namespace up to the root is
+//! root, builtin, public or imported)
+static QoreHashNode* dbg_ns_path_info(const qore_ns_private& n, ExceptionSink* xsink) {
+    std::string path;
+    n.getPath(path);
+    bool visible = true;
+    for (const qore_ns_private* i = &n; i; i = i->parent) {
+        if (!i->root && !i->builtin && !i->pub && !i->imported) {
+            visible = false;
+            break;
+        }
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("path", new QoreStringNode(path), xsink);
+    rv->setKeyValue("visible", visible, xsink);
+    return rv.release();
+}
+
+//! returns the path of the namespace of a declaration and whether it is exported, read from its namespace (qore#8155
+//! keeps no path: NOTHING once the namespace is destroyed); see dbg_ns_path_info()
+/** @param kind "class", "hashdecl", "enum" or "object" (then \a pgm is an object and \a path is ignored), as for
+    dbg_decl_owner_info(); the namespace of a class is read under its lock (qore_class_private::withNamespaceLocked()),
+    that of a hashdecl or an enum in the calling thread, which keeps the Program that it is found in alive
+*/
+static QoreValue f_dbg_decl_ns_info(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringValueHelper kind(get_param_value(params, 0));
+    const QoreObject* obj = get_param_value(params, 1).get<const QoreObject>();
+    const QoreClass* qc = nullptr;
+    const qore_ns_private* dns = nullptr;
+    ReferenceHolder<QoreProgram> pgm(xsink);
+    if (!strcmp(kind->c_str(), "object")) {
+        qc = obj->getClass();
+    } else {
+        pgm = static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM, xsink));
+        if (!pgm) {
+            return QoreValue();
+        }
+        QoreStringValueHelper path(get_param_value(params, 2));
+        const QoreNamespace* pns = nullptr;
+        if (!strcmp(kind->c_str(), "class")) {
+            qc = pgm->findClass(path->c_str(), xsink);
+            if (!qc) {
+                return *xsink ? QoreValue()
+                    : xsink->raiseException("DBG-ARGUMENT-ERROR", "no class '%s'", path->c_str());
+            }
+        } else if (!strcmp(kind->c_str(), "hashdecl")) {
+            const TypedHashDecl* hd = pgm->findHashDecl(path->c_str(), pns);
+            if (!hd) {
+                return xsink->raiseException("DBG-ARGUMENT-ERROR", "no hashdecl '%s'", path->c_str());
+            }
+            dns = typed_hash_decl_private::get(*hd)->getNamespace();
+        } else if (!strcmp(kind->c_str(), "enum")) {
+            const QoreEnumDecl* ed = pgm->findEnum(path->c_str(), pns);
+            if (!ed) {
+                return xsink->raiseException("DBG-ARGUMENT-ERROR", "no enum '%s'", path->c_str());
+            }
+            dns = qore_enum_decl_private::get(*ed)->getNamespace();
+        } else {
+            return xsink->raiseException("DBG-ARGUMENT-ERROR", "unknown kind '%s'", kind->c_str());
+        }
+    }
+    if (qc) {
+        ReferenceHolder<QoreHashNode> rv(xsink);
+        qore_class_private::get(*qc)->withNamespaceLocked([&rv, xsink](const qore_ns_private& n) {
+            rv = dbg_ns_path_info(n, xsink);
+        });
+        return rv.release();
+    }
+    return dns ? dbg_ns_path_info(*dns, xsink) : QoreValue();
+}
+
+//! creates a Program that only a reference of the library holds, with the namespace DbgRtDet of
+//! dbg_add_runtime_namespace() variant 6, and returns an object of its class DbgRtDet::DbgRtM (qore#8592)
+/** The Program is torn down when that reference is the last one, by the thread that releases it (see
+    dbg_detached_program_release()); dbg_detached_program_wait_torn_down() tells which thread that was
+
+    @throw DBG-ARGUMENT-ERROR a detached Program exists already
+*/
+static QoreValue f_dbg_detached_program_create(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    DetachedProgram& d = detached_program();
+    {
+        std::lock_guard<std::mutex> l(d.m);
+        if (d.pgm) {
+            return xsink->raiseException("DBG-ARGUMENT-ERROR", "a detached Program exists already");
+        }
+    }
+    // released below if the object cannot be made
+    ReferenceHolder<QoreProgram> pgm(new QoreProgram, xsink);
+    dbg_add_runtime_namespace_variant6(*pgm, "DbgRtDet");
+    const QoreClass* qc = pgm->findClass("DbgRtDet::DbgRtM", xsink);
+    if (!qc) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "the class DbgRtDet::DbgRtM was not found");
+        }
+        return QoreValue();
+    }
+    ReferenceHolder<QoreObject> obj(qc->execConstructor(nullptr, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    std::lock_guard<std::mutex> l(d.m);
+    d.pgm = pgm.release();
+    d.last = d.pgm;
+    d.torn_down = false;
+    d.on_io_thread = false;
+    // the teardown of the Program is signaled (decl_ns_teardown_point())
+    qore_program_private::dbg_teardown_hook.store(dbg_hold_program_teardown);
+    return obj.release();
+}
+
+//! releases the reference of the library to the Program of dbg_detached_program_create(); returns False if there
+//! is none
+static QoreValue f_dbg_detached_program_release(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    DetachedProgram& d = detached_program();
+    QoreProgram* pgm;
+    {
+        std::lock_guard<std::mutex> l(d.m);
+        pgm = d.pgm;
+        d.pgm = nullptr;
+    }
+    if (!pgm) {
+        return false;
+    }
+    // released outside the lock: the last reference tears the Program down, which signals its teardown under it
+    pgm->deref(xsink);
+    return true;
+}
+
+//! waits for the teardown of the Program of the last dbg_detached_program_create() to reach its final wait; returns
+//! a hash with \c torn_down (False if it did not within the timeout) and \c on_io_thread (it ran on an I/O thread of
+//! the async I/O controller)
+static QoreValue f_dbg_detached_program_wait_torn_down(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    DetachedProgram& d = detached_program();
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    {
+        std::unique_lock<std::mutex> l(d.m);
+        bool torn_down = d.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&d]() { return d.torn_down; });
+        rv->setKeyValue("torn_down", torn_down, xsink);
+        rv->setKeyValue("on_io_thread", d.on_io_thread, xsink);
+    }
+    // the teardown hook is not needed for the detached Program any more
+    dbg_uninstall_unused_hooks();
+    return rv.release();
+}
+
+//! runs qore_class_private::runtimeHasCallableMethod() for the class of the object on the held first I/O thread of
+//! the global async I/O controller, as PollInfo::hasDataReadyStreams() does there, and returns its result (qore#8592)
+static QoreValue f_dbg_async_io_has_callable_method_on_io_thread(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ReferenceHolder<AsyncIoControllerPriv> ctrl(dbg_async_io_ctrl(xsink), xsink);
+    if (!ctrl) {
+        return QoreValue();
+    }
+    // the object is kept by the action, which can outlive a wait that timed out
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    std::shared_ptr<std::string> m = std::make_shared<std::string>();
+    {
+        QoreStringValueHelper mh(get_param_value(params, 1));
+        *m = mh->c_str();
+    }
+    std::shared_ptr<bool> result = std::make_shared<bool>(false);
+    obj->ref();
+    std::shared_ptr<QoreObject> obj_ref(obj, [](QoreObject* o) {
+        ExceptionSink dxsink;
+        o->deref(&dxsink);
+    });
+    if (ctrl->dbgRunOnHeldIoThread([obj_ref, m, result](ExceptionSink* axsink) {
+            *result = qore_class_private::runtimeHasCallableMethod(*obj_ref->getClass(), m->c_str());
+        }, static_cast<int>(get_param_value(params, 2).getAsBigInt()), xsink)) {
+        return QoreValue();
+    }
+    return *result;
 }
 
 // defined in QoreClass.cpp
@@ -55769,6 +56492,49 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_continue_source_program_call", f_dbg_continue_source_program_call, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_hold_decl_ns_loaded", f_dbg_hold_decl_ns_loaded, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 4, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", bigIntTypeInfo, QORE_PARAM_NO_ARG, "phase",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "mode", stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "name");
+    qns.addBuiltinVariant("dbg_wait_decl_ns_loaded_held", f_dbg_wait_decl_ns_loaded_held, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_release_decl_ns_loaded", f_dbg_release_decl_ns_loaded, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_decl_ns_loaded_info", f_dbg_decl_ns_loaded_info, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo);
+    qns.addBuiltinVariant("dbg_class_has_callable_method", f_dbg_class_has_callable_method, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "method");
+    qns.addBuiltinVariant("dbg_decl_ns_info", f_dbg_decl_ns_info, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, autoTypeInfo, 3,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "kind", objectTypeInfo, QORE_PARAM_NO_ARG, "obj", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "path");
+    qns.addBuiltinVariant("dbg_class_namespace_path", f_dbg_class_namespace_path, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        stringTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "obj");
+    qns.addBuiltinVariant("dbg_class_find_callable_static_method", f_dbg_class_find_callable_static_method,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "method");
+    qns.addBuiltinVariant("dbg_class_find_static_method", f_dbg_class_find_static_method, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "method");
+    qns.addBuiltinVariant("dbg_exec_constructor_of", f_dbg_exec_constructor_of, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        objectOrNothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "obj");
+    qns.addBuiltinVariant("dbg_generic_hashdecl_instance_of", f_dbg_generic_hashdecl_instance_of, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "path", stringTypeInfo, QORE_PARAM_NO_ARG, "arg");
+    qns.addBuiltinVariant("dbg_new_object_in_current", f_dbg_new_object_in_current, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "obj");
+    qns.addBuiltinVariant("dbg_decl_owner_info", f_dbg_decl_owner_info, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashOrNothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "kind", objectTypeInfo, QORE_PARAM_NO_ARG,
+        "obj", stringTypeInfo, QORE_PARAM_NO_ARG, "path");
+    qns.addBuiltinVariant("dbg_detached_program_create", f_dbg_detached_program_create, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, objectOrNothingTypeInfo);
+    qns.addBuiltinVariant("dbg_detached_program_release", f_dbg_detached_program_release, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_detached_program_wait_torn_down", f_dbg_detached_program_wait_torn_down,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_async_io_has_callable_method_on_io_thread",
+        f_dbg_async_io_has_callable_method_on_io_thread, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolOrNothingTypeInfo, 3,
+        objectTypeInfo, QORE_PARAM_NO_ARG, "obj", stringTypeInfo, QORE_PARAM_NO_ARG, "method", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_hold_class_release", f_dbg_hold_class_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
     qns.addBuiltinVariant("dbg_wait_class_release_held", f_dbg_wait_class_release_held, QCF_NO_FLAGS,

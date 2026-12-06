@@ -398,6 +398,9 @@ std::string QoreEnumDecl::getNamespacePath(bool anchored) const {
         return anchored ? std::string("::") + path : path;
     }
     std::string path;
+#ifdef DEBUG
+    qore_decl_path_test_hook(priv->getName(), 10);
+#endif
     priv->getNamespace()->getPath(path, anchored);
     path += "::";
     path += priv->getName();
