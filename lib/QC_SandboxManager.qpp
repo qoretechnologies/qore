@@ -797,6 +797,14 @@ sm.setWallTimeLimit(5000);  # 5 seconds per call
     @ref Qore::Program::setSandboxManager() "Program::setSandboxManager()").  Trusted code may change any manager,
     also when a sandbox governs it because sandboxed code called it.
 
+    @par Changing the Rules of a Manager in Use
+    The file-system and network rules of a manager can be changed while the manager is in use, also while other threads
+    run code that it governs: a rule added to a manager in use (for example a denied path or address range) governs the
+    next check of every object and thread that the manager governs, including sockets, network clients and files
+    created before the change.  A check that is in progress completes against the rules that it began with, and every
+    check applies one consistent set of rules: a change made by one method, such as setFilesystemSandboxRoot() or
+    blockPrivateNetworks(), is seen entirely or not at all.
+
     @since Qore 3.0
 */
 qclass SandboxManager [arg=QoreSandboxManager* sm; ns=Qore];

@@ -31891,6 +31891,43 @@ static QoreValue f_dbg_sandbox_unresolve_program(const QoreListNode* params, Run
     return call->invoke(nullptr, xsink);
 }
 
+//! Holds a read of the file-system and network rules of a sandbox manager while a call changes them (qore#8727)
+/** Returns a hash with the denied paths and ranges that the held reads see before (\c held_paths_before,
+    \c held_ranges_before) and after the call (\c held_paths_after, \c held_ranges_after), those of a new read after
+    the call (\c new_paths, \c new_ranges), \c held_intact (the held sets kept their contents), \c retired (the
+    rule sets retired during the call) and \c pending (the retired sets not freed at its end)
+*/
+static QoreValue f_dbg_sandbox_held_rule_read(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* smobj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreSandboxManager> sm(static_cast<QoreSandboxManager*>(
+        smobj->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!sm) {
+        return QoreValue();
+    }
+    const ResolvedCallReferenceNode* call = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
+    QoreSandboxComposition::HeldRuleReadInfo info;
+    if (QoreSandboxComposition::dbgHeldRuleRead(**sm, [call, xsink] () {
+            ValueHolder rv(call->invoke(nullptr, xsink), xsink);
+        }, info)) {
+        xsink->raiseException("DBG-SANDBOX-ERROR", "the rules could only be read under the lock of their changes");
+        return QoreValue();
+    }
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("held_paths_before", static_cast<int64>(info.held_paths_before), xsink);
+    h->setKeyValue("held_paths_after", static_cast<int64>(info.held_paths_after), xsink);
+    h->setKeyValue("held_ranges_before", static_cast<int64>(info.held_ranges_before), xsink);
+    h->setKeyValue("held_ranges_after", static_cast<int64>(info.held_ranges_after), xsink);
+    h->setKeyValue("new_paths", static_cast<int64>(info.new_paths), xsink);
+    h->setKeyValue("new_ranges", static_cast<int64>(info.new_ranges), xsink);
+    h->setKeyValue("held_intact", info.held_intact, xsink);
+    h->setKeyValue("retired", static_cast<int64>(info.retired), xsink);
+    h->setKeyValue("pending", static_cast<int64>(info.pending), xsink);
+    return h.release();
+}
+
 //! Captures the sandbox of the calling code (QoreSandboxCapture) and describes the policy manager of the capture
 /** Returns a hash with \c has_policy (the capture has a policy manager) and \c fs_restricts (it restricts the file
     system), so that a capture of code whose policy cannot be resolved is shown to fail closed (issue #6942)
@@ -52530,6 +52567,9 @@ void init_debug_functions(QoreNamespace& qns) {
         listTypeInfo);
     // no functional domain: it does no I/O and changes nothing, so that sandboxed code whose uncontrolled APIs are
     // refused (its policy cannot be resolved) can still describe a capture of its sandbox
+    qns.addBuiltinVariant("dbg_sandbox_held_rule_read", f_dbg_sandbox_held_rule_read, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo, 2, QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm", codeTypeInfo,
+        QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_sandbox_capture_policy", f_dbg_sandbox_capture_policy, QCF_NO_FLAGS,
         QDOM_DEFAULT, hashTypeInfo);
     qns.addBuiltinVariant("dbg_sandbox_unresolve_program", f_dbg_sandbox_unresolve_program, QCF_NO_FLAGS,
