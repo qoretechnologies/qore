@@ -30408,6 +30408,31 @@ static QoreValue f_dbg_module_cleanup_wait_handles(const QoreListNode* params, R
         where ? where.c_str() : nullptr, get_param_value(params, 1).getAsBigInt());
 }
 
+//! Debug-only: starts a foreign thread that registers, sets its name and ends without deregistering (qore#8714)
+/** @return NOTHING if the thread could not be started or could not register, otherwise a hash: \c tid (the TID of
+    the thread, whose entry stays active) and \c watched (true if the end of the thread was watched while it ran)
+*/
+static QoreValue f_dbg_foreign_thread_end_unregistered(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreStringNode* name = get_param_value(params, 0).get<const QoreStringNode>();
+    bool reserved = get_param_value(params, 1).getAsBool();
+    bool reuse_ids = get_param_value(params, 2).getAsBool();
+    bool watched;
+    int tid = qore_dbg_foreign_thread_end_unregistered(name->c_str(), reserved, reuse_ids, watched);
+    if (tid < 0) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("tid", tid, xsink);
+    h->setKeyValue("watched", watched, xsink);
+    return h.release();
+}
+
+//! Debug-only: true if the thread with the given TID is active and its end is watched (qore#8714)
+static QoreValue f_dbg_thread_end_watched(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_thread_end_watched(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+}
+
 //! Debug-only: reads the name of a thread; while the descriptor of the read of another thread's name is open, runs a
 //! child with the arguments given (qore#8692)
 /** @return NOTHING if the thread does not exist or on a platform other than Linux, otherwise a hash: \c name, \c fd
@@ -52722,6 +52747,13 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",
         timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms",
         stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "where");
+    qns.addBuiltinVariant("dbg_foreign_thread_end_unregistered", f_dbg_foreign_thread_end_unregistered,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashOrNothingTypeInfo, 3,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "name",
+        softBoolTypeInfo, QORE_PARAM_NO_ARG, "reserved",
+        softBoolTypeInfo, QORE_PARAM_NO_ARG, "reuse_ids");
+    qns.addBuiltinVariant("dbg_thread_end_watched", f_dbg_thread_end_watched, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 1, softBigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_thread_name_query_child", f_dbg_thread_name_query_child, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashOrNothingTypeInfo, 2,
         softBigIntTypeInfo, QORE_PARAM_NO_ARG, "tid",
