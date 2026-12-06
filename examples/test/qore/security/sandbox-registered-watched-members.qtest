@@ -420,6 +420,9 @@ string sub remove_slice(string key) {
     #! walk runs no code (it releases no value before the store); it runs code only while it waits for the lock of an
     #! object that the walk reads, with the object's lock released, and notes the write again after the wait
     markWalkSetValueTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug builds only (dbg_object_set_value())");
+        }
         markWalkCase("setvalue", False, sub (HostBox b) {
             # a member write with the C++ API (QoreObject::setValue(), setValueIntern())
             HostHolder outer();
