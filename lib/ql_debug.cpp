@@ -1389,6 +1389,58 @@ static QoreValue f_dbg_pending_placeholder_release(const QoreListNode* params, R
     return QoreValue();
 }
 
+//! Arms a hold of the next backquote() that starts a process with posix_spawn() or fork(): it waits after it created
+//! the pipe of the output, and before it starts the command, until dbg_backquote_release() (qore#8641)
+static QoreValue f_dbg_backquote_hold(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    qore_dbg_backquote_hold_arm();
+#endif
+    return QoreValue();
+}
+
+//! Waits until a thread is held by dbg_backquote_hold(); returns the pipe of its command ("fds": the descriptors,
+//! the end for reading first, "cloexec": whether each is close-on-exec, "ino": the inode of the pipe), or nothing if
+//! the hold was released without one (qore#8641)
+static QoreValue f_dbg_backquote_wait_held(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    QoreDbgBackquotePipe pipe;
+    if (!qore_dbg_backquote_wait_held(pipe)) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    ReferenceHolder<QoreListNode> fds(new QoreListNode(bigIntTypeInfo), xsink);
+    ReferenceHolder<QoreListNode> cloexec(new QoreListNode(boolTypeInfo), xsink);
+    for (int i = 0; i < 2; ++i) {
+        fds->push(pipe.fds[i], xsink);
+        cloexec->push(pipe.cloexec[i], xsink);
+    }
+    h->setKeyValue("fds", fds.release(), xsink);
+    h->setKeyValue("cloexec", cloexec.release(), xsink);
+    h->setKeyValue("ino", pipe.ino, xsink);
+    return h.release();
+#else
+    return QoreValue();
+#endif
+}
+
+//! Makes q_pipe_cloexec() create pipes as on a system without pipe2() (True) or not (False); returns the previous
+//! setting (qore#8641)
+static QoreValue f_dbg_pipe2_fallback(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#if defined(DEBUG) && !defined(_Q_WINDOWS)
+    return qore_dbg_pipe2_fallback.exchange(get_param_value(params, 0).getAsBool());
+#else
+    return false;
+#endif
+}
+
+//! Releases the thread held by dbg_backquote_hold(), if any, and disarms the hold (qore#8641)
+static QoreValue f_dbg_backquote_release(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    qore_dbg_backquote_release();
+#endif
+    return QoreValue();
+}
+
 //! Frees the retired declarations that can be freed now and returns their number (issue #6419)
 /** The calling thread runs Qore code: it is quiescent for the scan, as a builtin's quiescent wait makes it, so that
     the items that only it holds back are freed
@@ -51055,6 +51107,13 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_pending_placeholder_release", f_dbg_pending_placeholder_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point");
+    qns.addBuiltinVariant("dbg_backquote_hold", f_dbg_backquote_hold, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_backquote_wait_held", f_dbg_backquote_wait_held, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        autoHashOrNothingTypeInfo);
+    qns.addBuiltinVariant("dbg_backquote_release", f_dbg_backquote_release, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_pipe2_fallback", f_dbg_pipe2_fallback, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "fallback");
     qns.addBuiltinVariant("dbg_type_unsafe_frames", f_dbg_type_unsafe_frames, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_completion_reject_op", f_dbg_completion_reject_op, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

@@ -488,7 +488,8 @@ static bool is_writable_intern(const QoreStringNode* path, ExceptionSink* xsink)
          // an existing entry of that name: a file could be created if the directory can be written to
          return errno == EEXIST && !faccessat(pin.dirfd, ".", W_OK | X_OK, AT_EACCESS);
       }
-      rc = open(tfn.getBuffer(), O_WRONLY | O_CREAT, S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
+      // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641)
+      rc = open(tfn.getBuffer(), O_WRONLY | O_CREAT | O_CLOEXEC, S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
       if (rc != -1) {
          close(rc);
          unlink(tfn.getBuffer());
@@ -504,7 +505,8 @@ static bool is_writable_intern(const QoreStringNode* path, ExceptionSink* xsink)
       // the access of the file checked, pinned against a concurrent change, without opening it (qore#7518)
       return !q_sandbox_pinned_access(*smh.get(), path->c_str(), QSEC_WRITE, W_OK, xsink);
    }
-   rc = open(path->getBuffer(), O_WRONLY);
+   // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641)
+   rc = open(path->getBuffer(), O_WRONLY | O_CLOEXEC);
    if (rc != -1) {
       close(rc);
       return true;

@@ -574,7 +574,25 @@ struct qore_qf_private {
         // dup2() will close this file descriptor
         // the descriptor now refers to the other file
         forgetFifoEndRead(true);
-        int rc = dup2(file.fd, fd);
+        int rc;
+#if defined(__linux__) && defined(O_CLOEXEC)
+        // a descriptor that is not a standard one stays close-on-exec, as the library opens its files, so that a
+        // program that the process starts does not inherit it (dup2() clears the flag; qore#8641); a standard
+        // descriptor is inherited by design
+        if (fd > STDERR_FILENO && file.fd != fd) {
+            rc = dup3(file.fd, fd, O_CLOEXEC);
+        } else {
+            rc = dup2(file.fd, fd);
+        }
+#else
+        rc = dup2(file.fd, fd);
+#ifndef _Q_WINDOWS
+        // not atomic: a program that another thread starts before the flag is set inherits the descriptor
+        if (rc != -1 && fd > STDERR_FILENO) {
+            fcntl(fd, F_SETFD, FD_CLOEXEC);
+        }
+#endif
+#endif
         // the descriptor may refer to another kind of file now, also after an error (dup2() may have closed it)
         resetReadWait();
 #ifdef DARWIN
