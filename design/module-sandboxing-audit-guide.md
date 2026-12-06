@@ -714,17 +714,20 @@ registers the value with the same admission, without waiting for any lock (`SAND
 retryable), and sets the shared mark on every object of the selected classes that the value reaches; a child that it
 attaches later to a published object is published first (see `design/sandbox-published-objects.md`).
 
-`examples/test/runner/process-wide-registries.txt` lists the definitions of the library, its binary modules and the
-standard modules that change or read a process-wide registry, with their kind (entry, getter, helper, gate) and the
-class of the registry: `data-only`, `never-handed-out`, `frozen-on-publish`, `copied-on-hand-out`, or
-`handed-out-live:<g>` until step `<g>` of qore#8245 moves it to one of the others, with `+code` when it stores code.
+`examples/test/runner/process-wide-registries.txt` classifies the definitions of the library, its binary modules and the
+standard modules that guard a process-wide registry, with their kind (entry, getter, helper, gate) and the class of the
+registry: `data-only`, `never-handed-out`, `frozen-on-publish`, `copied-on-hand-out`, or `handed-out-live:<g>` until
+step `<g>` of qore#8245 moves it to one of the others, with `+code` when it stores code.
 `test_process_wide_registry_inventory.py` scans `include`, `lib`, `modules/*/src` and `qlib` for every definition that
-calls a registration check, refuses sandboxed callers (`qore_caller_is_restricted()`, `qore_caller_is_sandboxed()`,
-`SandboxManager::isSandboxed()`), calls a helper that the list declares, or calls `qore_registered_object_hand_out()`,
-and fails for one that the list does not have and for a call that it cannot attribute to a definition. A getter that
-makes no check and does not mark what it hands out cannot be found by the scan: the getters of a registry that is not
-`data-only` are added to the list by hand when the registry is added or changed, and the test only checks that they
-still exist.
+calls a registration check, refuses restricted or sandboxed callers (`qore_caller_is_restricted()`,
+`qore_caller_is_sandboxed()`, `SandboxManager::isRestricted()`, `SandboxManager::isSandboxed()`), calls a helper that
+the list declares, or calls `qore_registered_object_hand_out()`, and fails for one that the list does not have and for
+such a call that it cannot attribute to a definition (the scanner must then learn the construct).  It finds a registry
+only through its checks: a setter that makes no check at all is invisible to it, and so is a getter that makes none; the
+getters of a registry that is not `data-only` are therefore added to the list by hand when the registry is added or
+changed, and the test checks that they still exist and that their registry is handed out (not `data-only` or
+`never-handed-out`).  The checks of a single functional domain (`SandboxManager::isCallerRestricted()`) are not scanned:
+they guard what code may do, not a shared registry.
 
 #### Objects that a registration accepted
 

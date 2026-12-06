@@ -75,7 +75,7 @@ CPP_CHECKS = ("qore_check_process_wide_registration", "qore_check_process_wide_r
 
 #! the checks in Qore sources (SandboxManager's static methods)
 QORE_CHECKS = ("checkProcessWideRegistration", "checkProcessWideRegistrationOf", "isProcessWideRegistrationAllowed",
-               "isProcessWideRegistrationAllowedFor", "isSandboxed")
+               "isProcessWideRegistrationAllowedFor", "isSandboxed", "isRestricted")
 
 QORE_SUFFIXES = {".qm", ".qc"}
 
@@ -95,8 +95,10 @@ MODULE_HEADER = re.compile(r"(?:^|\n)\s*module\s+\w+\s*$")
 #! a closure that a module block assigns to a key (init = sub () {...})
 MODULE_CLOSURE = re.compile(r"^\s*(\w+)\s*=\s*sub\s*\(.*\)\s*$", re.S)
 #! C++ qualifiers after the parameters of a function
-CPP_TRAILER = re.compile(r"(?:\b(?:const|override|final|volatile)|\bnoexcept\s*(?:\([^()]*\))?|&&?"
-                         r"|->\s*[\w:<>,\s*&]+)\s*$")
+#! balanced parentheses, nested up to three levels deep
+PARENS = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
+CPP_TRAILER = re.compile(r"(?:\b(?:const|override|final|volatile)|\bnoexcept\s*(?:%s)?|&&?"
+                         r"|->\s*(?:decltype\s*%s|[\w:<>,\s*&]+))\s*$" % (PARENS, PARENS))
 NAME = re.compile(r"([A-Za-z_~]\w*(?:::[A-Za-z_~]\w*)*)\s*$")
 
 
@@ -166,7 +168,7 @@ def definition_name(header):
     while True:
         m = CPP_TRAILER.search(h)
         # a qualifier after the parameters (noexcept(...) ends with a ")" itself)
-        if not m or not m.start() or (h.endswith(")") and not h[m.start():].startswith("noexcept")):
+        if not m or not m.start() or (h.endswith(")") and not h[m.start():].startswith(("noexcept", "->"))):
             break
         h = h[:m.start()].strip()
     # a constructor's base class or member initializers: the header ends at the ")" before the ":"
@@ -210,9 +212,10 @@ def calls(code, callees):
     """
     rv = {}
     names = sorted(callees, key=len, reverse=True)
-    # a call of a method of another object (obj.name(), ptr->name()) does not count; self.name() is a bare call
-    for m in re.finditer(r"(?:(?<=\bself\.)|(?<![\w.>$]))(%s)\s*\(" % "|".join(re.escape(name) for name in names),
-                         code):
+    # a call of a method of another object (obj.name(), ptr->name()) does not count; self.name(), $.name() and
+    # this->name() are bare calls
+    for m in re.finditer(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<=\bthis->)|(?<![\w.>$]))(%s)\s*\("
+                         % "|".join(re.escape(name) for name in names), code):
         name = m.group(1)
         classes = callees[name]
         qm = QUALIFIER.search(code, max(0, m.start() - 200), m.start())
@@ -220,7 +223,8 @@ def calls(code, callees):
         if classes is None:
             rv[m.start()] = (name, qual, None)
         elif qual:
-            if qual in classes:
+            # the helper's class, or a class that inherits it
+            if inherits(qual, classes):
                 rv[m.start()] = (name, qual, None)
         else:
             rv[m.start()] = (name, None, classes)
@@ -356,11 +360,15 @@ def scan_file(rel, path, callees):
         # the definition of a callee itself
         if re.match(r"\s*(?:(?:DLLEXPORT|DLLLOCAL)\s+)?(?:static\s+)?(?:int|bool|void)\s+$", code[line_start:pos]):
             continue
+        # the definition of a callee itself: its header, up to the "{" of a definition of that name
+        name = sites[pos][0]
+        if any(d[0] > pos and d[2].split("::")[-1] == name and not re.search(r"[;{}]", code[pos:d[0]])
+               for d in defs):
+            continue
         # the innermost definition around the call
         around = [d for d in defs if d[0] < pos < d[1]]
         if not around:
-            if sites[pos][2] is None:
-                found.setdefault((rel, UNATTRIBUTED), code.count("\n", 0, pos) + 1)
+            found.setdefault((rel, UNATTRIBUTED), code.count("\n", 0, pos) + 1)
             continue
         name = max(around, key=lambda d: d[0])[2]
         classes = sites[pos][2]
@@ -449,7 +457,8 @@ def valid_class(kind, cls):
     """True if the class is valid for the kind."""
     if kind in ("helper", "gate"):
         return cls == "-"
-    return cls[:-5] in CLASSES if cls.endswith("+code") else cls in CLASSES
+    # a data-only registry stores no code
+    return cls[:-5] in CLASSES - {"data-only"} if cls.endswith("+code") else cls in CLASSES
 
 
 class ProcessWideRegistryInventoryTest(unittest.TestCase):
@@ -495,6 +504,10 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
         rv = self.scan_text("e.qc", "class E {\n    f() {\n        foreach auto x in (l) {\n        }\n    }\n"
                             "    g() {\n        SandboxManager::isSandboxed();\n    }\n}\n", checks)
         self.assertEqual({("e.qc", "E::g"): 7}, rv)
+        # the definition of a helper is not a call
+        rv = self.scan_text("r.qc", "class R {\n    private:internal checkChange(string p, *bool r) {\n    }\n}\n",
+                            {"checkChange": {"R"}})
+        self.assertEqual({}, rv)
         # a helper's bare call counts only in its class, a qualified call anywhere
         helper = {"checkChange": {"R"}}
         rv = self.scan_text("d.qc", "class R {\n    set() {\n        checkChange();\n    }\n}\n"
@@ -530,9 +543,24 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
                             "        return qore_caller_is_restricted();\n    }\n    void g() const noexcept(true) {\n"
                             "        qore_caller_is_sandboxed();\n    }\n};\n", cpp)
         self.assertEqual({("k.cpp", "K::f"): 3, ("k.cpp", "K::g"): 6}, rv)
+        # a helper called through $. or this->, or qualified with a class that inherits it
+        rv = self.scan_text("n.qc", "class S inherits R {\n    set() {\n        $.checkChange();\n    }\n}\n"
+                            "class O {\n    set() {\n        S::checkChange();\n    }\n}\n", helper)
+        self.assertEqual({("n.qc", "S::set"): 3, ("n.qc", "O::set"): 8}, rv)
+        rv = self.scan_text("o.cpp", "class R {\n    int f() {\n        return this->checkChange();\n    }\n};\n",
+                            helper)
+        self.assertEqual({("o.cpp", "R::f"): 3}, rv)
+        # C++ trailing return types and nested noexcept
+        rv = self.scan_text("p.cpp", "auto f(int a) -> decltype(a) {\n    return qore_caller_is_sandboxed();\n}\n"
+                            "void g() noexcept(noexcept(h())) {\n    qore_caller_is_sandboxed();\n}\n", cpp)
+        self.assertEqual({("p.cpp", "f"): 2, ("p.cpp", "g"): 5}, rv)
         # a call in no definition that the scan recognizes is reported, not missed
         rv = self.scan_text("l.qc", "SandboxManager::isSandboxed();\n", checks)
         self.assertEqual({("l.qc", UNATTRIBUTED): 1}, rv)
+        # also a bare call of a helper method
+        rv = self.scan_text("q.cpp", "struct R {\n    bool operator()(int a) const {\n        return checkChange();\n"
+                            "    }\n};\n", helper)
+        self.assertEqual({("q.cpp", UNATTRIBUTED): 3}, rv)
 
     def test_every_call_is_attributed(self):
         # a check that the scan cannot attribute to a definition would be missed: the scanner must learn the construct
@@ -551,9 +579,11 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
         listed = read_list()
         found = scan(listed)
         stale = ["line %d: %s %s" % (v[2], k[0], k[1]) for k, v in sorted(listed.items())
-                 if k not in found and (v[0] != "getter" or v[1] == "data-only" or k[1] not in definitions(k[0]))]
+                 if k not in found and (v[0] != "getter" or v[1].split("+")[0] in ("data-only", "never-handed-out")
+                                        or k[1] not in definitions(k[0]))]
         self.assertEqual([], stale, "entries of %s that the scan does not find (a getter that the scan does not find: "
-                         "that its file does not define, or of a data-only registry)" % LIST.name)
+                         "that its file does not define, or of a registry that is data-only or never handed out)"
+                         % LIST.name)
 
     def test_kinds_and_classes(self):
         lines = [line.split("#", 1)[0].split() for line in LIST.read_text(encoding="utf-8").split("\n")]
