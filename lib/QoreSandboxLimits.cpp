@@ -47,6 +47,7 @@
 #include <new>
 #include <pthread.h>
 #include <unistd.h>
+#include <vector>
 
 #ifdef DARWIN
 #include <mach/mach.h>
@@ -57,8 +58,6 @@
 #include <dirent.h>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
-#include <unistd.h>
 #endif
 
 #include "qore/intern/ql_thread.h"
@@ -134,14 +133,6 @@ int64 QoreThreadCpuClock::readCurrentThreadNs() {
         return -1;
     }
     return read_clock_ns(cid);
-#elif defined(DARWIN)
-    mach_port_t port = mach_thread_self();
-    if (port == MACH_PORT_NULL) {
-        return -1;
-    }
-    int64 ns = read_mach_thread_cpu_ns(port);
-    mach_port_deallocate(mach_task_self(), port);
-    return ns;
 #else
     return -1;
 #endif
@@ -160,32 +151,38 @@ int qore_get_process_thread_cpu_times(QoreListNode* out, ExceptionSink* xsink) {
     assert(out);
     assert(hashdeclThreadCpuTimeInfo);
 #if defined(DARWIN)
+    thread_act_array_t threads = nullptr;
+    mach_msg_type_number_t thread_count = 0;
+    kern_return_t kr = task_threads(mach_task_self(), &threads, &thread_count);
+    if (kr != KERN_SUCCESS) {
+        xsink->raiseException("CPU-TIME-ERROR", "task_threads() failed (kern_return_t=%d)", static_cast<int>(kr));
+        return -1;
+    }
+    struct MachThreadListGuard {
+        thread_act_array_t list;
+        mach_msg_type_number_t count;
+        ~MachThreadListGuard() {
+            if (list) {
+                for (mach_msg_type_number_t i = 0; i < count; ++i) {
+                    mach_port_deallocate(mach_task_self(), list[i]);
+                }
+                vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(list),
+                    static_cast<vm_size_t>(count) * sizeof(thread_act_t));
+            }
+        }
+    } guard{threads, thread_count};
+
     pid_t pid = getpid();
-    size_t cap = 32;
-    struct proc_taskinfo pti;
-    if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &pti, static_cast<int>(sizeof(pti)))
-            == static_cast<int>(sizeof(pti)) && pti.pti_threadnum > 0) {
-        cap = std::max<size_t>(cap, static_cast<size_t>(pti.pti_threadnum) + 16);
-    }
-    std::vector<uint64_t> tids;
-    for (int attempt = 0; attempt < 4; ++attempt) {
-        tids.resize(cap);
-        int got = proc_pidinfo(pid, PROC_PIDLISTTHREADS, 0, tids.data(),
-            static_cast<int>(tids.size() * sizeof(uint64_t)));
-        if (got <= 0) {
-            xsink->raiseException("CPU-TIME-ERROR", "proc_pidinfo(PROC_PIDLISTTHREADS) failed");
-            return -1;
+    for (mach_msg_type_number_t i = 0; i < thread_count; ++i) {
+        thread_identifier_info_data_t id_info;
+        mach_msg_type_number_t id_count = THREAD_IDENTIFIER_INFO_COUNT;
+        if (thread_info(threads[i], THREAD_IDENTIFIER_INFO,
+                reinterpret_cast<thread_info_t>(&id_info), &id_count) != KERN_SUCCESS) {
+            // thread exited
+            continue;
         }
-        size_t count = static_cast<size_t>(got) / sizeof(uint64_t);
-        if (count < tids.size() || attempt == 3) {
-            tids.resize(count);
-            break;
-        }
-        cap *= 2;
-    }
-    for (uint64_t tid : tids) {
         struct proc_threadinfo ti;
-        int got = proc_pidinfo(pid, PROC_PIDTHREADINFO, tid, &ti, static_cast<int>(sizeof(ti)));
+        int got = proc_pidinfo(pid, PROC_PIDTHREADID64INFO, id_info.thread_id, &ti, static_cast<int>(sizeof(ti)));
         if (got != static_cast<int>(sizeof(ti))) {
             // thread exited
             continue;
@@ -197,7 +194,7 @@ int qore_get_process_thread_cpu_times(QoreListNode* out, ExceptionSink* xsink) {
         if (*xsink) {
             return -1;
         }
-        h->setKeyValue("tid", static_cast<int64>(tid), xsink);
+        h->setKeyValue("tid", static_cast<int64>(id_info.thread_id), xsink);
         h->setKeyValue("name", new QoreStringNode(ti.pth_name, name_len, QCS_UTF8), xsink);
         h->setKeyValue("cpu_ns", cpu_ns, xsink);
         if (*xsink) {
@@ -228,7 +225,7 @@ int qore_get_process_thread_cpu_times(QoreListNode* out, ExceptionSink* xsink) {
     }
     int64 ns_per_tick = 1000000000LL / clk_tck;
     auto read_small_file = [](const char* path, char* buf, size_t cap) -> ssize_t {
-        FILE* f = fopen(path, "r");
+        FILE* f = fopen(path, "re");
         if (!f) {
             return -1;
         }

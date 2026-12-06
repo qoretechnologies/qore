@@ -321,7 +321,7 @@ hashdecl ThreadCancelInfo {
 /** @since %Qore 3.0
 */
 hashdecl ThreadCpuTimeInfo {
-    //! the OS thread ID (Linux TID on Linux; Mach thread ID on macOS)
+    //! the OS thread ID (Linux TID on Linux; 64-bit unique kernel thread ID matching \c pthread_threadid_np() on macOS)
     int tid;
 
     //! the OS thread name (empty string if unnamed)
@@ -1741,26 +1741,34 @@ int elapsed_ns = get_thread_cpu_time_ns() - start_ns;
     thread's own CPU clock
 
     @throw UNSUPPORTED-OPERATION-ERROR the platform does not provide a per-thread CPU clock
+    @throw CPU-TIME-ERROR the calling thread's CPU clock could not be read
 
     @see get_process_thread_cpu_times()
 
     @since %Qore 3.0
 */
 int get_thread_cpu_time_ns() [flags=RET_VALUE_ONLY;dom=THREAD_INFO] {
+#if defined(CLOCK_THREAD_CPUTIME_ID) || defined(HAVE_PTHREAD_GETCPUCLOCKID)
     int64 ns = QoreThreadCpuClock::readCurrentThreadNs();
     if (ns < 0) {
-        xsink->raiseException("UNSUPPORTED-OPERATION-ERROR",
-            "get_thread_cpu_time_ns() is not supported on this platform");
+        xsink->raiseException("CPU-TIME-ERROR",
+            "get_thread_cpu_time_ns() failed to read the current thread's CPU clock");
         return 0;
     }
     return ns;
+#else
+    xsink->raiseException("UNSUPPORTED-OPERATION-ERROR",
+        "get_thread_cpu_time_ns() is not supported on this platform");
+    return 0;
+#endif
 }
 
 //! Returns per-thread CPU time information for all OS threads in the current process
 /** Enumerates every OS thread in the current process (including native runtime threads such as the JIT background
     compiler thread \c qore-jit-bg):
     - On Linux: reads \c /proc/self/task/<tid>/schedstat (or \c stat as fallback) and \c comm
-    - On macOS: queries \c proc_pidinfo(PROC_PIDLISTTHREADS) and \c proc_pidinfo(PROC_PIDTHREADINFO)
+    - On macOS: queries \c task_threads(), \c thread_info(THREAD_IDENTIFIER_INFO) for each thread's unique 64-bit
+      kernel thread ID, and \c proc_pidinfo(PROC_PIDTHREADID64INFO)
 
     @return a list of @ref Qore::ThreadCpuTimeInfo hashes, one per OS thread in the process
 
@@ -1774,10 +1782,11 @@ foreach hash<ThreadCpuTimeInfo> t in (threads) {
 }
     @endcode
 
-    @note Refused to sandboxed callers (\c SANDBOX-ACCESS-DENIED), because the process-wide OS thread list exposes
-    host and other tenants' threads
+    @note Refused to code with a restricted view of the process (\c SANDBOX-ACCESS-DENIED; see
+    @ref sandbox_runtime_introspection), because OS threads cannot be mapped to visible %Qore TIDs and the
+    process-wide OS thread list would expose host and other tenants' threads
 
-    @throw SANDBOX-ACCESS-DENIED called from sandboxed code
+    @throw SANDBOX-ACCESS-DENIED called from code with a restricted view of the process
     @throw UNSUPPORTED-OPERATION-ERROR the platform is neither Linux nor macOS
     @throw CPU-TIME-ERROR the OS thread CPU times could not be read
 
@@ -1786,10 +1795,14 @@ foreach hash<ThreadCpuTimeInfo> t in (threads) {
     @since %Qore 3.0
 */
 list<hash<ThreadCpuTimeInfo>> get_process_thread_cpu_times() [flags=RET_VALUE_ONLY;dom=THREAD_INFO] {
-    if (qore_caller_is_sandboxed()) {
+    QoreThreadVisibility vis;
+    if (qore_get_thread_visibility(vis, xsink)) {
+        return QoreValue();
+    }
+    if (vis.restricted) {
         xsink->raiseException("SANDBOX-ACCESS-DENIED",
-            "get_process_thread_cpu_times() cannot be called from sandboxed code: the process-wide OS thread list "
-            "exposes host and other tenants' threads");
+            "get_process_thread_cpu_times() cannot be called from code with a restricted view of the process: "
+            "the process-wide OS thread list exposes host and other tenants' threads");
         return QoreValue();
     }
     ReferenceHolder<QoreListNode> rv(new QoreListNode(hashdeclThreadCpuTimeInfo->getTypeInfo()), xsink);

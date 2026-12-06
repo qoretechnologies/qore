@@ -1997,6 +1997,8 @@ authenticate();
     @ref Qore::get_thread_name() "get_thread_name()" returns @ref nothing "NOTHING" for its TID,
     @ref Qore::thread_join() "thread_join()" returns @ref True "True" at once, and
     @ref Qore::cancel_thread() "cancel_thread()" returns @ref False "False" and delivers no request.
+    @ref Qore::get_process_thread_cpu_times() "get_process_thread_cpu_times()" raises \c SANDBOX-ACCESS-DENIED,
+    because OS threads cannot be mapped to visible %Qore TIDs.
 
     Of the async I/O controller it gets only the settings
     (@ref Qore::AsyncIoController::getInfo() "AsyncIoController::getInfo()"; \c getCacheSize() raises

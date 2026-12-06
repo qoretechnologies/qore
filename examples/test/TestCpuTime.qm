@@ -70,7 +70,7 @@ public hash<string, int> sub cpuSnapshot() {
             return rv;
         }
     } catch (hash<ExceptionInfo> ex) {
-        if (ex.err != "UNSUPPORTED-OPERATION-ERROR") {
+        if (ex.err != "UNSUPPORTED-OPERATION-ERROR" && ex.err != "CPU-TIME-ERROR") {
             rethrow;
         }
     }
