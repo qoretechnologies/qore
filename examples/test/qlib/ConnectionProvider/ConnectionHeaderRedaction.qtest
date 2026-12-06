@@ -1364,12 +1364,12 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
         return replace(regex_subst(b64, "=+$", ""), "+", "-");
     }
 
-    #! returns the URL-safe base64 of bytes without padding, which is in the safe set of the redaction
     #! returns the hexadecimal digits \a hex with \a sep between their pairs and \a prefix before each
     private static string sepHex(string hex, string sep, string prefix = "") {
         return (map prefix + hex.substr($1 * 2, 2), xrange(hex.size() / 2)).join(sep);
     }
 
+    #! returns the URL-safe base64 of bytes without padding, which is in the safe set of the redaction
     private static string b64u(binary b) {
         return replace(replace(regex_subst(make_base64_string(b), "=+$", ""), "+", "-"), "/", "_");
     }
@@ -2228,12 +2228,30 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
                 "X-N": "key " + sepHex(bhex.upr(), ".", "0x") + " end",
                 # a secret too short to be searched for in a text: its hexadecimal form as the whole text
                 "X-O": sepHex(make_hex_string(binary("Kq")), "-"),
+                # any run of one to three printable characters that are neither letters nor digits
+                "X-P": sepHex(hex, "_"),
+                "X-Q": sepHex(hex, "/"),
+                "X-R": sepHex(hex, "|"),
+                "X-S": sepHex(hex, "--"),
+                "X-T": sepHex(hex, "::"),
+                "X-U": sepHex(hex, " - "),
+                "X-V": sepHex(hex, "  "),
+                "X-W": sepHex(hex, " ,"),
+                "X-X": "k=" + sepHex(bhex.upr(), "_/") + ";",
+                # "0x" prefixes with no separator
+                "X-Y": sepHex(hex, "", "0x"),
+                "X-Y2": "v " + sepHex(bhex, "", "0X").upr() + " end",
                 "X-Z": sepHex(make_hex_string(binary("hex-sep-token-4712")), "-"),
+                "X-Z2": sepHex(make_hex_string(binary("hex-sep-token-4712")), " - ", "0x"),
+                "X-Z3": sepHex(make_hex_string(binary("hex-sep-token-4712")), "", "0x"),
             },
         });
         hash<auto> exp = map {$1: "<redacted>"}, ("X-A", "X-B", "X-C", "X-D", "X-E", "X-F", "X-G", "X-H", "X-I", "X-J",
-            "X-K", "X-L", "X-M", "X-N", "X-O");
+            "X-K", "X-L", "X-M", "X-N", "X-O", "X-P", "X-Q", "X-R", "X-S", "X-T", "X-U", "X-V", "X-W", "X-X", "X-Y",
+            "X-Y2");
         exp."X-Z" = sepHex(make_hex_string(binary("hex-sep-token-4712")), "-");
+        exp."X-Z2" = sepHex(make_hex_string(binary("hex-sep-token-4712")), " - ", "0x");
+        exp."X-Z3" = sepHex(make_hex_string(binary("hex-sep-token-4712")), "", "0x");
         checkHeaders(rc, exp, "hex separators");
     }
 

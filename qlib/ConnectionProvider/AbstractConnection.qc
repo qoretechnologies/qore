@@ -1262,18 +1262,22 @@ class MyDataProvider inherits AbstractDataProvider {
     }
 
     #! Returns the hexadecimal digits of a text joined without the separators and \c "0x" prefixes of their pairs
-    /** A run of hexadecimal digit pairs with one of \c '-', \c '.', \c ',', \c ';', \c ':', \c ' ', \c ": " or
-        \c ", " between them, each pair optionally with a \c "0x" prefix, is the hexadecimal form of bytes, which the
-        forms of the sensitive values have without separators (see collectHeaderRedactionContext())
+    /** Hexadecimal digit pairs with a run of one to three printable ASCII characters that are neither letters nor
+        digits between them (as \c '-', \c ':', \c '_', \c '/', \c '|', \c ", ", \c " - " or two spaces), or
+        with a \c "0x" or \c "0X" prefix (also with no separator, as in \c "0x4b0x6b"), are the hexadecimal form of
+        bytes, which the forms of the sensitive values have without separators and prefixes (see
+        collectHeaderRedactionContext())
 
-        @return the text with the separators and prefixes of its runs removed, or @ref nothing if it has no such run
+        @return the text with the prefixes of its pairs and the separators between them removed, or @ref nothing if
+        it has neither
     */
     private:internal static *string joinedHexText(string u) {
-        if (u !~ /(0[xX])?[0-9a-fA-F]{2}(: |, |[-.,;: ])(0[xX])?[0-9a-fA-F]{2}/) {
+        if (u !~ /0[xX][0-9a-fA-F]{2}|[0-9a-fA-F]{2}[\x20-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]{1,3}[0-9a-fA-F]{2}/) {
             return;
         }
-        string j = regex_subst(u, "(^|[-.,;: ])0[xX](?=[0-9a-fA-F]{2})", "$1", RE_Global);
-        j = regex_subst(j, "(?<=[0-9a-fA-F])(?:: |, |[-.,;: ])(?=[0-9a-fA-F]{2})", "", RE_Global);
+        string j = u;
+        j =~ s/0[xX](?=[0-9a-fA-F]{2})//g;
+        j =~ s/(?<=[0-9a-fA-F]{2})[\x20-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]{1,3}(?=[0-9a-fA-F]{2})//g;
         return j != u ? j : NOTHING;
     }
 
@@ -1508,15 +1512,14 @@ class MyDataProvider inherits AbstractDataProvider {
         bytes after one and two other bytes, and before others, without the characters that depend on them), with
         padding for a secret too short to be searched for in a text, and their hexadecimal form (which a text is
         also compared with without the separators between its bytes, see joinedHexText()); for each password, the
-        same
-        forms of \c "user:password" for each pair of a username form and a password form (as the \c Authorization
+        same forms of \c "user:password" for each pair of a username form and a password form (as the \c Authorization
         header of Basic authentication holds them), from the option and URL values and from the bytes of their
         percent-decoded URL values, and of \c "client_id:client_secret" for the OAuth2 client credentials, also
         percent-encoded; and the base64 forms of the percent and base64 forms of the native, UTF-8 and ISO-8859-1
-        bytes.  A text with a byte outside the safe set (see headerTextShown()) is never shown, so the forms that
-        have one are not kept.  A form matches a text that equals it; a form of a secret of at least
-        @ref MinimumRedactedSecretLength bytes, and of at least as many bytes itself, matches a text that holds it;
-        both without regard to case.
+        bytes.  A text with a byte outside the safe set (see headerTextShown()) is never shown, so the forms that have
+        one are not kept.  A form matches a text that equals it; a form of a secret of at least
+        @ref MinimumRedactedSecretLength bytes, and of at least as many bytes itself, matches a text that holds it; both
+        without regard to case.
 
         The forms take at most @ref MaximumHeaderRedactionFormBytes bytes: a connection whose secrets have more
         raises an exception, and its header options are redacted as a whole.
