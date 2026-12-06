@@ -7,6 +7,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires Util
+%requires ../../TestFifoGuard.qm
 
 %exec-class BackquoteTest
 
@@ -258,21 +259,28 @@ string sub run_backquote_op() {
 
         Counter done(1);
         *string err;
+        *string err_desc;
         *string output;
+        TestFifoGuard::FifoGuard fifo_guard(fifo);
         int tid = background sub () {
-            on_exit done.dec();
+            on_exit {
+                fifo_guard.peerExited(err ? sprintf("%s: %s", err, err_desc)
+                    : "backquote() exited before opening FIFO");
+                done.dec();
+            }
             try {
                 # the command reports its PID through the FIFO after closing its output and then sleeps
                 output = backquote(sprintf("exec >&-; echo $$ > %s; exec sleep 60", fifo));
             } catch (hash<ExceptionInfo> ex) {
                 err = ex.err;
+                err_desc = ex.desc;
             }
         }();
 
-        # blocks until the command has closed its output and written its PID
+        # blocks until the command has closed its output and written its PID (or fails promptly if writer fails)
         int pid;
         {
-            ReadOnlyFile f(fifo);
+            ReadOnlyFile f = fifo_guard.openForRead();
             pid = f.readLine().toInt();
         }
         assertGt(0, pid);

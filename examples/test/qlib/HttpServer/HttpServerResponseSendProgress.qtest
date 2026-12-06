@@ -8,6 +8,7 @@
 %requires QUnit
 %requires FsUtil
 %requires Util
+%requires ../../TestFifoGuard.qm
 %exec-class HttpServerResponseSendProgressTest
 
 class ProgressHandler inherits AbstractHttpRequestHandler {
@@ -16,6 +17,8 @@ class ProgressHandler inherits AbstractHttpRequestHandler {
         const Size = 16 * 1024 * 1024;
         #! the FIFO that the body of an /idle response is read from: the test writes it
         *string fifo;
+        #! guards the test's blocking write open against handleRequest() failing before opening fifo
+        *TestFifoGuard::FifoGuard fifo_guard;
         #! the size of each of the two parts of an /idle response
         const PartSize = 1024;
     }
@@ -26,7 +29,21 @@ class ProgressHandler inherits AbstractHttpRequestHandler {
         }
         if (hdr.path =~ /idle$/) {
             # the open waits for the test's writer, and the last byte can only be sent when the test has written it
-            return makeResponse(200, new FileInputStream(fifo), {"Content-Length": PartSize * 2});
+            bool opened = False;
+            *string open_err;
+            on_exit {
+                if (!opened && fifo_guard) {
+                    fifo_guard.peerExited(open_err ?? "handler exited before opening FIFO");
+                }
+            }
+            try {
+                FileInputStream fis(fifo);
+                opened = True;
+                return makeResponse(200, fis, {"Content-Length": PartSize * 2});
+            } catch (hash<ExceptionInfo> ex) {
+                open_err = sprintf("%s: %s", ex.err, ex.desc);
+                rethrow;
+            }
         }
         binary payload = binary(strmul("x", Size));
         if (hdr.path =~ /stream$/) {
@@ -102,6 +119,8 @@ class HttpServerResponseSendProgressTest inherits QUnit::Test {
         ProgressHandler handler();
         handler.fifo = dir + "/body";
         mkfifo(handler.fifo);
+        TestFifoGuard::FifoGuard fifo_guard(handler.fifo, True);
+        handler.fifo_guard = fifo_guard;
         HttpServer server(<HttpServerOptionInfo>{"io_operation_timeout": 60s, "ttl": 60s});
         on_exit server.stop();
         on_exit call_function("dbg_http_idle_clock_offset", 0);
@@ -111,9 +130,8 @@ class HttpServerResponseSendProgressTest inherits QUnit::Test {
         client.connect("127.0.0.1:" + port);
         on_exit client.close();
         client.send("GET /idle HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n");
-        # the open waits for the handler to open the FIFO for reading
-        File w();
-        w.open2(handler.fifo, O_WRONLY);
+        # the open waits for the handler to open the FIFO for reading (or fails promptly if handler fails before opening)
+        File w = fifo_guard.openForWrite();
         on_exit w.close();
         w.write(binary(strmul("a", ProgressHandler::PartSize)));
         hash<auto> header = client.readHTTPHeader(60s);

@@ -18,6 +18,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import sys
 import textwrap
 import unittest
@@ -1000,21 +1001,72 @@ class BuildMatchTest(BuildMatchFixture):
             fi
             exec '{real_awk}' "$@"
             """)
+        class _FifoGuard:
+            def __init__(self, path, local_writes=False):
+                self.path = path
+                self.local_writes = local_writes
+                self.lock = threading.Lock()
+                self.peer_failed = False
+                self.peer_error = None
+                self.local_entered = False
+                self.local_opened = False
+
+            def peer_exited(self, err):
+                with self.lock:
+                    if self.local_opened:
+                        return
+                    self.peer_failed = True
+                    self.peer_error = err
+                    need_unblock = self.local_entered
+                if need_unblock:
+                    try:
+                        flags = os.O_RDONLY if self.local_writes else os.O_WRONLY
+                        fd = os.open(self.path, flags)
+                        os.close(fd)
+                    except OSError:
+                        pass
+
+            def open_guarded(self):
+                with self.lock:
+                    if self.peer_failed:
+                        raise AssertionError(self.peer_error)
+                    self.local_entered = True
+                mode = "w" if self.local_writes else "r"
+                f = open(self.path, mode)
+                with self.lock:
+                    self.local_opened = True
+                    if self.peer_failed:
+                        f.close()
+                        raise AssertionError(self.peer_error)
+                return f
+
+        reading_guard = _FifoGuard(reading, local_writes=False)
+        go_on_guard = _FifoGuard(go_on, local_writes=True)
         env = self.runner_env()
         process = subprocess.Popen(["sh", str(RUN_TESTS)], cwd=self.tree, env=env, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True, start_new_session=True)
+
+        def _watch_process():
+            rc = process.wait()
+            msg = f"runner exited early (rc={rc}) before opening FIFO"
+            reading_guard.peer_exited(msg)
+            go_on_guard.peer_exited(msg)
+
+        watcher = threading.Thread(target=_watch_process, daemon=True)
+        watcher.start()
         try:
             # the line, not up to the end of the FIFO, which a read that waits when the writer closes can miss on
             # macOS (#8000)
-            with open(reading) as f:
+            with reading_guard.open_guarded() as f:
                 self.assertEqual("reading\n", f.readline())
             self.assertEqual(1, len(list((self.tree / "tmp").glob("qore-build-depfiles.*"))))
             process.send_signal(signal.SIGTERM)
-            with open(go_on, "w") as f:
+            with go_on_guard.open_guarded() as f:
                 f.write("go on\n")
             stdout, stderr = process.communicate(timeout=120)
         finally:
             end_session(process)
+            watcher.join(timeout=30)
         self.assertEqual(-signal.SIGTERM, process.returncode, stdout + stderr)
         self.assertEqual([], list((self.tree / "tmp").glob("qore-build-*")))
         self.assertNotIn("the test ran", stdout + stderr)
