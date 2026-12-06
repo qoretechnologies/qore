@@ -110,7 +110,7 @@ public class SourceEmitter {
             string part = parts[i];
             # Strip minIndent characters of leading whitespace
             int stripped = 0;
-            while (stripped < minIndent && stripped < part.size()
+            while (stripped < minIndent && stripped < part.length()
                     && (part[stripped] == " " || part[stripped] == "\t")) {
                 ++stripped;
             }

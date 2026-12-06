@@ -35,6 +35,9 @@
 #include "qore/AsyncCompletionAction.h"
 
 #include "qore/intern/QoreChannel.h"
+#ifdef DEBUG
+#include "qore/intern/ql_debug.h"
+#endif
 #include "qore/intern/QoreEventNotifier.h"
 #include "qore/intern/SseEventFramer.h"
 #include "qore/intern/WebSocketStreamFrameState.h"
@@ -217,13 +220,17 @@ private:
             err_hash->setKeyValue("arg", arg_holder.release(), xsink);
         }
         QoreHashNode* h = err_hash.release();
-        if (!channel->trySend(h)) {
+        // the error and the close are one step: a receiver that gets the error finds the channel closed
+        // (qore#8675)
+        if (!channel->trySendAndClose(h)) {
             h->deref(xsink);
             printd(5, "ChannelAction::executeError(): channel full, discarding error\n");
-        } else {
-            notify();
         }
-        channel->close();
+#ifdef DEBUG
+        // right after the delivery and with the action's lock: a receiver that got the error checks the channel before
+        // this thread is released from here, so that a close in a later step would not have happened yet
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::ChannelErrorDelivered, channel);
+#endif
         notify();
     }
 

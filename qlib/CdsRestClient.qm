@@ -656,9 +656,9 @@ public class CdsRestClientBase {
             }
             # the same template resolved against some other URL: there is a URL between the template's
             # fixed parts, and it is not the current one
-            if (scope.size() > prefix.size() + suffix.size()
-                && (!prefix.val() || scope.substr(0, prefix.size()) == prefix)
-                && (!suffix.val() || scope.substr(scope.size() - suffix.size()) == suffix)) {
+            if (scope.length() > prefix.length() + suffix.length()
+                && (!prefix.val() || scope.substr(0, prefix.length()) == prefix)
+                && (!suffix.val() || scope.substr(scope.length() - suffix.length()) == suffix)) {
                 return want;
             }
         }

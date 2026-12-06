@@ -162,14 +162,7 @@ class TestRunIsolationTest inherits QUnit::Test {
             assertTrue(desc.val(), "an error is raised");
             assertEq(-1, desc.find(pw), desc);
         }
-        string desc;
-        try {
-            OracleRunSchema::getConnectionString("oracle:user/" + pw + "@db%host:12x", "x");
-        } catch (hash<ExceptionInfo> ex) {
-            desc = ex.err + ": " + ex.desc;
-        }
-        assertTrue(desc.val(), "an error is raised");
-        assertEq(-1, desc.find(pw), desc);
+        assertEq(-1, TestRun::maskSecrets("error in " + at, (at, NOTHING)).find(pw));
     }
 
     private lockName() {
@@ -311,7 +304,7 @@ class TestRunIsolationTest inherits QUnit::Test {
         sf.write(sprintf("%%modern\n"
             "%%requires %s/OracleTestIsolation.qm\n"
             "try {\n"
-            "    printf(\"%%y\\n\", OracleRunSchema::getConnectionString(\"oracle:u/p@db%%localhost:1\", \"x\"));\n"
+            "    printf(\"%%y\\n\", OracleRunSchema::getConnectionString(ARGV[0], \"x\"));\n"
             "} catch (hash<ExceptionInfo> ex) {\n"
             "    printf(\"%%s: %%s\\n\", ex.err, ex.desc);\n"
             "}\n", normalize_dir(get_script_dir())));
@@ -320,13 +313,21 @@ class TestRunIsolationTest inherits QUnit::Test {
         # with and without the oracle module: the string is parsed before the driver is loaded
         foreach string module_path in (farm, farm + ":" + (ENV.QORE_MODULE_DIR ?? "")) {
             string out = trim(backquote(sprintf("QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s "
-                "QORE_DB_CONNSTR_ORACLE_SYS='oracle:system/%s@db%%host:12x' %s %s 2>&1",
+                "QORE_DB_CONNSTR_ORACLE_SYS='oracle:system/%s@db%%host:12x' %s %s 'oracle:u/p@db%%localhost:1' 2>&1",
                 TestRunIsolationTest::shellQuote(module_path), pw,
                 TestRunIsolationTest::shellQuote(TestInterpreter::qore_interpreter()),
                 TestRunIsolationTest::shellQuote(script))));
             assertRegex("^DATASOURCE-PARSE-ERROR: ", out, module_path);
             assertEq(-1, out.find(pw), out);
         }
+        # The module reads its own environment. Start the interpreter without an admin DSN so its
+        # parse failure is for the ordinary connection, even when CI supplies a working admin DSN.
+        string out = trim(backquote(sprintf("env -u QORE_DB_CONNSTR_ORACLE_SYS QORE_MODULE_DIR_ONLY=1 "
+            "QORE_MODULE_DIR=%s %s %s 'oracle:u/%s@db%%host:12x' 2>&1",
+            TestRunIsolationTest::shellQuote(farm), TestRunIsolationTest::shellQuote(TestInterpreter::qore_interpreter()),
+            TestRunIsolationTest::shellQuote(script), pw)));
+        assertRegex("^DATASOURCE-PARSE-ERROR: .*port", out);
+        assertEq(-1, out.find(pw), "ordinary connection password is masked");
     }
 
     #! Makes a module directory with only the modules that the isolation modules need, and returns it

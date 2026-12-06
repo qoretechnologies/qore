@@ -170,7 +170,9 @@ An expression evaluated for each element of a `map` keeps the value that it read
 temporary.
 
 The IR interpreter and native code keep the result of such a load in the temp scope of the statement until
-`DiscardTemps` (a load through a reference is owned: `qore_local_reference_eval()`, `LoadLocal`).  The AST
+`DiscardTemps` (a load through a reference is owned: `qore_local_reference_eval()`, `LoadLocal`), except a value whose
+lifetime cannot be observed (`QoreStatementTempScope::isObservable()`), which the AST interpreter does not hold and
+which `ReleasePlainLocalRead` can release earlier (qore#8702).  The AST
 interpreter holds it in the innermost `QoreStatementTempScope` (`VarRefNode::evalImpl()`,
 `SelfVarrefNode::evalImpl()`, `StaticClassVarRefNode::evalImpl()`, `QoreStatementTempScope::holdRead()`), which takes
 a reference of its own: the code that evaluated the variable keeps its reference, so a value that it keeps after the
@@ -251,6 +253,17 @@ after the read, which destroys the value in the AST interpreter (qore#5712):
   observed (`qore_ir_value_may_be_observable()`).  So `f((o,)) + (o = NOTHING) + mark()` and
   `o.n + (o = NOTHING) + mark()` destroy the object before `mark()` runs.  A slice is not such a use: as the source of
   a functional operator, the AST interpreter iterates the sequence itself (`map $1, l[0..(l = ()).size()]`).
+
+The same pass selects the reads of a local that can hold a reference (an untyped parameter, or a local assigned a
+value that can be one, such as the value of a call: the load's `is_ref`), and releases them with
+`ReleasePlainLocalRead`, which decides at run time: a read of the value that the local holds is released as a plain
+read is, and a read through a reference only if its value's lifetime cannot be observed
+(`QoreStatementTempScope::isObservable()`: a string, a binary, a number, a date), as the AST interpreter keeps the
+other values read through a reference until the statement ends (see above) and does not keep these.  In native code,
+`qore_rt_release_unobservable_reference_read()` makes the run-time decision for a read through a reference.  So
+`splice s, s.size() - 1` changes the string in place in every mode also when `s` is an untyped parameter passed a
+reference, or a local assigned the value of a call, and `auto v` passed `\o` keeps the object in
+`v.name() + (v = NOTHING) + mark()` until after `mark()` (qore#8702).
 
 A list or hash literal, the result of `AddAny`, of `SubAny` (`hash - key`) and of a list or hash cast (`CastList`,
 `CastHash`), and the value that `remove`, `shift` or `pop` takes, passed to a call as its argument, are released when
@@ -418,9 +431,10 @@ interpreter releases it:
 
 - the operator's source read from a local is released after the operator, as a temporary source is
   (`FunctionalSourceRelease`): a plain read (`qore_ir_is_plain_local_read()`) holds a reference of the frame, while
-  the AST interpreter's operator borrows the variable's value; a read through a reference, or from a closure-bound or top-level
-  local, keeps its value until the statement ends. For a local that can hold a reference, the release distinguishes
-  a plain read from a read through a reference at that execution of the load (qore#5959);
+  the AST interpreter's operator borrows the variable's value; a read through a reference of a value whose lifetime
+  can be observed, or a read from a closure-bound or top-level local, keeps its value until the statement ends. For a
+  local that can hold a reference, the release (`ReleasePlainLocalRead`) distinguishes a plain read from a read
+  through a reference at that execution of the load (qore#5959, qore#8702);
   a local whose type holds no object (a scalar, or a list or hash of scalars) is not released early
   either, as its release cannot be observed and would only cost instructions; a source of a list type, or of a list or
   NOTHING, gives a new container or NOTHING, never the source's value; any other source, and every fold, gives the
@@ -509,7 +523,8 @@ A streaming operator that stops before its iterator is exhausted (`take` at its 
 `first`, `any`, `all`) releases the element it stopped at and its iterator when it returns, and its source like map
 and select (`lowerWithSourceRelease()`). For a fused `first` over a direct local, the iterator takes its own source
 reference. `ReleasePlainLocalRead` then releases the load's extra reference if the local held an ordinary value.
-A value read through a reference remains a temporary of the enclosing statement (#6638).
+A value read through a reference remains a temporary of the enclosing statement if its lifetime can be observed
+(#6638, #8702).
 
 `examples/test/ir/streaming-element-cleanup/` compares the release order with the AST interpreter's in every mode
 and with AOT.

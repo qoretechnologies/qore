@@ -2838,7 +2838,7 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
                                                     BEGIN(INITIAL);
                                                  } else {
                                                     FILE *save_yyin = yyin;
-                                                    yyin = policy_read ? policy_fp : fopen(fn, "r");
+                                                    yyin = policy_read ? policy_fp : qore_fopen_internal(fn, "r");
 
                                                     if (!yyin) {
                                                        parse_error(*get_loc(yylloc), "cannot open include file \"%s\"",

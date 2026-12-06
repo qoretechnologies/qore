@@ -203,7 +203,7 @@ public class DpqlSerializer {
             string sym = info.symbol;
             # Strip trailing () from display symbols (e.g. "substr()" -> "substr")
             if (sym =~ /\(\)$/) {
-                sym = substr(sym, 0, sym.size() - 2);
+                sym = substr(sym, 0, sym.length() - 2);
             }
             name_to_symbol{ename} = sym;
         }

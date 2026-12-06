@@ -311,11 +311,11 @@ public class FileIndex {
         string suffix = "::" + member;
         list<string> ret = ();
         for (int i = 0; i < names.size(); ++i) {
-            if (bareNames[i] != member || names[i].size() <= suffix.size()
-                    || names[i].substr(-suffix.size()) != suffix) {
+            if (bareNames[i] != member || names[i].length() <= suffix.length()
+                    || names[i].substr(-suffix.length()) != suffix) {
                 continue;
             }
-            *string cls = classByQualifiedName{names[i].substr(0, names[i].size() - suffix.size())};
+            *string cls = classByQualifiedName{names[i].substr(0, names[i].length() - suffix.length())};
             if (cls && !ret.contains(cls)) {
                 push ret, cls;
             }

@@ -205,6 +205,8 @@ hash<auto> desc = {
 
 
     @section mysqlsqlutilv16 MysqlSqlUtil v1.6
+    - fixed unquoting non-ASCII string column defaults and column comments so the closing quote is not retained
+      (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - a table of the connection's database is named in messages without the database, whose name messages do not
       show (@ref MysqlSqlUtil::MysqlTable::getMessageName() "MysqlTable::getMessageName()")
       (<a href="https://github.com/qoretechnologies/qore/issues/7018">issue 7018</a>)
@@ -446,7 +448,7 @@ public namespace MysqlSqlUtil {
         *string sstr = (nname =~ x/^(\w+)\.\w+/)[0];
         if (sstr) {
             schema = sstr;
-            splice nname, 0, schema.size() + 1;
+            splice nname, 0, schema.length() + 1;
             name = nname;
         }
         else {
@@ -663,6 +665,23 @@ public namespace MysqlSqlUtil {
 
     #! represents a MySQL-specific column
     public class MysqlColumn inherits SqlUtil::AbstractColumn {
+
+        #! MariaDB supports a time zone local to one ALTER statement
+        private bool supportsTimestampSourceZone(AbstractTable t, string zone) {
+            return t.getDatasource().selectRow("select version() as server_version").server_version =~ /MariaDB/i;
+        }
+
+        #! Classifies native timestamp types whose conversion changes the meaning of existing values
+        private *bool timestampHasZone() {
+            if (native_type =~ /^\s*(date|(datetime|time)(\s*\(\s*[0-9]\s*\))?)\s*$/i) {
+                return False;
+            }
+            if (native_type =~ /^\s*timestamp(\s*\(\s*[0-9]\s*\))?\s*$/i) {
+                return True;
+            }
+            return NOTHING;
+        }
+
         public {
             #! byte size of the column
             int byte_size;
@@ -759,7 +778,14 @@ list<auto> l = col.getModifySql(t, newcol);
             #printf("%y (%d) <=> %y (%d): L: %s\nXXXXXXXXXX\nR: %s\n",
             #    self.className(), size, c.className(), c.size, getCreateSql(t), ntd);
 
-            return sprintf("alter table %s modify %s", t.getSqlName(), ntd);
+            string alter = sprintf("alter table %s modify %s", t.getSqlName(), ntd);
+            if (changesTimestampZone(c)) {
+                *string zone = opt.timestamp_source_zones{t.getName()}{c.name};
+                if (exists zone && supportsTimestampSourceZone(t, zone)) {
+                    alter = sprintf("set statement time_zone=%s for %s", t.getSqlValue(zone == "UTC" ? "+00:00" : zone), alter);
+                }
+            }
+            return alter;
         }
 
         #! returns a string that can be used to rename the column
@@ -776,7 +802,7 @@ string str = col.getRenameSql(t, "new_name");
         string getRenameSql(AbstractTable t, string new_name) {
             # the column definition starts with the name of the column and a space; a quoted name can have spaces
             string sql = getCreateSql(t);
-            splice sql, 0, ddl_name.size() + 1;
+            splice sql, 0, ddl_name.length() + 1;
             return sprintf("alter table %s change %s %s %s", t.getSqlName(), ddl_name, getDdlName(new_name), sql);
         }
 
@@ -1693,7 +1719,7 @@ end";
         private *AbstractFunction getFunctionImpl(string name) {
             *string sm = (name =~ x/^(\w+)\.\w+$/[0]);
             if (sm)
-                splice name, 0, sm.size() + 1;
+                splice name, 0, sm.length() + 1;
             else
                 sm = schema;
             *hash qh = ds.selectRow("select * from information_schema.routines where routine_name = %v and routine_schema = %v", name, sm);
@@ -1885,7 +1911,7 @@ end";
                 return;
             }
             string prefix = "create function " + mysql_get_sql_object_name(sequence_function) + "(";
-            if (sql.lwr().substr(0, prefix.size()) != prefix.lwr()) {
+            if (sql.lwr().substr(0, prefix.length()) != prefix.lwr()) {
                 return;
             }
             throw "MYSQL-SEQUENCE-ERROR", sprintf("cannot create function %y, which emulates sequences: the server "
@@ -2808,7 +2834,7 @@ end";
             *string sstr = (nname =~ x/^(\w+)\.\w+/)[0];
             if (sstr) {
                 schema = sstr;
-                splice nname, 0, schema.size() + 1;
+                splice nname, 0, schema.length() + 1;
                 name = nname;
             }
             else
@@ -3183,7 +3209,7 @@ end";
                         }
                         case Type::String: {
                             if (defval =~ /^'.*'$/s) {
-                                defval = defval[1..(defval.size() - 2)];
+                                defval = substr(defval, 1, defval.length() - 2);
                                 # MariaDB 10.2.7 and later give a string default as a literal in which a backslash
                                 # escapes a character, as \\ a backslash and \n a new line
                                 defval = ds.getServerVersion() >= 100207
@@ -3200,7 +3226,7 @@ end";
                 bool ai = row.extra == "auto_increment";
 
                 if (row.column_comment =~ /^'.*'$/) {
-                    row.column_comment = row.column_comment[1..(row.column_comment.size() - 2)];
+                    row.column_comment = substr(row.column_comment, 1, row.column_comment.length() - 2);
                     row.column_comment =~ s/''/'/g;
                 }
 

@@ -45,6 +45,88 @@ class FakeAcceptOp inherits AbstractPollOperation {
     }
 }
 
+#! A wrapper of the process-wide async I/O controller that records the delays of the timers added with an owner and
+#! can hold them, so that the test decides when such a timer fires instead of the time (qore#8711)
+/** A held timer is not added to the controller: it fires only when fire() is called, which runs its code in the
+    calling thread, also after it was cancelled, as a timer that fires while it is cancelled does
+*/
+class TimerGateController inherits AsyncSocketIoController {
+    public {
+        #! the delay of each timer added with an owner, in milliseconds
+        Queue delays();
+    }
+
+    private {
+        Mutex lck();
+        #! True if the timers added with an owner are held
+        bool hold;
+        #! the code of each held timer, by ID
+        hash<string, code> callbacks = {};
+        #! the IDs of the held timers that neither fired nor were cancelled
+        hash<string, bool> pending = {};
+        #! the IDs of the held timers that were cancelled
+        list<int> cancelled = ();
+        #! the number of held timers
+        int count = 0;
+    }
+
+    constructor(bool hold = False) {
+        self.hold = hold;
+    }
+
+    int addTimerDelay(timeout delay, code<nothing()> callback, string owner, *code<nothing()> cancel_callback) {
+        delays.push(delay);
+        {
+            AutoLock al(lck);
+            if (hold) {
+                # a held timer has a negative ID, which no timer of the controller has
+                int id = -(++count);
+                callbacks{id.toString()} = callback;
+                pending{id.toString()} = True;
+                return id;
+            }
+        }
+        return AsyncSocketIoController::addTimerDelay(delay, callback, owner, cancel_callback);
+    }
+
+    bool cancelTimer(int timer_id) {
+        if (timer_id >= 0) {
+            return AsyncSocketIoController::cancelTimer(timer_id);
+        }
+        AutoLock al(lck);
+        if (!remove pending{timer_id.toString()}) {
+            return False;
+        }
+        cancelled += timer_id;
+        return True;
+    }
+
+    #! returns the IDs of the held timers that neither fired nor were cancelled, sorted
+    list<int> getPending() {
+        AutoLock al(lck);
+        return sort(map $1.toInt(), keys pending);
+    }
+
+    #! returns the IDs of the held timers that were cancelled, sorted
+    list<int> getCancelled() {
+        AutoLock al(lck);
+        return sort(cancelled);
+    }
+
+    #! fires the held timers with the given IDs, in the calling thread, whether or not they were cancelled
+    fire(list<int> ids) {
+        foreach int id in (ids) {
+            code cb;
+            {
+                AutoLock al(lck);
+                cb = callbacks{id.toString()};
+                remove pending{id.toString()};
+            }
+            cb();
+        }
+    }
+}
+
 #! An async I/O controller that records the accept operations that it is asked to submit, and submits none
 class RecordingAcceptController inherits HttpAsyncSocketIoController {
     public {
@@ -59,10 +141,13 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
 
         #! when set, an accepted connection is handled by the controller itself (otherwise it is recorded)
         bool real_complete = False;
+        #! the controller wrapper that records and can hold the timers of the accept operations
+        TimerGateController gate;
     }
 
-    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger, hash<auto> opts)
+    constructor(TimerGateController ctrl, *LoggerInterface logger, hash<auto> opts)
             : HttpAsyncSocketIoController(ctrl, logger, opts) {
+        gate = ctrl;
     }
 
     #! the number of timers that delay the accept operations of a listener
@@ -170,6 +255,29 @@ class ThrowingLogger inherits Logger {
     }
 }
 
+#! A logger that hands the messages that match a pattern to a queue
+class MatchingLogger inherits Logger {
+    public {
+        #! the messages that matched
+        Queue matched();
+    }
+
+    private {
+        string pattern;
+    }
+
+    constructor(string pattern) : Logger("matching", LoggerLevel::LevelDebug) {
+        self.pattern = pattern;
+    }
+
+    log(int level, string message, ...) {
+        string msg = vsprintf(message, argv);
+        if (regex(msg, pattern)) {
+            matched.push(msg);
+        }
+    }
+}
+
 #! A logger that stops the listener again from the message of a listener's stop, in the thread of the stop, as an
 #! application's appender can (qore#8199: the stop logs outside accept_submit_m)
 class ReentrantStopLogger inherits Logger {
@@ -200,9 +308,10 @@ class ReentrantStopLogger inherits Logger {
 
 #! An HTTP server with a RecordingAcceptController
 class RecordingAcceptServer inherits HttpServer {
-    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    #! @param hold if the timers of the accept operations are held until the test fires them (see TimerGateController)
+    constructor(hash<HttpServerOptionInfo> opts, bool hold = False) : HttpServer(opts) {
         asyncIo.stop();
-        asyncIo = new RecordingAcceptController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger, {});
+        asyncIo = new RecordingAcceptController(new TimerGateController(hold), opts.logger, {});
         asyncIo.start();
     }
 
@@ -256,6 +365,9 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
             \destructorTest());
         addTestCase("a failing logger does not keep a failed submission from being reported safely",
             \submitFailureLoggerTest());
+        addTestCase("a failed submission of a replenishment stops the listener's accepts", \submitFailureStopTest());
+        addTestCase("a failed submission of a delayed accept operation stops the listener's accepts",
+            \delayedSubmitFailureStopTest());
         set_return_value(main());
     }
 
@@ -303,6 +415,9 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         while (ctrl.submitted.size()) {
             ctrl.submitted.get();
         }
+        while (ctrl.gate.delays.size()) {
+            ctrl.gate.delays.get();
+        }
         return {"ctrl": ctrl, "args": args, "name": li.name};
     }
 
@@ -315,12 +430,14 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         # the first error of a series: the accept operation is submitted again before the call returns
         feedError(ctrl, s.args);
         assertEq(1, ctrl.submitted.size(), "the first error is retried at once");
+        assertEq(0, ctrl.gate.delays.size(), "the first error is retried without a timer");
         ctrl.submitted.get();
 
-        # the second: after the first delay
+        # the second: after the first delay; the operation is given to a timer before the call returns (whether the
+        # timer has fired when the call returns depends on the speed of the process, not on the server: qore#8711)
         date start = now_us();
         feedError(ctrl, s.args);
-        assertEq(0, ctrl.submitted.size(), "the second error is not retried at once");
+        assertEq(100, ctrl.gate.delays.get(HangGuard), "the second error is not retried at once");
         hash<auto> r = ctrl.submitted.get(HangGuard);
         assertEq(s.args.owner, r.owner, "the same listener");
         # the timer waits for at least the delay; the bound is the delay less the granularity of the timer
@@ -329,33 +446,41 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         # the third: after twice that
         start = now_us();
         feedError(ctrl, s.args);
-        assertEq(0, ctrl.submitted.size(), "the third error is not retried at once");
+        assertEq(200, ctrl.gate.delays.get(HangGuard), "the third error is not retried at once");
         ctrl.submitted.get(HangGuard);
         assertTrue((now_us() - start) >= 190ms, "the third error is retried after twice the delay");
 
         # the fourth: after four times
         start = now_us();
         feedError(ctrl, s.args);
+        assertEq(400, ctrl.gate.delays.get(HangGuard), "the fourth error is not retried at once");
         ctrl.submitted.get(HangGuard);
         assertTrue((now_us() - start) >= 390ms, "the fourth error is retried after four times the delay");
     }
 
     stopTest() {
-        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        # the timers are held, so that the stop comes before they fire whatever the speed of the process (qore#8711)
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{}, True);
         on_exit srv.stop();
         hash<auto> s = start(srv);
         RecordingAcceptController ctrl = s.ctrl;
 
-        # two errors in a row: the second one's accept operation waits for its delay
+        # three errors in a row: the operations of the second and third wait for their delays
         feedError(ctrl, s.args);
         ctrl.submitted.get();
         feedError(ctrl, s.args);
         feedError(ctrl, s.args);
+        assertEq((100, 200), (ctrl.gate.delays.get(), ctrl.gate.delays.get()), "the delays");
         assertEq(0, ctrl.submitted.size(), "the operations wait for their delays");
+        list<int> ids = ctrl.gate.getPending();
+        assertEq(2, ids.size(), "a timer for each");
 
-        # the listener stops accepting while they wait: none is submitted
+        # the listener stops accepting while they wait: their timers are cancelled
         srv.stopListener(s.name);
-        assertTrue(nothingArrives(ctrl.submitted, AbsenceWait), "nothing is submitted after the stop");
+        assertEq(ids, ctrl.gate.getCancelled(), "the stop cancels the timers");
+        # a timer that fires while the stop cancels it submits nothing
+        ctrl.gate.fire(ids);
+        assertEq(0, ctrl.submitted.size(), "nothing is submitted after the stop");
     }
 
     removedTest() {
@@ -374,7 +499,8 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
     }
 
     timerTrackingTest() {
-        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        # the timers are held, so that they fire when the test fires them (qore#8711)
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{}, True);
         on_exit srv.stop();
         hash<auto> s = start(srv);
         RecordingAcceptController ctrl = s.ctrl;
@@ -387,17 +513,23 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         assertEq(3, ctrl.getBackoffErrors(s.args.owner), "three errors in a row");
 
         # a timer that has fired is forgotten
-        ctrl.submitted.get(HangGuard);
-        ctrl.submitted.get(HangGuard);
+        ctrl.gate.fire(ctrl.gate.getPending());
+        assertEq(2, ctrl.submitted.size(), "the timers that fired submitted their operations");
+        ctrl.submitted.get();
+        ctrl.submitted.get();
         assertEq(0, ctrl.getTimerCount(s.args.owner), "the timers that fired are forgotten");
 
         feedError(ctrl, s.args);
         feedError(ctrl, s.args);
         assertEq(2, ctrl.getTimerCount(s.args.owner));
+        list<int> ids = ctrl.gate.getPending();
         srv.stopListener(s.name);
         assertEq(0, ctrl.getTimerCount(s.args.owner), "the stop of the listener cancels and forgets its timers");
+        assertEq(ids, ctrl.gate.getCancelled(), "the stop cancels them");
         assertEq(0, ctrl.getBackoffErrors(s.args.owner), "and ends its series of errors");
-        assertTrue(nothingArrives(ctrl.submitted, AbsenceWait), "nothing is submitted after the stop");
+        # a timer that fires while the stop cancels it submits nothing
+        ctrl.gate.fire(ids);
+        assertEq(0, ctrl.submitted.size(), "nothing is submitted after the stop");
     }
 
     removedStateTest() {
@@ -415,30 +547,36 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
     }
 
     reRegisteredTest() {
-        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        # the timers are held, so that the removal comes before they fire whatever the speed of the process
+        # (qore#8711)
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{}, True);
         on_exit srv.stop();
         hash<auto> s = start(srv);
         RecordingAcceptController ctrl = s.ctrl;
 
-        # five errors in a row: three delayed operations (200, 400 and 800 ms after the first retry)
+        # five errors in a row: the first is retried at once, the next four after their delays
         for (int i = 0; i < 5; ++i) {
             feedError(ctrl, s.args);
         }
-        while (ctrl.submitted.size()) {
-            ctrl.submitted.get();
-        }
-        assertTrue(ctrl.getTimerCount(s.args.owner) > 0, "operations wait for their delays");
+        assertEq(1, ctrl.submitted.size(), "the first error is retried at once");
+        ctrl.submitted.get();
+        list<int> ids = ctrl.gate.getPending();
+        assertEq(4, ids.size(), "operations wait for their delays");
+        assertEq(4, ctrl.getTimerCount(s.args.owner), "with a timer each");
 
         # the listener is removed and added again under the same hash
         ctrl.removeListener(s.args.listener);
         assertEq(0, ctrl.getTimerCount(s.args.owner), "the removal cancels and forgets the timers");
+        assertEq(ids, ctrl.gate.getCancelled(), "the removal cancels them");
         ctrl.addListener(s.args.listener, s.args.target, s.args.ssl, s.args.cert, s.args.key, s.args.http_version);
         int n = HttpAsyncSocketIoController::DefaultAcceptOps;
         for (int i = 0; i < n; ++i) {
             ctrl.submitted.get(HangGuard);
         }
-        # none of the delayed operations of the earlier registration is submitted
-        assertTrue(nothingArrives(ctrl.submitted, 1500ms), "the earlier registration's operations are not submitted");
+        # none of the delayed operations of the earlier registration is submitted, also by a timer that fires while
+        # the removal cancels it
+        ctrl.gate.fire(ids);
+        assertEq(0, ctrl.submitted.size(), "the earlier registration's operations are not submitted");
         ctrl.removeListener(s.args.listener);
     }
 
@@ -780,27 +918,38 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
     }
 
     repeatedStopTest() {
-        RecordingAcceptController c(AsyncSocketIo::getGlobalAsyncIoController(), NOTHING, {});
+        # the timer is held, so that it is cancelled before it fires whatever the speed of the process (qore#8711)
+        TimerGateController gate(True);
+        RecordingAcceptController c(gate, NOTHING, {});
         c.start();
         c.stop();
         Queue q();
         c.armAcceptTimerForTest("repeated-stop", q);
         assertEq(1, c.getTimerCount("repeated-stop"), "the timer is armed after the first stop");
+        list<int> ids = gate.getPending();
+        assertEq(1, ids.size());
         c.stop();
         assertEq(0, c.getTimerCount("repeated-stop"), "the repeated stop took it");
-        assertTrue(nothingArrives(q, 1500ms), "and cancelled it");
+        assertEq(ids, gate.getCancelled(), "and cancelled it");
+        assertEq(0, q.size(), "it did not fire");
     }
 
     destructorTest() {
+        # the timer is held, so that it is cancelled before it fires whatever the speed of the process (qore#8711)
+        TimerGateController gate(True);
         Queue q();
+        list<int> ids;
         {
-            RecordingAcceptController c(AsyncSocketIo::getGlobalAsyncIoController(), NOTHING, {});
+            RecordingAcceptController c(gate, NOTHING, {});
             c.start();
             c.stop();
             c.armAcceptTimerForTest("destructor", q);
             assertEq(1, c.getTimerCount("destructor"));
+            ids = gate.getPending();
+            assertEq(1, ids.size());
         }
-        assertTrue(nothingArrives(q, 1500ms), "the destructor of the stopped controller cancelled the timer");
+        assertEq(ids, gate.getCancelled(), "the destructor of the stopped controller cancelled the timer");
+        assertEq(0, q.size(), "it did not fire");
     }
 
     drainingTest() {
@@ -825,9 +974,50 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         RecordingAcceptController ctrl = s.ctrl;
 
         ctrl.fail_submit = True;
-        # the submission fails and so does the logging of the failure: the result is still handled to its end
+        # the submission fails and so does the logging of the failure: the result is still handled to its end, and
+        # the failure stops the listener's accepts, which ends its series of errors (qore#8699)
         feedError(ctrl, s.args);
-        assertEq(1, ctrl.getBackoffErrors(s.args.owner), "the result was handled");
+        assertTrue(ctrl.isStoppedAccepting(s.args.owner), "the listener's accepts were stopped");
+        assertEq(0, ctrl.getBackoffErrors(s.args.owner), "the stop ended the series of errors");
+    }
+
+    #! a completed accept operation that cannot be replaced stops the listener's accepts, which is logged once: the
+    #! listener does not stay registered with fewer accept operations (qore#8699)
+    submitFailureStopTest() {
+        MatchingLogger logger("^FAILED to submit accept op");
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{"logger": logger});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+
+        ctrl.fail_submit = True;
+        feedError(ctrl, s.args);
+        assertTrue(ctrl.isStoppedAccepting(s.args.owner), "the listener's accepts were stopped");
+        assertEq(1, logger.matched.size(), "the failure is logged once");
+        assertEq(sprintf("FAILED to submit accept op for owner=%s: SUBMIT-FAILED: the submission fails: the listener "
+            "accepts no new connections", s.args.owner), logger.matched.get(), "the stop is logged with the error");
+    }
+
+    #! an accept operation that is submitted after the delay of a series of errors, and cannot be, stops the listener's
+    #! accepts in the timer that submits it (qore#8699)
+    delayedSubmitFailureStopTest() {
+        MatchingLogger logger("^FAILED to submit accept op");
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{"logger": logger});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+
+        # the first error is retried at once
+        feedError(ctrl, s.args);
+        ctrl.submitted.get(HangGuard);
+        # the second after a delay, on a timer, whose submission fails
+        ctrl.fail_submit = True;
+        feedError(ctrl, s.args);
+        assertEq(sprintf("FAILED to submit accept op for owner=%s: SUBMIT-FAILED: the submission fails: the listener "
+            "accepts no new connections", s.args.owner), logger.matched.get(HangGuard),
+            "the timer's failure stops the listener's accepts");
+        assertTrue(ctrl.isStoppedAccepting(s.args.owner), "the listener's accepts were stopped");
+        assertEq(0, ctrl.getTimerCount(s.args.owner), "no timer is left");
     }
 
     reentrantStopLoggerTest() {

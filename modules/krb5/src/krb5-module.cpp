@@ -1003,7 +1003,8 @@ int Krb5PinnedKeytab::openFile(const std::string& given, const std::string& path
         return -1;
     }
     bool write = mode & (QSEC_WRITE | QSEC_CREATE | QSEC_DELETE);
-    Krb5FdHolder dfd(::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    // the module's own descriptors never take a standard descriptor number (qore#8540)
+    Krb5FdHolder dfd(q_move_from_standard_descriptor(::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
     if (dfd.fd < 0) {
         if (errno == ENOENT && !write) {
             missing = true;
@@ -1048,10 +1049,10 @@ int Krb5PinnedKeytab::openFile(const std::string& given, const std::string& path
         }
     }
     int flags = (write ? O_RDWR : O_RDONLY) | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC;
-    Krb5FdHolder f(openat(dfd.fd, base.c_str(), flags));
+    Krb5FdHolder f(q_move_from_standard_descriptor(openat(dfd.fd, base.c_str(), flags)));
     if (f.fd < 0 && errno == ENOENT && (mode & QSEC_CREATE)) {
         // a new file, as the library creates one
-        f.fd = openat(dfd.fd, base.c_str(), flags | O_CREAT | O_EXCL, 0600);
+        f.fd = q_move_from_standard_descriptor(openat(dfd.fd, base.c_str(), flags | O_CREAT | O_EXCL, 0600));
         if (f.fd < 0 && errno == EEXIST) {
             retry = true;
             return 0;
@@ -1368,7 +1369,7 @@ static int krb5_sandbox_rcache_name(const Krb5CacheNamespace& ns, std::string& d
         return -1;
     }
     // created as a new file of the effective user, never through a link; an existing one was checked above
-    int fd = open(path.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    int fd = q_move_from_standard_descriptor(open(path.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600));
     if (fd < 0) {
         xsink->raiseErrnoException("KRB5-SANDBOX-ERROR", errno, "%s: cannot create the replay cache '%s' of the "
             "GSSAPI acceptor of code that a sandbox governs", context, path.c_str());

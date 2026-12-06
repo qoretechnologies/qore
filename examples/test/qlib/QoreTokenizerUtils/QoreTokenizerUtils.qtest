@@ -39,6 +39,7 @@ public class QoreTokenizerUtilsTest inherits QUnit::Test {
         addTestCase("DocumentChunker short text (no chunking needed)", \chunkerShortTextTest());
         addTestCase("DocumentChunker empty text", \chunkerEmptyTextTest());
         addTestCase("DocumentChunker overlap", \chunkerOverlapTest());
+        addTestCase("DocumentChunker special-token window (HF reference)", \chunkerSpecialTokenReferenceTest());
         addTestCase("DocumentChunker error cases", \chunkerErrorTest());
         addTestCase("TokenCounter count", \counterCountTest());
         addTestCase("TokenCounter fits in context", \counterFitsTest());
@@ -247,6 +248,372 @@ public class QoreTokenizerUtilsTest inherits QUnit::Test {
 
         assertEq(15, chunker.getChunkSize());
         assertEq(5, chunker.getChunkOverlap());
+
+        # Deterministic WordPiece whitespace tokenizer to verify exact stride = chunk_size - chunk_overlap (issue #8623)
+        hash<auto> det_cfg = {
+            "version": "1.0",
+            "model": {
+                "type": "WordPiece",
+                "vocab": {
+                    "[UNK]": 0,
+                    "t0": 1, "t1": 2, "t2": 3, "t3": 4, "t4": 5,
+                    "t5": 6, "t6": 7, "t7": 8, "t8": 9, "t9": 10,
+                },
+                "unk_token": "[UNK]",
+            },
+            "pre_tokenizer": {
+                "type": "WhitespaceSplit",
+            },
+        };
+        string doc = "t0 t1 t2 t3 t4 t5 t6 t7 t8 t9";
+
+        # chunk_size=4, chunk_overlap=0 -> step=4: [t0..t3], [t4..t7], [t8..t9]
+        {
+            QoreTokenizerUtils::DocumentChunker c(det_cfg, {
+                "chunk_size": 4,
+                "chunk_overlap": 0,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(3, chunks.size(), "zero overlap (4,0) produces 3 chunks");
+            assertEq("t0 t1 t2 t3", chunks[0].text);
+            assertEq("t4 t5 t6 t7", chunks[1].text);
+            assertEq("t8 t9", chunks[2].text);
+        }
+
+        # chunk_size=1, chunk_overlap=0 -> 10 singletons [t0]..[t9]
+        {
+            QoreTokenizerUtils::DocumentChunker c(det_cfg, {
+                "chunk_size": 1,
+                "chunk_overlap": 0,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(10, chunks.size(), "singleton (1,0) produces 10 chunks");
+            for (int i = 0; i < 10; ++i) {
+                assertEq(sprintf("t%d", i), chunks[i].text);
+            }
+        }
+
+        # chunk_size=10, chunk_overlap=0 -> 1 chunk [t0..t9]
+        {
+            QoreTokenizerUtils::DocumentChunker c(det_cfg, {
+                "chunk_size": 10,
+                "chunk_overlap": 0,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(1, chunks.size(), "exact fit (10,0) produces 1 chunk");
+            assertEq(doc, chunks[0].text);
+        }
+
+        # chunk_size=9, chunk_overlap=0 -> 2 chunks: [t0..t8], [t9]
+        {
+            QoreTokenizerUtils::DocumentChunker c(det_cfg, {
+                "chunk_size": 9,
+                "chunk_overlap": 0,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(2, chunks.size(), "zero overlap (9,0) produces 2 chunks");
+            assertEq("t0 t1 t2 t3 t4 t5 t6 t7 t8", chunks[0].text);
+            assertEq("t9", chunks[1].text);
+        }
+
+        # chunk_size=4, chunk_overlap=1 -> step=3: [t0..t3], [t3..t6], [t6..t9] (stops at end window, matches HF)
+        {
+            QoreTokenizerUtils::DocumentChunker c(det_cfg, {
+                "chunk_size": 4,
+                "chunk_overlap": 1,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(3, chunks.size(), "overlap=1 (4,1) produces 3 chunks without redundant tail");
+            assertEq("t0 t1 t2 t3", chunks[0].text);
+            assertEq("t3 t4 t5 t6", chunks[1].text);
+            assertEq("t6 t7 t8 t9", chunks[2].text);
+        }
+
+        # chunk_size=6, chunk_overlap=2 -> step=4: [t0..t5], [t4..t9] (stops at end window, matches HF)
+        {
+            QoreTokenizerUtils::DocumentChunker c(det_cfg, {
+                "chunk_size": 6,
+                "chunk_overlap": 2,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(2, chunks.size(), "overlap=2 (6,2) produces 2 chunks without redundant tail");
+            assertEq("t0 t1 t2 t3 t4 t5", chunks[0].text);
+            assertEq("t4 t5 t6 t7 t8 t9", chunks[1].text);
+        }
+
+        # chunk_size=4, chunk_overlap=3 -> step=1: 7 chunks [t0..t3]..[t6..t9] (matches HF)
+        {
+            QoreTokenizerUtils::DocumentChunker c(det_cfg, {
+                "chunk_size": 4,
+                "chunk_overlap": 3,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(7, chunks.size(), "overlap=3 (4,3) produces 7 chunks without redundant tails");
+            for (int i = 0; i < 7; ++i) {
+                assertEq(sprintf("t%d t%d t%d t%d", i, i + 1, i + 2, i + 3), chunks[i].text);
+            }
+        }
+
+        # chunk_size=9, chunk_overlap=8 -> step=1: 2 chunks [t0..t8], [t1..t9] (matches HF)
+        {
+            QoreTokenizerUtils::DocumentChunker c(det_cfg, {
+                "chunk_size": 9,
+                "chunk_overlap": 8,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(2, chunks.size(), "overlap=8 (9,8) produces 2 chunks without redundant tails");
+            assertEq("t0 t1 t2 t3 t4 t5 t6 t7 t8", chunks[0].text);
+            assertEq("t1 t2 t3 t4 t5 t6 t7 t8 t9", chunks[1].text);
+        }
+
+        # Special-token effective window validation (BERT post-processor adds 2 special tokens: [CLS] and [SEP]):
+        # effective_window = chunk_size - 2 when add_special_tokens=True.
+        hash<auto> bert_det_cfg = det_cfg + {
+            "model": det_cfg.model + {
+                "vocab": det_cfg.model.vocab + {"[CLS]": 11, "[SEP]": 12},
+            },
+            "post_processor": {
+                "type": "BertProcessing",
+                "cls": ("[CLS]", 11),
+                "sep": ("[SEP]", 12),
+            },
+        };
+        # Valid boundary: (10, 7) has effective_window=8, step=1 -> 3 chunks
+        {
+            QoreTokenizerUtils::DocumentChunker c(bert_det_cfg, {
+                "chunk_size": 10,
+                "chunk_overlap": 7,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(3, chunks.size(), "BERT (10,7) effective window 8 step 1 produces 3 chunks");
+        }
+        # Invalid overlap >= effective_window must throw DOCUMENT-CHUNKER-ERROR in constructor (not TOKENIZER-ERROR later)
+        foreach list<int> bad_pair in (((10, 8), (10, 9), (4, 2), (4, 3))) {
+            assertThrows("DOCUMENT-CHUNKER-ERROR", sub () {
+                new QoreTokenizerUtils::DocumentChunker(bert_det_cfg, {
+                    "chunk_size": bad_pair[0],
+                    "chunk_overlap": bad_pair[1],
+                });
+            });
+        }
+        # Invalid chunk_size <= num_special (effective_window <= 0) must throw DOCUMENT-CHUNKER-ERROR in constructor
+        foreach list<int> tiny_pair in (((2, 0), (2, 1), (1, 0))) {
+            assertThrows("DOCUMENT-CHUNKER-ERROR", sub () {
+                new QoreTokenizerUtils::DocumentChunker(bert_det_cfg, {
+                    "chunk_size": tiny_pair[0],
+                    "chunk_overlap": tiny_pair[1],
+                });
+            });
+        }
+        # With add_special_tokens=False, num_special=0 so (2, 0) and (4, 3) are valid
+        {
+            QoreTokenizerUtils::DocumentChunker c(bert_det_cfg, {
+                "chunk_size": 2,
+                "chunk_overlap": 0,
+                "add_special_tokens": False,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(5, chunks.size(), "BERT (2,0) with add_special_tokens=False produces 5 chunks");
+        }
+    }
+
+    chunkerSpecialTokenReferenceTest() {
+        # Reference outputs from Hugging Face tokenizers 0.23.3.
+
+        # 1. Llama-3 style Sequence([ByteLevel, TemplateProcessing]): numAddedTokens = 1
+        hash<auto> llama3_cfg = {
+            "version": "1.0",
+            "model": {
+                "type": "WordPiece",
+                "unk_token": "[UNK]",
+                "vocab": {
+                    "<|begin_of_text|>": 0, "<|end_of_text|>": 1, "[UNK]": 2,
+                    "w0": 3, "w1": 4, "w2": 5, "w3": 6, "w4": 7, "w5": 8, "w6": 9, "w7": 10,
+                },
+            },
+            "added_tokens": (
+                {"id": 0, "content": "<|begin_of_text|>", "special": True},
+                {"id": 1, "content": "<|end_of_text|>", "special": True},
+            ),
+            "pre_tokenizer": {"type": "Whitespace"},
+            "post_processor": {
+                "type": "Sequence",
+                "processors": (
+                    {"type": "ByteLevel", "add_prefix_space": False, "trim_offsets": False, "use_regex": False},
+                    {
+                        "type": "TemplateProcessing",
+                        "single": (
+                            {"SpecialToken": {"id": "<|begin_of_text|>", "type_id": 0}},
+                            {"Sequence": {"id": "A", "type_id": 0}},
+                        ),
+                        "pair": (
+                            {"SpecialToken": {"id": "<|begin_of_text|>", "type_id": 0}},
+                            {"Sequence": {"id": "A", "type_id": 0}},
+                            {"SpecialToken": {"id": "<|begin_of_text|>", "type_id": 0}},
+                            {"Sequence": {"id": "B", "type_id": 1}},
+                        ),
+                        "special_tokens": {
+                            "<|begin_of_text|>": {
+                                "id": "<|begin_of_text|>",
+                                "ids": (0,),
+                                "tokens": ("<|begin_of_text|>",),
+                            },
+                        },
+                    },
+                ),
+            },
+        };
+        {
+            QoreTokenizerUtils::DocumentChunker c(llama3_cfg, {
+                "chunk_size": 5,
+                "chunk_overlap": 1,
+            });
+            list<hash<auto>> chunks = c.chunkText("w0 w1 w2 w3 w4 w5 w6 w7");
+            assertEq(3, chunks.size(), "Llama-3 Sequence (5,1) produces 3 chunks");
+            assertEq((0, 3, 4, 5, 6), chunks[0].input_ids);
+            assertEq((0, 6, 7, 8, 9), chunks[1].input_ids);
+            assertEq((0, 9, 10), chunks[2].input_ids);
+            assertEq("w0 w1 w2 w3", chunks[0].text);
+            assertEq("w3 w4 w5 w6", chunks[1].text);
+            assertEq("w6 w7", chunks[2].text);
+            foreach hash<auto> ch in (chunks) {
+                assertTrue(ch.token_count <= 5, sprintf("Llama-3 chunk token_count %d <= 5", ch.token_count));
+                assertEq(ch.input_ids.size(), ch.token_count);
+            }
+            # Exact overlap of 1 content token between consecutive chunks (skipping leading BOS id 0)
+            assertEq((6,), chunks[0].input_ids[4..4]);
+            assertEq((6,), chunks[1].input_ids[1..1]);
+            assertEq((9,), chunks[1].input_ids[4..4]);
+            assertEq((9,), chunks[2].input_ids[1..1]);
+        }
+        # chunk_overlap == effective_window (5 - 1 = 4) and chunk_size <= num_special (1 <= 1) must throw
+        foreach list<int> bad in (((5, 4), (1, 0))) {
+            assertThrows("DOCUMENT-CHUNKER-ERROR", sub () {
+                new QoreTokenizerUtils::DocumentChunker(llama3_cfg, {
+                    "chunk_size": bad[0],
+                    "chunk_overlap": bad[1],
+                });
+            });
+        }
+
+        # 2. BERT (BertProcessing): numAddedTokens = 2
+        hash<auto> bert_cfg = {
+            "version": "1.0",
+            "model": {
+                "type": "WordPiece",
+                "unk_token": "[UNK]",
+                "vocab": {
+                    "[UNK]": 0, "[CLS]": 1, "[SEP]": 2,
+                    "w0": 3, "w1": 4, "w2": 5, "w3": 6, "w4": 7, "w5": 8, "w6": 9, "w7": 10,
+                },
+            },
+            "pre_tokenizer": {"type": "Whitespace"},
+            "post_processor": {
+                "type": "BertProcessing",
+                "cls": ("[CLS]", 1),
+                "sep": ("[SEP]", 2),
+            },
+        };
+        {
+            QoreTokenizerUtils::DocumentChunker c(bert_cfg, {
+                "chunk_size": 5,
+                "chunk_overlap": 1,
+            });
+            list<hash<auto>> chunks = c.chunkText("w0 w1 w2 w3 w4 w5 w6 w7");
+            assertEq(4, chunks.size(), "BERT (5,1) produces 4 chunks");
+            assertEq((1, 3, 4, 5, 2), chunks[0].input_ids);
+            assertEq((1, 5, 6, 7, 2), chunks[1].input_ids);
+            assertEq((1, 7, 8, 9, 2), chunks[2].input_ids);
+            assertEq((1, 9, 10, 2), chunks[3].input_ids);
+            foreach hash<auto> ch in (chunks) {
+                assertTrue(ch.token_count <= 5, sprintf("BERT chunk token_count %d <= 5", ch.token_count));
+            }
+            for (int i = 0; i < chunks.size() - 1; ++i) {
+                assertEq(chunks[i].input_ids[chunks[i].input_ids.size() - 2], chunks[i + 1].input_ids[1],
+                    sprintf("BERT chunk %d/%d exact overlap of 1 content token", i, i + 1));
+            }
+        }
+
+        # 3. Prepend normalizer without added_tokens or post_processor: numAddedTokens = 0
+        hash<auto> prepend_cfg = {
+            "version": "1.0",
+            "model": {
+                "type": "WordPiece",
+                "unk_token": "[UNK]",
+                "vocab": {
+                    "[UNK]": 0, "▁": 1,
+                    "▁w0": 2, "w1": 3, "w2": 4, "w3": 5, "w4": 6, "w5": 7,
+                },
+            },
+            "normalizer": {"type": "Prepend", "prepend": "▁"},
+            "pre_tokenizer": {"type": "WhitespaceSplit"},
+        };
+        {
+            QoreTokenizerUtils::DocumentChunker c(prepend_cfg, {
+                "chunk_size": 4,
+                "chunk_overlap": 2,
+            });
+            list<hash<auto>> chunks = c.chunkText("w0 w1 w2 w3 w4 w5");
+            assertEq(2, chunks.size(), "Prepend-only (4,2) produces 2 chunks");
+            assertEq((2, 3, 4, 5), chunks[0].input_ids);
+            assertEq((4, 5, 6, 7), chunks[1].input_ids);
+            foreach hash<auto> ch in (chunks) {
+                assertTrue(ch.token_count <= 4, sprintf("Prepend chunk token_count %d <= 4", ch.token_count));
+            }
+            assertEq(chunks[0].input_ids[2..3], chunks[1].input_ids[0..1],
+                "Prepend-only (4,2) exact overlap of 2 tokens");
+        }
+        # Boundary: with numAddedTokens=0, (4, 3) and (1, 0) are valid
+        {
+            QoreTokenizerUtils::DocumentChunker c(prepend_cfg, {
+                "chunk_size": 4,
+                "chunk_overlap": 3,
+            });
+            list<hash<auto>> chunks = c.chunkText("w0 w1 w2 w3 w4 w5");
+            assertEq(3, chunks.size(), "Prepend-only (4,3) produces 3 chunks");
+            assertEq((2, 3, 4, 5), chunks[0].input_ids);
+            assertEq((3, 4, 5, 6), chunks[1].input_ids);
+            assertEq((4, 5, 6, 7), chunks[2].input_ids);
+        }
+        {
+            QoreTokenizerUtils::DocumentChunker c(prepend_cfg, {
+                "chunk_size": 1,
+                "chunk_overlap": 0,
+            });
+            list<hash<auto>> chunks = c.chunkText("w0 w1");
+            assertEq(2, chunks.size(), "Prepend-only (1,0) produces 2 single-token chunks");
+            assertEq((2,), chunks[0].input_ids);
+            assertEq((3,), chunks[1].input_ids);
+        }
+
+        # 4. tinyllama-tokenizer.json (SentencePiece + Prepend + TemplateProcessing): numAddedTokens = 1
+        string tl_path = get_script_dir() + "/../../../../modules/tokenizer/test/test_data/tinyllama-tokenizer.json";
+        hash<auto> tl_cfg = parse_json(ReadOnlyFile::readTextFile(tl_path));
+        {
+            QoreTokenizerUtils::DocumentChunker c(tl_cfg, {
+                "chunk_size": 6,
+                "chunk_overlap": 2,
+            });
+            list<hash<auto>> chunks = c.chunkText("the quick brown fox jumps over the lazy dog");
+            assertEq(3, chunks.size(), "tinyllama (6,2) produces 3 chunks");
+            assertEq((1, 278, 4996, 17354, 1701, 29916), chunks[0].input_ids);
+            assertEq((1, 1701, 29916, 432, 17204, 975), chunks[1].input_ids);
+            assertEq((1, 17204, 975, 278, 17366, 11203), chunks[2].input_ids);
+            foreach hash<auto> ch in (chunks) {
+                assertTrue(ch.token_count <= 6, sprintf("tinyllama chunk token_count %d <= 6", ch.token_count));
+            }
+            assertEq(chunks[0].input_ids[4..5], chunks[1].input_ids[1..2],
+                "tinyllama chunk 0/1 exact overlap of 2 content tokens");
+            assertEq(chunks[1].input_ids[4..5], chunks[2].input_ids[1..2],
+                "tinyllama chunk 1/2 exact overlap of 2 content tokens");
+        }
+        # chunk_overlap == effective_window (6 - 1 = 5) throws DOCUMENT-CHUNKER-ERROR
+        assertThrows("DOCUMENT-CHUNKER-ERROR", sub () {
+            new QoreTokenizerUtils::DocumentChunker(tl_cfg, {
+                "chunk_size": 6,
+                "chunk_overlap": 5,
+            });
+        });
     }
 
     chunkerErrorTest() {

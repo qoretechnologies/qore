@@ -3785,8 +3785,8 @@ public class HttpAsyncSocketIoController {
             try {
                 ctrl.submitAcceptOp(listener, target, ssl, cert, key, http_version, owner, registration);
             } catch (hash<ExceptionInfo> ex) {
-                # a socket deleted by then stops the listener's accepts; another error is logged without a logger that
-                # fails keeping the timer from ending (qore#8017, qore#8029)
+                # a socket deleted by then stops the listener's accepts, and so does another error, which is logged
+                # without a logger that fails keeping the timer from ending (qore#8017, qore#8029, qore#8699)
                 ctrl.endFailedAcceptReplenish(ex, owner, listener, registration);
             }
         }, owner);
@@ -4012,7 +4012,9 @@ public class HttpAsyncSocketIoController {
         stops nothing
 
         @return @ref True "True" if this call stopped the listener's accepts, @ref False "False" if the listener is not
-        registered, is registered with another registration than the one given, or stopped accepting already
+        registered, is registered with another registration than the one given, or stopped accepting already; once the
+        stop is claimed, no exception is raised (the errors of the cancellation, of the close and of the logger are
+        logged or ignored), so that the caller always learns of the stop (qore#8699)
     */
     private:internal bool stopAcceptingIntern(string lhash, int registration = 0) {
         # pinned for the method: see @ref httpasyncio_lock_pin
@@ -4086,7 +4088,12 @@ public class HttpAsyncSocketIoController {
         foreach hash<auto> e in (errors) {
             logShutdownException(e.action, e.ex);
         }
-        log(LoggerLevel::INFO, "Listener %y accepts no new connections", lhash);
+        # the stop has been claimed: a logger that fails does not keep it from being returned, as the stops that this
+        # controller decides tell the listener only when this call returns True (qore#8699)
+        try {
+            log(LoggerLevel::INFO, "Listener %y accepts no new connections", lhash);
+        } catch () {
+        }
         return True;
     }
 
@@ -5240,8 +5247,9 @@ public class HttpAsyncSocketIoController {
                     submitAcceptOp(listener, target, ssl, cert, key, http_version, owner, registration);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                # a socket deleted by then stops the listener's accepts (qore#8017); another error is logged, and a logger
-                # that fails must not keep the accepted connection from being handled below (qore#8029)
+                # a socket deleted by then stops the listener's accepts (qore#8017), and so does another error
+                # (qore#8699), which is logged: a logger that fails must not keep the accepted connection from being
+                # handled below (qore#8029)
                 endFailedAcceptReplenish(ex, owner, listener, registration);
             }
         } else {
@@ -5303,9 +5311,10 @@ public class HttpAsyncSocketIoController {
     #! Handles the failure of the submission of an accept operation that replaces a completed one
     /** A listening socket that was deleted after the test of handleAcceptResult() or of the timer of a delayed accept
         (see submitAcceptOpLater()) (qore#8017) stops the listener's accepts, also if this was its last accept
-        operation; another error is logged.  A socket that has no value now stops the accepts whatever the error: a
-        socket deleted after the operation's test of it is no value for the parameters that take it next, and their
-        argument check raises another error.  A method of its own, so that its code is out of the path of every accept
+        operation.  A socket that has no value now stops the accepts whatever the error: a socket deleted after the
+        operation's test of it is no value for the parameters that take it next, and their argument check raises
+        another error.  Another error stops the listener's accepts too (see stopAcceptingOfFailedSubmission(),
+        qore#8699).  A method of its own, so that its code is out of the path of every accept
 
         @param ex the error of the submission
         @param owner the hash that the listener is registered with
@@ -5316,6 +5325,42 @@ public class HttpAsyncSocketIoController {
             int registration = 0) {
         if (!listener || ex.err == "HTTP-ACCEPT-POLL-ERROR" || ex.err == "OBJECT-ALREADY-DELETED") {
             stopAcceptingOfDeleted(owner, "listening socket", registration);
+        } else {
+            stopAcceptingOfFailedSubmission(owner, ex, registration);
+        }
+    }
+
+    #! Stops the accepts of a listener whose accept operation could not be submitted again, and logs it (qore#8699)
+    /** The submission of an accept operation fails for a cause that a later submission does not remove (the async I/O
+        controller was stopped or was created in another process, the listening socket cannot be made non-blocking):
+        a listener whose completed accept operations are not replaced would accept no more connections once its last
+        one has completed, while it stays registered.  Its accepts are stopped at the first failure instead (see
+        stopAcceptingIntern()), and the listener is told (see notifyStoppedAccepting()), so that the HttpServer that
+        owns it stops it and no longer lists it.  The failure is logged as an error; a failure for a registration that
+        is no longer the listener's, or for a listener that stopped accepting already, stops nothing and is only logged.
+        Raises no exception.
+
+        @param owner the hash that the listener is registered with
+        @param ex the error of the submission
+        @param registration the registration of the listener that the submission was for; \c 0 for the current
+        registration
+    */
+    private:internal stopAcceptingOfFailedSubmission(string owner, hash<ExceptionInfo> ex, int registration) {
+        bool stopped;
+        try {
+            stopped = stopAcceptingIntern(owner, registration);
+        } catch (hash<ExceptionInfo> ex1) {
+            try {
+                log(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s (%s: %s), and the listener's accepts "
+                    "cannot be stopped: %s: %s", owner, ex.err, ex.desc, ex1.err, ex1.desc);
+            } catch () {
+            }
+        }
+        if (stopped) {
+            logAcceptSafe(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s: the listener accepts "
+                "no new connections", owner, ex.err, ex.desc);
+            notifyStoppedAccepting(owner, sprintf("its accept operation could not be submitted: %s: %s", ex.err,
+                ex.desc));
         } else {
             logAcceptSafe(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s", owner, ex.err,
                 ex.desc);
@@ -5433,10 +5478,6 @@ public class HttpAsyncSocketIoController {
         bool stopped;
         try {
             stopped = stopAcceptingIntern(owner, registration);
-            if (stopped) {
-                log(LoggerLevel::ERROR, "the %s of listener %y was deleted: the listener accepts no new connections",
-                    what, owner);
-            }
         } catch (hash<ExceptionInfo> ex) {
             try {
                 log(LoggerLevel::ERROR, "the %s of listener %y was deleted, and its accepts cannot be stopped: %s: %s",
@@ -5445,6 +5486,12 @@ public class HttpAsyncSocketIoController {
             }
         }
         if (stopped) {
+            # a logger that fails does not keep the listener from being told of the stop (qore#8699)
+            try {
+                log(LoggerLevel::ERROR, "the %s of listener %y was deleted: the listener accepts no new connections",
+                    what, owner);
+            } catch () {
+            }
             notifyStoppedAccepting(owner, sprintf("its %s was deleted", what));
         }
     }

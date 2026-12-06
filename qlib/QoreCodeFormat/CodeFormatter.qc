@@ -2786,7 +2786,7 @@ public class CodeFormatter {
         for (int i = 1; i < lines.size(); ++i) {
             string line = lines[i];
             int stripped = 0;
-            while (stripped < minIndent && stripped < line.size()
+            while (stripped < minIndent && stripped < line.length()
                     && (line[stripped] == " " || line[stripped] == "\t")) {
                 ++stripped;
             }

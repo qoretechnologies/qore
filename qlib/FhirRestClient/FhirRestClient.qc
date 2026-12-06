@@ -1016,8 +1016,8 @@ hash<auto> oauth2_options = FhirRestClient::FhirRestClient::makeSmartBackendOAut
 
             path = link.path;
             string base_path = base.path ?? "";
-            if (base_path && path.substr(0, base_path.size()) == base_path) {
-                path = path.substr(base_path.size());
+            if (base_path && path.substr(0, base_path.length()) == base_path) {
+                path = path.substr(base_path.length());
             }
         }
         if (path =~ /^\//) {

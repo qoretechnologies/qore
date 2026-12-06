@@ -220,6 +220,30 @@ while (true) {
     and methods with their functional domains in <tt>.qpp</tt> files (\c dom=FILESYSTEM, \c dom=NETWORK,
     \c dom=PROCESS, ...), so that a @ref Qore::Program "Program"'s restrictions are enforced.
 
+    @subsection interruptible_io_descriptors A Module's Own Descriptors
+
+    A descriptor numbered 0, 1 or 2 is a standard stream of the process, whatever holds it: when the host has closed
+    a standard descriptor, the next descriptor that the process creates gets its number, and the standard I/O
+    objects, C stdio and the programs that the process starts would then use the module's socket or file as a
+    standard stream (see @ref sandbox_standard_descriptors).  A module passes each descriptor that it creates for its
+    own use (a socket, a file or directory that it opens, a pipe, an eventfd) to
+    <tt>q_move_from_standard_descriptor()</tt> right after creating it, as %Qore does with its own descriptors: a
+    descriptor numbered 0, 1 or 2 is duplicated above 2 (close-on-exec) and the original is released (closed, or,
+    once a sandbox was activated in the process, replaced by the null device); if no duplicate can be made, the
+    original is closed and -1 is returned with \c errno set, so the creation fails closed.
+    Any other descriptor costs one comparison.
+    @code{.cpp}
+// the module's own socket never takes a standard descriptor number
+int fd = q_move_from_standard_descriptor(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
+if (fd < 0) {
+    return xsink->raiseErrnoException("MY-MODULE-SOCKET-ERROR", errno, "cannot create a socket");
+}
+    @endcode
+    A directory stream is opened on a moved descriptor with \c fdopendir(), and a \c FILE stream with \c fdopen().
+    The descriptors that a third-party library creates inside its own code are reached through the library's hooks
+    where it has them (a socket-creation callback, for example); those that it has none for are covered only by the
+    reopening of closed standard descriptors when a sandbox is activated.
+
     @subsection interruptible_io_sandbox_threads Carrying the Caller's Sandbox onto Another Thread
 
     A thread started with <tt>q_start_thread()</tt> or the \c background operator inherits the

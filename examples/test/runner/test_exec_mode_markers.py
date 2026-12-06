@@ -270,6 +270,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   started with a standard descriptor closed
         # - stdio-std-descriptor-refill (#8347): its checks run in child interpreters that set their own --exec-mode,
         #   which close standard descriptors before a sandbox is activated
+        # - stdio-std-descriptor-internal (#8540): its checks run in child interpreters that set their own --exec-mode,
+        #   which close a standard descriptor before the library creates a descriptor of its own
         # - short-string-native-access (#7038): its probes run in child processes that set their own --exec-mode and
         #   as qcc executables
         # - short-string-access of the dataframe, i18n, logger_bin and tokenizer modules (#7062): their probes run in
@@ -377,6 +379,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/security/stdio-redirect-sandbox.qtest",
                                  "examples/test/qore/security/stdio-std-descriptor-sandbox.qtest",
                                  "examples/test/qore/security/stdio-std-descriptor-refill.qtest",
+                                 "examples/test/qore/security/stdio-std-descriptor-internal.qtest",
                                  "examples/test/qore/classes/FtpClient/FtpPortAcceptUnreferenced.qtest",
                                  "examples/test/qore/functions/user-functional-domains/library-registry-origin.qtest",
                                  "examples/test/qore/lists/broken-list-range-past-end.qtest",

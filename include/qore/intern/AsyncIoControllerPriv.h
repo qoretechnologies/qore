@@ -2873,6 +2873,16 @@ private:
             left a registration behind, which is a defect.
         */
         uint64_t orphan_registrations = 0;
+        //! The number of times that the thread has waited for events (the calls of EventLoop::poll())
+        /** Read through getInfo(): a test checks with it that the thread waits for an operation instead of running it
+            again and again (qoretechnologies/qore#7641); I/O thread only
+        */
+        uint64_t polls = 0;
+        //! The polls of @ref polls that had a timeout of 0, as the thread runs deferred work at once
+        /** A thread that runs an operation again and again with no event to wait for polls with a timeout of 0 each
+            time (qoretechnologies/qore#7641); I/O thread only
+        */
+        uint64_t immediate_polls = 0;
 
         //! Tombstone record: TTL (memory-hygiene bound) + sequence gate
         /** The sequence gate is authoritative: a SubmitOp whose @c seq_at_push
@@ -4026,7 +4036,7 @@ private:
     */
     DLLLOCAL void removeOrphanRegistration(IoThreadContext& t, int fd, uint64_t key);
 
-    //! Adds the registration counts of an I/O thread to its hash in getInfo(); must run on the I/O thread
+    //! Adds the registration and poll counts of an I/O thread to its hash in getInfo(); must run on the I/O thread
     DLLLOCAL void setRegistrationInfo(QoreHashNode* entry, const IoThreadContext& t, ExceptionSink* xsink);
 
     //! The bit that marks the event loop registration key of an operation's extra fd; see extraRegKey()

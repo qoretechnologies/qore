@@ -20,9 +20,10 @@
 # - branch-race, branch-restart, branch-eintr, branch-setfd: no activation; the reopening runs alone with a debug plan
 #   of a concurrent change of the descriptor table or of a fault (debug builds)
 # - unauthorized: the code of a sandboxed Program tries to replace the manager of another Program, which is refused
-# - transient: another thread of the host holds a descriptor on the closed standard descriptor across the activation
-#   of a restricting manager and closes it afterwards; the code of the Program then creates one descriptor with the
-#   API given as the fourth argument, or the host creates a socket ("host-socket") (qore#8533)
+# - transient: another thread of the host puts a file on the standard descriptor (which is not closed before), holds
+#   it across the activation of a restricting manager and closes it afterwards; the code of the Program then creates
+#   one descriptor with the API given as the fourth argument, or the host creates a socket ("host-socket")
+#   (qore#8533)
 
 %modern
 %no-child-restrictions
@@ -218,8 +219,12 @@ int baseline;
     baseline = bf.getPollableDescriptor();
 }
 
-# native code closes the standard descriptors, which the parent opened on /dev/null
-foreach int fd in (closed) {
+# native code closes the standard descriptors, which the parent opened on /dev/null; in the transient context, the
+# other thread puts its file on the number instead, so that the number is never free before the thread holds it: a
+# free number is taken by any descriptor that another thread of the process creates at that moment, such as the files
+# that the C library opens for itself (the processor count that glibc's allocator reads at a new thread's first
+# allocation, for example), so the number that the thread would get by opening a file is not determined
+foreach int fd in (run_ctx == "transient" ? () : closed) {
     hash<auto> c = cpp_api_fd_write_and_close(fd, "/dev/null", "");
     if (!c.same_file || c.close_rc) {
         exit(2);
@@ -344,8 +349,8 @@ try {
         }
     }
     if (run_ctx == "transient") {
-        # another thread of the host opens a descriptor, which takes the lowest closed standard descriptor, and holds
-        # it across the activation: the reopening finds the descriptor open and leaves it to the thread
+        # another thread of the host puts a file on the standard descriptor in one step (dup2()), as native code can,
+        # and holds it across the activation: the reopening finds the descriptor open and leaves it to the thread
         Queue to_thread();
         Queue from_thread();
         background sub () {
@@ -354,11 +359,13 @@ try {
                 # shows that it found the thread's descriptor
                 File tf();
                 tf.open2(race_path, O_RDONLY);
-                from_thread.push(tf.getPollableDescriptor());
-                # held until the sandbox is active
-                to_thread.get();
+                int fd = cpp_api_fd_dup2(tf.getPollableDescriptor(), closed[0]);
                 tf.close();
-                from_thread.push("closed");
+                from_thread.push(fd);
+                # held until the sandbox is active, then closed by native code, which frees the number
+                to_thread.get();
+                hash<auto> c = cpp_api_fd_write_and_close(fd, race_path, "");
+                from_thread.push(c.same_file && !c.close_rc ? "closed" : sprintf("not closed: %y", c));
             } catch (hash<ExceptionInfo> ex) {
                 from_thread.push(sprintf("%s: %s", ex.err, ex.desc));
             }
@@ -381,6 +388,10 @@ try {
         # the thread closes its descriptor with the sandbox active
         to_thread.push(True);
         lines += sprintf("transient close %s", from_thread.get());
+        # the moves off descriptor 1 from now on (debug builds): once one was made, the null device is on it (qore#8540)
+        *int moves_before = Option::HAVE_LIBRARY_DEBUGGING
+            ? call_function("dbg_std_descriptor_move_counts")[1]
+            : NOTHING;
         # "host-socket" is a socket of the host, which takes no standard descriptor number either once a sandbox was
         # activated in the process (a File of the host can: see stdio-std-descriptor-sandbox.qtest); the others are
         # created by the code of the Program; the parent's directory of the results file is the child's own
@@ -398,6 +409,9 @@ try {
         }
         held += v;
         lines += sprintf("pgm %s %s", transient_api, descriptors(v));
+        if (Option::HAVE_LIBRARY_DEBUGGING && exists moves_before) {
+            lines += sprintf("transient moves %d", call_function("dbg_std_descriptor_move_counts")[1] - moves_before);
+        }
     }
 
     if (sm && run_ctx != "unauthorized" && run_ctx != "transient") {

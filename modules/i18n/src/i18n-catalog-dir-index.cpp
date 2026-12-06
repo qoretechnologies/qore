@@ -180,7 +180,7 @@ I18nCatalogDirIndex::DirSnapshot* I18nCatalogDirIndex::getSnapshot(const std::st
 
 bool I18nCatalogDirIndex::readDir(const std::string& dir, DirSnapshot& snap, ExceptionSink* xsink) {
     DIR* raw_dir = nullptr;
-    while (!(raw_dir = opendir(dir.c_str()))) {
+    while (!(raw_dir = i18n_opendir(dir.c_str()))) {
         int err = errno;
         if (err == EINTR) {
             if (qore_check_cancel(xsink, "opening an i18n catalog directory")) {

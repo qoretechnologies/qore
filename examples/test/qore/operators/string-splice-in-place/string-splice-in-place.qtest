@@ -1,0 +1,169 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class StringSpliceInPlaceTest
+
+#! Tests that splice, extract and += change a string or a binary in place in every execution mode (issues #8695, #8702)
+/** In the IR, the JIT and programs compiled with qcc, <tt>splice s, s.size() - 2</tt> copied the whole string for
+    every splice: the read of the variable for <tt>s.size()</tt> held a reference to the string until the end of the
+    statement, as the release of such a read before a later write of the variable (qore#8126) was not made for a
+    string or a binary, whose release cannot be observed otherwise.  In top-level code, which the IR runs without the
+    optimization passes of a function, <tt>s += "b"</tt> on a string variable copied the string for every append as
+    well, and a softstring variable was appended to by a copy everywhere.  The AST interpreter changes the value in
+    place in every case.  In top-level code, a variable that can hold a string or no value, or a string or a binary
+    (<tt>*string</tt>, <tt>data</tt>), was copied by the IR as well.
+
+    In a function, the read of an untyped variable that can hold a reference (a parameter, or a variable assigned the
+    value of a call) was not released either, so its splices copied the string too (issue #8702); such a read is
+    released after its last use, as in the AST interpreter: a value read through a reference whose lifetime can be
+    observed (an object, a list, a hash) lives until the end of the statement, as the AST interpreter keeps it in the
+    statement's temp scope, while a string or a binary read through a reference is released, so that the change is
+    made in place.
+
+    The checks are in string-splice-in-place-worker.qr, which is run in each execution mode, on the IR tier and as a
+    program compiled with qcc at -O0 and -O3.  Each check tells whether every operation was made in place, which a
+    memory-limited sandbox shows without depending on timing (see the worker), and describes the value; every run
+    must give the results below, which are those of the AST interpreter.  A string that another variable holds, and a
+    read of the string that is used after the statement changes it, must keep their values.
+*/
+class StringSpliceInPlaceTest inherits QUnit::Test {
+    public {
+        #! the result of every check the worker makes, which it makes twice (the "-again" checks)
+        const Expected = {
+            "splice-read": "in-place|8000:xxxxxx",
+            "splice-append": "in-place|8000:xxxxxb",
+            "splice-replace": "in-place|10000:xxxxcx",
+            "extract-read": "in-place|8000:xxxxxx:2000",
+            "binary-splice-read": "in-place|8000:xxxxxx",
+            "optional-splice-read": "in-place|8000:xxxxxx",
+            "data-splice-read": "in-place|8000:xxxxxx",
+            "softstring-append": "in-place|14000:ababab",
+            "softstring-append-int": "in-place|12000:456789",
+            "shared": "8000:10000",
+            "live-read": "8001:1:8000",
+            "live-arg": "8001:8001:1:8000",
+            "auto-splice-read": "in-place|8000:xxxxxx",
+            "auto-extract-read": "in-place|8000:xxxxxx:2000",
+            "auto-binary-splice-read": "in-place|8000:xxxxxx",
+            "param-ref-splice-read": "in-place|8000:xxxxxx",
+            "hash-ref-splice-read": "in-place|8000:xxxxxx:8000",
+            "auto-shared": "8000:10000",
+            "auto-live-read": "8001:1:8000",
+            "auto-live-arg": "8001:8001:1:8000",
+            "auto-object-release": "destroyed,next",
+            "param-ref-object-release": "destroyed,next,caller 0",
+            "ref-receiver-statement-end": "after clear,destroyed",
+            "ref-member-statement-end": "after clear,destroyed",
+            "ref-hash-statement-end": "after clear,destroyed",
+            "ref-list-statement-end": "after clear,destroyed",
+            "plain-receiver-clear": "destroyed,after clear",
+            "call-local-receiver-clear": "destroyed,after clear",
+            "top-append": "in-place|14000:ababab",
+            "top-splice-read": "in-place|8000:xxxxxx",
+            "top-splice-append": "in-place|8000:xxxxxb",
+            "top-extract-read": "in-place|8000:xxxxxx:2000",
+            "top-binary-splice-read": "in-place|8000:xxxxxx",
+            "top-optional-splice-read": "in-place|8000:xxxxxx",
+            "top-data-splice-read": "in-place|8000:xxxxxx",
+            "top-softstring-append": "in-place|14000:ababab",
+            "top-shared": "8000:10000",
+            "top-live-read": "8001:1:8000",
+            "top-live-arg": "8001:8001:1:8000",
+        };
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        #! the output of the AST interpreter, which every other run must give
+        string ast_out;
+    }
+
+    constructor() : QUnit::Test("StringSpliceInPlaceTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("IR tier", \testIrTier());
+        addTestCase("compiled program -O0", \testCompiledProgram(), 0);
+        addTestCase("compiled program -O3", \testCompiledProgram(), 3);
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s",
+                libqore_dir, qore_bin, mode, getWorker()));
+            checkWorkerOutput(mode, out);
+        }
+    }
+
+    #! every function runs on the IR tier, which the tiered run of ExecModes hardly runs
+    testIrTier() {
+        checkWorkerOutput("ir-tier", ExecModeHarness::run_ir_tier(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug "
+            "--exec-mode=tiered %s", libqore_dir, qore_bin, getWorker())));
+    }
+
+    testCompiledProgram(int opt) {
+        TmpDir tmp("qore-string-splice-in-place-");
+        string exe = tmp.path + DirSep + "string-splice-in-place";
+        string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s -O%d --strip-source -o %s %s 2>&1",
+            libqore_dir, TestInterpreter::require_qcc_compiler(), opt, exe, getWorker()));
+        assertTrue(is_file(exe), sprintf("compiled program -O%d: %s", opt, compile_out));
+        # the output on stdout followed by the output on stderr, as of the execution modes
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(
+            sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe));
+        assertEq(0, res.rc, sprintf("compiled program -O%d exit code: %s", opt, res.out));
+        checkWorkerOutput(sprintf("aot-O%d", opt), res.out);
+    }
+
+    private string getWorker() {
+        return get_script_dir() + DirSep + "string-splice-in-place-worker.qr";
+    }
+
+    #! returns the output of the AST interpreter
+    private string getAstOutput() {
+        if (!ast_out) {
+            ast_out = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=ast %s",
+                libqore_dir, qore_bin, getWorker()));
+        }
+        return ast_out;
+    }
+
+    #! parses the "name=result" lines printed by the worker and checks them; any other output fails
+    private checkWorkerOutput(string label, string out) {
+        hash<string, string> results = {};
+        foreach string line in (out.split("\n")) {
+            *list<*string> parts = (line =~ x/^([-a-z0-9]+)=(.*)$/);
+            if (!parts) {
+                if (line.val()) {
+                    fail(sprintf("%s: unexpected worker output: %y", label, out));
+                }
+                continue;
+            }
+            results{parts[0]} = parts[1];
+        }
+        hash<string, string> expected = {};
+        foreach hash<auto> i in (Expected.pairIterator()) {
+            expected{i.key} = i.value;
+            expected{i.key + "-again"} = i.value;
+        }
+        assertEq(sort(keys expected), sort(keys results), label + ": checks run");
+        foreach hash<auto> i in (expected.pairIterator()) {
+            assertEq(i.value, results{i.key}, sprintf("%s: %s", label, i.key));
+        }
+        assertEq(getAstOutput(), out, label + ": the output of the AST interpreter");
+    }
+}

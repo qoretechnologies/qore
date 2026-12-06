@@ -230,8 +230,8 @@ public class GitLabRestClientBase {
             url = "https://" + url;
         }
         # a trailing slash would produce "//api/v4/..." in every request path
-        while (url.size() > 1 && url.substr(-1) == "/") {
-            url = url.substr(0, url.size() - 1);
+        while (url.length() > 1 && url.substr(-1) == "/") {
+            url = url.substr(0, url.length() - 1);
         }
         return url;
     }

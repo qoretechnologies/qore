@@ -58,6 +58,7 @@ class TokenizerTest inherits QUnit::Test {
         addTestCase("Unicode pre-tokenizers", \unicodePreTokens());
         addTestCase("Unicode Replace patterns", \unicodeReplace());
         addTestCase("decoder chains preserve token boundaries", \decoderChain());
+        addTestCase("numAddedTokens and Sequence/Prepend HF reference", \sequenceAndPrependReferenceTest());
 
         set_return_value(main());
     }
@@ -551,6 +552,132 @@ class TokenizerTest inherits QUnit::Test {
         });
         assertTrue(!exists enc2.overflowing || enc2.overflowing.size() == 0,
             "no overflow when input fits");
+
+        # --- Zero stride / default stride with return_overflowing_tokens produces non-overlapping chunks (issue #8623) ---
+        hash<auto> full_enc = tok.encodeAdvanced(long_text);
+        # Strip [CLS] and [SEP] to get the full content token IDs
+        list<int> full_content_ids = full_enc.input_ids[1 .. full_enc.input_ids.size() - 2];
+
+        hash<auto> enc_zero = tok.encodeAdvanced(long_text, {
+            "max_length": 10,
+            "truncation": "longest_first",
+            "stride": 0,
+            "return_overflowing_tokens": True,
+        });
+        assertEq(10, enc_zero.input_ids.size(), "zero-stride primary has max_length tokens");
+        assertTrue(exists enc_zero.overflowing && enc_zero.overflowing.size() == 2,
+            "zero-stride produces exact non-overlapping overflow chunk count");
+        # Verify exact content token IDs across primary [0..7] and overflow chunks [8..15], [16..]
+        assertEq(full_content_ids[0..7], enc_zero.input_ids[1..8],
+            "zero-stride primary content IDs match [0..7]");
+        assertEq(full_content_ids[8..15], enc_zero.overflowing[0].input_ids[1..8],
+            "zero-stride first overflow content IDs match [8..15]");
+        assertEq(full_content_ids[16..],
+            enc_zero.overflowing[1].input_ids[1 .. enc_zero.overflowing[1].input_ids.size() - 2],
+            "zero-stride second overflow content IDs match [16..]");
+
+        # Omitted stride defaults to 0 when return_overflowing_tokens is True
+        hash<auto> enc_default_stride = tok.encodeAdvanced(long_text, {
+            "max_length": 10,
+            "truncation": "longest_first",
+            "return_overflowing_tokens": True,
+        });
+        assertEq(enc_zero.input_ids, enc_default_stride.input_ids,
+            "omitted stride matches stride=0 primary IDs");
+        assertEq(enc_zero.overflowing.size(), enc_default_stride.overflowing.size(),
+            "omitted stride matches stride=0 overflow count");
+        assertEq(enc_zero.overflowing[0].input_ids, enc_default_stride.overflowing[0].input_ids,
+            "omitted stride matches stride=0 first overflow IDs");
+
+        # Verify stride=4 stops at the end window (no redundant trailing chunks):
+        # 20 content tokens, window=8, stride=4 -> step=4:
+        # [0..7], [4..11], [8..15], [12..19] -> 3 overflow chunks.
+        # Without the end == total_a break, start=16 < 20 would emit a redundant 4th overflow chunk [16..19].
+        hash<auto> enc_s4 = tok.encodeAdvanced(long_text, {
+            "max_length": 10,
+            "truncation": "longest_first",
+            "stride": 4,
+            "return_overflowing_tokens": True,
+        });
+        assertEq(3, enc_s4.overflowing.size(),
+            "stride=4 stops at end window without redundant [16..19] trailing chunk");
+        assertEq(full_content_ids[0..7], enc_s4.input_ids[1..8],
+            "stride=4 primary content IDs match [0..7]");
+        assertEq(full_content_ids[4..11], enc_s4.overflowing[0].input_ids[1..8],
+            "stride=4 overflow[0] content IDs match [4..11]");
+        assertEq(full_content_ids[8..15], enc_s4.overflowing[1].input_ids[1..8],
+            "stride=4 overflow[1] content IDs match [8..15]");
+        assertEq(full_content_ids[12..19], enc_s4.overflowing[2].input_ids[1..8],
+            "stride=4 overflow[2] content IDs match [12..19]");
+
+        # Also verify stride=3 (window=8, step=5: [0..7], [5..12], [10..17], [15..19] -> 3 overflow chunks)
+        assertEq(3, enc.overflowing.size(),
+            "stride=3 stops at end window without redundant trailing chunks");
+        assertEq(full_content_ids[full_content_ids.size() - 1],
+            enc.overflowing[2].input_ids[enc.overflowing[2].input_ids.size() - 2],
+            "stride=3 final overflow chunk ends at final content token");
+
+        # --- Negative tests: invalid stride throws TOKENIZER-ERROR across encodeAdvanced, encodeBatch, encodePreTokenized ---
+        list<string> long_words = long_text.split(" ");
+        # Negative stride
+        assertThrows("TOKENIZER-ERROR", sub() {
+            tok.encodeAdvanced(long_text, {
+                "max_length": 10,
+                "truncation": "longest_first",
+                "stride": -1,
+                "return_overflowing_tokens": True,
+            });
+        });
+        assertThrows("TOKENIZER-ERROR", sub() {
+            tok.encodeBatch((long_text,), {
+                "max_length": 10,
+                "truncation": "longest_first",
+                "stride": -1,
+                "return_overflowing_tokens": True,
+            });
+        });
+        assertThrows("TOKENIZER-ERROR", sub() {
+            tok.encodePreTokenized(long_words, {
+                "max_length": 10,
+                "truncation": "longest_first",
+                "stride": -1,
+                "return_overflowing_tokens": True,
+            });
+        });
+
+        # stride >= window (max_length=10 with [CLS]/[SEP] -> window=8)
+        assertThrows("TOKENIZER-ERROR", sub() {
+            tok.encodeAdvanced(long_text, {
+                "max_length": 10,
+                "truncation": "longest_first",
+                "stride": 8,
+                "return_overflowing_tokens": True,
+            });
+        });
+        assertThrows("TOKENIZER-ERROR", sub() {
+            tok.encodeAdvanced(long_text, {
+                "max_length": 10,
+                "truncation": "longest_first",
+                "stride": 10,
+                "return_overflowing_tokens": True,
+            });
+        });
+        assertThrows("TOKENIZER-ERROR", sub() {
+            tok.encodeBatch((long_text,), {
+                "max_length": 10,
+                "truncation": "longest_first",
+                "stride": 8,
+                "return_overflowing_tokens": True,
+            });
+        });
+        assertThrows("TOKENIZER-ERROR", sub() {
+            tok.encodePreTokenized(long_words, {
+                "max_length": 10,
+                "truncation": "longest_first",
+                "stride": 8,
+                "return_overflowing_tokens": True,
+            });
+        });
 
         # --- No overflow without return_overflowing_tokens ---
         hash<auto> enc3 = tok.encodeAdvanced(long_text, {
@@ -1272,5 +1399,198 @@ class TokenizerTest inherits QUnit::Test {
             assertEq(row[2], tok.decode(input));
             assertEq((row[2],), tok.decodeBatch((input,)));
         }
+    }
+
+    # Reference outputs from Hugging Face tokenizers 0.23.3.
+    sequenceAndPrependReferenceTest() {
+        # 1. Llama-3 style Sequence([ByteLevel, TemplateProcessing])
+        hash<auto> llama3_cfg = {
+            "version": "1.0",
+            "model": {
+                "type": "WordPiece",
+                "unk_token": "[UNK]",
+                "vocab": {
+                    "<|begin_of_text|>": 0, "<|end_of_text|>": 1, "[UNK]": 2,
+                    "w0": 3, "w1": 4, "w2": 5, "w3": 6, "w4": 7, "w5": 8, "w6": 9, "w7": 10,
+                },
+            },
+            "added_tokens": (
+                {"id": 0, "content": "<|begin_of_text|>", "special": True},
+                {"id": 1, "content": "<|end_of_text|>", "special": True},
+            ),
+            "pre_tokenizer": {"type": "Whitespace"},
+            "post_processor": {
+                "type": "Sequence",
+                "processors": (
+                    {"type": "ByteLevel", "add_prefix_space": False, "trim_offsets": False, "use_regex": False},
+                    {
+                        "type": "TemplateProcessing",
+                        "single": (
+                            {"SpecialToken": {"id": "<|begin_of_text|>", "type_id": 0}},
+                            {"Sequence": {"id": "A", "type_id": 0}},
+                        ),
+                        "pair": (
+                            {"SpecialToken": {"id": "<|begin_of_text|>", "type_id": 0}},
+                            {"Sequence": {"id": "A", "type_id": 0}},
+                            {"SpecialToken": {"id": "<|begin_of_text|>", "type_id": 0}},
+                            {"Sequence": {"id": "B", "type_id": 1}},
+                        ),
+                        "special_tokens": {
+                            "<|begin_of_text|>": {
+                                "id": "<|begin_of_text|>",
+                                "ids": (0,),
+                                "tokens": ("<|begin_of_text|>",),
+                            },
+                        },
+                    },
+                ),
+            },
+        };
+        Tokenizer::HFTokenizer llama3(llama3_cfg);
+        assertEq(1, llama3.numAddedTokens());
+        assertEq(1, llama3.numAddedTokens(False));
+        assertEq(2, llama3.numAddedTokens(True));
+
+        string doc = "w0 w1 w2 w3 w4 w5 w6 w7";
+        hash<auto> enc = llama3.encodeAdvanced(doc, {
+            "max_length": 5,
+            "truncation": "longest_first",
+            "stride": 1,
+            "return_overflowing_tokens": True,
+            "add_special_tokens": True,
+        });
+        assertEq((0, 3, 4, 5, 6), enc.input_ids);
+        assertEq(((0, 0), (0, 2), (3, 5), (6, 8), (9, 11)), enc.offset_mapping);
+        assertEq((1, 0, 0, 0, 0), enc.special_tokens_mask);
+        assertEq(2, enc.overflowing.size());
+        assertEq((0, 6, 7, 8, 9), enc.overflowing[0].input_ids);
+        assertEq(((0, 0), (9, 11), (12, 14), (15, 17), (18, 20)), enc.overflowing[0].offset_mapping);
+        assertEq((1, 0, 0, 0, 0), enc.overflowing[0].special_tokens_mask);
+        assertEq((0, 9, 10), enc.overflowing[1].input_ids);
+        assertEq(((0, 0), (18, 20), (21, 23)), enc.overflowing[1].offset_mapping);
+        assertEq((1, 0, 0), enc.overflowing[1].special_tokens_mask);
+
+        # Pair truncation under Sequence([ByteLevel, TemplateProcessing]) reserves 2 BOS tokens
+        hash<auto> pair_enc = llama3.encodeAdvanced("w0 w1 w2", {
+            "text_pair": "w5 w6 w7",
+            "max_length": 6,
+            "truncation": "longest_first",
+            "add_special_tokens": True,
+        });
+        assertEq((0, 3, 4, 0, 8, 9), pair_enc.input_ids);
+        assertEq((1, 0, 0, 1, 0, 0), pair_enc.special_tokens_mask);
+        assertEq((0, 0, 0, 0, 1, 1), pair_enc.token_type_ids);
+
+        # Trailing ByteLevel in Sequence([TemplateProcessing, ByteLevel]) must not clobber pair token_type_ids
+        hash<auto> trailing_bl_cfg = llama3_cfg + {
+            "post_processor": {
+                "type": "Sequence",
+                "processors": (
+                    llama3_cfg.post_processor.processors[1],
+                    llama3_cfg.post_processor.processors[0],
+                ),
+            },
+        };
+        Tokenizer::HFTokenizer trailing_bl(trailing_bl_cfg);
+        assertEq(1, trailing_bl.numAddedTokens(False));
+        assertEq(2, trailing_bl.numAddedTokens(True));
+        hash<auto> trailing_pair = trailing_bl.encodeAdvanced("w0 w1 w2", {
+            "text_pair": "w5 w6 w7",
+            "max_length": 6,
+            "truncation": "longest_first",
+            "add_special_tokens": True,
+        });
+        assertEq((0, 3, 4, 0, 8, 9), trailing_pair.input_ids);
+        assertEq((1, 0, 0, 1, 0, 0), trailing_pair.special_tokens_mask);
+        assertEq((0, 0, 0, 0, 1, 1), trailing_pair.token_type_ids);
+
+        # encodeForModel uses the same Sequence numAddedTokens helper
+        hash<auto> model_batch = llama3.encodeForModel(doc, {
+            "max_length": 5,
+            "truncation": "longest_first",
+            "add_special_tokens": True,
+        });
+        assertEq((1, 5), model_batch.shape);
+
+        # add_special_tokens=False does not reserve special tokens
+        hash<auto> no_special = llama3.encodeAdvanced(doc, {
+            "max_length": 5,
+            "truncation": "longest_first",
+            "add_special_tokens": False,
+        });
+        assertEq((3, 4, 5, 6, 7), no_special.input_ids);
+
+        # 2. BERT (BertProcessing): single=2, pair=3
+        hash<auto> bert_cfg = {
+            "version": "1.0",
+            "model": {
+                "type": "WordPiece",
+                "unk_token": "[UNK]",
+                "vocab": {
+                    "[UNK]": 0, "[CLS]": 1, "[SEP]": 2,
+                    "w0": 3, "w1": 4, "w2": 5, "w3": 6, "w4": 7, "w5": 8, "w6": 9, "w7": 10,
+                },
+            },
+            "pre_tokenizer": {"type": "Whitespace"},
+            "post_processor": {
+                "type": "BertProcessing",
+                "cls": ("[CLS]", 1),
+                "sep": ("[SEP]", 2),
+            },
+        };
+        Tokenizer::HFTokenizer bert(bert_cfg);
+        assertEq(2, bert.numAddedTokens(False));
+        assertEq(3, bert.numAddedTokens(True));
+        hash<auto> bert_enc = bert.encodeAdvanced(doc, {
+            "max_length": 5,
+            "truncation": "longest_first",
+            "stride": 1,
+            "return_overflowing_tokens": True,
+            "add_special_tokens": True,
+        });
+        assertEq((1, 3, 4, 5, 2), bert_enc.input_ids);
+        assertEq(3, bert_enc.overflowing.size());
+        assertEq((1, 5, 6, 7, 2), bert_enc.overflowing[0].input_ids);
+        assertEq((1, 7, 8, 9, 2), bert_enc.overflowing[1].input_ids);
+        assertEq((1, 9, 10, 2), bert_enc.overflowing[2].input_ids);
+
+        # 3. Prepend normalizer without added_tokens or post_processor: empty input stays empty (matches HF)
+        hash<auto> prepend_cfg = {
+            "version": "1.0",
+            "model": {
+                "type": "WordPiece",
+                "unk_token": "[UNK]",
+                "vocab": {
+                    "[UNK]": 0, "▁": 1,
+                    "▁w0": 2, "w1": 3, "w2": 4, "w3": 5, "w4": 6, "w5": 7,
+                },
+            },
+            "normalizer": {"type": "Prepend", "prepend": "▁"},
+            "pre_tokenizer": {"type": "WhitespaceSplit"},
+        };
+        Tokenizer::HFTokenizer prepend_tok(prepend_cfg);
+        assertEq(0, prepend_tok.numAddedTokens(False));
+        assertEq(0, prepend_tok.numAddedTokens(True));
+        assertEq((), prepend_tok.encode("").input_ids);
+        assertEq((), prepend_tok.encodeAdvanced("", {"add_special_tokens": True}).input_ids);
+        assertEq(("▁w0", "w1"), prepend_tok.encode("w0 w1").tokens);
+
+        # 4. tinyllama-tokenizer.json (SentencePiece + Prepend normalizer + TemplateProcessing)
+        Tokenizer::HFTokenizer tinyllama(parse_json(ReadOnlyFile::readTextFile(
+            get_script_dir() + "/test_data/tinyllama-tokenizer.json")));
+        assertEq(1, tinyllama.numAddedTokens(False));
+        assertEq(2, tinyllama.numAddedTokens(True));
+        assertEq((1,), tinyllama.encode("").input_ids);
+        hash<auto> tl_enc = tinyllama.encodeAdvanced("the quick brown fox jumps over the lazy dog", {
+            "max_length": 6,
+            "truncation": "longest_first",
+            "stride": 2,
+            "return_overflowing_tokens": True,
+            "add_special_tokens": True,
+        });
+        assertEq((1, 278, 4996, 17354, 1701, 29916), tl_enc.input_ids);
+        assertEq(2, tl_enc.overflowing.size());
+        assertEq((1, 1701, 29916, 432, 17204, 975), tl_enc.overflowing[0].input_ids);
+        assertEq((1, 17204, 975, 278, 17366, 11203), tl_enc.overflowing[1].input_ids);
     }
 }

@@ -1471,8 +1471,9 @@ private:
     std::vector<InlineHandler> block_handlers;
 
     //! True while lowering top-level code
-    /** Top-level IR is executed without the IR optimization passes, so the analysis that proves a local list
-        unique for a native list push (qore_ir_mark_local_list_pushes()) never runs for it; see lowerPush()
+    /** Top-level IR is executed without the IR optimization passes, so the analyses that prove a local list unique
+        for a native list push (qore_ir_mark_local_list_pushes()) and a local string unique for an append in place
+        (qore_ir_mark_in_place_string_appends()) never run for it; see lowerPush() and lowerPlusEquals() (qore#8695)
     */
     bool lowering_top_level = false;
 

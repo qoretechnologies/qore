@@ -50,9 +50,28 @@ class DataFrameTestChildTest inherits QUnit::Test {
         assertEq("out=abc\nerr\n", res.output, "the output of the command, with its redirected standard error");
         assertEq(3, res.rc, "the exit status of the command");
         # the variables of the launcher are not passed to the command
-        res = run_bounded_child("", "env", WaitLimit);
-        assertEq(0, res.rc);
-        assertNRegex("DATAFRAME_TEST_CHILD_", res.output, "the command does not see the launcher's variables");
+        assertEq((), visibleLauncherVars(""), "the command does not see the launcher's variables");
+        # the text of a name in the value of another variable is not a variable of the launcher (CI exports the
+        # message of the commit, which can name them, in CI_COMMIT_MESSAGE)
+        assertEq((), visibleLauncherVars("export DFTC_TEXT=" + quote_shell(LauncherEnv.PORT + "=1 "
+            + LauncherEnv.HANDSHAKE)), "a value that names a variable of the launcher is not one");
+        # a variable of the launcher that the command still has is found (the setup exports it again)
+        assertEq((LauncherEnv.PORT,), visibleLauncherVars("export " + LauncherEnv.PORT + "=1"),
+            "a variable of the launcher that is still set is found");
+    }
+
+    #! returns the names of the launcher's variables (LauncherEnv) that are set in the environment of a command that
+    #! runs after the given setup
+    /** The command checks each name itself, so that only a variable with that name counts, never a value that
+        contains the name.
+    */
+    private list<string> visibleLauncherVars(string setup) {
+        string check = (map sprintf("if [ \"${%s+set}\" = set ]; then echo %s; fi; ", $1, $1),
+            LauncherEnv.values()).join("");
+        hash<ChildResult> res = run_bounded_child(setup, "sh -c " + quote_shell(check + "exit 0"), WaitLimit);
+        assertTrue(res.done, "the check of the variables ends within the limit");
+        assertEq(0, res.rc, "the exit status of the check of the variables");
+        return select res.output.split("\n"), $1 != "";
     }
 
     #! a command that a signal ends has the status that a shell gives it

@@ -411,6 +411,35 @@ public:
         consume_hook = std::move(hook);
     }
 
+    //! Non-blocking send of the last value, and close, under the channel's lock
+    /** A receiver that gets the value finds the channel closed (qore#8675); the value is given as trySend() gives
+        it, and the channel is closed whether or not it could be.
+
+        @return true if the value was sent; the caller keeps its reference otherwise
+    */
+    DLLLOCAL bool trySendAndClose(QoreValue val) {
+        WaiterNotifyHelper wnh;
+        AutoLocker al(&lck);
+        bool sent = false;
+        if (!closed && !deleted) {
+            if (cap == 0) {
+                if (!unbuffered_has_value && recv_waiting > 0) {
+                    unbuffered_value = val;
+                    unbuffered_has_value = true;
+                    sent = true;
+                }
+            } else if (cap < 0 || (int)buffer.size() < cap) {
+                buffer.push_back(val);
+                sent = true;
+            }
+        }
+        closed = true;
+        send_cond.broadcast();
+        recv_cond.broadcast();
+        wnh.addAll(external_waiters);
+        return sent;
+    }
+
     //! Closes the channel
     DLLLOCAL void close() {
         WaiterNotifyHelper wnh;

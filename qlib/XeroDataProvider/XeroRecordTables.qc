@@ -467,7 +467,7 @@ public class XeroRecordTables {
                 return value.toString();
         }
         string str = value.toString();
-        if (field.size() > 2 && field.substr(field.size() - 2) == "ID") {
+        if (field.length() > 2 && field.substr(-2) == "ID") {
             return sprintf("Guid(\"%s\")", str);
         }
         return "\"" + replace(replace(str, "\\", "\\\\"), "\"", "\\\"") + "\"";

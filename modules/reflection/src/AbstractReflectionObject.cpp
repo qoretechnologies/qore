@@ -114,8 +114,9 @@ static bool reflection_program_can_name_typed_hash(const QoreProgram* pgm, const
 }
 
 bool reflection_can_see_typed_hash(const QoreReflectionCaller& caller, const TypedHashDecl* th) {
-    // a system hashdecl runs no user code
-    if (th->isSystem()) {
+    // a system hashdecl runs no user code, and a runtime hashdecl (qore#2152) has no initializers or namespace to
+    // name it by: it is visible to the code that holds its handle
+    if (th->isSystem() || th->isRuntime()) {
         return true;
     }
     // the caller could name the typed hash in the language

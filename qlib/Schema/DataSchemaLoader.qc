@@ -243,7 +243,7 @@ class DataSchemaIssueCollector {
         if (!path.val()) {
             return False;
         }
-        return path == ancestor || path.substr(0, ancestor.size() + 1) == ancestor + ".";
+        return path == ancestor || path.substr(0, ancestor.length() + 1) == ancestor + ".";
     }
 
     #! Numbers the nodes of \a val in document order

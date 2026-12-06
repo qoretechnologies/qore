@@ -95,8 +95,8 @@ public bool sub is_valid_qore_file(string path) [dom=FILESYSTEM] {
             prefix = prefix.substr(0, eol);
         }
         string line = prefix.toString("UTF-8");
-        if (line.size() && line[line.size() - 1] == "\r") {
-            line = line.substr(0, line.size() - 1);
+        if (line.size() && line[-1] == "\r") {
+            line = line.substr(0, line.length() - 1);
         }
         return (line =~ /^#!\/usr\/bin\/env qore/)
             || (line =~ /^#![^ ]+\/qore($| )/);
@@ -144,7 +144,7 @@ public *string sub glob_list_to_regex(list<string> patterns) {
     list<string> alternatives = ();
     foreach string pattern in (patterns) {
         string re;
-        for (int i = 0; i < pattern.size(); ++i) {
+        for (int i = 0; i < pattern.length(); ++i) {
             string c = pattern[i];
             switch (c) {
                 case "*":
@@ -190,7 +190,7 @@ public bool sub is_excluded_path(string path, string root, hash<FileScanOptions>
     string rel = path;
     string prefix = root + DirSep;
     if (path.equalPartial(prefix)) {
-        rel = path.substr(prefix.size());
+        rel = path.substr(prefix.length());
     }
     list<string> components = rel.split(DirSep);
     # the last component is the file name
@@ -302,22 +302,29 @@ public *string sub get_qmod_source_dir(string module_file) [dom=FILESYSTEM] {
     if (!is_file(depfile)) {
         return;
     }
-    string text;
+    # the prerequisites of the file's rule, without their escapes
+    list<string> paths = ();
     try {
-        text = ReadOnlyFile::readTextFile(depfile);
+        string text = ReadOnlyFile::readTextFile(depfile);
+        # the file is read as the module loader reads it (qore_read_module_depfile()): its rule's target ends at the
+        # first colon that is not escaped and is on one line; the prerequisites follow it, separated by blanks and
+        # line breaks, where a backslash before a line break continues the rule and a backslash before any other
+        # character stands for that character (qcc escapes a space and a backslash in a path with a backslash); the
+        # target is not checked
+        *list<*string> rule = regex_extract(text, "^[ \\t]*(?:\\\\[^\\n\\r]|[^\\\\: \\t\\n\\r])+[ \\t]*:(.*)\\z",
+            RE_DotAll);
+        if (!rule) {
+            return;
+        }
+        foreach *string escaped_path in (regex_extract(rule[0] ?? "",
+                "((?:\\\\[^\\n\\r]|\\\\\\z|[^ \\t\\n\\r\\\\])+)", RE_Global)) {
+            push paths, regex_subst(escaped_path ?? "", "\\\\(.)", "$1", RE_Global | RE_DotAll);
+        }
     } catch (hash<ExceptionInfo> ex) {
+        # a file that cannot be read, or a path in it that is not valid in the character encoding of the text
         return;
     }
-    # the rule's prerequisites: the lines after the target, continued with a backslash; a space in a path is escaped
-    # with a backslash and a dollar sign is doubled
-    text = regex_subst(text, "\\\\\n", " ", RE_Global);
-    text = regex_subst(text, "\\\\ ", "\x01", RE_Global);
-    *list<string> parts = (text =~ x/^[^:]*:[ \t](.*)$/m);
-    if (!parts) {
-        return;
-    }
-    foreach string path in (parts[0].split(" ")) {
-        path = replace(replace(trim(path), "\x01", " "), "$$", "$");
+    foreach string path in (paths) {
         if (basename(path) != name + ".qm") {
             continue;
         }
@@ -349,8 +356,10 @@ public list<string> sub get_std_module_dirs(string module_file, *string user_mod
 
     *string source_module_path = get_qmod_source_dir(module_file);
     if (!source_module_path) {
-        # a qmod of a build directory directly in the source tree: <src>/<build>/qlib-qmod -> <src>/qlib
-        source_module_path = regex_subst(module_path, "^(.*)/[^/]+/qlib-qmod($|/.*$)", "$1/qlib$2");
+        # a qmod of a build directory directly in the source tree: <src>/<build>/qlib-qmod -> <src>/qlib, also for a
+        # module in a directory of its own name (<src>/<build>/qlib-qmod/<name>/<name>.qmod), as with a dependency
+        # file
+        source_module_path = regex_subst(module_path, "^(.*)/[^/]+/qlib-qmod($|/.*$)", "$1/qlib");
     }
     if (!seen{source_module_path} && is_dir(source_module_path)) {
         seen{source_module_path} = True;

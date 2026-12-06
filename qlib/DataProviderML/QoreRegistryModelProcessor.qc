@@ -1341,7 +1341,7 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
 
     #! Returns True when \a value starts with \a prefix
     private static bool startsWith(string value, string prefix) {
-        return value.size() >= prefix.size() && value[0..(prefix.size() - 1)] == prefix;
+        return value.length() >= prefix.length() && value[0..(prefix.length() - 1)] == prefix;
     }
 
     private addInputFieldColumns(reference<hash<auto>> result, auto records,

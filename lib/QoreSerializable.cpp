@@ -965,6 +965,13 @@ imap_t::iterator QoreSerializable::serializeHashToIndexIntern(const QoreHashNode
 
     const TypedHashDecl* thd = h.getHashDecl();
     if (thd) {
+        // a runtime hashdecl (qore#2152) is in no namespace: its name resolves to nothing, or worse to another
+        // hashdecl of the same name, on the deserializing side
+        if (thd->isRuntime()) {
+            xsink->raiseException("SERIALIZATION-ERROR", "cannot serialize a hash of the hashdecl '%s', which was "
+                "created at runtime and has no name that a deserializer can resolve", thd->getName());
+            return context.imap.end();
+        }
         const char* module_name = thd->getModuleName();
         //printd(5, "hashdecl '%s' mod: '%s'\n", thd->getNamespacePath().c_str(), module_name);
         if (module_name) {

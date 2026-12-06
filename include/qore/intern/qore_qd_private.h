@@ -129,7 +129,7 @@ protected:
     // unlocked
     DLLLOCAL static int verifyDirectory(const std::string &dir) {
         DIR* dptr;
-        dptr = opendir(dir.c_str());
+        dptr = qore_opendir_internal(dir.c_str());
         if (!dptr)
             return errno;
 

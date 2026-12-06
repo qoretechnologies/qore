@@ -66,6 +66,7 @@ class ModuleCppApiTest inherits QUnit::Test {
         addTestCase("on-demand loading", \loadTest());
         addTestCase("namespace class handler", \classHandlerTest());
         addTestCase("module metadata ownership", \metadataTest());
+        addTestCase("runtime hashdecl API", \runtimeHashDeclTest());
         set_return_value(main());
     }
 
@@ -224,5 +225,28 @@ class ModuleCppApiTest inherits QUnit::Test {
         assertThrows("PARSE-EXCEPTION", "NoSuchHandledClass",
             \p2.parse(), ("string sub h() { return NoSuchHandledClass::marker(); }",
                 "class-handler-negative"));
+    }
+
+    runtimeHashDeclTest() {
+        # the seal and the ownership of TypedHashDecl::createRuntime() through the exported C++ interface, in every
+        # build (qore#2152): each refusal is an exception, and nothing is changed by it
+        hash<auto> r = cpp_api_runtime_hashdecl();
+        assertEq(1, r.created, "one runtime declaration exists after createRuntime()");
+        assertTrue(r.is_runtime);
+        assertEq("ok", r.add_a);
+        assertEq("HASHDECL-ERROR", r.add_duplicate);
+        assertEq("HASHDECL-ERROR", r.add_empty);
+        assertFalse(r.legacy_open_added, "addMember() does not change a runtime declaration, also before it is sealed");
+        assertEq("ok", r.seal);
+        assertEq("HASHDECL-ERROR", r.seal_twice);
+        assertEq("HASHDECL-ERROR", r.add_sealed);
+        assertFalse(r.b_added);
+        assertFalse(r.legacy_sealed_added, "addMember() does not change a sealed runtime declaration");
+        assertTrue(r.a_kept);
+        assertEq("HASHDECL-ERROR", r.add_not_runtime);
+        assertEq("HASHDECL-ERROR", r.seal_not_runtime);
+        assertFalse(r.zzz_added);
+        assertEq(1, r.after_one_deref, "the declaration that was released is gone, the other one remains");
+        assertEq(0, r.after_all_deref, "no runtime declaration remains");
     }
 }

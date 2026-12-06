@@ -292,6 +292,13 @@ loop.removeRegistration(fd, op_key, xsink);
     DLLLOCAL QoreIoUring* getIoUring() { return io_uring_.get(); }
 #endif
 
+#if defined(DARWIN) || defined(__linux__)
+    //! Returns the epoll or kqueue descriptor of the loop (tests; qore#8540)
+    DLLLOCAL int getEventFd() const {
+        return event_fd;
+    }
+#endif
+
 #ifdef DARWIN
     //! Returns the kqueue file descriptor (macOS only)
     /** Used by QoreEventNotifier to bind for EVFILT_USER optimization.

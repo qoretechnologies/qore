@@ -106,7 +106,7 @@ public class SseEventFormat {
         string str = Qore::replace(Qore::replace(value, "\r\n", "\n"), "\r", "\n");
         list<string> lines = str.split("\n");
         # split() returns no element after a final line break, and none for an empty string
-        if (str.empty() || str[str.size() - 1] == "\n") {
+        if (str.empty() || str[-1] == "\n") {
             push lines, "";
         }
         string msg = "";

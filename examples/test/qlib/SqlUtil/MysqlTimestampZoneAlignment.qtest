@@ -1,0 +1,153 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires QUnit
+%requires MysqlTestIsolation
+%try-module mysql
+%define NoMysql
+%endtry
+%ifndef NoMysql
+%requires MysqlSqlUtil
+%endif
+%exec-class MysqlTimestampZoneAlignment
+
+class MysqlTimestampZoneAlignment inherits QUnit::Test {
+    constructor() : Test("MysqlTimestampZoneAlignment", "1.0", \ARGV) {
+        addTestCase("DATETIME and TIMESTAMP alignment accounts for the session zone", \conversion());
+        addTestCase("DATE and TIMESTAMP alignment uses midnight in the supplied zone", \dateConversion());
+        addTestCase("TIME to TIMESTAMP requires an explicit zone", \timeConversion(), (True,));
+        addTestCase("TIMESTAMP to TIME requires an explicit zone", \timeConversion(), (False,));
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        MysqlRunDatabase::teardown();
+    }
+
+    private dateConversion() {
+%ifdef NoMysql
+        testSkip("mysql module unavailable");
+%else
+        if (!ENV.QORE_DB_CONNSTR_MYSQL) {
+            testSkip("QORE_DB_CONNSTR_MYSQL is unset");
+        }
+        Datasource ds(MysqlRunDatabase::getConnectionString(ENV.QORE_DB_CONNSTR_MYSQL, "MysqlTimestampZoneAlignment"));
+        string name = sprintf("tz_date_%d", getpid());
+        ds.execRaw("set time_zone='+00:00'");
+        ds.execRaw("create table " + name + " (wall date null, instant timestamp null)");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name);
+            ds.commit();
+        }
+        ds.execRaw("insert into " + name + " values ('2026-07-14', '2026-07-13 19:00:00'), (null, null)");
+        bool mariadb = ds.selectRow("select version() as v").v =~ /MariaDB/i;
+        foreach hash<auto> change in (({"col": "wall", "type": "timestamp", "expected": "2026-07-13 19:00:00"},
+                {"col": "instant", "type": "date", "expected": "2026-07-14 00:00:00"})) {
+            MysqlTable live(ds, name);
+            hash<auto> field = {"native_type": change.type};
+            hash<auto> options = {"timestamp_source_zones": {name: {change.col: "+05:00"}}};
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.*%s.*1 non-NULL", name, change.col),
+                \live.getModifyColumnSql(), (change.col, field));
+            if (!mariadb) {
+                assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", \live.getModifyColumnSql(),
+                    (change.col, field, True, options));
+                continue;
+            }
+            map ds.execRaw($1), live.getModifyColumnSql(change.col, field, True, options);
+            assertEq(change.expected, ds.selectRow("select date_format(max(" + change.col
+                + "), '%Y-%m-%d %H:%i:%s') as v from " + name).v);
+            assertEq(1, ds.selectRow(sprintf("select count(*) as n from %s where %s is null", name, change.col)).n);
+            assertEq("+00:00", ds.selectRow("select @@session.time_zone as tz").tz);
+        }
+%endif
+    }
+
+    private timeConversion(bool to_timestamp) {
+%ifdef NoMysql
+        testSkip("mysql module unavailable");
+%else
+        if (!ENV.QORE_DB_CONNSTR_MYSQL) {
+            testSkip("QORE_DB_CONNSTR_MYSQL is unset");
+        }
+        Datasource ds(MysqlRunDatabase::getConnectionString(ENV.QORE_DB_CONNSTR_MYSQL, "MysqlTimestampZoneAlignment"));
+        string name = sprintf("tz_time_%d", getpid());
+        ds.execRaw("set time_zone='+00:00'");
+        string source_type = to_timestamp ? "time" : "timestamp";
+        ds.execRaw(sprintf("create table %s (stamp %s(6) null)", name, source_type));
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name);
+            ds.commit();
+        }
+        ds.exec("insert into " + name + " values (%v), (null)",
+            to_timestamp ? "12:00:00.123456" : "2026-07-14 12:00:00.123456");
+        MysqlTable live(ds, name);
+        hash<auto> field = {"native_type": to_timestamp ? "timestamp" : "time", "size": 6};
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.*stamp.*1 non-NULL", name),
+            \live.getModifyColumnSql(), ("stamp", field));
+        hash<auto> options = {"timestamp_source_zones": {name: {"stamp": "+05:00"}}};
+        if (ds.selectRow("select version() as v").v !~ /MariaDB/i) {
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", \live.getModifyColumnSql(),
+                ("stamp", field, True, options));
+            return;
+        }
+        map ds.execRaw($1), live.getModifyColumnSql("stamp", field, True, options);
+        assertEq(to_timestamp ? "07:00:00.123456" : "17:00:00.123456",
+            ds.selectRow("select time_format(max(stamp), '%H:%i:%s.%f') as v from " + name).v);
+        assertEq(1, ds.selectRow("select count(*) as n from " + name + " where stamp is null").n);
+        assertEq("+00:00", ds.selectRow("select @@session.time_zone as tz").tz);
+%endif
+    }
+
+    private conversion() {
+%ifdef NoMysql
+        testSkip("mysql module unavailable");
+%else
+        if (!ENV.QORE_DB_CONNSTR_MYSQL) {
+            testSkip("QORE_DB_CONNSTR_MYSQL is unset");
+        }
+        Datasource ds(MysqlRunDatabase::getConnectionString(ENV.QORE_DB_CONNSTR_MYSQL, "MysqlTimestampZoneAlignment"));
+        string name = sprintf("tz_align_%d", getpid());
+        ds.execRaw("set time_zone='+00:00'");
+        ds.execRaw("create table " + name + " (stamp datetime null)");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name);
+            ds.commit();
+        }
+        ds.execRaw("insert into " + name + " values ('2026-07-14 12:00:00'), (null)");
+        ds.commit();
+        foreach hash<auto> sample in (({"zone": "+05:00", "utc": "07:00"}, {"zone": "-04:00", "utc": "16:00"},
+                {"zone": "UTC", "utc": "12:00"}, {"zone": "America/New_York", "utc": "16:00"})) {
+            hash<auto> options = {"timestamp_source_zones": {name: {"stamp": sample.zone}}};
+            foreach string target in (("timestamp", "datetime")) {
+                MysqlTable live(ds, name);
+                hash<auto> field = {"native_type": target};
+                assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.*stamp.*1 non-NULL", name),
+                    \live.getModifyColumnSql(), ("stamp", field));
+                if (ds.selectRow("select version() as v").v !~ /MariaDB/i) {
+                    assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", \live.getModifyColumnSql(),
+                        ("stamp", field, True, options));
+                    break;
+                }
+                list<auto> plan = live.getModifyColumnSql("stamp", field, True, options);
+                if (sample.zone == "America/New_York" && !ds.selectRow("select "
+                        + "convert_tz('2026-07-14 12:00:00', 'America/New_York', '+00:00') as converted").converted) {
+                    # MariaDB installations without region data must reject the named zone before ALTER.
+                    assertThrows("DBI:MYSQL:SELECT-ERROR", "Unknown or incorrect time zone", \ds.execRaw(), (plan[0],));
+                    assertEq("datetime", ds.selectRow("select data_type from information_schema.columns "
+                        + "where table_schema = database() and table_name = %v and column_name = 'stamp'", name).data_type);
+                    break;
+                }
+                map ds.execRaw($1), plan;
+                assertEq("+00:00", ds.selectRow("select @@session.time_zone as tz").tz);
+                assertEq(target == "timestamp" ? sample.utc : "12:00",
+                    ds.selectRow("select time_format(stamp, '%H:%i') as value from " + name + " where stamp is not null").value);
+            }
+        }
+%endif
+    }
+}

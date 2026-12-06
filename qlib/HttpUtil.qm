@@ -398,9 +398,9 @@ public bool sub domain_matches(string host, string cookie_domain) {
         return True;
     }
     # Suffix matching: host ends with ".domain"
-    if (host.size() > cookie_domain.size()
-            && host.substr(host.size() - cookie_domain.size()) == cookie_domain
-            && host[host.size() - cookie_domain.size() - 1] == ".") {
+    if (host.length() > cookie_domain.length()
+            && host.substr(host.length() - cookie_domain.length()) == cookie_domain
+            && host[host.length() - cookie_domain.length() - 1] == ".") {
         return True;
     }
     return False;
@@ -415,12 +415,12 @@ public bool sub path_matches(string request_path, string cookie_path) {
     if (request_path == cookie_path) {
         return True;
     }
-    if (request_path.size() > cookie_path.size()
-            && request_path.substr(0, cookie_path.size()) == cookie_path) {
-        if (cookie_path[cookie_path.size() - 1] == "/") {
+    if (request_path.length() > cookie_path.length()
+            && request_path.substr(0, cookie_path.length()) == cookie_path) {
+        if (cookie_path[-1] == "/") {
             return True;
         }
-        if (request_path[cookie_path.size()] == "/") {
+        if (request_path[cookie_path.length()] == "/") {
             return True;
         }
     }

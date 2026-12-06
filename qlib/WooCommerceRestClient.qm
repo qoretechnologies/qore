@@ -194,7 +194,7 @@ WooCommerceRestClient wc({
         string store_url = opts.store_url;
         # Remove trailing slash if present
         if (store_url =~ /\/$/) {
-            store_url = store_url.substr(0, store_url.size() - 1);
+            store_url = store_url.substr(0, store_url.length() - 1);
         }
         rv.url = store_url + DefaultApiPath;
 
@@ -373,7 +373,7 @@ public class WooCommerceRestConnection inherits RestClient::RestConnection {
             string store_url = config.opts.store_url;
             # Remove trailing slash if present
             if (store_url =~ /\/$/) {
-                store_url = store_url.substr(0, store_url.size() - 1);
+                store_url = store_url.substr(0, store_url.length() - 1);
             }
             # Preserve host, port, and path from store URL
             hash<auto> url_info = parse_url(store_url);

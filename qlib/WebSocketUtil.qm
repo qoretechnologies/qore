@@ -942,8 +942,8 @@ hash<WsMsgInfo> h = ws_read_message(sock);
                         # Remove quotes if present
                         if (param_value.size() >= 2
                                 && param_value.substr(0, 1) == "\""
-                                && param_value.substr(param_value.size() - 1, 1) == "\"") {
-                            param_value = param_value.substr(1, param_value.size() - 2);
+                                && param_value[-1] == "\"") {
+                            param_value = param_value.substr(1, param_value.length() - 2);
                         }
                         params += <WsExtensionParamInfo>{
                             "name": param_name,

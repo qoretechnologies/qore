@@ -6035,8 +6035,7 @@ public:
                     return;
                 }
             } else {
-                // close-on-exec where the C library supports it (qore#8641)
-                fp = fopen(open_path ? open_path : filename, "r" QORE_FOPEN_CLOEXEC);
+                fp = qore_fopen_internal(open_path ? open_path : filename, "r");
             }
         }
         if (!fp) {

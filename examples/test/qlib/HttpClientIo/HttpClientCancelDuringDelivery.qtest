@@ -8,6 +8,8 @@
 # request's action after the error (qoretechnologies/qore#8552).  Before, the cancel delivered its error at once, which
 # closed the request's channel, and the part that the I/O thread delivered after it was discarded.  The I/O thread is
 # held with the "h1-io-dispatch" and "h2-io-dispatch" hold points after it took the request's action, not with timing.
+# The error closes the channel in the same step: the channel is checked before the thread that delivered the error is
+# released from the "channel-error-delivered" hold point right after the delivery (qoretechnologies/qore#8675).
 # test-platform: macos - HTTP/1.1 and HTTP/2 client streams over TLS, the I/O thread's delivery and a cancel or abort on another thread
 
 %modern
@@ -23,6 +25,29 @@
 %requires ../../TestCertificates.qm
 
 %exec-class HttpClientCancelDuringDeliveryTest
+
+#! holds the thread that delivers the error of a request to its channel, after the delivery (qore#8675)
+class ErrorDeliveredHold {
+    public {
+        Counter reached(1);
+    }
+
+    private {
+        Counter rel(1);
+    }
+
+    constructor(Channel ch) {
+        # debug-builtin-guard: made only by the cases, which skip first without library debugging (skipWithoutHooks())
+        call_function("dbg_http_hold_at", "channel-error-delivered", reached, rel, ch);
+    }
+
+    #! lets the held thread go; can be called more than once
+    release() {
+        if (rel.getCount()) {
+            rel.dec();
+        }
+    }
+}
 
 #! answers every request with a short body
 class OkHandler inherits AbstractHttpRequestHandler {
@@ -241,13 +266,15 @@ class HttpClientCancelDuringDeliveryTest inherits QUnit::Test {
 
             string err = endRequest(c, sid, kind, protocol);
             assertTrue(ch.empty(), protocol + ": nothing is delivered before the held part of the body");
+            ErrorDeliveredHold eh(ch);
+            on_exit eh.release();
             release.dec();
 
             auto v = recv(ch, protocol);
             assertEq(binary("part one"), binary(v.body), protocol + ": the part of the body comes before the error");
             v = recv(ch, protocol);
             assertEq(err, v.err, protocol + ": the error follows the part");
-            assertClosedEmpty(ch, protocol);
+            assertClosedEmpty(ch, protocol, eh);
         }
     }
 
@@ -273,13 +300,15 @@ class HttpClientCancelDuringDeliveryTest inherits QUnit::Test {
         # nothing is delivered while the I/O thread delivers the header: the end is delivered after it
         assertTrue(ch.empty(), protocol + ": nothing is delivered before the held header");
         assertFalse(ch.isClosed(), protocol + ": the channel is open while the header is delivered");
+        ErrorDeliveredHold eh(ch);
+        on_exit eh.release();
         release.dec();
 
         hash<auto> v = recv(ch, protocol);
         assertEq(200, v.status_code, protocol + ": the response header comes first");
         v = recv(ch, protocol);
         assertEq(err, v.err, protocol + ": the error follows the header");
-        assertClosedEmpty(ch, protocol);
+        assertClosedEmpty(ch, protocol, eh);
     }
 
     #! ends the request on another thread, which must not wait for the held I/O thread
@@ -322,10 +351,16 @@ class HttpClientCancelDuringDeliveryTest inherits QUnit::Test {
         return v;
     }
 
-    #! the request's channel is closed after its error, and nothing follows it
-    private assertClosedEmpty(Channel ch, string protocol) {
+    #! the request's channel is closed with its error, and nothing follows it
+    /** checked before the thread that delivered the error is released from its hold right after the delivery, so
+        that a close that followed the delivery could not have happened yet (qore#8675)
+    */
+    private assertClosedEmpty(Channel ch, string protocol, ErrorDeliveredHold eh) {
         assertTrue(ch.isClosed(), protocol + ": the error closed the channel");
         assertTrue(ch.empty(), protocol + ": nothing follows the error");
+        assertEq(0, eh.reached.waitForZero(HangGuard), protocol + ": the thread that delivered the error reaches the "
+            "hold point after the delivery");
+        eh.release();
     }
 
     #! skips the test case unless the hold points are available

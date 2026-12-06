@@ -104,8 +104,8 @@ public class FileMkdirDataProvider inherits FileDataProviderBase {
     */
     private:internal static bool makeDir(string path, int mode, bool exclusive) {
         # a trailing directory separator names the same directory
-        while (path.size() > 1 && path[path.size() - 1] == DirSep) {
-            path = path.substr(0, path.size() - 1);
+        while (path.length() > 1 && path[-1] == DirSep) {
+            path = path.substr(0, path.length() - 1);
         }
         # an existing directory is not created (also the root directory of a provider, whose parent directory a
         # confined request may not reach); a directory created after this check is found by mkdir_ex() below

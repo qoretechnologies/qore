@@ -151,10 +151,13 @@ public class TestRun {
 
         @param text the text
         @param connstrs datasource strings whose passwords are masked wherever they are in the text, also when the
-        datasource string cannot be parsed
+        datasource string cannot be parsed; absent optional datasource strings are ignored
     */
-    static string maskSecrets(string text, *softlist<string> connstrs) {
-        foreach string connstr in (connstrs) {
+    static string maskSecrets(string text, *softlist<*string> connstrs) {
+        foreach *string connstr in (connstrs) {
+            if (!connstr) {
+                continue;
+            }
             *string pass;
             try {
                 pass = parse_datasource(connstr).pass;

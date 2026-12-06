@@ -4,8 +4,9 @@
 #
 # An HTTP/2 connection whose response body the I/O thread sends from an InputStream, and whose stream cannot send
 # because the client grants no flow-control credit, waits without using the CPU (qoretechnologies/qore#7435).  The
-# client's withheld credit is simulated by holding the stream's data; the CPU time of the process is read from
-# /proc (Linux).
+# client's withheld credit is simulated by holding the stream's data; the CPU time of the process is measured with
+# TestCpuTime (which excludes the JIT background compile thread qore-jit-bg on Linux, qoretechnologies/qore#8734; on
+# non-Linux platforms such as macOS, TestCpuTime falls back to ps(1), which still includes qore-jit-bg compile time).
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -15,6 +16,7 @@
 %requires HttpServer
 %requires FsUtil
 %requires ../../TestCertificates.qm
+%requires ../../TestCpuTime.qm
 
 %exec-class HttpServerH2PumpIdleTest
 
@@ -64,19 +66,19 @@ class HttpServerH2PumpIdleTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    #! returns the CPU time of the process in milliseconds
-    private int getCpuMs() {
-        list<string> f = (new ReadOnlyFile("/proc/self/stat")).read(-1).split(" ");
-        # utime and stime, in clock ticks, which are 10 ms on Linux
-        return (f[13].toInt() + f[14].toInt()) * 10;
+    #! returns a CPU-time snapshot that excludes the JIT background compile thread (qore-jit-bg) on Linux
+    private hash<string, int> cpuSnapshot() {
+        return TestCpuTime::cpuSnapshot();
+    }
+
+    #! returns the CPU time in milliseconds since @p start (excluding qore-jit-bg on Linux)
+    private int cpuMsSince(hash<string, int> start) {
+        return (TestCpuTime::cpuTimeSince(start) * 1000.0).toInt();
     }
 
     testIdle(string path) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("requires a debug build");
-        }
-        if (!is_file("/proc/self/stat")) {
-            testSkip("requires /proc");
         }
         HeldBodyHandler h();
         *TmpFile file;
@@ -104,9 +106,9 @@ class HttpServerH2PumpIdleTest inherits QUnit::Test {
         # to it
         int base_cpu;
         {
-            int c = getCpuMs();
+            hash<string, int> c = cpuSnapshot();
             usleep(MeasureTime);
-            base_cpu = getCpuMs() - c;
+            base_cpu = cpuMsSince(c);
         }
 
         Counter done(1);
@@ -132,10 +134,10 @@ class HttpServerH2PumpIdleTest inherits QUnit::Test {
         assertEq(True, h.held.get(30s), "the stream is held");
         # the send buffer fills within this time
         usleep(1s);
-        int start_cpu = getCpuMs();
+        hash<string, int> start_cpu = cpuSnapshot();
         int start = clock_get_monotonic_us();
         usleep(MeasureTime);
-        int cpu = getCpuMs() - start_cpu;
+        int cpu = cpuMsSince(start_cpu);
         int wall = (clock_get_monotonic_us() - start) / 1000;
         # a spinning I/O thread uses nearly all of the time; a waiting one about as much as the idle server
         assertLt(base_cpu + wall / 5, cpu, sprintf("CPU time while the stream cannot send: %d ms in %d ms (idle: %d "

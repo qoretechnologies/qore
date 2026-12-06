@@ -45,6 +45,9 @@ class QoreTypeInfo;
 class ExceptionSink;
 class QoreNamespace;
 
+//! defined if TypedHashDecl::createRuntime(), addRuntimeMember(), sealRuntime(), isRuntime() and getRuntimeCount() are available (qore#2152)
+#define _QORE_HAS_RUNTIME_HASHDECL 1
+
 //! typed hash declaration
 /** @since %Qore 0.8.13
  */
@@ -184,7 +187,49 @@ public:
         bool or_nothing = false) const;
 
     //! adds an element to a built-in hashdecl
+    /** A runtime hashdecl (see createRuntime()) is never changed by this method: its members are added with
+        addRuntimeMember() only, and it is refused here (and nothing is changed) in every build.
+    */
     DLLEXPORT void addMember(const char* name, const QoreTypeInfo* memberTypeInfo, QoreValue init_val);
+
+    //! creates an empty hashdecl for runtime construction from field metadata (qore#2152)
+    /** The hashdecl is in no namespace, belongs to no module and has no registry entry; its identity is allocated here,
+        so every call returns a hashdecl that is distinct from every other one, also when the label and the members
+        are the same, and no value of it is assignable to the type of another hashdecl.  Add its members with
+        addRuntimeMember(), then call sealRuntime(); only a sealed hashdecl may be used.
+
+        @return a hashdecl with one reference, which the caller owns: release it with deref(), or give it to an owner
+        that takes its own reference first
+
+        @param label a label for diagnostics; it is not a symbol name and it is not unique
+    */
+    DLLEXPORT static TypedHashDecl* createRuntime(const char* label);
+
+    //! seals a runtime hashdecl: no member can be added afterwards
+    /** @param xsink \c HASHDECL-ERROR is raised if the hashdecl is not a runtime hashdecl or is sealed already
+        @return 0 for success, -1 if an exception was raised
+    */
+    DLLEXPORT int sealRuntime(ExceptionSink* xsink);
+
+    //! returns true for a hashdecl created with createRuntime(), which is unnamed: it cannot be found by name, so a
+    //! value or handle of it cannot be serialized by name
+    DLLEXPORT bool isRuntime() const;
+
+    //! returns the number of runtime hashdecls that exist now (created with createRuntime() and not yet destroyed)
+    /** This is a diagnostic: a count that grows without bound while the program creates a hashdecl per schema shows
+        that something keeps runtime hashdecls alive.
+    */
+    DLLEXPORT static uint64_t getRuntimeCount();
+
+    //! adds a member to a hashdecl created at runtime from field metadata; the hashdecl keeps the declarations that
+    //! the type refers to for as long as it lives (qore#2152)
+    /** @param name the name of the member, which must not be empty or a member already
+        @param memberTypeInfo the type of the member
+        @param xsink \c HASHDECL-ERROR is raised if the hashdecl is not a runtime hashdecl, is sealed, or the name is
+        empty or a member already; nothing is changed then
+        @return 0 for success, -1 if an exception was raised
+    */
+    DLLEXPORT int addRuntimeMember(const char* name, const QoreTypeInfo* memberTypeInfo, ExceptionSink* xsink);
 
     //! returns the name of the typed hash
     DLLEXPORT const char* getName() const;

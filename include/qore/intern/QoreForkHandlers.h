@@ -161,6 +161,12 @@ enum QoreForkLockRank : int {
     QFLR_LLVM_TARGET_INIT = 1100,
     //! the process environment (SystemEnvironment): its holders take no other registered lock (but the ones below)
     QFLR_ENVIRONMENT = 1500,
+    //! the close-on-exec window of the pipes (qore#8595): held shared only between pipe() and the fcntl() calls that
+    //! make the ends close-on-exec where the system has no pipe2() (macOS before 27), with no allocation, exception
+    //! or other lock; held exclusively by fork() (this handler) and by the library's own posix_spawn() and exec()
+    //! calls, which take the environment lock first.  Its shared holders wait for nothing, so a fork() that waits for
+    //! it with the locks above held cannot deadlock
+    QFLR_CLOEXEC_WINDOW = 1550,
     //! the creation of the secret key of the keyed hashes (qore#7750): taken when the key is first needed, which can
     //! be under any lock above (an insert into a hash can need it); its holder only stores the key
     QFLR_HASH_PROCESS_KEY = 1600,
