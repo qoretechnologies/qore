@@ -3649,6 +3649,11 @@
       (<tt>--exec-mode =jit</tt>, see @ref cmdline_option_values) no longer aborts the process with an invalid free
       (<a href="https://github.com/qoretechnologies/qore/issues/8528">issue 8528</a>)
 
+    - the @ref httpserverintro "HttpServer" module serves a request with a repeated \c Accept-Encoding, \c Accept,
+      \c Content-Encoding or \c Expect field as one with the values joined in one line; a repeated \c Accept-Encoding
+      got no response (see @ref httpserverutil_request_headers;
+      <a href="https://github.com/qoretechnologies/qore/issues/8720">issue 8720</a>)
+
     - long options after short options and blanks in one argument of the \c qore command line, as a \c #! line gives
       them, are recognized, and a word there that does not start with \c - (<tt>-b G</tt>, formerly read as
       <tt>-b -G</tt>) is an error (see @ref cmdline_grouped_options)

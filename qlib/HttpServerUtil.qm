@@ -148,6 +148,16 @@ module HttpServerUtil {
 *string accept = http_get_field(hdr, "accept");
     @endcode
 
+    A field that a request has more than once is given as a list of its values, one for each field line.  The lines
+    of a field whose value is a comma-separated list (ex: \c Accept or \c Accept-Encoding) mean the same as one line
+    with the values joined with commas (RFC 9110 section 5.3); read such a field with
+    @ref HttpServer::http_get_list_field() "http_get_list_field()", which gives that value whether the client sent
+    one line or several:
+
+    @code{.py}
+*string accept = http_get_list_field(hdr, "accept");
+    @endcode
+
     The server sets the following keys in them:
 
     |!Key|!Type|!Description
@@ -484,6 +494,10 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
       events are pushed when they occur, so that open streams do not hold the threads of the handler pool
     - added @ref HttpServer::http_parse_content_length() "http_parse_content_length()", a strict parser of the
       \c Content-Length header (RFC 9110 section 8.6)
+    - added @ref HttpServer::http_get_list_field() "http_get_list_field()", which gives the value of a list field
+      that a request has more than once as one string (see @ref httpserverutil_request_headers)
+    - a repeated \c Accept or \c Content-Encoding field of a request is read as the values of its field lines joined
+      with commas (<a href="https://github.com/qoretechnologies/qore/issues/8720">issue 8720</a>)
     - fixed logging sensitive data: @ref HttpServer::http_mask_data() "http_mask_data()" masked only the first
       \c pass or \c password value and no other credentials such as tokens, API keys and cookies; it now masks every
       value of the names listed in @ref HttpServer::http_is_sensitive_key() "http_is_sensitive_key()" and URL
@@ -1637,6 +1651,42 @@ public *int sub http_parse_content_length(auto value) {
         return;
     }
     return int(v);
+}
+
+#! Returns the value of a field of an HTTP message whose value is a comma-separated list, as one string
+/** A field that a message has more than once is received as a list of values (one for each field line).  RFC 9110
+    section 5.3 makes the field lines of a field whose value is a comma-separated list (ex: \c Accept,
+    \c Accept-Encoding, \c Connection, \c Content-Encoding, \c Expect) equivalent to one line with their values
+    joined in order with commas: this returns that value, so that the field means the same whether its values are
+    sent in one field line or in several.
+
+    @param msg the hash of the message (see @ref HttpUtil::http_get_field() "http_get_field()")
+    @param name the name of the field in lower case
+
+    @return the value of the field; the values of a field received more than once joined in order with
+    <tt>", "</tt>, without the values that are not strings and the empty ones; @ref nothing if the field is not
+    present or has no string value
+
+    @par Example:
+    @code{.py}
+*string accept_encoding = http_get_list_field(hdr, "accept-encoding");
+    @endcode
+
+    @note do not use this for a field that is not a list (ex: \c Content-Length or \c Content-Type), which a valid
+    message has only once
+
+    @since %HttpServerUtil 1.6
+*/
+public *string sub http_get_list_field(*hash<auto> msg, string name) {
+    auto value = http_get_field(msg, name);
+    switch (value.typeCode()) {
+        case NT_STRING:
+            return value;
+        case NT_LIST: {
+            list<auto> values = select value, $1.typeCode() == NT_STRING && $1.val();
+            return values ? values.join(", ") : NOTHING;
+        }
+    }
 }
 
 #! Returns the information of an exception that may be given to a client when debugging is off
@@ -3314,7 +3364,7 @@ public class AbstractAuthenticator {
         @since HttpServerUtil 1.6
     */
     string getDefault401ContentType(*hash<auto> cx) {
-        *string accept = http_get_field(cx.hdr, "accept") ?? cx.hdr.Accept;
+        *string accept = http_get_list_field(cx.hdr, "accept") ?? cx.hdr.Accept;
         if (accept && accept =~ /text\/html/i) {
             return MimeTypeHtml;
         }
@@ -8232,11 +8282,11 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             }
         }
 
-        if (decode && body && http_get_field(hdr, "content-encoding") && decompress) {
+        if (decode && body && http_get_list_field(hdr, "content-encoding") && decompress) {
             # the decompressed octets are text in the charset of the request, decoded as an uncompressed body is,
             # with the socket's encoding as the assumed one (qore#6618)
-            body = AbstractHttpRequestHandler::decodeRequestBody(http_get_field(hdr, "content-encoding"), body, NOTHING,
-                getMaxDecodedBodySize(listener));
+            body = AbstractHttpRequestHandler::decodeRequestBody(http_get_list_field(hdr, "content-encoding"), body,
+                NOTHING, getMaxDecodedBodySize(listener));
             if (decompress_to_string) {
                 body = AbstractHttpRequestHandler::decodeRequestText(hdr, body, getAssumedTextEncoding(s, listener));
             }
