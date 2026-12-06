@@ -4981,7 +4981,7 @@ DLLLOCAL void advance_on_block_exit();
 
 //! returns the next entry of the current thread's local variable stack, for a variable that takes no value it owns
 //! (self, LocalVar::instantiateSelf()), or nullptr if the stack cannot grow; it is then unchanged (qore#8470)
-/** A variable that takes a value uses thread_instantiate_lvar(QoreValue), which releases the value if the stack cannot
+/** A variable that takes a value uses thread_instantiate_lvar(QoreValue, const LocalVar*), which releases the value if the stack cannot
     grow.  The debug hook of dbg_fail_local_var_instantiation() makes it fail as well
 
     @param local the variable that the entry is for, which the lookup cache of the stack records (#7936)

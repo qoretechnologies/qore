@@ -3,9 +3,7 @@
 #
 # Copyright 2026 Qore Technologies, s.r.o.
 
-%new-style
-%require-types
-%strict-args
+%modern
 
 %requires QUnit
 
@@ -28,6 +26,7 @@ class LocalLookupCacheTest inherits QUnit::Test {
         addTestCase("on_exit", \onExit());
         addTestCase("closures capturing loop locals", \closures());
         addTestCase("threads", \threads());
+        addTestCase("entries of released instances reused", \reusedEntries());
         set_return_value(main());
     }
 
@@ -252,5 +251,62 @@ class LocalLookupCacheTest inherits QUnit::Test {
         c.waitForZero();
         assertEq(8, results.size());
         assertEq((55, 66, 78, 91, 105, 120, 136, 153), sort(results));
+    }
+
+    #! The lookup of a local whose cache entry gives the entry of an instance that a call made and released, which the
+    #! locals declared after the call reuse (more of them than findMaybe() tries at the top of the stack)
+    /** A cache that accepted such an entry without checking that it is still the variable's would read another local
+        here in the AST interpreter.  The compiled modes keep the locals of a frame in native storage and look up on
+        the stack only the parameters at the start of a frame (at its top), so that the case runs there without a
+        lookup through the cache; a debug build checks every hit of the cache against a search of the stack in all
+        modes.
+    */
+    static int reuse(int n) {
+        int a = n * 100;
+        {
+            # a lookup past the top entries of the stack, which creates the lookup cache if it does not exist yet
+            int w1 = 1; int w2 = 2; int w3 = 3; int w4 = 4; int w5 = 5;
+            if (a != n * 100 || w1 + w2 + w3 + w4 + w5 != 15) {
+                throw "BAD-LOCAL", sprintf("level %d: a: %d", n, a);
+            }
+        }
+        if (n > 0) {
+            LocalLookupCacheTest::reuse(n - 1);
+            if (n > -1) {
+                # the entries of the locals of the call that returned, among them its "a"
+                int y1 = 7; int y2 = 8; int y3 = 9; int y4 = 10; int y5 = 11; int y6 = 12;
+                if (a != n * 100) {
+                    throw "BAD-LOCAL", sprintf("level %d: a: %d", n, a);
+                }
+                if (y1 + y2 + y3 + y4 + y5 + y6 != 57) {
+                    throw "BAD-LOCAL", sprintf("level %d: y1..y6: %y", n, (y1, y2, y3, y4, y5, y6));
+                }
+            }
+        }
+        return a;
+    }
+
+    #! Calls \a f below \a pad frames of one local each, so that the block boundaries of the stack fall in turn at each
+    #! position of the frames that \a f makes
+    static int padCall(int pad, code f) {
+        int p = pad;
+        if (pad > 0) {
+            int rv = LocalLookupCacheTest::padCall(pad - 1, f);
+            if (p != pad) {
+                throw "BAD-LOCAL", sprintf("pad %d: p: %d", pad, p);
+            }
+            return rv;
+        }
+        return f();
+    }
+
+    reusedEntries() {
+        for (int pad = 0; pad < 70; ++pad) {
+            for (int n = 1; n < 4; ++n) {
+                assertEq(n * 100, LocalLookupCacheTest::padCall(pad, int sub () {
+                    return LocalLookupCacheTest::reuse(n);
+                }), sprintf("pad %d n %d", pad, n));
+            }
+        }
     }
 }
