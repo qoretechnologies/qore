@@ -1,0 +1,320 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Multi-coding Content-Encoding decoding and refusal in HttpClientStreamHandle (RFC 9110 section 8.4),
+    leading empty elements, and per-line quoted-string isolation in DataStreamRequestHandler (qore#8787).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpUtil
+%requires HttpClientIo
+%requires DataStreamRequestHandler
+%requires yaml
+
+%exec-class HttpClientStreamHandleContentEncodingTest
+
+const HangGuard = 20s;
+
+#! Minimal raw HTTP/1.1 server sending exact header lines for Content-Encoding tests
+class RawHttpServer {
+    private {
+        Socket listener();
+    }
+
+    public {
+        int port;
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+    }
+
+    Queue serve(string raw_headers, binary body) {
+        Queue done();
+        background sub () {
+            *hash<ExceptionInfo> err;
+            try {
+                *Socket s = listener.accept(HangGuard);
+                if (!s) {
+                    throw "TEST-ERROR", "no connection";
+                }
+                on_exit s.close();
+                s.readHTTPHeader(HangGuard);
+                binary resp = binary(sprintf(
+                    "HTTP/1.1 200 OK\r\n%sContent-Length: %d\r\nConnection: close\r\n\r\n",
+                    raw_headers, body.size())) + body;
+                s.send(resp);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            done.push(err);
+        }();
+        return done;
+    }
+}
+
+#! Minimal DataStreamRequestHandler subclass to test DataStream-Accept header parsing in receive()
+class TestDsHandler inherits DataStreamRequestHandler::AbstractDataStreamRequestHandler {
+    constructor(hash<auto> cx, *hash<auto> ah) : AbstractDataStreamRequestHandler(cx, ah) {
+    }
+
+    nothing recvDataImpl(auto data) {
+    }
+
+    auto sendDataImpl() {
+        return NOTHING;
+    }
+}
+
+class HttpClientStreamHandleContentEncodingTest inherits QUnit::Test {
+    private {
+        const Payload = "hello multi-coding world: café 1234567890";
+        const PayloadBin = binary(Payload);
+    }
+
+    constructor() : QUnit::Test("HttpClientStreamHandleContentEncoding", "1.0", \ARGV) {
+        addTestCase("single content codings and leading empty elements", \singleAndEmptyTest());
+        addTestCase("two and three content codings in one line and repeated lines", \multiCodingTest());
+        addTestCase("unsupported content coding refused and decode_content=False", \unsupportedAndRawTest());
+        addTestCase("max_size enforced across multi-stage decompression", \maxSizeMultiStageTest());
+        addTestCase("end-to-end HTTP/1.1 Content-Encoding via HttpClientConnectionManager", \e2eHttp1Test());
+        addTestCase("DataStreamRequestHandler splits DataStream-Accept lines independently", \dsAcceptLineSplitTest());
+        set_return_value(main());
+    }
+
+    private static binary encodeWith(binary data, string coding) {
+        switch (coding) {
+            case "gzip":
+            case "x-gzip":
+                return gzip(data);
+            case "deflate":
+            case "x-deflate":
+                return compress(data);
+            case "bzip2":
+            case "x-bzip2":
+                return bzip2(data);
+            case "br":
+                return brotli(data);
+            case "zstd":
+                return zstd(data);
+            case "identity":
+                return data;
+        }
+        throw "TEST-ERROR", sprintf("unknown test encoder %y", coding);
+    }
+
+    singleAndEmptyTest() {
+        # Single codings (including x- aliases and identity)
+        foreach string coding in ("gzip", "x-gzip", "deflate", "x-deflate", "bzip2", "x-bzip2", "br", "zstd", "identity") {
+            binary encoded = encodeWith(PayloadBin, coding);
+            hash<auto> resp = HttpClientStreamHandle::normalizeResponseBody({
+                "headers": {"content-type": "text/plain; charset=utf-8", "content-encoding": coding},
+                "body": encoded,
+            });
+            assertEq(Payload, resp.body, sprintf("single coding %y decoded", coding));
+        }
+
+        # Leading/trailing empty elements in one line or repeated lines must still decode
+        list<auto> leading_empty_headers = (
+            ", gzip",
+            " , , gzip , ",
+            ("", "gzip"),
+            (" ", " , gzip"),
+        );
+        binary gz = gzip(PayloadBin);
+        foreach auto hdr_val in (leading_empty_headers) {
+            assertEq("gzip", HttpClientStreamHandle::getContentCoding(hdr_val),
+                sprintf("getContentCoding(%y) skips empty elements", hdr_val));
+            hash<auto> resp = HttpClientStreamHandle::normalizeResponseBody({
+                "headers": {"content-type": "text/plain; charset=utf-8", "content-encoding": hdr_val},
+                "body": gz,
+            });
+            assertEq(Payload, resp.body, sprintf("normalizeResponseBody(%y) decodes gzip", hdr_val));
+        }
+
+        # Charset misused as Content-Encoding with leading empty element
+        hash<auto> charset_resp = HttpClientStreamHandle::normalizeResponseBody({
+            "headers": {"content-type": "text/plain", "content-encoding": ("", "iso-8859-2")},
+            "body": <b1>,
+        });
+        assertEq("ISO-8859-2", charset_resp.body.encoding(), "charset content-encoding after empty line");
+        assertEq("ą", convert_encoding(charset_resp.body, "UTF-8"));
+    }
+
+    multiCodingTest() {
+        # RFC 9110 section 8.4: codings are listed in the order applied and decoded in reverse order
+        binary gz_then_br = brotli(gzip(PayloadBin));
+        binary deflate_then_gz = gzip(compress(PayloadBin));
+        binary br_then_zstd = zstd(brotli(PayloadBin));
+        binary gz_deflate_br = brotli(compress(gzip(PayloadBin)));
+
+        list<hash<auto>> cases = (
+            {"label": "one line: gzip, br", "ce": "gzip, br", "body": gz_then_br},
+            {"label": "one line: deflate, gzip", "ce": "deflate, gzip", "body": deflate_then_gz},
+            {"label": "one line: br, zstd", "ce": "br, zstd", "body": br_then_zstd},
+            {"label": "one line: gzip, identity", "ce": "gzip, identity", "body": gzip(PayloadBin)},
+            {"label": "one line: identity, gzip", "ce": "identity, gzip", "body": gzip(PayloadBin)},
+            {"label": "one line: gzip, deflate, br", "ce": "gzip, deflate, br", "body": gz_deflate_br},
+            {"label": "repeated lines: gzip + br", "ce": ("gzip", "br"), "body": gz_then_br},
+            {"label": "repeated lines: deflate + gzip", "ce": ("deflate", "gzip"), "body": deflate_then_gz},
+            {"label": "repeated lines: empty + gzip + br", "ce": ("", "gzip", "br"), "body": gz_then_br},
+            {"label": "repeated lines: gzip + deflate + br", "ce": ("gzip", "deflate", "br"), "body": gz_deflate_br},
+            {"label": "one line: utf-8, gzip", "ce": "utf-8, gzip", "body": gzip(PayloadBin)},
+            {"label": "repeated lines: utf-8 + gzip", "ce": ("utf-8", "gzip"), "body": gzip(PayloadBin)},
+        );
+
+        foreach hash<auto> c in (cases) {
+            hash<auto> resp = HttpClientStreamHandle::normalizeResponseBody({
+                "headers": {"content-type": "text/plain; charset=utf-8", "content-encoding": c.ce},
+                "body": c.body,
+            });
+            assertEq(Payload, resp.body, c.label);
+        }
+
+        # Charset + compression without Content-Type charset parameter
+        hash<auto> cs_gz = HttpClientStreamHandle::normalizeResponseBody({
+            "headers": {"content-type": "text/plain", "content-encoding": ("iso-8859-2", "gzip")},
+            "body": gzip(<b1>),
+        });
+        assertEq("ISO-8859-2", cs_gz.body.encoding(), "charset + gzip preserves charset");
+        assertEq("ą", convert_encoding(cs_gz.body, "UTF-8"));
+    }
+
+    unsupportedAndRawTest() {
+        binary gz = gzip(PayloadBin);
+        list<auto> bad_headers = (
+            "bogus",
+            "gzip, bogus",
+            "bogus, gzip",
+            ("gzip", "bogus"),
+            ("bogus", "gzip"),
+            ";bad",
+        );
+        foreach auto ce in (bad_headers) {
+            assertThrows("ENCODING-ERROR", sub () {
+                HttpClientStreamHandle::normalizeResponseBody({
+                    "headers": {"content-type": "text/plain", "content-encoding": ce},
+                    "body": gz,
+                });
+            });
+        }
+
+        # decode_content = False returns raw binary bytes without decoding or throwing
+        binary gz_br = brotli(gzip(PayloadBin));
+        hash<auto> raw_multi = HttpClientStreamHandle::normalizeResponseBody({
+            "headers": {"content-type": "text/plain", "content-encoding": "gzip, br"},
+            "body": gz_br,
+        }, 0, "ISO-8859-1", True, False);
+        assertEq(gz_br, raw_multi.body, "decode_content=False returns raw multi-encoded bytes");
+
+        hash<auto> raw_bad = HttpClientStreamHandle::normalizeResponseBody({
+            "headers": {"content-type": "text/plain", "content-encoding": "bogus"},
+            "body": gz,
+        }, 0, "ISO-8859-1", True, False);
+        assertEq(gz, raw_bad.body, "decode_content=False returns raw bytes even for unsupported coding");
+    }
+
+    maxSizeMultiStageTest() {
+        # Inner payload is 4096 bytes; gzip compresses it to ~30 bytes; brotli wraps that.
+        # With max_size = 200, outer brotli output (~30 bytes) fits, but inner gunzip (4096 bytes) must fail.
+        binary big = binary(strmul("A", 4096));
+        binary gz = gzip(big);
+        assertLt(200, gz.size(), "precondition: gzipped inner payload fits under 200-byte limit");
+        binary gz_br = brotli(gz);
+        assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sub () {
+            HttpClientStreamHandle::normalizeResponseBody({
+                "headers": {"content-type": "application/octet-stream", "content-encoding": ("gzip", "br")},
+                "body": gz_br,
+            }, 200);
+        });
+    }
+
+    e2eHttp1Test() {
+        RawHttpServer srv();
+        string url = sprintf("http://127.0.0.1:%d", srv.port);
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        binary gz_br = brotli(gzip(PayloadBin));
+
+        # 1. Two codings in one line
+        Queue d1 = srv.serve("Content-Type: text/plain; charset=utf-8\r\nContent-Encoding: gzip, br\r\n", gz_br);
+        hash<auto> r1 = mgr.request(url, "GET", "/one-line");
+        assertEq(NOTHING, d1.get(HangGuard));
+        assertEq(Payload, r1.body, "HTTP/1.1 single line gzip, br decoded");
+
+        # 2. Two codings in repeated lines
+        Queue d2 = srv.serve(
+            "Content-Type: text/plain; charset=utf-8\r\nContent-Encoding: gzip\r\nContent-Encoding: br\r\n", gz_br);
+        hash<auto> r2 = mgr.request(url, "GET", "/two-lines");
+        assertEq(NOTHING, d2.get(HangGuard));
+        assertEq(Payload, r2.body, "HTTP/1.1 repeated lines gzip + br decoded");
+
+        # 3. Leading empty Content-Encoding line followed by gzip
+        Queue d3 = srv.serve(
+            "Content-Type: text/plain; charset=utf-8\r\nContent-Encoding: \r\nContent-Encoding: gzip\r\n",
+            gzip(PayloadBin));
+        hash<auto> r3 = mgr.request(url, "GET", "/empty-then-gzip");
+        assertEq(NOTHING, d3.get(HangGuard));
+        assertEq(Payload, r3.body, "HTTP/1.1 empty line then gzip decoded");
+
+        # 4. Unsupported Content-Encoding refused
+        Queue d4 = srv.serve(
+            "Content-Type: text/plain; charset=utf-8\r\nContent-Encoding: gzip\r\nContent-Encoding: bogus\r\n",
+            gzip(PayloadBin));
+        assertThrows("ENCODING-ERROR", sub () {
+            mgr.request(url, "GET", "/unsupported");
+        });
+        assertEq(NOTHING, d4.get(HangGuard));
+    }
+
+    dsAcceptLineSplitTest() {
+        # Issue #8787 comment: an unterminated quoted string on one DataStream-Accept field line must not swallow
+        # a valid YAML media type on a subsequent field line.
+        Socket dummy_sock();
+        hash<auto> cx_ok = {
+            "socketobject": dummy_sock,
+            "hdr": {
+                "datastream-accept": ("text/plain;x=\"unterminated", "application/yaml"),
+            },
+        };
+        TestDsHandler h_ok(cx_ok);
+        *hash<auto> err_ok = h_ok.getErrorResponse();
+        assertEq(NOTHING, err_ok, "unterminated quote on line 1 does not hide application/yaml on line 2");
+
+        # Negative control: when no line has a YAML media type, 406 is still returned
+        hash<auto> cx_bad = {
+            "socketobject": dummy_sock,
+            "hdr": {
+                "datastream-accept": ("text/plain;x=\"unterminated", "text/html"),
+            },
+        };
+        TestDsHandler h_bad(cx_bad);
+        *hash<auto> err_bad = h_bad.getErrorResponse();
+        assertEq(406, err_bad.code, "non-YAML lines still return HTTP 406");
+    }
+}

@@ -170,7 +170,11 @@ public auto sub http_get_field(*hash<auto> msg, string name) {
 
     @note do not use this for a field that is not a list (ex: \c Content-Length or \c Content-Type), which a valid
     message has only once, nor for \c Cookie, whose HTTP/2 and HTTP/3 field lines are joined with <tt>"; "</tt>
-    (RFC 9113 section 8.2.3), or \c Set-Cookie, whose field lines cannot be joined (RFC 9110 section 5.3)
+    (RFC 9113 section 8.2.3), or \c Set-Cookie, whose field lines cannot be joined (RFC 9110 section 5.3).
+    Each field line is split on its own before joining with <tt>", "</tt>, so an unterminated quoted string in one
+    line remains unclosed in the joined string; if a caller needs to re-split a multi-line field into elements without
+    an unterminated quote crossing a line boundary, split each line returned by @ref http_get_field() with
+    @ref http_split_list() individually.
 
     @see @ref httputil_message_fields
 */

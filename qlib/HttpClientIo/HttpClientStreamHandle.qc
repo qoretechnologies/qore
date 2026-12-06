@@ -1117,8 +1117,8 @@ public class HttpClientStreamHandle {
             if (connection_reused && HttpClientIo::HttpClientConnectionManager::isUnsentRequestErrorStatic(ex)) {
                 rethrow;
             }
-            # a response body over the limit is reported with the same error as by the futures and HTTPClient
-            if (ex.err == "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE") {
+            # response body decoding errors are reported with the same error as by the futures and HttpBodyDecompressor
+            if (ex.err == "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE" || ex.err == "ENCODING-ERROR") {
                 rethrow;
             }
             # the argument of the error, such as the start of an invalid status line (qore#7485), is kept
@@ -1556,39 +1556,52 @@ public class HttpClientStreamHandle {
         and its text is not decoded
 
         @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE the decoded body exceeds \a max_size
+        @throw ENCODING-ERROR the \c Content-Encoding header names an unsupported content coding
         @throw INVALID-ENCODING the body is text of a structured type (JSON, YAML, XML, ...) that is not valid in its
         encoding (see @ref decodeResponseText())
     */
     static hash<auto> normalizeResponseBody(hash<auto> resp, int max_size = 0,
             string assumed_encoding = "ISO-8859-1", bool decode_text = True, bool decode_content = True) {
         if (resp.body) {
-            *string coding = getContentCoding(resp.headers."content-encoding");
-            if (coding && !decode_content) {
-                # the body is returned as received
-                *string ct = getResponseContentType(resp);
-                resp.content_type = ct ? mime_get_base_type(ct) : NOTHING;
-                if (resp.body.typeCode() != NT_BINARY) {
-                    resp.body = binary(resp.body);
+            *string ce = http_get_list_field(resp.headers, "content-encoding");
+            if (ce) {
+                bool has_unsupported = False;
+                *string unsupported_coding;
+                list<string> codings = parseContentCodings(ce, \has_unsupported, \unsupported_coding);
+                if ((codings || has_unsupported) && !decode_content) {
+                    # the body is returned as received
+                    *string ct = getResponseContentType(resp);
+                    resp.content_type = ct ? mime_get_base_type(ct) : NOTHING;
+                    if (resp.body.typeCode() != NT_BINARY) {
+                        resp.body = binary(resp.body);
+                    }
+                    return resp;
                 }
-                return resp;
-            }
-            if (coding) {
-                binary body = resp.body.typeCode() == NT_BINARY ? resp.body : binary(resp.body);
-                int limit = max_size > 0 ? max_size : 0;
-                try {
-                    switch (coding) {
-                        case "gzip": resp.body = gunzip_to_binary(body, limit); break;
-                        case "deflate": resp.body = uncompress_to_binary(body, limit); break;
-                        case "bzip2": resp.body = bunzip2_to_binary(body, limit); break;
-                        case "br": resp.body = unbrotli_to_binary(body, limit); break;
-                        case "zstd": resp.body = unzstd_to_binary(body, limit); break;
+                if (has_unsupported) {
+                    throw "ENCODING-ERROR", sprintf("unsupported Content-Encoding: %y", unsupported_coding);
+                }
+                if (codings) {
+                    binary body = resp.body.typeCode() == NT_BINARY ? resp.body : binary(resp.body);
+                    int limit = max_size > 0 ? max_size : 0;
+                    try {
+                        # RFC 9110 section 8.4: codings are listed in the order applied, so decode in reverse order
+                        for (int i = codings.size() - 1; i >= 0; --i) {
+                            switch (codings[i]) {
+                                case "gzip": body = gunzip_to_binary(body, limit); break;
+                                case "deflate": body = uncompress_to_binary(body, limit); break;
+                                case "bzip2": body = bunzip2_to_binary(body, limit); break;
+                                case "br": body = unbrotli_to_binary(body, limit); break;
+                                case "zstd": body = unzstd_to_binary(body, limit); break;
+                            }
+                        }
+                        resp.body = body;
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "DECOMPRESSION-LIMIT-EXCEEDED") {
+                            throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the decoded response body exceeds "
+                                "the maximum response body size of %d bytes", max_size);
+                        }
+                        rethrow;
                     }
-                } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "DECOMPRESSION-LIMIT-EXCEEDED") {
-                        throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the decoded response body exceeds "
-                            "the maximum response body size of %d bytes", max_size);
-                    }
-                    rethrow;
                 }
             }
         }
@@ -1652,24 +1665,69 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         return ct.typeCode() == NT_STRING ? ct : NOTHING;
     }
 
-    #! Internal: returns a character encoding sent as the first coding of a Content-Encoding value, if any
+    #! Internal: returns a character encoding sent as a coding of a Content-Encoding value, if any
     /** Some servers send the character encoding of the body in the \c Content-Encoding header; a value starting
         with \c "iso" or \c "utf-" is a character encoding, as with @ref Qore::HTTPClient "HTTPClient"
     */
     private static *string getCharsetContentCoding(auto content_encoding) {
-        if (content_encoding.typeCode() == NT_LIST) {
-            content_encoding = content_encoding[0];
-        }
-        if (content_encoding.typeCode() != NT_STRING) {
+        *string ce = http_get_list_field({"content-encoding": content_encoding}, "content-encoding");
+        if (!ce) {
             return;
         }
-        *string coding = (content_encoding =~ x/^[ \t]*([^ \t,;]+)/)[0];
-        if (coding =~ /^(iso|utf-)/i) {
-            return coding;
+        foreach string elem in (http_split_list(ce)) {
+            *string coding = (elem =~ x/^([^ \t;]+)/)[0];
+            if (coding =~ /^(iso|utf-)/i) {
+                return coding;
+            }
         }
     }
 
-    #! Returns the first coding of a \c Content-Encoding value if the body is to be decoded
+    #! Internal: parses all content codings from a normalized \c Content-Encoding list value
+    private static list<string> parseContentCodings(string ce, reference<bool> has_unsupported,
+            reference<*string> unsupported_coding) {
+        list<string> codings = ();
+        foreach string elem in (http_split_list(ce)) {
+            *string coding = (elem =~ x/^([^ \t;]+)/)[0];
+            if (!coding) {
+                has_unsupported = True;
+                unsupported_coding = elem;
+                return codings;
+            }
+            string lwr = coding.lwr();
+            switch (lwr) {
+                case "gzip":
+                case "x-gzip":
+                    push codings, "gzip";
+                    break;
+                case "deflate":
+                case "x-deflate":
+                    push codings, "deflate";
+                    break;
+                case "bzip2":
+                case "x-bzip2":
+                    push codings, "bzip2";
+                    break;
+                case "br":
+                    push codings, "br";
+                    break;
+                case "zstd":
+                    push codings, "zstd";
+                    break;
+                case "identity":
+                    break;
+                default:
+                    if (coding =~ /^(iso|utf-)/i) {
+                        break;
+                    }
+                    has_unsupported = True;
+                    unsupported_coding = coding;
+                    return codings;
+            }
+        }
+        return codings;
+    }
+
+    #! Returns the first supported compression coding of a \c Content-Encoding value, if any
     /** @param content_encoding the value of the \c Content-Encoding header; a list if the header was sent more than
         once
 
@@ -1680,33 +1738,14 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         @since HttpClientIo 1.0
     */
     static *string getContentCoding(auto content_encoding) {
-        # a header sent more than once arrives as a list; the first value gives the first coding, as the first element
-        # of one line does; only that coding is decoded, also when the value lists more than one (issue #8787)
-        if (content_encoding.typeCode() == NT_LIST) {
-            content_encoding = content_encoding[0];
-        }
-        if (content_encoding.typeCode() != NT_STRING) {
+        *string ce = http_get_list_field({"content-encoding": content_encoding}, "content-encoding");
+        if (!ce) {
             return;
         }
-        *string coding = (content_encoding =~ x/^[ \t]*([^ \t,;]+)/)[0];
-        if (!coding) {
-            return;
-        }
-        switch (coding.lwr()) {
-            case "gzip":
-            case "x-gzip":
-                return "gzip";
-            case "deflate":
-            case "x-deflate":
-                return "deflate";
-            case "bzip2":
-            case "x-bzip2":
-                return "bzip2";
-            case "br":
-                return "br";
-            case "zstd":
-                return "zstd";
-        }
+        bool has_unsupported = False;
+        *string unsupported_coding;
+        list<string> codings = parseContentCodings(ce, \has_unsupported, \unsupported_coding);
+        return codings ? codings[0] : NOTHING;
     }
 
     #! Starts a streaming request on this stream handle
