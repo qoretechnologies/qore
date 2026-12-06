@@ -32,6 +32,7 @@
 %requires QUnit
 %requires HttpUtil
 %requires HttpClientIo
+%requires FileLocationHandler
 %requires DataStreamRequestHandler
 %requires yaml
 
@@ -104,6 +105,11 @@ class HttpClientStreamHandleContentEncodingTest inherits QUnit::Test {
         addTestCase("unsupported content coding refused and decode_content=False", \unsupportedAndRawTest());
         addTestCase("max_size enforced across multi-stage decompression", \maxSizeMultiStageTest());
         addTestCase("end-to-end HTTP/1.1 Content-Encoding via HttpClientConnectionManager", \e2eHttp1Test());
+        addTestCase("HttpClientResponseStream (openStream) multi-coding and empty lines", \streamingOpenStreamTest());
+        addTestCase("FileLocationHandlerHttp streaming getFile() multi-coding and empty lines",
+            \fileLocationHandlerHttpStreamTest());
+        addTestCase("coding chain cap (MaxContentCodings) and per-line token validation",
+            \codingChainCapAndPerLineTokenTest());
         addTestCase("DataStreamRequestHandler splits DataStream-Accept lines independently", \dsAcceptLineSplitTest());
         set_return_value(main());
     }
@@ -290,6 +296,168 @@ class HttpClientStreamHandleContentEncodingTest inherits QUnit::Test {
             mgr.request(url, "GET", "/unsupported");
         });
         assertEq(NOTHING, d4.get(HangGuard));
+    }
+
+    private static binary readAllStream(HttpClientResponseStream st) {
+        binary out = binary();
+        while (*binary chunk = st.read(HangGuard)) {
+            out += chunk;
+        }
+        return out;
+    }
+
+    streamingOpenStreamTest() {
+        RawHttpServer srv();
+        string url = sprintf("http://127.0.0.1:%d", srv.port);
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        binary gz = gzip(PayloadBin);
+        binary gz_br = brotli(gz);
+
+        # 1. Leading empty Content-Encoding line then gzip
+        Queue d1 = srv.serve("Content-Type: text/plain\r\nContent-Encoding: \r\nContent-Encoding: gzip\r\n", gz);
+        HttpClientResponseStream s1 = mgr.openStream(url + "/s1");
+        assertTrue(s1.isDecoded(), "openStream empty line + gzip isDecoded()");
+        assertEq(PayloadBin, readAllStream(s1), "openStream empty line + gzip decodes payload");
+        assertEq(NOTHING, d1.get(HangGuard));
+
+        # 2. Leading comma in one line: ", gzip"
+        Queue d2 = srv.serve("Content-Type: text/plain\r\nContent-Encoding: , gzip\r\n", gz);
+        HttpClientResponseStream s2 = mgr.openStream(url + "/s2");
+        assertEq(PayloadBin, readAllStream(s2), "openStream ', gzip' decodes payload");
+        assertEq(NOTHING, d2.get(HangGuard));
+
+        # 3. Two codings in one line: "gzip, br"
+        Queue d3 = srv.serve("Content-Type: text/plain\r\nContent-Encoding: gzip, br\r\n", gz_br);
+        HttpClientResponseStream s3 = mgr.openStream(url + "/s3");
+        assertEq(PayloadBin, readAllStream(s3), "openStream 'gzip, br' decodes in reverse order");
+        assertEq(NOTHING, d3.get(HangGuard));
+
+        # 4. Two codings in repeated lines: gzip + br
+        Queue d4 = srv.serve("Content-Type: text/plain\r\nContent-Encoding: gzip\r\nContent-Encoding: br\r\n", gz_br);
+        HttpClientResponseStream s4 = mgr.openStream(url + "/s4");
+        assertEq(PayloadBin, readAllStream(s4), "openStream repeated gzip + br decodes in reverse order");
+        assertEq(NOTHING, d4.get(HangGuard));
+
+        # 5. Unsupported coding refused with ENCODING-ERROR
+        Queue d5 = srv.serve("Content-Type: text/plain\r\nContent-Encoding: gzip\r\nContent-Encoding: bogus\r\n", gz);
+        assertThrows("ENCODING-ERROR", sub () {
+            mgr.openStream(url + "/s5");
+        });
+        assertEq(NOTHING, d5.get(HangGuard));
+
+        # 6. > MaxContentCodings refused with ENCODING-ERROR
+        Queue d6 = srv.serve(
+            "Content-Type: text/plain\r\nContent-Encoding: gzip, gzip, gzip, gzip, gzip, gzip\r\n", gz);
+        assertThrows("ENCODING-ERROR", sub () {
+            mgr.openStream(url + "/s6");
+        });
+        assertEq(NOTHING, d6.get(HangGuard));
+    }
+
+    private static binary readAllInputStream(Qore::InputStream is) {
+        binary out = binary();
+        while (*binary chunk = is.read(4096)) {
+            out += chunk;
+        }
+        return out;
+    }
+
+    fileLocationHandlerHttpStreamTest() {
+        RawHttpServer srv();
+        string base = sprintf("http://127.0.0.1:%d", srv.port);
+        binary gz = gzip(PayloadBin);
+        binary gz_br = brotli(gz);
+
+        # 1. Leading empty line + gzip
+        Queue d1 = srv.serve("Content-Type: text/plain\r\nContent-Encoding: \r\nContent-Encoding: gzip\r\n", gz);
+        Qore::InputStream is1 = FileLocationHandler::getBinaryStreamFromLocation(base + "/f1");
+        assertEq(PayloadBin, readAllInputStream(is1), "FileLocationHandlerHttp empty line + gzip decoded");
+        assertEq(NOTHING, d1.get(HangGuard));
+
+        # 2. ", gzip" in one line
+        Queue d2 = srv.serve("Content-Type: text/plain\r\nContent-Encoding: , gzip\r\n", gz);
+        Qore::InputStream is2 = FileLocationHandler::getBinaryStreamFromLocation(base + "/f2");
+        assertEq(PayloadBin, readAllInputStream(is2), "FileLocationHandlerHttp ', gzip' decoded");
+        assertEq(NOTHING, d2.get(HangGuard));
+
+        # 3. Two codings in one line: "gzip, br"
+        Queue d3 = srv.serve("Content-Type: text/plain\r\nContent-Encoding: gzip, br\r\n", gz_br);
+        Qore::InputStream is3 = FileLocationHandler::getBinaryStreamFromLocation(base + "/f3");
+        assertEq(PayloadBin, readAllInputStream(is3), "FileLocationHandlerHttp 'gzip, br' decoded in reverse order");
+        assertEq(NOTHING, d3.get(HangGuard));
+
+        # 4. Two codings in repeated lines: gzip + br
+        Queue d4 = srv.serve("Content-Type: text/plain\r\nContent-Encoding: gzip\r\nContent-Encoding: br\r\n", gz_br);
+        Qore::InputStream is4 = FileLocationHandler::getBinaryStreamFromLocation(base + "/f4");
+        assertEq(PayloadBin, readAllInputStream(is4), "FileLocationHandlerHttp repeated gzip + br decoded");
+        assertEq(NOTHING, d4.get(HangGuard));
+
+        # 5. Unsupported coding refused with ENCODING-ERROR
+        Queue d5 = srv.serve("Content-Type: text/plain\r\nContent-Encoding: gzip, bogus\r\n", gz);
+        assertThrows("ENCODING-ERROR", sub () {
+            FileLocationHandler::getBinaryStreamFromLocation(base + "/f5");
+        });
+        assertEq(NOTHING, d5.get(HangGuard));
+
+        # 6. encoding_passthru: True passes raw bytes through without throwing
+        Queue d6 = srv.serve("Content-Type: text/plain\r\nContent-Encoding: gzip, br\r\n", gz_br);
+        Qore::InputStream is6 = FileLocationHandler::getBinaryStreamFromLocation(base + "/f6{encoding_passthru=true}");
+        assertEq(gz_br, readAllInputStream(is6), "FileLocationHandlerHttp encoding_passthru returns raw bytes");
+        assertEq(NOTHING, d6.get(HangGuard));
+    }
+
+    codingChainCapAndPerLineTokenTest() {
+        # 1. Exactly MaxContentCodings (5) codings succeeds
+        binary b5 = PayloadBin;
+        for (int i = 0; i < HttpClientStreamHandle::MaxContentCodings; ++i) {
+            b5 = gzip(b5);
+        }
+        list<string> five = map "gzip", xrange(HttpClientStreamHandle::MaxContentCodings);
+        hash<auto> ok5 = HttpClientStreamHandle::normalizeResponseBody({
+            "headers": {"content-type": "text/plain; charset=utf-8", "content-encoding": five.join(", ")},
+            "body": b5,
+        });
+        assertEq(Payload, ok5.body, "exactly MaxContentCodings (5) codings decoded");
+
+        # 2. MaxContentCodings + 1 (6) codings refused with ENCODING-ERROR (one line and repeated lines)
+        binary b6 = gzip(b5);
+        list<string> six = five + ("gzip",);
+        assertThrows("ENCODING-ERROR", "maximum", sub () {
+            HttpClientStreamHandle::normalizeResponseBody({
+                "headers": {"content-type": "text/plain", "content-encoding": six.join(", ")},
+                "body": b6,
+            });
+        });
+        assertThrows("ENCODING-ERROR", "maximum", sub () {
+            HttpClientStreamHandle::normalizeResponseBody({
+                "headers": {"content-type": "text/plain", "content-encoding": six},
+                "body": b6,
+            });
+        });
+        # decode_content = False returns raw bytes even for > MaxContentCodings
+        hash<auto> raw6 = HttpClientStreamHandle::normalizeResponseBody({
+            "headers": {"content-type": "text/plain", "content-encoding": six},
+            "body": b6,
+        }, 0, "ISO-8859-1", True, False);
+        assertEq(b6, raw6.body, "decode_content=False returns raw bytes for > MaxContentCodings");
+
+        # 3. Per-line splitting and RFC 9110 s8.4 token validation (no parameters or quotes allowed)
+        assertEq(("a;p=\"unterminated", "b"),
+            http_get_list_field_elements({"headers": {"x": ("a;p=\"unterminated", "b")}}, "x"),
+            "http_get_list_field_elements isolates unterminated quotes per line");
+        binary gz_br = brotli(gzip(PayloadBin));
+        assertThrows("ENCODING-ERROR", sub () {
+            HttpClientStreamHandle::normalizeResponseBody({
+                "headers": {"content-type": "text/plain", "content-encoding": ("gzip;x=\"a", "br")},
+                "body": gz_br,
+            });
+        });
+        assertThrows("ENCODING-ERROR", sub () {
+            HttpClientStreamHandle::normalizeResponseBody({
+                "headers": {"content-type": "text/plain", "content-encoding": "gzip;level=9"},
+                "body": gzip(PayloadBin),
+            });
+        });
     }
 
     dsAcceptLineSplitTest() {

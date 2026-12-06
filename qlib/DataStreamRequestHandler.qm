@@ -363,17 +363,7 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
             # any YAML media type is accepted; peers before Qore 3.0 send "text/x-yaml"
             # split each field line on its own so an unterminated quoted string in one line cannot swallow a valid
             # media type on a subsequent field line (qore#8787)
-            auto raw_ds_accept = http_get_field(cx.hdr, DataStreamAccept.lwr());
-            list<string> ds_accept_elems = ();
-            if (raw_ds_accept.typeCode() == NT_STRING) {
-                ds_accept_elems = http_split_list(raw_ds_accept);
-            } else if (raw_ds_accept.typeCode() == NT_LIST) {
-                foreach auto line in (raw_ds_accept) {
-                    if (line.typeCode() == NT_STRING) {
-                        ds_accept_elems += http_split_list(line);
-                    }
-                }
-            }
+            list<string> ds_accept_elems = http_get_list_field_elements(cx.hdr, DataStreamAccept.lwr());
             if (!ds_accept_elems || !(select ds_accept_elems, ds_is_yaml_type($1))) {
                 *string ds_accept = http_get_list_field(cx.hdr, DataStreamAccept.lwr());
                 return {

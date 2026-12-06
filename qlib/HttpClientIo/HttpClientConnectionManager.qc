@@ -1932,9 +1932,10 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                     # the connection is already closed
                 }
             }
-            keep = True;
-            return new HttpClientResponseStream(sh, resp, request_url,
+            HttpClientResponseStream stream = new HttpClientResponseStream(sh, resp, request_url,
                 rf.getRedirects(), pending, ended, o.decode);
+            keep = True;
+            return stream;
         }
     }
 

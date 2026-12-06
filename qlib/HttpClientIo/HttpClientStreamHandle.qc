@@ -1560,48 +1560,55 @@ public class HttpClientStreamHandle {
         @throw INVALID-ENCODING the body is text of a structured type (JSON, YAML, XML, ...) that is not valid in its
         encoding (see @ref decodeResponseText())
     */
+    public {
+        #! Maximum number of stacked content codings decoded for a single response body (matches curl's limit of 5)
+        const MaxContentCodings = 5;
+    }
+
     static hash<auto> normalizeResponseBody(hash<auto> resp, int max_size = 0,
             string assumed_encoding = "ISO-8859-1", bool decode_text = True, bool decode_content = True) {
         if (resp.body) {
-            *string ce = http_get_list_field(resp.headers, "content-encoding");
-            if (ce) {
-                bool has_unsupported = False;
-                *string unsupported_coding;
-                list<string> codings = parseContentCodings(ce, \has_unsupported, \unsupported_coding);
-                if ((codings || has_unsupported) && !decode_content) {
-                    # the body is returned as received
-                    *string ct = getResponseContentType(resp);
-                    resp.content_type = ct ? mime_get_base_type(ct) : NOTHING;
-                    if (resp.body.typeCode() != NT_BINARY) {
-                        resp.body = binary(resp.body);
-                    }
-                    return resp;
+            bool has_unsupported = False;
+            *string unsupported_coding;
+            bool too_many = False;
+            list<string> codings = parseContentCodings(resp.headers."content-encoding", \has_unsupported,
+                \unsupported_coding, \too_many);
+            if ((codings || has_unsupported || too_many) && !decode_content) {
+                # the body is returned as received
+                *string ct = getResponseContentType(resp);
+                resp.content_type = ct ? mime_get_base_type(ct) : NOTHING;
+                if (resp.body.typeCode() != NT_BINARY) {
+                    resp.body = binary(resp.body);
                 }
-                if (has_unsupported) {
-                    throw "ENCODING-ERROR", sprintf("unsupported Content-Encoding: %y", unsupported_coding);
-                }
-                if (codings) {
-                    binary body = resp.body.typeCode() == NT_BINARY ? resp.body : binary(resp.body);
-                    int limit = max_size > 0 ? max_size : 0;
-                    try {
-                        # RFC 9110 section 8.4: codings are listed in the order applied, so decode in reverse order
-                        for (int i = codings.size() - 1; i >= 0; --i) {
-                            switch (codings[i]) {
-                                case "gzip": body = gunzip_to_binary(body, limit); break;
-                                case "deflate": body = uncompress_to_binary(body, limit); break;
-                                case "bzip2": body = bunzip2_to_binary(body, limit); break;
-                                case "br": body = unbrotli_to_binary(body, limit); break;
-                                case "zstd": body = unzstd_to_binary(body, limit); break;
-                            }
+                return resp;
+            }
+            if (too_many) {
+                throw "ENCODING-ERROR", sprintf("Content-Encoding exceeds maximum of %d codings", MaxContentCodings);
+            }
+            if (has_unsupported) {
+                throw "ENCODING-ERROR", sprintf("unsupported Content-Encoding: %y", unsupported_coding);
+            }
+            if (codings) {
+                binary body = resp.body.typeCode() == NT_BINARY ? resp.body : binary(resp.body);
+                int limit = max_size > 0 ? max_size : 0;
+                try {
+                    # RFC 9110 section 8.4: codings are listed in the order applied, so decode in reverse order
+                    for (int i = codings.size() - 1; i >= 0; --i) {
+                        switch (codings[i]) {
+                            case "gzip": body = gunzip_to_binary(body, limit); break;
+                            case "deflate": body = uncompress_to_binary(body, limit); break;
+                            case "bzip2": body = bunzip2_to_binary(body, limit); break;
+                            case "br": body = unbrotli_to_binary(body, limit); break;
+                            case "zstd": body = unzstd_to_binary(body, limit); break;
                         }
-                        resp.body = body;
-                    } catch (hash<ExceptionInfo> ex) {
-                        if (ex.err == "DECOMPRESSION-LIMIT-EXCEEDED") {
-                            throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the decoded response body exceeds "
-                                "the maximum response body size of %d bytes", max_size);
-                        }
-                        rethrow;
                     }
+                    resp.body = body;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "DECOMPRESSION-LIMIT-EXCEEDED") {
+                        throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the decoded response body exceeds "
+                            "the maximum response body size of %d bytes", max_size);
+                    }
+                    rethrow;
                 }
             }
         }
@@ -1670,30 +1677,31 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         with \c "iso" or \c "utf-" is a character encoding, as with @ref Qore::HTTPClient "HTTPClient"
     */
     private static *string getCharsetContentCoding(auto content_encoding) {
-        *string ce = http_get_list_field({"content-encoding": content_encoding}, "content-encoding");
-        if (!ce) {
-            return;
-        }
-        foreach string elem in (http_split_list(ce)) {
-            *string coding = (elem =~ x/^([^ \t;]+)/)[0];
-            if (coding =~ /^(iso|utf-)/i) {
-                return coding;
+        foreach string elem in (http_get_list_field_elements({"content-encoding": content_encoding},
+                "content-encoding")) {
+            if (elem =~ /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/ && elem =~ /^(iso|utf-)/i) {
+                return elem;
             }
         }
     }
 
-    #! Internal: parses all content codings from a normalized \c Content-Encoding list value
-    private static list<string> parseContentCodings(string ce, reference<bool> has_unsupported,
-            reference<*string> unsupported_coding) {
+    #! Internal: parses all content codings from a \c Content-Encoding header value (single string or list of lines)
+    /** Each field line is split independently via @ref HttpUtil::http_get_list_field_elements() so an unterminated
+        quoted string on one line cannot swallow codings on a later line. Per RFC 9110 section 8.4, a content-coding
+        is an HTTP token (no parameters or quotes); any non-token element is reported as unsupported.
+    */
+    private static list<string> parseContentCodings(auto content_encoding, reference<bool> has_unsupported,
+            reference<*string> unsupported_coding, reference<bool> too_many) {
         list<string> codings = ();
-        foreach string elem in (http_split_list(ce)) {
-            *string coding = (elem =~ x/^([^ \t;]+)/)[0];
-            if (!coding) {
+        foreach string elem in (http_get_list_field_elements({"content-encoding": content_encoding},
+                "content-encoding")) {
+            # RFC 9110 section 8.4: content-coding = token (no parameters, quotes, or whitespace)
+            if (elem !~ /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/) {
                 has_unsupported = True;
                 unsupported_coding = elem;
                 return codings;
             }
-            string lwr = coding.lwr();
+            string lwr = elem.lwr();
             switch (lwr) {
                 case "gzip":
                 case "x-gzip":
@@ -1716,12 +1724,46 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
                 case "identity":
                     break;
                 default:
-                    if (coding =~ /^(iso|utf-)/i) {
+                    if (elem =~ /^(iso|utf-)/i) {
                         break;
                     }
                     has_unsupported = True;
-                    unsupported_coding = coding;
+                    unsupported_coding = elem;
                     return codings;
+            }
+            if (codings.size() > MaxContentCodings) {
+                too_many = True;
+                return codings;
+            }
+        }
+        return codings;
+    }
+
+    #! Returns all compression codings of a \c Content-Encoding header in header order (order applied)
+    /** @param content_encoding the value of the \c Content-Encoding header; a list if the header was sent more than
+        once
+        @param allow_unsupported if @ref True, return any supported codings parsed so far without throwing on
+        unsupported codings or chain-length limits (used for pass-through / truthiness checks)
+
+        @return a list of normalized compression codings (\c gzip, \c deflate, \c bzip2, \c br, \c zstd) in the order
+        applied; callers must decode in reverse order (RFC 9110 section 8.4)
+
+        @throw ENCODING-ERROR an unsupported or malformed content coding was listed, or more than
+        @ref MaxContentCodings codings were stacked (when \a allow_unsupported is @ref False)
+
+        @since HttpClientIo 1.0
+    */
+    static list<string> getContentCodings(auto content_encoding, bool allow_unsupported = False) {
+        bool has_unsupported = False;
+        *string unsupported_coding;
+        bool too_many = False;
+        list<string> codings = parseContentCodings(content_encoding, \has_unsupported, \unsupported_coding, \too_many);
+        if (!allow_unsupported) {
+            if (too_many) {
+                throw "ENCODING-ERROR", sprintf("Content-Encoding exceeds maximum of %d codings", MaxContentCodings);
+            }
+            if (has_unsupported) {
+                throw "ENCODING-ERROR", sprintf("unsupported Content-Encoding: %y", unsupported_coding);
             }
         }
         return codings;
@@ -1738,13 +1780,7 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         @since HttpClientIo 1.0
     */
     static *string getContentCoding(auto content_encoding) {
-        *string ce = http_get_list_field({"content-encoding": content_encoding}, "content-encoding");
-        if (!ce) {
-            return;
-        }
-        bool has_unsupported = False;
-        *string unsupported_coding;
-        list<string> codings = parseContentCodings(ce, \has_unsupported, \unsupported_coding);
+        list<string> codings = getContentCodings(content_encoding, True);
         return codings ? codings[0] : NOTHING;
     }
 
