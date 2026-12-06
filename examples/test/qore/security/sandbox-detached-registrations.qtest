@@ -788,10 +788,9 @@ string sub member_cycle() {
         l[1].setPrivate(l[0]);
         l[1].v = (1, 'two', {'three': 3});
         set_app_registry('q7745-cycle', l[0]);
-        # the cycle is broken so that the objects are released
+        # the objects are registered, so the tenant cannot break the cycle (qore#7882): it is released with the
+        # registry entry by the collector of recursive references
         set_app_registry('q7745-cycle');
-        remove l[1].v;
-        l[1].setPrivate();
         return 'registered';
     });
 }
@@ -1459,7 +1458,7 @@ string sub check_no_value() {
         assertEq("registered", p.callFunction("logger_member"));
         assertEq("Logger", get_app_registry("q7745-logger-member").v.className());
         # an object with a socket, whose private data has no visitor: refused, naming the class
-        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*builtin class 'Socket' that cannot be checked",
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*class 'Socket'.*its private data cannot be walked",
             p.callFunction("socket_member"));
         remove current_sm;
         assertNothing(get_app_registry("q7848-socket-member"));

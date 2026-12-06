@@ -582,7 +582,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         }
         Regex re(pattern);
         # a type that is a shared object caches what it compiles from itself in an update scope (qore#6843)
-        if (SandboxManager::isSharedObject(self)) {
+        if (SandboxManager::isSharedObject(self) || SandboxManager::isRegisteredObject(self)) {
             SandboxManager::updateSharedObject(self, sub () { pattern_cache = {"src": pattern, "re": re}; });
         } else {
             pattern_cache = {"src": pattern, "re": re};
@@ -1346,8 +1346,17 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                 return;
             }
         } else {
-            frozen = True;
-            shared_object = True;
+            # a type that a process-wide registration accepted before it was frozen (with the graph of another value)
+            # is frozen in an update scope, as its reader can be restricted (qore#7882)
+            code mark_frozen = sub () {
+                frozen = True;
+                shared_object = True;
+            };
+            if (SandboxManager::isRegisteredObject(self)) {
+                SandboxManager::updateSharedObject(self, mark_frozen);
+            } else {
+                mark_frozen();
+            }
         }
         # marked before the types and fields that it holds, so that a type that holds itself, directly or through
         # them, is not frozen again

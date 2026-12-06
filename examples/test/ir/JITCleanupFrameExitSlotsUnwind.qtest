@@ -1,0 +1,343 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qore and qcc in child processes that set their own execution modes
+# test-platform: macos - exceptions and returns through native code whose merged exit reads its inline-released temporaries and boxed-local cleanups from the cleanup frame (JIT and qcc)
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class JITCleanupFrameExitSlotsUnwindTest
+
+#! exits of functions whose merged exit reads its slots from the cleanup frame give the output of the AST (qore#8382)
+/** In the JIT, big() and flat() have more edges into their merged exits than the threshold
+    (QoreIRToLLVM::DefaultExitFrameSlotEdges), so the allocas that their merged exits read are slots of their cleanup
+    frames (QoreIRToLLVM::finalizeExitFrameSlots()): a few in big(), whose exits release most of what they hold
+    through the tables of its handlers, and the temporaries that flat()'s exits release inline (flat() has no
+    handler and few exits, so its exits release its temporaries inline rather than through tables); with qcc,
+    flat() does when it is optimized (--big-fn-threshold=0).  They throw from statements whose temporaries are
+    released inline, from a call given a local by reference and from a call given a boxed float; big() also from an
+    object local's block and from a try block whose catch block rethrows, and it returns from a block with an
+    \c on_exit handler and through its own \c on_exit, \c on_error and \c on_success handlers; flat() returns from
+    its middle with an object local.  Objects log their destruction: the output, the order of the destructors
+    included, is that of the AST interpreter in every execution mode and with qcc -O0 and -O3.
+*/
+class JITCleanupFrameExitSlotsUnwindTest inherits QUnit::Test {
+    public {
+        #! the statements of big()
+        const Stmts = 120;
+
+        #! the statements of flat()
+        const FlatStmts = 40;
+
+        #! the statement of flat() before which it returns if n is its negative
+        const FlatReturn = 20;
+
+        #! the arguments of big() and flat(): no exception, then an exit at statement -n
+        /** Statement i of big() is of kind i % 6: 0 temporaries, 1 an object local, 2 a try block (rethrown at
+            i % 12 == 8, so at 8, 20, 32...), 3 a return from a block with an on_exit handler, 4 a local passed by
+            reference, 5 a float boxed for a call; statement i of flat() is of kind i % 3: 0 temporaries, 1 a local
+            passed by reference, 2 a boxed float, and flat() returns before statement FlatReturn
+        */
+        const Args = (1, 0, -6, -30, -1, -7, -55, -2, -14, -8, -44, -3, -21, -57, -4, -40, -5, -59, -9, -19, -38,
+            -20, -111, -116, -117, -118, -119);
+
+        #! the environment of every run: the functions are compiled to native code whatever their size
+        const JitEnv = "QORE_JIT_SPLIT_MIN_INSTS=0 QORE_JIT_MAX_IR_INSTRUCTIONS=0 QORE_JIT_MAX_LLVM_INSTRUCTIONS=0 ";
+
+        #! the line of QORE_IR_OPT_STATS for the cleanup frame of a function with its exit slots
+        const StatsPattern = "^IR-OPT-LLVM: cleanup-frame function=([^ ]+) .* exit-edges=([0-9]+) "
+            "exit-slots=([0-9]+)$";
+
+        #! the default threshold of the edges of the merged exit (QoreIRToLLVM::DefaultExitFrameSlotEdges)
+        const Threshold = 256;
+    }
+
+    private {
+        string qore_bin;
+        string qore;
+        string libdir;
+        #! qcc for the selected interpreter, if there is one
+        *string qcc;
+    }
+
+    constructor() : QUnit::Test("JIT cleanup frame exit slots unwind", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qore = realpath(qore_bin);
+        libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        qcc = TestInterpreter::qcc_compiler();
+        addTestCase("every execution mode gives the output of the AST", \testModes());
+        addTestCase("qcc gives the output of the AST", \testAot());
+        set_return_value(main());
+    }
+
+    testModes() {
+        string ast = getAst();
+        # the default mode, then each mode
+        foreach *string mode in ((NOTHING,) + ExecModeHarness::ExecModes) {
+            if (mode == "ast") {
+                continue;
+            }
+            string lbl = mode ?? "default";
+            hash<ExecModeHarness::ModeRunResult> r = run(sprintf("QORE_IR_OPT_STATS=1 %s --enable-debug%s", qore_bin,
+                mode ? " --exec-mode=" + mode : ""));
+            assertEq(ast, r.stdout, lbl);
+            if (mode == "jit" || mode == "tiered") {
+                foreach string fn in (("big", "flat")) {
+                    string pattern = "(compiled|batch-promoted callee) '" + fn + "@[^']*'";
+                    assertTrue((select r.trace, regex($1, pattern)).size() >= 1, lbl + ": " + fn
+                        + "() was compiled: " + r.trace.join("\n"));
+                }
+                # big()'s merged exit reads a few allocas, flat()'s the temporaries that its exits release inline
+                checkMoved(r.stderr, "big@", lbl, 1);
+                checkMoved(r.stderr, "flat@", lbl, 10);
+            }
+        }
+    }
+
+    testAot() {
+        if (!qcc) {
+            testSkip("qcc is unavailable for the selected interpreter %s", qore_bin);
+        }
+        string ast = getAst();
+        TmpDir dir("qore-frame-exit-unwind-");
+        string source = dir.path + "/exitunwind.qr";
+        File f();
+        f.open2(source, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(getCode());
+        f.close();
+        # qcc marks functions of 200 blocks or more optnone by default: their exits keep the calls that release the
+        # temporaries, and their merged exits read fewer allocas; --big-fn-threshold=0 optimizes them all
+        foreach hash<auto> run in (
+                {"level": 0, "opt": ""},
+                {"level": 3, "opt": ""},
+                {"level": 3, "opt": "--big-fn-threshold=0", "moved": True},
+            ) {
+            string lbl = sprintf("AOT O%d %s", run.level, run.opt);
+            string exe = dir.path + "/exitunwind" + run.level + (run.opt ? "o" : "");
+            int status;
+            string out = backquote(sprintf("QORE_IR_OPT_STATS=1 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -O%d %s "
+                "--strip-source -o %s %s 2>&1", quote(libdir), quote(libdir), quote(qcc), run.level, run.opt,
+                quote(exe), quote(source)), \status);
+            assertEq(0, status, out.substr(-2000));
+            if (run.moved) {
+                checkMoved(out, "flat_", lbl, 10);
+            }
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s %s", quote(libdir), quote(libdir), quote(exe)), NOTHING, "QORE_JIT_TIMING=1");
+            ExecModeHarness::check_loader_warnings(r);
+            assertEq(0, r.rc, r.out);
+            assertEq("", r.stderr, "stderr: " + r.out);
+            assertEq(ast, r.stdout, lbl);
+        }
+    }
+
+    #! checks that a function whose name starts with \a prefix moved at least \a min allocas of its merged exit to
+    #! its frame
+    private checkMoved(string stats, string prefix, string lbl, int min) {
+        list<hash<auto>> moved = select getStats(stats, prefix), $1.exit_edges > Threshold && $1.exit_slots >= min;
+        assertGt(0, moved.size(), sprintf("%s: %s read %d or more slots of its merged exit from its frame: %s", lbl,
+            prefix, min, (select stats.split("\n"), $1 =~ /cleanup-frame /).join("\n")));
+    }
+
+    #! returns the statistics of the cleanup frames of the functions whose names start with \a prefix
+    private static list<hash<auto>> getStats(string stats, string prefix) {
+        list<hash<auto>> rv = ();
+        foreach string line in (stats.split("\n")) {
+            *list<*string> m = regex_extract(line, StatsPattern);
+            if (m && m[0].equalPartial(prefix)) {
+                rv += {"line": line, "exit_edges": m[1].toInt(), "exit_slots": m[2].toInt()};
+            }
+        }
+        return rv;
+    }
+
+    #! returns the output of the AST interpreter, which runs every kind of exit
+    private string getAst() {
+        hash<ExecModeHarness::ModeRunResult> r = run(sprintf("%s --enable-debug --exec-mode=ast", qore_bin));
+        foreach int c in (Args) {
+            assertRegex(sprintf("\nrv:%d:", c), "\n" + r.stdout, "the result line of big(" + c + ")");
+            assertRegex(sprintf("\nfl:%d:", c), "\n" + r.stdout, "the result line of flat(" + c + ")");
+        }
+        assertRegex("\nrv:1:[0-9]+:[^\n]*S", "\n" + r.stdout, "a normal return through on_success");
+        assertRegex("\nrv:0:NEG:", "\n" + r.stdout, "an exception from the first statement");
+        assertRegex("\nrv:-8:NEG:[^\n]*r8[^\n]*E", "\n" + r.stdout, "a rethrow through on_error");
+        assertRegex("\nrv:-14:[0-9]+:[^\n]*c14[^\n]*S", "\n" + r.stdout, "a caught exception");
+        assertRegex("\nrv:-21:ret21[^\n]*o21[^\n]*S", "\n" + r.stdout, "a return through on_exit handlers");
+        assertRegex("\nrv:-7:NEG:[^\n]*~d7[^\n]*E", "\n" + r.stdout, "an object released by the exception");
+        assertRegex("\nrv:-4:NEG:", "\n" + r.stdout, "an exception from a call given a local by reference");
+        assertRegex("\nrv:-5:NEG:", "\n" + r.stdout, "an exception from a call given a boxed float");
+        assertRegex("\nfl:1:[0-9]+:", "\n" + r.stdout, "flat(): a normal return");
+        assertRegex("\nfl:-6:NEG:~fd\n", "\n" + r.stdout, "flat(): an exception from temporaries");
+        assertRegex("\nfl:-7:NEG:~fd\n", "\n" + r.stdout, "flat(): an exception from a call given a local by "
+            "reference");
+        assertRegex("\nfl:-8:NEG:~fd\n", "\n" + r.stdout, "flat(): an exception from a call given a boxed float");
+        assertRegex("\nfl:-20:-?[0-9]+:~fd\n", "\n" + r.stdout, "flat(): a return");
+        return r.stdout;
+    }
+
+    #! runs the script with \a command and returns its result; the run must succeed
+    private hash<ExecModeHarness::ModeRunResult> run(string command) {
+        TmpFile tmp(NOTHING, ".qr");
+        tmp.file.write(getCode());
+        tmp.file.close();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s %s", JitEnv, command,
+            tmp.path));
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, command + ": " + r.stderr.substr(-2000));
+        # nothing but the statistics of QORE_IR_OPT_STATS
+        assertEq((), (select r.stderr.split("\n"), $1 && $1 !~ /^IR-OPT/), command);
+        return r;
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! Returns a script whose functions big() and flat() exit from statements of several kinds
+    /** Statement \c i exits when \c n + \c i is 0 (see Args); ten locals whose references are taken stay on the
+        runtime stack.  big() has \c on_exit, \c on_error and \c on_success handlers that use its locals; flat() has
+        none
+    */
+    private static string getCode() {
+        string code = "%modern
+string log;
+
+class D {
+    private { string n; }
+    constructor(string n) { self.n = n; }
+    destructor() { log += \"~\" + n; }
+    string get() { return n; }
+}
+
+int sub may_throw(int i) { if (!i) { throw \"NEG\", \"zero\"; } return i + 1; }
+sub touch(reference<auto> z) {}
+sub add_ref(reference<auto> z, int i) { z += may_throw(i); }
+int sub fl(auto f, int i) { return may_throw(i) + int(f) % 7; }
+
+string sub big(int n) {
+    auto r = 0;
+    string s = \"\";
+    on_exit { log += \"X\" + (r % 97); }
+    on_error { log += \"E\"; }
+    on_success { log += \"S\"; }
+";
+        for (int i = 0; i < 10; ++i) {
+            code += sprintf("    auto l%d = 0; touch(\\l%d);\n", i, i);
+        }
+        for (int i = 0; i < Stmts; ++i) {
+            switch (i % 6) {
+                case 0:
+                    code += sprintf("    l%d += may_throw(n + %d) + (\"x\" + string(r) + s).size(); r += l%d;\n",
+                        i % 10, i, i % 10);
+                    break;
+                case 1:
+                    code += sprintf("    {
+        D d = new D(\"d%d\");
+        r += may_throw(n + %d) + (d.get() + \"y\" + string(r)).size();
+    }
+", i, i);
+                    break;
+                case 2:
+                    code += sprintf("    try {
+        r += may_throw(n + %d) + (\"z\" + string(r)).size();
+    } catch (hash<ExceptionInfo> ex) {
+        auto c%d = ex.err + string(r);
+        D h%d = new D(\"h%d\");
+        on_exit { log += \"c%d\"; }
+        if (%d %% 12 == 8) {
+            log += \"r%d\";
+            rethrow;
+        }
+        r += c%d.size() + h%d.get().size();
+    }
+", i, i, i, i, i, i, i, i, i);
+                    break;
+                case 3:
+                    code += sprintf("    {
+        D o = new D(\"o%d\");
+        on_exit { log += \"o%d\"; }
+        if (!(n + %d)) {
+            return \"ret%d:\" + string(r) + o.get();
+        }
+        r += (\"w\" + string(r)).size();
+    }
+", i, i, i, i);
+                    break;
+                case 4:
+                    code += sprintf("    add_ref(\\l%d, n + %d); r += l%d + (\"v\" + string(r)).size();\n", i % 10, i,
+                        i % 10);
+                    break;
+                case 5:
+                    code += sprintf("    {
+        float f = r * 1.5;
+        r += fl(f + %d.25, n + %d);
+    }
+", i, i);
+                    break;
+            }
+        }
+        code += "    s = sprintf(\"%d\", r);
+    return s;
+}
+
+auto sub flat(int n) {
+    auto r = 0;
+    D fd = new D(\"fd\");
+";
+        for (int i = 0; i < 10; ++i) {
+            code += sprintf("    auto l%d = 0; touch(\\l%d);\n", i, i);
+        }
+        for (int i = 0; i < FlatStmts; ++i) {
+            if (i == FlatReturn) {
+                code += sprintf("    if (!(n + %d)) {
+        return r + (\"t\" + string(r)).size();
+    }
+", i);
+            }
+            switch (i % 3) {
+                case 0:
+                    code += sprintf("    l%d += may_throw(n + %d) + (\"x\" + string(r)).size(); r += l%d;\n",
+                        i % 10, i, i % 10);
+                    break;
+                case 1:
+                    code += sprintf("    add_ref(\\l%d, n + %d); r += l%d + (\"v\" + string(r)).size();\n", i % 10, i,
+                        i % 10);
+                    break;
+                case 2:
+                    code += sprintf("    {
+        float f = r * 1.5;
+        r += fl(f + %d.25, n + %d) + (\"u\" + string(r)).size();
+    }
+", i, i);
+                    break;
+            }
+        }
+        code += "    return r;
+}
+
+foreach int c in (" + (map string($1), Args).join(", ") + ") {
+    log = \"\";
+    try {
+        printf(\"rv:%d:%s:%s\\n\", c, big(c), log);
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"rv:%d:%s:%s\\n\", c, ex.err, log);
+    }
+    log = \"\";
+    try {
+        auto v = flat(c);
+        printf(\"fl:%d:%y:%s\\n\", c, v, log);
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"fl:%d:%s:%s\\n\", c, ex.err, log);
+    }
+}
+";
+        return code;
+    }
+}

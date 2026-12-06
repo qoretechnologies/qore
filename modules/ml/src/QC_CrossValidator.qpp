@@ -46,7 +46,7 @@ list<hash<CrossValidationFold>> folds = cv.split(100);
 # ... 5 folds total, each sample appears in exactly one test set
     @endcode
 */
-qclass CrossValidator [arg=QoreCrossValidator* cv; ns=Qore::ML; flags=final];
+qclass CrossValidator [arg=QoreCrossValidator* cv; ns=Qore::ML; flags=final,noQoreValues];
 
 //! Creates a CrossValidator instance
 /** @param options a hash with the following keys:

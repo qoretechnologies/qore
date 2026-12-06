@@ -27117,15 +27117,20 @@ static AOTLinkConfig loadAOTLinkConfig() {
     }
 
     // never on a standard descriptor number (qore#8540)
-    std::string contents;
-    if (!qore_read_file_internal(conf_path.c_str(), contents)) {
+    std::string text;
+    if (!qore_read_file_internal(conf_path.c_str(), text)) {
         printd(2, "AOT: link config not found at '%s' — using defaults\n", conf_path.c_str());
         return config;
     }
-    std::istringstream f(contents);
 
-    std::string line;
-    while (std::getline(f, line)) {
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t end = text.find('\n', pos);
+        if (end == std::string::npos) {
+            end = text.size();
+        }
+        std::string line = text.substr(pos, end - pos);
+        pos = end + 1;
         if (line.empty() || line[0] == '#') {
             continue;
         }

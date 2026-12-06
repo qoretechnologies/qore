@@ -6387,6 +6387,7 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
             "made";
         return false;
     }
+    made_cleanup_frame = MadeCleanupFrame();
     cleanup_frame_slots.clear();
     cleanup_frame_index.clear();
     // the reload chain slots are the first slots of the frame, at the indexes that the tables of the flushes give
@@ -6463,36 +6464,7 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
     // replaced; it does constant work for each slot and each use.
     const size_t count = cleanup_frame_slots.size();
     llvm::BasicBlock& entry = llvm_func->getEntryBlock();
-    // the frame: a call of qore.frame.new, which lowerCleanupFrames() makes an alloca after the optimization, so that
-    // the optimizer does not walk the users of the frame as those of an alloca (qore#8380), or the alloca itself
-    // with QORE_JIT_DISABLE_FRAME_INTRINSIC (for diagnosis only)
-    llvm::Instruction* base = frame;
-    if (!QORE_ENV_IS_SET("QORE_JIT_DISABLE_FRAME_INTRINSIC")) {
-        llvm::CallInst* call = llvm::CallInst::Create(getCleanupFrameFunction(*llvm_func->getParent()),
-            {llvm::ConstantInt::get(i64_type, count)});
-#if LLVM_VERSION_MAJOR >= 19
-        call->insertBefore(entry, entry.begin());
-#else
-        call->insertBefore(&entry.front());
-#endif
-        // what an alloca of the slots gives the optimizer: an address that is not null and aligned, whose slots can
-        // be read anywhere (speculatively too); not noalias, which gave the same code at a higher compile cost
-        call->addRetAttr(llvm::Attribute::NonNull);
-        call->addRetAttr(llvm::Attribute::getWithAlignment(ctx, llvm::Align(8)));
-        call->addRetAttr(llvm::Attribute::getWithDereferenceableBytes(ctx, count * 8));
-        frame->replaceAllUsesWith(call);
-        call->takeName(frame);
-        frame->eraseFromParent();
-        frame = nullptr;
-        base = call;
-    } else {
-#if LLVM_VERSION_MAJOR >= 19
-        frame->moveBefore(entry, entry.begin());
-#else
-        frame->moveBefore(&entry.front());
-#endif
-        frame->setOperand(0, llvm::ConstantInt::get(i64_type, count));
-    }
+    llvm::Instruction* base = makeCleanupFrameBase(llvm_func, frame, count);
     llvm::IRBuilder<> ab(entry.getContext());
     ab.SetInsertPoint(base->getNextNode());
     std::unordered_map<const llvm::Value*, uint32_t> replaced;
@@ -6505,19 +6477,20 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
     }
     llvm::CallInst* clear = ab.CreateMemSet(base, llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx), 0), count * 8,
         llvm::Align(8));
+    made_cleanup_frame.base = base;
+    made_cleanup_frame.clear = clear;
+    made_cleanup_frame.slots = count;
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
         // the users of the frame that the optimizer sees (each slot address, the memset and each helper call given
         // the frame) and the uses of the slot addresses: LLVM's function passes walk these, and the compile cost of a
-        // function grows with them (qore#8317)
+        // function grows with them (qore#8317); printed with the slots of the merged exit (finalizeExitFrameSlots())
         size_t slot_uses = 0;
         for (const auto& [addr, index] : replaced) {
             (void)index;
             slot_uses += addr->getNumUses();
         }
-        // frame=intrinsic: the users are those of the call of qore.frame.new, and the optimizer sees no alloca of the
-        // frame (qore#8380); frame=alloca: they are those of the alloca
-        fprintf(stderr, "%s: cleanup-frame function=%s slots=%zu frame-users=%u slot-uses=%zu frame=%s\n",
-            llvmStatsPrefix(), fn_name.c_str(), count, base->getNumUses(), slot_uses, frame ? "alloca" : "intrinsic");
+        made_cleanup_frame.frame_users = base->getNumUses();
+        made_cleanup_frame.slot_uses = slot_uses;
     }
     // erased once nothing is inserted before them anymore (the insertion point can be one of them)
     for (llvm::Value* slot : cleanup_frame_slots) {
@@ -6525,6 +6498,71 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
     }
     cleanup_frame_slots.clear();
     cleanup_frame_index.clear();
+    removeClearedSlotStores(entry, base, clear, replaced, count);
+    return true;
+}
+
+// documented in QoreIRToLLVM.h
+llvm::Instruction* QoreIRToLLVM::makeCleanupFrameBase(llvm::Function* llvm_func, llvm::AllocaInst* frame,
+        size_t count) {
+    assert(frame && frame->getFunction() == llvm_func);
+    llvm::BasicBlock& entry = llvm_func->getEntryBlock();
+    // the frame: a call of qore.frame.new, which lowerCleanupFrames() makes an alloca after the optimization, so that
+    // the optimizer does not walk the users of the frame as those of an alloca (qore#8380), or the alloca itself
+    // with QORE_JIT_DISABLE_FRAME_INTRINSIC (for diagnosis only)
+    if (!QORE_ENV_IS_SET("QORE_JIT_DISABLE_FRAME_INTRINSIC")) {
+        llvm::CallInst* call = llvm::CallInst::Create(getCleanupFrameFunction(*llvm_func->getParent()),
+            {llvm::ConstantInt::get(i64_type, count)});
+#if LLVM_VERSION_MAJOR >= 19
+        call->insertBefore(entry, entry.begin());
+#else
+        call->insertBefore(&entry.front());
+#endif
+        // what an alloca of the slots gives the optimizer: an address that is not null and aligned, whose slots can
+        // be read anywhere (speculatively too); not noalias, which gave the same code at a higher compile cost
+        call->addRetAttr(llvm::Attribute::NonNull);
+        call->addRetAttr(llvm::Attribute::getWithAlignment(ctx, llvm::Align(8)));
+        setCleanupFrameSize(call, nullptr, count);
+        frame->replaceAllUsesWith(call);
+        call->takeName(frame);
+        frame->eraseFromParent();
+        return call;
+    }
+#if LLVM_VERSION_MAJOR >= 19
+    frame->moveBefore(entry, entry.begin());
+#else
+    frame->moveBefore(&entry.front());
+#endif
+    setCleanupFrameSize(frame, nullptr, count);
+    return frame;
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::setCleanupFrameSize(llvm::Instruction* base, llvm::CallInst* clear, size_t count) {
+    if (auto* call = llvm::dyn_cast<llvm::CallInst>(base)) {
+        call->setArgOperand(0, llvm::ConstantInt::get(i64_type, count));
+        call->removeRetAttr(llvm::Attribute::Dereferenceable);
+        call->addRetAttr(llvm::Attribute::getWithDereferenceableBytes(ctx, count * 8));
+    } else {
+        llvm::cast<llvm::AllocaInst>(base)->setOperand(0, llvm::ConstantInt::get(i64_type, count));
+    }
+    if (clear) {
+        assert(clear->getArgOperand(0) == base);
+        clear->setArgOperand(2, llvm::ConstantInt::get(i64_type, count * 8));
+    }
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::removeClearedSlotStores(llvm::BasicBlock& entry, llvm::Instruction* base, llvm::CallInst* clear,
+        const std::unordered_map<const llvm::Value*, uint32_t>& slots, size_t count) {
+    // the address of a slot of the frame, of slots or not: a constant GEP of the frame
+    auto isSlotAddress = [base, &slots](const llvm::Value* v) -> bool {
+        if (slots.count(v)) {
+            return true;
+        }
+        auto* gep = llvm::dyn_cast<llvm::GetElementPtrInst>(v);
+        return gep && gep->getPointerOperand() == base;
+    };
     // The stores in the entry block after the memset that clear a slot before anything else uses it are those of the
     // memset.  The scan stops at the first call that is given the frame or one of its slots, which could write any
     // slot, and at the first use of the address of a slot by anything but a load or a store to it.
@@ -6533,16 +6571,15 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
     for (auto i = std::next(clear->getIterator()), e = entry.end(); i != e; ++i) {
         llvm::Instruction& inst = *i;
         if (auto* store = llvm::dyn_cast<llvm::StoreInst>(&inst)) {
-            auto it = replaced.find(store->getPointerOperand());
-            if (it != replaced.end() && !touched[it->second] && !store->isVolatile()) {
+            auto it = slots.find(store->getPointerOperand());
+            if (it != slots.end() && !touched[it->second] && !store->isVolatile()) {
                 touched[it->second] = true;
                 if (auto* value = llvm::dyn_cast<llvm::Constant>(store->getValueOperand());
                         value && value->isNullValue()) {
                     dead.push_back(store);
                 }
                 // the value stored can be the address of a slot too
-                auto value_it = replaced.find(store->getValueOperand());
-                if (value_it != replaced.end()) {
+                if (isSlotAddress(store->getValueOperand())) {
                     break;
                 }
                 continue;
@@ -6551,7 +6588,7 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
         if (llvm::isa<llvm::CallBase>(&inst)) {
             bool frame_arg = false;
             for (llvm::Value* arg : llvm::cast<llvm::CallBase>(&inst)->args()) {
-                if (arg == base || replaced.count(arg)) {
+                if (arg == base || isSlotAddress(arg)) {
                     frame_arg = true;
                     break;
                 }
@@ -6563,11 +6600,11 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
         }
         bool stop = false;
         for (llvm::Value* op : inst.operands()) {
-            auto it = replaced.find(op);
-            if (it != replaced.end()) {
+            auto it = slots.find(op);
+            if (it != slots.end()) {
                 touched[it->second] = true;
                 // a slot whose address is taken by anything but a load is no longer known to hold zero
-                if (!llvm::isa<llvm::LoadInst>(&inst) && !replaced.count(&inst)) {
+                if (!llvm::isa<llvm::LoadInst>(&inst) && !slots.count(&inst)) {
                     stop = true;
                 }
             }
@@ -6579,7 +6616,129 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
     for (llvm::Instruction* inst : dead) {
         inst->eraseFromParent();
     }
-    return true;
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::exitEdges() const {
+    size_t edges = 0;
+    for (llvm::BasicBlock* head : {error_return_block, exception_exit_tail, return_tail, function_common_cleanup}) {
+        if (head) {
+            edges += static_cast<size_t>(std::distance(llvm::pred_begin(head), llvm::pred_end(head)));
+        }
+    }
+    return edges;
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::finalizeExitFrameSlots(llvm::Function* llvm_func, const std::string& fn_name) {
+    MadeCleanupFrame made = made_cleanup_frame;
+    made_cleanup_frame = MadeCleanupFrame();
+    const size_t edges = exitEdges();
+    const size_t limit = getExitFrameSlotEdges();
+    // the allocas that the blocks reachable from the heads of the merged exit load, in the order of the walk
+    std::vector<llvm::AllocaInst*> moved;
+    if (limit && edges > limit) {
+        std::unordered_set<const llvm::BasicBlock*> seen;
+        std::unordered_set<const llvm::AllocaInst*> found;
+        std::vector<llvm::BasicBlock*> work;
+        for (llvm::BasicBlock* head : {function_common_cleanup, return_tail, exception_exit_tail,
+                error_return_block}) {
+            if (head && seen.insert(head).second) {
+                assert(head->getParent() == llvm_func);
+                work.push_back(head);
+            }
+        }
+        // depth first, with the successors of a block in their order
+        size_t scanned = 0;
+        bool cancelled = false;
+        while (!work.empty() && !cancelled) {
+            llvm::BasicBlock* bb = work.back();
+            work.pop_back();
+            for (llvm::Instruction& inst : *bb) {
+                if (!(++scanned % 1000) && qore_check_cancel(nullptr, "LLVM exit frame slots")) {
+                    cancelled = true;
+                    break;
+                }
+                auto* load = llvm::dyn_cast<llvm::LoadInst>(&inst);
+                if (!load) {
+                    continue;
+                }
+                auto* alloca = llvm::dyn_cast<llvm::AllocaInst>(load->getPointerOperand());
+                if (!alloca || alloca == made.base || !isCleanupFrameSlotCandidate(alloca)
+                        || alloca->getFunction() != llvm_func || !found.insert(alloca).second) {
+                    continue;
+                }
+                moved.push_back(alloca);
+            }
+            llvm::Instruction* term = qoreGetTerminator(*bb);
+            for (unsigned i = term ? term->getNumSuccessors() : 0; i > 0; --i) {
+                llvm::BasicBlock* succ = term->getSuccessor(i - 1);
+                if (seen.insert(succ).second) {
+                    work.push_back(succ);
+                }
+            }
+        }
+        if (cancelled) {
+            // nothing moved: the allocas stay, which is correct
+            moved.clear();
+        }
+    }
+
+    if (!moved.empty()) {
+        llvm::BasicBlock& entry = llvm_func->getEntryBlock();
+        const size_t total = made.slots + moved.size();
+        if (made.base) {
+            setCleanupFrameSize(made.base, made.clear, total);
+        } else {
+            // a frame of these slots only, for a function that has none
+            llvm::AllocaInst* frame = getCleanupFrame(llvm_func);
+            cleanup_frame = nullptr;
+            made.base = makeCleanupFrameBase(llvm_func, frame, total);
+            llvm::IRBuilder<> fb(made.base->getNextNode());
+            made.clear = fb.CreateMemSet(made.base, llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx), 0),
+                total * 8, llvm::Align(8));
+            ++made.frame_users;
+        }
+        // the addresses of the slots after those of the others, before the memset, which precedes every other use;
+        // this loop is not cancellable: it does constant work for each slot and each use
+        llvm::IRBuilder<> ab(made.clear);
+        std::unordered_map<const llvm::Value*, uint32_t> replaced;
+        replaced.reserve(moved.size());
+        for (size_t i = 0; i < moved.size(); ++i) {
+            llvm::AllocaInst* alloca = moved[i];
+            // lifetime markers are for allocas only
+            std::vector<llvm::Instruction*> markers;
+            for (llvm::User* user : alloca->users()) {
+                if (auto* intrinsic = llvm::dyn_cast<llvm::IntrinsicInst>(user);
+                        intrinsic && intrinsic->isLifetimeStartOrEnd()) {
+                    markers.push_back(intrinsic);
+                }
+            }
+            for (llvm::Instruction* marker : markers) {
+                marker->eraseFromParent();
+            }
+            llvm::Value* addr = ab.CreateConstInBoundsGEP1_64(i64_type, made.base, made.slots + i,
+                alloca->getName());
+            alloca->replaceAllUsesWith(addr);
+            alloca->eraseFromParent();
+            replaced.emplace(addr, static_cast<uint32_t>(i));
+            made.slot_uses += addr->getNumUses();
+        }
+        made.frame_users += moved.size();
+        made.slots = total;
+        removeClearedSlotStores(entry, made.base, made.clear, replaced, moved.size());
+    }
+
+    if (made.base && QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
+        // frame=intrinsic: the users are those of the call of qore.frame.new, and the optimizer sees no alloca of the
+        // frame (qore#8380); frame=alloca: they are those of the alloca; exit-edges: the edges of the merged exit;
+        // exit-slots: the allocas that it reads made slots of the frame (qore#8382)
+        fprintf(stderr, "%s: cleanup-frame function=%s slots=%zu frame-users=%zu slot-uses=%zu frame=%s "
+            "exit-edges=%zu exit-slots=%zu\n", llvmStatsPrefix(), fn_name.c_str(), made.slots, made.frame_users,
+            made.slot_uses,
+            llvm::isa<llvm::AllocaInst>(made.base) ? "alloca" : "intrinsic", edges, moved.size());
+    }
+    return moved.size();
 }
 
 void QoreIRToLLVM::syncLocalsToRuntimeForHandlers(llvm::Module& module) {
@@ -7977,6 +8136,14 @@ size_t QoreIRToLLVM::getTempCodeBudget() {
         return qore_jit_size_setting("QORE_JIT_TEMP_CODE_BUDGET", DefaultTempCodeBudget);
     });
     return budget_setting.get();
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::getExitFrameSlotEdges() {
+    static constinit QoreLazyValue<size_t> edges_setting([]() -> size_t {
+        return qore_jit_size_setting("QORE_JIT_EXIT_FRAME_SLOT_EDGES", DefaultExitFrameSlotEdges);
+    });
+    return edges_setting.get();
 }
 
 // documented in QoreIRToLLVM.h
@@ -24194,6 +24361,141 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             bool may_hold_temp = (self_incoming || is_loop_header) ? phi_may_hold_temporary(phi) : false;
             qv_phis.push_back({phi, base_temps, self_incoming, is_loop_header, may_hold_temp});
         }
+        // Borrowing Phis (#5578): a Phi whose every incoming value is a value borrowed from a variable that keeps it
+        // to the Phi's last use, a constant, or another borrowing Phi, and that no call takes as its argument, is
+        // neither consumable nor owning: it gets no cleanup slot and is a plain LLVM PHI of the borrowed values, as
+        // the receiver of a.m() is the borrowed read itself.  Otherwise each evaluation of (c ? a : b).m() took a
+        // reference to the Phi's value in its slot and released it at the next evaluation.  A read is borrowed
+        // until its last use (borrowed_read) when it is:
+        // - a plain local read (qore_ir_is_plain_local_read()): not closure-bound (a closure called in the statement
+        //   can assign it) nor top-level, and not of a reference type; a read through a reference that the local
+        //   holds owns its value in its read slot (reference_read_slots)
+        // - not overwritten before its last use (overwritten_local_reads): a write between the read and a use of the
+        //   Phi (o.m(o = new T())) gives the read a reference of its own, as the analysis counts a use of a Phi as a
+        //   use of the reads that it can be, and in a function that creates a reference (\x) it counts every call as
+        //   a write to every variable
+        // - not of a weak-assigned local nor of an IR-only foreach element local: the hold of a weak reference's
+        //   object for the call (weak_receiver_holds) is set up only when the read itself is the receiver
+        //   (receiver_value_ids), which is the Phi here
+        // A Phi with a use that consumes or releases its value (a call argument, CopyCallArg, Decref, directly or
+        // through a guard), a loop header's Phi and a Phi among its own incoming values keep their classification,
+        // and so does a Phi used by a Phi that is not borrowing (pruned below), so that the outer Phi of
+        // g(x ? f() : (y ? a : b)) stays consumable (qore#8312) and releases the value of f() when g() returns.
+        // A function with opaque AST local access, whose writes the analysis cannot see, has no borrowing Phis.
+        std::unordered_set<uint32_t> borrowing_phis;
+        if (!func.has_opaque_ast_local_access && !QORE_ENV_IS_SET("QORE_DISABLE_JIT_BORROWING_PHIS")) {
+            // the values that a use consumes or releases, and the guards that forward a value to such a use
+            std::unordered_set<uint32_t> consumed_values;
+            std::vector<std::pair<uint32_t, uint32_t>> guard_forwards;
+            for (const auto& block : func.blocks) {
+                for (const auto& inst_ptr : block->instructions) {
+                    const QoreIRInstruction* inst = inst_ptr.get();
+                    switch (inst->opcode) {
+                        case QoreIROpcode::CopyCallArg:
+                        case QoreIROpcode::Decref:
+                        case QoreIROpcode::DecrefNoThrow:
+                            for (const auto& op : inst->operands) {
+                                consumed_values.insert(op.id);
+                            }
+                            continue;
+                        case QoreIROpcode::GuardType:
+                        case QoreIROpcode::GuardNotNothing:
+                            if (!inst->operands.empty() && inst->result.isValid()) {
+                                guard_forwards.emplace_back(inst->result.id, inst->operands[0].id);
+                            }
+                            continue;
+                        default:
+                            break;
+                    }
+                    int arg_start = qore_ir_call_arg_start(inst);
+                    if (arg_start >= 0) {
+                        for (size_t i = static_cast<size_t>(arg_start); i < inst->operands.size(); ++i) {
+                            consumed_values.insert(inst->operands[i].id);
+                        }
+                    }
+                }
+            }
+            for (bool fwd_changed = true; fwd_changed;) {
+                fwd_changed = false;
+                for (const auto& [guard_id, source_id] : guard_forwards) {
+                    if (consumed_values.count(guard_id) && consumed_values.insert(source_id).second) {
+                        fwd_changed = true;
+                    }
+                }
+            }
+            auto borrowed_read = [&](uint32_t id) -> bool {
+                auto def_it = value_definitions.find(id);
+                if (def_it == value_definitions.end() || !def_it->second) {
+                    return false;
+                }
+                const QoreIRInstruction* def = def_it->second;
+                switch (def->opcode) {
+                    case QoreIROpcode::ConstBool:
+                    case QoreIROpcode::ConstDate:
+                    case QoreIROpcode::ConstEnum:
+                    case QoreIROpcode::ConstFloat:
+                    case QoreIROpcode::ConstInt:
+                    case QoreIROpcode::ConstNothing:
+                    case QoreIROpcode::ConstNull:
+                    case QoreIROpcode::ConstString:
+                    case QoreIROpcode::LoadConstant:
+                        return true;
+                    case QoreIROpcode::LoadLocal: {
+                        const auto* load = static_cast<const QoreIRLocalInstruction*>(def);
+                        if (!qore_ir_is_plain_local_read(*load) || load->local->isWeakAssigned()
+                                || overwritten_local_reads.count(id)) {
+                            return false;
+                        }
+                        const void* key = reinterpret_cast<const void*>(load->local);
+                        return !weak_assigned_locals.count(key) && !ir_only_element_locals.count(key);
+                    }
+                    default:
+                        return false;
+                }
+            };
+            // least fixed point: a Phi qualifies when every non-self incoming value is a borrowed read or a
+            // borrowing Phi
+            for (bool b_changed = true; b_changed;) {
+                b_changed = false;
+                for (const PhiClassInfo& info : qv_phis) {
+                    uint32_t id = info.phi->result.id;
+                    if (info.self_incoming || info.is_loop_header || borrowing_phis.count(id)
+                            || consumed_values.count(id)) {
+                        continue;
+                    }
+                    bool all_borrowed = true;
+                    for (const auto& inc : info.phi->incoming) {
+                        if (!borrowing_phis.count(inc.value.id) && !borrowed_read(inc.value.id)) {
+                            all_borrowed = false;
+                            break;
+                        }
+                    }
+                    if (all_borrowed) {
+                        borrowing_phis.insert(id);
+                        b_changed = true;
+                    }
+                }
+            }
+            // a borrowing Phi that is an incoming value of a Phi keeps its classification unless that Phi borrows too
+            for (bool p_changed = true; p_changed;) {
+                p_changed = false;
+                for (auto it = borrowing_phis.begin(); it != borrowing_phis.end();) {
+                    auto uses_it = phi_uses.find(*it);
+                    bool keep = true;
+                    if (uses_it != phi_uses.end() && uses_it->second) {
+                        auto user_it = phi_users.find(*it);
+                        keep = uses_it->second == 1 && user_it != phi_users.end()
+                            && borrowing_phis.count(user_it->second);
+                    }
+                    if (keep) {
+                        ++it;
+                    } else {
+                        it = borrowing_phis.erase(it);
+                        p_changed = true;
+                    }
+                }
+            }
+        }
         // Seed owning_phis with loop-header and self-incoming Phis that can hold a temporary (qore#5883):
         // - a loop header's Phi that can hold a temporary owns its value, which the loop otherwise released under it
         // - a Phi among its own incoming values that holds no temporary borrows its value, as it always did
@@ -24209,7 +24511,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             changed = false;
             for (const PhiClassInfo& info : qv_phis) {
                 uint32_t id = info.phi->result.id;
-                if (!info.base_temps || consumable_phis.count(id)) {
+                // a borrowing Phi takes no reference to its values (see borrowing_phis)
+                if (!info.base_temps || consumable_phis.count(id) || borrowing_phis.count(id)) {
                     continue;
                 }
                 if (info.self_incoming && !info.may_hold_temp) {
@@ -24246,7 +24549,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             for (const PhiClassInfo& info : qv_phis) {
                 const QoreIRPhiInstruction* phi = info.phi;
                 if (consumable_phis.count(phi->result.id) || owning_phis.count(phi->result.id)
-                        || !single_use_phi_incoming.count(phi->result.id)) {
+                        || borrowing_phis.count(phi->result.id) || !single_use_phi_incoming.count(phi->result.id)) {
                     continue;
                 }
                 auto user_it = phi_users.find(phi->result.id);
@@ -25825,6 +26128,11 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // drop the loads that read only the zero of a cleared slot with the releases of their values, and the stores
     // that no load reads, before LLVM promotes the slots (qore#8317)
     simplifyLocalSlots(llvm_func);
+
+    // the allocas that a merged exit of many edges reads are slots of the cleanup frame, which the optimizer does not
+    // promote into PHI nodes of an incoming value for each edge (qore#8382); after the slot simplification, whose
+    // work on them stays, in every mode
+    finalizeExitFrameSlots(llvm_func, fn_name);
 
     if (!checkNoAotExecutableExprFallback(llvm_func, error)) {
         return false;

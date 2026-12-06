@@ -33,6 +33,7 @@
 #include "qore/intern/QC_LazySharedValue.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 //! A value that trusted code shares with every caller and that is built the first time that a caller needs it, as trusted code
 /** A LazySharedValue replaces the lazy initialization of process-wide state (\c "static *T v; ... v ?? (v = build())")
@@ -160,7 +161,93 @@ LazySharedValue::copy() {
     @note see the class description for the lock order of the wait
 */
 auto LazySharedValue::get(timeout timeout_ms = 0) [flags=NAMED_ARGS] {
-    return v->get(timeout_ms, xsink);
+    ValueHolder rv(v->get(timeout_ms, xsink), xsink);
+    // a value built after a process-wide registration accepted the object is marked as registered when it is handed
+    // out, as the graph of the registration would have been (qore#7882)
+    if (!*xsink && qore_registered_object_hand_out(self, *rv, xsink)) {
+        return QoreValue();
+    }
+    return *xsink ? QoreValue() : rv.release();
+}
+
+//! Sets the classes whose objects the process-shared commit of the value freezes
+/** An opt-in for a lazy value that publishes a model of objects to every caller: when a process-shared value (see
+    isProcessShared()) is built, the value is published with
+    @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()" before it is stored:
+    it is registered process-wide, and every object of these classes that it reaches is marked as shared, so that
+    restricted code cannot change, delete, copy or serialize it (see @ref sandbox_published_objects).  The publication
+    is the trusted build's, whoever calls get() first: the admission of the calling code does not apply to it, but the
+    value is checked as for a publication (an object or callback that records the provenance of a sandbox, of a class
+    that sandboxed code declared, or with origin restrictions is refused), and it waits for no lock.  If the
+    publication is refused, nothing is stored: the value stays unbuilt, the caller of get() that built it gets the
+    exception (\c SANDBOX-REGISTRATION-ERROR, or \c SANDBOX-REGISTRATION-BUSY for a lock that another thread held),
+    and the next caller builds it again.
+
+    The value of a private object (see isProcessShared()) is built as before and never frozen.
+
+    The classes are set once, by the code that creates the value, before it is handed out: a second call raises an
+    exception; for a value that code which no sandbox governs created, code that a sandbox governs cannot set them,
+    and for a value that code which a sandbox governs created, only the code of the same %Program can.  When the value
+    of code that a sandbox governs is published, only the objects that its sandbox created detached (in its build or
+    in SandboxManager::callDetached()) are frozen: an object of the host, or one that another tenant's sandbox created
+    detached, that the value holds is registered, but not frozen.  The selection is governed also when the value's
+    builder is the code of a sandbox (a closure or call reference that code which a sandbox governs created, or a
+    function of a sandboxed %Program), whoever creates the value; when code that no sandbox governs creates such a
+    value, its build is not a detached call, so an object that the builder creates keeps the sandbox's provenance and
+    the value is refused (\c SHARED-INIT-ERROR), and an object of the host that the builder returns is registered, but
+    not frozen.  The sandbox of the builder decides which detached objects are its own: the one that the builder
+    records (a closure or call reference that code which the sandbox governs created), else the one that governs the
+    code of the sandboxed %Program whose code the builder runs (also a builder created in a detached call).  An
+    object that that sandbox or a sandbox nested in it created detached is frozen; one that another tenant's sandbox
+    created is registered, but not frozen; and the commit is refused (\c SANDBOX-REGISTRATION-ERROR) if the value
+    holds a detached object of a selected class whose creator cannot be compared with the builder's sandbox: no
+    recorded creator, no sandbox that can be resolved for the builder (a failed allocation, or a sandboxed %Program
+    that no sandbox manager governs), or a creator that shares only some of its sandboxes, also one whose sandbox the
+    builder's sandbox is nested in.
+
+    @param class_paths the classes whose objects are frozen, as class names or namespace paths resolved in the
+    calling code's %Program; an empty list turns the publication off (the value is stored as without this call);
+    classes are compared by class ID (see
+    @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()")
+
+    @throw UNKNOWN-CLASS a class path cannot be resolved
+    @throw SANDBOX-REGISTRATION-ERROR the calling code is restricted or acts for restricted code, or a sandbox with an
+    isolation domain governs it, or a sandbox governs it and code that no sandbox governs created the value, or code
+    of another %Program than the one whose code created the value in a sandbox calls it
+    @throw LAZYSHAREDVALUE-PUBLICATION-ERROR the classes are already set, or the value is built or being built: the
+    classes are set once, before the first build
+
+    @par Example:
+    @code{.py}
+class MySchema {
+    private:internal {
+        static LazySharedValue schema = MySchema::makeSchema();
+    }
+
+    private:internal static LazySharedValue makeSchema() {
+        LazySharedValue rv(\MySchema::load());
+        rv.setPublicationClasses(("MySchemaNode",));
+        return rv;
+    }
+}
+    @endcode
+
+    @since %Qore 3.0
+*/
+nothing LazySharedValue::setPublicationClasses(list<string> class_paths) {
+    // the admission of a publication: not for restricted code or code under an isolation domain (qore#6945)
+    if (!qore_process_wide_registration_of_allowed(nullptr, 0)) {
+        xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that is restricted or acts for restricted code, or "
+            "that a sandbox with an isolation domain governs, cannot set the publication classes of a lazy shared "
+            "value: its value is shared by the code of every Program in the process");
+        return QoreValue();
+    }
+    std::vector<qore_classid_t> cids;
+    if (qore_resolve_publication_classes(class_paths, cids, xsink)) {
+        return QoreValue();
+    }
+    v->setPublicationClasses(cids, xsink);
+    return QoreValue();
 }
 
 //! Returns @ref True if the value is built as trusted code for every caller, @ref False for a private value

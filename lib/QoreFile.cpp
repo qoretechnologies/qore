@@ -3052,6 +3052,11 @@ void qore_file_ops::setEventQueueImpl(QoreFile* b, ExceptionSink* xsink, Queue* 
     b->priv->setEventQueue(xsink, q, arg, with_data);
 }
 
+int qore_file_ops::setEventQueueMarkedImpl(QoreFile* b, ExceptionSink* xsink, Queue* q, QoreValue arg,
+        bool with_data, const QoreObject* parent, bool was_registered) {
+    return b->priv->setEventQueue(xsink, q, arg, with_data, parent, was_registered);
+}
+
 void qore_file_ops::cleanupImpl(QoreFile* b, ExceptionSink* xsink) {
     b->priv->cleanup(xsink);
 }
@@ -3131,25 +3136,28 @@ void File::deref() {
 }
 
 QoreListNode* qore_qf_private::getValuesForCheck() {
-    // the values that the holders release on a failure path are released with this sink, while the lock is held
+    // the event argument and the event queue are read with the small lock that protects them, not with the file's lock,
+    // which a read can hold while it blocks (qore#7882); the values that the event queue holds, which only the file
+    // reaches, are given too (the queue's lock is taken after the small lock, and is held only briefly: a queue
+    // releases values with it released)
     ExceptionSink xs;
     ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
-    if (m.trylock()) {
-        return nullptr;
-    }
-    ON_BLOCK_EXIT_OBJ(m, &QoreThreadLock::unlock);
     try {
         ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
-        if (event_arg) {
-            rv->push(event_arg.refSelf(), nullptr);
-        }
-        // the values that the event queue holds, which the file's events are added to (the queue's lock is taken
-        // after the file's, as when an event is pushed)
-        if (event_queue) {
-            ReferenceHolder<QoreListNode> qv(qore_queue_check_values(event_queue), &xs);
-            if (!qv) {
-                return nullptr;
+        ReferenceHolder<QoreListNode> qv(&xs);
+        {
+            AutoLocker el(event_m);
+            if (event_arg) {
+                rv->push(event_arg.refSelf(), nullptr);
             }
+            if (event_queue) {
+                qv = qore_queue_check_values(event_queue);
+                if (!qv) {
+                    return nullptr;
+                }
+            }
+        }
+        if (qv) {
             ConstListIterator i(*qv);
             while (i.next()) {
                 rv->push(i.getReferencedValue(), nullptr);
@@ -3160,6 +3168,15 @@ QoreListNode* qore_qf_private::getValuesForCheck() {
         return nullptr;
     }
 }
+
+#ifdef DEBUG
+void qore_dbg_file_with_io_lock(File* f, const ResolvedCallReferenceNode* code, ExceptionSink* xsink) {
+    // the lock that a read holds while it blocks, held while the code runs (tests, qore#7882)
+    qore_qf_private* priv = qore_qf_private::get(*f);
+    AutoLocker al(priv->m);
+    code->execValue(nullptr, xsink).discard(xsink);
+}
+#endif
 
 QoreListNode* qore_file_check_values(AbstractPrivateData* pd) {
     return qore_qf_private::get(*static_cast<File*>(pd))->getValuesForCheck();

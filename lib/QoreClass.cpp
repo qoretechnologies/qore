@@ -9831,7 +9831,7 @@ DataRegistry& data_registry() {
 
 //! a child of fork() gets the lock of the registry free: it is taken when a class is published or completed, and
 //! its holders take the lock of the member additions (QFLR_CLASS_MEMBER_ADD) and leaf locks (qore#7702); never
-//! destroyed, like the registry whose lock it handles (qore#8450)
+//! destroyed, like the registry whose lock it handles (qore#8458)
 static QoreNeverDestroyed<QoreForkStdMutex> data_registry_fork_handler(data_registry().lck,
     QFLR_CLASS_DATA_REGISTRY, "class_data_registry");
 
