@@ -1636,11 +1636,6 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! Signaled with stop_m when a stop in progress has ended
         Condition stop_cond();
 
-        #! The threads that stop a listener whose accepts the async I/O controller stopped on its own (see
-        #! startControllerStop()); started only while the server is not stopping (under stop_m), and waited for by
-        #! runStop(), so that none outlives the server (qore#8666)
-        Counter controller_stop_threads();
-
         #! The maximum time that stop() waits for the requests in progress (the \c drain_timeout option)
         timeout drain_timeout = DefaultDrainTimeout;
         #! the longest timeout of a send or a read of the socket of an HTTP/1.x request (qore#7305)
@@ -1776,6 +1771,9 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! the test hook that a stop calls before it waits for the threads of startControllerStop() (see
         #! dbgSetControllerStopWaitHook())
         static *code<nothing(HttpServer, int)> dbg_controller_stop_wait_hook;
+        #! the test hook that a stop calls after it has waited for the threads of startControllerStop() (see
+        #! dbgSetControllerStopWaitedHook())
+        static *code<nothing(HttpServer, int)> dbg_controller_stop_waited_hook;
         #! The capability of the server's dispatch to make the raw request of a request current (qore#6843)
         /** Claimed by the initialization of the module; without it, no raw request is current, and stream requests are
             refused (see AbstractHttpRequestHandler::claimServerDispatch())
@@ -1829,13 +1827,19 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! protected by lm, which the stop itself does not hold (qore#7692)
         hash<string, Counter> stop_reserved = {};
 
+        #! The threads that stop a listener whose accepts the async I/O controller stopped on its own (see
+        #! startControllerStop()); started only while the server is not stopping (under stop_m), and waited for by
+        #! runStop(), so that none outlives the server (qore#8666)
+        Counter controller_stop_threads();
+
         #! The IDs of the listeners whose accepts the async I/O controller stopped on its own, which the server stops
         #! (see stopListenerStoppedByController()): listener ID -> True; protected by lm.  A later stop of such a
         #! listener by its ID returns without error (qore#8666)
         hash<string, bool> controller_stopped = {};
 
         #! The names and bind addresses of the listeners in #controller_stopped: a later stopListener() with one of them
-        #! returns without error, unless another listener has taken it since; protected by lm (qore#8666)
+        #! returns without error; an entry is removed when a listener is added with that name or bind address, which
+        #! then names the new listener; protected by lm (qore#8666)
         hash<string, bool> controller_stopped_binds = {};
 
         #! The IDs of the listeners whose stop has started (stopListenerAccepting()) and has not ended
@@ -2846,8 +2850,15 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # the listener drains its sessions with the controller when it stops (qore#7692)
         http_listener.setDrainController(asyncIo, drain_timeout);
 
-        listeners{lid} = http_listener;
-        nmap{lname} = lid;
+        {
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Gate lm_pin = lm;
+            AutoGate ag(lm_pin);
+            listeners{lid} = http_listener;
+            nmap{lname} = lid;
+            # the name now names this listener, not one that the async I/O controller stopped (qore#8666)
+            remove controller_stopped_binds{lname};
+        }
         # NOTE: QUIC listeners are not added to smap (bind-address map) because
         # they use UDP sockets with a different address format than TCP listeners.
         # Use getListeners() or nmap (by name) to find QUIC listeners.
@@ -3712,6 +3723,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 }
             }
             threads_pin.waitForZero();
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_controller_stop_waited_hook) {
+                try {
+                    dbg_controller_stop_waited_hook(self, threads_pin.getCount());
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }
         }
         # the global controller logs through this server's logger until the server has stopped
         on_exit restoreControllerLogger();
@@ -4210,6 +4227,30 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 "restricted process control";
         }
         dbg_controller_stop_wait_hook = hook;
+    }
+
+    #! Sets the test hook that a stop of a server calls after it has waited for the threads that stop the listeners
+    #! whose accepts the async I/O controller stopped; a debug build of the library only
+    /** For tests (qore#8666): the hook is called in the thread of the stop with the server and the number of such
+        threads that are still running, which is always 0.  It is process-wide (it is called for every server in the
+        process), so only trusted code with process control can set it, and the method exists only in a debug build of
+        the library
+
+        @param hook the hook, or @ref nothing to remove it; an exception that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetControllerStopWaitedHook(*code<nothing(HttpServer, int)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the controller stop waited hook of HTTP servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the controller stop waited hook of HTTP servers from a context "
+                "with restricted process control";
+        }
+        dbg_controller_stop_waited_hook = hook;
     }
     #! @endcond
 %endif
@@ -6060,6 +6101,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 effective_sock = sprintf("%s:%s", info.node ?? "*", port);
                 smap{effective_sock} = remove smap{sock};
             }
+            # the bind address and the name now name this listener, not one that the async I/O controller stopped
+            # (qore#8666)
+            remove controller_stopped_binds{sock};
+            remove controller_stopped_binds{effective_sock};
+            remove controller_stopped_binds{info.name};
 
             # Auto-create the paired QUIC listener and populate the per-listener
             # Alt-Svc entry BEFORE the TCP listener starts accepting connections.
