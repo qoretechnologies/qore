@@ -191,6 +191,8 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         @return a data provider object for the connection and subtype passed as an argument, which uses the
         connection's URL and login
 
+        @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain and was not
+        lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
         @throw DATA-PROVIDER-ERROR this object does not support the data provider API or the given subtype is not
         valid; the \c "url", \c "username" or \c "password" constructor option names another server, directory or
         login than the connection's
@@ -202,6 +204,8 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         @since ConnectionProvider 2.0
     */
     private AbstractDataProvider getDataProviderImpl(string subtype, *hash<auto> constructor_options) {
+        # the module's code creates the data provider only for code that may use the network (qore#6954)
+        checkCallerClientDomains(DOM_NETWORK);
         *hash<auto> conf = DataProviderSubtypeMap{subtype};
         if (!conf) {
             throw "DATA-PROVIDER-ERROR", sprintf("ftp connections do not support data provider subtype %y; supported "

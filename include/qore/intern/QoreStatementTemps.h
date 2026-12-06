@@ -308,9 +308,10 @@ DLLLOCAL bool qore_call_returns_argument_temp(const QoreValue& expr);
 /** A value made by a call or a construction that the expression uses, and a value that can hold an object read from a
     variable that other code can change while the expression runs - a global, thread-local or closure-bound variable,
     a local that a closure uses or that a reference is taken of, a variable that holds a reference, a static class
-    variable or a member of the current object - which the AST interpreter holds as a temporary: a functional
-    operator evaluates such an expression for each element as a statement of its own (qore#6288).  The expression must
-    have been initialized for parsing.
+    variable or a member of the current object - which the AST interpreter holds as a temporary, and the value of an
+    assignment that the expression uses, which an operator that holds its operand (a cast) holds as a temporary
+    (qore#8156): a functional operator evaluates such an expression for each element as a statement of its own
+    (qore#6288).  The expression must have been initialized for parsing.
 */
 DLLLOCAL bool qore_expr_may_create_observable_temp(const QoreValue& expr);
 

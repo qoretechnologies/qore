@@ -1,0 +1,20 @@
+%modern
+# Copyright 2026 Qore Technologies, s.r.o.
+%requires jni
+# java.util.ArrayList is not imported: it is the class of the value that Collections.list() returns, which the jni
+# module creates when the method is called
+%module-cmd(jni) import java.util.Collections
+module DependentJava {
+    version = "1.0";
+    desc = "calls a method of a Java class that it does not import, which another module imports (qore#7858)";
+    author = "Qore"; license = "MIT";
+}
+public namespace DependentJava {
+    public class Lists {
+        #! returns the size of a list made of the strings given
+        static int add(list<string> strs) {
+            # the method of the class of the java.util.ArrayList that Collections.list() returns, called on it
+            return Collections::list(Collections::enumeration(strs)).size();
+        }
+    }
+}

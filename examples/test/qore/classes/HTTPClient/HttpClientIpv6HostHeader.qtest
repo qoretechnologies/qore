@@ -19,7 +19,10 @@
 %requires HttpClientIo
 %requires RedisDataProvider
 %requires MemcachedDataProvider
+# AwsRestClient finds credentials by itself; the test gives its own, and loads LiveProviderTest.qm, which removes
+# those of the environment (see examples/test/qore/misc/live-provider-optin.qtest)
 %requires AwsRestClient
+%requires ../../../LiveProviderTest.qm
 %requires Logger
 %requires HttpServerUtil
 %requires HttpServer

@@ -179,13 +179,28 @@ QoreLazySharedBase::QoreLazySharedBase(const ResolvedCallReferenceNode* b, bool 
                     || creation->provenance_policy_manager || creation->origin_sandboxed
                     || creation->capturer_sandboxed) {
                 deep_publish = true;
+                // its sandboxes decide which objects the commit freezes, unless sandboxed code creates the value
+                // (below; qore#8574): the reference is kept
+                publisher_ctx = creation;
+            } else {
+                creation->deref();
             }
-            creation->deref();
         }
         // and a builder whose code is the code of a sandboxed Program, which that Program's sandbox governs whoever
-        // calls it (qore#7838)
-        if (!deep_publish && qore_program_is_sandboxed(qore_call_reference_code_program(b))) {
-            deep_publish = true;
+        // calls it (qore#7838); that sandbox decides which objects the commit freezes, as the builder's provenance
+        // does above (qore#8574): a builder created in a detached call records none.  If no manager governs the
+        // Program or its sandbox cannot be resolved, there is no publisher, and a commit that has to decide for a
+        // detached object is refused (fails closed)
+        if (!deep_publish) {
+            const QoreProgram* code_pgm = qore_call_reference_code_program(b);
+            if (qore_program_is_sandboxed(code_pgm)) {
+                deep_publish = true;
+                try {
+                    publisher_ctx = qore_program_sandbox_context(code_pgm);
+                } catch (std::bad_alloc&) {
+                    // no publisher: fails closed (see above)
+                }
+            }
         }
     }
     if (shared) {
@@ -208,10 +223,24 @@ QoreLazySharedBase::QoreLazySharedBase(const ResolvedCallReferenceNode* b, bool 
         // so that what the builder creates (an object or a callback of library code) records none of them and can be
         // published (qore#7745); not for a sandbox with an isolation domain, whose domain would be lost: what its
         // builder creates keeps its provenance and is not published; fails closed (nothing is detached)
-        if (qore_caller_is_sandboxed()) {
+        if (!qore_caller_is_sandboxed()) {
+            created_by_host = true;
+        } else {
+            // only the creator's own code sets the publication classes (qore#6945); with no Program, no code may
+            created_by_sandboxed = true;
+            if (QoreProgram* pgm = getProgram()) {
+                creator_pgm_id = pgm->getProgramId();
+            }
             // checked in depth when it is published, whether or not the build is detached (fails closed: also if
             // the sandbox cannot be resolved)
             deep_publish = true;
+            // the sandboxes of the creating code decide which objects the commit freezes (qore#8574): those that the
+            // build is detached from (below); none if it is not detached (nothing that it creates is published then),
+            // not those of the builder's provenance
+            if (publisher_ctx) {
+                publisher_ctx->deref();
+                publisher_ctx = nullptr;
+            }
             try {
                 std::string domain = qore_caller_isolation_domain();
                 if (domain.empty()) {
@@ -229,6 +258,10 @@ QoreLazySharedBase::QoreLazySharedBase(const ResolvedCallReferenceNode* b, bool 
                     } else {
                         detach_ctx = ctx;
                     }
+                }
+                if (detach_ctx) {
+                    detach_ctx->ref();
+                    publisher_ctx = detach_ctx;
                 }
             } catch (std::bad_alloc&) {
                 // nothing is detached: what the builder creates keeps its provenance and is not published
@@ -255,6 +288,10 @@ void QoreLazySharedBase::cleanup(ExceptionSink* xsink) {
     if (detach_ctx) {
         detach_ctx->deref();
         detach_ctx = nullptr;
+    }
+    if (publisher_ctx) {
+        publisher_ctx->deref();
+        publisher_ctx = nullptr;
     }
 }
 
@@ -348,6 +385,19 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
         // a value that code which a sandbox governs created: also what the value holds, as for a process-wide
         // registration of such code (qore#7745)
         lazy_shared_check_value(*value, what, deep_publish, xsink);
+        // the process-shared commit publishes the value: it is registered and the objects of the classes selected
+        // are frozen before it is stored; a refusal stores nothing (qore#6945).  The classes are read without the
+        // lock: they are set only while no build runs (see setPublicationClasses())
+        if (!*xsink && !publication_cids.empty()) {
+            qore_freeze_published_objects_intern(*value, publication_cids.data(), publication_cids.size(), true,
+                deep_publish, publisher_ctx, xsink);
+        }
+    }
+    // a value that is not published is released before the lock is taken again: no value is released, and so no
+    // destructor runs, with the lock held, which the visitor of the registration walks takes (qore#7882)
+    if (*xsink) {
+        QoreValue unpublished = value.release();
+        unpublished.discard(xsink);
     }
     sl.lock();
     entry->builder_tid.store(0, std::memory_order_release);
@@ -362,6 +412,42 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
     cond.broadcast();
     rv = entry->value.refSelf();
     return 1;
+}
+
+int QoreLazySharedValue::setPublicationClasses(std::vector<qore_classid_t>& cids, ExceptionSink* xsink) {
+    // the classes of a value that host code created are host code's choice: code that a sandbox governs could
+    // otherwise turn the freeze of its objects off (qore#6945)
+    if (created_by_host && qore_caller_is_sandboxed()) {
+        xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot set the publication "
+            "classes of a lazy shared value that code which no sandbox governs created");
+        return -1;
+    }
+    // the classes of a value that code which a sandbox governs created are the choice of that code: the code of
+    // another Program could otherwise set them first, which the creator's own call could then not change
+    if (created_by_sandboxed) {
+        QoreProgram* pgm = getProgram();
+        if (!creator_pgm_id || !pgm || pgm->getProgramId() != creator_pgm_id) {
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "only the code of the Program that created a lazy "
+                "shared value in a sandbox can set its publication classes");
+            return -1;
+        }
+    }
+    AutoLocker al(&l);
+    // set once: a later call cannot change the classes that the creator chose (qore#6945)
+    if (publication_set) {
+        xsink->raiseException("LAZYSHAREDVALUE-PUBLICATION-ERROR", "the publication classes of a lazy shared value "
+            "are already set; they are set only once");
+        return -1;
+    }
+    // a build reads the classes without the lock
+    if (entry->built || entry->builder_tid.load(std::memory_order_relaxed)) {
+        xsink->raiseException("LAZYSHAREDVALUE-PUBLICATION-ERROR", "the publication classes of a lazy shared value "
+            "must be set before its value is built");
+        return -1;
+    }
+    publication_cids.swap(cids);
+    publication_set = true;
+    return 0;
 }
 
 QoreValue QoreLazySharedValue::getSlow(int64 timeout_ms, ExceptionSink* xsink) {
@@ -380,8 +466,11 @@ QoreValue QoreLazySharedValue::getSlow(int64 timeout_ms, ExceptionSink* xsink) {
 }
 
 void QoreLazySharedValue::cleanup(ExceptionSink* xsink) {
-    entry->value.discard(xsink);
-    entry->value = QoreValue();
+    // no entry if its allocation failed in the constructor
+    if (entry) {
+        entry->value.discard(xsink);
+        entry->value = QoreValue();
+    }
     QoreLazySharedBase::cleanup(xsink);
 }
 
@@ -470,6 +559,9 @@ void QoreLazySharedMap::cleanup(ExceptionSink* xsink) {
 }
 
 QoreListNode* QoreLazySharedBase::getValuesForCheck() const {
+    // the lock is taken blocking also by a walk whose thread holds the lock of an object (an lvalue write of a
+    // registered object, qore#7882): it is held only briefly, while no builder runs, no value is released and no lock of
+    // an object is waited for (the builder runs, and a value that is not published is released, with it released)
     try {
         ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
         AutoLocker al(l);

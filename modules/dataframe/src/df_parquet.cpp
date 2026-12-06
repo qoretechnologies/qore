@@ -9,6 +9,7 @@
 */
 
 #include "QC_DataFrame.h"
+#include "df_atomic_file.h"
 
 #include <qore/QoreSandboxManager.h>
 
@@ -27,11 +28,19 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <cmath>
+#include <cstring>
 #include <ctime>
+#include <exception>
 #include <limits>
+#include <memory>
 #include <set>
 #include <sstream>
+#include <string>
+#include <utility>
+
+#include <unistd.h>
 
 namespace QoreDataFrameNS {
 
@@ -421,25 +430,38 @@ static bool qoreParquetReadOptions(const QoreHashNode* options, QoreParquetReadO
 }
 
 static bool qoreParquetCompressionFromName(const std::string& name,
-        parquet::Compression::type& compression) {
+        parquet::Compression::type& compression, const char** canonical_out = nullptr) {
     std::string lower = qoreParquetLower(name);
+    const char* canonical = nullptr;
     if (lower == "none" || lower == "uncompressed") {
         compression = parquet::Compression::UNCOMPRESSED;
+        canonical = "none";
     } else if (lower == "snappy") {
         compression = parquet::Compression::SNAPPY;
+        canonical = "snappy";
     } else if (lower == "gzip" || lower == "gz") {
         compression = parquet::Compression::GZIP;
+        canonical = "gzip";
     } else if (lower == "brotli" || lower == "br") {
         compression = parquet::Compression::BROTLI;
+        canonical = "brotli";
     } else if (lower == "zstd") {
         compression = parquet::Compression::ZSTD;
-    } else if (lower == "lz4" || lower == "lz4_raw" || lower == "lz4-raw") {
+        canonical = "zstd";
+    } else if (lower == "lz4") {
         // Arrow writes parquet::Compression::LZ4 as the Parquet codec LZ4_RAW; Parquet has no codec for the LZ4
         // frame format (Arrow's LZ4_FRAME), and its codec LZ4 (Hadoop framing, Arrow's LZ4_HADOOP) is deprecated
         // but still read
         compression = parquet::Compression::LZ4;
+        canonical = "lz4";
+    } else if (lower == "lz4_raw" || lower == "lz4-raw") {
+        compression = parquet::Compression::LZ4;
+        canonical = "lz4_raw";
     } else {
         return false;
+    }
+    if (canonical_out) {
+        *canonical_out = canonical;
     }
     return true;
 }
@@ -484,16 +506,23 @@ static bool qoreParquetWriteOptions(const QoreHashNode* options, QoreParquetWrit
     if (!compression.isNullOrNothing()) {
         std::string codec = qoreParquetStringValue(compression);
         parsed.has_compression = true;
-        if (!qoreParquetCompressionFromName(codec, parsed.compression)) {
+        const char* canonical = nullptr;
+        if (!qoreParquetCompressionFromName(codec, parsed.compression, &canonical)) {
             xsink->raiseException("DATAFRAME-IO-ERROR",
                 "unsupported Parquet compression '%s'; expected one of: none, snappy, gzip, brotli, zstd, lz4, lz4_raw",
                 codec.c_str());
             return false;
         }
         if (!qoreParquetCodecIsAvailable(parsed.compression)) {
-            xsink->raiseException("DATAFRAME-IO-ERROR",
-                "Parquet compression codec '%s' is not available in the linked Apache Arrow library",
-                codec.c_str());
+            if (codec != canonical) {
+                xsink->raiseException("DATAFRAME-IO-ERROR",
+                    "Parquet compression codec '%s' (%s) is not available in the linked Apache Arrow library",
+                    codec.c_str(), canonical);
+            } else {
+                xsink->raiseException("DATAFRAME-IO-ERROR",
+                    "Parquet compression codec '%s' is not available in the linked Apache Arrow library",
+                    codec.c_str());
+            }
             return false;
         }
     }
@@ -3181,34 +3210,65 @@ QoreDataFrame* QoreDataFrame::readParquet(const std::string& path,
             return nullptr;
         }
     }
-#if PARQUET_VERSION_MAJOR >= 24
-    // Arrow 24 replaced the output-parameter overloads with Result-returning
-    // reads.  Keep the older API below for distribution SDKs predating it.
-    auto table_result = [&]() -> arrow::Result<std::shared_ptr<arrow::Table>> {
-        if (read_by_row_group && has_read_columns) {
-            return reader->ReadRowGroups(row_groups_to_read, column_indices);
-        } else if (read_by_row_group) {
-            return reader->ReadRowGroups(row_groups_to_read);
-        } else if (has_read_columns) {
-            return reader->ReadTable(column_indices);
+    // Apache Arrow <= 19.0.0 (for example 18.1.0) fails when no row group is read
+    // because parquet::arrow::LeafReader::LoadBatch() unconditionally fetches
+    // column_chunk_metadata() for row_group_index_, which starts at -1 until a
+    // chunk is loaded (Arrow 19.0.1+ only fetches it when num_target_row_groups == 1;
+    // qore#8500).  Build an empty table directly from the reader's schema whenever
+    // no row groups are selected (or the file has 0 row groups); column projection
+    // and reordering still run below.
+    if ((read_by_row_group && row_groups_to_read.empty()) || reader->num_row_groups() == 0) {
+        std::shared_ptr<arrow::Schema> schema;
+        if (has_read_columns && read_columns.empty()) {
+            // qoreParquetReorderTopLevelColumns() returns the table unchanged when
+            // names is empty, so passing the full schema would return all columns
+            // instead of 0 columns for an explicit columns: () projection.
+            schema = arrow::schema({});
+            status = arrow::Status::OK();
+        } else {
+            status = reader->GetSchema(&schema);
         }
-        return reader->ReadTable();
-    }();
-    status = table_result.status();
-    if (table_result.ok()) {
-        table = std::move(table_result).ValueOrDie();
-    }
-#else
-    if (read_by_row_group && has_read_columns) {
-        status = reader->ReadRowGroups(row_groups_to_read, column_indices, &table);
-    } else if (read_by_row_group) {
-        status = reader->ReadRowGroups(row_groups_to_read, &table);
-    } else if (has_read_columns) {
-        status = reader->ReadTable(column_indices, &table);
+        if (status.ok()) {
+            if (!schema) {
+                status = arrow::Status::IOError("Parquet reader returned null schema");
+            } else {
+                auto empty_result = arrow::Table::MakeEmpty(schema, pool);
+                status = empty_result.status();
+                if (empty_result.ok()) {
+                    table = std::move(empty_result).ValueOrDie();
+                }
+            }
+        }
     } else {
-        status = reader->ReadTable(&table);
-    }
+#if PARQUET_VERSION_MAJOR >= 24
+        // Arrow 24 replaced the output-parameter overloads with Result-returning
+        // reads.  Keep the older API below for distribution SDKs predating it.
+        auto table_result = [&]() -> arrow::Result<std::shared_ptr<arrow::Table>> {
+            if (read_by_row_group && has_read_columns) {
+                return reader->ReadRowGroups(row_groups_to_read, column_indices);
+            } else if (read_by_row_group) {
+                return reader->ReadRowGroups(row_groups_to_read);
+            } else if (has_read_columns) {
+                return reader->ReadTable(column_indices);
+            }
+            return reader->ReadTable();
+        }();
+        status = table_result.status();
+        if (table_result.ok()) {
+            table = std::move(table_result).ValueOrDie();
+        }
+#else
+        if (read_by_row_group && has_read_columns) {
+            status = reader->ReadRowGroups(row_groups_to_read, column_indices, &table);
+        } else if (read_by_row_group) {
+            status = reader->ReadRowGroups(row_groups_to_read, &table);
+        } else if (has_read_columns) {
+            status = reader->ReadTable(column_indices, &table);
+        } else {
+            status = reader->ReadTable(&table);
+        }
 #endif
+    }
     if (!status.ok()) {
         xsink->raiseException("DATAFRAME-IO-ERROR",
             "error reading Parquet table from '%s': %s", path.c_str(),
@@ -3423,6 +3483,127 @@ BinaryNode* QoreDataFrame::toArrowIpc(ExceptionSink* xsink) const {
     return out.release();
 }
 
+//! The Arrow output stream of writeParquet(): writes to the descriptor of a DataFrameAtomicFile (qore#8532)
+/** The stream does not own the descriptor, which the DataFrameAtomicFile syncs and closes before the rename.  It
+    keeps the \c errno of a failed write, so that the error is raised with the text of the system
+    (\c ENOSPC, \c EFBIG, \c EIO, ...), and its position, so that a target that cannot seek (a FIFO) can be written.
+*/
+class ParquetFdOutputStream : public arrow::io::OutputStream {
+public:
+    DLLLOCAL ParquetFdOutputStream(int fd) : fd(fd) {
+    }
+
+    DLLLOCAL arrow::Status Close() override {
+        is_closed = true;
+        return arrow::Status::OK();
+    }
+
+    DLLLOCAL bool closed() const override {
+        return is_closed;
+    }
+
+    DLLLOCAL arrow::Result<int64_t> Tell() const override {
+        if (is_closed) {
+            return arrow::Status::Invalid("operation on a closed Parquet output file");
+        }
+        return pos;
+    }
+
+    DLLLOCAL arrow::Status Write(const void* data, int64_t nbytes) override {
+        if (is_closed) {
+            return arrow::Status::Invalid("operation on a closed Parquet output file");
+        }
+        if (write_err) {
+            return arrow::Status::IOError(strerror(write_err));
+        }
+        const char* p = static_cast<const char*>(data);
+        while (nbytes > 0) {
+            ssize_t rc = ::write(fd, p, static_cast<size_t>(nbytes));
+            if (rc < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                write_err = errno;
+                return arrow::Status::IOError(strerror(write_err));
+            }
+            p += rc;
+            nbytes -= rc;
+            pos += rc;
+        }
+        return arrow::Status::OK();
+    }
+
+    using arrow::io::Writable::Write;
+
+    //! Returns the errno of the first failed write, or 0
+    DLLLOCAL int getWriteError() const {
+        return write_err;
+    }
+
+private:
+    //! the descriptor of the file, owned by the DataFrameAtomicFile
+    int fd;
+    //! the number of bytes written
+    int64_t pos = 0;
+    //! the errno of the first failed write
+    int write_err = 0;
+    //! true after Close()
+    bool is_closed = false;
+};
+
+//! Raises the error of a step of the Parquet writer: the error of the system if a write failed, else the Arrow error
+/** @return -1
+*/
+static int raiseParquetWriteError(const DataFrameAtomicFile& out, const ParquetFdOutputStream& stream,
+        const arrow::Status& status, ExceptionSink* xsink) {
+    if (stream.getWriteError()) {
+        return out.raiseError(xsink, "error writing file '%s'", stream.getWriteError());
+    }
+    xsink->raiseException("DATAFRAME-IO-ERROR", "error writing Parquet file '%s': %s", out.getTarget().c_str(),
+        status.ToString().c_str());
+    return -1;
+}
+
+//! Writes a table to the file of writeParquet(), and checks every step: the schema, the write and the footer
+/** @return 0 for success, -1 if an exception was raised; the file is then removed by the caller's DataFrameAtomicFile
+*/
+static int writeParquetTable(const arrow::Table& table, arrow::MemoryPool* pool, const DataFrameAtomicFile& out,
+        int64_t row_group_size, std::shared_ptr<parquet::WriterProperties> properties,
+        std::shared_ptr<parquet::ArrowWriterProperties> arrow_properties, ExceptionSink* xsink) {
+    auto stream = std::make_shared<ParquetFdOutputStream>(out.getFd());
+
+    // Arrow and Parquet report their errors as a Status; a C++ exception that one of them throws is raised too
+    try {
+        // the schema is converted to a Parquet schema here, and a type that Parquet cannot write fails here
+        auto maybe_writer = parquet::arrow::FileWriter::Open(*table.schema(), pool, stream, std::move(properties),
+            std::move(arrow_properties));
+        if (!maybe_writer.ok()) {
+            return raiseParquetWriteError(out, *stream, maybe_writer.status(), xsink);
+        }
+        std::unique_ptr<parquet::arrow::FileWriter> writer = maybe_writer.MoveValueUnsafe();
+
+        arrow::Status status = writer->WriteTable(table, row_group_size);
+        if (!status.ok()) {
+            return raiseParquetWriteError(out, *stream, status, xsink);
+        }
+        // writes the footer
+        status = writer->Close();
+        if (!status.ok()) {
+            return raiseParquetWriteError(out, *stream, status, xsink);
+        }
+        // the stream is unbuffered: its data was written by the writes above, whose errors were checked
+        status = stream->Close();
+        if (!status.ok()) {
+            return raiseParquetWriteError(out, *stream, status, xsink);
+        }
+    } catch (const std::exception& e) {
+        xsink->raiseException("DATAFRAME-IO-ERROR", "error writing Parquet file '%s': %s", out.getTarget().c_str(),
+            e.what());
+        return -1;
+    }
+    return 0;
+}
+
 void QoreDataFrame::writeParquet(const std::string& path, const QoreHashNode* options,
         ExceptionSink* xsink) const {
     if (qore_check_cancel(xsink, "writing Parquet file")) {
@@ -3447,16 +3628,6 @@ void QoreDataFrame::writeParquet(const std::string& path, const QoreHashNode* op
     if (*xsink) {
         return;
     }
-
-    // Open output file
-    auto maybe_outfile = arrow::io::FileOutputStream::Open(path);
-    if (!maybe_outfile.ok()) {
-        xsink->raiseException("DATAFRAME-IO-ERROR",
-            "cannot open Parquet file for writing '%s': %s", path.c_str(),
-            maybe_outfile.status().ToString().c_str());
-        return;
-    }
-    auto outfile = maybe_outfile.ValueOrDie();
 
     parquet::WriterProperties::Builder properties_builder;
     // the column writers allocate from the pool of the writer properties (issues #6171 and #6210)
@@ -3499,14 +3670,18 @@ void QoreDataFrame::writeParquet(const std::string& path, const QoreHashNode* op
         ? write_options.row_group_size
         : (table->num_rows() > 0 ? table->num_rows() : 1024);
 
-    // Write table
-    auto status = parquet::arrow::WriteTable(*table, pool, outfile, row_group_size,
-        properties_builder.build(), arrow_properties_builder.build());
-    if (!status.ok()) {
-        xsink->raiseException("DATAFRAME-IO-ERROR",
-            "error writing Parquet file '%s': %s", path.c_str(),
-            status.ToString().c_str());
+    // the file is written to a temporary file that replaces the target only when it was written completely, so that
+    // the target is left unchanged by any error (qore#8532)
+    DataFrameAtomicFile out(".dataframe-parquet-tmp-");
+    if (out.open(path, smh.get(), xsink)) {
+        return;
     }
+    if (writeParquetTable(*table, pool, out, row_group_size, properties_builder.build(),
+            arrow_properties_builder.build(), xsink)) {
+        return;
+    }
+    // the file is synced and closed, and it replaces the target
+    out.commit(xsink);
 }
 
 QoreHashNode* QoreDataFrame::getArrowMemoryPoolInfo(const QoreStringNode* backend, ExceptionSink* xsink) {

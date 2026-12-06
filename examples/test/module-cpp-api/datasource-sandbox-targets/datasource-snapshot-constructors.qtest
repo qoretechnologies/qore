@@ -1,0 +1,441 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "dbitargetprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires dbitargetprobe
+%requires QUnit
+
+%exec-class DatasourceSnapshotConstructorsTest
+
+#! the configuration of the datasources that the tests create
+const DsConfig = {"type": "dbitargetprobe", "user": "u", "pass": "p", "db": "db", "host": "127.0.0.1"};
+
+#! the configuration of the pools that the tests create
+const PoolConfig = DsConfig + {"options": {"min": 1, "max": 1}};
+
+#! a datasource subclass of the host
+class HostDatasource inherits Datasource {
+    constructor(DatasourceCreatorSnapshot creator, *Queue queue, auto arg) : Datasource(creator, queue, arg) {
+    }
+
+    #! overrides a method of the base class
+    string kind() {
+        return "host-ds";
+    }
+}
+
+#! a pool subclass of the host
+class HostPool inherits DatasourcePool {
+    constructor(DatasourceCreatorSnapshot creator, *int min, *int max, *Queue queue, auto arg)
+            : DatasourcePool(creator, min, max, queue, arg) {
+    }
+
+    #! the same subclass, created from a configuration (the creation that a host must not do for sandboxed code)
+    constructor(hash<auto> config) : DatasourcePool(config) {
+    }
+
+    #! overrides a method of the base class
+    auto select(string sql) {
+        return {"host-pool": DatasourcePool::select(sql) ?? "ok"};
+    }
+}
+
+#! opens the given datasource or pool and selects; returns the result or the error
+auto sub try_use(AbstractDatasource ds) {
+    try {
+        auto rv = ds.select("checked");
+        if (ds instanceof Datasource) {
+            cast<Datasource>(ds).close();
+        }
+        return rv ?? "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! returns the error of the code, or "ok"
+string sub run(code c) {
+    try {
+        c();
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! returns the error and its description of the code, or "ok"
+string sub run_desc(code c) {
+    try {
+        c();
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s", ex.err, ex.desc);
+    }
+}
+
+#! Tests the Datasource and DatasourcePool constructors that take a DatasourceCreatorSnapshot (qore#8539)
+/** A host that creates objects of its own subclass from a configuration that it chose while it serves sandboxed code
+    passes a snapshot made with a creator proof that it keeps private to the base constructor: the host is the code
+    that chose the target, and the sandbox of the running code governs the destinations.
+
+    The "dbitargetprobe" driver connects to nothing (see dbitargetprobe-module.cpp); its open counts are read with
+    DbiTargetProbe::opens().
+*/
+public class DatasourceSnapshotConstructorsTest inherits QUnit::Test {
+    public {
+        #! the code of the sandboxed Programs
+        const Source = "
+auto sub call(code c) {
+    return c();
+}
+
+DatasourceCreatorSnapshot sub make_snapshot(hash<auto> config) {
+    return new DatasourceCreatorSnapshot(config);
+}
+
+class SbPool inherits DatasourcePool {
+    constructor(DatasourceCreatorSnapshot creator) : DatasourcePool(creator) {
+    }
+}
+
+class SbDatasource inherits Datasource {
+    constructor(DatasourceCreatorSnapshot creator) : Datasource(creator) {
+    }
+}
+
+string sub sb_pool(DatasourceCreatorSnapshot creator) {
+    try {
+        SbPool pool(creator);
+        on_exit delete pool;
+        pool.select(\"checked\");
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub sb_ds(DatasourceCreatorSnapshot creator) {
+    try {
+        SbDatasource ds(creator);
+        ds.select(\"checked\");
+        ds.close();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+nothing sub set_host(Datasource ds, string host) {
+    ds.setHostName(host);
+}
+
+string sub deserialize_use(binary data) {
+    try {
+        auto v = Serializable::deserialize(data);
+        if (v instanceof Datasource) {
+            v.select(\"checked\");
+            v.close();
+        } else {
+            on_exit delete v;
+            v.select(\"checked\");
+        }
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+bool sub has_define() {
+%ifdef HAVE_DATASOURCE_SNAPSHOT_CONSTRUCTORS
+    return True;
+%else
+    return False;
+%endif
+}
+";
+    }
+
+    constructor() : QUnit::Test("DatasourceSnapshotConstructorsTest", "1.0", \ARGV) {
+        addTestCase("the feature constant and parse define", \testFeature());
+        addTestCase("a host subclass created for sandboxed code", \testHostSubclass());
+        addTestCase("the sandbox governs the destinations", \testDestinationPolicy());
+        addTestCase("snapshots of sandboxed code", \testSandboxedSnapshot());
+        addTestCase("a lent snapshot", \testLentSnapshot());
+        addTestCase("a datasource string snapshot", \testStringSnapshot());
+        addTestCase("events", \testEvents());
+        addTestCase("pool limits given apart from the snapshot", \testLimits());
+        addTestCase("invalid pool limits and options", \testInvalidLimits());
+        addTestCase("objects from a host snapshot deserialized by sandboxed code", \testDeserialized());
+        set_return_value(main());
+    }
+
+    #! returns a Program governed by the sandbox
+    static Program sandboxed(SandboxManager sm) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("dbitargetprobe");
+        p.parse("%modern\n" + Source, "datasource-snapshot-constructors");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! a sandbox that allows every network and filesystem access and denies raw datasources (the default)
+    static SandboxManager open() {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        return sm;
+    }
+
+    #! asserts that the call is refused with the given error before the driver connects
+    refused(string err, code c, string label) {
+        DbiTargetProbe::reset();
+        assertEq(err, c(), label);
+        assertEq(0, DbiTargetProbe::opens(), label + ": the driver did not connect");
+    }
+
+    testFeature() {
+        assertTrue(Option::HAVE_DATASOURCE_SNAPSHOT_CONSTRUCTORS);
+        assertTrue(sandboxed(open()).callFunction("has_define"));
+    }
+
+    testHostSubclass() {
+        # created at startup, by trusted code, before any sandboxed code runs; kept private
+        DatasourceCreatorProof proof();
+        Program p = sandboxed(open());
+
+        # host code that serves the sandboxed code creates its subclass from a snapshot of its proof
+        code pool_with_proof = auto sub () {
+            HostPool pool(proof.newSnapshot(PoolConfig));
+            on_exit delete pool;
+            return try_use(pool);
+        };
+        DbiTargetProbe::reset();
+        assertEq({"host-pool": "ok"}, p.callFunction("call", pool_with_proof), "a host pool subclass");
+        assertEq(1, DbiTargetProbe::opens(), "the pool connected");
+        code ds_with_proof = auto sub () {
+            HostDatasource ds(proof.newSnapshot(DsConfig));
+            return {"kind": ds.kind(), "use": try_use(ds)};
+        };
+        assertEq({"kind": "host-ds", "use": "ok"}, p.callFunction("call", ds_with_proof), "a host datasource subclass");
+
+        # the same creation without the snapshot is the sandboxed code's choice
+        refused("DATASOURCE-ACCESS-DENIED", auto sub () {
+            return p.callFunction("call", auto sub () { return run(sub () { HostPool pool(PoolConfig); }); });
+        }, "a host pool subclass created from a configuration for sandboxed code");
+
+        # a pool kept from the governed creation stays usable by trusted code: its target is the host's choice
+        HostPool kept = p.callFunction("call", auto sub () { return new HostPool(proof.newSnapshot(PoolConfig)); });
+        on_exit delete kept;
+        assertEq({"host-pool": "ok"}, try_use(kept), "a kept pool used by trusted code");
+        # a datasource kept from it: its opens are the host's choice, also for trusted code
+        HostDatasource kept_ds = p.callFunction("call", auto sub () {
+            return new HostDatasource(proof.newSnapshot(DsConfig));
+        });
+        assertEq("ok", try_use(kept_ds), "a kept datasource used by trusted code");
+        # a value that the sandboxed code sets on it is its own
+        assertEq("DATASOURCE-ACCESS-DENIED", run(sub () { p.callFunction("set_host", kept_ds, "127.0.0.2"); }),
+            "a value set by sandboxed code");
+    }
+
+    testDestinationPolicy() {
+        DatasourceCreatorProof proof();
+        SandboxManager sm = open();
+        sm.addNetworkDeniedIPRange("127.0.0.0/8");
+        sm.addNetworkDeniedIPRange("::1/128");
+        Program p = sandboxed(sm);
+
+        # the host chose the target, but the sandbox of the running code governs its destinations
+        refused("NETWORK-ACCESS-DENIED", auto sub () {
+            return p.callFunction("call", auto sub () {
+                return run(sub () { HostPool pool(proof.newSnapshot(PoolConfig)); delete pool; });
+            });
+        }, "a host pool to a destination that the sandbox denies");
+        HostDatasource ds = p.callFunction("call", auto sub () { return new HostDatasource(proof.newSnapshot(DsConfig)); });
+        refused("NETWORK-ACCESS-DENIED", auto sub () { return try_use(ds); },
+            "a host datasource created for sandboxed code and opened by trusted code");
+
+        # trusted code outside the sandbox is not governed by it
+        HostPool pool(proof.newSnapshot(PoolConfig));
+        on_exit delete pool;
+        assertEq({"host-pool": "ok"}, try_use(pool), "a host pool created by trusted code");
+    }
+
+    testSandboxedSnapshot() {
+        Program p = sandboxed(open());
+        # a snapshot that the sandboxed code made captures it, whoever calls the constructor
+        DatasourceCreatorSnapshot own = p.callFunction("make_snapshot", PoolConfig);
+        refused("DATASOURCE-ACCESS-DENIED", auto sub () { return p.callFunction("sb_pool", own); },
+            "a sandboxed snapshot in a sandboxed subclass");
+        refused("DATASOURCE-ACCESS-DENIED", auto sub () { return run(sub () { HostPool pool(own); }); },
+            "a sandboxed snapshot in a host pool subclass created by trusted code");
+        refused("DATASOURCE-ACCESS-DENIED", auto sub () { return run(sub () { DatasourcePool pool(own); }); },
+            "a sandboxed snapshot in a pool created by trusted code");
+        DatasourceCreatorSnapshot own_ds = p.callFunction("make_snapshot", DsConfig);
+        refused("DATASOURCE-ACCESS-DENIED", auto sub () { return p.callFunction("sb_ds", own_ds); },
+            "a sandboxed snapshot in a sandboxed datasource subclass");
+        refused("DATASOURCE-ACCESS-DENIED", auto sub () { return try_use(new HostDatasource(own_ds)); },
+            "a sandboxed snapshot in a host datasource subclass used by trusted code");
+
+        # a snapshot made by a proof of the sandboxed code captures it as well
+        DatasourceCreatorProof sb_proof = p.callFunction("call", auto sub () { return new DatasourceCreatorProof(); });
+        refused("DATASOURCE-ACCESS-DENIED", auto sub () {
+            return run(sub () { HostPool pool(sb_proof.newSnapshot(PoolConfig)); });
+        }, "a snapshot of a sandboxed proof");
+    }
+
+    testLentSnapshot() {
+        Program p = sandboxed(open());
+        # a snapshot that the host lends is bound to its configuration: the sandboxed code's subclass gets the host's
+        # target, as with DatasourceCreatorSnapshot::newDatasource()
+        DatasourceCreatorSnapshot pool_snapshot(PoolConfig);
+        assertEq("ok", p.callFunction("sb_pool", pool_snapshot), "a lent snapshot in a sandboxed pool subclass");
+        DatasourceCreatorSnapshot ds_snapshot(DsConfig);
+        assertEq("ok", p.callFunction("sb_ds", ds_snapshot), "a lent snapshot in a sandboxed datasource subclass");
+    }
+
+    testStringSnapshot() {
+        DatasourceCreatorProof proof();
+        Program p = sandboxed(open());
+        code c = auto sub () {
+            HostPool pool(proof.newSnapshot("dbitargetprobe:u/p@db%127.0.0.1{min=1,max=1}"));
+            on_exit delete pool;
+            return try_use(pool);
+        };
+        assertEq({"host-pool": "ok"}, p.callFunction("call", c), "a pool from a datasource string snapshot");
+        # a short string, held in a value with no string node: the driver is looked up when the pool is created
+        string sep = ":";
+        DatasourceCreatorSnapshot s("x" + sep + "u@d");
+        assertEq(True, run(sub () { DatasourcePool pool(s); }) =~ /^(DATASOURCE|LOAD-MODULE-ERROR$)/,
+            "a short datasource string");
+        assertEq(True, run(sub () { Datasource ds(s); }) =~ /^(DATASOURCE|LOAD-MODULE-ERROR$)/,
+            "a short datasource string, datasource");
+        # a string that cannot be parsed
+        DatasourceCreatorSnapshot bad("no driver");
+        assertEq("DATASOURCE-PARSE-ERROR", run(sub () { DatasourcePool pool(bad); }), "an invalid datasource string");
+        assertEq("DATASOURCE-PARSE-ERROR", run(sub () { Datasource ds(bad); }),
+            "an invalid datasource string, datasource");
+    }
+
+    testEvents() {
+        # with DbiTargetProbe::setFailOptions(True), an open of a datasource with an option fails and closes the
+        # connection; closing one to the database "close-warning" fails, which is reported as a warning event on the
+        # event queue of the datasource
+        hash<auto> config = {"type": "dbitargetprobe", "db": "close-warning", "host": "127.0.0.1",
+            "options": {"other": "x"}};
+        DatasourceCreatorProof proof();
+        Queue q();
+        DbiTargetProbe::setFailOptions(True);
+        on_exit DbiTargetProbe::setFailOptions(False);
+
+        HostDatasource ds(proof.newSnapshot(config), q, "ds-arg");
+        assertEq("PROBE-OPTION-ERROR", run(sub () { ds.open(); }), "the datasource's open error");
+        assertEq(1, q.size(), "the event of the datasource");
+        hash<auto> ev = q.get();
+        # 1: QDBI_EVENT_WARNING
+        assertEq(1, ev.eventtype, "a warning event");
+        assertEq("PROBE-CLOSE-WARNING", ev.warning, "the close error");
+        assertEq("ds-arg", ev.arg, "the datasource's argument");
+
+        # the constructor of a pool opens its first connection
+        assertEq("PROBE-OPTION-ERROR", run(sub () {
+            HostPool pool(proof.newSnapshot(config), 1, 1, q, "pool-arg");
+        }), "the pool's open error");
+        assertEq(1, q.size(), "the event of the pool");
+        ev = q.get();
+        assertEq(1, ev.eventtype, "a warning event of the pool");
+        assertEq("PROBE-CLOSE-WARNING", ev.warning, "the close error of the pool");
+        assertEq("pool-arg", ev.arg, "the pool's argument");
+    }
+
+    testLimits() {
+        DatasourceCreatorProof proof();
+        # the snapshot has no limits: the defaults apply
+        HostPool p1(proof.newSnapshot(DsConfig));
+        on_exit delete p1;
+        assertEq(3, p1.getMinimum(), "the default minimum");
+        assertEq(10, p1.getMaximum(), "the default maximum");
+        # the limits given replace those of the snapshot's configuration
+        HostPool p2(proof.newSnapshot(PoolConfig), 2, 4);
+        on_exit delete p2;
+        assertEq(2, p2.getMinimum(), "the minimum given");
+        assertEq(4, p2.getMaximum(), "the maximum given");
+        # one limit given: the other is that of the configuration
+        HostPool p3(proof.newSnapshot(PoolConfig), NOTHING, 3);
+        on_exit delete p3;
+        assertEq(1, p3.getMinimum(), "the configuration's minimum");
+        assertEq(3, p3.getMaximum(), "the maximum given");
+        # invalid limits are errors of the pool
+        assertEq("DATASOURCEPOOL-CONSTRUCTOR-ERROR", run(sub () { HostPool p(proof.newSnapshot(DsConfig), 5, 2); }),
+            "a maximum below the minimum");
+        # a datasource string snapshot with limits given
+        HostPool p4(proof.newSnapshot("dbitargetprobe:u/p@db%127.0.0.1"), 1, 2);
+        on_exit delete p4;
+        assertEq(2, p4.getMaximum(), "the maximum given for a string snapshot");
+        # the limits do not choose the target: a sandboxed snapshot is refused whatever they are
+        Program p = sandboxed(open());
+        DatasourceCreatorSnapshot own = p.callFunction("make_snapshot", DsConfig);
+        refused("DATASOURCE-ACCESS-DENIED", auto sub () { return run(sub () { HostPool pool(own, 1, 1); }); },
+            "a sandboxed snapshot with limits");
+    }
+
+    #! the limits given are checked as those of the positional constructor, and the options of the configuration as
+    #! without limits (qore#8539)
+    testInvalidLimits() {
+        DatasourceCreatorProof proof();
+        DatasourceCreatorSnapshot snapshot = proof.newSnapshot(PoolConfig);
+        # a minimum of 0 is an error, as with the positional constructor (in the "min" option, it means the default)
+        string min_zero = "DATASOURCEPOOL-CONSTRUCTOR-ERROR: minimum connections must be > 0 (value given: 0)";
+        assertEq(min_zero, run_desc(sub () { HostPool p(snapshot, 0, 4); }), "a minimum of 0");
+        assertEq(min_zero, run_desc(sub () {
+            DatasourcePool p("dbitargetprobe", "u", "p", "db", NOTHING, "127.0.0.1", 0, 4);
+        }), "a minimum of 0 in the positional constructor");
+        assertEq("DATASOURCEPOOL-CONSTRUCTOR-ERROR: minimum connections must be > 0 (value given: -1)",
+            run_desc(sub () { HostPool p(snapshot, -1); }), "a negative minimum");
+        assertEq("DATASOURCEPOOL-CONSTRUCTOR-ERROR: maximum connections must be > 0 (value given: -1)",
+            run_desc(sub () { HostPool p(proof.newSnapshot(DsConfig), NOTHING, -1); }), "a negative maximum");
+        assertEq("DATASOURCEPOOL-CONSTRUCTOR-ERROR: maximum connections must be > 0 (value given: 0)",
+            run_desc(sub () { HostPool p(proof.newSnapshot(DsConfig), NOTHING, 0); }), "a maximum of 0");
+        # NULL is not given, as NOTHING: the configuration's limits apply
+        HostPool p1(snapshot, NULL, NULL);
+        on_exit delete p1;
+        assertEq(1, p1.getMinimum(), "a NULL minimum");
+        assertEq(1, p1.getMaximum(), "a NULL maximum");
+
+        # options that are not a hash are an error with or without limits
+        DatasourceCreatorSnapshot junk = proof.newSnapshot(DsConfig + {"options": "junk"});
+        string junk_err = "DATASOURCEPOOL-CONSTRUCTOR-ERROR: 'options' key is not type 'hash', instead got type "
+            "'string'";
+        assertEq(junk_err, run_desc(sub () { HostPool p(junk); }), "non-hash options without limits");
+        assertEq(junk_err, run_desc(sub () { HostPool p(junk, 1, 1); }), "non-hash options with limits");
+        assertEq(junk_err, run_desc(sub () { HostPool p(junk, NOTHING, 1); }), "non-hash options with a maximum");
+    }
+
+    #! a pool or datasource that the host created from its snapshot, serialized and deserialized by sandboxed code, is
+    #! the deserializing code's choice: the snapshot is not serialized, and its target is refused to the sandbox
+    testDeserialized() {
+        DatasourceCreatorProof proof();
+        Program p = sandboxed(open());
+        DatasourcePool pool(proof.newSnapshot(PoolConfig));
+        on_exit delete pool;
+        binary pool_data = Serializable::serialize(pool);
+        Datasource ds(proof.newSnapshot(DsConfig));
+        binary ds_data = Serializable::serialize(ds);
+        refused("DATASOURCE-ACCESS-DENIED", auto sub () { return p.callFunction("deserialize_use", pool_data); },
+            "a pool deserialized by sandboxed code");
+        refused("DATASOURCE-ACCESS-DENIED", auto sub () { return p.callFunction("deserialize_use", ds_data); },
+            "a datasource deserialized by sandboxed code");
+        # trusted code chooses the target when it deserializes them
+        DatasourcePool pool2 = Serializable::deserialize(pool_data);
+        on_exit delete pool2;
+        assertEq("ok", try_use(pool2), "a pool deserialized by trusted code");
+        assertEq("ok", try_use(Serializable::deserialize(ds_data)), "a datasource deserialized by trusted code");
+    }
+}

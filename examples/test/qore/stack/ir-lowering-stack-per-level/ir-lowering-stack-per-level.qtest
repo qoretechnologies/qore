@@ -1,0 +1,179 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in a child process whose Program sets its own execution mode
+# test-platform: macos - the stack frames of the IR lowering, which depend on the compiler of the library
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class IrLoweringStackPerLevelTest
+
+#! Tests the stack that the IR lowering of code uses for each nesting level of its statements
+/** The lowering of a function recurses with the nesting of its statements, so the stack that it needs is the stack of
+    one nesting level times the nesting of the code.  lowerStatement() lowered every kind of statement in one function,
+    whose stack frame, with a compiler that does not share the stack slots of the cases of a function (Clang at -O0),
+    held the locals of all of them: 3872 bytes.  A nesting level of every kind of statement took 4992 bytes (that frame
+    and the frame of lowerStatementBlock() for the statement's block), where a GCC build took 2224, so that a thread
+    with a small stack lowered less code with such a build (qore#8621).  Each kind of statement is now lowered in a
+    function of its own.
+
+    The worker (ir-lowering-stack-per-level-worker.q) lowers functions whose statements of one kind are nested to two
+    depths, and the library reports the stack that each lowering used (\c QORE_IR_LOWERING_STACK_STATS); the stack of
+    one nesting level is the difference divided by the difference of the depths, which leaves out the stack of the
+    lowering of the function itself.
+*/
+class IrLoweringStackPerLevelTest inherits QUnit::Test {
+    public {
+        #! the kinds of statements that the worker nests
+        const Kinds = ("block", "if", "while", "do", "for", "foreach", "switch", "try");
+
+        #! the two nesting depths of the statements of each kind
+        const Depths = (10, 60);
+
+        #! the most stack in bytes that the lowering may use for one nesting level of a statement
+        /** At most a few frames of the lowering at each level, each holding the locals of one kind of statement:
+            measured (qore#8621, aarch64 Linux, debug builds) at 1040-2240 bytes with GCC 13 and 1248-3200 bytes with
+            Clang 21, the most for a foreach statement with both, whose lowering has the most locals
+        */
+        const MaxLevelStack = 4096;
+
+        #! the environment of the run: functions are lowered at their first call, and the stack of each lowering is
+        #! written
+        const Env = "QORE_IR_THRESHOLD=1 QORE_IR_LOWERING_STACK_STATS=1";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string worker = get_script_dir() + "/ir-lowering-stack-per-level-worker.q";
+
+        #! the stack that each lowering of the worker used, by function, once the worker has run successfully
+        *hash<string, int> used;
+    }
+
+    constructor() : QUnit::Test("IR lowering stack per level", "1.0", \ARGV) {
+        addTestCase("the worker lowers and calls the functions", \workerTest());
+        map addLevelTestCase($1), Kinds;
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!HAVE_MANAGE_STACK) {
+            testSkip("stack management is not available");
+        }
+        # the frames of a library built with AddressSanitizer are much larger
+        if (is_file("/proc/self/maps")) {
+            *string maps = ReadOnlyFile::readTextFile("/proc/self/maps");
+            *list<*string> sanitizer = maps ? (maps =~ x/(libasan|libclang_rt\.asan)/) : NOTHING;
+            if (sanitizer) {
+                testSkip(sprintf("AddressSanitizer runtime (%s) loaded: its stack frames are larger", sanitizer[0]));
+            }
+        }
+    }
+
+    #! adds the test case of the statements of the kind given (a closure binds the variable, not its value)
+    private addLevelTestCase(string kind) {
+        addTestCase(sprintf("the stack of the IR lowering for one nesting level of %s statements", kind),
+            sub () { levelTest(kind); });
+    }
+
+    workerTest() {
+        used = runWorker();
+    }
+
+    #! checks the stack of one nesting level of the statements of the kind given
+    levelTest(string kind) {
+        if (!used) {
+            testSkip("the worker's test case failed (see its failure)");
+        }
+        int shallow = used{sprintf("%s_%d", kind, Depths[0])};
+        int deep = used{sprintf("%s_%d", kind, Depths[1])};
+        # the lowering of the deeper function uses more stack
+        assertGt(shallow, deep, kind + ": the lowering of the deeper function uses more stack");
+        int per_level = (deep - shallow) / (Depths[1] - Depths[0]);
+        assertLe(MaxLevelStack, per_level, sprintf("%s: the stack of one nesting level (%d bytes, %d at depth %d, "
+            "%d at depth %d)", kind, per_level, shallow, Depths[0], deep, Depths[1]));
+    }
+
+    #! runs the worker and returns the stack that each lowering used, by function
+    private *hash<string, int> runWorker() {
+        string cmd = sprintf("%s --enable-debug --exec-mode=ast %s %s", quote(qore_bin), quote(worker),
+            (map $1.toString(), Depths).join(" "));
+        FsUtil::TmpFile err("ir-lowering-stack-per-level-", ".err");
+        int rc;
+        string stdout_text = backquote(sprintf("(export %s; %s) 2>%s", Env, cmd, quote(err.path)), \rc);
+        list<string> err_lines = (ReadOnlyFile::readTextFile(err.path) ?? "").split("\n");
+        if (err_lines && err_lines.last() == "") {
+            pop err_lines;
+        }
+        assertEq(0, rc, sprintf("exit status (stdout: %s; stderr: %s)", stdout_text, err_lines.join("\n")));
+        hash<string, string> out;
+        foreach string line in (stdout_text.split("\n")) {
+            *list<*string> m = (line =~ x/^([a-z_0-9A-Z]+): (.*)$/);
+            if (m) {
+                out{m[0]} = m[1];
+            }
+        }
+        assertEq("done", out.STATUS, sprintf("the worker completed; stdout:\n%s", stdout_text));
+        if (rc || out.STATUS != "done") {
+            return;
+        }
+        # each function returns its argument
+        foreach string kind in (Kinds) {
+            foreach int depth in (Depths) {
+                string name = sprintf("%s_%d", kind, depth);
+                assertEq("1", out{name}, name + ": result");
+            }
+        }
+        hash<string, int> used = {};
+        list<string> other = ();
+        foreach string line in (err_lines) {
+            *list<*string> m = (line =~ x/^IR-LOWERING-STACK: ([^:]+): ([0-9]+)$/);
+            if (m) {
+                used{m[0]} = m[1].toInt();
+                continue;
+            }
+            other += line;
+        }
+        assertEq((), other, "other output on stderr");
+        # the stack of the lowering of each function is reported, once it has been lowered at its first call; a failed
+        # assertion ends the test case, so the result is returned only when it is complete
+        foreach string kind in (Kinds) {
+            foreach int depth in (Depths) {
+                string name = sprintf("%s_%d", kind, depth);
+                assertGt(0, used{name} ?? 0, name + ": the stack of its lowering is reported");
+            }
+        }
+        return used;
+    }
+
+    #! returns the string quoted for the shell
+    static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

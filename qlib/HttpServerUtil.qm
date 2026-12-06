@@ -115,9 +115,10 @@ module HttpServerUtil {
     |\c listener-id|int|a unique ID for the listener serving the request
     |\c listener-name|string|a unique name for the listener serving the request
     |\c logger|@ref Qore::Logger::LoggerInterface "LoggerInterface"|a @ref Qore::Logger::LoggerInterface "LoggerInterface" object for the HTTP server; not given to the code of a handler of restricted code
-    |\c masked_path|string|the URI path after URL decoding the resource path and masking sensitive information
+    |\c masked_path|string|the URI path after URL decoding the resource path and masking sensitive information; its query values are masked as the server's mode selects (see @ref httpserverutil_query_log_masking)
     |\c orig_path|string|the URI path in the request after URL decoding the resource path; the query string remains percent-encoded until parsed
     |\c peer-info|hash|information about the remote socket as returned by @ref Qore::Socket::getPeerInfo() "Socket::getPeerInfo()"
+    |\c query_log_mask|@ref HttpServer::HttpQueryLogMaskInfo "HttpQueryLogMaskInfo"|how the server masks the query values of the request targets and arguments that it logs (see @ref httpserverutil_query_log_masking); @ref HttpServer::AbstractHttpRequestHandler::getMaskedArgsLogString() "AbstractHttpRequestHandler::getMaskedArgsLogString()" and @ref HttpServer::http_mask_value() "http_mask_value()" of the context use it
     |\c peer-info-future|*@ref Qore::Thread::Future "Future"|Future resolving to peer information with reverse DNS hostname fields; set only if the server has the \c peer_hostname_lookup option; handlers may wait on it if hostname resolution is required; not given to the code of a handler of restricted code
     |\c raw_path|string|the raw URI request path in the request
     |\c response-encoding|*string|the response encoding chosen from any \c "Accept-Charset" in the request (see @ref Qore::get_http_accept_charset() "get_http_accept_charset()")
@@ -283,12 +284,68 @@ module HttpServerUtil {
     of the request alone is a handler socket of the HTTP server, or of a class that a host registers with its
     dispatch capability; an open socket of any other class is the socket of a connection.
 
+    @subsection httpserverutil_query_log_masking The Query Values of Logged Request Targets
+
+    A request target can carry credentials in its query, such as the authorization code and state of an OAuth
+    callback, the signature of a presigned URL or the access token of a WebSocket request.  The HTTP server masks the
+    query values of a request target wherever it logs it: in the request line logged at \c INFO, in the \c masked_path
+    key of the request context, in the \c path key of a logged request header hash (and the \c orig_path,
+    \c raw_path and \c url.path keys of a logged request context) and in the diagnostics of HTTP/1.x, HTTP/2 and
+    HTTP/3 connections.  The server option
+    @ref HttpServer::HttpServerOptionInfo::request_query_log_masking "request_query_log_masking" selects the mode,
+    one of @ref HttpServer::HttpQueryLogMasking "HttpQueryLogMasking":
+
+    |!Mode|!Value|!Query values masked
+    |@ref HttpServer::HttpQueryLogMasking::NameMasked "NameMasked"|\c "name-masked"|the values of parameters with a sensitive name (the default)
+    |@ref HttpServer::HttpQueryLogMasking::MaskAll "MaskAll"|\c "mask-all"|every value; for deployments whose logs must not hold any query value
+    |@ref HttpServer::HttpQueryLogMasking::Full "Full"|\c "full"|none; for debugging only, as credentials are logged
+
+    With @ref HttpServer::HttpQueryLogMasking::NameMasked "NameMasked", a parameter name is sensitive, without regard
+    to case, if it is one of @ref HttpServer::HttpSensitiveQueryParamNames "HttpSensitiveQueryParamNames"
+    (\c code, \c state, \c token, \c access_token, \c id_token, \c refresh_token, \c client_secret,
+    \c password, \c pwd, \c secret, \c api_key, \c apikey, \c key, \c sig, \c signature, \c X-Amz-Signature,
+    \c X-Amz-Credential, \c X-Amz-Security-Token, \c X-Goog-Signature, \c AWSAccessKeyId, \c session, \c jwt,
+    \c auth, \c qorus-token and \c passwd), if it contains \c token, \c secret, \c password, \c signature or
+    \c credential, if @ref HttpServer::http_is_sensitive_key() "http_is_sensitive_key()" returns @ref True "True" for
+    it (as for the keys of logged hashes), or if it is one of the names added with the server option
+    @ref HttpServer::HttpServerOptionInfo::request_query_log_mask_names "request_query_log_mask_names"; see
+    @ref HttpServer::http_is_sensitive_query_param() "http_is_sensitive_query_param()".  The parameter names and the
+    values of other parameters are kept, as they help diagnose requests.
+
+    The mode and the added names can be changed while the server runs with
+    @ref HttpServer::HttpServer::setRequestQueryLogMasking() "HttpServer::setRequestQueryLogMasking()".  The URLs
+    of the URL-bearing headers that a server logs (\c Location, \c Referer and others) have every query value
+    masked in any mode, as with @ref HttpServer::http_mask_url() "http_mask_url()", and the server's mask of log
+    messages (@ref HttpServer::HttpServer::setMaskCode() "HttpServer::setMaskCode()",
+    @ref HttpServer::http_mask_data() "http_mask_data()" by default) also applies to a logged request target.
+
+    @par Example:
+    @code{.py}
+# mask the values of the "tenant_ref" and "invite" query parameters too
+HttpServer server(<HttpServerOptionInfo>{
+    "logger": logger,
+    "request_query_log_mask_names": ("tenant_ref", "invite"),
+});
+
+# logged as "/cb?code=<masked>&state=<masked>&invite=<masked>&page=2"
+string target = mask_sensitive_url_query_values("/cb?code=c&state=s&invite=i&page=2",
+    HttpQueryLogMasking::NameMasked, ("tenant_ref", "invite"));
+
+# mask every query value from now on
+server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
+    @endcode
+
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
 
     @section httputil1_6 HttpServerUtil 1.6
+    - the new method
+      @ref HttpServer::HttpListenerInterface::controllerStoppedAccepting() "HttpListenerInterface::controllerStoppedAccepting()"
+      tells a listener that the async I/O controller stopped its accepts on its own (issue #8666)
+    - fixed @ref HttpServer::AbstractUrlHandler::getRelativePath() "getRelativePath()" for multi-byte UTF-8
+      base paths (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - @ref HttpServer::http_get_url_from_bind() "http_get_url_from_bind()" encloses a host in brackets only if it is an
       IPv6 address, also one with an IPv4 part or a zone ID, and not a hostname of hex digits only, and encodes every
       reserved character in the path of a UNIX domain socket, so that the URL gives the path back (issue #8429)
@@ -494,7 +551,14 @@ module HttpServerUtil {
       only to the resource path; the query string remains percent-encoded until parsed with
       @ref HttpServer::parse_uri_query() "parse_uri_query()"
     - added @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()" so HTTP server
-      diagnostics can log request targets without exposing authentication secrets in query parameters
+      diagnostics can log request targets without exposing authentication secrets in query parameters; the values of
+      a broad default list of sensitive names and of names that contain a sensitive word are masked, and the masking
+      mode (@ref HttpServer::HttpQueryLogMasking "HttpQueryLogMasking") and further names can be given (see
+      @ref httpserverutil_query_log_masking; issue #8627)
+    - added @ref HttpServer::http_is_sensitive_query_param() "http_is_sensitive_query_param()" and
+      @ref HttpServer::HttpSensitiveQueryParamNames "HttpSensitiveQueryParamNames";
+      @ref HttpServer::http_mask_value() "http_mask_value()" masks the query values of the request targets in the
+      \c path, \c orig_path, \c raw_path and \c masked_path keys of the values it logs (issue #8627)
     - @ref HttpServer::http_set_reply_headers() "http_set_reply_headers()" sets \c "Connection: close" when the
       request requires the connection to be closed after the response, whatever the handler returned
     - added @ref HttpServer::http_send_streamed_response() "http_send_streamed_response()" to send an HTTP/1.x
@@ -1092,6 +1156,13 @@ public hashdecl HttpResponseInfo {
         logged in the HTTP server's error log and do not affect the connection.  With HTTP/1.x keep-alive
         connections, the next request on the connection is processed independently of the callback.
 
+        The server releases the callback, and what it captures, in the thread that calls it, when the call returns:
+        for a response that the async I/O controller sends, that is the handler pool thread that calls it, inside
+        that worker's task, also while the connection or the stream still refers to the response; it is a thread of
+        its own only while the server is stopping, or for a response that the server discards without a result,
+        whose callback is then called with @ref False "False".  A handler that keeps no reference of its own to the
+        callback therefore has the destructors of what the callback captures run there, never on an I/O thread.
+
         A response that does not end the exchange, i.e. a Server-Sent Events stream, a \c 101 protocol upgrade
         or an extended \c CONNECT response, is never completely sent: the callback is called with
         @ref False "False" when the response is returned.  With \c reply_sent, the handler has sent the
@@ -1240,6 +1311,13 @@ public hashdecl HttpHandlerResponseInfo {
         as with @ref HttpServer::AbstractHttpRequestHandler::handleRequest() "handleRequest()".  Exceptions are
         logged in the HTTP server's error log and do not affect the connection.  With HTTP/1.x keep-alive
         connections, the next request on the connection is processed independently of the callback.
+
+        The server releases the callback, and what it captures, in the thread that calls it, when the call returns:
+        for a response that the async I/O controller sends, that is the handler pool thread that calls it, inside
+        that worker's task, also while the connection or the stream still refers to the response; it is a thread of
+        its own only while the server is stopping, or for a response that the server discards without a result,
+        whose callback is then called with @ref False "False".  A handler that keeps no reference of its own to the
+        callback therefore has the destructors of what the callback captures run there, never on an I/O thread.
 
         A response that does not end the exchange, i.e. a Server-Sent Events stream, a \c 101 protocol upgrade
         or an extended \c CONNECT response, is never completely sent: the callback is called with
@@ -1741,78 +1819,448 @@ public hash<Util::UriQueryInfo> sub parse_uri_query(string path) {
     return Util::parse_uri_query(path);
 }
 
-#! returns a copy of a URI request target with sensitive query values masked
-/** Authentication tokens sometimes have to be supplied in a WebSocket request
-    target because browser WebSocket APIs cannot set arbitrary HTTP headers.
-    This function masks the values of standard authentication query parameters
-    while preserving the resource path, parameter names, separators, and all
-    non-sensitive values for useful diagnostics.
+#! How the query values of the request targets that an HTTP server logs are masked
+/** See @ref httpserverutil_query_log_masking.
 
-    Matching is case-insensitive. The following parameter names are masked:
-    \c token, \c qorus-token, \c access_token, \c id_token,
-    \c refresh_token, \c api_key, \c password, \c passwd, and
-    \c client_secret. Hyphens can be used in place of underscores.
-
-    @param path the raw or decoded URI request target
-    @return the request target with sensitive query values replaced by
-        \c "<masked>"; the bytes of a target that is not valid in its encoding are read as ISO-8859-1, so the result is
-        valid text
+    @par Example:
+    @code{.py}
+HttpServer server(<HttpServerOptionInfo>{
+    "logger": logger,
+    "request_query_log_masking": HttpQueryLogMasking::MaskAll,
+});
+    @endcode
 
     @since HttpServerUtil 1.6
 */
-public string sub mask_sensitive_url_query_values(string path) {
+public enum HttpQueryLogMasking : string {
+    #! The values of the parameters with a sensitive name are masked (the default)
+    /** A name is sensitive if @ref http_is_sensitive_query_param() returns @ref True "True" for it with the names
+        added to the defaults
+    */
+    NameMasked = "name-masked",
+
+    #! Every query value is masked, whatever the name of its parameter; for deployments whose logs must not hold any
+    #! query value
+    MaskAll = "mask-all",
+
+    #! No query value is masked; for debugging only, as the credentials that a request target carries are logged
+    Full = "full",
+}
+
+#! The masking of the query values of the request targets that an HTTP server logs
+/** @see @ref httpserverutil_query_log_masking
+
+    @since HttpServerUtil 1.6
+*/
+public hashdecl HttpQueryLogMaskInfo {
+    #! How query values are masked
+    HttpQueryLogMasking mode = HttpQueryLogMasking::NameMasked;
+
+    #! The query parameter names whose values are masked beside the defaults with HttpQueryLogMasking::NameMasked
+    /** Compared as in @ref http_is_sensitive_query_param(): without regard to case, and with \c "-" and \c "_" taken
+        as the same character
+    */
+    /** These names always apply: a name that a handler adds to the masking in its request context is masked in
+        the messages that mask with that context, such as with @ref http_mask_value() or
+        @ref HttpServer::AbstractHttpRequestHandler::getMaskedArgsLogString() "AbstractHttpRequestHandler::getMaskedArgsLogString()"
+    */
+    list<string> names = ();
+}
+
+#! The names of the query parameters whose values HTTP server logs mask by default
+/** Compared without regard to case, and with \c "-" and \c "_" taken as the same character; see
+    @ref http_is_sensitive_query_param() for the other names that are masked
+
+    @since HttpServerUtil 1.6
+*/
+public const HttpSensitiveQueryParamNames = (
+    "code", "state", "token", "access_token", "id_token", "refresh_token", "client_secret", "password", "pwd",
+    "secret", "api_key", "apikey", "key", "sig", "signature", "X-Amz-Signature", "X-Amz-Credential",
+    "X-Amz-Security-Token", "X-Goog-Signature", "AWSAccessKeyId", "session", "jwt", "auth", "qorus-token", "passwd",
+);
+
+# the names of HttpSensitiveQueryParamNames in the form in which they are compared (http_query_param_cmp_name())
+# INVARIANT: keep in step with HttpSensitiveQueryParamNames
+const HttpSensitiveQueryParamSet = {
+    "code": True, "state": True, "token": True, "access_token": True, "id_token": True, "refresh_token": True,
+    "client_secret": True, "password": True, "pwd": True, "secret": True, "api_key": True, "apikey": True,
+    "key": True, "sig": True, "signature": True, "x_amz_signature": True, "x_amz_credential": True,
+    "x_amz_security_token": True, "x_goog_signature": True, "awsaccesskeyid": True, "session": True, "jwt": True,
+    "auth": True, "qorus_token": True, "passwd": True,
+};
+
+#! returns @ref True "True" if the value of a query parameter with the given name is masked in HTTP server logs
+/** A name is sensitive, without regard to case, if:
+    - it is one of @ref HttpSensitiveQueryParamNames or of \a names, where \c "-" and \c "_" are the same character
+      (\c access-token is \c access_token)
+    - it contains \c token, \c secret, \c password, \c signature or \c credential, such as \c oauth_token or
+      \c X-Goog-Credential
+    - @ref http_is_sensitive_key() returns @ref True "True" for it, as for the keys of logged hashes, such as
+      \c x-api-key or \c private_key
+
+    A name that is not sensitive, such as \c page or \c sort, keeps its value in the log.
+
+    @par Example:
+    @code{.py}
+bool b = http_is_sensitive_query_param("X-Amz-Signature"); # True
+    @endcode
+
+    @param name the URL-decoded name of a query parameter
+    @param names further names to mask, beside the defaults
+
+    @return @ref True "True" if the value of a query parameter with the given name is masked in HTTP server logs with
+    @ref HttpQueryLogMasking::NameMasked
+
+    @see @ref httpserverutil_query_log_masking
+
+    @since HttpServerUtil 1.6
+*/
+public bool sub http_is_sensitive_query_param(string name, *softlist<string> names) {
+    return http_is_sensitive_query_param_intern(name, http_query_param_cmp_names(names));
+}
+
+# returns the form of a query parameter name in which it is compared: lower case, with "_" for "-"
+string sub http_query_param_cmp_name(string name) {
+    if (!name.isEncodingValid()) {
+        name = force_encoding(name, "ISO-8859-1");
+    }
+    # no regular expression: this runs for each added name of each message masked with a request context
+    return replace(name.lwr(), "-", "_");
+}
+
+# returns the names given in the form in which they are compared, as the keys of a hash
+*hash<string, bool> sub http_query_param_cmp_names(*softlist<string> names) {
+    if (!names) {
+        return;
+    }
+    hash<string, bool> rv = {};
+    foreach string name in (names) {
+        # a name with a NUL character cannot be a hash key; it is not compared
+        if (!name.contains(chr(0))) {
+            rv{http_query_param_cmp_name(name)} = True;
+        }
+    }
+    return rv;
+}
+
+# returns the masking mode of the masking in a request context; a value that is not a mode masks every query value
+HttpQueryLogMasking sub http_query_log_masking_from_context(auto mode) {
+    try {
+        return cast<enum<HttpQueryLogMasking>>(string(mode));
+    } catch () {
+        return HttpQueryLogMasking::MaskAll;
+    }
+}
+
+# returns the added names of the masking in a request context in the form in which they are compared; they are
+# prepared from its names, which always apply, whatever else the masking has; preparing a name takes no regular
+# expression
+*hash<string, bool> sub http_query_log_mask_context_names(hash<auto> mask) {
+    return http_query_param_cmp_names(mask.names);
+}
+
+# returns True if a query parameter name is sensitive; see http_is_sensitive_query_param()
+bool sub http_is_sensitive_query_param_intern(string name, *hash<string, bool> names) {
+    # a decoded name can have bytes that are not valid text, which a regular expression cannot match; they are taken
+    # as ISO-8859-1, in which each byte is a character
+    if (!name.isEncodingValid()) {
+        name = force_encoding(name, "ISO-8859-1");
+    }
+    string cmp_name = http_query_param_cmp_name(name);
+    # INVARIANT: keep the names in step with HttpSensitiveQueryParamNames and its documentation; a name with a NUL
+    # character (decoded from "%00") cannot be a hash key, so it is not looked up: none of the names has one
+    return (!cmp_name.contains(chr(0)) && (HttpSensitiveQueryParamSet{cmp_name} || names{cmp_name}))
+        || cmp_name =~ /token|secret|password|signature|credential/
+        || http_is_sensitive_key(name);
+}
+
+#! returns a copy of a URI request target with sensitive query values masked
+/** Request targets can carry credentials in their query, such as an access token of a WebSocket request (browser
+    WebSocket APIs cannot set arbitrary HTTP headers), the authorization code and state of an OAuth callback or the
+    signature of a presigned URL.  This function masks the query values that the masking mode selects while
+    preserving the resource path, parameter names, separators, and all other values for useful diagnostics.
+
+    A parameter value, which ends at the next \c "&", \c ";" or \c "#", is replaced by \c "<masked>"; the parameters
+    of a fragment are processed as those of the query.  An empty value is kept.  The masking modes are:
+    - @ref HttpQueryLogMasking::NameMasked (the default): the value of each parameter with a sensitive name (see
+      @ref http_is_sensitive_query_param()) is masked; the name is compared after URL decoding
+    - @ref HttpQueryLogMasking::MaskAll: every value is masked, also a parameter without a name (as in \c "?abc"),
+      which is replaced as a whole
+    - @ref HttpQueryLogMasking::Full: nothing is masked
+
+    @par Example:
+    @code{.py}
+# "/cb?code=<masked>&state=<masked>&page=2"
+string str = mask_sensitive_url_query_values("/cb?code=abc&state=xyz&page=2");
+# "/cb?code=<masked>&cursor=<masked>"
+str = mask_sensitive_url_query_values("/cb?code=abc&cursor=c1", HttpQueryLogMasking::MaskAll);
+# "/cb?tenant_ref=<masked>&page=2"
+str = mask_sensitive_url_query_values("/cb?tenant_ref=t1&page=2", HttpQueryLogMasking::NameMasked, "tenant_ref");
+    @endcode
+
+    @param path the raw or decoded URI request target
+    @param mode how query values are masked
+    @param names further names whose values are masked with @ref HttpQueryLogMasking::NameMasked, beside the defaults
+
+    @return the request target with query values replaced by \c "<masked>" as \a mode selects; the bytes of a target
+    that is not valid in its encoding are read as ISO-8859-1, so the result is valid text; a target in UTF-8 or a
+    single-byte encoding that extends ASCII keeps its encoding, a target in another encoding (such as UTF-16) is
+    returned in UTF-8, and a target that cannot be converted to UTF-8 is replaced by a message giving its size
+
+    @see @ref httpserverutil_query_log_masking
+
+    @since HttpServerUtil 1.6
+*/
+public string sub mask_sensitive_url_query_values(string path,
+        HttpQueryLogMasking mode = HttpQueryLogMasking::NameMasked, *softlist<string> names) {
+    return mask_sensitive_url_query_values_intern(path, mode, http_query_param_cmp_names(names));
+}
+
+#! returns a copy of the arguments of a request that is safe to log, where the arguments can come from its query
+/** The arguments of a request handler, such as those of a REST call, are made from the query of the request target
+    and often from its body too; every top-level key is taken as a query parameter, so that a value from the query
+    is masked by the same rules as in the logged request target, and the result is masked as with
+    @ref http_mask_value():
+    - @ref HttpQueryLogMasking::NameMasked (the default): the value of each top-level key with a sensitive name (see
+      @ref http_is_sensitive_query_param()) is masked
+    - @ref HttpQueryLogMasking::MaskAll: every top-level value is masked
+    - @ref HttpQueryLogMasking::Full: only the keys of @ref http_is_sensitive_key() are masked, as by
+      @ref http_mask_value()
+
+    An empty value (an empty string or no value) is kept.
+
+    @par Example:
+    @code{.py}
+# {code: "<masked>", page: "2"}
+auto v = http_mask_query_args({"code": "c1", "page": "2"});
+    @endcode
+
+    @param args the arguments to mask; a value that is not a hash is masked as with @ref http_mask_value()
+    @param mode how query values are masked
+    @param names further names whose values are masked with @ref HttpQueryLogMasking::NameMasked, beside the defaults
+
+    @return a copy of the arguments that is safe to log
+
+    @note this function does not throw exceptions for any value of \a args
+
+    @see
+    - @ref httpserverutil_query_log_masking
+    - @ref HttpServer::AbstractHttpRequestHandler::getMaskedArgsLogString() "AbstractHttpRequestHandler::getMaskedArgsLogString()"
+
+    @since HttpServerUtil 1.6
+*/
+public auto sub http_mask_query_args(auto args, HttpQueryLogMasking mode = HttpQueryLogMasking::NameMasked,
+        *softlist<string> names) {
+    return http_mask_query_args_intern(args, mode, http_query_param_cmp_names(names));
+}
+
+# masks the arguments of a request; see http_mask_query_args()
+auto sub http_mask_query_args_intern(auto args, HttpQueryLogMasking mode, *hash<string, bool> names) {
+    if (args.typeCode() == NT_HASH && mode != HttpQueryLogMasking::Full) {
+        hash<auto!> rv = {};
+        foreach hash<auto> item in (args.pairIterator()) {
+            bool sensitive = False;
+            if (item.value.val()) {
+                if (mode == HttpQueryLogMasking::MaskAll) {
+                    sensitive = True;
+                } else {
+                    try {
+                        sensitive = http_is_sensitive_query_param_intern(item.key, names);
+                    } catch () {
+                        # a name that cannot be checked is taken as sensitive, so that its value is not logged
+                        sensitive = True;
+                    }
+                }
+            }
+            rv{item.key} = sensitive ? "<masked>" : item.value;
+        }
+        args = rv;
+    }
+    return http_mask_value_intern(args, 0, False, False, mode, names);
+}
+
+#! The masking of the query values of the request targets and arguments that an HTTP server logs
+/** An immutable object with the masking mode and the names added to the defaults, whose names are prepared once for
+    all the targets it masks, so that it can be shared by the threads of a server
+
+    @par Example:
+    @code{.py}
+HttpQueryLogMask mask(HttpQueryLogMasking::NameMasked, "tenant_ref");
+# "/cb?code=<masked>&tenant_ref=<masked>&page=2"
+string target = mask.maskTarget("/cb?code=c&tenant_ref=t&page=2");
+    @endcode
+
+    @see @ref httpserverutil_query_log_masking
+
+    @since HttpServerUtil 1.6
+*/
+public class HttpQueryLogMask {
+    private:internal {
+        #! the masking mode and the names added to the defaults
+        hash<HttpQueryLogMaskInfo> info;
+
+        #! the added names in the form in which they are compared
+        *hash<string, bool> cmp_names;
+    }
+
+    #! creates the object from a mode and names added to the defaults
+    /** @param mode how query values are masked
+        @param names further names whose values are masked with @ref HttpQueryLogMasking::NameMasked, beside the
+        defaults
+    */
+    constructor(HttpQueryLogMasking mode = HttpQueryLogMasking::NameMasked, *softlist<string> names) {
+        cmp_names = http_query_param_cmp_names(names);
+        info = <HttpQueryLogMaskInfo>{
+            "mode": mode,
+            "names": names ?? (),
+        };
+    }
+
+    #! creates the object from a masking hash
+    /** @param info the masking mode and the names added to the defaults
+    */
+    constructor(hash<HttpQueryLogMaskInfo> info) {
+        cmp_names = http_query_param_cmp_names(info.names);
+        self.info = info;
+    }
+
+    #! returns the masking mode and the names added to the defaults
+    hash<HttpQueryLogMaskInfo> getInfo() {
+        return info;
+    }
+
+    #! returns the masking mode
+    HttpQueryLogMasking getMode() {
+        return info.mode;
+    }
+
+    #! returns a copy of a request target with its query values masked; see @ref mask_sensitive_url_query_values()
+    string maskTarget(string target) {
+        return mask_sensitive_url_query_values_intern(target, info.mode, cmp_names);
+    }
+
+    #! returns a copy of a value that is safe to log; see @ref http_mask_value()
+    /** @note this method does not throw exceptions for any value of \a value
+    */
+    auto maskValue(auto value) {
+        return http_mask_value_intern(value, 0, False, False, info.mode, cmp_names);
+    }
+
+    #! returns a copy of the arguments of a request that is safe to log; see @ref http_mask_query_args()
+    /** @note this method does not throw exceptions for any value of \a args
+    */
+    auto maskArgs(auto args) {
+        return http_mask_query_args_intern(args, info.mode, cmp_names);
+    }
+
+    #! returns @ref True "True" if the value of a query parameter with the given name is masked with @ref HttpQueryLogMasking::NameMasked; see @ref http_is_sensitive_query_param()
+    bool isSensitive(string name) {
+        return http_is_sensitive_query_param_intern(name, cmp_names);
+    }
+}
+
+# masks the query values of a request target; see mask_sensitive_url_query_values()
+string sub mask_sensitive_url_query_values_intern(string path, HttpQueryLogMasking mode,
+        *hash<string, bool> names) {
     # a target from a request can have bytes that are not valid text; the query is split at ASCII characters, so its
     # bytes are taken as ISO-8859-1, in which each byte is a character (qore#6554)
     if (!path.isEncodingValid()) {
         path = force_encoding(path, "ISO-8859-1");
     }
-    int query_start = path.find("?");
-    if (query_start == -1) {
+    if (mode == HttpQueryLogMasking::Full) {
         return path;
     }
-
-    int query_end = path.find("#", query_start + 1);
-    if (query_end == -1) {
-        query_end = path.size();
+    # the target is split at ASCII characters, which a character of UTF-8 or of a single-byte encoding that extends
+    # ASCII never contains, so it is processed as bytes: the characters of a UTF-8 string are found by scanning it,
+    # which would make the time quadratic in its size (qore#8627); another encoding is converted to UTF-8
+    string enc = path.encoding();
+    if (enc != "UTF-8" && enc != "ISO-8859-1" && enc != "US-ASCII") {
+        try {
+            path = convert_encoding(path, "UTF-8");
+            enc = "UTF-8";
+        } catch () {
+            return sprintf("<masked: request target of %d bytes>", path.size());
+        }
     }
+    string work = enc == "UTF-8" ? force_encoding(path, "ISO-8859-1") : path;
 
-    list<string> rv = (path.substr(0, query_start + 1),);
-    int pos = query_start + 1;
-    while (pos < query_end) {
-        int separator = pos;
-        while (separator < query_end && path[separator] != "&" && path[separator] != ";") {
-            ++separator;
+    # the parameters start with the query or, without a query, with the fragment
+    int start = work.find("?");
+    {
+        int fragment = work.find("#");
+        if (fragment != -1 && (start == -1 || fragment < start)) {
+            start = fragment;
         }
+    }
+    if (start == -1) {
+        return path;
+    }
+    bool mask_all = mode == HttpQueryLogMasking::MaskAll;
 
-        string parameter = path.substr(pos, separator - pos);
-        int equals = parameter.find("=");
-        bool sensitive = False;
-        if (equals > 0) {
-            string name = parameter.substr(0, equals);
-            try {
-                name = decode_url(name).lwr();
-            } catch () {
-                # Invalid URL encoding is validated by the request parser; log
-                # masking remains best-effort without changing request state.
+    int end = work.size();
+    # the result is built as bytes, so that no piece is converted from the encoding of the working copy
+    binary rv = binary(work.substr(0, start + 1));
+    int pos = start + 1;
+    # the next position of each separator, found again only when it has been passed, so that the target is scanned
+    # once for each of them
+    int next_amp = -2;
+    int next_semi = -2;
+    int next_hash = -2;
+    while (True) {
+        if (next_amp != -1 && next_amp < pos) {
+            next_amp = work.find("&", pos);
+        }
+        if (next_semi != -1 && next_semi < pos) {
+            next_semi = work.find(";", pos);
+        }
+        if (next_hash != -1 && next_hash < pos) {
+            next_hash = work.find("#", pos);
+        }
+        int separator = end;
+        foreach int next in ((next_amp, next_semi, next_hash)) {
+            if (next != -1 && next < separator) {
+                separator = next;
             }
-            sensitive = name == "token" || name == "qorus-token" || name == "qorus_token"
-                || name == "access-token" || name == "access_token" || name == "id-token"
-                || name == "id_token" || name == "refresh-token" || name == "refresh_token"
-                || name == "api-key" || name == "api_key" || name == "password"
-                || name == "passwd" || name == "client-secret" || name == "client_secret";
         }
-        push rv, sensitive ? parameter.substr(0, equals + 1) + "<masked>" : parameter;
 
-        if (separator < query_end) {
-            push rv, path.substr(separator, 1);
+        string parameter = work.substr(pos, separator - pos);
+        int equals = parameter.find("=");
+        if (equals == -1) {
+            # a parameter without a value; with MaskAll, the parameter can be a value without a name
+            rv += binary((mask_all && parameter.val()) ? "<masked>" : parameter);
+        } else if (equals == parameter.size() - 1) {
+            # an empty value
+            rv += binary(parameter);
+        } else {
+            bool sensitive = mask_all;
+            if (!sensitive) {
+                # the bytes of the name are a whole string of the encoding of the target, as it is split at ASCII
+                # characters
+                string name = force_encoding(parameter.substr(0, equals), enc);
+                try {
+                    name = decode_url(name);
+                } catch () {
+                    # Invalid URL encoding is validated by the request parser; log
+                    # masking remains best-effort without changing request state.
+                }
+                try {
+                    sensitive = http_is_sensitive_query_param_intern(name, names);
+                } catch () {
+                    # a name that cannot be checked is taken as sensitive, so that its value is not logged
+                    sensitive = True;
+                }
+            }
+            # "<masked>" is ASCII, which is the same in the encoding of the working copy
+            rv += binary(sensitive ? parameter.substr(0, equals + 1) + "<masked>" : parameter);
         }
+
+        if (separator == end) {
+            break;
+        }
+        rv += binary(work.substr(separator, 1));
         pos = separator + 1;
     }
-
-    if (query_end < path.size()) {
-        push rv, path.substr(query_end);
-    }
-    return rv.join("");
+    return binary_to_string(rv, enc);
 }
 
 # the labels of the canonical names of the usual encodings, as http_get_charset_label() computes them
@@ -2152,18 +2600,30 @@ logger.debug("request args: %y", http_mask_value(args));
       with @ref http_mask_url(), as the URL of a redirect or a link can carry a credential in any query parameter,
       such as the signature of a presigned download URL or an OAuth authorization code; this applies to a key with
       such a name at any depth, also in a request or response body
+    - a string value of a key that names a request target, without regard to case \c path, \c orig_path,
+      \c raw_path or \c masked_path (as in a request header or context hash, where \c url.path is one too), is also
+      processed with @ref mask_sensitive_url_query_values() with \a query_mode and \a query_names, as its query can
+      carry credentials; this applies to a key with such a name at any depth
+    - in a hash with a \c query_log_mask key (a request context; see @ref httpserverutil_request_context), its
+      masking applies to the request targets in the hash where it is stricter: its mode if it masks every value, and
+      its \c names, which always apply; a masking that cannot be read masks every query value
     - strings are processed with @ref http_mask_data(), as they can be serialized data; one that cannot be processed
       is replaced by a message giving its size
     - binary values are replaced by a message giving their size, as the bytes of a credential are not hidden by being
       logged in hexadecimal
     - hashes and lists more than 32 levels deep are replaced by a message
 
+    @param query_mode how the query values of a request target are masked (see @ref httpserverutil_query_log_masking)
+    @param query_names further query parameter names whose values are masked with
+    @ref HttpQueryLogMasking::NameMasked, beside the defaults
+
     @note this function does not throw exceptions for any value of \a value
 
     @since HttpServerUtil 1.6
 */
-public auto sub http_mask_value(auto value) {
-    return http_mask_value_intern(value, 0);
+public auto sub http_mask_value(auto value, HttpQueryLogMasking query_mode = HttpQueryLogMasking::NameMasked,
+        *softlist<string> query_names) {
+    return http_mask_value_intern(value, 0, False, False, query_mode, http_query_param_cmp_names(query_names));
 }
 
 #! returns a copy of a string with the credentials that URLs in it can carry masked
@@ -2229,19 +2689,45 @@ bool sub http_is_url_key(string key) {
     return key =~ /^(?:location|content-location|refresh|link|referer|destination)$/i;
 }
 
+# returns True if a key names a request target, whose query can hold credentials; see http_mask_value()
+bool sub http_is_request_target_key(string key) {
+    return key =~ /^(?:path|orig_path|raw_path|masked_path)$/i;
+}
+
 # masks a value at the given depth; see http_mask_value(); a string or the strings of a list are masked as URLs too
-# if the value is that of a URL-bearing header
-auto sub http_mask_value_intern(auto value, int depth, bool url = False) {
+# if the value is that of a URL-bearing header, and a string as a request target if it is that of a request target
+auto sub http_mask_value_intern(auto value, int depth, bool url, bool target, HttpQueryLogMasking query_mode,
+        *hash<string, bool> query_names) {
     switch (value.typeCode()) {
         case NT_HASH: {
             if (depth >= 32) {
                 return "<masked: nested too deeply>";
             }
+            # a request context gives the masking of the server that the request came to (its "query_log_mask"
+            # key): it applies to the request targets in the context, where it is stricter
+            if (value.hasKey("query_log_mask") && value.query_log_mask.typeCode() == NT_HASH) {
+                try {
+                    hash<auto> mask = value.query_log_mask;
+                    # an unrecognized mode masks every query value
+                    if (exists mask.mode && http_query_log_masking_from_context(mask.mode)
+                            == HttpQueryLogMasking::MaskAll) {
+                        query_mode = HttpQueryLogMasking::MaskAll;
+                    }
+                    *hash<string, bool> names = http_query_log_mask_context_names(mask);
+                    if (names) {
+                        query_names = (query_names ?? {}) + names;
+                    }
+                } catch () {
+                    # a masking that cannot be read masks every query value
+                    query_mode = HttpQueryLogMasking::MaskAll;
+                }
+            }
             hash<auto!> rv = {};
             foreach hash<auto> item in (value.pairIterator()) {
                 rv{item.key} = http_is_sensitive_key(item.key)
                     ? "<masked>"
-                    : http_mask_value_intern(item.value, depth + 1, http_is_url_key(item.key));
+                    : http_mask_value_intern(item.value, depth + 1, http_is_url_key(item.key),
+                        http_is_request_target_key(item.key), query_mode, query_names);
             }
             return rv;
         }
@@ -2249,11 +2735,16 @@ auto sub http_mask_value_intern(auto value, int depth, bool url = False) {
             if (depth >= 32) {
                 return "<masked: nested too deeply>";
             }
-            return map http_mask_value_intern($1, depth + 1, url), value;
+            return map http_mask_value_intern($1, depth + 1, url, target, query_mode, query_names), value;
         }
         case NT_STRING: {
             try {
-                return http_mask_data(url ? http_mask_url(value) : value);
+                if (url) {
+                    value = http_mask_url(value);
+                } else if (target) {
+                    value = mask_sensitive_url_query_values_intern(value, query_mode, query_names);
+                }
+                return http_mask_data(value);
             } catch () {
                 return sprintf("<masked: string of %d bytes>", value.size());
             }
@@ -2500,10 +2991,20 @@ public class HttpListenerInterface inherits AbstractLogger {
     /** The stop of a listener waits for them (qore#7692); @ref nothing for a listener whose requests are counted with
         those of the other listeners without one
 
+        @throw RUNTIME-TYPE-ERROR the listener's Counter was deleted: a deleted object is no value for its class type
+        (qore#7760), and the exception tells it from a listener without one, whose requests can be counted with those
+        of the other listeners; the requests of a listener whose Counter was deleted cannot be counted, and the async
+        I/O controller refuses them (qore#8005)
+
         @since HttpServerUtil 1.6
     */
     final *Counter getDispatchCounter() {
-        return dispatch_counter;
+        if (!exists dispatch_counter) {
+            return;
+        }
+        # the assignment of a deleted Counter raises an exception (qore#7760)
+        Counter c = dispatch_counter;
+        return c;
     }
 
     #! Returns the minimum rate of streamed HTTP/2 and HTTP/3 responses in bytes per second; 0 means no check
@@ -2561,6 +3062,21 @@ public class HttpListenerInterface inherits AbstractLogger {
     */
     int getMaxDecodedBodySize() {
         return DefaultMaxDecodedBodySize;
+    }
+
+    #! Called when the async I/O controller has stopped the listener's accepts on its own
+    /** The controller stops accepting new connections and sessions on a listener without being asked to when the
+        listener can serve no more: its async target or its listening socket was deleted, or its listening socket is
+        no longer open (qore#8666).  The listener's connections in progress are served.  The call is made once per
+        stop, outside the controller's locks, in a thread of the controller's callback dispatcher: an implementation
+        must not block.  This implementation does nothing; the listener of an @ref HttpServer::HttpServer "HttpServer"
+        has the server stop it, so that the server no longer lists it.
+
+        @param reason why the listener's accepts were stopped, for the log
+
+        @since HttpServerUtil 1.6
+    */
+    controllerStoppedAccepting(string reason) {
     }
 
     #! Returns the encoding assumed for request text without an encoding declaration
@@ -3783,8 +4299,8 @@ public class AbstractStreamRequest {
             @since HttpServerUtil 1.6
         */
         const ContextKeys = ("char_encoding", "close", "compression-levels", "debug", "handler_name", "hdr",
-            "header-info", "id", "listener-id", "listener-name", "masked_path", "orig_path", "peer-info", "raw_path",
-            "response-encoding", "root_path", "ssl", "trailers", "url", "user");
+            "header-info", "id", "listener-id", "listener-name", "masked_path", "orig_path", "peer-info",
+            "query_log_mask", "raw_path", "response-encoding", "root_path", "ssl", "trailers", "url", "user");
 
         #! The keys of the request context with the objects and the credentials of the server, which the filter never
         #! gives, also not as the keys of the platform's authorization context
@@ -6383,6 +6899,56 @@ public class AbstractHttpRequestHandler {
         }
     }
 
+    #! returns a string for a log message describing the arguments of a request, which can come from its query
+    /** The arguments are masked with @ref HttpServer::http_mask_query_args() "http_mask_query_args()" as the masking
+        of the server that the request came to selects (the \c query_log_mask key of the request context; without
+        it, the default masking), then with @ref maskValue() and @ref maskData(), so that a value from the query is
+        masked by the same rules as in the logged request target (see @ref httpserverutil_query_log_masking)
+
+        @par Example:
+        @code{.py}
+logDebug("args: %s", getMaskedArgsLogString(cx, args));
+        @endcode
+
+        @param cx the request context
+        @param args the arguments to log
+
+        @return the arguments as with the \c "%y" format, masked; this method does not throw exceptions: a log
+        message must not make a request fail
+
+        @since HttpServerUtil 1.6
+    */
+    string getMaskedArgsLogString(*hash<auto> cx, auto args) {
+        try {
+            return maskData(sprintf("%y", maskValue(AbstractHttpRequestHandler::maskQueryArgs(cx, args))));
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("<masked: %s>", ex.err);
+        }
+    }
+
+    #! returns a copy of the arguments of a request masked as the masking in its context selects
+    /** @param cx the request context, whose \c query_log_mask key gives the masking of the server
+        @param args the arguments to mask
+
+        @return a copy of the arguments masked with @ref HttpServer::http_mask_query_args() "http_mask_query_args()";
+        a masking that cannot be read masks every top-level value
+
+        @since HttpServerUtil 1.6
+    */
+    static auto maskQueryArgs(*hash<auto> cx, auto args) {
+        if (!exists cx.query_log_mask) {
+            return http_mask_query_args(args);
+        }
+        try {
+            hash<auto> mask = cx.query_log_mask;
+            return http_mask_query_args_intern(args,
+                exists mask.mode ? http_query_log_masking_from_context(mask.mode) : HttpQueryLogMasking::NameMasked,
+                http_query_log_mask_context_names(mask));
+        } catch () {
+            return http_mask_query_args(args, HttpQueryLogMasking::MaskAll);
+        }
+    }
+
     #! removes the thread-local data key in case the object is destroyed in another thread
     /** @deprecated no longer used: a handler keeps its close notifications itself; this method only removes the
         thread-local data key of older versions of this module
@@ -7896,7 +8462,7 @@ public class AbstractUrlHandler inherits HttpServer::AbstractHttpRequestHandler 
     */
     string getRelativePath(string path) {
         if (url_root && path.equalPartialPath(url_root)) {
-            path = path.substr(url_root.size() + 1);
+            path = path.substr(url_root.length() + 1);
         }
         # combine multiple forward slashes
         path =~ s/\/+/\//g;

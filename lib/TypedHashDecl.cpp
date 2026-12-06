@@ -159,9 +159,12 @@ int HashDeclMemberInfo::parseInit(const char* name, bool priv) {
         // the expression can be parsed on demand while an initialization expression is parsed; it runs when the hash
         // is created (qore#526)
         QoreParseInitializerTargetBarrier init_barrier;
+        // the hashdecl names the declarations of the types of the initializer (issue #6419)
+        QoreDerivedTypeCapture capture;
         if (parse_init_value(exp, parse_context) && !err) {
             err = -1;
         }
+        capture.getBaseOwners(init_base_owners);
     }
     const QoreTypeInfo* argTypeInfo = parse_context.typeInfo;
     if (parse_context.lvids) {
@@ -552,8 +555,9 @@ std::mutex& typed_hash_decl_private::cacheLock() const {
     return qore_cache_stripe_lock(this);
 }
 
-void typed_hash_decl_private::ParameterizedHashDeclCache::evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
+bool typed_hash_decl_private::ParameterizedHashDeclCache::evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
         qore_generic_cache_release_list_t& release) {
+    bool complete = true;
     std::lock_guard<std::mutex> lock(hd.cacheLock());
     for (auto i = hd.parameterized_hashdecl_cache.begin(), e = hd.parameterized_hashdecl_cache.end(); i != e;) {
         bool is_dead = false;
@@ -566,6 +570,7 @@ void typed_hash_decl_private::ParameterizedHashDeclCache::evictDeadTypes(const s
             if (!release.add(i->second, [] (void* p) {
                     typed_hash_decl_private::get(*static_cast<TypedHashDecl*>(p))->deref();
                 })) {
+                complete = false;
                 ++i;
                 continue;
             }
@@ -574,6 +579,7 @@ void typed_hash_decl_private::ParameterizedHashDeclCache::evictDeadTypes(const s
             ++i;
         }
     }
+    return complete;
 }
 
 // NOTE: the new namespace will be set manually after this call
@@ -1517,6 +1523,33 @@ TypedHashDecl::~TypedHashDecl() {
 
 void TypedHashDecl::addMember(const char* name, const QoreTypeInfo* memberTypeInfo, QoreValue init_val) {
     priv->addMember(name, memberTypeInfo, init_val);
+}
+
+std::atomic<uint64_t> qore_runtime_hashdecl_count{0};
+
+int TypedHashDecl::addRuntimeMember(const char* name, const QoreTypeInfo* memberTypeInfo, ExceptionSink* xsink) {
+    return priv->addRuntimeMember(name, memberTypeInfo, xsink);
+}
+
+TypedHashDecl* TypedHashDecl::createRuntime(const char* label) {
+    // the identity is allocated here: no caller can make two declarations the same
+    static std::atomic<uint64_t> serial{0};
+    std::string path = "$runtime-hashdecl-" + std::to_string(++serial) + "::" + (label ? label : "");
+    TypedHashDecl* thd = new TypedHashDecl(label ? label : "", path.c_str());
+    thd->priv->markRuntime();
+    return thd;
+}
+
+int TypedHashDecl::sealRuntime(ExceptionSink* xsink) {
+    return priv->sealRuntime(xsink);
+}
+
+bool TypedHashDecl::isRuntime() const {
+    return priv->isRuntime();
+}
+
+uint64_t TypedHashDecl::getRuntimeCount() {
+    return qore_runtime_hashdecl_count;
 }
 
 void TypedHashDecl::ref() const {

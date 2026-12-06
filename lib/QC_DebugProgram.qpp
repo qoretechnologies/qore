@@ -161,6 +161,24 @@ const DebugFlowBreak = RC_BREAK;
 const DebugFlowContinue = RC_CONTINUE;
 ///@}
 
+//! A statement that a stopped thread can be moved to with DebugProgram::jumpThread() (set next statement)
+/** @see @ref Qore::DebugProgram::getJumpTargets() "DebugProgram::getJumpTargets()"
+
+    @since %Qore 3.0
+*/
+hashdecl JumpTargetInfo {
+    //! the ID of the statement
+    int statement_id;
+    //! the start line of the statement
+    int start_line;
+    //! the 0-based column of the first character of the statement in its start line, or -1 if unknown
+    int start_column = -1;
+    //! @ref True if the thread can jump to the statement
+    bool allowed;
+    //! the reason that the jump is refused, if \c allowed is @ref False
+    *string reason;
+}
+
 //! DebugProgram class supports %Qore @ref Qore::Program "Program" debugging via @ref Qore::ProgramControl "ProgramControl".
 /** One instance may be assigned to one or more @ref Qore::ProgramControl "ProgramControl" instances which may
     run in one or more threads.
@@ -712,6 +730,80 @@ nothing DebugProgram::onRunExit(ProgramControl[QoreProgram] program, int[doc] st
  */
 nothing DebugProgram::onWarning(ProgramControl[QoreProgram] program, string[doc] err, string desc, hash<auto>[doc] info) [flags=NAMED_ARGS] {
    fprintf(stderr, "warning: %s\n", desc->c_str());
+}
+
+//! Moves a thread that the debugger stopped before a statement to another statement of its current function (set next statement)
+/** Called while the thread waits in a step event (@ref Qore::DebugProgram::onStep() "onStep()"), also from another
+    thread; when the event returns, the thread continues at the given statement instead of the statement that it stopped
+    before (see @ref debugger_jump).  The target must be a statement of a block that the thread runs in its current
+    function (the block of the stop or a block that encloses it); a block between the stop and the target is left as by
+    @ref break "break" (its @ref on_exit "on_exit" and @ref on_success "on_success" handlers run, its local
+    variables are released and a loop that it is the body of ends).
+
+    @param program the program being debugged
+    @param thread_id the ID of the stopped thread
+    @param statement_id the ID of the statement to continue at
+
+    @throw DEBUG-JUMP-ERROR the thread is not stopped before a statement, the frame does not run on the AST
+    interpreter, or the target is refused (in another function, in a block that the thread has not entered, after the
+    declaration of a local variable that the jump would skip, or out of an exit handler); the message gives the reason
+
+    @see @ref Qore::DebugProgram::getJumpTargets() "getJumpTargets()"
+
+    @since %Qore 3.0
+ */
+nothing DebugProgram::jumpThread(ProgramControl[QoreProgram] program, int thread_id, int statement_id) [flags=NAMED_ARGS] {
+    if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
+        return QoreValue();
+    }
+    if (qore_sandbox_check_program_isolation(*program, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    std::string reason;
+    if (statement_id <= 0 || qore_debug_program_private::jumpThread(dpgm, *program, (int)thread_id,
+            (unsigned long)statement_id, reason)) {
+        return xsink->raiseException("DEBUG-JUMP-ERROR", "cannot jump to statement %lld: %s",
+            statement_id, statement_id <= 0 ? "invalid statement ID" : reason.c_str());
+    }
+    return QoreValue();
+}
+
+//! Returns the statements of a source line that a stopped thread can jump to, with the reason that a jump is refused for the others
+/** @param program the program being debugged
+    @param thread_id the ID of the stopped thread
+    @param file the file name of the line, as the statement information gives it
+    @param line the line
+
+    @return the statements that start on the line, in the order of their registration (see @ref debugger_jump)
+
+    @since %Qore 3.0
+ */
+list<hash<JumpTargetInfo>> DebugProgram::getJumpTargets(ProgramControl[QoreProgram] program, int thread_id, string file, int line) [flags=NAMED_ARGS] {
+    if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
+        return QoreValue();
+    }
+    if (qore_sandbox_check_program_isolation(*program, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    std::vector<unsigned long> ids;
+    qore_program_private::get(**program)->getStatementIdsAtLine(file->c_str(), (int)line, ids);
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(hashdeclJumpTargetInfo->getTypeInfo()), xsink);
+    for (unsigned long id : ids) {
+        std::string reason;
+        bool allowed = !qore_debug_program_private::jumpThread(dpgm, *program, (int)thread_id, id, reason, true);
+        const AbstractStatement* st = qore_program_private::get(**program)->resolveStatementId(id);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclJumpTargetInfo, xsink), xsink);
+        qore_hash_private* ph = qore_hash_private::get(**h);
+        ph->setKeyValueIntern("statement_id", (int64)id);
+        ph->setKeyValueIntern("start_line", (int64)(st && st->loc ? st->loc->start_line : line));
+        ph->setKeyValueIntern("start_column", (int64)(st && st->loc ? st->loc->start_column : -1));
+        ph->setKeyValueIntern("allowed", allowed);
+        if (!allowed) {
+            ph->setKeyValueIntern("reason", new QoreStringNode(reason));
+        }
+        rv->push(h.release(), xsink);
+    }
+    return rv.release();
 }
 
 //! Break particular program thread

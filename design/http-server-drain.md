@@ -542,9 +542,29 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   raises).  A test deletes
   the controller at that point with `dbgSetDispatchResultHook()` (debug builds of the library only), which the
   dispatch of a request on its header calls after the result was handled.
-- the HTTP/2, HTTP/3, SSE and WebSocket bodies of a task whose target's `saveDispatchContext()` raises an exception
-  are skipped as before; their connections are counted by the drain, which waits for them until the drain timeout
-  (not a hang). They are outside the scope of qore#7769.
+- the HTTP/2, HTTP/3, SSE and WebSocket bodies (the tasks of `submitToHandlerPool()`) of a task whose target was
+  deleted after the task read it from its handoff and before its `saveDispatchContext()` call (by another thread),
+  which then raises an exception, run without the target's dispatch context, as for a task that finds its target
+  deleted (`runIncompleteHandlerTask()`), so that a request is refused (503, qore#8116). These tasks have a handoff
+  class of their own, `Priv::HttpTaskHandoff`, with the same hash-backed work item as `HttpHandlerHandoff` (not a
+  subclass, so that its creation costs the same; a handoff with members, or an HTTP/1.1 handoff subclass, was
+  measured at +7-26k Ir per request), which is the task's cancel data. `runHandlerBody()` reads the target from the
+  work item and takes it only after the save, so a save that raises leaves it there, and the handler pool's task
+  error callback (`ThreadPool::setTaskErrorCallback()`, set once in `Priv::HttpHandlerPool`'s constructor to the
+  static `HttpHandlerPool::taskError()`), which the pool calls in the worker only for a task that raises an exception,
+  with the task's cancel data, runs its body (`HttpTaskHandoff::runForDeletedTarget()`, which takes the pool's active
+  count before it takes the work item out of the handoff, so that it is released within it, as in a task, qore#7792)
+  and handles the exception. A task whose runner raised before `runHandlerPoolTask()` (a deleted controller) has no
+  pool identity installed then: its work item is released with the task, without running. The callback runs after
+  the task's own count has ended and takes the count again, so a stop in another task of the pool that waits for the
+  count (`peers.waitForZero()`) can return in between, before such a refusal runs; the work item is still released
+  in the worker, within the count. A task that runs costs
+  nothing for this but the cancel data: no `try` and no `on_exit` before the save (moving `runHandlerBody()`'s
+  `on_exit` before the save cost +247 Ir per HTTP/2 and HTTP/3 request). A save that raises for a target that exists
+  still skips the body, whose request gets no response; its connection is counted by the drain, which waits for it
+  until the drain timeout (not a hang). The pool's task cancel callback releases a canceled `HttpTaskHandoff` with
+  nothing done, as before, and its task error callback never runs the body of an HTTP/1.1 dispatch, whose runner
+  ends the dispatch itself (qore#7769).
 
 The HTTP/2 and HTTP/3 tasks set `running_stream_conn` and clear it in their existing cleanup.
 

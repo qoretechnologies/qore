@@ -58,7 +58,8 @@ static int gbtIntOption(const QoreHashNode* options, const char* key, int64 lo, 
 
     @since ml 1.0
 */
-qclass GradientBoostedTrees [arg=QoreGradientBoostedTrees* gbt; ns=Qore::ML; vparent=AbstractMLClassifier];
+qclass GradientBoostedTrees [arg=QoreGradientBoostedTrees* gbt; ns=Qore::ML; vparent=AbstractMLClassifier;
+    flags=noQoreValues];
 
 //! Creates a GradientBoostedTrees with the given options
 /** @param options a hash with:

@@ -101,9 +101,10 @@ public:
     /**
       * @brief Releases the assignment of the stream to the thread @p claim_tid; can be called from any thread
       *
-      * For an object that assigned the stream to thread @p claim_tid with @ref reassignThread() in that thread and that
-      * does not use the stream there any more, such as an I/O operation that is aborted from another thread after its
-      * I/O thread stopped running it
+      * Only the owner of the assignment may call it: the object that assigned the stream to thread @p claim_tid with
+      * @ref reassignThread() in that thread, such as an I/O operation that is aborted from another thread after its
+      * I/O thread stopped running it.  The caller must make sure that the thread @p claim_tid no longer uses the
+      * stream (it does not synchronize with that thread).
       * @param claim_tid the id of the thread that the stream was assigned to with @ref reassignThread()
       * @param xsink the exception sink
       * @throws STREAM-THREAD-ERROR if the stream is assigned to another thread

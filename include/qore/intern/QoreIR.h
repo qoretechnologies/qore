@@ -1194,7 +1194,9 @@ enum class QoreIROpcode : uint16_t {
         interpreter, as the first instruction of the return that the result branches to (#6552).
     */
     ReleaseHandedOverReturn = 442,
-    //! Release an operator source loaded from a local unless the load read through a reference.
+    //! Releases a value loaded from a local unless the load read it through a reference and its lifetime can be
+    //! observed (QoreStatementTempScope::isObservable()), which keeps it a temporary of the statement, as the AST
+    //! interpreter keeps it (qore#6638, qore#8702)
     ReleasePlainLocalRead = 443,
     //! Take an argument's own reference, copying a list or hash designated by a weak reference.
     CopyCallArg = 444,
@@ -1230,7 +1232,62 @@ enum class QoreIROpcode : uint16_t {
     */
     HandlerAbandonReturn = 447,
 
-    // NOTE: When adding new opcodes, assign the next sequential ID (448, 449, ...)
+    // The implicit-argument context of a loop, set once for the loop and changed only in its element for each element
+    // (qore#7917): the per-element PushImplicitElement, PushImplicitArg, PopImplicitArg and PopImplicitElement of a
+    // map, select, map-select or streaming loop whose body needs the implicit arguments become one
+    // SetImplicitLoopElement and one ClearImplicitLoopElement (see QoreImplicitLoopContext)
+
+    //! Begins the implicit-argument context of a loop, in its preheader (thread_implicit_loop_begin())
+    /** No operands.  The result is the handle of the context (the address of its QoreImplicitLoopContext, a raw value
+        that is never released), which the other three opcodes take as operand 0.  The thread's implicit arguments and
+        element are unchanged.  restore_on_exception_exit is BeforeHandlers: an exception that leaves the frame while
+        the context is open ends it (PopImplicitLoopContext).
+    */
+    PushImplicitLoopContext = 448,
+
+    //! Sets an element of a loop (thread_implicit_loop_set()): where PushImplicitElement and PushImplicitArg are for a
+    //! loop without the context
+    /** Operands: the handle, the element (taken over: the instruction takes a reference of its own, as
+        PushImplicitArg does), and the index (an int).  No result.  restore_on_exception_exit is BeforeHandlers: an
+        exception that leaves the frame while the element is set clears it (ClearImplicitLoopElement).
+    */
+    SetImplicitLoopElement = 449,
+
+    //! Clears the element of a loop (thread_implicit_loop_clear()): where PopImplicitArg and PopImplicitElement are
+    //! for a loop without the context
+    /** Operand: the handle.  No result.  The value is released as PopImplicitArg releases it; a destructor's exception
+        is raised.
+    */
+    ClearImplicitLoopElement = 450,
+
+    //! Ends the implicit-argument context of a loop at each of its exits (thread_implicit_loop_end())
+    /** Operand: the handle.  No result.  The element is cleared; the instruction runs no code.
+    */
+    PopImplicitLoopContext = 451,
+
+    //! Pins the code that a call through a call reference to a member holding code (\\a.mc()) will call: reads the
+    //! member before the arguments of the call are evaluated, as the AST interpreter does (qore#8409)
+    /** One operand, the callee of the call, and a result: a new reference to the value that the call is made with.
+        For a reference to a member holding code, it is a node that calls the code that the member holds now, which a
+        later change of the member (an argument that removes or replaces it) does not change; any other value is its
+        own result.  The result is called in place of the callee.  It can raise an exception (the sandbox refuses the
+        read of the member), and is emitted only for a call whose arguments can have side effects.
+    */
+    PinCallTarget = 452,
+
+    //! Pins the code that a direct call of a member holding code (\\a.mc(args)) will call: reads the member before the
+    //! arguments of the call are evaluated, as the AST interpreter does (qore#8419)
+    /** Two operands, the receiver of the call and the name of the method, and a result that the call uses as its base
+        in place of the receiver: a new reference to a node that calls the code that the receiver's member of the name
+        holds now (if the receiver is an object whose class has no method of the name and a member that the call can
+        access holds code), which a later change of the member does not change, otherwise a new reference to the
+        receiver, which the call handles by name as before.  The result is released when the call returns.  It can
+        raise an exception (the sandbox refuses the read of the member), and is emitted only for a call whose
+        arguments can have side effects.
+    */
+    PinMemberCallTarget = 453,
+
+    // NOTE: When adding new opcodes, assign the next sequential ID (454, 455, ...)
     // QORE_IR_MAX_OPCODE is derived automatically from the last enum value below.
 };
 
@@ -1239,8 +1296,8 @@ enum class QoreIROpcode : uint16_t {
 //! static_assert guards that will break when this value changes, forcing
 //! review of their dispatch switches.
 constexpr uint16_t QORE_IR_MAX_OPCODE
-    = static_cast<uint16_t>(QoreIROpcode::HandlerAbandonReturn);
-static_assert(QORE_IR_MAX_OPCODE == 447, "QORE_IR_MAX_OPCODE changed — update this assertion and "
+    = static_cast<uint16_t>(QoreIROpcode::PinMemberCallTarget);
+static_assert(QORE_IR_MAX_OPCODE == 453, "QORE_IR_MAX_OPCODE changed — update this assertion and "
     "verify binary format compatibility");
 
 //! Returns the Any comparison of a plugin comparison opcode (QoreIROpcode::EqPlugin...GePlugin), or \a op itself
@@ -5618,6 +5675,12 @@ public:
         assigned. Transient AOT shortcuts that omit NOTHING guards require this
         stronger proof. */
     std::unordered_set<uint32_t> exact_assigned_boxed_local_loads;
+    //! Plain local reads (LoadLocal values) whose values a map-select's or a hash map-select's predicate borrows
+    /** The read itself, or the operand of an object cast or an incoming value of a Phi that gives the predicate's value
+        (o, cast<*Obj>(o), o ?? o); the operator releases such a read right after the predicate's conversion to a bool,
+        and releasePlainLocalReadsBeforeWrites() removes that release when it cannot be observed (qore#8093,
+        qore#8125) */
+    std::unordered_set<uint32_t> elidable_predicate_reads;
     //! Enforced declared value type for each exact assigned boxed local load.
     std::unordered_map<uint32_t, const QoreTypeInfo*>
         exact_assigned_boxed_local_types;
@@ -6049,7 +6112,7 @@ public:
     /** @return false when part of the handler can access unknown locals */
     bool collectHandlerBodyLocals(const StatementBlock* code, std::unordered_set<const void*>& locals) const;
 
-    //! Releases a read of a plain local after its last use when the statement writes the local later
+    //! Releases a read of a local after its last use when the statement writes the local later
     /** A read of a plain local (qore_ir_is_plain_local_read(), in a function that creates no reference; its storage
         can be IR-only or AST-visible) holds a reference of the frame until the statement's DiscardTemps, while the
         AST interpreter borrows the value from the variable; the difference can be observed only if the statement
@@ -6063,14 +6126,42 @@ public:
         released when the call returns instead (see the IR interpreter's buildValueUseCounts()).  The pass can run
         again on the same function (qore#5712).
 
-        Must run after computeIROnlyLocals().
+        A read of a local that can hold a reference (the load's \c is_ref: an untyped parameter, which the caller can
+        pass a reference for, or a local assigned a value that can be one, such as the value of a call) is selected in
+        the same way, and released with ReleasePlainLocalRead, which decides when it runs: a read of the value that
+        the local holds is released as a plain read is, while a read through a reference is released only if its
+        value's lifetime cannot be observed (QoreStatementTempScope::isObservable(): a string, a binary, ...), as the
+        AST interpreter keeps an observable value read through a reference in the statement's temp scope until the
+        statement ends (QoreStatementTempScope::holdRead(), qore#5638) and does not keep the others (qore#8702).  A
+        read of a closure-bound local or of a local of a reference type is not released.
+
+        In a function that creates no reference, the release that a map-select or a hash map-select makes of such a
+        read whose value its predicate borrows (the predicate itself, or under an object cast or a Phi) right after
+        the predicate's conversion to a bool (elidable_predicate_reads) is removed when the statement does not write
+        the local after the read: the frame's slot releases the read at the next element's read or at the end of the
+        statement, and the variable keeps the value until then, so the release cannot be observed and only costs an
+        instruction for each element (qore#8093, qore#8125).
+
+        A read whose release cannot be observed (qore_ir_value_may_be_observable()) of a local that can hold a string
+        or a binary, also of top-level code, is released after its last use as well when the statement changes the
+        local in place later (qore_ir_get_local_changed_in_place(): splice, extract, += through the lvalue path, ...):
+        its reference would otherwise make the change copy the whole value, as in <tt>splice s, s.size() - 2</tt>,
+        while the AST interpreter changes the value that the variable holds alone (qore#8695).
+
+        Must run after computeIROnlyLocals(), except for top-level code (\a top_level), whose locals are all on the
+        thread-local stack and for which only the reads of the last paragraph are released; there, the read of a
+        local whose type can hold only a string, a binary or no value (such as \c *string or \c data) cannot be
+        observed either.
     */
-    void releasePlainLocalReadsBeforeWrites();
+    void releasePlainLocalReadsBeforeWrites(bool top_level = false);
 
     //! returns true if the statement of temp scope \a scope can write \a local after instruction \a start of
     //! \a block, in that block or in a block that the statement continues in (see releasePlainLocalReadsBeforeWrites())
+    /** @param in_place only a write that can change the local's value in place
+        (qore_ir_get_local_changed_in_place()) counts
+    */
     bool statementWritesLocalAfter(const QoreIRBasicBlock* block, size_t start, const LocalVar* local,
-        uint32_t scope) const;
+        uint32_t scope, bool in_place = false) const;
 
     //! Derives the handler's own closure-bound parent-slot locals from its IR, for an artifact without them
     /** These are the closure-bound parent-slot locals that the handler instantiates or uninstantiates itself.  This is
@@ -6167,11 +6258,13 @@ public:
         DLLLOCAL QoreIRGuardProfileTypes(const QoreIRFunction& f) : f(f) {
         }
 
-        DLLLOCAL virtual void evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
+        DLLLOCAL virtual bool evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
                 qore_generic_cache_release_list_t& release) {
+            // the counts are erased in place: nothing is released, and nothing allocated
             for (uint32_t i = 0; i < f.guard_profile_count; ++i) {
                 f.guard_profiles[i].evictDeadTypes(dead);
             }
+            return true;
         }
 
     private:

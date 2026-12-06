@@ -1,0 +1,115 @@
+#!/usr/bin/env qore
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+# the frames of calls through native fast entries, their fallbacks and runtime helpers are located at their calls, and
+# int() and float() of a call result convert every value as the builtins do; see CallSitePlacement.qtest
+%modern
+
+int sub step(int value) {
+    return (value * 33 + 17) & 65535;
+}
+
+int sub located(int value) {
+    # the frame of this function is located at its call
+    hash<CallStackInfo> frame = get_thread_call_stack()[0];
+    return value + frame.line * 100000;
+}
+
+float sub half(float value) {
+    return value / 2.0;
+}
+
+auto sub anyValue(auto value) {
+    return value;
+}
+
+class Stepper {
+    int step(int value) {
+        hash<CallStackInfo> frame = get_thread_call_stack()[0];
+        return value + frame.line * 100000;
+    }
+}
+
+# pure scalar methods, which AOT code calls through their native entries, with a receiver whose type is not known
+class Plain {
+    int next(int value) {
+        return (value * 3 + 1) & 1023;
+    }
+}
+
+class PlainB inherits Plain {
+    int next(int value) {
+        return (value * 5 + 2) & 1023;
+    }
+}
+
+# a method that reports the line of its frame, called with the same receivers
+class Located inherits Plain {
+    int next(int value) {
+        return get_thread_call_stack()[0].line;
+    }
+}
+
+int sub directLoop(int count, int seed) {
+    for (int i = 0; i < count; ++i) {
+        seed = step(seed);
+    }
+    return seed;
+}
+
+int sub locatedLoop(int count) {
+    int sum = 0;
+    for (int i = 0; i < count; ++i) {
+        sum += located(i) % 100000;
+        sum += located(i) / 100000;
+    }
+    return sum;
+}
+
+int sub methodLoop(int count, Stepper s) {
+    int sum = 0;
+    for (int i = 0; i < count; ++i) {
+        sum += s.step(i) / 100000;
+    }
+    return sum;
+}
+
+int sub autoMethodLoop(int count, auto a, auto b, auto c) {
+    int value = 1;
+    int lines = 0;
+    for (int i = 0; i < count; ++i) {
+        value = (i % 3 == 0 ? a : i % 3 == 1 ? b : a)
+            .next(value);
+        # the frame of Located::next() is located at the line of its call
+        lines += (i % 3 == 2 ? c : a).next(value);
+    }
+    return value + lines * 1000;
+}
+
+int sub floatResult(int count, code<float(float)> callback, float value) {
+    int sum = 0;
+    for (int i = 0; i < count; ++i) {
+        sum += int(callback(value));
+        value = 65535.0 - value;
+    }
+    return sum;
+}
+
+list<auto> sub convertAll(code callback) {
+    list<auto> rv = ();
+    foreach auto v in ((1, 2.75, -3.5, 1e30, -1e30, "42", True, NOTHING, 5n, 2001-01-01, {"a": 1})) {
+        try {
+            rv += sprintf("%y:%y", int(callback(v)), float(callback(v)));
+        } catch (hash<ExceptionInfo> ex) {
+            rv += ex.err;
+        }
+    }
+    return rv;
+}
+
+printf("direct: %d\n", directLoop(1000, 7));
+printf("located: %d\n", locatedLoop(10));
+printf("method: %d\n", methodLoop(10, new Stepper()));
+printf("auto method: %d\n", autoMethodLoop(300, new Plain(), new PlainB(), new Located()));
+printf("float: %d\n", floatResult(1000, \half(), 3.0));
+printf("convert: %y\n", convertAll(\anyValue()));

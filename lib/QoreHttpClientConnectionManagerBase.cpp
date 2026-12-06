@@ -237,8 +237,9 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
             return;
         }
         if (has_port) {
-            // the port is only decimal digits, from 1 to 65535: std::stoi() would accept a sign, leading white space
-            // and trailing characters, so "[::1]:31:28" would give the port 31 (qore#8674)
+            // the whole port is a decimal number from 1 to 65535: std::stoi() took a number at the start of the text
+            // and ignored the rest ("3128abc", "[::1]:31:28" gave 31), and took a sign, leading white space and a
+            // number too large for a port (qore#8705, qore#8674)
             int port = 0;
             bool port_ok = !port_str.empty();
             for (char ch : port_str) {
@@ -1707,7 +1708,9 @@ void HttpClientConnectionManagerBase::abandonRequest(HttpClientConnectionBase* c
     ExceptionSink cleanup_xsink;
     if (conn->cancelRequest(stream_id, &cleanup_xsink)) {
         // The request was still in flight.  cancelRequest() has settled its
-        // completion action and stopped the exchange on the wire; for H1 an
+        // completion action (for H3, the thread that dispatches the responses
+        // that arrived before the request was registered settles it, if it
+        // is doing so; qore#8214) and stopped the exchange on the wire; for H1 an
         // exchange that already started also closed the connection, since
         // HTTP/1.1 cannot resynchronize mid-response.  Evict such a
         // connection now instead of leaving it for the next checkout to

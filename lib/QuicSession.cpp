@@ -5717,6 +5717,24 @@ uint64_t QuicSession::getBytesInFlight() const {
 }
 
 #ifdef DEBUG
+bool QuicSession::isSendIdle() const {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    if (!conn_) {
+        return true;
+    }
+    if (pending_write_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    for (const auto& [sid, sbd] : streaming_body_data_) {
+        if (!sbd.data.empty() || !sbd.sent_bufs.empty()) {
+            return false;
+        }
+    }
+    ngtcp2_conn_info cinfo;
+    ngtcp2_conn_get_conn_info(conn_, &cinfo);
+    return cinfo.bytes_in_flight == 0;
+}
+
 bool QuicSession::getPacketCounts(uint64_t& sent, uint64_t& lost) const {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     if (!conn_) {
@@ -8850,6 +8868,8 @@ void QuicSession::processStreamInputStreams(ExceptionSink* /* xsink */) {
             if (it->second.claim_tid >= 0) {
                 ExceptionSink tmp;
                 it->second.input_stream->unassignThreadOf(it->second.claim_tid, &tmp);
+                assert(!tmp);
+                tmp.clear();
                 it->second.claim_tid = -1;
             }
             it = stream_input_streams_.erase(it);
@@ -8942,6 +8962,7 @@ void QuicSession::cleanupStreamInputStreams() {
         if (info.claim_tid >= 0) {
             ExceptionSink tmp;
             info.input_stream->unassignThreadOf(info.claim_tid, &tmp);
+            assert(!tmp);
             info.claim_tid = -1;
             if (tmp) {
                 tmp.clear();

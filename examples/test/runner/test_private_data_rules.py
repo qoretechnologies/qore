@@ -4,9 +4,10 @@
 """Reports the builtin classes with private data that the value-aware registration checks refuse (qore#7745).
 
 An object that holds the private data of a builtin class is accepted in a process-wide registration of code that a
-trusted (governed) sandbox governs only if the class declares that its private data holds no Qore value (the qpp class
-flag "noQoreValues") or registers a visitor of the values that it holds (the qpp class property "values_visitor");
-the private data of any other class is refused, as the checks cannot see what it holds (see
+trusted (governed) sandbox governs only if the class declares that its private data holds no Qore objects, closures or
+call references (scalar values only; the qpp class flag "noQoreValues") or registers a visitor of the values that it
+holds (the qpp class property "values_visitor"); the private data of any other class is refused, as the checks cannot
+walk it (see
 design/module-sandboxing-audit-guide.md).  This check lists the qpp classes with private data ("arg=") that declare
 neither, so that the audit stays visible; it does not fail for them.  It fails only if the declarations cannot be read
 or a declared rule names no private data.
