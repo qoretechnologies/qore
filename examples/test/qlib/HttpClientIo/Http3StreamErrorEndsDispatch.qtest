@@ -50,8 +50,9 @@ const HangTimeout = 30s;
 
 #! sends a response in three parts, each when the test releases it: "part-1:", "part-2" and the end of the stream
 /** a request for \c /sse gets the events \c one and \c two as its parts, then the end; the client's SseAction parses
-    the body whatever its \c Content-Type, and the response is not given the event stream's media type, which makes
-    the server set up an event stream of its own that only a socket handler can serve
+    the body whatever its \c Content-Type, and the response is not given the event stream's media type
+    (\c text/event-stream), as with it the server would set up an event stream of its own, which only a socket
+    handler or an event source can serve
 */
 class ThreePartHandler inherits AbstractHttpRequestHandler {
     public {
