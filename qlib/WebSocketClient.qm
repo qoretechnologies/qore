@@ -354,9 +354,8 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_5 v2.5
-    - an exception of the \c raw_callback is logged and the data frame is skipped; the
-      connection stays open (before, the connection was closed with code 1011), and the other frames received with
-      the frame are delivered
+    - an exception of the \c raw_callback is logged and the data frame is skipped; the connection stays open
+      (before, the connection was closed with code 1011), and the other frames received with the frame are delivered
       (<a href="https://github.com/qoretechnologies/qore/issues/8735">issue 8735</a>)
     - the client honors \c ssl_verify_cert @ref True "True" (and \c ssl_verify_mode), \c ssl_ca_file,
       \c ssl_ca_path and \c ssl_trust_store on every protocol, as @ref restclientiointro "RestClientIo" does
@@ -8570,22 +8569,6 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
                 ex.desc);
         }
         return WSC_Continue;
-    }
-
-    #! Calls the raw frame callback for a control frame (a ping or a pong), whose return value is ignored; an exception
-    #! that it raises is logged
-    /** The frame is delivered before the callback is called (see callRawCallback(), qore#8735).
-
-        @param evt the frame
-
-        @since WebSocketClient 2.5
-    */
-    private:internal callRawCallbackControl(hash<WsMsgInfo> evt) {
-        try {
-            raw_callback(evt);
-        } catch (hash<ExceptionInfo> ex) {
-            logError("exception in the raw frame callback: %s: %s: %s", get_ex_pos(ex), ex.err, ex.desc);
-        }
     }
 
     private logError(string fmt, ...) {
