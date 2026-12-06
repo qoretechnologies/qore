@@ -615,7 +615,18 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         };
         assertEq((), preview(ds, "pa_trg_p1", p1_desc), "aligning partition alone generates no DROP TRIGGER for clone");
 
-        # a trigger declared directly on the partition itself is still described and aligned
+        # aligning pa_trg_p1 against a template that declares the parent's cloned trigger also yields no SQL
+        # (the existing clone satisfies the template declaration; neither CREATE nor DROP is generated)
+        hash<auto> p1_with_parent_clone = p1_desc + {
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "pa_trg_upd": "before update of c3, c1, c2 on pa_trg_p1 for each row execute function pa_tf()",
+            },
+        };
+        assertEq((), preview(ds, "pa_trg_p1", p1_with_parent_clone),
+            "partition template declaring matching parent clone aligns cleanly without CREATE");
+
+        # a trigger declared directly on the partition itself is still described, created, and dropped normally
         ds.execRaw("create function pa_p1_tf() " + TriggerFunctionSource);
         ds.execRaw("create trigger pa_p1_own before update of c1 on pa_trg_p1 for each row "
             "execute function pa_p1_tf()");
@@ -632,6 +643,20 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         };
         assertEq((), preview(ds, "pa_trg_p1", p1_with_own), "unchanged partition with own trigger aligns cleanly");
 
+        # template declaring both parent clone and partition's own trigger also aligns cleanly
+        hash<auto> p1_with_both = p1_desc + {
+            "functions": {
+                "pa_tf()": TriggerFunctionSource,
+                "pa_p1_tf()": TriggerFunctionSource,
+            },
+            "triggers": {
+                "pa_trg_upd": "before update of c3, c1, c2 on pa_trg_p1 for each row execute function pa_tf()",
+                "pa_p1_own": "before update of c1 on pa_trg_p1 for each row execute function pa_p1_tf()",
+            },
+        };
+        assertEq((), preview(ds, "pa_trg_p1", p1_with_both),
+            "partition template declaring both parent clone and own trigger aligns cleanly");
+
         # dropping the partition's own trigger via alignment drops only pa_p1_own + pa_p1_tf() and succeeds on PG
         list<auto> drop_sql = preview(ds, "pa_trg_p1", p1_desc);
         assertEq(2, drop_sql.size(), sprintf("%y", drop_sql));
@@ -640,5 +665,15 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         run(ds, drop_sql);
         assertEq((), (new PgsqlTable(ds, "pa_trg_p1")).getTriggers().keys());
         assertEq((), preview(ds, "pa_trg_p1", p1_desc));
+        assertEq((), preview(ds, "pa_trg_p1", p1_with_parent_clone));
+
+        # creating an own trigger on the partition via alignment still works normally
+        list<auto> add_sql = preview(ds, "pa_trg_p1", p1_with_own);
+        assertEq(2, add_sql.size(), sprintf("%y", add_sql));
+        assertRegex("^create function pa_p1_tf\\(\\)", add_sql[0]);
+        assertRegex("^create trigger pa_p1_own ", add_sql[1]);
+        run(ds, add_sql);
+        assertEq(("pa_p1_own",), (new PgsqlTable(ds, "pa_trg_p1")).getTriggers().keys());
+        assertEq((), preview(ds, "pa_trg_p1", p1_with_own));
     }
 }

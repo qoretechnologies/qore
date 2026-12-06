@@ -4360,6 +4360,13 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         #! contains any trigger functions supporting triggers on the table
         Functions triggerFunctions;
 
+        #! cloned partition triggers (pg_trigger.tgparentid <> 0 on PG 13+), omitted from getTriggers() but used during
+        #! alignment so a partition template declaring the parent's trigger neither drops nor recreates it (qore#8788)
+        hash<string, PgsqlTrigger> clonedTriggers;
+
+        #! trigger functions for cloned partition triggers (qore#8788)
+        hash<string, PgsqlTriggerFunction> clonedTriggerFunctions;
+
         #! Set based on the postgreSQL server version
         bool has_atomic_merge;
 
@@ -6165,27 +6172,32 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     private Triggers getTriggersImpl() {
         hash<string, PgsqlTrigger> rv;
+        clonedTriggers = {};
+        clonedTriggerFunctions = {};
 
         # on PostgreSQL 13+, a row trigger declared on a partitioned table is cloned to each partition with
-        # tgisinternal = false and tgparentid <> 0; leave out cloned triggers so describing or aligning a partition
-        # on its own reports only triggers declared on it (qore#8788)
+        # tgisinternal = false and tgparentid <> 0; cloned triggers are omitted from getTriggers() (so a template
+        # without them generates no DROP TRIGGER) and tracked in clonedTriggers/clonedTriggerFunctions (so a template
+        # declaring the parent's trigger generates no CREATE TRIGGER / CREATE FUNCTION; qore#8788)
         bool filter_clones = pgsql_get_server_version_num(ds) >= 130000;
 
         # read triggers directly from pg_catalog.pg_trigger so TRUNCATE (bit 32) is preserved alongside INSERT (4),
         # DELETE (8), and UPDATE (16) (information_schema.triggers omits TRUNCATE; qore#8790)
         *hash<auto> qh = ds.select("select tg.tgname as trigger_name, tg.tgtype::integer as tgtype, "
-            "pg_catalog.pg_get_triggerdef(tg.oid) as triggerdef "
+            + (filter_clones ? "tg.tgparentid::bigint as tgparentid, " : "0::bigint as tgparentid, ")
+            + "pg_catalog.pg_get_triggerdef(tg.oid) as triggerdef "
             "from pg_catalog.pg_trigger tg "
-            "where tg.tgrelid = %v::regclass and not tg.tgisinternal"
-            + (filter_clones ? " and tg.tgparentid = 0" : "")
-            + " order by tg.tgname", getSqlName());
+            "where tg.tgrelid = %v::regclass and not tg.tgisinternal "
+            "order by tg.tgname", getSqlName());
 
         # map trigger name -> the function it executes, as the trigger names it: PostgreSQL names the function
         # without its schema when the search_path resolves the name to it, otherwise with its schema, and quotes
         # each identifier that needs quoting (ex: "EXECUTE FUNCTION \"my schema\".\"F\"('x', 'a,b')"); the trigger
         # arguments are string literals, which can have any character
         hash<string, string> tfh;
+        hash<string, string> cloned_tfh;
         foreach hash<auto> row in (qh.contextIterator()) {
+            bool is_clone = filter_clones && row.tgparentid != 0;
             *string action_statement = regex_extract(row.triggerdef,
                 "FOR EACH (?:ROW|STATEMENT) (?:WHEN \\(.*\\) )?(EXECUTE (?:FUNCTION|PROCEDURE) .+)$")[0];
             if (!action_statement) {
@@ -6194,7 +6206,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             }
             *string f = regex_extract(action_statement, PgsqlTriggerExecuteRegex)[0];
             if (f) {
-                tfh{row.trigger_name} = f;
+                if (is_clone) {
+                    cloned_tfh{row.trigger_name} = f;
+                } else {
+                    tfh{row.trigger_name} = f;
+                }
             }
 
             int tgtype = row.tgtype;
@@ -6239,10 +6255,15 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
             string src = sprintf("%s %s on %s for each %s %s", action_timing, events.join(" or "),
                 getSqlTableName(), action_orientation, action_statement);
-            rv{row.trigger_name} = new PgsqlTrigger(row.trigger_name, src);
+            PgsqlTrigger trig(row.trigger_name, src);
+            if (is_clone) {
+                clonedTriggers{row.trigger_name} = trig;
+            } else {
+                rv{row.trigger_name} = trig;
+            }
         }
 
-        if (tfh) {
+        if (tfh || cloned_tfh) {
             hash<auto> fh;
             # also get trigger functions
             # the functions that the table's triggers execute; matching on the function names alone found the
@@ -6260,8 +6281,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 "join pg_catalog.pg_namespace n on n.oid = p.pronamespace "
                 "left join pg_type t1 on p.prorettype = t1.oid "
                 "left join pg_roles a on p.proowner = a.oid left join pg_language l on p.prolang = l.oid "
-                "where cn.nspname = %v and c.relname = %v and not tg.tgisinternal"
-                + (filter_clones ? " and tg.tgparentid = 0" : ""), schema, getRelationName());
+                "where cn.nspname = %v and c.relname = %v and not tg.tgisinternal", schema, getRelationName());
             hash<string, hash<auto>> trigger_functions = map {$1.trigger_name: $1}, qh.contextIterator();
 
             # create trigger function map; a trigger function is named as the trigger names it, so that the SQL
@@ -6278,12 +6298,30 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 fh{f.name} = f;
             }
 
-            triggerFunctions = new Functions(fh);
+            foreach hash<auto> i in (cloned_tfh.pairIterator()) {
+                *hash<auto> row = trigger_functions{i.key};
+                hash<auto> fname = pgsql_parse_qualified_name(i.value);
+                if (!row || row.proname != fname.name || (fname.schema && row.schema != fname.schema)) {
+                    continue;
+                }
+                PgsqlTriggerFunction f = PgsqlDatabase::processFunction(
+                    row + {"proname": i.value, "trigger_name": i.key}, native_case);
+                clonedTriggerFunctions{f.name} = f;
+            }
+
+            if (fh) {
+                triggerFunctions = new Functions(fh);
+            }
         }
 
         #printf("gTI triggerFunctions: %Y\n", triggerFunctions);
 
         return new Triggers(rv);
+    }
+
+    #! returns @ref True if a cloned trigger on this partition satisfies the template trigger \a trig (qore#8788)
+    private bool hasClonedTriggerImpl(AbstractTrigger trig) {
+        return clonedTriggers.hasKey(trig.name) && trig.equal(clonedTriggers{trig.name});
     }
 
     #! returns a string that can be used to create the table in the database
@@ -6371,6 +6409,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         # check for trigger functions in the template that are not present or different in the current table
         foreach AbstractFunction f in (t.triggerFunctions.iterator()) {
             if (!triggerFunctions.hasKey(f.name)) {
+                if (clonedTriggerFunctions.hasKey(f.name) && f.equal(clonedTriggerFunctions{f.name})) {
+                    AbstractDatabase::doOkCallback(opt, AbstractDatabase::AC_Unchanged, "trigger function", f.name,
+                        name);
+                    continue;
+                }
                 # create trigger function
                 l += AbstractDatabase::doCallback(opt, f.getCreateSql(opt), AbstractDatabase::AC_Create,
                     "trigger function", f.name, name);
@@ -7683,6 +7726,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     #! clears PostgreSQL-specific table information
     private clearImpl() {
         delete triggerFunctions;
+        clonedTriggers = {};
+        clonedTriggerFunctions = {};
 
         pg_state.lock();
         on_exit pg_state.unlock();
@@ -7834,6 +7879,12 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     private copyImpl(AbstractTable old) {
         if (triggerFunctions)
             triggerFunctions = triggerFunctions.copy();
+        if (clonedTriggers) {
+            clonedTriggers = map {$1.key: $1.value.copy()}, clonedTriggers.pairIterator();
+        }
+        if (clonedTriggerFunctions) {
+            clonedTriggerFunctions = map {$1.key: $1.value.copy()}, clonedTriggerFunctions.pairIterator();
+        }
     }
 
     private list<auto> getGroupOrderByListUnlocked(hash<QueryInfo> info, string key, list<auto> coll) {

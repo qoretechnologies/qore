@@ -13747,6 +13747,11 @@ list<auto> l = table.getAlignSql(table2);
             # check for triggers in the template that are not present or different in the current table
             foreach AbstractTrigger trig in (t.triggers.iterator()) {
                 if (!triggers.hasKey(trig.name)) {
+                    if (hasClonedTriggerImpl(trig)) {
+                        AbstractDatabase::doOkCallback(opt, AbstractDatabase::AC_Unchanged, "trigger", trig.name,
+                            name);
+                        continue;
+                    }
                     # add trigger to table
                     l += AbstractDatabase::doCallback(opt, trig.getCreateSql(getSqlName(), opt), AbstractDatabase::AC_Add,
                         "trigger", trig.name, name);
@@ -15915,6 +15920,10 @@ on_exit printf("SQL> %s\n", sql);
     private abstract ForeignConstraints getForeignConstraintsImpl(*hash<auto> opt);
     private abstract Constraints getConstraintsImpl();
     private abstract Triggers getTriggersImpl();
+    #! returns @ref True if a trigger inherited/cloned from a partitioned parent satisfies the template trigger \a trig
+    private bool hasClonedTriggerImpl(AbstractTrigger trig) {
+        return False;
+    }
 
     #! returns the leading clause of a \c CREATE TABLE statement (i.e. \c "create table <name>")
     /** Temporary-table-capable drivers reimplement this method to inject the driver-specific temporary-table
