@@ -899,8 +899,9 @@ public hash<auto> sub rest_service_tls_options(hash<auto> opts, *hash<auto> trus
     hash<auto!> rv = opts;
     # the trust of the source is taken as a whole, and only when the caller gives none: a trust option of the caller
     # is never combined with one of the source, which could take precedence over it (a trust store over a CA file)
-    if (!rv{ServiceTlsTrustOptions} && trust_src) {
-        rv += trust_src{ServiceTlsTrustOptions};
+    # a trust option counts only with a value: a key without one gives no trust
+    if (trust_src && !(select ServiceTlsTrustOptions, exists rv{$1})) {
+        rv += map {$1: trust_src{$1}}, ServiceTlsTrustOptions, exists trust_src{$1};
     }
     if (force) {
         rv.ssl_verify_cert = True;

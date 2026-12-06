@@ -98,9 +98,9 @@ public class HuggingFaceInferenceDataProvider inherits HuggingFaceDataProviderCo
             "data": "json",
             "headers": rest.getDefaultHeaders(),
         };
-        # the TLS options of the Hub client (its trust and an explicit opt-out) apply to the inference client too
+        # the client uses the Hub client's TLS options: the server's TLS certificate and host name are verified with
+        # the Hub client's trust (or the system's CA certificates without it), unless the Hub client's options opt out
         opts += rest.getConstructorOptions(){RestClient::ServiceTlsOptions};
-        # the server's TLS certificate and host name are verified with the system's CA certificates
         inference_rest = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));
     }
 }
