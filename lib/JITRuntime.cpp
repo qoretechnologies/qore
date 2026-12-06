@@ -15331,7 +15331,13 @@ extern "C" DLLEXPORT uint64_t qore_fast_abs(uint64_t arg_bits, ExceptionSink* xs
 
 //! \a SmallArgs: the call has 1 to LIST_PAD arguments, which its code knows (the _small helpers): it takes one of the
 //! thread's spare implicit argument lists without testing their number (qore#8056)
-template <bool SmallArgs = false>
+/** \a InlineStore: the arguments are stored with qore_list_private::pushInternInline(), which inlines the store
+    explicitly; for the small call that gives its temporaries to the call, which GCC stopped inlining it into when the
+    unit grew elsewhere (qore#8717: +20 instructions per iteration of the cfa jit row; tools/hot-inlining.txt).  The
+    other instances call pushIntern(), which GCC inlines on its own there, and better: forced into the small call
+    without temporaries, the store kept the value in the frame (+3 instructions per iteration of the cf jit row)
+*/
+template <bool SmallArgs = false, bool InlineStore = false>
 static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
         const AbstractQoreFunctionVariant* variant, QoreProgram* pgm,
         uint64_t* args, uint64_t** arg_cleanups, int nargs,
@@ -15367,7 +15373,11 @@ static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
             if (val.needsRef()) {
                 val.refSelf();
             }
-            priv->pushIntern(val);
+            if constexpr (InlineStore) {
+                priv->pushInternInline(val);
+            } else {
+                priv->pushIntern(val);
+            }
         }
     }
     if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
@@ -15436,7 +15446,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_function_direct_small_consume_args(co
     if (!arg_cleanups) {
         return qore_rt_call_function_direct_small(func, variant, pgm, args, nargs, xsink);
     }
-    return qore_rt_call_function_direct_impl<true>(func, variant, pgm, args, arg_cleanups, nargs, xsink);
+    return qore_rt_call_function_direct_impl<true, true>(func, variant, pgm, args, arg_cleanups, nargs, xsink);
 }
 
 //! qore_rt_call_function_direct_with_inst() for a call that gives the references of its temporary arguments to the

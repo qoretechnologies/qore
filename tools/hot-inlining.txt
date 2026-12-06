@@ -122,3 +122,8 @@ tryExecuteInterpreterInlineIRStaticMethod QoreSourceProgramHolder::setInline
 AbstractStatement::exec RuntimeConfigLocationHelper::RuntimeConfigLocationHelper
 AbstractStatement::exec RuntimeConfigLocationHelper::~RuntimeConfigLocationHelper
 AbstractStatement::exec swap_runtime_statement_location
+# the store of each argument of a direct function call of the JIT in its argument list (qore#8717: GCC stopped
+# inlining qore_list_private::initEntry() into the call of 1 to LIST_PAD arguments that gives its temporaries to the
+# call when the unit grew elsewhere, +20 instructions per iteration of the cfa jit row); the call stores them with
+# pushInternInline(), the variant that only it calls (qore_rt_call_function_direct_impl<true, true>)
+qore_rt_call_function_direct_small_consume_args qore_list_private::initEntry

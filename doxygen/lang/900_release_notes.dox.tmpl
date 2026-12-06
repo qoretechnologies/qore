@@ -3634,6 +3634,15 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a PostgreSQL foreign constraint that references a partitioned table was described with the rows that PostgreSQL
+      adds for the referenced partitions as foreign constraints of their own, so that aligning an unchanged table
+      dropped them (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8773">issue 8773</a>)
+
+    - a PostgreSQL <tt>UPDATE OF</tt> trigger was described with the columns of every trigger of its name in the
+      schema, such as its clones on partitions (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8775">issue 8775</a>)
+
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
       rejected (<a href="https://github.com/qoretechnologies/qore/issues/8610">issue 8610</a>)

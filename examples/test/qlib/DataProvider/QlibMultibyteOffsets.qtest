@@ -162,7 +162,7 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
     dataProviderActionCatalogTest() {
         # registerApp() with a non-sandbox-allowed app records moduleNameFromPath(module_path) in
         # external_io_module_apps; checkModuleSandboxAccess() for "café8606" throws APP-SANDBOX-ACCESS-DENIED
-        # ONLY when moduleNameFromPath("/tmp/café8606.qm") strips ".qm" to "café8606" (not "café8606.")
+        # ONLY when moduleNameFromPath("/nonexistent-qore-test/café8606.qm") strips ".qm" to "café8606" (not "café8606.")
         string app_name = "CafeExternalIoApp8606";
         DataProviderActionCatalog::registerPendingApp(app_name, sub () {
             DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
@@ -176,7 +176,7 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
                 "logo_file_name": "x.svg",
                 "logo_mime_type": "image/svg+xml",
             });
-        }, "/tmp/café8606.qm");
+        }, "/nonexistent-qore-test/café8606.qm");
         hash<DataProviderAppInfo> app_info = DataProviderActionCatalog::getAppEx(app_name);
         assertEq(app_name, app_info.name, "pending app with non-ASCII module_context initialized cleanly");
         assertThrows("APP-SANDBOX-ACCESS-DENIED", sub () {
