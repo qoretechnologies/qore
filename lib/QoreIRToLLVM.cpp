@@ -47995,7 +47995,17 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             } else if (ref_read_it != reference_read_slots.end() && ref_read_it->second) {
                 // a read through a reference keeps its reference in the slot of its read site, which is released if
                 // it still holds the value (see releaseConsumedCallArgs())
-                if (inst->opcode != QoreIROpcode::ReleasePlainLocalRead) {
+                if (inst->opcode == QoreIROpcode::ReleasePlainLocalRead) {
+                    // a value whose lifetime can be observed stays a temporary of the statement, as the AST
+                    // interpreter keeps a value read through a reference in the statement's temp scope
+                    // (QoreStatementTempScope::holdRead()); one that cannot be observed is released (qore#8702)
+                    auto val_it = values.find(value_id);
+                    if (val_it != values.end() && val_it->second) {
+                        auto release_fn = module.getOrInsertFunction("qore_rt_release_unobservable_reference_read",
+                            llvm::FunctionType::get(void_type, {ptr_type, i64_type}, false));
+                        builder->CreateCall(release_fn, {ref_read_it->second, boxValue(val_it->second, value_id)});
+                    }
+                } else {
                     auto val_it = values.find(value_id);
                     if (val_it == values.end() || !val_it->second) {
                         return true;

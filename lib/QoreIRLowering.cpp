@@ -9074,8 +9074,9 @@ QoreIRValue QoreIRLowering::lowerExpression(const QoreValue& expr, std::string& 
         FunctionalSourceCapture& capture = functional_source_captures.back();
         if (capture.node && capture.node == expr.getInternalNode() && !capture.value.isValid()) {
             // a read of a local variable is released only if it is a plain read, whose value the frame holds with a
-            // reference of its own: a read through a reference and one of a closure-bound or top-level local keep
-            // their value to the end of the statement (see FunctionalSourceRelease::sourceNode())
+            // reference of its own: a read through a reference of a value whose lifetime can be observed (see
+            // ReleasePlainLocalRead) and one of a closure-bound or top-level local keep their value to the end of the
+            // statement (see FunctionalSourceRelease::sourceNode())
             if (!dynamic_cast<const VarRefNode*>(capture.node)) {
                 capture.value = rv;
             } else if (QoreIRBasicBlock* block = builder.getBlock()) {
@@ -9111,8 +9112,9 @@ QoreIRValue QoreIRLowering::lowerExpression(const QoreValue& expr, std::string& 
     frame owns it as a temporary.  A plain read of a local variable holds a reference of the frame, while the AST
     interpreter's operator borrows the variable's value, so such a read is released after the operator too, as a call
     argument is (<tt>f(map $1, l) + (l = NOTHING)</tt> destroys the list's objects before the rest of the statement
-    runs; qore#5801). A read through a reference or from a closure-bound or top-level local lives until the statement
-    ends. For a dynamically typed local the load records whether it read through a reference.
+    runs; qore#5801). A read through a reference of a value whose lifetime can be observed, or one from a
+    closure-bound or top-level local, lives until the statement ends. For a dynamically typed local the load records
+    whether it read through a reference (see ReleasePlainLocalRead).
 
     The operator's value must not borrow from the source: a source that is known to be a list (or NOTHING) gives a new
     list or hash of the values that the operator's expressions gave, each with a reference of its own, or NOTHING, but
@@ -27858,8 +27860,9 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     // the iterator of an operator in an expression (see QoreIRInstruction::restore_on_exception_exit)
     iter_inst->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
     if (release_plain_source) {
-        // The iterator now owns the source. The load's discriminator preserves a reference read until the
-        // statement ends, even if the stages subsequently change the variable (qore#6638).
+        // The iterator now owns the source. The load's discriminator preserves an observable value read through a
+        // reference until the statement ends, even if the stages subsequently change the variable (qore#6638,
+        // qore#8702).
         builder.createReleaseOwnedTemp(source, loc)->opcode = QoreIROpcode::ReleasePlainLocalRead;
     }
 
