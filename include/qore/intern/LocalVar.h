@@ -375,6 +375,15 @@ public:
     //! set while the frame that created the variable holds its reference; see frameExclusive()
     std::atomic_bool frame_owned{false};
     bool read_only = false;
+    //! set once a closure that holds the variable was registered process-wide (qore#7937); never cleared
+    /** A write to the variable by code of the thread that holds its write lock is then checked by the registered-object
+        rule (see ClosureVarValue::getLValue()), as the write of a member of a registered object is (qore#7882): a
+        closure that a registration keeps shares its captured variables with the code that created it and with the
+        closures that code kept, and that code could otherwise store a new value, such as a callback, that the
+        registered closure then runs with.  The flag is set before the variable's value is read by the walk of the
+        registration, and a writer reads it again with the lock held, so a write that the walk did not see is checked.
+    */
+    std::atomic_bool registered{false};
 
     DLLLOCAL ClosureVarValue(const char* n_id, const QoreTypeInfo* varTypeInfo, QoreValue& nval, bool assign,
             bool n_read_only = false) : ClosureVarValue(n_id, varTypeInfo,
@@ -442,7 +451,20 @@ public:
     DLLLOCAL bool frameExclusive() const {
         return references.load(std::memory_order_acquire) == 1
             && frame_owned.load(std::memory_order_relaxed)
-            && !rset.load(std::memory_order_acquire);
+            && !rset.load(std::memory_order_acquire)
+            && !registered.load(std::memory_order_relaxed);
+    }
+
+    //! Returns true if a closure that holds the variable was registered process-wide (qore#7937)
+    DLLLOCAL bool isRegistered() const {
+        return registered.load(std::memory_order_acquire);
+    }
+
+    //! Marks the variable as held by a registered closure; takes no lock (qore#7937)
+    /** Called by the walks of a registration before they read the variable's value; see \c registered
+    */
+    DLLLOCAL void setRegistered() const {
+        const_cast<ClosureVarValue*>(this)->registered.store(true, std::memory_order_release);
     }
 
     //! Evaluates the variable, returning the target of a weak reference to an object without a reference of its own

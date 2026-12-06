@@ -1619,6 +1619,7 @@ LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::mo
         removed_objects(std::move(o.removed_objects)), vivified(std::move(o.vivified)),
         member_lvalue(std::move(o.member_lvalue)),
         registered_write((o.cold_flags & ColdRegisteredWrite) ? o.registered_write : nullptr),
+        registered_cell((o.cold_flags & ColdRegisteredCell) ? o.registered_cell : nullptr),
         ref_list_type(o.ref_list_type), ref_decl_type(o.ref_decl_type),
         robj(o.robj),
         buffer_lvalue(o.buffer_lvalue), buffer_lvalue_index(o.buffer_lvalue_index),
@@ -1626,7 +1627,7 @@ LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::mo
         bind_retry(nullptr) {
     o.qv = nullptr;
     // the write of a member of a registered object belongs to the new helper (qore#7882)
-    o.cold_flags &= ~(ColdRegisteredWrite | ColdVivified);
+    o.cold_flags &= ~(ColdRegisteredWrite | ColdVivified | ColdRegisteredCell);
     // the values kept for lack of memory belong to the new helper (qore#8081)
     if (o.cold_flags & ColdPendingRelease) [[unlikely]] {
         pending_release[0] = o.pending_release[0];
@@ -1846,6 +1847,10 @@ LValueHelper::~LValueHelper() {
         // of a binary object in the member is written below to the binary object that the member holds then
         if (cold_flags & ColdRegisteredWrite) {
             finishRegisteredWrite();
+        }
+        // the same for the write of a variable that a registered closure captured (qore#7937)
+        if (cold_flags & ColdRegisteredCell) {
+            finishRegisteredCellWrite();
         }
     }
 
@@ -2103,6 +2108,9 @@ LValueHelper::~LValueHelper() {
         // host code added to it, are released with no lvalue lock held (qore#7882)
         if (cold_flags & ColdRegisteredWrite) {
             releaseRegisteredWrite();
+        }
+        if (cold_flags & ColdRegisteredCell) {
+            releaseRegisteredCellWrite();
         }
         // the values that tvec could not take for lack of memory, after the scans, in the order in which they were
         // kept (qore#8081)
@@ -4219,6 +4227,200 @@ int LValueHelper::completeRegisteredWriteTarget(RegisteredMemberWrite& rw) {
     fail.class_name = "the object (its contents were read on demand)";
     qore_registered_raise_mark_error(fail, what.c_str(), rw.obj->theclass->getName(), vl.xsink);
     return -1;
+}
+
+LValueHelper::RegisteredCellWrite::RegisteredCellWrite(ClosureVarValue* cell, bool governed)
+        : cell(cell), governed(governed) {
+    cell->ref();
+}
+
+LValueHelper::RegisteredCellWrite::~RegisteredCellWrite() {
+    // released with no lock held in releaseRegisteredCellWrite(); here only if the write ends otherwise
+    if (walk) {
+        ExceptionSink xs;
+        walk->release(&xs);
+        delete walk;
+        xs.clear();
+    }
+    ExceptionSink xs;
+    cell->deref(&xs);
+    xs.clear();
+}
+
+namespace {
+//! raises the exception of a refused write of a variable that a registered closure captured (qore#7937)
+void qore_raise_registered_cell_error(ExceptionSink* xsink, const char* name, const char* desc) noexcept {
+    try {
+        if (desc && *desc) {
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot change the "
+                "variable '%s' that a closure registered process-wide captured: the change was not made because it would store %s; a "
+                "process-wide registration is shared by the code of every Program in the process", name, desc);
+        } else {
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot change the "
+                "variable '%s' that a closure registered process-wide captured: the change was not made; a "
+                "process-wide registration is shared by the code of every Program in the process", name);
+        }
+    } catch (...) {
+        xsink->outOfMemory();
+    }
+}
+}
+
+int LValueHelper::setRegisteredCellWrite(ClosureVarValue* cell, QoreLValueGeneric& cv, const QoreTypeInfo* ti) {
+    // the lock of the variable is held (a registered variable is never frame-exclusive): the decision is made with it,
+    // as the flag was set before the walk of the registration read the value (qore#7937)
+    int decision = qore_registered_caller_decision();
+    if (decision < 0) {
+        qore_raise_registered_cell_error(vl.xsink, cell->id, nullptr);
+        return -1;
+    }
+    // a weak reference to a value is not plain data and its target is not the variable's value: trusted (governed)
+    // code is refused (fails closed); code that no sandbox governs keeps writing it as before
+    qore_type_t t = cv.getType();
+    if (t == NT_WEAKREF || t == NT_WEAKREF_HASH || t == NT_WEAKREF_LIST) {
+        if (decision == 1) {
+            qore_raise_registered_cell_error(vl.xsink, cell->id, "a weak reference");
+            return -1;
+        }
+        return 1;
+    }
+    try {
+        std::unique_ptr<RegisteredCellWrite> rw(new RegisteredCellWrite(cell, decision == 1));
+        QoreValue cur = cv.getValue();
+        // the lvalue changes a copy; the reference that the copy holds makes every container of the value that the
+        // change reaches be copied before it is changed, so the variable is not changed until the copy is committed
+        rw->temp = cur.refSelf();
+        rw->orig = cur.refSelf();
+        registered_cell = rw.release();
+        cold_flags |= ColdRegisteredCell;
+    } catch (...) {
+        vl.xsink->outOfMemory();
+        return -1;
+    }
+    setValue(registered_cell->temp, ti);
+    return 0;
+}
+
+void LValueHelper::finishRegisteredCellWrite() {
+    RegisteredCellWrite& rw = *registered_cell;
+    // the path went on to another object (the variable holds the same object as before): the write is dropped, and the
+    // other object's own rule applies to it
+    if (robj && robj != static_cast<RObject*>(rw.cell)) {
+        return;
+    }
+    // trusted (governed) code: the new value is committed only if it is plain data or registered objects and drops no
+    // object or code that the variable held.  Code that no sandbox governs: the whole graph of the new value is marked
+    // first, and the change is made only if it can be marked in full (fails closed).  This runs in the destructor: an
+    // allocation failure refuses the change and raises no C++ exception
+    std::string desc;
+    bool ok;
+    try {
+        if (rw.governed) {
+            int rc = qore_registered_changes_check(&rw.orig, &rw.temp, 1, &desc, *vl.xsink ? nullptr : vl.xsink);
+            ok = !rc;
+            // -2: a limit of the caller's sandbox or a cancellation stopped the check (raised)
+            if (rc == -2) {
+                rw.raised = true;
+            }
+        } else {
+            ok = !markRegisteredCellWrite(rw);
+        }
+    } catch (...) {
+        ok = false;
+        if (!rw.governed) {
+            vl.xsink->outOfMemory();
+        }
+    }
+    if (ok) {
+        QoreValue nv = rw.temp;
+        rw.temp = QoreValue();
+        // the value replaced is released after the scan, as any value that a write replaced
+        if (AbstractQoreNode* old = rw.cell->val.assign(nv)) {
+            tvec.push_back(old);
+        }
+        // the lvalue's own storage is now the variable
+        qv = nullptr;
+        val = &rw.cell->val;
+        return;
+    }
+    // refused: the variable keeps its value, and the copy, with what the operation changed in it, is released after
+    // the lvalue's locks
+    if (rw.governed && !rw.raised) {
+        qore_raise_registered_cell_error(vl.xsink, rw.cell->id, desc.c_str());
+    }
+    qv = nullptr;
+    val = nullptr;
+    robj = nullptr;
+    if (rw.temp.hasNode()) {
+        if (AbstractQoreNode* n = rw.temp.takeNode()) {
+            tvec.push_back(n);
+        }
+    }
+    rw.temp = QoreValue();
+}
+
+int LValueHelper::markRegisteredCellWrite(RegisteredCellWrite& rw) {
+    std::string what = std::string("change the variable '") + rw.cell->id + "' that a closure registered "
+        "process-wide captured";
+    if (!rw.walk) {
+        rw.walk = qore_registered_mark_walk_new(false, false, what.c_str(), nullptr);
+        rw.walk->addValue(rw.temp);
+    }
+    for (;;) {
+        // the thread holds the variable's lock: the walk takes no lock that another thread holds
+        int rc = rw.walk->run(nullptr, true);
+        if (!rc) {
+            return 0;
+        }
+        if (rc < 0) {
+            qore_registered_raise_mark_error(rw.walk->failure(), what.c_str(), nullptr, vl.xsink);
+            return -1;
+        }
+        // another thread holds a lock of the value that the walk reads: the variable's lock is released while the
+        // thread waits for it, so that no thread waits for a lock while it holds the variable's, and taken again
+        QoreRegisteredMarkFailure fail;
+        try {
+            fail.class_name = rw.walk->blockedDesc();
+        } catch (...) {
+        }
+        QoreVarRWLock* l = qore_auto_vlock_ops(&vl).getRWL();
+        if (l != static_cast<QoreVarRWLock*>(&rw.cell->rml)) {
+            // the lvalue holds another lock, which it cannot release here (busy); fails closed
+            fail.reason = QRMR_BUSY;
+            qore_registered_raise_mark_error(fail, what.c_str(), nullptr, vl.xsink);
+            return -1;
+        }
+        // the variable stays referenced by the write while its lock is released
+        l->unlock();
+        rw.walk->waitBlocked();
+        qore_var_rwlock_ops(l).wrlock();
+        // the value is the one that the copy was made from: the walk goes on; otherwise another thread changed the
+        // variable meanwhile, and the change, computed from the value that it held, is refused
+        if (rw.cell->val.getValue().rawBits() == rw.orig.rawBits()) {
+            continue;
+        }
+        fail.reason = QRMR_CHANGED;
+        qore_registered_raise_mark_error(fail, what.c_str(), nullptr, vl.xsink);
+        return -1;
+    }
+}
+
+void LValueHelper::releaseRegisteredCellWrite() {
+    assert(registered_cell);
+    // released however this ends, with no lock of the lvalue held: the values that the walk kept, the copy and the
+    // variable's value when the lvalue was bound (qore#7937)
+    std::unique_ptr<RegisteredCellWrite> rw(registered_cell);
+    registered_cell = nullptr;
+    cold_flags &= ~ColdRegisteredCell;
+    if (rw->walk) {
+        rw->walk->release(vl.xsink);
+        delete rw->walk;
+        rw->walk = nullptr;
+    }
+    rw->temp.discard(vl.xsink);
+    rw->temp = QoreValue();
+    rw->orig.discard(vl.xsink);
+    rw->orig = QoreValue();
 }
 
 bool LValueHelper::checkRegisteredGateWrite() {
@@ -8521,7 +8723,20 @@ int ClosureVarValue::getLValue(LValueHelper& lvh, bool for_remove, bool initial_
         lvh.set(rml);
         sl.stay_locked();
     }
-    lvh.setValue((QoreLValueGeneric&)val, val.assigned && refTypeInfo ? refTypeInfo : typeInfo);
+    const QoreTypeInfo* vti = val.assigned && refTypeInfo ? refTypeInfo : typeInfo;
+    // a variable that a closure registered process-wide captured: the write is checked by the rule of the registered
+    // objects (qore#7937).  The flag is read with the lock held (a registered variable is never frame-exclusive, so
+    // the lock is held), after the registration set it before it read the value
+    if (registered.load(std::memory_order_acquire)) [[unlikely]] {
+        int rc = lvh.setRegisteredCellWrite(const_cast<ClosureVarValue*>(this), (QoreLValueGeneric&)val, vti);
+        if (rc < 0) {
+            return -1;
+        }
+        if (!rc) {
+            return 0;
+        }
+    }
+    lvh.setValue((QoreLValueGeneric&)val, vti);
     return 0;
 }
 

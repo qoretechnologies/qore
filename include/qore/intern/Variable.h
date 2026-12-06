@@ -1069,10 +1069,14 @@ private:
 };
 
 class QoreRegisteredMarkWalk;
+struct ClosureVarValue;
 
 //! Referenced objects to mark as registered, released when it is destroyed (qore#7882)
 struct QoreRegisteredObjectList {
     std::vector<QoreObject*> objects;
+    //! the variables that the closures of the value captured, referenced, to mark as registered with the objects
+    //! (qore#7937)
+    std::vector<ClosureVarValue*> cells;
 
     DLLLOCAL QoreRegisteredObjectList() = default;
     DLLLOCAL QoreRegisteredObjectList(const QoreRegisteredObjectList&) = delete;
@@ -1083,7 +1087,7 @@ struct QoreRegisteredObjectList {
     }
 
     //! Marks the objects that are not registered yet as registered with their contents still to be read
-    //! (WG_REGISTERED_PENDING); takes no lock
+    //! (WG_REGISTERED_PENDING), and the captured variables as registered; takes no lock
     DLLLOCAL void markPending();
 
     //! Marks the objects as registered and done (clears WG_REGISTERED_PENDING); takes no lock (for objects whose
@@ -1535,10 +1539,13 @@ private:
         //! the helper keeps values for lack of memory (pending_release, pending_values), which are valid only with
         //! this bit; released after the locks (qore#8081)
         ColdPendingRelease = 64,
+        //! registered_cell is set: the write of a variable that a registered closure captured (qore#7937)
+        ColdRegisteredCell = 128,
         //! the work of the destructor with the lvalue's locks held: the bits above, tested with one instruction
-        ColdLockedWork = ColdVivified | ColdRegisteredWrite,
+        ColdLockedWork = ColdVivified | ColdRegisteredWrite | ColdRegisteredCell,
         //! the work of the destructor after the locks: the bits above, tested with one instruction
-        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated | ColdRegisteredWrite | ColdPendingRelease,
+        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated | ColdRegisteredWrite | ColdPendingRelease
+            | ColdRegisteredCell,
         //! the store site has a retry (enableBindRetry()); no work of the destructor (qore#7391)
         BindRetryEnabled = 4,
         //! bind_retry was given by the store site (setBindRetry()); no work of the destructor (qore#7391)
@@ -1675,6 +1682,45 @@ public:
     */
     RegisteredMemberWrite* registered_write;
 
+    //! The write of a variable that a registered closure captured (qore#7937)
+    /** Set up by ClosureVarValue::getLValue() for a variable with ClosureVarValue::registered, with the variable's lock
+        held: the lvalue works on \a temp, a copy of the variable's value, which ~LValueHelper() commits to the variable
+        with the lock still held, as for RegisteredMemberWrite
+        - for trusted (governed) code, only if the new value is plain data or registered objects and drops no object or
+          code that the variable held (qore_registered_changes_check())
+        - for code that no sandbox governs, once the whole graph of the new value is marked as registered; if another
+          thread holds a lock that the walk needs, the variable's lock is released while the thread waits, and the
+          change is then made only if the variable still holds the value that the copy was made from
+
+        Otherwise the variable keeps its value and SANDBOX-REGISTRATION-ERROR is raised (fails closed).  A path that
+        goes on to another object leaves the variable unchanged: the write is dropped and that object's own rule applies.
+    */
+    struct RegisteredCellWrite {
+        //! the variable, referenced
+        ClosureVarValue* cell;
+        //! the copy that the lvalue changes, committed to the variable if the change passes
+        QoreValue temp;
+        //! the variable's value when the lvalue was bound to it: the copy was made from it
+        QoreValue orig;
+        //! the walk that marks the graph of the new value of code that no sandbox governs, or nullptr
+        QoreRegisteredMarkWalk* walk = nullptr;
+        //! true for trusted (governed) code, false for code that no sandbox governs
+        bool governed;
+        //! true if the exception of the write was raised
+        bool raised = false;
+
+        DLLLOCAL RegisteredCellWrite(ClosureVarValue* cell, bool governed);
+        DLLLOCAL ~RegisteredCellWrite();
+    };
+    //! the write of a variable that a registered closure captured; valid only with ColdRegisteredCell, as
+    //! registered_write is with ColdRegisteredWrite
+    RegisteredCellWrite* registered_cell;
+
+    //! Sets up the write of the variable \a cell, which a registered closure captured, and binds the lvalue to a copy
+    //! of its value; its lock is held; see RegisteredCellWrite.  Raises an exception and returns -1 if the write is
+    //! refused.  \a val is the variable's value and \a ti its type.
+    DLLLOCAL int setRegisteredCellWrite(ClosureVarValue* cell, QoreLValueGeneric& val, const QoreTypeInfo* ti);
+
     //! Marks the whole graph of the new value of a write of code that no sandbox governs before it is committed, with
     //! the object's lock held (see RegisteredMemberWrite); raises SANDBOX-REGISTRATION-ERROR and returns -1 if it
     //! cannot be marked in full; may throw std::bad_alloc
@@ -1719,6 +1765,13 @@ private:
     //! Checks the value that the write gate or the accessors of a member of a registered object get for trusted
     //! (governed) code; returns true if it is refused (an exception is raised) (qore#7882)
     DLLLOCAL QORE_INTERN_NOINLINE bool checkRegisteredGateWrite();
+    //! Commits or refuses the write of a registered closure's variable, with the lvalue's locks still held (qore#7937)
+    DLLLOCAL QORE_INTERN_NOINLINE void finishRegisteredCellWrite();
+    //! Marks the graph of the new value of code that no sandbox governs before it is committed; see
+    //! markRegisteredWrite() (qore#7937)
+    DLLLOCAL int markRegisteredCellWrite(RegisteredCellWrite& rw);
+    //! Releases the write of a registered closure's variable after the lvalue's locks (qore#7937)
+    DLLLOCAL QORE_INTERN_NOINLINE void releaseRegisteredCellWrite();
     //! called once, before the root of the lvalue (a variable, a member of self, a static class variable or a
     //! reference) is resolved and locked, when the keys and indices of the path to it have been evaluated (see the
     //! constructor with a root hook); a non-zero return value stops the resolution of the lvalue

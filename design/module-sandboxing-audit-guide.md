@@ -1072,6 +1072,18 @@ Further rules of the generic path:
   scope is refused to restricted code once a registration has marked the object
 - a path that follows a reference that a member of a registered object holds is refused to governed code, and leaves
   the registered write for host code
+- the variables that a registered closure captured (`ClosureVarValue`, qore#7937): a registration marks each captured
+  variable (`ClosureVarValue::setRegistered()`, before the walk reads its value, so that no write slips between), and
+  every later write to it, by a sibling closure, by the frame that created it or through a reference taken before the
+  registration, is checked by the rule of a registered object's member (`LValueHelper::setRegisteredCellWrite()`,
+  which `ClosureVarValue::getLValue()` calls, so that the interpreters and the JIT/AOT code, which all write through
+  it, are covered): governed code can store plain data and registered objects but not an object or code that is not
+  registered, nor drop one that the variable held; host code's new value is marked first and the write fails closed.
+  A registered variable is never frame-exclusive (`frameExclusive()`), so the frame takes the lock as the closures do.
+  The two integer-add fast paths of `QoreIRInterpreter` write a plain int over a plain int, which the rule allows, and
+  `examples/test/runner/test_closure_var_value_writes.py` fails on any other write of a cell's value outside the primitives
+  (`LocalVar.cpp`, `Variable.cpp`).  The lifecycle (`clearValue()`, `finalize()`, destruction) is not a write of
+  attacker data and is not checked
 
 The global `AsyncIoController` setters (`setLogger()`, `setTimerCallback()`) are registrations themselves, which mark
 what they register.  A builtin class whose private data holds objects or code and has no visitor (`ThreadPool`,
@@ -1080,9 +1092,6 @@ what they register.  A builtin class whose private data holds objects or code an
 
 What the mark cannot reach, and why:
 
-- the variables that a registered closure captured (qore#7937): a closure has no object to mark, and a sibling closure
-  that the registering code kept can rebind a captured variable after the registration; the captured objects are
-  marked, the variables are not
 - the public static members of qlib classes that act as process-wide registries (qore#7938), such as
   `AbstractConnection::post_processing`: a static member is no object, and what is stored there is not registered, so
   it is checked by no registration
