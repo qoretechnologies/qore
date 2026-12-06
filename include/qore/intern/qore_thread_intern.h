@@ -1671,6 +1671,110 @@ private:
     DLLLOCAL void pop();
 };
 
+//! returns true if the code that calls the library runs in a lent Program call (see QoreLentProgramInfoHelper), with
+//! the borrower of the call (nullptr if none is known) in \a borrower (qore#8690)
+DLLLOCAL bool qore_lent_program_call_borrower(const QoreProgram*& borrower);
+
+//! returns -1 with an exception raised if an object of \a cls may not be made by name in a lent Program call
+//! (create_object()): its methods would run the code of a Program that answers for the host outside of the call
+//! (qore#8690); 0 if it may
+DLLLOCAL int qore_lent_call_check_object_by_name(const QoreClass& cls, ExceptionSink* xsink);
+
+//! The record of a lent Program call (see QoreLentProgramInfoHelper) that a call reference carries (qore#8690)
+/** A call reference that a builtin makes from a name in a lent call of the Program that it resolves the name in
+    (get_call_reference() called through Program::callFunction(), for example), or that a Program object gives to
+    restricted code (Program::getCallReference()), carries the record of that lent call: each of its calls is made as
+    part of it (QoreCarriedLentCallHelper), wherever, whenever and by whatever code it is made.  A dependency reference
+    is held to each Program of the record.
+*/
+class QoreCarriedLentCall {
+public:
+    DLLLOCAL QoreCarriedLentCall() = default;
+
+    DLLLOCAL ~QoreCarriedLentCall() {
+        clear();
+    }
+
+    QoreCarriedLentCall(const QoreCarriedLentCall&) = delete;
+    QoreCarriedLentCall& operator=(const QoreCarriedLentCall&) = delete;
+
+    //! returns true if a record is carried
+    DLLLOCAL explicit operator bool() const {
+        return set;
+    }
+
+    //! takes the record of the lent Program call that the code that calls the library runs in, if any
+    /** @return true if a record was taken
+    */
+    DLLLOCAL bool captureInCall();
+
+    //! takes the record that a lent call of \a target from the calling code would make (see
+    //! QoreLentProgramInfoHelper), decided now, in the calling code's context
+    /** @return true if a record was taken
+    */
+    DLLLOCAL bool captureFor(QoreProgram* target);
+
+    //! takes the record of \a other, with references of its own
+    DLLLOCAL void assign(const QoreCarriedLentCall& other);
+
+    //! releases the record
+    DLLLOCAL void clear();
+
+private:
+    //! the host Program called, or nullptr for a record that could not be pushed (fails closed: the calls answer as
+    //! for a borrower that is not known)
+    const QoreProgram* target = nullptr;
+    //! the borrower's Program, or nullptr if none is known
+    const QoreProgram* borrower = nullptr;
+    //! true if a record is carried
+    bool set = false;
+
+    //! sets the record, with dependency references to its Programs
+    DLLLOCAL void setRecord(const QoreProgram* t, const QoreProgram* b);
+
+    friend class QoreCarriedLentCallHelper;
+};
+
+//! returns true if the record of the lent Program call that \a ref carries is applied on the thread by the runtime's
+//! fast call through it (QoreCarriedLentCallHelper with \a ref; qore#8690)
+DLLLOCAL bool qore_carried_lent_call_applied(ThreadData* td, const void* ref);
+
+//! Makes a call of a call reference as part of the lent Program call whose record it carries (qore#8690)
+/** Pushes the record for the duration of the call; a record that cannot be pushed (out of memory) is counted as one
+    that could not be pushed: the call answers as for a borrower that is not known (fails closed)
+*/
+class QoreCarriedLentCallHelper {
+public:
+    //! pushes the record of \a rec, if any; \a ref, if given, is the reference that carries it, whose fast call
+    //! the runtime makes with the record applied (see qore_carried_lent_call_applied())
+    DLLLOCAL QoreCarriedLentCallHelper(const QoreCarriedLentCall& rec, const void* ref = nullptr) {
+        if (rec) {
+            push(rec, ref);
+        }
+    }
+
+    DLLLOCAL ~QoreCarriedLentCallHelper() {
+        if (td) {
+            pop();
+        }
+    }
+
+    QoreCarriedLentCallHelper(const QoreCarriedLentCallHelper&) = delete;
+    QoreCarriedLentCallHelper& operator=(const QoreCarriedLentCallHelper&) = delete;
+
+private:
+    ThreadData* td = nullptr;
+    const QoreProgram* tgt = nullptr;
+    //! the reference that was applied before, if \c applied_ref
+    const void* old_applied_ref = nullptr;
+    bool pushed = false;
+    //! true if the helper marked the reference whose record it pushed as applied
+    bool applied_ref = false;
+
+    DLLLOCAL void push(const QoreCarriedLentCall& rec, const void* ref);
+    DLLLOCAL void pop();
+};
+
 //! returns the temporary directory of the Program of the code that calls the library (see qore_get_calling_program()
 //! and Program::setTempDir()) as a new string, or nullptr if it has none (qore#7656)
 DLLLOCAL QoreStringNode* qore_get_caller_temp_dir();

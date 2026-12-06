@@ -3581,6 +3581,15 @@ DLLLOCAL void qore_delete_app_registry();
 DLLLOCAL const QoreTypeInfo* qore_get_type_from_string_intern(const char* str);
 
 DLLLOCAL QoreValue get_call_reference_intern(QoreObject* self, const QoreStringNode* identifier, ExceptionSink* xsink);
+//! get_call_reference_intern() for a builtin that makes the reference from a name (get_call_reference(),
+//! <object>::getCallReference()): a reference made in a lent Program call carries its record (qore#8690)
+DLLLOCAL QoreValue get_call_reference_by_name(QoreObject* self, const QoreStringNode* identifier,
+        ExceptionSink* xsink);
+class QoreCarriedLentCall;
+//! makes \a rv, a call reference, carry \a rec, if set; returns \a rv, or nothing with an exception raised if it
+//! cannot carry it (fails closed; qore#8690)
+DLLLOCAL QoreValue qore_call_reference_with_lent_call(QoreValue rv, const QoreCarriedLentCall& rec,
+        ExceptionSink* xsink);
 
 // initialize thread-local storage
 DLLLOCAL void qore_thread_local_storage_init();

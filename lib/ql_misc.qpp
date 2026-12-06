@@ -4946,6 +4946,9 @@ auto get_app_registry(string key) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=PROCESS] 
       enables it to access any accessible private method
     - call references to non-static methods contain a weak reference to the object; the lifetime of the object is not
       extended by the call reference
+    - a call reference that this function makes in a call of a %Program that a method of its
+      @ref Qore::Program "Program" object makes for code restricted from external information is part of that call
+      wherever it is called: it answers as that code would (see @ref sandbox_lent_program_callables; since %Qore 3.0)
 
     @see
     - <object>::getCallReference()
@@ -4954,7 +4957,7 @@ auto get_app_registry(string key) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=PROCESS] 
     @since %Qore 0.9.4
  */
 code get_call_reference(string identifier) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    return get_call_reference_intern(runtime_get_stack_object(), identifier, xsink);
+    return get_call_reference_by_name(runtime_get_stack_object(), identifier, xsink);
 }
 
 //! Returns the name of the module currently being loaded, if any

@@ -18,5 +18,5 @@ borrower, a lent call from a module thread: "PERMISSION-DENIED" False "INVALID-F
 borrower, a host function that reads a file: "host data" "host data"
 borrower, an exception in the lent call: "BOOM"
 host after the exception: <host dir> True <host value> <path> <path>
-host calls the borrower's reference: <host dir> True <host value> <path> <path>
+host calls the borrower's reference: <borrower dir> False "INVALID-FUNCTION-ACCESS" "INVALID-FUNCTION-ACCESS" "INVALID-FUNCTION-ACCESS"
 host after the borrower's calls: <host dir> True <host value> <path> <path>

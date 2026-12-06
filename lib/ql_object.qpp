@@ -158,6 +158,11 @@ static QoreObject* create_object_intern_impl(LexicalSemanticPolicy policy, QoreP
     if (qore_class_private::runtimeCheckInstantiateClassByName(*qc, pgm, xsink)) {
         return nullptr;
     }
+    // an object of a class whose methods answer for the host, made by name in a lent Program call, would run that
+    // code outside of the call: it cannot carry the record of the call, so it is refused (fails closed; qore#8690)
+    if (qore_lent_call_check_object_by_name(*qc, xsink)) {
+        return nullptr;
+    }
 
     const QoreListNode* real_args;
     ReferenceHolder<QoreListNode> tmp_args(xsink);
@@ -543,7 +548,7 @@ object obj = create_object(class_name, arg1, arg2);
 
     @return the object created
 
-    @throw CREATE-OBJECT-ERROR unknown class, class implements features restricted by current parse options / sandboxing restrictions, or the class name contains a NUL character (since %Qore 3.0)
+    @throw CREATE-OBJECT-ERROR unknown class, class implements features restricted by current parse options / sandboxing restrictions, or the class name contains a NUL character (since %Qore 3.0); a class of a %Program that answers for the host, in a call of that %Program that a method of its @ref Qore::Program "Program" object makes for code restricted from external information (see @ref sandbox_lent_program_callables; since %Qore 3.0)
     @throw CONSTRUCTOR-IS-PRIVATE attempt to instantiate an object with a private constructor from outside the class
 
     @note see the class documentation for the class to be instantiated for a list of additional exceptions that can be thrown
@@ -567,7 +572,7 @@ object obj = create_object_args(class_name, arg_list);
 
     @return the object created
 
-    @throw CREATE-OBJECT-ERROR unknown class, class implements features restricted by current parse options / sandboxing restrictions, or the class name contains a NUL character (since %Qore 3.0)
+    @throw CREATE-OBJECT-ERROR unknown class, class implements features restricted by current parse options / sandboxing restrictions, or the class name contains a NUL character (since %Qore 3.0); a class of a %Program that answers for the host, in a call of that %Program that a method of its @ref Qore::Program "Program" object makes for code restricted from external information (see @ref sandbox_lent_program_callables; since %Qore 3.0)
     @throw CONSTRUCTOR-IS-PRIVATE attempt to instantiate an object with a private constructor from outside the class
 
     @note see the class documentation for the class to be instantiated for a list of additional exceptions that can be thrown

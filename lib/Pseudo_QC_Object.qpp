@@ -400,5 +400,5 @@ string <object>::uniqueHash() [const;flags=CONSTANT] {
     @since %Qore 0.9.4
  */
 code <object>::getCallReference(string identifier) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    return get_call_reference_intern(obj, identifier, xsink);
+    return get_call_reference_by_name(obj, identifier, xsink);
 }

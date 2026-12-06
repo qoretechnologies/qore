@@ -188,7 +188,8 @@ printf("borrower, a host function that reads a file: %s %s\n", show(r.callFuncti
 # an exception in a lent call ends the borrower's call only
 printf("borrower, an exception in the lent call: %s\n", show(r.callFunction("cf", host, "boom")));
 printf("host after the exception: %s\n", showInfo(host.callFunction("info")));
-# a reference that the borrower obtained, called by the host: the host's answers
+# a reference that the borrower obtained, called by the host: it carries the record of the lent call, so it answers as
+# for the borrower, wherever it is called (qore#8690)
 code c = r.callFunction("getref", host);
 printf("host calls the borrower's reference: %s\n", showInfo(c()));
 printf("host after the borrower's calls: %s\n", showInfo(host.callFunction("info")));

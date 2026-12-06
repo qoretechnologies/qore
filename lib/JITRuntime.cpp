@@ -17591,7 +17591,8 @@ static void qore_rt_dbg_note_code_read(const UserVariantBase* uvb) {
         ThreadData* td, QoreProgram* caller_pgm) {
     return ref_pgm == uvb->pgm
         && !(uvb->pgm_module_lifetime.load(std::memory_order_acquire) && qore_module_lifetime_active())
-        && ref->creatorContextIsCurrent(td, caller_pgm) && runtime_call_context_is_plain(td, caller_pgm);
+        // the call with the hold applies the record of a lent Program call that the reference carries (qore#8690)
+        && ref->creatorContextIsCurrent(td, caller_pgm, true) && runtime_call_context_is_plain(td, caller_pgm);
 }
 
 //! the admission of a call through a reference to a user function without the generic call path (qore#5578)
@@ -17864,13 +17865,21 @@ static QORE_INTERN_NOINLINE bool qore_rt_try_call_function_reference_held(const 
     // checks of the call, as the generic call path does (FunctionCallReferenceNode::dispatchValue(), qore#7678): the
     // callee's code, and the threads that it starts, answer as with the generic call path; the record is removed when
     // this returns, after a miss as well, so that the generic call path makes its own
+    // a reference that carries the record of a lent Program call (qore#8690) pushes it first, as its dispatch does,
+    // and marks it as applied for the admission below (ResolvedCallReferenceNodeIntern::creatorContextIsCurrent())
+    std::optional<QoreCarriedLentCallHelper> carried;
     std::optional<QoreLentProgramInfoHelper> lent_info;
     {
         QoreProgram* lent_pgm;
         const LocalFunctionCallReferenceNode* lref = qore_get_exact_function_call_reference(node, lent_pgm);
         // the reference has a Program, so it is a FunctionCallReferenceNode (qore_rt_admit_function_reference())
         assert(lref && lent_pgm);
-        if (lent_pgm && static_cast<const FunctionCallReferenceNode*>(lref)->isLentProgram()) {
+        const FunctionCallReferenceNode* fref = static_cast<const FunctionCallReferenceNode*>(lref);
+        if (fref->carriesLentCall()) {
+            // (marked as the pointer that the predicate compares)
+            carried.emplace(fref->getCarriedLentCall(), static_cast<const ResolvedCallReferenceNodeIntern*>(fref));
+        }
+        if (lent_pgm && fref->isLentProgram()) {
             lent_info.emplace(lent_pgm, xsink);
             // a call whose record cannot be made is refused, as by the generic call path
             if (*xsink) {

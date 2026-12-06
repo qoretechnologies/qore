@@ -1882,6 +1882,9 @@ public:
     //! the number of records of lent Program calls that work running on the thread could not push (out of memory):
     //! while not 0, the code answers as for a borrower that is not known (fails closed; qore#7693)
     unsigned lent_program_info_failed = 0;
+    //! the call reference whose carried lent Program call record the runtime's fast call through it applied
+    //! (QoreCarriedLentCallHelper with a reference, qore#8690): its admission may then take the fast call
+    const void* carried_lent_applied_ref = nullptr;
     //! the last generation given to a source of the calling code's restrictions (see GrantSnapshot)
     uint64_t restriction_gen = 0;
     //! the ID of the Program whose application the work of a SandboxManager::callGoverned() call belongs to, or 0
@@ -12921,6 +12924,22 @@ static const ThreadData::LentProgramInfo* qore_lent_program_record(ThreadData* t
         qore_get_nearest_non_module_program(td, qore_get_caller_module_init_barrier(td)));
 }
 
+bool qore_lent_program_call_borrower(const QoreProgram*& borrower) {
+    if (!qore_lent_program_info_used.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return false;
+    }
+    const ThreadData::LentProgramInfo* lpi = qore_lent_program_record(td);
+    if (!lpi) {
+        return false;
+    }
+    borrower = lpi->borrower;
+    return true;
+}
+
 bool qore_lent_program_refuses_external_info() {
     if (!qore_lent_program_info_used.load(std::memory_order_relaxed)) {
         return false;
@@ -13696,11 +13715,9 @@ QoreProgram* qore_get_information_calling_program() {
     return const_cast<QoreProgram*>(qore_get_nearest_non_module_program(td, qore_get_caller_module_init_barrier(td)));
 }
 
-void QoreLentProgramInfoHelper::init(QoreProgram* target, ExceptionSink* xsink) {
-    ThreadData* t = thread_data.get();
-    if (!t) {
-        return;
-    }
+//! returns true if a lent call of \a target from the calling code is recorded (see QoreLentProgramInfoHelper), with
+//! the borrower of the record in \a borrower; decided in the context of the calling code
+static bool qore_lent_call_needs_record(ThreadData* t, QoreProgram* target, const QoreProgram*& borrower) {
     // the code of a Program that is not a module's and is not restricted from external information, with no other
     // source of restrictions on the thread, may read external information: decided on the Program alone, as
     // qore_caller_may_read_external_info() would decide it, without the walk (the common case of trusted code
@@ -13713,12 +13730,12 @@ void QoreLentProgramInfoHelper::init(QoreProgram* target, ExceptionSink* xsink) 
                 && !qore_program_private::getParseOptions(*cur).hasAny(QoreParseOptions(PO_NO_EXTERNAL_INFO))) {
             // the predicate above is a copy of what qore_caller_may_read_external_info() decides for such code
             assert(qore_caller_may_read_external_info());
-            return;
+            return false;
         }
     }
     // decided in the context of the code that calls the Program, before the call switches to it
     if (qore_caller_may_read_external_info()) {
-        return;
+        return false;
     }
     // a Program restricted from external information answers for itself as restricted, with its own temporary
     // directory; one that has none (a Program that module code created for restricted code, which took its
@@ -13726,12 +13743,21 @@ void QoreLentProgramInfoHelper::init(QoreProgram* target, ExceptionSink* xsink) 
     // borrower's directory, as a host Program does, so that code cannot go back to the platform default through it
     if (qore_program_private::getParseOptions(*target).hasAny(QoreParseOptions(PO_NO_EXTERNAL_INFO))
             && qore_program_private::get(*target)->hasTempDir()) {
-        return;
+        return false;
     }
     // the borrower's Program, or nullptr if none is on the stack (module code that runs for the borrower): the call is
     // recorded all the same, and gives no Program's information (fails closed)
-    const QoreProgram* borrower = qore_get_information_calling_program();
-    if (borrower && borrower == target) {
+    borrower = qore_get_information_calling_program();
+    return !borrower || borrower != target;
+}
+
+void QoreLentProgramInfoHelper::init(QoreProgram* target, ExceptionSink* xsink) {
+    ThreadData* t = thread_data.get();
+    if (!t) {
+        return;
+    }
+    const QoreProgram* borrower = nullptr;
+    if (!qore_lent_call_needs_record(t, target, borrower)) {
         return;
     }
     try {
@@ -13746,6 +13772,123 @@ void QoreLentProgramInfoHelper::init(QoreProgram* target, ExceptionSink* xsink) 
     }
     td = t;
     tgt = target;
+}
+
+void QoreCarriedLentCall::setRecord(const QoreProgram* t, const QoreProgram* b) {
+    clear();
+    target = t;
+    borrower = b;
+    set = true;
+    if (target) {
+        const_cast<QoreProgram*>(target)->depRef();
+    }
+    if (borrower) {
+        const_cast<QoreProgram*>(borrower)->depRef();
+    }
+}
+
+void QoreCarriedLentCall::clear() {
+    if (!set) {
+        return;
+    }
+    if (target) {
+        const_cast<QoreProgram*>(target)->depDeref();
+        target = nullptr;
+    }
+    if (borrower) {
+        const_cast<QoreProgram*>(borrower)->depDeref();
+        borrower = nullptr;
+    }
+    set = false;
+}
+
+void QoreCarriedLentCall::assign(const QoreCarriedLentCall& other) {
+    if (other.set) {
+        setRecord(other.target, other.borrower);
+    } else {
+        clear();
+    }
+}
+
+bool QoreCarriedLentCall::captureInCall() {
+    if (!qore_lent_program_info_used.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    ThreadData* t = thread_data.get();
+    if (!t) {
+        return false;
+    }
+    const ThreadData::LentProgramInfo* lpi = qore_lent_program_record(t);
+    if (!lpi) {
+        return false;
+    }
+    setRecord(lpi->target, lpi->borrower);
+    return true;
+}
+
+bool QoreCarriedLentCall::captureFor(QoreProgram* target) {
+    assert(target);
+    // in a process where no Program ever had a restriction, nothing can be lent to restricted code
+    if (!qore_program_restrictions_seen.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    ThreadData* t = thread_data.get();
+    if (!t) {
+        return false;
+    }
+    const QoreProgram* b = nullptr;
+    if (!qore_lent_call_needs_record(t, target, b)) {
+        return false;
+    }
+    setRecord(target, b);
+    return true;
+}
+
+bool qore_carried_lent_call_applied(ThreadData* td, const void* ref) {
+    return td && td->carried_lent_applied_ref == ref;
+}
+
+void QoreCarriedLentCallHelper::push(const QoreCarriedLentCall& rec, const void* ref) {
+    ThreadData* t = thread_data.get();
+    if (!t) {
+        return;
+    }
+    if (ref) {
+        old_applied_ref = t->carried_lent_applied_ref;
+        t->carried_lent_applied_ref = ref;
+        applied_ref = true;
+    }
+    if (rec.target) {
+        try {
+            t->lent_program_info.push_back({rec.target, rec.borrower});
+            pushed = true;
+            tgt = rec.target;
+        } catch (std::bad_alloc&) {
+            // counted below
+        }
+    }
+    // a record that could not be pushed, or that the code that made the reference could not push either: the call
+    // answers as for a borrower that is not known (fails closed)
+    if (!pushed) {
+        ++t->lent_program_info_failed;
+    }
+    if (!qore_lent_program_info_used.load(std::memory_order_relaxed)) {
+        qore_lent_program_info_used.store(true, std::memory_order_relaxed);
+    }
+    td = t;
+}
+
+void QoreCarriedLentCallHelper::pop() {
+    if (applied_ref) {
+        td->carried_lent_applied_ref = old_applied_ref;
+    }
+    if (pushed) {
+        assert(!td->lent_program_info.empty() && td->lent_program_info.back().target == tgt);
+        td->lent_program_info.pop_back();
+    } else {
+        assert(td->lent_program_info_failed);
+        --td->lent_program_info_failed;
+    }
 }
 
 void QoreLentProgramInfoHelper::popRecord(const QoreProgram* target) {
