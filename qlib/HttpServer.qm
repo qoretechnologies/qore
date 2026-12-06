@@ -1839,8 +1839,9 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         hash<string, bool> controller_stopped = {};
 
         #! The names and bind addresses of the listeners in #controller_stopped: a later stopListener() with one of them
-        #! returns without error; an entry is removed when a listener is added with that name or bind address, which
-        #! then names the new listener; protected by lm (qore#8666)
+        #! returns without error; an entry is removed when a listener is added with that bind address, which then names
+        #! the new listener, once its addition has succeeded (the name of a listener ends with its ID, and is never
+        #! reused); protected by lm (qore#8666)
         hash<string, bool> controller_stopped_binds = {};
 
         #! The IDs of the listeners whose stop has started (stopListenerAccepting()) and has not ended
@@ -2857,8 +2858,6 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             AutoGate ag(lm_pin);
             listeners{lid} = http_listener;
             nmap{lname} = lid;
-            # the name now names this listener, not one that the async I/O controller stopped (qore#8666)
-            remove controller_stopped_binds{lname};
         }
         # NOTE: QUIC listeners are not added to smap (bind-address map) because
         # they use UDP sockets with a different address format than TCP listeners.
@@ -6102,11 +6101,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 effective_sock = sprintf("%s:%s", info.node ?? "*", port);
                 smap{effective_sock} = remove smap{sock};
             }
-            # the bind address and the name now name this listener, not one that the async I/O controller stopped
-            # (qore#8666)
-            remove controller_stopped_binds{sock};
-            remove controller_stopped_binds{effective_sock};
-            remove controller_stopped_binds{info.name};
 
             # Auto-create the paired QUIC listener and populate the per-listener
             # Alt-Svc entry BEFORE the TCP listener starts accepting connections.
@@ -6261,6 +6255,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 removeFailedListener(l, id, effective_sock, info.name);
                 rethrow;
             }
+            # the bind address now names this listener, not one that the async I/O controller stopped (qore#8666): its
+            # entries are removed only once the addition can no longer fail, so that a failed addition leaves a later
+            # stop of the stopped listener by the address doing nothing; a stop of this listener by the controller,
+            # which records its address, waits for lm, which the addition holds.  The name of a listener is never
+            # reused (it ends with its ID)
+            remove controller_stopped_binds{sock};
+            remove controller_stopped_binds{effective_sock};
 
             # Notify that the listener is now accepting connections.  With the
             # event-driven async I/O model there are no per-listener threads, so
