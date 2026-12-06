@@ -45,6 +45,13 @@
 #include <sys/syscall.h>
 #include <sys/mman.h>
 #include <unistd.h>
+// open() of the name of another thread (q_get_linux_thread_name())
+#include <fcntl.h>
+#ifdef DEBUG
+// the child of the dbg_thread_name_query_child() test hook
+#include <spawn.h>
+#include <sys/wait.h>
+#endif
 #endif
 
 #include "qore/intern/ThreadResourceList.h"
@@ -3464,6 +3471,10 @@ void ThreadEntry::activate(int tid, pthread_t n_ptid, QoreProgram* p, bool forei
         clearCancelState(QCR_SANDBOX_LIMIT | QCR_SCOPE_CANCEL);
     }
     ptid = n_ptid;
+#ifdef __linux__
+    // called on the thread itself: its kernel thread ID, under which the kernel keeps its name (qore#8692)
+    os_tid = static_cast<pid_t>(syscall(SYS_gettid));
+#endif
     // The native reaper owns external-lifecycle threads until pthread_join() completes.
     // Set this on activation, before the thread can release/reuse its Qore TID.
     if (flags & QTF_EXTERNAL_LIFECYCLE) {
@@ -21211,7 +21222,81 @@ void q_set_thread_name(const char* name) {
 #else
 #error no pthread_setname_np()
 #endif
+#ifdef __linux__
+#ifdef DEBUG
+//! the dbg_thread_name_query_child() test hook: called by the thread that reads the name of another thread while the
+//! descriptor of the read is open, with that descriptor (qore#8692)
+static thread_local void (*dbg_thread_name_fd_hook)(int fd, void* arg) = nullptr;
+//! the argument of dbg_thread_name_fd_hook
+static thread_local void* dbg_thread_name_fd_hook_arg = nullptr;
+#endif
+
+//! Gets the name of another thread from the kernel, given its kernel thread ID (qore#8692)
+/** glibc's pthread_getname_np() reads the name of another thread from /proc/self/task/<tid>/comm, which it opens
+    without close-on-exec: a program that another thread starts meanwhile inherits the descriptor, which can also take a
+    standard descriptor number that the process has closed.  The file is read here with a descriptor opened
+    close-on-exec and moved off the standard descriptor numbers (qore_move_internal_descriptor()); the name of the
+    calling thread is read with prctl() (pthread_getname_np() of pthread_self()),
+    without a descriptor.  The thread must not end while its name is read; an empty name if it cannot be read
+*/
+static void q_get_linux_thread_name(pid_t os_tid, QoreString& str) {
+    str.clear();
+    char path[64];
+    snprintf(path, sizeof path, "/proc/self/task/%d/comm", static_cast<int>(os_tid));
+    int fd;
+    do {
+        fd = open(path, O_RDONLY | O_CLOEXEC);
+    } while (fd < 0 && errno == EINTR);
+    // never on a standard descriptor number (qore#8540): a descriptor that the library opens for itself
+    fd = qore_move_internal_descriptor(fd);
+    if (fd < 0) {
+        return;
+    }
+    char buf[MAX_THREAD_NAME_SIZE + 1];
+    ssize_t n;
+    {
+        // the descriptor is closed however the read ends
+        struct FdCloser {
+            int fd;
+            ~FdCloser() {
+                close(fd);
+            }
+        } fc{fd};
+#ifdef DEBUG
+        if (dbg_thread_name_fd_hook) {
+            dbg_thread_name_fd_hook(fd, dbg_thread_name_fd_hook_arg);
+        }
+#endif
+        do {
+            n = read(fd, buf, sizeof buf);
+        } while (n < 0 && errno == EINTR);
+    }
+    if (n <= 0) {
+        return;
+    }
+    // the kernel ends the name with a newline
+    if (buf[n - 1] == '\n') {
+        --n;
+    }
+    str.concat(buf, n);
+}
+#endif
+
+#ifdef __linux__
+//! Gets the name of the calling thread, which glibc and musl read with prctl(), without a descriptor
+static void q_get_own_pthread_name(QoreString& str) {
+    str.clear();
+    str.reserve(MAX_THREAD_NAME_SIZE);
+    if (!pthread_getname_np(pthread_self(), (char*)str.c_str(), MAX_THREAD_NAME_SIZE + 1)) {
+        str.terminate(strlen(str.c_str()));
+    } else {
+        str.terminate(0);
+    }
+}
+#else
 //! Gets the name of the given thread; the thread must not end while its name is read
+/** Not on Linux, where the name of another thread is read with q_get_linux_thread_name() (qore#8692)
+*/
 static void q_get_pthread_name(pthread_t ptid, QoreString& str) {
     str.clear();
     str.reserve(MAX_THREAD_NAME_SIZE);
@@ -21225,13 +21310,19 @@ static void q_get_pthread_name(pthread_t ptid, QoreString& str) {
         str.terminate(0);
     }
 }
+#endif
 
 void q_get_thread_name(QoreString& str) {
+#ifdef __linux__
+    q_get_own_pthread_name(str);
+#else
     q_get_pthread_name(pthread_self(), str);
+#endif
 }
 
 int QoreThreadList::getThreadName(int tid, QoreString& str, const QoreThreadVisibility* vis) {
-    // the lock keeps the thread registered, so it does not end while its name is read
+    // the lock keeps the thread registered, so it does not end while its name is read; in debug builds, the
+    // dbg_thread_name_query_child() test hook runs its child while the lock is held, so the child must be short
     AutoLocker al(lck);
     if (tid <= 0 || tid >= MAX_QORE_THREADS || !entry[tid].active()) {
         return -1;
@@ -21240,9 +21331,126 @@ int QoreThreadList::getThreadName(int tid, QoreString& str, const QoreThreadVisi
     if (vis && !visibleLocked(tid, *vis)) {
         return -1;
     }
+#ifdef __linux__
+    // another thread's name is read with a descriptor opened close-on-exec (qore#8692)
+    if (pthread_equal(entry[tid].ptid, pthread_self())) {
+        q_get_own_pthread_name(str);
+    } else {
+        q_get_linux_thread_name(entry[tid].os_tid, str);
+    }
+#else
     q_get_pthread_name(entry[tid].ptid, str);
+#endif
     return 0;
 }
+
+#if defined(__linux__) && defined(DEBUG)
+namespace {
+//! the state of the dbg_thread_name_query_child() test hook
+struct DbgThreadNameQueryChild {
+    //! the child's argument vector
+    const char* const* argv;
+    //! the descriptor of the query, or -1 if the hook was not called
+    int fd = -1;
+    //! true if the descriptor of the query is close-on-exec
+    bool cloexec = false;
+    //! the output of the child, or the error of its start
+    std::string out;
+};
+
+//! Starts the child while the descriptor of the query is open, and reads its output (qore#8692)
+static void dbg_thread_name_query_start_child(int fd, void* arg) {
+    DbgThreadNameQueryChild& c = *static_cast<DbgThreadNameQueryChild*>(arg);
+    c.fd = fd;
+    int flags = fcntl(fd, F_GETFD);
+    c.cloexec = flags >= 0 && (flags & FD_CLOEXEC);
+    int pfd[2];
+    if (pipe2(pfd, O_CLOEXEC)) {
+        c.out = std::string("pipe2: ") + strerror(errno);
+        return;
+    }
+    // the read end is closed and the child is waited for however the hook ends
+    struct ChildGuard {
+        int rfd;
+        int wfd;
+        pid_t pid = -1;
+        ~ChildGuard() {
+            if (wfd >= 0) {
+                close(wfd);
+            }
+            close(rfd);
+            if (pid > 0) {
+                int status;
+                while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+                }
+            }
+        }
+    } cg{pfd[0], pfd[1]};
+    posix_spawn_file_actions_t fa;
+    int rc = posix_spawn_file_actions_init(&fa);
+    if (rc) {
+        c.out = std::string("posix_spawn_file_actions_init: ") + strerror(rc);
+        return;
+    }
+    rc = posix_spawn_file_actions_adddup2(&fa, pfd[1], 1);
+    if (!rc) {
+        rc = posix_spawn_file_actions_adddup2(&fa, pfd[1], 2);
+    }
+    if (!rc) {
+        pid_t pid;
+        rc = posix_spawnp(&pid, c.argv[0], &fa, nullptr, const_cast<char* const*>(c.argv), environ);
+        if (!rc) {
+            cg.pid = pid;
+        }
+    }
+    posix_spawn_file_actions_destroy(&fa);
+    // the child has the write end; EOF on the read end means that it ended
+    close(cg.wfd);
+    cg.wfd = -1;
+    if (rc) {
+        c.out = std::string("starting the child: ") + strerror(rc);
+        return;
+    }
+    char buf[1024];
+    while (true) {
+        ssize_t n = read(cg.rfd, buf, sizeof buf);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            break;
+        }
+        c.out.append(buf, n);
+    }
+}
+}
+
+int qore_dbg_thread_name_query_child(int tid, const char* const* argv, QoreString& name, int& fd, bool& cloexec,
+        std::string& out) {
+    DbgThreadNameQueryChild c;
+    c.argv = argv;
+    // the hook is reset however the query ends
+    struct HookHelper {
+        HookHelper(DbgThreadNameQueryChild& c) {
+            dbg_thread_name_fd_hook = dbg_thread_name_query_start_child;
+            dbg_thread_name_fd_hook_arg = &c;
+        }
+        ~HookHelper() {
+            dbg_thread_name_fd_hook = nullptr;
+            dbg_thread_name_fd_hook_arg = nullptr;
+        }
+    };
+    int rc;
+    {
+        HookHelper hh(c);
+        rc = q_get_thread_name(tid, name);
+    }
+    fd = c.fd;
+    cloexec = c.cloexec;
+    out = std::move(c.out);
+    return rc;
+}
+#endif
 
 int q_get_thread_name(int tid, QoreString& str) {
     return thread_list.getThreadName(tid, str);
@@ -22773,6 +22981,12 @@ void QoreThreadList::forkChild(int tid) {
         ++qore_fork_vanished_generation;
     }
     num_threads = (tid > 0 && !entry[tid].available()) ? 1 : 0;
+#ifdef __linux__
+    // the forking thread has a kernel thread ID of its own in the child (qore#8692)
+    if (tid >= 0 && tid < MAX_QORE_THREADS && !entry[tid].available()) {
+        entry[tid].os_tid = static_cast<pid_t>(syscall(SYS_gettid));
+    }
+#endif
     // the main thread ends the process when it ends; a child that another thread created has no main thread and ends
     // when its last thread that runs Qore code ends (qore#7613)
     fork_child_without_main = fork_thread_not_main;

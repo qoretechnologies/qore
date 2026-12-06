@@ -30111,6 +30111,51 @@ static QoreValue f_dbg_module_cleanup_wait_handles(const QoreListNode* params, R
         where ? where.c_str() : nullptr, get_param_value(params, 1).getAsBigInt());
 }
 
+//! Debug-only: reads the name of a thread; while the descriptor of the read of another thread's name is open, runs a
+//! child with the arguments given (qore#8692)
+/** @return NOTHING if the thread does not exist or on a platform other than Linux, otherwise a hash: \c name, \c fd
+    (the descriptor of the read, or -1 if none was opened), \c cloexec (true if it is close-on-exec) and \c out (the
+    standard output and error of the child, or the error of its start; empty if no child ran)
+*/
+static QoreValue f_dbg_thread_name_query_child(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#if defined(__linux__) && defined(QORE_HAVE_THREAD_NAME)
+    int tid = static_cast<int>(get_param_value(params, 0).getAsBigInt());
+    const QoreListNode* args = get_param_value(params, 1).get<const QoreListNode>();
+    if (!args->size()) {
+        xsink->raiseException("DBG-THREAD-NAME-QUERY-CHILD-ERROR", "the argument list of the child is empty");
+        return QoreValue();
+    }
+    std::vector<std::string> strs;
+    for (size_t i = 0; i < args->size(); ++i) {
+        QoreStringValueHelper str(args->retrieveEntry(i), QCS_DEFAULT, xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        strs.push_back(str->c_str());
+    }
+    std::vector<const char*> argv;
+    for (const std::string& str : strs) {
+        argv.push_back(str.c_str());
+    }
+    argv.push_back(nullptr);
+    QoreString name;
+    int fd;
+    bool cloexec;
+    std::string out;
+    if (qore_dbg_thread_name_query_child(tid, argv.data(), name, fd, cloexec, out)) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("name", new QoreStringNode(name), xsink);
+    h->setKeyValue("fd", fd, xsink);
+    h->setKeyValue("cloexec", cloexec, xsink);
+    h->setKeyValue("out", new QoreStringNode(out), xsink);
+    return h.release();
+#else
+    return QoreValue();
+#endif
+}
+
 //! Debug-only: the number of handles of handed-over module cleanup work that are held (qore#7239)
 static QoreValue f_dbg_module_cleanup_handle_count(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -52379,6 +52424,10 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",
         timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms",
         stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "where");
+    qns.addBuiltinVariant("dbg_thread_name_query_child", f_dbg_thread_name_query_child, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashOrNothingTypeInfo, 2,
+        softBigIntTypeInfo, QORE_PARAM_NO_ARG, "tid",
+        listTypeInfo, QORE_PARAM_NO_ARG, "argv");
     qns.addBuiltinVariant("dbg_module_cleanup_handle_count", f_dbg_module_cleanup_handle_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 0);
     qns.addBuiltinVariant("dbg_async_io_wait_held_module_cleanup_work", f_dbg_async_io_wait_held_module_cleanup_work,
