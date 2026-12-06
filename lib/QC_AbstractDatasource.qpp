@@ -69,7 +69,7 @@ static QoreObject* qore_abstract_datasource_vselect_columnar(QoreObject* self, c
 //! This class defines an abstract interface for database access, inherited by both the Datasource and DatasourcePool classes
 /**
  */
-qclass AbstractDatasource [dom=DATABASE; arg=AbstractDatasource* ds; ns=Qore::SQL];
+qclass AbstractDatasource [dom=DATABASE; arg=AbstractDatasource* ds; ns=Qore::SQL; flags=noQoreValues];
 
 //! Creates the object
 /** This constructor is run for each subclass implemented in %Qore; it gives the object the private data of this

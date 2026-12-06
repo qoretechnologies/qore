@@ -157,28 +157,37 @@ class ModuleCleanupCancelTest inherits QUnit::Test {
             "abort-teardown": ("teardown onComplete: canceled: True",),
         };
 
+        #! the grace period in milliseconds of the handover case whose handle is never released, which it waits for
+        const HandoverNeverGrace = 300;
+        #! the grace period in milliseconds of the other handover cases and of the cases of ZeroDeadline, which
+        #! release their handles and so never wait for it: it only bounds a wait that the cleanup must not make, and it
+        #! is measured from the deadline, which is the start of the cleanup (QORE_MODULE_CLEANUP_TIMEOUT=0), so it must
+        #! also cover the time until the onComplete() of the operation runs and releases its handle, which a loaded host
+        #! can stretch past seconds
+        const HandoverReleasedGrace = 60000;
+
+        #! the environment of the cases whose deadline is the start of the module cleanup (and that do not test the
+        #! grace period): the grace period after the deadline, the default of which (5000 ms) would be measured from
+        #! the start of the cleanup too, and so would include the time that a module's destructor takes to start the
+        #! servers, clients and operations of the case (a loaded host can stretch that past it, qore#8687), bounds only
+        #! a wait that the cleanup must not make: the work handed over ends, which releases its handle and wakes the
+        #! cleanup
+        const ZeroDeadline = "QORE_MODULE_CLEANUP_TIMEOUT=0 QORE_MODULE_CLEANUP_HANDOVER_GRACE="
+            + HandoverReleasedGrace;
+
         #! the deadline of the module cleanup by follow-up mode: the option, which takes precedence over the
         #! environment variable, or the environment variable; the other modes do not reach their deadline
         const NoDeadline = "QORE_MODULE_CLEANUP_TIMEOUT=600000 %s";
         const FollowUpDeadline = {
             "deadline": "QORE_MODULE_CLEANUP_TIMEOUT=600000 %s --module-cleanup-timeout=300",
-            "window-a": "QORE_MODULE_CLEANUP_TIMEOUT=0 %s",
-            "window-b": "QORE_MODULE_CLEANUP_TIMEOUT=0 %s",
-            "window-b-exec": "QORE_MODULE_CLEANUP_TIMEOUT=0 %s",
-            "window-b-chain": "QORE_MODULE_CLEANUP_TIMEOUT=0 %s",
+            "window-a": ZeroDeadline + " %s",
+            "window-b": ZeroDeadline + " %s",
+            "window-b-exec": ZeroDeadline + " %s",
+            "window-b-chain": ZeroDeadline + " %s",
         };
 
         #! the deadline in milliseconds of the case of several modules
         const ModulesDeadline = 1500;
-
-        #! the grace period in milliseconds of the handover case whose handle is never released, which it waits for
-        const HandoverNeverGrace = 300;
-        #! the grace period in milliseconds of the other handover cases, which release their handles and so never
-        #! wait for it: it only bounds a wait that the cleanup must not make, and it is measured from the deadline,
-        #! which is the start of the cleanup (QORE_MODULE_CLEANUP_TIMEOUT=0), so it must also cover the time until
-        #! the onComplete() of the operation runs and releases its handle, which a loaded host can stretch past
-        #! hundreds of milliseconds
-        const HandoverReleasedGrace = 60000;
     }
 
     private {
@@ -386,10 +395,12 @@ class ModuleCleanupCancelTest inherits QUnit::Test {
             testSkip("the notifications are held with a test hook of a debug build");
         }
         int status;
-        string out = backquote(sprintf("QORE_MODULE_CLEANUP_TIMEOUT=0 QORE_MODULE_DIR=%s %s --exec-mode=%s %s 2>&1",
+        string out = backquote(sprintf(ZeroDeadline + " QORE_MODULE_DIR=%s %s --exec-mode=%s %s 2>&1",
             shellQuote(module_dir), shellQuote(qore_bin), mode, shellQuote(get_script_dir() + DirSep
             + "ModuleCleanupCancel" + DirSep + "servers-client.qr")), \status);
         assertEq(0, status, out);
+        # the work handed over to other threads ends: the cleanup does not reach the end of the grace period (qore#8687)
+        assertNRegex("QORE_MODULE_CLEANUP_HANDOVER_GRACE", out, "the work handed over ends: " + out);
         assertRegex("(^|\n)server got: hello\n", out, "the WebSocket server reads the frame: " + out);
         assertNRegex("did not start", out, "the server's stream starts: " + out);
         # the cleanup's warning and the server stream's refused re-arm are written by different threads, in either
@@ -418,10 +429,12 @@ class ModuleCleanupCancelTest inherits QUnit::Test {
             testSkip("the notifications are held with a test hook of a debug build");
         }
         int status;
-        string out = backquote(sprintf("QORE_MODULE_CLEANUP_TIMEOUT=0 QORE_MODULE_DIR=%s %s --exec-mode=%s %s %s 2>&1",
+        string out = backquote(sprintf(ZeroDeadline + " QORE_MODULE_DIR=%s %s --exec-mode=%s %s %s 2>&1",
             shellQuote(module_dir), shellQuote(qore_bin), mode, shellQuote(get_script_dir() + DirSep
             + "ModuleCleanupCancel" + DirSep + "gate-client.qr"), http_version), \status);
         assertEq(0, status, out);
+        # the work handed over to other threads ends: the cleanup does not reach the end of the grace period (qore#8687)
+        assertNRegex("QORE_MODULE_CLEANUP_HANDOVER_GRACE", out, "the work handed over ends: " + out);
         assertNRegex("did not block|was not held", out, "the frames are blocked and held as the test expects: " + out);
         # the gate hands the cleanup's work over: the handler sees the handle, then the thread processes the next
         # frame, and only then the cleanup deletes the data of the next module
@@ -441,10 +454,12 @@ class ModuleCleanupCancelTest inherits QUnit::Test {
     #! posted it, and the cleanup waits for it before it deletes the data of the next module (qore#7339)
     private runLlmPostCase(string mode) {
         int status;
-        string out = backquote(sprintf("QORE_MODULE_CLEANUP_TIMEOUT=0 QORE_MODULE_DIR=%s %s --exec-mode=%s %s 2>&1",
+        string out = backquote(sprintf(ZeroDeadline + " QORE_MODULE_DIR=%s %s --exec-mode=%s %s 2>&1",
             shellQuote(module_dir), shellQuote(qore_bin), mode, shellQuote(get_script_dir() + DirSep
             + "ModuleCleanupCancel" + DirSep + "llm-client.qr")), \status);
         assertEq(0, status, out);
+        # the work handed over to other threads ends: the cleanup does not reach the end of the grace period (qore#8687)
+        assertNRegex("QORE_MODULE_CLEANUP_HANDOVER_GRACE", out, "the work handed over ends: " + out);
         assertRegex("(?s)(^|\n)posted task ran: counted: True\n.*later module data deleted\n", out, "the posted "
             "task runs as the work of the cleanup, which waits for it: " + out);
         assertNRegex("unhandled [^\n]*exception", out, "nothing is reported: " + out);
@@ -459,10 +474,12 @@ class ModuleCleanupCancelTest inherits QUnit::Test {
             testSkip("the hand-over is waited for with a test hook of a debug build");
         }
         int status;
-        string out = backquote(sprintf("QORE_MODULE_CLEANUP_TIMEOUT=0 QORE_MODULE_DIR=%s %s --exec-mode=%s %s 2>&1",
+        string out = backquote(sprintf(ZeroDeadline + " QORE_MODULE_DIR=%s %s --exec-mode=%s %s 2>&1",
             shellQuote(module_dir), shellQuote(qore_bin), mode, shellQuote(get_script_dir() + DirSep
             + "ModuleCleanupCancel" + DirSep + "client-gate-client.qr")), \status);
         assertEq(0, status, out);
+        # the work handed over to other threads ends: the cleanup does not reach the end of the grace period (qore#8687)
+        assertNRegex("QORE_MODULE_CLEANUP_HANDOVER_GRACE", out, "the work handed over ends: " + out);
         assertNRegex("did not block", out, "the client's callback blocks its delivery task: " + out);
         assertRegex("(?s)(^|\n)client callback: work handed over: True\n.*later module data deleted\n", out,
             "the completion is handed over to the delivery task, which the cleanup waits for: " + out);
@@ -477,10 +494,12 @@ class ModuleCleanupCancelTest inherits QUnit::Test {
             testSkip("the hand-over is checked with a test hook of a debug build");
         }
         int status;
-        string out = backquote(sprintf("QORE_MODULE_CLEANUP_TIMEOUT=0 QORE_MODULE_DIR=%s %s --exec-mode=%s %s 2>&1",
+        string out = backquote(sprintf(ZeroDeadline + " QORE_MODULE_DIR=%s %s --exec-mode=%s %s 2>&1",
             shellQuote(module_dir), shellQuote(qore_bin), mode, shellQuote(get_script_dir() + DirSep
             + "ModuleCleanupCancel" + DirSep + "aftersend-client.qr")), \status);
         assertEq(0, status, out);
+        # the work handed over to other threads ends: the cleanup does not reach the end of the grace period (qore#8687)
+        assertNRegex("QORE_MODULE_CLEANUP_HANDOVER_GRACE", out, "the work handed over ends: " + out);
         assertNRegex("was not sent", out, "the response is being sent when the cleanup cancels it: " + out);
         assertRegex("(?s)(^|\n)after_send: sent: False, handed over: True\n.*later module data deleted\n", out,
             "the after_send callback runs in work that the cleanup waits for: " + out);
@@ -594,6 +613,8 @@ class ModuleCleanupCancelTest inherits QUnit::Test {
         if (!FollowUpDeadline{follow_up}) {
             assertNRegex("QORE_MODULE_CLEANUP_TIMEOUT", out, "the cleanup does not reach its deadline: " + out);
         }
+        # the work handed over to other threads ends: the cleanup does not reach the end of the grace period (qore#8687)
+        assertNRegex("QORE_MODULE_CLEANUP_HANDOVER_GRACE", out, "the work handed over ends: " + out);
         if (follow_up == "chain-task-cancel") {
             assertEq(1, (out =~ x/(task cancel callback ran)/g).size(), "the cancel callback runs once: " + out);
         }

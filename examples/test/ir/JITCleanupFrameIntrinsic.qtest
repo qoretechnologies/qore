@@ -34,6 +34,10 @@ class JITCleanupFrameIntrinsicTest inherits QUnit::Test {
 
         #! the environment of every JIT run
         const JitEnv = "QORE_JIT_SPLIT_MIN_INSTS=0 QORE_JIT_MAX_IR_INSTRUCTIONS=0 QORE_JIT_MAX_LLVM_INSTRUCTIONS=0 ";
+
+        #! the lowest address of an object: the first 64 KiB are never mapped (Linux's default vm.mmap_min_addr; macOS
+        #! maps no page in the first 4 GiB), and the offsets in a cleanup table are smaller
+        const MinAddress = 0x10000;
     }
 
     private {
@@ -56,6 +60,8 @@ class JITCleanupFrameIntrinsicTest inherits QUnit::Test {
             \testSameCode());
         addTestCase("the calls given the frame are not tail calls", \testTailMarkers());
         addTestCase("negative: QORE_JIT_DISABLE_FRAME_INTRINSIC makes the alloca at once", \testDisabled());
+        addTestCase("the comparison of the code does not depend on the number of digits of the addresses",
+            \testNormalizeAddresses());
         set_return_value(main());
     }
 
@@ -242,7 +248,7 @@ class JITCleanupFrameIntrinsicTest inherits QUnit::Test {
 
     #! checks the statistics lines of the frame of big(): made with the intrinsic and lowered, or an alloca
     private checkStats(string err, bool intrinsic, string lbl) {
-        *list<*string> m = (err =~ x/IR-OPT-LLVM: cleanup-frame function=big[@_][^ ]+ slots=([0-9]+) frame-users=[0-9]+ slot-uses=[0-9]+ frame=([a-z]+)\n/);
+        *list<*string> m = (err =~ x/IR-OPT-LLVM: cleanup-frame function=big[@_][^ ]+ slots=([0-9]+) frame-users=[0-9]+ slot-uses=[0-9]+ frame=([a-z]+) exit-edges=[0-9]+ exit-slots=[0-9]+\n/);
         assertEq(2, m.size(), lbl + ": the cleanup frame line of big(): " + err.substr(0, 2000));
         assertEq(intrinsic ? "intrinsic" : "alloca", m[1], lbl + ": the frame");
         *list<*string> l = (err =~ x/IR-OPT-LLVM: cleanup-frame-lowered function=big[@_][^ ]+ slots=([0-9]+) untailed=[0-9]+\n/);
@@ -289,15 +295,16 @@ class JITCleanupFrameIntrinsicTest inherits QUnit::Test {
 
     #! returns the optimized IR of the functions of a dump in a form that does not depend on value names, metadata
     #! and attribute group numbers, the addresses of the objects of the run, or the form of the alloca of the frame
+    /** The addresses of the runtime's objects that the JIT puts in a module as constants vary between runs, also in
+        their number of digits (a debug build's heap can be below 100,000,000; qore#8676): each distinct one is
+        replaced with \c ADDR<n> in the order of its first appearance.  A module has an address as the operand of an
+        \c inttoptr constant expression, and as an entry of the cleanup table of a frame (a constant \c i64 array such
+        as \c local_cleanup_slots), where the address of a local variable has a tag in its low bits and the other
+        entries are offsets in the frame, below MinAddress.  No other constant is an address (the masks of the
+        boxed values are the same in every run), so none other is replaced.
+    */
     private static string normalize(string module) {
-        # the addresses of the runtime's objects, which the code has as constants, vary between runs: each distinct
-        # one is replaced in the order of its first appearance
         hash<string, string> addrs;
-        foreach *string addr in (regex_extract(module, "\\b([0-9]{9,})\\b", RE_Global)) {
-            if (addr && !addrs{addr}) {
-                addrs{addr} = sprintf("ADDR%d", addrs.size());
-            }
-        }
         list<string> rv = ();
         foreach string line in (module.split("\n")) {
             # the module header and the metadata, which hold paths and addresses
@@ -306,9 +313,18 @@ class JITCleanupFrameIntrinsicTest inherits QUnit::Test {
             }
             # the names of the functions have a number of their own in each run
             line = regex_subst(line, "@\"?([A-Za-z_][A-Za-z0-9_]*)@[0-9]+_[0-9]+\"?", "@$1", RE_Global);
-            foreach *string addr in (regex_extract(line, "\\b([0-9]{9,})\\b", RE_Global)) {
+            foreach *string addr in (regex_extract(line, "inttoptr \\(i64 ([0-9]+) to ", RE_Global)) {
                 if (addr) {
-                    line = regex_subst(line, "\\b" + addr + "\\b", addrs{addr}, RE_Global);
+                    line = replace(line, "inttoptr (i64 " + addr + " to ", "inttoptr (i64 " + addressName(\addrs, addr)
+                        + " to ");
+                }
+            }
+            if (line =~ /^@[-A-Za-z0-9_.$"]+ = .*constant \[[0-9]+ x i64\] \[/) {
+                foreach *string entry in (regex_extract(line, "\\bi64 ([0-9]+)\\b", RE_Global)) {
+                    if (entry && entry.toInt() >= MinAddress) {
+                        line = regex_subst(line, "\\bi64 " + entry + "\\b", "i64 " + addressName(\addrs, entry),
+                            RE_Global);
+                    }
                 }
             }
             # the alignment of an access at a constant address is that of the address
@@ -323,6 +339,43 @@ class JITCleanupFrameIntrinsicTest inherits QUnit::Test {
             rv += line;
         }
         return rv.join("\n");
+    }
+
+    #! returns the name of \a addr in \a addrs, which gets the next name if it has none
+    private static string addressName(reference<hash<string, string>> addrs, string addr) {
+        return addrs{addr} ?? (addrs{addr} = sprintf("ADDR%d", addrs.size()));
+    }
+
+    #! returns an optimized module of the form that the JIT dumps, with the objects at \a base and above it
+    private static string addressModule(int base) {
+        return sprintf("; ModuleID = 'big'\n"
+            "@local_cleanup_slots = private unnamed_addr constant [5 x i64] [i64 0, i64 %d, i64 8, i64 336, i64 %d]\n"
+            "define void @\"big@12_3\"(ptr %%0) #4 {\n"
+            "  %%2 = load i64, ptr inttoptr (i64 %d to ptr), align 16\n"
+            "  call void @qore_rt_x(ptr nonnull inttoptr (i64 %d to ptr), i64 -281474976710656, ptr %%2)\n"
+            "  %%3 = and i64 %%2, -281474976710656\n"
+            "  %%4 = getelementptr inbounds i8, ptr inttoptr (i64 %d to ptr), i64 8\n"
+            "  %%5 = add i64 %%3, 1048576\n"
+            "}\n"
+            "!5 = !{!\"branch_weights\", i32 1, i32 %d}\n",
+            base + 0x10 + 2, base + 0x40 + 3, base, base + 0x2000, base, base);
+    }
+
+    #! normalize() replaces the addresses of a module whatever their number of digits (qore#8676)
+    testNormalizeAddresses() {
+        string expected = "@local_cleanup_slots = private unnamed_addr constant [5 x i64] [i64 0, i64 ADDR0, i64 8, "
+            "i64 336, i64 ADDR1]\n"
+            "define void @big(ptr %v) # {\n"
+            "  %v = load i64, ptr inttoptr (i64 ADDR2 to ptr), align A\n"
+            "  call void @qore_rt_x(ptr nonnull inttoptr (i64 ADDR3 to ptr), i64 -281474976710656, ptr %v)\n"
+            "  %v = and i64 %v, -281474976710656\n"
+            "  %v = getelementptr inbounds i8, ptr inttoptr (i64 ADDR2 to ptr), i64 8\n"
+            "  %v = add i64 %v, 1048576\n"
+            "}";
+        # a heap with addresses of 15, 9, 8 and 5 digits
+        foreach int base in ((0x5a0c3e120000, 0x10000000, 0x2000000, MinAddress)) {
+            assertEq(expected, normalize(addressModule(base)), sprintf("base %d", base));
+        }
     }
 
     #! runs \a code with the AST interpreter and returns its output

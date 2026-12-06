@@ -38,12 +38,20 @@ public:
     int64 removes = 0;
     int64 deletes = 0;
     size_t scan_values = 0;
+    //! whether the object of the last assignment was marked as registered while the lock of the storage was held
+    bool marked_at_store = false;
+    //! the code that the next store runs once its value is marked and before it takes the lock of the storage, or
+    //! nullptr (tests of a registration made meanwhile, qore#7882)
+    ResolvedCallReferenceNode* before_store = nullptr;
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
             // Constructor failure uses obliterate(), which releases private data without the Qore destructor.
             if (values) {
                 values->deref(xsink);
+            }
+            if (before_store) {
+                before_store->deref(xsink);
             }
             delete this;
         }
@@ -72,6 +80,24 @@ public:
         return false;
     }
 
+    //! the values of the storage for the registration walks, read under its lock, which is held only briefly (no
+    //! blocking call, and no value released, while it is held)
+    DLLLOCAL QoreListNode* getValuesForCheck() {
+        try {
+            ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
+            std::lock_guard<std::mutex> lock(mutex);
+            if (values) {
+                ConstHashIterator i(values);
+                while (i.next()) {
+                    rv->push(i.getReferenced(), nullptr);
+                }
+            }
+            return rv.release();
+        } catch (std::bad_alloc&) {
+            return nullptr;
+        }
+    }
+
     DLLLOCAL void clear(QoreObject* self, ExceptionSink* xsink) {
         QoreHashNode* old;
         {
@@ -92,6 +118,11 @@ public:
     }
 };
 
+// the values of the storage of a MemberWriteProbe, for the registration walks (qore#7882)
+static QoreListNode* member_write_probe_check_values(AbstractPrivateData* pd) {
+    return static_cast<MemberWriteProbeData*>(pd)->getValuesForCheck();
+}
+
 QoreValue member_write_probe(QoreObject* self, AbstractPrivateData* data, const char* member,
         QoreValue value, QoreMemberWriteOp operation, ExceptionSink* xsink) {
     auto* probe = static_cast<MemberWriteProbeData*>(data);
@@ -109,9 +140,42 @@ QoreValue member_write_probe(QoreObject* self, AbstractPrivateData* data, const 
         xsink->raiseException("WRITE-GATE-ERROR", "rejected external member write");
         return QoreValue();
     }
+    // an assignment that the gate accepts and does not store
+    if (!strcmp(member, "transient") && operation == QoreMemberWriteOp::Assign) {
+        return QoreValue();
+    }
+    // a store into the private data of an object that a process-wide registration accepted marks the whole graph of
+    // what it stores before it stores it, with no lock of the storage held; the value is not stored if it cannot be
+    // marked; if a registration accepted the object meanwhile, the store marks the value again (qore#7882)
+    bool was_registered = qore_object_is_registered(self);
+    if (operation == QoreMemberWriteOp::Assign && qore_registered_object_mark_store(self, value, xsink)) {
+        return QoreValue();
+    }
+    {
+        ReferenceHolder<ResolvedCallReferenceNode> hook(xsink);
+        {
+            std::lock_guard<std::mutex> lock(probe->mutex);
+            hook = probe->before_store;
+            probe->before_store = nullptr;
+        }
+        if (hook) {
+            hook->execValue(nullptr, xsink).discard(xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+        }
+    }
     ValueHolder old(xsink);
     {
-        std::lock_guard<std::mutex> lock(probe->mutex);
+        std::unique_lock<std::mutex> lock(probe->mutex);
+        if (operation == QoreMemberWriteOp::Assign && !was_registered && qore_object_is_registered(self)) {
+            // registered since the value was marked: the value is marked again, with the lock released
+            lock.unlock();
+            if (qore_registered_object_mark_store(self, value, xsink)) {
+                return QoreValue();
+            }
+            lock.lock();
+        }
         if (!probe->values) {
             xsink->raiseException("OBJECT-ALREADY-DELETED", "external storage has been deleted");
             return QoreValue();
@@ -130,6 +194,11 @@ QoreValue member_write_probe(QoreObject* self, AbstractPrivateData* data, const 
                 ++probe->scan_values;
                 self->privateDataValueStored(value);
             }
+            // the object stored is marked when it is stored (qore#7882)
+            if (!*xsink) {
+                probe->marked_at_store = value.getType() == NT_OBJECT
+                    && qore_object_is_registered(value.get<const QoreObject>());
+            }
         } else if (operation == QoreMemberWriteOp::Remove) {
             ++probe->removes;
         } else {
@@ -141,7 +210,7 @@ QoreValue member_write_probe(QoreObject* self, AbstractPrivateData* data, const 
 
 //! builtin test class whose dynamic fields are held by its private data
 /** Its public and private declared members remain ordinary Qore members. */
-qclass MemberWriteProbe [arg=MemberWriteProbeData* probe; ns=Qore::CppApiTest];
+qclass MemberWriteProbe [arg=MemberWriteProbeData* probe; ns=Qore::CppApiTest; values_visitor=member_write_probe_check_values];
 
 //! creates empty external storage
 /** @throw OUT-OF-MEMORY memory allocation failed */
@@ -174,9 +243,40 @@ auto MemberWriteProbe::memberGate(string member) {
     if (*xsink) {
         return QoreValue();
     }
+    ValueHolder rv(xsink);
+    {
+        std::lock_guard<std::mutex> lock(probe->mutex);
+        ++probe->reads;
+        rv = probe->values ? probe->values->getKeyValue(member->c_str()).refSelf() : QoreValue();
+    }
+    // a value handed out by a registered object is marked (qore#7882)
+    if (qore_registered_object_hand_out(self, *rv, xsink)) {
+        return QoreValue();
+    }
+    return *xsink ? QoreValue() : rv.release();
+}
+
+//! sets the code that the next store of a dynamic member runs once its value is marked, before it stores it
+/** @param code the code, or no value to clear it
+    @throw none */
+nothing MemberWriteProbe::setBeforeStore(*code code) {
+    ResolvedCallReferenceNode* old;
+    {
+        std::lock_guard<std::mutex> lock(probe->mutex);
+        old = probe->before_store;
+        probe->before_store = code ? code->refRefSelf() : nullptr;
+    }
+    if (old) {
+        old->deref(xsink);
+    }
+}
+
+//! returns whether the object of the last assignment was marked as registered under the lock of the storage
+/** @return True if the object stored by the last assignment was registered when it was stored
+    @throw none */
+bool MemberWriteProbe::markedAtStore() [flags=CONSTANT] {
     std::lock_guard<std::mutex> lock(probe->mutex);
-    ++probe->reads;
-    return probe->values ? probe->values->getKeyValue(member->c_str()).refSelf() : QoreValue();
+    return probe->marked_at_store;
 }
 
 //! returns callback counts in read, assign, remove, delete order

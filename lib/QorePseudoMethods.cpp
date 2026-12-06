@@ -118,6 +118,9 @@ void pseudo_classes_init() {
     // called after the static system namespace is set up (qore_init()): every builtin class of it has all its base
     // classes, so no class waits for the ancestry of a parent class to be final (qore#7614)
     qore_class_private::assertNoAncestryLinks();
+    // and no class waits for the data of a parent class to be final: each builtin class whose data a class of it
+    // derives is registered (qore#7701)
+    qore_class_private::assertNoDataLinks();
 #endif
 }
 

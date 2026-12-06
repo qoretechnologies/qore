@@ -1,0 +1,338 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS chain and hostname verification of cloud/AI clients
+# test-loopback: localhost - TLS hostname verification needs a DNS name the certificates are issued for, and the mismatch cases assert error 62; the TLS servers listen on both loopback addresses with the same port
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# rest_service_tls_options(): the TLS verification policy of the cloud and AI service clients
+# (qoretechnologies/qore#8679, qoretechnologies/qore#8696)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ConnectionProvider
+%requires RestClient
+%requires RestClientIo
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class ServiceTlsPolicyTest
+
+class ServiceTlsPolicyTest inherits QUnit::Test {
+    private {
+        *TmpDir tmp;
+        *ServiceTlsPki pki;
+        hash<string, TlsTestEndpoint> ep;
+    }
+
+    constructor() : Test("ServiceTlsPolicyTest", "1.0", \ARGV) {
+        addTestCase("the trust and verification option constants", \constantsTest());
+        addTestCase("verification is the default", \defaultTest());
+        addTestCase("missing trust options are taken from the trust source", \trustTest());
+        addTestCase("an empty trust value is not given", \emptyTrustTest());
+        addTestCase("an explicit opt-out is kept", \optOutTest());
+        addTestCase("a verification mode selects ssl_verify_cert", \modeTest());
+        addTestCase("forced verification overrides an opt-out", \forceTest());
+        addTestCase("the policy is idempotent", \idempotentTest());
+        addTestCase("narrowed option hashes are accepted", \narrowedTest());
+        addTestCase("the connection option of the cloud and AI schemes", \connectionOptionTest());
+        addTestCase("RestClient and RestClientIo follow the policy in TLS handshakes", \handshakeTest());
+        addTestCase("RestClientIo follows the policy over HTTP/3", \http3Test());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (*string reason = ServiceTlsPki::unavailable()) {
+            printf("TLS handshake cases are skipped: %s\n", reason);
+            return;
+        }
+        tmp = new TmpDir("service-tls-");
+        pki = new ServiceTlsPki(tmp.path);
+        foreach string kind in (("trusted", "other", "unknown")) {
+            ep{kind} = new TlsTestEndpoint(kind, pki);
+        }
+    }
+
+    globalTearDown() {
+        remove ep;
+        remove pki;
+        remove tmp;
+    }
+
+    constantsTest() {
+        assertEq(("ssl_trust_store", "ssl_ca_file", "ssl_ca_path"), ServiceTlsTrustOptions);
+        assertEq(("ssl_verify_cert", "ssl_verify_mode", "accept_all_certs"), ServiceTlsVerifyOptions);
+        assertEq(ServiceTlsTrustOptions + ServiceTlsVerifyOptions, ServiceTlsOptions);
+    }
+
+    defaultTest() {
+        hash<auto> opts = rest_service_tls_options({"url": "https://api.example.invalid"});
+        assertEq({"url": "https://api.example.invalid", "ssl_verify_cert": True}, opts);
+        assertFalse(opts.hasKey("ssl_verify_mode"));
+        # an empty trust source changes nothing
+        assertEq(opts, rest_service_tls_options({"url": "https://api.example.invalid"}, {}));
+    }
+
+    trustTest() {
+        SSLTrustStore ts = SSLTrustStore::getDefault();
+        hash<auto> src = {"ssl_ca_file": "/src/ca.pem", "ssl_ca_path": "/src/ca", "ssl_trust_store": ts,
+            # neither the opt-out nor other options of the source are taken
+            "ssl_verify_cert": False, "accept_all_certs": True, "ssl_verify_mode": SSL_VERIFY_NONE,
+            "url": "https://other.invalid", "token": "secret"};
+        hash<auto> opts = rest_service_tls_options({"url": "https://api.example.invalid"}, src);
+        assertEq("/src/ca.pem", opts.ssl_ca_file);
+        assertEq("/src/ca", opts.ssl_ca_path);
+        assertEq(ts, opts.ssl_trust_store);
+        assertEq(True, opts.ssl_verify_cert);
+        assertEq("https://api.example.invalid", opts.url);
+        assertFalse(opts.hasKey("accept_all_certs"));
+        assertFalse(opts.hasKey("ssl_verify_mode"));
+        assertFalse(opts.hasKey("token"));
+        # the caller's own trust options are used alone: none of the source's is added, so that a trust store of the
+        # source cannot take precedence over the caller's CA file
+        opts = rest_service_tls_options({"ssl_ca_file": "/own/ca.pem"}, src);
+        assertEq("/own/ca.pem", opts.ssl_ca_file);
+        assertFalse(opts.hasKey("ssl_ca_path"));
+        assertFalse(opts.hasKey("ssl_trust_store"));
+        opts = rest_service_tls_options({"ssl_ca_path": "/own/ca"}, {"ssl_trust_store": ts});
+        assertEq({"ssl_ca_path": "/own/ca", "ssl_verify_cert": True}, opts);
+        opts = rest_service_tls_options({"ssl_trust_store": ts}, {"ssl_ca_file": "/src/ca.pem"});
+        assertEq({"ssl_trust_store": ts, "ssl_verify_cert": True}, opts);
+        # a trust option without a value gives no trust: the source's trust is taken, only with its values
+        opts = rest_service_tls_options({"ssl_ca_file": NOTHING}, {"ssl_ca_path": "/src/ca",
+            "ssl_trust_store": NOTHING});
+        assertEq("/src/ca", opts.ssl_ca_path);
+        assertFalse(opts.hasKey("ssl_ca_file"));
+        assertFalse(opts.hasKey("ssl_trust_store"));
+    }
+
+    emptyTrustTest() {
+        SSLTrustStore ts = SSLTrustStore::getDefault();
+        # an empty string (ex: an empty form field) gives no trust: it is removed, and the source's trust is taken
+        hash<auto> opts = rest_service_tls_options({"url": "https://api.example.invalid", "ssl_ca_file": ""},
+            {"ssl_ca_file": "/src/ca.pem"});
+        assertEq({"url": "https://api.example.invalid", "ssl_ca_file": "/src/ca.pem", "ssl_verify_cert": True},
+            opts);
+        opts = rest_service_tls_options({"ssl_ca_file": "", "ssl_ca_path": "", "ssl_trust_store": ""},
+            {"ssl_trust_store": ts});
+        assertEq({"ssl_trust_store": ts, "ssl_verify_cert": True}, opts);
+        # without a source, the empty values are removed, and the system's CA certificates verify the server
+        opts = rest_service_tls_options({"ssl_ca_file": "", "ssl_ca_path": ""});
+        assertEq({"ssl_verify_cert": True}, opts);
+        # the empty values of the source are not taken
+        opts = rest_service_tls_options({}, {"ssl_ca_file": "", "ssl_ca_path": "/src/ca"});
+        assertEq({"ssl_ca_path": "/src/ca", "ssl_verify_cert": True}, opts);
+        assertEq({"ssl_verify_cert": True}, rest_service_tls_options({}, {"ssl_ca_file": "", "ssl_ca_path": ""}));
+        # an empty value next to one of the caller's values is removed, and the caller's trust is used alone
+        opts = rest_service_tls_options({"ssl_ca_file": "", "ssl_ca_path": "/own/ca"}, {"ssl_ca_file": "/src/ca.pem"});
+        assertEq({"ssl_ca_path": "/own/ca", "ssl_verify_cert": True}, opts);
+        # an object counts as a value
+        opts = rest_service_tls_options({"ssl_trust_store": ts, "ssl_ca_file": ""}, {"ssl_ca_file": "/src/ca.pem"});
+        assertEq({"ssl_trust_store": ts, "ssl_verify_cert": True}, opts);
+        # a non-empty string counts, also one of whitespace
+        opts = rest_service_tls_options({"ssl_ca_file": " "}, {"ssl_ca_path": "/src/ca"});
+        assertEq({"ssl_ca_file": " ", "ssl_verify_cert": True}, opts);
+        # an empty value does not change the opt-out or forced verification
+        assertEq({"ssl_verify_cert": False, "ssl_ca_file": "/src/ca.pem"},
+            rest_service_tls_options({"ssl_verify_cert": False, "ssl_ca_file": ""}, {"ssl_ca_file": "/src/ca.pem"}));
+        opts = rest_service_tls_options({"ssl_ca_file": "", "accept_all_certs": True}, {"ssl_ca_path": "/src/ca"},
+            True);
+        assertEq({"ssl_ca_path": "/src/ca", "accept_all_certs": False, "ssl_verify_cert": True}, opts);
+        # a narrowed hash with an empty value
+        hash<string, string> narrowed = {"url": "https://api.example.invalid", "ssl_ca_file": ""};
+        opts = rest_service_tls_options(narrowed, {"ssl_ca_path": "/src/ca"});
+        assertEq({"url": "https://api.example.invalid", "ssl_ca_path": "/src/ca", "ssl_verify_cert": True}, opts);
+    }
+
+    optOutTest() {
+        assertEq({"ssl_verify_cert": False}, rest_service_tls_options({"ssl_verify_cert": False}));
+        # accept_all_certs alone is an opt-out: no verification is added, so that the synchronous client, which does
+        # not take accept_all_certs, does not verify either
+        assertEq({"accept_all_certs": True}, rest_service_tls_options({"accept_all_certs": True}));
+        # a false accept_all_certs is not an opt-out
+        assertEq({"accept_all_certs": False, "ssl_verify_cert": True},
+            rest_service_tls_options({"accept_all_certs": False}));
+        # the opt-out is kept with trust options from the source
+        assertEq({"ssl_verify_cert": False, "ssl_ca_file": "/src/ca.pem"},
+            rest_service_tls_options({"ssl_verify_cert": False}, {"ssl_ca_file": "/src/ca.pem"}));
+        # the trust source cannot opt out
+        assertEq(True, rest_service_tls_options({}, {"ssl_verify_cert": False}).ssl_verify_cert);
+    }
+
+    modeTest() {
+        assertEq({"ssl_verify_mode": SSL_VERIFY_NONE, "ssl_verify_cert": False},
+            rest_service_tls_options({"ssl_verify_mode": SSL_VERIFY_NONE}));
+        assertEq({"ssl_verify_mode": SSL_VERIFY_PEER, "ssl_verify_cert": True},
+            rest_service_tls_options({"ssl_verify_mode": SSL_VERIFY_PEER}));
+        # an explicit ssl_verify_cert is kept with a mode
+        assertEq({"ssl_verify_mode": SSL_VERIFY_PEER, "ssl_verify_cert": False},
+            rest_service_tls_options({"ssl_verify_mode": SSL_VERIFY_PEER, "ssl_verify_cert": False}));
+    }
+
+    forceTest() {
+        foreach hash<auto> opts in ({}, {"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {"ssl_verify_mode": SSL_VERIFY_NONE},
+                {"ssl_verify_cert": False, "accept_all_certs": True, "ssl_verify_mode": SSL_VERIFY_NONE}) {
+            hash<auto> rv = rest_service_tls_options(opts, NOTHING, True);
+            assertEq(True, rv.ssl_verify_cert, sprintf("%y", opts));
+            assertEq(False, rv.accept_all_certs, sprintf("%y", opts));
+            assertFalse(rv.hasKey("ssl_verify_mode"), sprintf("%y", opts));
+        }
+        # the caller's trust options are kept; those of the source are taken only when the caller gives none
+        hash<auto> rv = rest_service_tls_options({"ssl_ca_file": "/own/ca.pem"}, {"ssl_ca_path": "/src/ca"}, True);
+        assertEq("/own/ca.pem", rv.ssl_ca_file);
+        assertFalse(rv.hasKey("ssl_ca_path"));
+        rv = rest_service_tls_options({}, {"ssl_ca_path": "/src/ca"}, True);
+        assertEq("/src/ca", rv.ssl_ca_path);
+    }
+
+    idempotentTest() {
+        list<hash<auto>> inputs = ({}, {"url": "https://x.invalid"}, {"ssl_verify_cert": False},
+            {"ssl_verify_cert": True}, {"accept_all_certs": True}, {"accept_all_certs": False},
+            {"ssl_verify_mode": SSL_VERIFY_NONE}, {"ssl_verify_mode": SSL_VERIFY_PEER},
+            {"ssl_ca_file": "/a.pem", "ssl_verify_cert": False}, {"ssl_ca_file": ""},
+            {"ssl_ca_file": "", "ssl_ca_path": "/own/ca"});
+        foreach hash<auto> opts in (inputs) {
+            foreach bool force in ((False, True)) {
+                foreach *hash<auto> src in ((NOTHING, {"ssl_ca_path": "/src/ca"})) {
+                    hash<auto> once = rest_service_tls_options(opts, src, force);
+                    assertEq(once, rest_service_tls_options(once, src, force), sprintf("%y %y %y", opts, src, force));
+                    assertEq(once, rest_service_tls_options(once, NOTHING, force), sprintf("%y %y", opts, force));
+                }
+            }
+        }
+    }
+
+    narrowedTest() {
+        hash<string, string> opts = {"url": "https://api.example.invalid"};
+        assertEq(True, rest_service_tls_options(opts).ssl_verify_cert);
+        hash<string, bool> b = {"accept_all_certs": False};
+        assertEq(True, rest_service_tls_options(b).ssl_verify_cert);
+    }
+
+    connectionOptionTest() {
+        hash<ConnectionOptionInfo> base = RestConnection::ConnectionScheme.options.ssl_verify_cert;
+        hash<ConnectionOptionInfo> opt = ServiceTlsConnectionOptions.ssl_verify_cert;
+        assertEq(True, opt.default_value);
+        assertEq(False, base.default_value, "the generic REST connection keeps its default");
+        # only the default differs from the generic option
+        assertEq(base - "default_value", opt - "default_value");
+        assertEq(("ssl_verify_cert",), keys ServiceTlsConnectionOptions);
+    }
+
+    #! Makes a request with a client; returns the hits of the endpoint and the exception, if any
+    static list<auto> request(string kind, TlsTestEndpoint e, hash<auto> opts) {
+        int before = e.getHits();
+        *hash<ExceptionInfo> ex;
+        try {
+            if (kind == "sync") {
+                RestClient rc(opts, True);
+                rc.restGet("/x");
+            } else {
+                RestClientIo rc(opts);
+                rc.restGet("/x");
+            }
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        return (e.getHits() - before, ex);
+    }
+
+    #! Makes a request over HTTP/3; returns the hits of the endpoint and the exception, if any
+    static list<auto> requestH3(TlsTestEndpoint e, hash<auto> opts) {
+        int before = e.getHits();
+        *hash<ExceptionInfo> ex;
+        try {
+            RestClientIo rc(rest_service_tls_options({"url": e.url, "protocol": "h3", "connect_timeout": 10s,
+                "timeout": 20s} + opts));
+            on_exit rc.close();
+            rc.restGet("/x");
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        return (e.getHits() - before, ex);
+    }
+
+    http3Test() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        if (!Option::HAVE_HTTP3) {
+            testSkip("this build has no HTTP/3 support");
+        }
+        int hits;
+        *hash<ExceptionInfo> ex;
+        # the control: without verification, the request is made over HTTP/3
+        (hits, ex) = requestH3(ep.unknown, {"ssl_verify_cert": False});
+        assertEq(1, hits, ex ? tls_error_text(ex) : "no request");
+        # an unknown issuer and a certificate for another host name are refused over QUIC too
+        (hits, ex) = requestH3(ep.unknown, {"ssl_ca_file": pki.ca_file});
+        assertEq(0, hits, ex ? tls_error_text(ex) : "accepted");
+        assertTrue(exists ex);
+        (hits, ex) = requestH3(ep.other, {"ssl_ca_file": pki.ca_file});
+        assertEq(0, hits, ex ? tls_error_text(ex) : "accepted");
+        assertTrue(exists ex);
+        # the configured trust is accepted
+        (hits, ex) = requestH3(ep.trusted, {"ssl_ca_file": pki.ca_file});
+        assertEq(1, hits, ex ? tls_error_text(ex) : "no request");
+    }
+
+    handshakeTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        foreach string kind in (("sync", "io")) {
+            code opts = hash<auto> sub (TlsTestEndpoint e, *hash<auto> extra, *hash<auto> src) {
+                return rest_service_tls_options({"url": e.url} + extra, src);
+            };
+            int hits;
+            *hash<ExceptionInfo> ex;
+            # refusals
+            (hits, ex) = request(kind, ep.unknown, opts(ep.unknown, {"ssl_ca_file": pki.ca_file}));
+            assertEq(0, hits, kind);
+            assertEq(TlsVerifySelfSigned, ex ? tls_verify_error(ex) : NOTHING, kind);
+            (hits, ex) = request(kind, ep.other, opts(ep.other, NOTHING, {"ssl_ca_file": pki.ca_file}));
+            assertEq(0, hits, kind);
+            assertEq(TlsVerifyHostMismatch, ex ? tls_verify_error(ex) : NOTHING, kind);
+            (hits, ex) = request(kind, ep.trusted, opts(ep.trusted));
+            assertEq(0, hits, kind + ": the system's CA certificates do not trust the test CA");
+            # configured trust, also from the trust source
+            foreach hash<auto> trust in ({"ssl_ca_file": pki.ca_file}, {"ssl_ca_path": pki.ca_path},
+                    {"ssl_trust_store": pki.trustStore()}) {
+                (hits, ex) = request(kind, ep.trusted, opts(ep.trusted, trust));
+                assertEq(1, hits, sprintf("%s %y: %s", kind, keys trust, ex ? tls_error_text(ex) : ""));
+                (hits, ex) = request(kind, ep.trusted, opts(ep.trusted, NOTHING, trust));
+                assertEq(1, hits, sprintf("%s source %y: %s", kind, keys trust, ex ? tls_error_text(ex) : ""));
+                # an empty trust value of the caller (ex: an empty form field) does not block the source's trust
+                (hits, ex) = request(kind, ep.trusted, opts(ep.trusted, {"ssl_ca_file": "", "ssl_ca_path": ""},
+                    trust));
+                assertEq(1, hits, sprintf("%s empty + source %y: %s", kind, keys trust,
+                    ex ? tls_error_text(ex) : ""));
+            }
+            # an empty trust value gives no trust: the system's CA certificates do not trust the test CA
+            (hits, ex) = request(kind, ep.trusted, opts(ep.trusted, {"ssl_ca_file": ""}));
+            assertEq(0, hits, kind + ": an empty ssl_ca_file");
+            assertTrue(exists ex, kind + ": an empty ssl_ca_file");
+            # system trust
+            {
+                SslCertFileScope scope(pki.ca_file);
+                (hits, ex) = request(kind, ep.trusted, opts(ep.trusted));
+                assertEq(1, hits, sprintf("%s SSL_CERT_FILE: %s", kind, ex ? tls_error_text(ex) : ""));
+            }
+            # the opt-out
+            foreach hash<auto> out in ({"ssl_verify_cert": False}, {"accept_all_certs": True},
+                    {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+                (hits, ex) = request(kind, ep.unknown, opts(ep.unknown, out));
+                assertEq(1, hits, sprintf("%s %y: %s", kind, out, ex ? tls_error_text(ex) : ""));
+                # forced verification refuses the certificate
+                (hits, ex) = request(kind, ep.unknown, rest_service_tls_options({"url": ep.unknown.url} + out,
+                    NOTHING, True));
+                assertEq(0, hits, sprintf("%s forced %y", kind, out));
+                assertEq(TlsVerifySelfSigned, ex ? tls_verify_error(ex) : NOTHING, kind);
+            }
+        }
+    }
+}

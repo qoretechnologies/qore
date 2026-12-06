@@ -236,6 +236,22 @@ static void create_datasource_from_conf(const QoreString& conf_arg, QoreObject& 
     }
 }
 
+// returns a new datasource with the configuration of a snapshot, chosen by the code that created the snapshot, or
+// nullptr with an exception (qore#8320, qore#8539)
+static ManagedDatasource* ds_create_from_snapshot(const DatasourceCreatorSnapshot& snapshot, Queue* queue,
+        const QoreValue& arg, ExceptionSink* xsink) {
+    // the records that the creation makes have the domains and the raw datasource policy of the code that created
+    // the snapshot, given to this creation only
+    QoreValue config = snapshot.getConfig();
+    if (config.getType() == NT_STRING) {
+        // a short string is stored inline in the value, with no string node
+        QoreStringValueHelper str(config);
+        return ds_create_from_conf(**str, queue, arg, xsink, &snapshot.getCreator());
+    }
+    assert(config.getType() == NT_HASH);
+    return ds_create_from_hash(config.get<const QoreHashNode>(), queue, arg, xsink, &snapshot.getCreator());
+}
+
 static QoreHashNode* Datasource_serializer(const QoreObject& self, const ManagedDatasource& ds,
         QoreSerializationContext& context, RuntimeConfig& rc, ExceptionSink* xsink) {
     (void)rc;
@@ -1053,6 +1069,54 @@ Datasource db(("type": DSPGSQL, "user": "username", "pass": "password", "db": "d
 */
 Datasource::constructor(hash<auto> options, *Qore::Thread::Queue[Queue] queue, auto argument) {
     ds_constructor_hash(options, self, queue.release(), argument, xsink);
+}
+
+//! Creates a Datasource object with the configuration of a snapshot, whose connection is chosen by the code that created the snapshot
+/** The datasource is created as by
+    @ref Qore::SQL::DatasourceCreatorSnapshot::newDatasource() "DatasourceCreatorSnapshot::newDatasource()": every
+    record of the code that chose its connection (its creator and the setters of its connection values and options)
+    has the raw datasource policy and the functional domains of the code that created the snapshot, while the
+    restrictions, sandbox and policy of the calling code are recorded as for any datasource, so the network and
+    filesystem policy of the running code governs its destinations (see @ref sandbox_raw_datasources).  A value or
+    option that the calling code sets on the datasource afterwards is recorded as the calling code's.
+
+    Unlike \c newDatasource(), this constructor can be called by the constructor of a subclass, and it takes an event
+    queue: a host that creates objects of its own subclass from a configuration that it chose, while it serves code
+    that a sandbox governs, creates a snapshot with a
+    @ref Qore::SQL::DatasourceCreatorProof "DatasourceCreatorProof" that it keeps private
+    (@ref Qore::SQL::DatasourceCreatorProof::newSnapshot() "DatasourceCreatorProof::newSnapshot()") and passes it to
+    the constructor of its subclass (see @ref sandbox_raw_datasource_host_duties).
+
+    @param creator the snapshot that gives the configuration and the code that chose it
+    @param queue An optional @ref Qore::Thread::Queue "Queue" object to receive datasource events; note that the
+    @ref Qore::Thread::Queue "Queue" passed cannot have any maximum size set or a \c QUEUE-ERROR will be thrown;
+    passing @ref nothing will clear any event queue
+    @param argument an optional argument to be included in the \c arg key of datasource events
+
+    @par Example:
+    @code{.py}
+class MyDatasource inherits Datasource {
+    constructor(DatasourceCreatorSnapshot creator, Queue queue) : Datasource(creator, queue, "my-ds") {
+    }
+}
+# proof: a DatasourceCreatorProof created by trusted code at startup and kept private
+MyDatasource ds(proof.newSnapshot(config), queue);
+    @endcode
+
+    @throw DATASOURCE-PARSE-ERROR, DATASOURCE-CONSTRUCTOR-ERROR, DATASOURCE-UNSUPPORTED-DATABASE and the other errors of
+    the constructors that take the configuration of the snapshot as a hash or a datasource string
+
+    @note Use @ref Qore::Option::HAVE_DATASOURCE_SNAPSHOT_CONSTRUCTORS "HAVE_DATASOURCE_SNAPSHOT_CONSTRUCTORS" to check
+    for this constructor (\c %ifdef HAVE_DATASOURCE_SNAPSHOT_CONSTRUCTORS)
+
+    @since %Qore 3.0 (qore#8539)
+*/
+Datasource::constructor(Qore::SQL::DatasourceCreatorSnapshot[DatasourceCreatorSnapshot] creator,
+        *Qore::Thread::Queue[Queue] queue, auto argument) {
+    ManagedDatasource* ds = ds_create_from_snapshot(**creator, queue.release(), argument, xsink);
+    if (ds) {
+        self->setPrivate(CID_DATASOURCE, ds);
+    }
 }
 
 //! Closes the datasource if it's open (if any operations are in progress, will block until the operations complete) and destroys the object
@@ -2860,18 +2924,7 @@ DatasourceCreatorSnapshot::copy() {
     @ref Qore::SQL::Datasource "Datasource" constructor
 */
 Datasource DatasourceCreatorSnapshot::newDatasource() {
-    // the records that the creation makes have the domains and the raw datasource policy of the code that created
-    // the snapshot, given to this creation only (qore#8320)
-    QoreValue config = s->getConfig();
-    ManagedDatasource* ds;
-    if (config.getType() == NT_STRING) {
-        // a short string is stored inline in the value, with no string node
-        QoreStringValueHelper str(config);
-        ds = ds_create_from_conf(**str, nullptr, QoreValue(), xsink, &s->getCreator());
-    } else {
-        assert(config.getType() == NT_HASH);
-        ds = ds_create_from_hash(config.get<const QoreHashNode>(), nullptr, QoreValue(), xsink, &s->getCreator());
-    }
+    ManagedDatasource* ds = ds_create_from_snapshot(*s, nullptr, QoreValue(), xsink);
     if (!ds) {
         return QoreValue();
     }
@@ -2888,10 +2941,13 @@ Datasource DatasourceCreatorSnapshot::newDatasource() {
     resolver that it registered, for example) while it serves sandboxed code uses a proof that it created beforehand.
 
     The proof is a capability: whoever holds it can create a datasource or pool for <b>any</b> target under its
-    creator's raw datasource policy.  Trusted code must never lend it to other code, nor pass it a target that the
-    other code chose; a proof that sandboxed code creates captures that code, and its datasources are refused as any
-    other that such code chooses.  Unlike a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot", it
-    is not bound to a configuration.  It cannot be serialized.
+    creator's raw datasource policy.  Trusted code must never lend it to other code, and passes it only a target that
+    it chose itself: one that it resolved, or one that it approved and holds in its own state (see
+    @ref sandbox_raw_datasource_host_duties), never a target that untrusted code chose at run time (one taken from
+    its arguments, a request or a message without that approval); a proof that sandboxed code creates captures that
+    code, and its datasources are refused as any other that such code chooses.  Unlike a
+    @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot", it is not bound to a configuration.  It
+    cannot be serialized.
 
     @since %Qore 3.0
 */

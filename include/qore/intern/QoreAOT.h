@@ -288,6 +288,25 @@ struct QoreAOTMethodDispatchCacheEntry {
     std::array<const QoreTypeInfo*, MAX_ARGS> arg_types{};
     std::array<uint8_t, MAX_ARGS> arg_states{};
     uint8_t nargs = 0;
+    //! the body of \a variant if a call with this key can take the body's native unary entry (#5578 step 5a-5)
+    /** Set when the entry is created, for a normal method of one int (float) parameter returning int (float) with
+        an argument of exactly that type, whose body is AOT code that can take a fast call, and a key whose caller
+        and object Program are the method's own; nullptr otherwise.  The facts are static ones of the variant and the
+        key: whether the body published its native entry, a debugger, the sandbox and the object's state are checked
+        on every call (qore_rt_try_method_int_unary_v1()).  Cleared (once, by whoever exchanges it to nullptr, which
+        then decrements QoreAOTMethodDispatchCache::native_scalar_entries) when the body can never take the call:
+        it publishes no native entry (QoreAOTMethodDispatchCacheEntry::NativeScalarMissLimit misses), or uses self
+        or argv, and when the entry is replaced in its cache.
+    */
+    mutable std::atomic<const UserVariantBase*> native_scalar_uvb{nullptr};
+    //! the calls that found no native entry of the admitted body (see native_scalar_uvb)
+    mutable std::atomic<uint32_t> native_scalar_misses{0};
+
+    //! the misses after which the admission of a body that published no native entry is cleared
+    /** The body's first call publishes its entry (qore_rt_bind_method_int_unary_v1()), and the runtime calls the
+        body after each miss: a body that has published none after this many calls publishes none
+    */
+    static constexpr uint32_t NativeScalarMissLimit = 4;
     //! true if the receiver's class has no method of the call's name and \a method is the pseudo-method that the
     //! call reaches (qore_class_private::getStableMissingMethodPseudoMethod(), qore#8144); \a variant is then nullptr
     bool pseudo = false;
@@ -309,6 +328,11 @@ struct QoreAOTMethodDispatchCache {
     std::mutex write_mutex;
     std::vector<std::unique_ptr<const QoreAOTMethodDispatchCacheEntry>>
         owned_entries;
+    //! the entries in the slots whose admission (QoreAOTMethodDispatchCacheEntry::native_scalar_uvb) is set
+    /** A hint read without the read section: a call site whose cache has none tries no native unary continuation
+        (qore_rt_try_method_int_unary_v1()), so that a call that cannot take one costs the check only
+    */
+    std::atomic<uint32_t> native_scalar_entries{0};
 
     QoreAOTMethodDispatchCache() {
         for (auto& entry : entries) {
@@ -1499,6 +1523,17 @@ DLLLOCAL const char* qore_aot_find_class_ref_end(const char* ref);
     @return the method, or nullptr if the class has none of that name
 */
 DLLLOCAL const QoreMethod* qore_aot_find_named_method(const QoreClass* qc, const char* method_name);
+
+//! Returns the class of a module's Program that a module-qualified class reference names, or nullptr (qore#7858)
+/** @param qc the class that the consumer's Program has at the reference's path, if any
+    @param module_qc the class that the module's Program has at the path, if any
+    @param module the name of the module that the reference names
+
+    @return \a module_qc if it is the consumer's class (the same private data, also with another wrapper) or has the
+    module's tag; nullptr if it is another class
+*/
+DLLLOCAL const QoreClass* qore_aot_select_module_class(const QoreClass* qc, const QoreClass* module_qc,
+        const char* module);
 
 //! Resolves a class reference emitted by qore_aot_encode_class_ref().
 DLLLOCAL const QoreClass* qore_aot_resolve_class_ref(QoreProgram* pgm,

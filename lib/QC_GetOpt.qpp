@@ -357,7 +357,7 @@ if (o.help) {
 }
     @endcode
  */
-qclass GetOpt [arg=GetOpt* g];
+qclass GetOpt [arg=GetOpt* g; flags=noQoreValues];
 
 //! Creates the GetOpt object and sets the option hash with the single required argument
 /** @param options Each key defines the key value for the return hash if any arguments are given corresponding to the string value of the key; The string value of each hash key follows the following pattern:\n

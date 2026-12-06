@@ -2143,6 +2143,9 @@ int SocketQuicClientPollOperation::migrateConnection(ExceptionSink* xsink, bool*
 #else
     int new_fd = ::socket(remote_addr_.ss_family, SOCK_DGRAM, 0);
 #endif
+    // never on a standard descriptor number, whether a sandbox was activated or not: the library creates it for the
+    // connection, which no code asked for (qore#8533, qore#8540)
+    new_fd = qore_move_internal_descriptor(new_fd);
     if (new_fd < 0) {
         xsink->raiseErrnoException("QUIC-MIGRATION-ERROR", errno,
             "failed to create new UDP socket for migration");
@@ -3926,10 +3929,10 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePoll(Excepti
     // a failed operation releases the stream at once, in the thread that holds it; so does one that is done, which a
     // wrapping operation (Http3ServerPollOperation) aborts later, possibly from another thread (qore#7280); an abort
     // or a release in another thread releases the stream for the thread that holds it (qore#8496)
-    if ((*xsink || (!rv && ss_state == QCS_SS::DONE)) && input_stream && claim_tid >= 0) {
+    if ((*xsink || (!rv && ss_state == QCS_SS::DONE)) && input_stream) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
-        input_stream->unassignThreadOf(claim_tid, &release_xsink);
+        stream_claim.release(*input_stream, &release_xsink);
         release_xsink.clear();
         input_stream = nullptr;
     }
@@ -3947,14 +3950,12 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
         }
     };
     // Reassign the input stream to the current (worker) thread on first call
-    if (need_reassign) {
-        need_reassign = false;
+    if (stream_claim.startClaim()) {
         if (input_stream) {
-            input_stream->reassignThread(xsink);
+            stream_claim.claim(*input_stream, xsink);
             if (*xsink) {
                 return nullptr;
             }
-            claim_tid = q_gettid();
         }
     }
 

@@ -1,0 +1,155 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class ResolvedMethodReferenceIsolationTest
+
+#! A call reference to a method of the object's own class applies the isolation check of the method lookup (qore#8564)
+/** A call by name looks the method up in the Program of the object's class, which the isolation of the thread's
+    trusted build can refuse (qore#8174).  A reference to a method of the object's own class is resolved when it is
+    made, so its call makes no lookup: the call enters the Program of the class to run the method, and that entry
+    applies the same isolation check.  The reference is made by the tenant's code, by trusted code outside the build
+    and by trusted code in the build; it is called with positional and named arguments and through call_function_args(),
+    on warm call sites.  The CI jobs run it in each execution mode and as a qcc executable.  The objects are of the
+    tenant's class, made in different ways.  Where the reference is not the tenant's own, the refusal of the first two
+    objects is asserted to come from the entry into the Program of the class.
+*/
+public class ResolvedMethodReferenceIsolationTest inherits QUnit::Test {
+    constructor() : Test("ResolvedMethodReferenceIsolationTest", "1.0") {
+        addTestCase("resolved method reference in an isolated build", \isolationTest());
+        set_return_value(main());
+    }
+
+    #! returns a tenant Program of the isolation domain given, whose class IsoSub declares ownMethod(), and an IsoSub
+    #! object
+    /** @param alt selects the other order of setting up the tenant Program and its object
+    */
+    private static hash<auto> tenant(string domain, bool alt = False) {
+        SandboxManager m();
+        m.setUncontrolledApiPolicy(True);
+        m.setIsolationDomain(domain);
+        Program p_base(PO_MODERN | PO_NO_INHERIT_USER_CLASSES);
+        p_base.parse("
+            public class IsoBase inherits Serializable {
+                public int baseMethod(int x) {
+                    return x + 10;
+                }
+            }
+            public hash<auto> sub make_tenant(*SandboxManager m, string domain) {
+                Program p(PO_MODERN | PO_NO_INHERIT_USER_CLASSES);
+                if (m) {
+                    p.setSandboxManager(m);
+                }
+                p.importClass('IsoBase');
+                p.parse('
+                    class IsoSub inherits IsoBase {
+                        public {
+                            int calls = 0;
+                        }
+                        int ownMethod(int x) {
+                            ++calls;
+                            return x + 1;
+                        }
+                    }
+                    object sub mk_sub() { return new IsoSub(); }
+                    code sub mk_ref(object o) { return \\o.ownMethod(); }
+                    auto sub call(code c, *softlist<auto> args) { return call_function_args(c, args); }
+                ', 'tenant-' + domain);
+                return {'pgm': p, 'obj': p.callFunction('mk_sub')};
+            }
+        ", "base-" + domain);
+        hash<auto> rv = p_base.callFunction("make_tenant", alt ? NOTHING : m, domain) + {"base": p_base};
+        if (alt) {
+            rv.pgm.setSandboxManager(m);
+        }
+        return rv;
+    }
+
+    #! a reference to the method of the object's own class, made by trusted code
+    private static code hostRef(object o) {
+        return \o.ownMethod();
+    }
+
+    isolationTest() {
+        hash<auto> ta = tenant("a");
+        Program a = ta.pgm;
+        hash<auto> b = tenant("b");
+        hash<auto> alt = tenant("b", True);
+        # (description, object, the Program of its class, whether the Program entry refuses the call): objects of the
+        # tenant's class made in different ways
+        list<list<auto>> objs = (
+            ("variant 1", alt.obj, alt.pgm, True),
+            ("variant 2", alt.obj.copy(), alt.pgm, True),
+            ("variant 3", b.obj, b.pgm, False),
+            ("variant 4", Class::getClass(b.obj).newObject(), b.pgm, False),
+        );
+
+        # runs a call site in a trusted build that sandboxed code of domain "a" called; returns the result or the error
+        code build = SandboxManager::createTrustedBuildCall(hash<auto> sub (code f, object o) {
+            hash<auto> rv;
+            try {
+                rv.value = f(o);
+            } catch (hash<ExceptionInfo> ex) {
+                rv.err = ex.err;
+                rv.desc = ex.desc;
+            }
+            return rv;
+        });
+
+        foreach list<auto> oh in (objs) {
+            object obj = oh[1];
+            Program pgm = oh[2];
+            code tenant_ref = pgm.callFunction("mk_ref", obj);
+            code host_ref = hostRef(obj);
+            # (name, call site, whether it is a reference that is not the tenant's own)
+            list<list<auto>> cases = (
+                ("call by name", auto sub (object o) { return o.ownMethod(11); }, False),
+                ("tenant reference", auto sub (object o) { return tenant_ref(11); }, False),
+                ("tenant reference, call_function_args()", auto sub (object o) {
+                    return call_function_args(tenant_ref, 11);
+                }, False),
+                ("tenant reference, named argument", auto sub (object o) { return tenant_ref(x: 11); }, False),
+                ("trusted reference", auto sub (object o) { return host_ref(11); }, True),
+                ("trusted reference, call_function_args()", auto sub (object o) {
+                    return call_function_args(host_ref, 11);
+                }, True),
+                ("trusted reference, named argument", auto sub (object o) { return host_ref(x: 11); }, True),
+                ("reference made in the build", auto sub (object o) {
+                    code r = \o.ownMethod();
+                    return r(11);
+                }, True),
+                ("reference made in the build, named argument", auto sub (object o) {
+                    code r = \o.ownMethod();
+                    return r(x: 11);
+                }, True),
+            );
+            foreach list<auto> c in (cases) {
+                string name = sprintf("%s, object %s", c[0], oh[0]);
+                # warm: the call site has called the method on the object outside the build
+                for (int i = 0; i < 3; ++i) {
+                    assertEq(12, c[1](obj), sprintf("%s: outside the build (call %d)", name, i + 1));
+                }
+                for (int i = 0; i < 3; ++i) {
+                    string msg = sprintf("%s: in the build (call %d)", name, i + 1);
+                    int calls = obj.calls;
+                    hash<auto> rv = a.callFunction("call", build, (c[1], obj));
+                    assertEq("SANDBOX-ISOLATION-ERROR", rv.err, msg + ": refused");
+                    if (oh[3] && c[2]) {
+                        assertRegex("entering a Program", rv.desc, msg + ": refused by the Program entry");
+                    }
+                    assertEq(NOTHING, rv.value, msg + ": no value");
+                    assertEq(calls, obj.calls, msg + ": the method did not run");
+                }
+                # the same call site outside the build again
+                assertEq(12, c[1](obj), name + ": outside the build after it");
+            }
+        }
+    }
+}

@@ -27,7 +27,8 @@ public class BflJobs {
         if (decode_url(url.path.substr(18)) != job.id) {
             throw "BFL-JOB-ERROR", "polling URL does not match the job ID";
         }
-        string origin = url.protocol + "://" + url.host + (url.port ? ":" + url.port : "");
+        # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+        string origin = url.protocol + "://" + format_url_host(url.host) + (url.port ? ":" + url.port : "");
         # Client copies apply the same global/regional scope as every authenticated request.
         client.copyWithUrl(origin);
         return {"origin": origin, "path": url.path};
@@ -221,7 +222,9 @@ public hash<auto> sub downloadMedia(string url, timeout budget = 60s, int max_by
     hash<auto> parsed;
     try { parsed = parse_url(url); }
     catch () { throw "BFL-DOWNLOAD-ERROR", "invalid delivery URL"; }
-    string origin = parsed.protocol + "://" + parsed.host + (parsed.port ? ":" + parsed.port : "");
+    # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+    string origin = parsed.protocol + "://" + format_url_host(parsed.host)
+        + (parsed.port ? ":" + parsed.port : "");
     bool fixture = fixture_origin && fixture_origin =~ /^http:/ && origin == fixture_origin;
     if (fixture) { BflRestClientBase::normalizeEndpoint(origin); }
     if (parsed.username.val() || parsed.password.val() || url =~ /[@#\r\n\\]/

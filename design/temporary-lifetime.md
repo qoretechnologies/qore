@@ -170,7 +170,9 @@ An expression evaluated for each element of a `map` keeps the value that it read
 temporary.
 
 The IR interpreter and native code keep the result of such a load in the temp scope of the statement until
-`DiscardTemps` (a load through a reference is owned: `qore_local_reference_eval()`, `LoadLocal`).  The AST
+`DiscardTemps` (a load through a reference is owned: `qore_local_reference_eval()`, `LoadLocal`), except a value whose
+lifetime cannot be observed (`QoreStatementTempScope::isObservable()`), which the AST interpreter does not hold and
+which `ReleasePlainLocalRead` can release earlier (qore#8702).  The AST
 interpreter holds it in the innermost `QoreStatementTempScope` (`VarRefNode::evalImpl()`,
 `SelfVarrefNode::evalImpl()`, `StaticClassVarRefNode::evalImpl()`, `QoreStatementTempScope::holdRead()`), which takes
 a reference of its own: the code that evaluated the variable keeps its reference, so a value that it keeps after the
@@ -251,6 +253,17 @@ after the read, which destroys the value in the AST interpreter (qore#5712):
   observed (`qore_ir_value_may_be_observable()`).  So `f((o,)) + (o = NOTHING) + mark()` and
   `o.n + (o = NOTHING) + mark()` destroy the object before `mark()` runs.  A slice is not such a use: as the source of
   a functional operator, the AST interpreter iterates the sequence itself (`map $1, l[0..(l = ()).size()]`).
+
+The same pass selects the reads of a local that can hold a reference (an untyped parameter, or a local assigned a
+value that can be one, such as the value of a call: the load's `is_ref`), and releases them with
+`ReleasePlainLocalRead`, which decides at run time: a read of the value that the local holds is released as a plain
+read is, and a read through a reference only if its value's lifetime cannot be observed
+(`QoreStatementTempScope::isObservable()`: a string, a binary, a number, a date), as the AST interpreter keeps the
+other values read through a reference until the statement ends (see above) and does not keep these.  In native code,
+`qore_rt_release_unobservable_reference_read()` makes the run-time decision for a read through a reference.  So
+`splice s, s.size() - 1` changes the string in place in every mode also when `s` is an untyped parameter passed a
+reference, or a local assigned the value of a call, and `auto v` passed `\o` keeps the object in
+`v.name() + (v = NOTHING) + mark()` until after `mark()` (qore#8702).
 
 A list or hash literal, the result of `AddAny`, of `SubAny` (`hash - key`) and of a list or hash cast (`CastList`,
 `CastHash`), and the value that `remove`, `shift` or `pop` takes, passed to a call as its argument, are released when
@@ -340,7 +353,45 @@ incoming value (`o ?? ($2 ?? $1)` with a local `o`) does not release that Phi ag
 (`qore_ir_map_select_cleanup_predicate()`, the released values of `qore_ir_value_release_order()`).  An operator with
 no exception cleanup (no handler of the function encloses it) leaves it, and the values that map stages gave, to the
 frame's exit, which releases them after the operator's iterator, while the AST interpreter releases them before it
-(qore#8085).
+(qore#8085).  A hash map-select releases its key's and its predicate's values in the same way: the key's value once it
+has been inserted (the hash keeps the key's string) and the predicate's value when the element has been decided on,
+before the element, as the AST interpreter destroys the holders of the value, the key, the predicate's value and the
+element's implicit argument list in this order; both were statement temporaries that outlived the element, the last ones
+the operator's iterator (qore#8093).  A key that can be the element (a Phi of it, `($2 ?? $1)`, which holds the
+element's reference in the compiled modes, while the AST interpreter's key holds none) is released after the predicate's
+value, where the element is, also by the exception cleanup (`qore_ir_phi_can_give()`); a key that is either the element
+or another object (`c ? $1 : new Obj()`) is then released after the predicate's value also when it is the other object,
+which the AST interpreter releases before it.  The append block of a map-select, the insert block of a hash map-select
+and their continue blocks, which release the predicate's value, are laid out after the blocks that the predicate created
+(and the continue block after those of the map, key and value expressions): the LLVM code generator lowers the blocks in
+their order, pairs the marks of the temp scopes with the temporaries in that order, and `ReleaseOwnedTemp` releases only
+a value whose cleanup slot it has already created.  Laid out before the blocks of a ternary or the continuation of a
+call that can raise (in a `try` block), the release of the predicate's value was lost in native code, and the temp scope
+of a hash map-select's key took the predicate's value and released it before the value expression ran (qore#8093).
+A predicate whose value borrows the values of plain locals - a plain read (`o`), an object cast of such a value
+(`cast<*Obj>(o)`) or a Phi whose incoming values are all such values or constants (`o ?? o`, `c ? o : cast<*Obj>(o)`,
+`o ?? NOTHING`, `o ?? 1.5n`; `qore_ir_predicate_borrows_locals()`), when the expression gives such values in the AST
+interpreter (`qore_ir_expr_borrow_kind()`: not an assignment, whose IR reads the local after writing it, while its value
+is the assignment's own reference) - is the exception: the AST interpreter borrows it from the variable, so a write of
+the local in the operator's expressions or in the rest of the statement destroys the value, while the compiled code
+holds references of its own (a plain read in its frame slot until the next element's read or the end of the statement, a
+cast and the IR interpreter's Phi in theirs).  A map-select and a hash map-select release such a value and the reads of
+the locals right after the conversion to a bool, with nothing in the exception cleanup
+(`qore_ir_lower_predicate_bool()`), and `QoreIRFunction::releasePlainLocalReadsBeforeWrites()` removes the releases of
+the reads in a function that creates no reference when the statement does not write the local after the read, where they
+cannot be observed (`elidable_predicate_reads`; qore#8093, qore#8125).  A select (the operator and a select stage of a
+fused pipeline) releases its predicate's value right after the conversion in any case, and the reads of the locals with
+it (qore#8156).  A null or a value coalescing operator whose left operand borrows from locals and whose right operand
+gives a value of its own or the element (`o ?? new Obj()`, `o ?? $1`) borrows on the left operand's path only, when the
+left operand leaves the locals that it reads NOTHING or false whenever the right operand is chosen
+(`qore_ir_expr_locals_unset_when()`: a local, a cast, the same operator of such operands; not a ternary, nor `??` under
+`?*`): the reads of those locals (`qore_ir_expr_mixed_left_locals()`) are released after the conversion, and the value
+is released there too when the code took the path of a value that borrows from them, which a flag tells: a `NativeBool`
+Phi beside the value's Phi, with a constant true from the predecessors whose values borrow, false from the others and
+the flag of a nested Phi (`qore_ir_borrow_path_flag()`); the predicate's code must not write those locals; otherwise the
+value is released when the element has been decided on, as any other value; the reads of other locals and the values of
+their own are left as they are (qore#8156).  A ternary of a local and a value of its own is not split by path, as its
+other branch can give the local's object with a reference of its own.
 
 An exception that leaves the operator releases, in the AST interpreter's order, the element, the values that map
 expressions gave last (only those that can hold an object: native code keeps a released value in a cleanup slot on
@@ -380,9 +431,10 @@ interpreter releases it:
 
 - the operator's source read from a local is released after the operator, as a temporary source is
   (`FunctionalSourceRelease`): a plain read (`qore_ir_is_plain_local_read()`) holds a reference of the frame, while
-  the AST interpreter's operator borrows the variable's value; a read through a reference, or from a closure-bound or top-level
-  local, keeps its value until the statement ends. For a local that can hold a reference, the release distinguishes
-  a plain read from a read through a reference at that execution of the load (qore#5959);
+  the AST interpreter's operator borrows the variable's value; a read through a reference of a value whose lifetime
+  can be observed, or a read from a closure-bound or top-level local, keeps its value until the statement ends. For a
+  local that can hold a reference, the release (`ReleasePlainLocalRead`) distinguishes a plain read from a read
+  through a reference at that execution of the load (qore#5959, qore#8702);
   a local whose type holds no object (a scalar, or a list or hash of scalars) is not released early
   either, as its release cannot be observed and would only cost instructions; a source of a list type, or of a list or
   NOTHING, gives a new container or NOTHING, never the source's value; any other source, and every fold, gives the
@@ -402,7 +454,11 @@ interpreter releases it:
 
 A hash map and a hash map-select over an iterator have the same exception cleanup as map, with the hash built so far
 as the partial result and the key and the value as the values the expressions gave; they had none, and an exception
-released their iterator after the handler (qore#5830).
+released their iterator after the handler (qore#5830).  A hash map-select over a typed list has one too, with no
+iterator, as a map-select over one has: its predicate's value was released after the source list.  The cleanup of a
+hash map-select releases the Phis of the predicate that give the element, the value, the key, the predicate's value
+and then the element, each once (`qore_ir_hash_map_select_cleanup_values()`), as the AST interpreter destroys their
+holders; the key is live while the value expression runs (qore#8093).
 
 `foldl` and `foldr` have it too over an iterator, and the code of every fold - over a list of scalars, over an
 iterator and as the root of a fused pipeline - restores `$1` and `$2` on an exception as the code of the other
@@ -467,7 +523,8 @@ A streaming operator that stops before its iterator is exhausted (`take` at its 
 `first`, `any`, `all`) releases the element it stopped at and its iterator when it returns, and its source like map
 and select (`lowerWithSourceRelease()`). For a fused `first` over a direct local, the iterator takes its own source
 reference. `ReleasePlainLocalRead` then releases the load's extra reference if the local held an ordinary value.
-A value read through a reference remains a temporary of the enclosing statement (#6638).
+A value read through a reference remains a temporary of the enclosing statement if its lifetime can be observed
+(#6638, #8702).
 
 `examples/test/ir/streaming-element-cleanup/` compares the release order with the AST interpreter's in every mode
 and with AOT.

@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - standard descriptors closed by native code and reopened on the null device when a sandbox manager is given to a Program, descriptor numbering of sockets, pipes and files, and the inheritance of the reopened descriptors by child processes
+# test-platform: macos - standard descriptors closed by native code and reopened on the null device when a sandbox manager is given to a Program, descriptor numbering of sockets, pipes and files, the close-on-exec flag of the reopened descriptors, and concurrent changes of the descriptor table
 # test-exec-mode: children - the checks run in child processes that set their own --exec-mode, started with standard descriptors closed
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
@@ -11,6 +11,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires FsUtil
+%requires ../../TestSocketDir.qm
 %requires ../../TestInterpreter.qm
 # the children close standard descriptors with the "cppapiuser" test module, which is built into the build tree and is
 # not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
@@ -23,11 +24,24 @@
     of the standard descriptors 0, 1 and 2 that the process has closed is reopened on the null device, so that no
     descriptor that the sandboxed code creates afterwards (a socket, a pipe, a file) takes the number of a standard
     descriptor.  The reopened descriptors are inherited by the programs that the process starts, as standard
-    descriptors are.  If a descriptor cannot be reopened, the activation is refused and the Program gets no manager.
+    descriptors are.  If a descriptor cannot be reopened, Program::setSandboxManager() and the variant of
+    QoreProgram::setSandboxManager() with an ExceptionSink refuse the activation (the Program gets no manager); the
+    variant without one throws nothing and sets the manager together with one that denies every policy access.  The
+    reopening handles another thread that changes the descriptor table between the check of a descriptor and the open
+    (it never replaces a descriptor that may be another thread's), interrupted calls, and a descriptor that cannot be
+    made inheritable.
 
     The cases run in child processes whose standard descriptors are /dev/null and whose native code closes descriptor
-    0, 1 or 2, or all three, before the activation, in each execution mode.  The refusal is checked with a debug hook,
-    which only debug builds have.
+    0, 1 or 2, or all three, before the activation, in each execution mode.  The C++ API, the failures and the
+    concurrent changes are made deterministic with debug hooks, which only debug builds have.
+
+    Another thread of the process can hold a descriptor on a closed standard number when a sandbox is activated, which
+    the reopening leaves to it; once the thread closes it, the number is free with the sandbox active, and still no
+    socket that the library creates, nor a pipe or a file of restricted code, takes it (qore#8533): the first one that
+    is created on it is moved, and the null device is put on the number again (qore#8540).  The children have
+    such threads of their own (the async I/O threads that run the socket operations, for example), so what a closed
+    standard descriptor refers to after the activation is checked only when the record of the reopening (debug builds)
+    shows that it was reopened.
 */
 class StdioStdDescriptorRefillTest inherits QUnit::Test {
     public {
@@ -42,12 +56,21 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
 
         #! the APIs that the code of the Program opens descriptors with
         const Apis = ("socket", "pipe", "file");
+
+        #! the APIs that the code of the Program (or the host: "host-socket") creates a descriptor with in the transient
+        #! context
+        const TransientApis = ("socket", "udp-socket", "unix-socket", "connect", "accept", "poll-accept", "pipe",
+            "file", "host-socket");
     }
 
     constructor() : QUnit::Test("StdioStdDescriptorRefillTest", "1.0") {
         addTestCase("a sandbox activated with standard descriptors closed", \activatedTest());
         addTestCase("no sandbox activated", \noSandboxTest());
         addTestCase("the activation is refused if a descriptor cannot be reopened", \failureTest());
+        addTestCase("the C++ API", \cppApiTest());
+        addTestCase("concurrent changes of the descriptor table and faults", \branchTest());
+        addTestCase("a refused replacement of a manager changes no descriptor", \unauthorizedTest());
+        addTestCase("a descriptor held on a closed standard number across the activation", \transientTest());
         set_return_value(main());
     }
 
@@ -57,14 +80,16 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
     }
 
     #! runs the child with the given descriptors closed, in the given mode and ctx, and returns its results
-    private hash<string, string> runChild(string closed, string mode, string ctx) {
-        TmpDir dir();
+    private hash<string, string> runChild(string closed, string mode, string ctx, *string api) {
+        # a short directory: the child binds a UNIX socket in it, whose path must fit in sockaddr_un.sun_path (104
+        # bytes on macOS, where TMPDIR is long)
+        TestSocketDir dir();
         string out = dir.path + "/result.txt";
         # the standard descriptors are /dev/null (the child closes some of them): no case can reach a terminal
-        string cmd = sprintf("'%s' -b --exec-mode=%s '%s/stdio-std-descriptor-refill-child.q' '%s' %s %s "
+        string cmd = sprintf("'%s' -b --exec-mode=%s '%s/stdio-std-descriptor-refill-child.q' '%s' %s %s %s "
             "</dev/null >/dev/null 2>&1", TestInterpreter::qore_interpreter(), mode, get_script_dir(), out, ctx,
-            closed);
-        string label = sprintf("closed %s %s/%s", closed, ctx, mode);
+            closed, api ?? "");
+        string label = sprintf("closed %s %s/%s", closed, ctx, mode) + (api ? " " + api : "");
         assertEq(0, system(cmd), label + ": the child ended");
         hash<string, string> rv;
         if (is_file(out)) {
@@ -94,22 +119,68 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
         }
     }
 
-    #! asserts that the closed descriptors were reopened on the null device and are inherited
-    private assertRefilled(hash<string, string> r, string label, string closed) {
-        foreach string api in (Apis) {
-            assertNotStandard(sprintf("%s: %s", label, api), r{"pgm " + api});
+    #! returns True if the reopening reopened descriptor \a fd, which a test closed, according to the record of the
+    #! reopening with \a prefix in \a r, or if there is no record (no debug build)
+    /** Another thread of the process (an async I/O thread, a library's background thread) can hold a descriptor on a
+        closed standard number when the descriptors are reopened, which the reopening then leaves to it (qore#8533):
+        what the number refers to afterwards depends on that thread, so it is checked only for a reopened descriptor.
+        A descriptor that is not reopened must have been found open.
+    */
+    private bool reopened(hash<string, string> r, string prefix, int fd, string label) {
+        *string state = r{prefix + " " + fd};
+        if (!exists state || state == "reopened") {
+            return True;
         }
-        assertNotStandard(label + ": the host's next file", r."host file");
+        assertTrue(state =~ /^open-/, sprintf("%s: descriptor %d was reopened, or found open (another thread's "
+            "descriptor): %y", label, fd, state));
+        return False;
+    }
+
+    #! asserts that the closed descriptors were reopened on the null device and are inherited
+    /** A descriptor that another thread held when the descriptors were reopened (see reopened()) is left to the
+        thread, and when it closes it, a File of code that the standard-stream rule allows (the host's, or that of a
+        Program with a trusted manager) can take the number; sockets never can once a sandbox is active, nor can the
+        Files of restricted code (qore#8533)
+    */
+    private assertRefilled(hash<string, string> r, string label, string closed, bool restricted = True) {
+        bool all_reopened = True;
         foreach int fd in (closedFds(closed)) {
-            assertEq("0", r{"inherited " + fd}, sprintf("%s: descriptor %d is inherited by a child process", label,
+            if (!reopened(r, "refill", fd, label)) {
+                all_reopened = False;
+                continue;
+            }
+            assertEq("True", r{"inherited " + fd}, sprintf("%s: descriptor %d is open and not close-on-exec", label,
                 fd));
-            assertEq("True", r{"null " + fd}, sprintf("%s: descriptor %d is open on the null device", label, fd));
+            assertEq("null", r{"is " + fd}, sprintf("%s: descriptor %d is open on the null device", label, fd));
+        }
+        foreach string api in (Apis) {
+            if (api == "socket" || restricted || all_reopened) {
+                assertNotStandard(sprintf("%s: %s", label, api), r{"pgm " + api});
+            }
+        }
+        if (all_reopened) {
+            assertNotStandard(label + ": the host's next file", r."host file");
         }
     }
 
     activatedTest() {
         foreach string closed in (Closed) {
             foreach string ctx in (Activated) {
+                foreach string mode in (Modes) {
+                    string label = sprintf("closed %s %s/%s", closed, ctx, mode);
+                    assertRefilled(runChild(closed, mode, ctx), label, closed, ctx != "trusted");
+                }
+            }
+        }
+    }
+
+    #! both variants of QoreProgram::setSandboxManager() in the C++ API reopen the closed descriptors
+    cppApiTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        foreach string closed in (Closed) {
+            foreach string ctx in (("cpp", "cpp-xsink")) {
                 foreach string mode in (Modes) {
                     string label = sprintf("closed %s %s/%s", closed, ctx, mode);
                     assertRefilled(runChild(closed, mode, ctx), label, closed);
@@ -121,12 +192,26 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
     #! without a sandbox, a closed standard descriptor is left closed: the next descriptor takes its number, as before
     noSandboxTest() {
         foreach string closed in (Closed) {
+            # the runs in which the socket took the lowest closed standard descriptor
+            int lowest_taken;
             foreach string mode in (Modes) {
                 string label = sprintf("closed %s none/%s", closed, mode);
                 hash<string, string> r = runChild(closed, mode, "none");
-                assertEq(closedFds(closed)[0].toString(), r."pgm socket", label + ": the socket takes the lowest "
-                    "closed standard descriptor");
+                # without a sandbox, the socket of the code is not moved off a standard descriptor number (qore#8533):
+                # it takes the lowest closed one, unless another thread of the child holds that number at that moment
+                # with a descriptor of the C library (which the library's own descriptors, moved off the number
+                # meanwhile, do not tell apart), when it takes a number above 2
+                string lowest = closedFds(closed)[0].toString();
+                if (r."pgm socket" == lowest) {
+                    ++lowest_taken;
+                } else {
+                    assertGt(2, r."pgm socket".toInt(), sprintf("%s: the socket takes the lowest closed standard "
+                        "descriptor or, when another descriptor holds it, one above 2: %y", label, r."pgm socket"));
+                }
             }
+            # a socket that is moved off the number would never take it
+            assertGt(0, lowest_taken, sprintf("closed %s none: the socket took the lowest closed standard descriptor "
+                "in at least one of the runs", closed));
         }
     }
 
@@ -141,12 +226,154 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
                 assertEq("SANDBOX-STANDARD-DESCRIPTOR-ERROR", r."activation qore", label
                     + ": Program::setSandboxManager() is refused");
                 assertEq("none", r."activation manager", label + ": the Program has no manager");
-                assertEq("threw", r."activation cpp", label + ": QoreProgram::setSandboxManager() throws");
-                assertEq("False", r."activation cpp-sandboxed", label + ": the Program of the C++ API is not "
-                    "sandboxed");
-                assertEq("True", r."activation still-closed", label + ": the descriptors are left closed");
+                assertEq("SANDBOX-STANDARD-DESCRIPTOR-ERROR", r."activation cpp-xsink", label
+                    + ": QoreProgram::setSandboxManager() with an ExceptionSink is refused");
+                assertEq("none", r."activation cpp-xsink-manager", label + ": the Program of the C++ API has no "
+                    "manager");
+                # the variant without an ExceptionSink throws nothing and fails closed
+                assertEq("done", r."activation cpp-void", label + ": QoreProgram::setSandboxManager() throws "
+                    "nothing");
+                assertEq("set", r."activation cpp-void-manager", label + ": the Program of the C++ API has the "
+                    "manager");
+                foreach string api in (("socket", "file")) {
+                    assertNeq("opened", r{"activation cpp-void-" + api}, sprintf("%s: the code of the Program of "
+                        "the C++ API cannot open a %s", label, api));
+                    assertTrue(exists r{"activation cpp-void-" + api}, sprintf("%s: the %s case ran", label, api));
+                }
+                # the failed reopening reopened no descriptor: the first closed one that it found is left closed
+                assertEq((), (select closedFds(closed), r{"refill-void " + $1} == "reopened"), label
+                    + ": the failed reopening reopened no descriptor");
+                assertTrue((select closedFds(closed), r{"refill-void " + $1} == "closed").size() == 1, label
+                    + ": the failed reopening left a closed descriptor closed");
                 # the activation without the failure reopens them
                 assertRefilled(r, label, closed);
+            }
+        }
+    }
+
+    #! the branches of the reopening for concurrent changes of the descriptor table and for faults, made
+    #! deterministic with a debug plan
+    branchTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        foreach string mode in (Modes) {
+            # another thread takes descriptor 0 between its check and the open: its descriptor is kept, and the one
+            # opened for the reopening is closed
+            {
+                string label = sprintf("branch race/%s", mode);
+                hash<string, string> r = runChild("0", mode, "branch-race");
+                assertEq("0", r."branch rc", label + ": the reopening succeeds");
+                assertEq("0", r."branch race-opened", label + ": the other thread took descriptor 0");
+                assertEq("0 0 -1", r."branch unused", label + ": the plan was used");
+                assertEq("race", r."is 0", label + ": descriptor 0 is still the other thread's");
+                assertEq("none", r."branch next", label + ": no descriptor is left open");
+                assertEq("null", r."is 1", label + ": descriptor 1 is unchanged");
+                assertEq("null", r."is 2", label + ": descriptor 2 is unchanged");
+            }
+            # another thread takes descriptor 2 and closes descriptors 0 and 1 meanwhile: the open takes descriptor
+            # 0, and the descriptors are checked again, which reopens descriptor 1
+            {
+                string label = sprintf("branch restart/%s", mode);
+                hash<string, string> r = runChild("2", mode, "branch-restart");
+                assertEq("0", r."branch rc", label + ": the reopening succeeds");
+                assertEq("2", r."branch race-opened", label + ": the other thread took descriptor 2");
+                assertEq("0 0 -1", r."branch unused", label + ": the plan was used");
+                # another thread of the process can open a descriptor on 0 or 1 while they are closed (qore#8533)
+                foreach int fd in ((0, 1)) {
+                    if (reopened(r, "record", fd, label)) {
+                        assertEq("null", r{"is " + fd}, sprintf("%s: descriptor %d is reopened", label, fd));
+                        assertEq("True", r{"inherited " + fd}, sprintf("%s: descriptor %d is inherited", label, fd));
+                    }
+                }
+                assertEq("race", r."is 2", label + ": descriptor 2 is still the other thread's");
+                assertEq("none", r."branch next", label + ": no descriptor is left open");
+            }
+            # the checks and the opens are interrupted (EINTR) and made again
+            {
+                string label = sprintf("branch eintr/%s", mode);
+                hash<string, string> r = runChild("all", mode, "branch-eintr");
+                assertEq("0", r."branch rc", label + ": the reopening succeeds");
+                bool any_reopened;
+                foreach int fd in ((0, 1, 2)) {
+                    if (reopened(r, "record", fd, label)) {
+                        any_reopened = True;
+                        assertEq("null", r{"is " + fd}, sprintf("%s: descriptor %d is reopened", label, fd));
+                        assertEq("True", r{"inherited " + fd}, sprintf("%s: descriptor %d is inherited", label, fd));
+                    }
+                }
+                # the interrupted opens are made only for a descriptor that is reopened
+                if (any_reopened) {
+                    assertEq("0 0 -1", r."branch unused", label + ": the interruptions were met");
+                }
+                assertEq("none", r."branch next", label + ": no descriptor is left open");
+            }
+            # close-on-exec cannot be cleared: the reopening fails, with a message that says so, and the descriptor
+            # stays open (close-on-exec) so that its number stays taken
+            {
+                string label = sprintf("branch setfd/%s", mode);
+                hash<string, string> r = runChild("1", mode, "branch-setfd");
+                # the fault is met only if descriptor 1 is still closed when it is checked (qore#8533)
+                if (!reopened(r, "record", 1, label)) {
+                    continue;
+                }
+                assertEq("-1", r."branch rc", label + ": the reopening fails");
+                assertEq("SANDBOX-STANDARD-DESCRIPTOR-ERROR", r."branch err", label + ": the error");
+                assertEq("True", r."branch inheritable-msg", label + ": the message names the failure");
+                assertEq("null", r."is 1", label + ": descriptor 1 is open on the null device");
+                assertEq("False", r."inherited 1", label + ": descriptor 1 is left close-on-exec");
+                assertEq("none", r."branch next", label + ": no other descriptor is left open");
+            }
+        }
+    }
+
+    #! a descriptor that another thread of the process holds on a closed standard number across the activation is
+    #! left to the thread, which closes it afterwards; the next descriptor that the restricted code creates, by any
+    #! API, still never takes the number, nor does a socket that the host creates once the sandbox is active
+    #! (qore#8533); the null device is put on the number again by that move (qore#8540)
+    transientTest() {
+        # the cases whose null device on descriptor 1 was checked
+        int moved;
+        foreach string api in (TransientApis) {
+            foreach string mode in (Modes) {
+                hash<string, string> r = runChild("1", mode, "transient", api);
+                string label = sprintf("closed 1 restricting/%s", mode);
+                # a precondition: the thread puts its file on descriptor 1 with dup2(), so the number is never free
+                # before it holds it
+                assertEq("1", r."transient fd", sprintf("%s %s: the other thread holds descriptor 1 across the "
+                    "activation", label, api));
+                assertEq("closed", r."transient close", sprintf("%s %s: the other thread closes it with the sandbox "
+                    "active", label, api));
+                if (Option::HAVE_LIBRARY_DEBUGGING) {
+                    assertEq("open-other", r."refill 1", sprintf("%s %s: the reopening found the other thread's "
+                        "descriptor on 1 and left it", label, api));
+                }
+                assertNotStandard(sprintf("%s: %s", label, api), r{"pgm " + api});
+                # a descriptor of the library created on the freed number is moved, and the null device put on the
+                # number again (qore#8540); other threads of the child (the async I/O threads, the JIT compiler)
+                # can hold the number with descriptors of the C library at that moment, so this is checked when the
+                # record of the moves (debug builds) shows a move off it
+                if (r."transient moves" && r."transient moves".toInt() > 0) {
+                    assertEq("null", r."is 1", sprintf("%s %s: descriptor 1 is the null device again", label, api));
+                    ++moved;
+                }
+            }
+        }
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertGt(0, moved, "a descriptor was moved off descriptor 1 in at least one of the cases");
+        }
+    }
+
+    #! code that may not replace the manager of a Program is refused before the standard descriptors are reopened: the
+    #! refused call leaves them, and their flags, as they were
+    unauthorizedTest() {
+        foreach string closed in (Closed) {
+            foreach string mode in (Modes) {
+                string label = sprintf("closed %s unauthorized/%s", closed, mode);
+                hash<string, string> r = runChild(closed, mode, "unauthorized");
+                assertEq("SANDBOX-ACCESS-ERROR", r."unauthorized result", label + ": the replacement is refused");
+                assertEq("True", r."unauthorized unchanged", sprintf("%s: the standard descriptors are unchanged: %s",
+                    label, r."unauthorized flags"));
             }
         }
     }

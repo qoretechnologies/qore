@@ -100,8 +100,12 @@ through a proxy is checked against the proxy and its destination.
 - A connected `Socket` (or any connected object) passed to sandboxed code explicitly is a grant by the code that
   passes it; socket operations do not re-check the peer (an accepted server connection has a peer that a client
   sandbox would often deny).
-- Database connections are not governed by the network policy (drivers connect through their client libraries;
-  `PO_NO_DATABASE` governs database access), so `DatasourcePool` is unaffected.
+- Database connections are governed by the policy of the code that chose them, not by a checkout: the destinations
+  of a connection are checked when it is opened, and again when its driver reconnects on its own
+  (`qore_dbi_check_reconnect()`, qore#8669; see `design/sandbox-raw-datasource-policy.md`); a refused reconnect aborts
+  the connection, and the pool's next connection is opened through `Datasource::open()`, which checks it again.  A
+  connection that stays open is not checked again: a host that revokes a sandbox's access closes its datasources and
+  pools.
 
 ## Tests
 

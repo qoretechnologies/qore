@@ -34,7 +34,7 @@
 #define _QORE_CLASS_HTTP2POLLOPERATIONBASE_H
 
 #include <atomic>
-#include "qore/SocketPollOperationBase.h"
+#include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/QoreSocketObject.h"
 #include "qore/intern/QoreConsumeHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
@@ -469,6 +469,8 @@ private:
     std::atomic<bool> drain_requested{false};
     //! true once abort() has taken the inner operation to abort it without op_lock (qore#8496); under op_lock
     bool current_op_taken = false;
+    //! the aborts of the inner operation: another abort returns once the one that took it has aborted it (qore#8496)
+    ServerInnerAbortGate inner_abort_gate;
 
     //! Returns true if a drain was started and is complete; called on the I/O thread at the end of a read cycle
     DLLLOCAL bool isDrainComplete() const {

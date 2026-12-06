@@ -34,7 +34,7 @@ extern const TypedHashDecl* hashdeclSVMResult;
 
     @since ml 1.0
 */
-qclass SVM [arg=QoreSVM* svm; ns=Qore::ML; vparent=AbstractMLClassifier];
+qclass SVM [arg=QoreSVM* svm; ns=Qore::ML; vparent=AbstractMLClassifier; flags=noQoreValues];
 
 //! Creates an SVM with the given options
 /** @param options a hash with:

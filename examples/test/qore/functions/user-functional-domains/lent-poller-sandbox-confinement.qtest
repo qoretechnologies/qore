@@ -1,0 +1,393 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - sandbox file-system policy of the polling threads, the local files of FTP transfers and symbolic links
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires ConnectionProvider
+%requires FilePoller
+%requires FtpPoller
+
+%include ../../classes/FtpServer.qc
+
+%exec-class LentPollerSandboxConfinementTest
+
+#! the pollers of connections lent to sandboxed code are confined by the file-system policy of the sandbox
+/** Trusted code creates a file or FTP connection and lends it to code governed by a sandbox's file-system policy,
+    which creates the connection's poller data provider (\c "filepoller" or \c "ftppoller") and starts it.  The
+    polling thread runs under the sandbox of the code that starts it, also when a host's \c start_thread capability
+    starts it, so the policy governs everything that the poller does with files: listing and checking the polled
+    directory, the files that the handlers read or move, and the local files of FTP transfers (\c local_dir), also
+    when a symbolic link in the \c local_dir path is changed to lead outside of the policy after the data provider
+    was created (qore#6954).
+*/
+class LentPollerSandboxConfinementTest inherits QUnit::Test {
+    public {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the bound of a wait for a log message or an event that must come; never reached in a passing run
+        const Timeout = 30s;
+
+        #! the code of the sandboxed Program
+        const Code = "%modern
+%requires DataProvider
+
+# records each event; moves the file to the given directory if any, and records how the move ended
+class Obs inherits DataProvider::Observer {
+    public {
+        Queue q();
+        *string out;
+    }
+
+    constructor(*string out) {
+        self.out = out;
+    }
+
+    update(string id, hash<auto> ev) {
+        # only the events of an FTP poller with a local directory have a local path
+        hash<auto> r = {\"id\": id, \"name\": ev.name};
+        if (ev.hasKey(\"local_path\")) {
+            r.local_path = ev.local_path;
+        }
+        if (out) {
+            try {
+                rename(ev.filepath, out + \"/\" + ev.name);
+                r.move = \"ok\";
+            } catch (hash<ExceptionInfo> ex) {
+                r.move = ex.err;
+            }
+        }
+        q.push(r);
+    }
+}
+
+# creates the data provider of the subtype given with an observer; the error if it is refused
+hash<auto> sub create(object conn, string subtype, hash<auto> opts, *string out) {
+    try {
+        object dp = conn.getDataProvider(subtype, opts);
+        Obs obs(out);
+        dp.registerObserver(obs);
+        return {\"dp\": dp, \"obs\": obs};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"error\": ex.err + \": \" + ex.desc};
+    }
+}
+
+nothing sub start(hash<auto> h) {
+    h.dp.observersReady();
+}
+
+hash<auto> sub waitEvent(hash<auto> h, timeout t) {
+    return h.obs.q.get(t);
+}
+
+int sub events(hash<auto> h) {
+    return h.obs.q.size();
+}
+
+nothing sub stop(hash<auto> h) {
+    h.dp.stopEvents();
+}
+";
+    }
+
+    private {
+        #! the TIDs of the polling threads that the host's start_thread capability of the current case started and
+        #! that have ended; a new queue for each case, as a thread pushes its TID after the poller's stop() returned
+        Queue ended();
+        #! the number of threads that the host's start_thread capability of the current case started
+        int started = 0;
+        #! the TID of the last thread that the host's start_thread capability started
+        int started_tid;
+    }
+
+    constructor() : QUnit::Test("LentPollerSandboxConfinement", "1.0", \ARGV) {
+        foreach string mode in (keys Modes) {
+            addTestCase("a file poller that the policy does not allow stops polling, " + mode, \filePollerDenied(),
+                mode);
+            addTestCase("an FTP poller's local directory outside the policy is refused, " + mode,
+                \ftpLocalDirOutside(), mode);
+            foreach bool cap in ((False, True)) {
+                string how = cap ? " (host thread)" : " (inherited thread)";
+                addTestCase("a file poller that the policy allows polls" + how + ", " + mode, \filePollerAllowed(),
+                    (mode, cap));
+                addTestCase("the handler of a file is confined by the policy" + how + ", " + mode,
+                    \filePollerReadOnly(), (mode, cap));
+                addTestCase("an FTP poller's transfer outside the policy is refused" + how + ", " + mode,
+                    \ftpLocalDirSwapped(), (mode, True, cap));
+                addTestCase("an FTP poller's transfer that the policy allows is made" + how + ", " + mode,
+                    \ftpLocalDirSwapped(), (mode, False, cap));
+            }
+        }
+        set_return_value(main());
+    }
+
+    #! the host's start_thread capability: starts the polling thread from the host's code and reports its end
+    int hostStartThread(code<nothing()> c) {
+        ++started;
+        return started_tid = background runThread(c, ended);
+    }
+
+    #! runs the polling thread; reports its end to the queue of the case that started it
+    private runThread(code<nothing()> c, Queue q) {
+        on_exit q.push(gettid());
+        c();
+    }
+
+    #! sets the host's start_thread capability for the current thread if \a cap is set
+    private *ThreadCapabilityScope getCapabilityScope(bool cap) {
+        started = 0;
+        remove started_tid;
+        ended = new Queue();
+        if (!cap) {
+            return;
+        }
+        return new ThreadCapabilityScope({"start_thread": \hostStartThread()});
+    }
+
+    #! creates the sandboxed Program, which is lent the connections
+    private Program getProgram(string mode, SandboxManager mgr) {
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(mgr);
+        p.setExecMode(Modes{mode});
+        p.parse(Code, "lent-poller-sandbox-confinement");
+        return p;
+    }
+
+    #! creates the polled directory with a file in it, and the directory that the handler moves the files to
+    private hash<auto> makeFileDirs(TmpDir t) {
+        string in_dir = t.path + DirSep + "in";
+        string out_dir = t.path + DirSep + "out";
+        mkdir(in_dir);
+        mkdir(out_dir);
+        writeFile(in_dir + DirSep + "a.txt");
+        return {"in": in_dir, "out": out_dir};
+    }
+
+    private writeFile(string path) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("data");
+        f.close();
+    }
+
+    private object getFileConnection(string dir) {
+        return create_object("ConnectionProvider::FilesystemConnection", "lent-fs", "lent file connection",
+            "file://" + dir);
+    }
+
+    private list<string> listDir(string dir) {
+        Dir d();
+        d.chdir(dir);
+        return sort(d.listFiles() ?? ());
+    }
+
+    #! without a policy for the polled directory, the polling thread cannot list it and ends; no file is delivered
+    /** The host's start_thread capability starts the thread, so that its end can be waited for; the thread that a
+        sandboxed caller starts itself cannot be waited for, but it is governed in the same way (see
+        filePollerReadOnly()).  The poller's error is logged only with a logger, which neither the sandboxed code nor
+        the host can set on a data provider created for the sandboxed code; filePollerAllowed() with the host's
+        start_thread capability is the control that differs from this case only in the policy
+    */
+    filePollerDenied(string mode) {
+        TmpDir t();
+        hash<auto> dirs = makeFileDirs(t);
+        Program p = getProgram(mode, new SandboxManager());
+        *ThreadCapabilityScope scope = getCapabilityScope(True);
+
+        hash<auto> h = p.callFunction("create", getFileConnection(dirs.in), "filepoller", {"poll_interval": 1},
+            dirs.out);
+        assertEq(NOTHING, h.error);
+        p.callFunction("start", h);
+        on_exit p.callFunction("stop", h);
+
+        # the thread ends after its first poll, in which it delivers any event
+        assertEq(1, started);
+        assertEq(started_tid, ended.get(Timeout));
+        assertEq(0, p.callFunction("events", h));
+        assertEq(("a.txt",), listDir(dirs.in));
+        assertEq((), listDir(dirs.out));
+    }
+
+    #! with a policy that allows the directories, the file is delivered and the handler moves it
+    filePollerAllowed(string mode, bool cap) {
+        TmpDir t();
+        hash<auto> dirs = makeFileDirs(t);
+        SandboxManager mgr();
+        mgr.addFilesystemAllowedPath(dirs.in, QSEC_ALL);
+        mgr.addFilesystemAllowedPath(dirs.out, QSEC_ALL);
+        Program p = getProgram(mode, mgr);
+        *ThreadCapabilityScope scope = getCapabilityScope(cap);
+
+        hash<auto> h = p.callFunction("create", getFileConnection(dirs.in), "filepoller", {"poll_interval": 1},
+            dirs.out);
+        assertEq(NOTHING, h.error);
+        p.callFunction("start", h);
+        on_exit p.callFunction("stop", h);
+
+        hash<auto> ev = p.callFunction("waitEvent", h, Timeout);
+        assertEq({"id": EVENT_FILE, "name": "a.txt", "move": "ok"}, ev);
+        assertEq((), listDir(dirs.in));
+        assertEq(("a.txt",), listDir(dirs.out));
+        assertEq(cap ? 1 : 0, started);
+    }
+
+    #! with read access to the polled directory only, the file is delivered and the handler cannot move it
+    /** The handler runs in the polling thread, so this also shows that the policy governs the thread
+    */
+    filePollerReadOnly(string mode, bool cap) {
+        TmpDir t();
+        hash<auto> dirs = makeFileDirs(t);
+        SandboxManager mgr();
+        mgr.addFilesystemAllowedPath(dirs.in, QSEC_READ);
+        mgr.addFilesystemAllowedPath(dirs.out, QSEC_ALL);
+        Program p = getProgram(mode, mgr);
+        *ThreadCapabilityScope scope = getCapabilityScope(cap);
+
+        hash<auto> h = p.callFunction("create", getFileConnection(dirs.in), "filepoller", {"poll_interval": 1},
+            dirs.out);
+        assertEq(NOTHING, h.error);
+        p.callFunction("start", h);
+        on_exit p.callFunction("stop", h);
+
+        hash<auto> ev = p.callFunction("waitEvent", h, Timeout);
+        assertEq({"id": EVENT_FILE, "name": "a.txt", "move": "FILESYSTEM-ACCESS-DENIED"}, ev);
+        assertEq(("a.txt",), listDir(dirs.in));
+        assertEq((), listDir(dirs.out));
+        assertEq(cap ? 1 : 0, started);
+    }
+
+    #! creates the FTP server's directory with a file in it and the local directories
+    private hash<auto> makeFtpDirs(TmpDir t) {
+        hash<auto> dirs = {
+            "remote": t.path + DirSep + "remote",
+            "local": t.path + DirSep + "local",
+            "allowed": t.path + DirSep + "allowed",
+        };
+        foreach string dir in (dirs.iterator()) {
+            mkdir(dir);
+        }
+        writeFile(dirs.remote + DirSep + "a.txt");
+        return dirs;
+    }
+
+    private SandboxManager getFtpSandbox(string allowed) {
+        SandboxManager mgr();
+        mgr.addNetworkAllowedHost("127.0.0.1");
+        mgr.addFilesystemAllowedPath(allowed, QSEC_ALL);
+        return mgr;
+    }
+
+    private object getFtpConnection(int port, string dir) {
+        return create_object("ConnectionProvider::FtpConnection", "lent-ftp", "lent FTP connection",
+            sprintf("ftp://user:pass@127.0.0.1:%d%s", port, dir));
+    }
+
+    #! a local directory outside of the policy is refused when the data provider is created
+    ftpLocalDirOutside(string mode) {
+        TmpDir t();
+        hash<auto> dirs = makeFtpDirs(t);
+        RecordingFtpServer serv();
+        on_exit serv.shutdown();
+        serv.setPwd(dirs.remote);
+        Program p = getProgram(mode, getFtpSandbox(dirs.allowed));
+
+        hash<auto> h = p.callFunction("create", getFtpConnection(serv.getPort(), dirs.remote), "ftppoller",
+            {"poll_interval": 1, "local_dir": dirs.local});
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: ", h.error);
+        assertEq(("a.txt",), listDir(dirs.remote));
+        assertEq((), listDir(dirs.local));
+    }
+
+    #! the local directory is a symbolic link under the allowed directory
+    /** When \a swap is set, the link is changed after the data provider was created to lead to a directory outside of
+        the policy: the polling thread cannot write the local file, so it does not transfer the file (the server sees
+        no \c RETR), and it retries the poll after the error delay; otherwise the file is transferred, which is the
+        control that differs from the swapped case only in where the link leads.  With \a cap, the host's
+        start_thread capability starts the polling thread
+    */
+    ftpLocalDirSwapped(string mode, bool swap, bool cap) {
+        TmpDir t();
+        hash<auto> dirs = makeFtpDirs(t);
+        string real = dirs.allowed + DirSep + "real";
+        string link = dirs.allowed + DirSep + "link";
+        mkdir(real);
+        symlink(real, link);
+        RecordingFtpServer serv();
+        on_exit serv.shutdown();
+        serv.setPwd(dirs.remote);
+        Program p = getProgram(mode, getFtpSandbox(dirs.allowed));
+        *ThreadCapabilityScope scope = getCapabilityScope(cap);
+
+        hash<auto> h = p.callFunction("create", getFtpConnection(serv.getPort(), dirs.remote), "ftppoller",
+            {"poll_interval": 1, "error_delay": 1, "local_dir": link});
+        assertEq(NOTHING, h.error);
+        if (swap) {
+            unlink(link);
+            symlink(dirs.local, link);
+        }
+        p.callFunction("start", h);
+        on_exit p.callFunction("stop", h);
+
+        if (swap) {
+            # the second listing is the retry of the poll, which ended with the error of the local file
+            list<string> cmds = serv.waitFor("^NLST$", 2);
+            assertEq((), (select cmds, $1 =~ /^RETR /), sprintf("%y", cmds));
+            # no event: an event is delivered only after the transfer, in the polling thread
+            assertEq(0, p.callFunction("events", h));
+            assertEq(("a.txt",), listDir(dirs.remote));
+            assertEq((), listDir(dirs.local));
+            assertEq((), listDir(real));
+        } else {
+            hash<auto> ev = p.callFunction("waitEvent", h, Timeout);
+            assertEq({"id": "ftp-file-event", "name": "a.txt", "local_path": link + DirSep + "a.txt"}, ev);
+            # the server records the transfer that the swapped case must not see; the next poll's listing comes after
+            # the remote file was deleted, so that the poller is not stopped while it waits for the answer to DELE
+            # (qore#8569)
+            list<string> cmds = serv.waitFor("^NLST$", 2);
+            assertEq(1, (select cmds, $1 =~ /^RETR .*\/a\.txt$/).size(), sprintf("%y", cmds));
+            assertEq(1, (select cmds, $1 == "DELE a.txt").size(), sprintf("%y", cmds));
+            assertEq(("a.txt",), listDir(real));
+            assertEq((), listDir(dirs.local));
+        }
+        assertEq(cap ? 1 : 0, started);
+    }
+}
+
+#! an FTP server that records the commands that it receives
+class RecordingFtpServer inherits FtpServer {
+    private {
+        Queue cmds();
+    }
+
+    # PORT only supports IPv4, so the server listens on 127.0.0.1
+    constructor() : FtpServer(0, 0, "127.0.0.1") {
+    }
+
+    #! returns the commands received until a command that matches the pattern was received the given number of times
+    list<string> waitFor(string pattern, int count) {
+        list<string> rv = ();
+        while (count) {
+            string c = cmds.get(LentPollerSandboxConfinementTest::Timeout);
+            rv += c;
+            if (c.regex(pattern)) {
+                --count;
+            }
+        }
+        return rv;
+    }
+
+    private string ftpGetCommand(Socket ns) {
+        string c = FtpServer::ftpGetCommand(ns);
+        if (c.val()) {
+            cmds.push(c);
+        }
+        return c;
+    }
+}

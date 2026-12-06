@@ -7607,6 +7607,10 @@ sock.setSslVerifyMode(SSL_VERIFY_PEER|SSL_VERIFY_FAIL_IF_NO_PEER_CERT);
     @throw SOCKET-SSL-ERROR if an SSL connection is already established and the peer host name or CA verification
     configuration cannot be applied; the session fails closed on any subsequent certificate verification
 
+    @note Starting in %Qore 3.0.0, any exception raised by the underlying socket setup call (such as an invalid
+    socket state, async I/O controller error, or thread cancellation, in addition to \c SOCKET-SSL-ERROR) is
+    propagated to the caller rather than silently ignored.
+
     @see
     - @ref Qore::Socket::getAcceptAllCertificates() "Socket::getAcceptAllCertificates()"
     - @ref Qore::Socket::getSslVerifyMode() "Socket::getSslVerifyMode()"
@@ -7650,6 +7654,10 @@ sock.acceptAllCertificates();
     @throw SOCKET-SSL-ERROR if an SSL connection is already established, \a accept_all is @ref False "False", and
     the peer host name or CA verification configuration cannot be applied; the session fails closed on any subsequent
     certificate verification
+
+    @note Starting in %Qore 3.0.0, any exception raised by the underlying socket setup call (such as an invalid
+    socket state, async I/O controller error, or thread cancellation, in addition to \c SOCKET-SSL-ERROR) is
+    propagated to the caller rather than silently ignored.
 
     @see
     - @ref Qore::Socket::getAcceptAllCertificates() "Socket::getAcceptAllCertificates()"

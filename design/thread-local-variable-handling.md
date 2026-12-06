@@ -224,7 +224,7 @@ instantiates its variables all or none (#8324, #8447, #8470):
   synchronized function) as on any exception of the call.  `qore_instantiate_local_list()` (`LocalVar.h`) is the
   all-or-none helper for lists of locals; `LocalVar::instantiateSelf()` returns -1 with the exception raised.
 - The locals of a block in the AST interpreter (`LVListInstantiator`) throw `std::bad_alloc`; the body of a call is
-  run through a guard (`qore_exec_call_body()` in `Function.cpp`, `qore_rt_exec_call_body()` in `JITRuntime.cpp`,
+  run through a guard (`qore_exec_call_body()` in `StatementBlock.h`, used by `Function.cpp` and `JITRuntime.cpp`,
   also for the AST retry of a native body) that turns it into `MEMORY-ALLOCATION-ERROR` in the call's frame.
 - A raw `std::bad_alloc` must never leave through native frames: the native code's own cleanup would be skipped, so
   the process ends there (`qore_native_allocation_failure()`, #7466).

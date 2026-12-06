@@ -864,7 +864,8 @@ public class FtpPoller {
         }
 
         # create FtpClient object
-        ftp = new FtpClient(sprintf("%s://%s:%d", protocol, host, port));
+        # an IPv6 address literal is given in brackets (qore#8645)
+        ftp = new FtpClient(sprintf("%s://%s:%d", protocol, format_url_host(host), port));
         if (user) {
             ftp.setUserName(user);
         }
@@ -966,7 +967,8 @@ public class FtpPoller {
         *string n_user = ftp.getUserName();
         *string n_pass = ftp.getPassword();
         int n_port = ftp.getPort();
-        string n_url = sprintf("%s://%s@%s:%d", protocol, n_user ?? "<none>", ftp.getHostName(), n_port);
+        string n_url = sprintf("%s://%s@%s:%d", protocol, n_user ?? "<none>", format_url_host(ftp.getHostName()),
+            n_port);
 
         if (!ftp.isConnected()) {
             logDetail("%s: logging in", n_url);
@@ -1415,6 +1417,9 @@ public class FtpPoller {
 
         ftp.disconnect();
         sc.wait();
+        # if the polling thread silently reconnected in the window between a loop-top stop check and
+        # LIST/RETR before exiting on isStopDisconnect(), disconnect the client now that polling has stopped
+        ftp.disconnect();
     }
 
     #! waits indefinitely for the polling operation to stop
@@ -1462,6 +1467,8 @@ public class FtpPoller {
         ++pollcnt;
         bool ret = False;
         foreach string subdir in (path) {
+            # stop() may have disconnected the client during the previous subdir's postSingleFileEvent();
+            # exit before getPollDir()/getFiles() so FtpClient does not silently reconnect and poll the next subdir
             if (isStopDisconnect()) {
                 break;
             }
@@ -1476,10 +1483,19 @@ public class FtpPoller {
             list<hash<FtpPollerFileEventInfo>> files = getFiles(pwd, sort_type, sort_order);
 
             if (files) {
+                if (isStopDisconnect()) {
+                    # stop() disconnected the client after the subdir loop-top check (before or as
+                    # getPollDir()/getFiles() completed); exit without invoking fileEvent()
+                    break;
+                }
                 logDetail("got new files in %y: %y", pwd, files);
 
                 if (fileEvent(files)) {
                     foreach hash<FtpPollerFileEventInfo> event in (files) {
+                        # stop() may have disconnected the client during fileEvent() or the previous file's
+                        # postSingleFileEvent(); exit before RETR so FtpClient does not silently reconnect and
+                        # retrieve the next file. The post-RETR check below prevents delivery (singleFileEvent()),
+                        # but does not prevent the reconnect, transfer, or (in direct mode) an undelivered local file.
                         if (isStopDisconnect()) {
                             break;
                         }
@@ -1508,6 +1524,15 @@ public class FtpPoller {
                             continue;
                         }
                         get_files = False;
+
+                        if (isStopDisconnect()) {
+                            # stop() disconnected the client after the file loop-top check (before or as RETR
+                            # completed); skip singleFileEvent() so the file is not delivered without a matching
+                            # post-transfer DELE/rename (which would deliver it a second time on the next poll).
+                            # A narrow residual window remains between this check and singleFileEvent(), with the
+                            # same redelivery-on-restart semantics as stop() arriving during singleFileEvent().
+                            return ret;
+                        }
 
                         # an error raised by the event handler (ex: an observer that refuses the event) leaves the
                         # remote file in place, and the poll is retried after the error delay (issue #6400)
@@ -1592,6 +1617,15 @@ public class FtpPoller {
         } else {
             File f();
             f.open2(tmp_path, O_CREAT | O_WRONLY | O_TRUNC);
+        }
+
+        if (isStopDisconnect()) {
+            # stop() disconnected the client before or as transfer completed; remove the temp file and skip
+            # publishing it to local_path since singleFileEvent() will not be called
+            if (is_file(tmp_path)) {
+                unlink(tmp_path);
+            }
+            return event;
         }
 
         # move to target filename after transfer to ensure atomicity

@@ -289,7 +289,8 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         # credentials.  Split the absolute URL into origin (scheme://host[:port]) and path, then
         # call the path on a cached client bound to that origin.
         hash<UrlInfo> ui = parse_url(absolute_url);
-        string origin = sprintf("%s://%s", ui.protocol ?? "https", ui.host);
+        # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+        string origin = sprintf("%s://%s", ui.protocol ?? "https", format_url_host(ui.host));
         # a non-default port is part of the origin
         if (ui.port) {
             origin += sprintf(":%d", ui.port);

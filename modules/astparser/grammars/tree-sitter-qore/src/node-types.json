@@ -3957,7 +3957,18 @@
   {
     "type": "modifier",
     "named": true,
-    "fields": {},
+    "fields": {
+      "message": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
+    },
     "children": {
       "multiple": false,
       "required": false,

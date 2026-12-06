@@ -497,7 +497,7 @@ DLLLOCAL inline int qore_socket_cloexec(int family, int type, int protocol) {
 #ifdef SOCK_CLOEXEC
     int fd = socket(family, type | SOCK_CLOEXEC, protocol);
     if (fd != QORE_INVALID_SOCKET || errno != EINVAL) {
-        return fd;
+        return qore_move_from_standard_descriptor(fd);
     }
     // a kernel without SOCK_CLOEXEC
 #endif
@@ -505,7 +505,27 @@ DLLLOCAL inline int qore_socket_cloexec(int family, int type, int protocol) {
     if (fd2 != QORE_INVALID_SOCKET) {
         qore_set_cloexec(fd2);
     }
-    return fd2;
+    return qore_move_from_standard_descriptor(fd2);
+}
+
+//! Creates a socket that the library uses for itself, close-on-exec; returns QORE_INVALID_SOCKET on error (errno set)
+/** As qore_socket_cloexec(), for a socket that is never given to Qore code (a probe of a port, a socket that holds a
+    port for a bind): it never takes a standard descriptor number, whether a sandbox was activated or not
+    (qore_move_internal_descriptor(); qore#8540)
+*/
+DLLLOCAL inline int qore_socket_cloexec_internal(int family, int type, int protocol) {
+#ifdef SOCK_CLOEXEC
+    int fd = socket(family, type | SOCK_CLOEXEC, protocol);
+    if (fd != QORE_INVALID_SOCKET || errno != EINVAL) {
+        return qore_move_internal_descriptor(fd);
+    }
+    // a kernel without SOCK_CLOEXEC
+#endif
+    int fd2 = socket(family, type, protocol);
+    if (fd2 != QORE_INVALID_SOCKET) {
+        qore_set_cloexec(fd2);
+    }
+    return qore_move_internal_descriptor(fd2);
 }
 
 //! Creates a socket that is close-on-exec and non-blocking; returns QORE_INVALID_SOCKET on error (errno set)
@@ -517,7 +537,7 @@ DLLLOCAL inline int qore_socket_cloexec_nonblock(int family, int type, int proto
 #if defined(SOCK_CLOEXEC) && defined(SOCK_NONBLOCK)
     int fd = socket(family, type | SOCK_CLOEXEC | SOCK_NONBLOCK, protocol);
     if (fd != QORE_INVALID_SOCKET || errno != EINVAL) {
-        return fd;
+        return qore_move_from_standard_descriptor(fd);
     }
     // a kernel without SOCK_CLOEXEC / SOCK_NONBLOCK
 #endif
@@ -543,8 +563,8 @@ DLLLOCAL inline int qore_socket_cloexec_nonblock(int family, int type, int proto
     return fd2;
 }
 
-//! Accepts a connection on a socket as a close-on-exec socket; returns QORE_INVALID_SOCKET on error (errno set)
-DLLLOCAL inline int qore_accept_cloexec(int fd, struct sockaddr* addr, socklen_t* size) {
+//! Accepts a connection on a socket as a close-on-exec socket without moving it; QORE_INVALID_SOCKET on error
+DLLLOCAL inline int qore_accept_cloexec_unmoved(int fd, struct sockaddr* addr, socklen_t* size) {
 #if defined(__linux__) && defined(SOCK_CLOEXEC)
     int rc = ::accept4(fd, addr, size, SOCK_CLOEXEC);
     if (rc != QORE_INVALID_SOCKET || errno != ENOSYS) {
@@ -558,6 +578,20 @@ DLLLOCAL inline int qore_accept_cloexec(int fd, struct sockaddr* addr, socklen_t
     return rc2;
 }
 
+//! Accepts a connection on a socket as a close-on-exec socket; returns QORE_INVALID_SOCKET on error (errno set)
+DLLLOCAL inline int qore_accept_cloexec(int fd, struct sockaddr* addr, socklen_t* size) {
+    return qore_move_from_standard_descriptor(qore_accept_cloexec_unmoved(fd, addr, size));
+}
+
+//! Accepts a connection that the library holds for itself as a close-on-exec socket; QORE_INVALID_SOCKET on error
+/** As qore_accept_cloexec(), for a connection that is never given to Qore code (the connection that holds a port for
+    a bind): it never takes a standard descriptor number, whether a sandbox was activated or not
+    (qore_move_internal_descriptor(); qore#8540)
+*/
+DLLLOCAL inline int qore_accept_cloexec_internal(int fd, struct sockaddr* addr, socklen_t* size) {
+    return qore_move_internal_descriptor(qore_accept_cloexec_unmoved(fd, addr, size));
+}
+
 //! Accepts a connection as a close-on-exec, non-blocking socket; returns QORE_INVALID_SOCKET on error (errno set)
 /** See qore_socket_cloexec_nonblock().  On the platforms without \c accept4(), the BSD systems among them make the
     accepted socket non-blocking when the listening socket is (and the library's listening sockets are); the flag is
@@ -567,7 +601,7 @@ DLLLOCAL inline int qore_accept_nonblock(int fd, struct sockaddr* addr, socklen_
 #if defined(__linux__) && defined(SOCK_CLOEXEC) && defined(SOCK_NONBLOCK)
     int rc = ::accept4(fd, addr, size, SOCK_CLOEXEC | SOCK_NONBLOCK);
     if (rc != QORE_INVALID_SOCKET || errno != ENOSYS) {
-        return rc;
+        return qore_move_from_standard_descriptor(rc);
     }
 #endif
     int rc2 = qore_accept_cloexec(fd, addr, size);
@@ -1963,6 +1997,15 @@ private:
 /** The session is replaced or cleared by the thread that owns the connection while other threads copy the reference
     (for example, the I/O thread that closes the socket), and a plain @c std::shared_ptr is not safe for that.  The
     lock is a leaf: nothing else is acquired while it is held.
+
+    When a session leaves the holder (take(), reset(), or a replacement by another session), the holder keeps the
+    records of the close frames of the session's WebSocket streams in the same step, until the next session leaves
+    it, so that a stream context created after the session ended still gets its stream's record
+    (getWebSocketCloseRecord(), #6077): with no step between the two, there is no moment in which neither the session
+    nor the holder answers for the records (qore#8476).  The records kept are looked up by stream ID only: they
+    answer for the streams of the connection whose session left the holder last, which is the connection of a server
+    socket; a client socket whose next connection has no session yet would find the records of its previous one
+    for stream IDs that the two connections share.
 */
 class H2SessionHolder {
 public:
@@ -1986,11 +2029,14 @@ public:
     }
 
     DLLLOCAL H2SessionHolder& operator=(Http2SessionPtr n) {
-        // the previous session is released after the lock
+        // the previous session and records are released after the lock
         Http2SessionPtr old;
+        std::shared_ptr<Http2WebSocketCloseRecords> old_records;
         {
             std::lock_guard<std::mutex> lck(m);
-            old.swap(p);
+            if (p != n) {
+                retireLocked(old, old_records);
+            }
             p = std::move(n);
         }
         return *this;
@@ -1998,26 +2044,65 @@ public:
 
     //! Releases the reference
     DLLLOCAL void reset() {
-        Http2SessionPtr old;
-        {
-            std::lock_guard<std::mutex> lck(m);
-            old.swap(p);
-        }
+        take();
     }
 
     //! Returns the reference and leaves the holder empty
     DLLLOCAL Http2SessionPtr take() {
         Http2SessionPtr old;
+        std::shared_ptr<Http2WebSocketCloseRecords> old_records;
         {
             std::lock_guard<std::mutex> lck(m);
-            old.swap(p);
+            retireLocked(old, old_records);
         }
         return old;
+    }
+
+    //! Returns the record of the close frame of a WebSocket stream (#6077)
+    /** The record comes from the session if the holder has one, or else from the records of the last session that
+        left the holder; both are read in one step, so a session that leaves the holder meanwhile is answered for by
+        one of them.
+
+        @param stream_id the stream ID
+        @param create true to create the record if the stream has none (when the frame state is registered); only
+        with a session
+
+        @return a reference to the stream's record, or an empty reference if it has none (or there is no session
+        and \a create is true)
+    */
+    DLLLOCAL WebSocketCloseRecordRef getWebSocketCloseRecord(int32_t stream_id, bool create) const {
+        Http2SessionPtr session;
+        std::shared_ptr<Http2WebSocketCloseRecords> records;
+        {
+            std::lock_guard<std::mutex> lck(m);
+            if (p) {
+                session = p;
+            } else if (!create) {
+                records = ended_ws_close_records;
+            }
+        }
+        if (session) {
+            return session->getWebSocketCloseRecord(stream_id, create);
+        }
+        return records ? records->get(stream_id) : WebSocketCloseRecordRef();
     }
 
 private:
     mutable std::mutex m;
     Http2SessionPtr p;
+    //! The records of the close frames of the WebSocket streams of the last session that left the holder
+    std::shared_ptr<Http2WebSocketCloseRecords> ended_ws_close_records;
+
+    //! Moves the session to \a old and, if there is one, keeps its records in place of the ones before, which are
+    //! moved to \a old_records; the lock must be held, and the caller releases both after it
+    DLLLOCAL void retireLocked(Http2SessionPtr& old, std::shared_ptr<Http2WebSocketCloseRecords>& old_records)
+            noexcept {
+        if (p) {
+            old_records = std::move(ended_ws_close_records);
+            ended_ws_close_records = p->getWebSocketCloseRecords();
+        }
+        old.swap(p);
+    }
 };
 
 struct qore_socket_private : public QoreReferenceCounter {
@@ -2779,14 +2864,6 @@ public:
 
     mutable QoreThreadLock h2_session_lock;
 
-    //! The records of the close frames of the WebSocket streams of the HTTP/2 session that the socket released when
-    //! it closed (Http2Session::takeWebSocketCloseRecords(), #6077); a stream context created after the session
-    //! ended gets its record from here.  Replaced at the next close, so bounded by the streams of one connection.
-    // an ordered map: it keeps a record of each WebSocket stream of the session (qore#7750)
-    std::map<int32_t, WebSocketCloseRecordRef> h2_ws_close_records;
-    //! protects h2_ws_close_records
-    mutable std::mutex h2_ws_close_records_lock;
-
     //! Maximum size for chunked HTTP body reads (0 = unlimited)
     /** When set, chunked body readers raise an HTTP-BODY-TOO-LARGE exception
         if the total size of the chunk data received exceeds this limit, also
@@ -3523,9 +3600,9 @@ public:
         } else
 #endif
 #ifdef SOCK_CLOEXEC
-        inert = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        inert = qore_move_internal_descriptor(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
 #else
-        inert = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        inert = qore_move_internal_descriptor(::socket(AF_UNIX, SOCK_STREAM, 0));
 #endif
         if (inert < 0) {
             inertFallback(fd, "no inert socket");
@@ -3808,15 +3885,8 @@ public:
             }
         }
 
-        if (old_h2_session) {
-            // the records of the session's WebSocket streams outlive it (#6077); no socket lock is held here
-            std::map<int32_t, WebSocketCloseRecordRef> recs = old_h2_session->takeWebSocketCloseRecords();
-            if (!recs.empty()) {
-                std::lock_guard<std::mutex> lg(h2_ws_close_records_lock);
-                h2_ws_close_records.swap(recs);
-            }
-            // the records replaced are released here, outside the lock
-        }
+        // the records of the session's WebSocket streams outlive it: h2_session kept them when it was taken (#6077,
+        // qore#8476)
         old_h2_session.reset();
         old_h2_stream_complete_callback = nullptr;
         if (old_remote_cert) {

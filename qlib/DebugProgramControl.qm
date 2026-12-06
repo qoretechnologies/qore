@@ -115,6 +115,9 @@ module DebugProgramControl {
       without a timeout
     - a statement can be given as a function name without the types of its parameters when the function has one
       variant (<a href="https://github.com/qoretechnologies/qore/issues/5558">issue 5558</a>)
+    - new commands of stopped threads: \c thread/jump moves the thread to another statement of its current function
+      (\c value: \c id, or \c lineno with \c file and \c column), and \c thread/jump/targets lists the statements
+      of a line with the reason that a jump to them is refused (see @ref debugger_jump)
     - new commands of stopped threads: \c thread/variable/get and \c thread/variable/set read and set the values of
       variables and their elements, keys and members, also private ones, by their paths, and \c thread/evaluate
       (with \c serialize, also the whole value in \c serialized); expressions can refer to all code of the program
@@ -640,7 +643,7 @@ public namespace DebugProgramControl {
             }
             if (opts.define) {
                 foreach string d in (opts.define) {
-                    int i = bindex(d, "=");
+                    int i = index(d, "=");
                     if (i >= 0) {
                         pgm.define(substr(d, 0, i), substr(d, i+1));
                     } else {
@@ -1651,6 +1654,43 @@ public namespace DebugProgramControl {
                 return pgm.findStatementId(value.file ?? '', value.lineno);
             }
             throw "DEBUG-HANDLER-ERROR", sprintf("Cannot resolve statement from %y", value);
+        }
+
+        #! Returns the file of the statement of a jump: the given file, or the file of the statement of the stop
+        private string jumpFile(ProgramControl pgm, *int statementId, *hash<auto> value) {
+            if (value.file) {
+                return value.file;
+            }
+            if (!statementId) {
+                throw "DEBUG-HANDLER-ERROR", "the thread is not stopped before a statement; give the file of the line";
+            }
+            return pgm.getStatementIdInfo(statementId).file;
+        }
+
+        #! Returns the statement that a stopped thread jumps to: the statement with the given ID, or the first statement
+        #! of the line (and column) that the thread can jump to (qore#5566)
+        /** @throw DEBUG-JUMP-ERROR no statement of the line can be jumped to; the message gives the reasons
+        */
+        private int resolveJumpTarget(ProgramControl pgm, int tid, *int statementId, *hash<auto> value) {
+            if (exists value.id) {
+                return value.id;
+            }
+            if (!exists value.lineno) {
+                throw "DEBUG-HANDLER-ERROR", sprintf("a jump needs the ID of the statement or its line; got %y",
+                    value);
+            }
+            list<hash<JumpTargetInfo>> targets = getJumpTargets(pgm, tid, jumpFile(pgm, statementId, value),
+                value.lineno);
+            foreach hash<JumpTargetInfo> t in (targets) {
+                if (t.allowed && (!exists value.column || t.start_column == value.column)) {
+                    return t.statement_id;
+                }
+            }
+            if (!targets) {
+                throw "DEBUG-JUMP-ERROR", sprintf("line %d has no statement", value.lineno);
+            }
+            throw "DEBUG-JUMP-ERROR", sprintf("cannot jump to line %d: %s", value.lineno,
+                (map $1.reason, targets, !$1.allowed).join("; "));
         }
 
         #! Returns the ID of the statement of a column of a line
@@ -3744,6 +3784,24 @@ public namespace DebugProgramControl {
                                     runToStatementId = resolveStatement(pgm, rd.value);
                                 }
                                 ret = True;
+                                break;
+                            }
+
+                            case 'jump': {
+                                # thread/jump/targets: the statements of a line that the thread can jump to;
+                                # thread/jump: continue at a statement (set next statement, qore#5566)
+                                *string jump_cmd = shift cmd;
+                                if (jump_cmd == "targets") {
+                                    result = getJumpTargets(pgm, tid, jumpFile(pgm, statementId, rd.value),
+                                        rd.value.lineno);
+                                    break;
+                                }
+                                if (exists jump_cmd) {
+                                    throw "DEBUG-HANDLER-ERROR", sprintf("unknown jump command %y", jump_cmd);
+                                }
+                                int target = resolveJumpTarget(pgm, tid, statementId, rd.value);
+                                jumpThread(pgm, tid, target);
+                                result = {"statement_id": target};
                                 break;
                             }
 
