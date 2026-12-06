@@ -660,7 +660,8 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         assertRegex(sprintf("listener %d .*: its listening socket was deleted", id), cap.server_stops.get(HangGuard),
             "the server logs the controller stop");
         string lstop_err_msg = cap.listener_stop_errors.get(HangGuard);
-        *list<*string> lerr_parts = (lstop_err_msg =~ x/listener ([0-9]+) .* could not be stopped: ([A-Z0-9_-]+): (.+)$/);
+        *list<*string> lerr_parts =
+            (lstop_err_msg =~ x/listener ([0-9]+) .* could not be stopped: ([A-Z0-9_-]+): (.+)$/);
         assertEq(id, lerr_parts[0].toInt(), "the listener stop error names the listener ID");
         assertEq("THREAD-CREATION-FAILURE", lerr_parts[1], "the listener stop error carries the injected error code");
         assertEq("simulated listener stop background start failure", lerr_parts[2],
