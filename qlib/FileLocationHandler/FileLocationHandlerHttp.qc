@@ -472,6 +472,9 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
 
         @return an input stream of the file's contents, if it can be retrieved
 
+        @throw ENCODING-ERROR the response's \c Content-Encoding header names an unsupported or malformed coding, or
+        stacks more than 5 codings (unless \c encoding_passthru is set)
+
         @note This method can throw any exception related to making an HTTP call
     */
     private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {

@@ -1536,12 +1536,18 @@ public class HttpClientStreamHandle {
         return result;
     }
 
-    #! Decodes the content encoding of a response body and converts it to a string for text types
-    /** A body with a \c Content-Encoding is decoded first, like
-        @ref Qore::HTTPClient "HTTPClient" does: the first coding of the header is decoded (\c gzip,
-        \c deflate, \c bzip2, \c br, or \c zstd, and the \c x- aliases); \c identity, a charset given as a
-        coding, and an unknown coding leave the body as it is.  The decoded body is limited to \a max_size; the
-        \c Content-Encoding header is left in the response.
+    public {
+        #! Maximum number of stacked content codings decoded for a single response body (matches curl's limit of 5)
+        const MaxContentCodings = 5;
+    }
+
+    #! Decodes the content encodings of a response body and converts it to a string for text types
+    /** A body with a \c Content-Encoding header is decoded first per RFC 9110 section 8.4: all listed compression
+        codings (\c gzip, \c deflate, \c bzip2, \c br, or \c zstd, and the \c x- aliases, whether in one field line
+        or in repeated field lines) are decoded in reverse order.  \c identity and a charset given as a coding are
+        skipped during decompression; any unknown or non-token coding, or a chain of more than
+        @ref MaxContentCodings codings, raises \c ENCODING-ERROR unless \a decode_content is @ref False.  Each
+        decompression stage is limited to \a max_size; the \c Content-Encoding header is left in the response.
 
         Then, unless \a decode_text is @ref False, the body is decoded by @ref decodeResponseText(): a text body
         becomes a string in its character encoding and any other body stays binary.  The connections of this module
@@ -1556,15 +1562,11 @@ public class HttpClientStreamHandle {
         and its text is not decoded
 
         @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE the decoded body exceeds \a max_size
-        @throw ENCODING-ERROR the \c Content-Encoding header names an unsupported content coding
+        @throw ENCODING-ERROR the \c Content-Encoding header names an unsupported or malformed content coding, or
+        stacks more than @ref MaxContentCodings codings
         @throw INVALID-ENCODING the body is text of a structured type (JSON, YAML, XML, ...) that is not valid in its
         encoding (see @ref decodeResponseText())
     */
-    public {
-        #! Maximum number of stacked content codings decoded for a single response body (matches curl's limit of 5)
-        const MaxContentCodings = 5;
-    }
-
     static hash<auto> normalizeResponseBody(hash<auto> resp, int max_size = 0,
             string assumed_encoding = "ISO-8859-1", bool decode_text = True, bool decode_content = True) {
         if (resp.body) {

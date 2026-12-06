@@ -78,6 +78,39 @@ class RawHttpServer {
         }();
         return done;
     }
+
+    #! Sends HTTP/1.1 200 keep-alive headers with a partial body (shorter than advertised Content-Length) and waits
+    #! for the client to close the socket (SOCKET-CLOSED) within eof_timeout.
+    Queue servePartialKeepAlive(string raw_headers, int advertised_len, binary partial_body,
+            timeout eof_timeout = 3s) {
+        Queue done();
+        background sub () {
+            string outcome = "UNSET";
+            try {
+                *Socket s = listener.accept(HangGuard);
+                if (!s) {
+                    throw "TEST-ERROR", "no connection";
+                }
+                on_exit s.close();
+                s.readHTTPHeader(HangGuard);
+                binary resp = binary(sprintf(
+                    "HTTP/1.1 200 OK\r\n%sContent-Length: %d\r\nConnection: keep-alive\r\n\r\n",
+                    raw_headers, advertised_len)) + partial_body;
+                s.send(resp);
+                # Wait for EOF from client cleanup; no polling
+                try {
+                    binary extra = s.recvBinary(1, eof_timeout);
+                    outcome = extra.size() ? "DATA" : "EOF";
+                } catch (hash<ExceptionInfo> ex) {
+                    outcome = ex.err;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                outcome = ex.err + ": " + ex.desc;
+            }
+            done.push(outcome);
+        }();
+        return done;
+    }
 }
 
 #! Minimal DataStreamRequestHandler subclass to test DataStream-Accept header parsing in receive()
@@ -108,6 +141,7 @@ class HttpClientStreamHandleContentEncodingTest inherits QUnit::Test {
         addTestCase("HttpClientResponseStream (openStream) multi-coding and empty lines", \streamingOpenStreamTest());
         addTestCase("FileLocationHandlerHttp streaming getFile() multi-coding and empty lines",
             \fileLocationHandlerHttpStreamTest());
+        addTestCase("streaming cleanup on ENCODING-ERROR closes partial keep-alive socket", \cleanupOnThrowTest());
         addTestCase("coding chain cap (MaxContentCodings) and per-line token validation",
             \codingChainCapAndPerLineTokenTest());
         addTestCase("DataStreamRequestHandler splits DataStream-Accept lines independently", \dsAcceptLineSplitTest());
@@ -345,10 +379,10 @@ class HttpClientStreamHandleContentEncodingTest inherits QUnit::Test {
         });
         assertEq(NOTHING, d5.get(HangGuard));
 
-        # 6. > MaxContentCodings refused with ENCODING-ERROR
+        # 6. > MaxContentCodings refused with ENCODING-ERROR (assert exact cap message)
         Queue d6 = srv.serve(
             "Content-Type: text/plain\r\nContent-Encoding: gzip, gzip, gzip, gzip, gzip, gzip\r\n", gz);
-        assertThrows("ENCODING-ERROR", sub () {
+        assertThrows("ENCODING-ERROR", "exceeds maximum of 5 codings", sub () {
             mgr.openStream(url + "/s6");
         });
         assertEq(NOTHING, d6.get(HangGuard));
@@ -404,6 +438,65 @@ class HttpClientStreamHandleContentEncodingTest inherits QUnit::Test {
         Qore::InputStream is6 = FileLocationHandler::getBinaryStreamFromLocation(base + "/f6{encoding_passthru=true}");
         assertEq(gz_br, readAllInputStream(is6), "FileLocationHandlerHttp encoding_passthru returns raw bytes");
         assertEq(NOTHING, d6.get(HangGuard));
+    }
+
+    cleanupOnThrowTest() {
+        # Verify that when ENCODING-ERROR is raised on streaming paths with a keep-alive connection and an
+        # incomplete body (so the connection would stay open if leaked), the client cancels/closes the socket
+        # immediately rather than leaking it (kills m6 in HttpClientConnectionManager and m7 in FileLocationHandlerHttp).
+        RawHttpServer srv();
+        string base = sprintf("http://127.0.0.1:%d", srv.port);
+        binary partial = <1f8b0800>;
+
+        # 1. HttpClientConnectionManager::openStream() with unsupported coding
+        {
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+            Queue d = srv.servePartialKeepAlive(
+                "Content-Type: text/plain\r\nContent-Encoding: gzip\r\nContent-Encoding: bogus\r\n",
+                1024, partial, 2s);
+            assertThrows("ENCODING-ERROR", "unsupported Content-Encoding", sub () {
+                mgr.openStream(base + "/ka-os-bad");
+            });
+            assertEq("SOCKET-CLOSED", d.get(HangGuard),
+                "openStream() closes keep-alive socket on unsupported ENCODING-ERROR");
+        }
+
+        # 2. HttpClientConnectionManager::openStream() with > MaxContentCodings
+        {
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+            Queue d = srv.servePartialKeepAlive(
+                "Content-Type: text/plain\r\nContent-Encoding: gzip, gzip, gzip, gzip, gzip, gzip\r\n",
+                1024, partial, 2s);
+            assertThrows("ENCODING-ERROR", "exceeds maximum of 5 codings", sub () {
+                mgr.openStream(base + "/ka-os-cap");
+            });
+            assertEq("SOCKET-CLOSED", d.get(HangGuard),
+                "openStream() closes keep-alive socket on >5 codings ENCODING-ERROR");
+        }
+
+        # 3. FileLocationHandlerHttp::getBinaryStreamFromLocation() with unsupported coding
+        {
+            Queue d = srv.servePartialKeepAlive(
+                "Content-Type: text/plain\r\nContent-Encoding: gzip, bogus\r\n",
+                1024, partial, 2s);
+            assertThrows("ENCODING-ERROR", "unsupported Content-Encoding", sub () {
+                FileLocationHandler::getBinaryStreamFromLocation(base + "/ka-flh-bad");
+            });
+            assertEq("SOCKET-CLOSED", d.get(HangGuard),
+                "FileLocationHandlerHttp closes keep-alive socket on unsupported ENCODING-ERROR");
+        }
+
+        # 4. FileLocationHandlerHttp::getBinaryStreamFromLocation() with > MaxContentCodings
+        {
+            Queue d = srv.servePartialKeepAlive(
+                "Content-Type: text/plain\r\nContent-Encoding: gzip, gzip, gzip, gzip, gzip, gzip\r\n",
+                1024, partial, 2s);
+            assertThrows("ENCODING-ERROR", "exceeds maximum of 5 codings", sub () {
+                FileLocationHandler::getBinaryStreamFromLocation(base + "/ka-flh-cap");
+            });
+            assertEq("SOCKET-CLOSED", d.get(HangGuard),
+                "FileLocationHandlerHttp closes keep-alive socket on >5 codings ENCODING-ERROR");
+        }
     }
 
     codingChainCapAndPerLineTokenTest() {

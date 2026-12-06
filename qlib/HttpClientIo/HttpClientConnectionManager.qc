@@ -1806,6 +1806,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTP-CLIENT-UNKNOWN-PROTOCOL a redirect location has a scheme other than \c http or \c https
         @throw HTTPCLIENT-RECEIVE-ERROR the response could not be received
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
+        @throw ENCODING-ERROR the response's \c Content-Encoding header names an unsupported or malformed coding, or
+        stacks more than @ref HttpClientStreamHandle::MaxContentCodings codings (when \c decode is @ref True)
 
         @par Example:
         @code{.py}
