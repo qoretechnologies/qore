@@ -7,13 +7,14 @@
     name or bind address does nothing, also for the last listener of a server that protects it.  The other listeners
     of the server serve on.  The server stops such a listener in a thread of its own: a stop of the server, also in
     its destructor, waits for the thread, which then leaves the listener to the server's stop, and an error of the
-    thread is logged.
+    thread is logged.  A listener whose accept operation cannot be submitted again is stopped likewise (qore#8699).
 */
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires FsUtil
 %requires Logger
+%requires AsyncSocketIo
 %requires HttpServerUtil
 %requires HttpServerAsyncIo
 %requires HttpServer
@@ -31,6 +32,8 @@ class StopCapture inherits LoggerAppenderWithLayout {
         Queue controller_stops();
         #! the server's errors of the stop of a listener whose accepts the controller stopped
         Queue stop_errors();
+        #! the controller's messages about the stop of a listener whose accept operation could not be submitted
+        Queue submit_stops();
     }
 
     constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
@@ -47,6 +50,8 @@ class StopCapture inherits LoggerAppenderWithLayout {
             controller_stops.push(params);
         } else if (params =~ /could not be stopped after the async I\/O controller stopped accepting on it/) {
             stop_errors.push(params);
+        } else if (params =~ /^FAILED to submit accept op for owner=.*: the listener accepts no new connections$/) {
+            submit_stops.push(params);
         }
     }
 }
@@ -58,9 +63,54 @@ class OkHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! a controller whose submissions of the accept operations of one listener fail, as they do when the async I/O
+#! controller cannot take them (qore#8699)
+class FailingSubmitController inherits HttpAsyncSocketIoController {
+    public {
+        #! the hash of the listener whose submissions fail
+        *string fail_owner;
+    }
+
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger) : HttpAsyncSocketIoController(ctrl, logger) {
+    }
+
+    #! the number of accept operations that are counted for a listener
+    int getAcceptCount(string owner) {
+        AutoReadLock al(m);
+        return accept_counts{owner} ?? 0;
+    }
+
+    #! fails the submission for the listener given by the test; the parameters are those of the base class's method,
+    #! so that all of its calls reach this one
+    private submitAcceptOp(*Socket listener, *HttpAsyncTarget target, bool ssl,
+            *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
+            string http_version, string owner, int registration = 0) {
+        if (owner == fail_owner) {
+            throw "ASYNC-IO-ERROR", "cannot submit task: controller thread pool has been stopped";
+        }
+        HttpAsyncSocketIoController::submitAcceptOp(listener, target, ssl, cert, key, http_version, owner,
+            registration);
+    }
+}
+
 #! a server whose code deletes its async target
 class TargetDroppingServer inherits HttpServer {
-    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    constructor(hash<HttpServerOptionInfo> opts, bool failing_submit = False) : HttpServer(opts) {
+        if (failing_submit) {
+            asyncIo.stop();
+            asyncIo = new FailingSubmitController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger);
+            asyncIo.start();
+        }
+    }
+
+    #! makes the submissions of the accept operations of the listener with the given ID fail
+    failSubmissions(int id) {
+        cast<FailingSubmitController>(asyncIo).fail_owner = listeners{id}.uniqueHash();
+    }
+
+    #! the number of accept operations that the controller counts for the listener with the given ID
+    int acceptCount(int id) {
+        return cast<FailingSubmitController>(asyncIo).getAcceptCount(listeners{id}.uniqueHash());
     }
 
     dropTarget() {
@@ -82,6 +132,8 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         addTestCase("a listener stopped by the controller is stopped by the server", \stoppedTest());
         addTestCase("a listener stopped by the controller is stopped, and the server's other listener serves on",
             \otherListenerServesTest());
+        addTestCase("a listener whose accept operation cannot be submitted again is stopped by the server, and the "
+            "server's other listener serves on", \failedSubmissionTest());
         addTestCase("the protected last listener stopped by the controller is stopped by the server",
             \lastListenerTest());
         addTestCase("a stop of the server waits for the thread that stops a listener stopped by the controller",
@@ -154,6 +206,40 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         assertFalse(srv.getListeners().hasKey(nid), "a stop by the address stops the new listener");
         assertThrows("INVALID-LISTENER-ERROR", \srv.stopListener(), path);
         assertEq("HTTP/1.1 200 OK", get(s.ports[1]), "the other listener still serves");
+    }
+
+    #! the accept operation of a listener that completed cannot be replaced, as the controller refuses the submission:
+    #! the controller stops the listener's accepts and tells the server, which stops the listener, rather than leaving
+    #! it registered with fewer accept operations, and with none once its others have completed (qore#8699); the
+    #! connection that was accepted is closed, as one accepted by a listener whose stop has started is (qore#7690), and
+    #! the server's other listener serves on
+    failedSubmissionTest() {
+        hash<auto> s = startServer(False, 2, True);
+        TargetDroppingServer srv = s.server;
+        on_exit srv.stop();
+        StopCapture cap = s.capture;
+        int id = s.ids[0];
+        assertEq("HTTP/1.1 200 OK", get(s.ports[0]), "the listener serves before its submissions fail");
+
+        srv.failSubmissions(id);
+        # the connection whose accept cannot be replaced is accepted after the listener's stop started
+        assertNeq("HTTP/1.1 200 OK", get(s.ports[0]), "the connection is not served");
+        string msg = cap.server_stops.get(HangGuard);
+        assertRegex(sprintf("listener %d .*: its accept operation could not be submitted: ASYNC-IO-ERROR: ", id), msg,
+            "the server logs the stop");
+        # a stop by the application waits for the server's stop of the listener, and raises no error
+        srv.stopListenerID(id);
+        assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
+        assertRegex("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
+        assertEq(1, cap.submit_stops.size(), "the controller logs the stop once");
+        assertRegex("ASYNC-IO-ERROR: cannot submit task", cap.submit_stops.get(), "with the error of the submission");
+        assertEq(0, cap.controller_stops.size(), "no object of the listener was deleted");
+        assertEq(0, cap.server_stops.size(), "the server logs the stop once");
+
+        # the other listener serves on, with its accept operations
+        assertTrue(srv.getListeners().hasKey(s.ids[1]), "the other listener is still listed");
+        assertEq("HTTP/1.1 200 OK", get(s.ports[1]), "the other listener serves on");
+        assertEq(2, srv.acceptCount(s.ids[1]), "the other listener keeps its accept operations");
     }
 
     lastListenerTest() {
@@ -308,11 +394,12 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
     }
 
     #! starts a server with \a n listeners on 127.0.0.1
-    private hash<auto> startServer(bool protect, int n) {
+    private hash<auto> startServer(bool protect, int n, bool failing_submit = False) {
         StopCapture cap();
         Logger logger("test", LoggerLevel::getLevelInfo());
         logger.addAppender(cap);
-        TargetDroppingServer srv(<HttpServerOptionInfo>{"logger": logger, "protect_last_listener": protect});
+        TargetDroppingServer srv(<HttpServerOptionInfo>{"logger": logger, "protect_last_listener": protect},
+            failing_submit);
         srv.setDefaultHandler("ok", new OkHandler());
         srv.waitForAsyncIo();
         list<int> ids;

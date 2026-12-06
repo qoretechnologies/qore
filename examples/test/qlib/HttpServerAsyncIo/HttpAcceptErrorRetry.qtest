@@ -170,6 +170,29 @@ class ThrowingLogger inherits Logger {
     }
 }
 
+#! A logger that hands the messages that match a pattern to a queue
+class MatchingLogger inherits Logger {
+    public {
+        #! the messages that matched
+        Queue matched();
+    }
+
+    private {
+        string pattern;
+    }
+
+    constructor(string pattern) : Logger("matching", LoggerLevel::LevelDebug) {
+        self.pattern = pattern;
+    }
+
+    log(int level, string message, ...) {
+        string msg = vsprintf(message, argv);
+        if (regex(msg, pattern)) {
+            matched.push(msg);
+        }
+    }
+}
+
 #! A logger that stops the listener again from the message of a listener's stop, in the thread of the stop, as an
 #! application's appender can (qore#8199: the stop logs outside accept_submit_m)
 class ReentrantStopLogger inherits Logger {
@@ -256,6 +279,9 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
             \destructorTest());
         addTestCase("a failing logger does not keep a failed submission from being reported safely",
             \submitFailureLoggerTest());
+        addTestCase("a failed submission of a replenishment stops the listener's accepts", \submitFailureStopTest());
+        addTestCase("a failed submission of a delayed accept operation stops the listener's accepts",
+            \delayedSubmitFailureStopTest());
         set_return_value(main());
     }
 
@@ -825,9 +851,50 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         RecordingAcceptController ctrl = s.ctrl;
 
         ctrl.fail_submit = True;
-        # the submission fails and so does the logging of the failure: the result is still handled to its end
+        # the submission fails and so does the logging of the failure: the result is still handled to its end, and
+        # the failure stops the listener's accepts, which ends its series of errors (qore#8699)
         feedError(ctrl, s.args);
-        assertEq(1, ctrl.getBackoffErrors(s.args.owner), "the result was handled");
+        assertTrue(ctrl.isStoppedAccepting(s.args.owner), "the listener's accepts were stopped");
+        assertEq(0, ctrl.getBackoffErrors(s.args.owner), "the stop ended the series of errors");
+    }
+
+    #! a completed accept operation that cannot be replaced stops the listener's accepts, which is logged once: the
+    #! listener does not stay registered with fewer accept operations (qore#8699)
+    submitFailureStopTest() {
+        MatchingLogger logger("^FAILED to submit accept op");
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{"logger": logger});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+
+        ctrl.fail_submit = True;
+        feedError(ctrl, s.args);
+        assertTrue(ctrl.isStoppedAccepting(s.args.owner), "the listener's accepts were stopped");
+        assertEq(1, logger.matched.size(), "the failure is logged once");
+        assertEq(sprintf("FAILED to submit accept op for owner=%s: SUBMIT-FAILED: the submission fails: the listener "
+            "accepts no new connections", s.args.owner), logger.matched.get(), "the stop is logged with the error");
+    }
+
+    #! an accept operation that is submitted after the delay of a series of errors, and cannot be, stops the listener's
+    #! accepts in the timer that submits it (qore#8699)
+    delayedSubmitFailureStopTest() {
+        MatchingLogger logger("^FAILED to submit accept op");
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{"logger": logger});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+
+        # the first error is retried at once
+        feedError(ctrl, s.args);
+        ctrl.submitted.get(HangGuard);
+        # the second after a delay, on a timer, whose submission fails
+        ctrl.fail_submit = True;
+        feedError(ctrl, s.args);
+        assertEq(sprintf("FAILED to submit accept op for owner=%s: SUBMIT-FAILED: the submission fails: the listener "
+            "accepts no new connections", s.args.owner), logger.matched.get(HangGuard),
+            "the timer's failure stops the listener's accepts");
+        assertTrue(ctrl.isStoppedAccepting(s.args.owner), "the listener's accepts were stopped");
+        assertEq(0, ctrl.getTimerCount(s.args.owner), "no timer is left");
     }
 
     reentrantStopLoggerTest() {

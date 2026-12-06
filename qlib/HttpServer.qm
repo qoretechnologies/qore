@@ -475,8 +475,9 @@ log("started listener on %s", lh.desc);
 
     @section http1_7 HttpServer 1.7
     - a listener whose accepts the async I/O controller stopped on its own (its async target or its listening
-      socket was deleted, or its listening socket is no longer open) is stopped by the server, which no longer lists
-      it; a later stop of the listener by the application does nothing (see
+      socket was deleted, its listening socket is no longer open, or an accept operation of it could not be submitted
+      again) is stopped by the server, which no longer lists it; a later stop of the listener by the application
+      does nothing (see
       @ref HttpServer::HttpListener::controllerStoppedAccepting() "HttpListener::controllerStoppedAccepting()",
       issue #8666)
     - the request targets that the server logs, and the arguments that handlers log, have the query values of a broad

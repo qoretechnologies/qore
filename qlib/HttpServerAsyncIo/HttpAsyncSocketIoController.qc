@@ -3741,8 +3741,8 @@ public class HttpAsyncSocketIoController {
             try {
                 ctrl.submitAcceptOp(listener, target, ssl, cert, key, http_version, owner, registration);
             } catch (hash<ExceptionInfo> ex) {
-                # a socket deleted by then stops the listener's accepts; another error is logged without a logger that
-                # fails keeping the timer from ending (qore#8017, qore#8029)
+                # a socket deleted by then stops the listener's accepts, and so does another error, which is logged
+                # without a logger that fails keeping the timer from ending (qore#8017, qore#8029, qore#8699)
                 ctrl.endFailedAcceptReplenish(ex, owner, listener, registration);
             }
         }, owner);
@@ -5196,8 +5196,9 @@ public class HttpAsyncSocketIoController {
                     submitAcceptOp(listener, target, ssl, cert, key, http_version, owner, registration);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                # a socket deleted by then stops the listener's accepts (qore#8017); another error is logged, and a logger
-                # that fails must not keep the accepted connection from being handled below (qore#8029)
+                # a socket deleted by then stops the listener's accepts (qore#8017), and so does another error
+                # (qore#8699), which is logged: a logger that fails must not keep the accepted connection from being
+                # handled below (qore#8029)
                 endFailedAcceptReplenish(ex, owner, listener, registration);
             }
         } else {
@@ -5259,9 +5260,10 @@ public class HttpAsyncSocketIoController {
     #! Handles the failure of the submission of an accept operation that replaces a completed one
     /** A listening socket that was deleted after the test of handleAcceptResult() or of the timer of a delayed accept
         (see submitAcceptOpLater()) (qore#8017) stops the listener's accepts, also if this was its last accept
-        operation; another error is logged.  A socket that has no value now stops the accepts whatever the error: a
-        socket deleted after the operation's test of it is no value for the parameters that take it next, and their
-        argument check raises another error.  A method of its own, so that its code is out of the path of every accept
+        operation.  A socket that has no value now stops the accepts whatever the error: a socket deleted after the
+        operation's test of it is no value for the parameters that take it next, and their argument check raises
+        another error.  Another error stops the listener's accepts too (see stopAcceptingOfFailedSubmission(),
+        qore#8699).  A method of its own, so that its code is out of the path of every accept
 
         @param ex the error of the submission
         @param owner the hash that the listener is registered with
@@ -5272,6 +5274,42 @@ public class HttpAsyncSocketIoController {
             int registration = 0) {
         if (!listener || ex.err == "HTTP-ACCEPT-POLL-ERROR" || ex.err == "OBJECT-ALREADY-DELETED") {
             stopAcceptingOfDeleted(owner, "listening socket", registration);
+        } else {
+            stopAcceptingOfFailedSubmission(owner, ex, registration);
+        }
+    }
+
+    #! Stops the accepts of a listener whose accept operation could not be submitted again, and logs it (qore#8699)
+    /** The submission of an accept operation fails for a cause that a later submission does not remove (the async I/O
+        controller was stopped or was created in another process, the listening socket cannot be made non-blocking):
+        a listener whose completed accept operations are not replaced would accept no more connections once its last
+        one has completed, while it stays registered.  Its accepts are stopped at the first failure instead (see
+        stopAcceptingIntern()), and the listener is told (see notifyStoppedAccepting()), so that the HttpServer that
+        owns it stops it and no longer lists it.  The failure is logged as an error; a failure for a registration that
+        is no longer the listener's, or for a listener that stopped accepting already, stops nothing and is only logged.
+        Raises no exception.
+
+        @param owner the hash that the listener is registered with
+        @param ex the error of the submission
+        @param registration the registration of the listener that the submission was for; \c 0 for the current
+        registration
+    */
+    private:internal stopAcceptingOfFailedSubmission(string owner, hash<ExceptionInfo> ex, int registration) {
+        bool stopped;
+        try {
+            stopped = stopAcceptingIntern(owner, registration);
+        } catch (hash<ExceptionInfo> ex1) {
+            try {
+                log(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s (%s: %s), and the listener's accepts "
+                    "cannot be stopped: %s: %s", owner, ex.err, ex.desc, ex1.err, ex1.desc);
+            } catch () {
+            }
+        }
+        if (stopped) {
+            logAcceptSafe(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s: the listener accepts "
+                "no new connections", owner, ex.err, ex.desc);
+            notifyStoppedAccepting(owner, sprintf("its accept operation could not be submitted: %s: %s", ex.err,
+                ex.desc));
         } else {
             logAcceptSafe(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s", owner, ex.err,
                 ex.desc);
