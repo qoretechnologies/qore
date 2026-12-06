@@ -474,6 +474,9 @@ log("started listener on %s", lh.desc);
 
 
     @section http1_7 HttpServer 1.7
+    - an event stream (\c text/event-stream) is sent in UTF-8 with \c charset=utf-8 in its \c Content-Type on every
+      HTTP version, whatever the \c Accept-Charset of the request (see @ref httpserverasyncio_sse_encoding;
+      <a href="https://github.com/qoretechnologies/qore/issues/8793">issue 8793</a>)
     - a listener whose accepts the async I/O controller stopped on its own (its async target or its listening
       socket was deleted, its listening socket is no longer open, or an accept operation of it could not be submitted
       again) is stopped by the server, which no longer lists it; a later stop of the listener by the application
@@ -7983,6 +7986,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # response
             if (ct.startsWith(MimeTypeSse)) {
                 is_sse = isEventStreamMediaType(ct);
+                # an event stream is always UTF-8 (WHATWG HTML, "text/event-stream"), whatever the Accept-Charset of
+                # the request: a message body of the response is sent in UTF-8 too (qore#8793)
+                if (is_sse) {
+                    cx."response-encoding" = "utf8";
+                }
             }
         }
 
@@ -8706,6 +8714,20 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         return ct.typeCode() == NT_STRING && ct =~ /^[ \t]*text\/event-stream[ \t]*(;|$)/i;
     }
 
+    #! Returns the headers of an event stream response with \c charset=utf-8 in its \c Content-Type
+    /** An event stream is always UTF-8 (WHATWG HTML, "text/event-stream"), and the streams of the server send UTF-8
+        whatever the \c Accept-Charset of the request (qore#8793): any \c charset parameter of the handler's
+        \c Content-Type is replaced, and the other parameters are kept.
+
+        @param hdr the headers of the response, whose field names are canonical
+    */
+    private:internal static hash<auto> getEventStreamResponseHeaders(*hash<auto> hdr) {
+        string ct = hdr."Content-Type" ?? MimeTypeSse;
+        ct =~ s/[ \t]*;[ \t]*charset[ \t]*=[ \t]*("[^"]*"|[^;]*)//gi;
+        hdr."Content-Type" = ct + ";charset=utf-8";
+        return hdr;
+    }
+
     #! Sets up the stream of a Server-Sent Events response on the async I/O controller
     /** Called by sendReply() for an event stream: a response of a socket handler with the \c text/event-stream
         \c Content-Type, or a response with an event source that is used (see takeSseSource()).
@@ -8715,6 +8737,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             bool handler_close, *reference<hash<HttpAsyncResponseInfo>> async_response_out) {
         # the run of the response's event source, if any
         *Priv::SseEventSourceRun sse_run = rv.sse_source;
+        # the stream sends UTF-8, which its Content-Type declares, on every HTTP version (qore#8793)
+        rv.hdr = getEventStreamResponseHeaders(rv.hdr);
         # the bound of the data held for the client, which a socket handler's setup applies before it registers the
         # connection (unless it has its own); applied below to a stream that its setup left without one.  It is set
         # before the request context of the handler's setup is copied from the context, so that the setup gets it

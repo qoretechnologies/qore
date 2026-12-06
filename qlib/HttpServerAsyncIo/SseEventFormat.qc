@@ -139,5 +139,31 @@ public class SseEventFormat {
         throw SseEventError, sprintf("server-sent event retry value %y is not a non-negative integer number of "
             "milliseconds", retry);
     }
+
+    #! Returns the bytes of event stream text in UTF-8, the encoding of every event stream
+    /** An event stream is always UTF-8 (WHATWG HTML, "text/event-stream"), whatever the \c Accept-Charset of the
+        request or the character encoding of the connection's socket: the SSE streams of the HTTP server send these
+        bytes, so that no conversion to another encoding can fail when the data is written.
+
+        @param data event stream text in any character encoding, such as a frame returned by @ref formatEvent()
+
+        @return the UTF-8 bytes of the text
+
+        @throw SSE-EVENT-ERROR the text cannot be converted to UTF-8 (it is not valid in its own encoding); the error
+        is raised to the code that sends the event, and nothing is sent
+
+        @since %HttpServerAsyncIo 1.0
+    */
+    static binary toUtf8(string data) {
+        if (data.encoding() != "UTF-8") {
+            try {
+                data = convert_encoding(data, "UTF-8");
+            } catch (hash<ExceptionInfo> ex) {
+                throw SseEventError, sprintf("server-sent event text in encoding %y cannot be converted to UTF-8, "
+                    "the encoding of an event stream: %s: %s", data.encoding(), ex.err, ex.desc);
+            }
+        }
+        return binary(data);
+    }
 }
 }
