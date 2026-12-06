@@ -152,6 +152,8 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
             \restClientNonAsciiUrlTest());
         addTestCase("Sqlite3SqlUtil non-ASCII string column default unquoting", \sqlite3DefaultNonAsciiTest());
         addTestCase("RestClientIo SSE error body byte budget on multi-byte UTF-8", \restClientIoSseByteBudgetTest());
+        addTestCase("RestClientIo append_to_byte_limit deterministic byte-wise fuzz (caps 1..8)",
+            \restClientIoByteLimitFuzzTest());
         addTestCase("QoreTokenizerUtils DocumentChunker UTF-8 byte offset slicing", \documentChunkerUtf8Test());
 
         set_return_value(main());
@@ -577,6 +579,28 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
             assertEq(sbuf, convert_encoding(convert_encoding(sbuf, "UTF-16"), "UTF-8"),
                 "Site 1 emoji+orphan cross-chunk: resulting body is valid UTF-8");
         }
+        # Case F: split multi-byte character immediately following another non-ASCII character (2-, 3-, 4-byte):
+        # ensures tail window never starts mid-character before the split lead byte (regression from min_tail_start)
+        foreach hash<auto> row in ((
+            {"name": "2-byte before split (cap-1)", "prev": "é", "pad": cap - 4, "exp_len": cap - 2},
+            {"name": "3-byte before split (cap-1)", "prev": "€", "pad": cap - 5, "exp_len": cap - 2},
+            {"name": "4-byte before split (cap-1)", "prev": "😀", "pad": cap - 6, "exp_len": cap - 2},
+            {"name": "4-byte before split (cap-2)", "prev": "😀", "pad": cap - 7, "exp_len": cap - 3},
+            {"name": "3-byte before split (cap-2)", "prev": "€", "pad": cap - 6, "exp_len": cap - 3},
+        )) {
+            binary c1 = strmul("a", row.pad).toBinary() + row.prev.toBinary() + <f0>;
+            binary c2 = <9f9880>;
+            bool sc1 = False;
+            string sbuf = client.testAppendSseErrorBody("", c1, \sc1);
+            assertFalse(sc1, sprintf("Site 1 %s: chunk 1 under cap is not capped", row.name));
+            bool sc2 = False;
+            sbuf = client.testAppendSseErrorBody(sbuf, c2, \sc2);
+            assertTrue(sc2, sprintf("Site 1 %s: chunk 2 at cap sets capped", row.name));
+            assertEq(row.exp_len, sbuf.size(), sprintf("Site 1 %s: keeps full preceding non-ASCII char", row.name));
+            assertEq(row.prev, sbuf.substr(-1), sprintf("Site 1 %s: ends with %s", row.name, row.prev));
+            assertEq(sbuf, convert_encoding(convert_encoding(sbuf, "UTF-16"), "UTF-8"),
+                sprintf("Site 1 %s: resulting body is valid UTF-8", row.name));
+        }
 
         # Binary chunk cut mid-character beyond the remaining budget must NOT throw INVALID-ENCODING
         binary mid_cut_bin = strmul("é", 32768).toBinary().substr(0, 65535);
@@ -766,6 +790,120 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
             "Site 2 emoji+orphan cross-chunk: ends on complete emoji (no dangling 0xF0)");
         assertEq(op.getErrorBody(), convert_encoding(convert_encoding(op.getErrorBody(), "UTF-16"), "UTF-8"),
             "Site 2 emoji+orphan cross-chunk: resulting body is valid UTF-8");
+
+        # Site 2: split multi-byte character immediately following another non-ASCII character (2-, 3-, 4-byte)
+        foreach hash<auto> row in ((
+            {"name": "2-byte before split (cap-1)", "prev": "é", "pad": cap - 4, "exp_len": cap - 2},
+            {"name": "3-byte before split (cap-1)", "prev": "€", "pad": cap - 5, "exp_len": cap - 2},
+            {"name": "4-byte before split (cap-1)", "prev": "😀", "pad": cap - 6, "exp_len": cap - 2},
+            {"name": "4-byte before split (cap-2)", "prev": "😀", "pad": cap - 7, "exp_len": cap - 3},
+            {"name": "3-byte before split (cap-2)", "prev": "€", "pad": cap - 6, "exp_len": cap - 3},
+        )) {
+            op.resetErrorBody();
+            binary c1 = strmul("a", row.pad).toBinary() + row.prev.toBinary() + <f0>;
+            binary c2 = <9f9880>;
+            assertFalse(op.testCaptureErrorBody(c1),
+                sprintf("Site 2 %s: chunk 1 under cap returns False", row.name));
+            assertTrue(op.testCaptureErrorBody(c2),
+                sprintf("Site 2 %s: chunk 2 at cap returns True", row.name));
+            assertEq(row.exp_len, op.getErrorBody().size(),
+                sprintf("Site 2 %s: keeps full preceding non-ASCII char", row.name));
+            assertEq(row.prev, op.getErrorBody().substr(-1),
+                sprintf("Site 2 %s: ends with %s", row.name, row.prev));
+            assertEq(op.getErrorBody(), convert_encoding(convert_encoding(op.getErrorBody(), "UTF-16"), "UTF-8"),
+                sprintf("Site 2 %s: resulting body is valid UTF-8", row.name));
+        }
+    }
+
+    restClientIoByteLimitFuzzTest() {
+        # Extract the real UTF-8 byte-limit helpers verbatim from RestClientIo.qm so small caps (1..8)
+        # can be exhaustively byte-wise fuzzed against the reference longest-valid-UTF-8-prefix model.
+        *string rc_path = get_module_hash(){"RestClientIo"}.filename;
+        if (!rc_path || !is_readable(rc_path)) {
+            rc_path = get_script_dir() + "/../../../../qlib/RestClientIo.qm";
+        }
+        string rc_src = ReadOnlyFile::readTextFile(rc_path);
+        int start_idx = rc_src.find("int sub utf8_trailing_drop_bytes(");
+        assertTrue(start_idx >= 0, "found utf8_trailing_drop_bytes() in RestClientIo.qm");
+        int end_idx = rc_src.find("} # namespace RestClientIo", start_idx);
+        assertTrue(end_idx > start_idx, "found end of RestClientIo byte-limit helpers");
+        string helpers_src = rc_src.substr(start_idx, end_idx - start_idx);
+
+        Program fuzz_pgm(PO_NEW_STYLE);
+        fuzz_pgm.parse("%modern\n" + helpers_src + "\n"
+            "string sub feed_chunks(list<binary> chunks, int cap) {\n"
+            "    string buf = \"\";\n"
+            "    bool capped = False;\n"
+            "    foreach binary ch in (chunks) {\n"
+            "        if (capped) {\n"
+            "            break;\n"
+            "        }\n"
+            "        buf = append_to_byte_limit(buf, ch, cap, \\capped);\n"
+            "    }\n"
+            "    return buf;\n"
+            "}\n",
+            "RestClientIoByteLimitFuzz"
+        );
+
+        # Mixed 1-, 2-, 3-, and 4-byte UTF-8 inputs exercising every adjacent pair of sequence lengths
+        list<string> inputs = (
+            "a", "é", "€", "😀",
+            "ééééé", "€€€€", "😀😀😀",
+            "é😀", "€😀", "😀😀", "a€😀", "a😀😀",
+            "é€😀", "€é😀", "😀€é", "😀é€",
+            "aéa€a😀", "éa€a😀a", "€a😀aéa", "😀aéa€a",
+            "éé😀", "€€😀", "é€€😀", "aé€😀é",
+        );
+
+        int cases_checked = 0;
+        for (int cap = 1; cap <= 8; ++cap) {
+            foreach string s in (inputs) {
+                # Reference: longest valid UTF-8 prefix of s whose byte length <= cap
+                string expected = "";
+                for (int i = 0; i < s.length(); ++i) {
+                    string ch = s[i];
+                    if (expected.size() + ch.size() > cap) {
+                        break;
+                    }
+                    expected += ch;
+                }
+
+                binary b = s.toBinary();
+                # 1. Single-chunk feed
+                string res1 = fuzz_pgm.callFunction("feed_chunks", (b,), cap);
+                assertTrue(res1.size() <= cap, sprintf("cap=%d single %y size <= cap", cap, s));
+                assertEq(res1, convert_encoding(convert_encoding(res1, "UTF-16"), "UTF-8"),
+                    sprintf("cap=%d single %y valid UTF-8", cap, s));
+                assertEq(expected, res1, sprintf("cap=%d single %y longest valid prefix", cap, s));
+                ++cases_checked;
+
+                # 2. Every 2-chunk byte split
+                for (int split = 1; split < b.size(); ++split) {
+                    list<binary> chunks = (b.substr(0, split), b.substr(split));
+                    string res2 = fuzz_pgm.callFunction("feed_chunks", chunks, cap);
+                    assertTrue(res2.size() <= cap,
+                        sprintf("cap=%d split=%d %y size <= cap", cap, split, s));
+                    assertEq(res2, convert_encoding(convert_encoding(res2, "UTF-16"), "UTF-8"),
+                        sprintf("cap=%d split=%d %y valid UTF-8", cap, split, s));
+                    assertEq(expected, res2,
+                        sprintf("cap=%d split=%d %y longest valid prefix", cap, split, s));
+                    ++cases_checked;
+                }
+
+                # 3. 1-byte-at-a-time streaming feed
+                list<binary> byte_chunks = ();
+                for (int i = 0; i < b.size(); ++i) {
+                    byte_chunks += b.substr(i, 1);
+                }
+                string res_by1 = fuzz_pgm.callFunction("feed_chunks", byte_chunks, cap);
+                assertTrue(res_by1.size() <= cap, sprintf("cap=%d 1-byte %y size <= cap", cap, s));
+                assertEq(res_by1, convert_encoding(convert_encoding(res_by1, "UTF-16"), "UTF-8"),
+                    sprintf("cap=%d 1-byte %y valid UTF-8", cap, s));
+                assertEq(expected, res_by1, sprintf("cap=%d 1-byte %y longest valid prefix", cap, s));
+                ++cases_checked;
+            }
+        }
+        assertTrue(cases_checked > 1000, sprintf("checked %d deterministic byte-wise fuzz cases", cases_checked));
     }
 
     documentChunkerUtf8Test() {
@@ -824,9 +962,14 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
         # PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS where convert_encoding() is imported as a counting wrapper.
         # A per-chunk convert_encoding() inside chunkText()'s overflow loop (DocumentChunker.qc:163, mutant K9b)
         # or inside buildChunk() increments dc_conv_calls once per chunk instead of once per document.
-        string dc_src = ReadOnlyFile::readTextFile(
-            get_script_dir() + "/../../../../qlib/QoreTokenizerUtils/DocumentChunker.qc"
-        );
+        # Note: this resolves DocumentChunker.qc from the loaded QoreTokenizerUtils module path (falling back to
+        # the repo-relative path) and relies on DocumentChunker.qc being standalone (depending only on Tokenizer
+        # and standard functions); it specifically counts convert_encoding() calls.
+        *string qtu_mod = get_module_hash(){"QoreTokenizerUtils"}.filename;
+        string dc_path = (qtu_mod && is_readable(dirname(qtu_mod) + "/DocumentChunker.qc"))
+            ? dirname(qtu_mod) + "/DocumentChunker.qc"
+            : get_script_dir() + "/../../../../qlib/QoreTokenizerUtils/DocumentChunker.qc";
+        string dc_src = ReadOnlyFile::readTextFile(dc_path);
         Program probe_pgm(PO_NEW_STYLE | PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS | PO_NO_INHERIT_USER_CLASSES);
         probe_pgm.importFunction("counting_convert_encoding", "convert_encoding");
         probe_pgm.importFunction("sprintf");

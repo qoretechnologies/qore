@@ -8691,18 +8691,15 @@ string sub append_to_byte_limit(string buf, auto chunk, int max_bytes, *referenc
     # Reached or exceeded the cap: cut cleanly on a UTF-8 character boundary across the buf + part join
     capped = True;
     binary eb_bin = existing_size > 0 ? buf.toBinary() : binary();
-    # Include any trailing continuation bytes in buf plus their preceding lead byte (and at least 3 trailing bytes)
-    # so a complete multi-byte character followed by an orphan continuation byte in part does not lose its lead byte
+    # Include any trailing continuation bytes in buf plus their preceding lead byte so the window starts
+    # on a character boundary (a complete multi-byte character followed by an orphan continuation byte in part
+    # keeps its lead byte, while a lone lead byte does not pull in continuation bytes of the previous character)
     int tail_start = existing_size;
     while (tail_start > 0 && (eb_bin[tail_start - 1] & 0xC0) == 0x80) {
         --tail_start;
     }
     if (tail_start > 0) {
         --tail_start;
-    }
-    int min_tail_start = existing_size > 3 ? existing_size - 3 : 0;
-    if (tail_start > min_tail_start) {
-        tail_start = min_tail_start;
     }
     binary window = (tail_start < existing_size ? eb_bin.substr(tail_start) : binary()) + part;
     int drop = utf8_trailing_drop_bytes(window);
