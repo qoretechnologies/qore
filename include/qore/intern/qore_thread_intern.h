@@ -2707,14 +2707,32 @@ private:
 */
 class RuntimeConfig;
 
+//! The effective parse options of the context that created a call reference value
+/** See ResolvedCallReferenceNodeIntern::captureCreatorParseOptions().  A reference that module code creates while it
+    runs with the restrictions of a sandboxed caller runs with the domains that its module declares
+    (qore_relieve_module_declared_domains(), qore#8523): \c po has that relief, \c class_po does not.  The restriction
+    classes of an uncontrolled API are checked against \c class_po: a class that the module declares does not lift
+    the class that the caller imposes (qore#7832), also through a reference that the module hands out.
+*/
+struct QoreCallRefCreatorOptions {
+    //! the options that the functional domains of a call through the reference are checked against
+    QoreParseOptions po;
+    //! the options before the relief of \c po; the same as \c po if no relief applied
+    QoreParseOptions class_po;
+
+    DLLLOCAL bool operator==(const QoreCallRefCreatorOptions& o) const {
+        return po == o.po && class_po == o.class_po;
+    }
+};
+
 class QoreCallReferenceCallHelper {
 public:
     //! marks the next call on the thread of \a rc with the given arguments as the call of a call reference created
-    //! with \a creator_po
-    /** if \a creator_po is nullptr (a reference that its own code calls in place), nothing is marked
+    //! with \a creator
+    /** if \a creator is nullptr (a reference that its own code calls in place), nothing is marked
     */
     DLLLOCAL QoreCallReferenceCallHelper(RuntimeConfig& rc, const QoreListNode* args,
-            const QoreParseOptions* creator_po);
+            const QoreCallRefCreatorOptions* creator);
     DLLLOCAL ~QoreCallReferenceCallHelper();
 
     QoreCallReferenceCallHelper(const QoreCallReferenceCallHelper&) = delete;
@@ -2722,7 +2740,7 @@ public:
 
 private:
     RuntimeConfig* rc = nullptr;
-    const QoreParseOptions* old_po = nullptr;
+    const QoreCallRefCreatorOptions* old_creator = nullptr;
     const QoreListNode* old_args = nullptr;
 };
 
@@ -2745,7 +2763,7 @@ public:
 
 private:
     RuntimeConfig& rc;
-    const QoreParseOptions* saved_po;
+    const QoreCallRefCreatorOptions* saved_creator;
     const QoreListNode* saved_args;
     const QoreListNode* args;
 };

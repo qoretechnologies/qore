@@ -214,18 +214,35 @@ load_module("UncontrolledApiLibProgram");
             "ext-fixed": "uncontrolled_lib_ext_value",
             "ext-call-function": "uncontrolled_lib_ext_call_function",
         };
+        # the functions of the modules that return a call reference that the module's code creates
+        hash<string, string> refs = {
+            "ext-decl-ref": "uncontrolled_lib_ext_decl_probe_ref",
+            "ext-ref": "uncontrolled_lib_ext_probe_ref",
+        };
         try {
             decl_sandboxed.parse("%modern\n%requires UncontrolledApiLibExtDecl\n%requires UncontrolledApiLibExt\n"
                 "auto sub run(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }\n"
                 + (foldl $1 + $2, (map sprintf("auto sub t_%s() { return run(\\%s()); }\n", replace($1.key, "-", "_"),
-                    $1.value), calls.pairIterator())), "uncontrolled-api-lib-ext-decl-sandboxed");
+                    $1.value), calls.pairIterator()))
+                + (foldl $1 + $2, (map sprintf("code sub r_%s(object o) { return %s(o); }\n", replace($1.key, "-", "_"),
+                    $1.value), refs.pairIterator())), "uncontrolled-api-lib-ext-decl-sandboxed");
             foreach hash<auto> c in (calls.pairIterator()) {
                 printf("first-load|library-module-%s-sandboxed-%s|%y\n", c.key, sb, run(auto sub () {
                     return decl_sandboxed.callFunction("t_" + replace(c.key, "-", "_"));
                 }));
             }
+            # a call reference that the module's code creates for the sandboxed caller to a method of a probe that
+            # the host lends, called by the host afterwards: checked against the restrictions of the code that created
+            # it, whose class the declaration of the module does not lift (qore#7832)
+            UncontrolledProbe::Probe lent_probe();
+            foreach string key in (keys refs) {
+                printf("first-load|library-module-%s-sandboxed-%s|%y\n", key, sb, run(auto sub () {
+                    code c = decl_sandboxed.callFunction("r_" + replace(key, "-", "_"), lent_probe);
+                    return c();
+                }));
+            }
         } catch (hash<ExceptionInfo> ex) {
-            foreach string key in (keys calls) {
+            foreach string key in (keys calls + keys refs) {
                 printf("first-load|library-module-%s-sandboxed-%s|%y\n", key, sb, ex.err);
             }
         }

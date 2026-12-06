@@ -48,6 +48,7 @@
  * nullptr gracefully or fall back to TLS-based lookups when needed.
  */
 class ExceptionSink;
+struct QoreCallRefCreatorOptions;
 
 class RuntimeConfig::Impl {
 public:
@@ -68,7 +69,7 @@ public:
 
     //! the effective parse options of the context that created a call reference whose call is pending on the
     //! thread, or nullptr (see QoreCallReferenceCallHelper)
-    const QoreParseOptions* call_ref_po = nullptr;
+    const QoreCallRefCreatorOptions* call_ref_creator = nullptr;
     //! the arguments of the pending call of a call reference
     const QoreListNode* call_ref_args = nullptr;
 
@@ -190,16 +191,17 @@ public:
     @return the effective parse options of the context that created the call reference, or nullptr if the call is not
     the reference's call
 */
-DLLLOCAL inline const QoreParseOptions* rc_take_call_reference_call(RuntimeConfig& rc, const QoreListNode* args) {
+DLLLOCAL inline const QoreCallRefCreatorOptions* rc_take_call_reference_call(RuntimeConfig& rc,
+        const QoreListNode* args) {
     RuntimeConfig::Impl& i = RuntimeConfigCallRefAccess::impl(rc);
-    const QoreParseOptions* po = i.call_ref_po;
-    if (!po) {
+    const QoreCallRefCreatorOptions* creator = i.call_ref_creator;
+    if (!creator) {
         return nullptr;
     }
     const QoreListNode* marked_args = i.call_ref_args;
-    i.call_ref_po = nullptr;
+    i.call_ref_creator = nullptr;
     i.call_ref_args = nullptr;
-    return marked_args == args ? po : nullptr;
+    return marked_args == args ? creator : nullptr;
 }
 
 /**

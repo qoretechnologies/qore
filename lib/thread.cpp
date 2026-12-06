@@ -18046,22 +18046,22 @@ QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, c
 }
 
 QoreCallReferenceCallHelper::QoreCallReferenceCallHelper(RuntimeConfig& n_rc, const QoreListNode* args,
-        const QoreParseOptions* creator_po) {
-    if (!creator_po) {
+        const QoreCallRefCreatorOptions* creator) {
+    if (!creator) {
         return;
     }
     rc = &n_rc;
     RuntimeConfig::Impl& i = RuntimeConfigCallRefAccess::impl(n_rc);
-    old_po = i.call_ref_po;
+    old_creator = i.call_ref_creator;
     old_args = i.call_ref_args;
-    i.call_ref_po = creator_po;
+    i.call_ref_creator = creator;
     i.call_ref_args = args;
 }
 
 QoreCallReferenceCallHelper::~QoreCallReferenceCallHelper() {
     if (rc) {
         RuntimeConfig::Impl& i = RuntimeConfigCallRefAccess::impl(*rc);
-        i.call_ref_po = old_po;
+        i.call_ref_creator = old_creator;
         i.call_ref_args = old_args;
     }
 }
@@ -18069,21 +18069,21 @@ QoreCallReferenceCallHelper::~QoreCallReferenceCallHelper() {
 QoreCallReferenceArgEvalHelper::QoreCallReferenceArgEvalHelper(RuntimeConfig& rc, const QoreListNode* args)
         : rc(rc), args(args) {
     RuntimeConfig::Impl& i = RuntimeConfigCallRefAccess::impl(rc);
-    saved_po = i.call_ref_po;
+    saved_creator = i.call_ref_creator;
     saved_args = i.call_ref_args;
-    i.call_ref_po = nullptr;
+    i.call_ref_creator = nullptr;
     i.call_ref_args = nullptr;
 }
 
 QoreCallReferenceArgEvalHelper::~QoreCallReferenceArgEvalHelper() {
     RuntimeConfig::Impl& i = RuntimeConfigCallRefAccess::impl(rc);
-    i.call_ref_po = saved_po;
+    i.call_ref_creator = saved_creator;
     i.call_ref_args = saved_args;
 }
 
 void QoreCallReferenceArgEvalHelper::evaluated(const QoreListNode* evaluated_args) {
     // the call is made with the evaluated arguments
-    if (saved_po && saved_args == args) {
+    if (saved_creator && saved_args == args) {
         saved_args = evaluated_args;
     }
 }

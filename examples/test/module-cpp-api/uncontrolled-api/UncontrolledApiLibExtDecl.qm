@@ -35,3 +35,10 @@ public auto sub uncontrolled_lib_ext_decl_value() {
 public auto sub uncontrolled_lib_ext_decl_call_function() {
     return call_function("UncontrolledProbe::call");
 }
+
+#! returns a call reference to the uncontrolled API method of a probe that the caller lends, which the module's code
+#! creates: a call of the reference that the caller makes later is checked against the restriction classes of the
+#! code that created it (qore#7832)
+public code sub uncontrolled_lib_ext_decl_probe_ref(object o) {
+    return \o.value();
+}

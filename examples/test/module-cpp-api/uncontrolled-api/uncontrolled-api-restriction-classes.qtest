@@ -629,6 +629,17 @@ auto sub added() { return run(auto sub () { object o = make(); return o.added();
         assertEq("\"INVALID-FUNCTION-ACCESS\"",
             res."first-load"."library-module-ext-decl-call-function-sandboxed-trusting",
             mode + ": the class that the caller imposes refuses the uncontrolled API that the declaring module calls");
+        # a call reference that the declaring module's code creates for the sandboxed caller and the host calls: the
+        # reference records the class that its creator's caller imposes; the module's declaration does not lift it
+        foreach string sb in (("trusting", "refusing")) {
+            assertEq(res."first-load"{"library-module-ext-ref-sandboxed-" + sb},
+                res."first-load"{"library-module-ext-decl-ref-sandboxed-" + sb},
+                mode + ": " + sb + " sandbox, call reference: a declared restriction class does not lift the "
+                "caller's");
+        }
+        assertEq("\"INVALID-FUNCTION-ACCESS\"", res."first-load"."library-module-ext-decl-ref-sandboxed-trusting",
+            mode + ": the class that the creator's caller imposes refuses the uncontrolled API that a call reference "
+            "of the declaring module calls");
         assertEq(res."first-load"."undeclared-module-baseline", res."first-load"."undeclared-module-class",
             mode + ": an undeclared library module loaded first by a PO_NO_NETWORK loader is treated as by a "
             "PO_NO_UNCONTROLLED_APIS loader");
