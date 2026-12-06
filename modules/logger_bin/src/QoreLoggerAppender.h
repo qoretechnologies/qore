@@ -32,6 +32,8 @@
 
 #define _QORE_MODULE_LOGGER_LOGGERAPPENDER_H
 
+#include "qore_logger.h"
+
 class QoreLoggerStoreMark;
 class QoreLoggerAppenderQueue;
 
@@ -108,10 +110,10 @@ public:
     DLLLOCAL void destructor(ExceptionSink* xsink);
 
     //! Returns the Qore values that the private data holds, for the value-aware registration checks (qore#7848)
-    /** The lock is only tried: if it is held (also by the current thread, which can run Qore code with it held), the
-        values cannot be read safely now and nullptr is returned, so that the object is refused (fails closed)
+    /** Takes the lock of the fields that it reads (values_m), which no thread holds for long, and not the lock of the
+        setters, which can be held while Qore code runs: the values are read whatever that code does (qore#8061)
 
-        @return a new list of the values (referenced), or nullptr if they cannot be read now
+        @return a new list of the values (referenced), or nullptr if it cannot be made (no memory)
     */
     DLLLOCAL QoreListNode* getValuesForCheck();
 
@@ -133,10 +135,22 @@ protected:
     // Read-write lock
     QoreRWLock lock;
 
+    //! The lock of the fields that the visitor of the registration walks reads: \c filters, \c queue and the layout
+    //! of a subclass (qore#8061)
+    /** Innermost: a setter, which holds \c lock, takes it only to change those fields, after it wrote the internal
+        member that holds the new value (which marks the value if the appender is registered); it calls no Qore code,
+        frees nothing that runs code, takes no other lock and raises no exception with it held.  getValuesForCheck()
+        takes it alone, so it waits only for such a change
+    */
+    mutable QoreThreadLock values_m;
+
 #ifdef DEBUG
 public:
-    //! Runs \a code with the lock that the visitor of the registration walks try-locks held for writing (tests,
-    //! qore#7882)
+    //! Makes getValuesForCheck() say that the values cannot be read now (tests, qore#8061)
+    QoreLoggerDbgValuesBusy dbg_values_busy;
+
+    //! Runs \a code with the lock that the setters take held for writing; the visitor of the registration walks does
+    //! not wait for it (tests, qore#7882, qore#8061)
     DLLLOCAL void dbgWithLock(const ResolvedCallReferenceNode* code, ExceptionSink* xsink) {
         QoreAutoRWWriteLocker awl(lock);
         code->execValue(nullptr, xsink).discard(xsink);
@@ -174,7 +188,8 @@ protected:
     DLLLOCAL virtual void takeRefsLocked() {
     }
 
-    //! Adds the Qore values that a subclass's private data holds to the list; called with the lock held (qore#7848)
+    //! Adds the Qore values that a subclass's private data holds to the list; called with values_m held (qore#7848,
+    //! qore#8061)
     DLLLOCAL virtual void addValuesForCheckLocked(QoreListNode& l) const {
     }
 

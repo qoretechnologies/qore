@@ -82,7 +82,11 @@ void QoreLoggerAppenderWithLayout::setLayoutLocked(ExceptionSink* xsink, const Q
     if (self->setMemberValue("layout", QC_LOGGERAPPENDERWITHLAYOUT, layout->objectRefSelf(), xsink)) {
         return;
     }
-    this->layout = const_cast<QoreObject*>(layout);
+    {
+        // the field that the visitor of the registration walks reads (qore#8061)
+        AutoLocker al(values_m);
+        this->layout = const_cast<QoreObject*>(layout);
+    }
     if (llp) {
         llp->deref(xsink);
     }
@@ -101,17 +105,23 @@ QoreObject* QoreLoggerAppenderWithLayout::getLayout() {
 QoreValue QoreLoggerAppenderWithLayout::serializeImpl(ExceptionSink* xsink, const QoreObject* event,
         QoreLoggerEvent* e) {
     ReferenceHolder<QoreObject> layout(xsink);
+    // the private data of a pattern layout, read with the layout: setLayout() can change both meanwhile
+    ReferenceHolder<QoreLoggerLayoutPattern> lp(xsink);
     {
         QoreAutoRWReadLocker awl(lock);
         assert(this->layout);
         layout = this->layout->objectRefSelf();
+        if (e && llp) {
+            llp->ref();
+            lp = llp;
+        }
     }
     // the layout formats the event for the appender: an appender of the host keeps its fields whatever code logs
     // through it, and an appender whose layout code restricted from external information set gets none of them
     // (qore#7586)
     QoreLoggerAppenderFormatHelper appender_format_helper(host_info);
-    if (e && llp) {
-        return llp->format(xsink, event, event, e);
+    if (lp) {
+        return lp->format(xsink, event, event, e);
     }
     ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
     args->push(event->objectRefSelf(), xsink);

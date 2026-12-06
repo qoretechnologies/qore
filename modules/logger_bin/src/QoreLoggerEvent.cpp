@@ -85,8 +85,11 @@ QoreObject* QoreLoggerEvent::getLevel(ExceptionSink* xsink) {
             if (self->setMemberValue("level", QC_LOGGEREVENT, holder->objectRefSelf(), xsink)) {
                 return nullptr;
             }
+            // the field that the visitor of the registration walks reads (qore#8061)
+            AutoLocker al2(values_m);
             level = *holder;
         } else {
+            AutoLocker al2(values_m);
             level = holder.release();
         }
     }
@@ -253,13 +256,15 @@ QoreListNode* QoreLoggerEvent::getValuesForCheck() {
     // the location is held only here; the logger, level, arguments and throwable are the internal members too
     // (qore#7848)
     try {
-        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
-        if (m0.trylock()) {
-            // another thread holds the lock: the walk says that the change can be made again (qore#7882)
-            qore_private_data_values_busy();
+#ifdef DEBUG
+        if (dbg_values_busy.busy()) {
             return nullptr;
         }
-        ON_BLOCK_EXIT_OBJ(m0, &QoreThreadLock::unlock);
+#endif
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
+        // the lock of the field that changes, which no thread holds for long: m0, which can be held while Qore code
+        // runs, is not taken, so that the values are read whatever that code does (qore#8061)
+        AutoLocker al(values_m);
         if (logger) {
             rv->push(logger->objectRefSelf(), nullptr);
         }

@@ -35,6 +35,8 @@
 
 #include "qore/Qore.h"
 
+#include <atomic>
+
 #ifndef HOSTNAMEBUFSIZE
 #define HOSTNAMEBUFSIZE 512
 #endif
@@ -93,5 +95,35 @@ private:
     bool was_registered = false;
     bool started = false;
 };
+
+#ifdef DEBUG
+//! Makes the visitor of the private data of a logger class say that its values cannot be read now while code runs
+//! (dbg_logger_values_busy(), tests of the registration walks, qore#8061)
+/** The visitors of the logger classes wait for the lock of the fields that they read, which no thread holds for long,
+    and so never say that themselves: this gives the tests a visitor that does, as qore_private_data_values_busy()
+    describes
+*/
+class QoreLoggerDbgValuesBusy {
+public:
+    //! runs \a code; while it runs, busy() returns true
+    DLLLOCAL void run(const ResolvedCallReferenceNode* code, ExceptionSink* xsink) {
+        ++count;
+        ON_BLOCK_EXIT([this] () { --count; });
+        code->execValue(nullptr, xsink).discard(xsink);
+    }
+
+    //! returns true while run() runs code; the visitor then returns nullptr
+    DLLLOCAL bool busy() {
+        if (count.load()) {
+            qore_private_data_values_busy();
+            return true;
+        }
+        return false;
+    }
+
+private:
+    std::atomic<int> count{0};
+};
+#endif
 
 #endif

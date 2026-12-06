@@ -32,6 +32,8 @@
 
 #define _QORE_MODULE_LOGGER_LOGGERPATTERN_H
 
+#include "qore_logger.h"
+
 #include <regex>
 
 //! Escape char
@@ -54,10 +56,9 @@ class QoreLoggerEvent;
 class QoreLoggerPattern : public AbstractPrivateData {
 public:
     //! Returns the Qore values that the private data holds, for the value-aware registration checks (qore#7848)
-    /** The lock is only tried: if it is held (also by the current thread, which can run Qore code with it held), the
-        values cannot be read safely now and nullptr is returned, so that the object is refused (fails closed)
+    /** Takes the lock of the pattern (m), which no thread holds for long (qore#8061)
 
-        @return a new list of the values (referenced), or nullptr if they cannot be read now
+        @return a new list of the values (referenced), or nullptr if it cannot be made (no memory)
     */
     DLLLOCAL QoreListNode* getValuesForCheck();
 
@@ -80,11 +81,23 @@ public:
     }
 
     DLLLOCAL QoreStringNode* getPattern() const {
-        return origPattern ? origPattern->stringRefSelf() : new QoreStringNode();
+        {
+            AutoLocker al(m);
+            if (origPattern) {
+                return origPattern->stringRefSelf();
+            }
+        }
+        return new QoreStringNode();
     }
 
     DLLLOCAL QoreListNode* getParsedPattern() const {
-        return parsedPattern ? parsedPattern->listRefSelf() : new QoreListNode(autoTypeInfo);
+        {
+            AutoLocker al(m);
+            if (parsedPattern) {
+                return parsedPattern->listRefSelf();
+            }
+        }
+        return new QoreListNode(autoTypeInfo);
     }
 
     DLLLOCAL QoreStringNode* format(const QoreValue data, const QoreLoggerLayoutPattern* llp, ExceptionSink* xsink)
@@ -97,16 +110,18 @@ protected:
     //! parsed pattern; list elements may be strings or hashes
     QoreListNode* parsedPattern = nullptr;
 
-    //! Atomicity lock
+    //! The lock of the pattern: \c parsedPattern and \c origPattern, which the visitor of the registration walks
+    //! reads (qore#8061)
+    /** Innermost: taken only to change or reference them; no Qore code runs, nothing is freed and no other lock is
+        taken with it held.  format() formats the pattern that it references when it starts, so that code that it calls
+        (a resolveField() override) can set the pattern meanwhile
+    */
     mutable QoreThreadLock m;
 
 #ifdef DEBUG
 public:
-    //! Runs \a code with the lock that the visitor of the registration walks try-locks held (tests, qore#7882)
-    DLLLOCAL void dbgWithLock(const ResolvedCallReferenceNode* code, ExceptionSink* xsink) {
-        AutoLocker al(m);
-        code->execValue(nullptr, xsink).discard(xsink);
-    }
+    //! Makes getValuesForCheck() say that the values cannot be read now (tests, qore#8061)
+    QoreLoggerDbgValuesBusy dbg_values_busy;
 protected:
 #endif
 

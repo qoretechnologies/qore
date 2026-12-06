@@ -129,7 +129,11 @@ void QoreLoggerAppender::setQueueLocked(ExceptionSink* xsink, const QoreObject* 
         qqueue->deref(xsink);
         qqueue = nullptr;
     }
-    this->queue = const_cast<QoreObject*>(queue);
+    {
+        // the field that the visitor of the registration walks reads (qore#8061)
+        AutoLocker al(values_m);
+        this->queue = const_cast<QoreObject*>(queue);
+    }
     if (queue) {
         qqueue = holder.release();
     }
@@ -254,6 +258,8 @@ int QoreLoggerAppender::setFiltersLocked(ExceptionSink* xsink, QoreListNode* l,
     if (self->setMemberValue("filters", QC_LOGGERAPPENDER, l, xsink)) {
         return -1;
     }
+    // the field that the visitor of the registration walks reads (qore#8061)
+    AutoLocker al(values_m);
     filters = l;
     return 0;
 }
@@ -325,6 +331,8 @@ void QoreLoggerAppender::removeAllFilters(ExceptionSink* xsink) {
         if (self->setMemberValue("filters", QC_LOGGERAPPENDER, QoreValue(), xsink)) {
             return;
         }
+        // the field that the visitor of the registration walks reads (qore#8061)
+        AutoLocker al(values_m);
         filters = nullptr;
     }
 }
@@ -538,13 +546,15 @@ void QoreLoggerAppender::setupMethods() {
 QoreListNode* QoreLoggerAppender::getValuesForCheck() {
     // the filters, queue and layout are the internal members too, which the check also walks (qore#7848)
     try {
-        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
-        if (lock.tryrdlock()) {
-            // another thread holds the lock: the walk says that the change can be made again (qore#7882)
-            qore_private_data_values_busy();
+#ifdef DEBUG
+        if (dbg_values_busy.busy()) {
             return nullptr;
         }
-        ON_BLOCK_EXIT_OBJ(lock, &QoreRWLock::unlock);
+#endif
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
+        // the lock of the fields that are read, which no thread holds for long: the setters' lock, which can be held
+        // while Qore code runs, is not taken, so that the values are read whatever that code does (qore#8061)
+        AutoLocker al(values_m);
         if (filters) {
             rv->push(filters->refSelf(), nullptr);
         }

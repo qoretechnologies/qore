@@ -361,7 +361,7 @@ int sub decision_of(code c) {
         addModeCases("the event queue of a file registered meanwhile", \fileRegisteredMeanwhileTest());
         addModeCases("the removal of the event queue of a file registered meanwhile",
             \fileRemoveRegisteredMeanwhileTest());
-        addTestCase("a logger whose lock another thread holds", \loggerBusyTest());
+        addTestCase("a logger whose values cannot be read now, or whose lock Qore code holds", \loggerBusyTest());
         addTestCase("an object that holds nothing that the walk reads", \fastPathTest());
         addModeCases("a governed assignment of a member of an object that a failed store marked",
             \pendingMemberAssignTest());
@@ -935,13 +935,43 @@ int sub decision_of(code c) {
         assertTrue(q.size() > 0, "the events of the file are queued");
     }
 
-    #! checks that a host store of \a o is refused while another thread holds the lock that its visitor try-locks,
-    #! and is made once it is released
+    #! checks that a host store of \a o is refused while the visitor of \a o says that its values cannot be read now,
+    #! and is made once it does not
     private loggerBusyCheck(string name, object o) {
         HostHolder h();
         h.v = 1;
         set_app_registry(key("logger-busy-" + name), h);
         *hash<ExceptionInfo> err;
+        call_function("Qore::Logger::dbg_logger_values_busy", o, sub () {
+            try {
+                h.v = o;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+        });
+        assertEq("SANDBOX-REGISTRATION-ERROR", err.err, name + ": refused");
+        assertRegex("busy.*" + name + ".*can be made again", err.desc, name);
+        assertEq(1, h.v, name + ": the store was not made");
+        # once the visitor reads the values, the store is made
+        h.v = o;
+        assertTrue(h.v == o, name + ": made");
+        assertTrue(SandboxManager::isRegisteredObject(o), name);
+    }
+
+    #! checks that host stores of \a o are made while the lock that the setters of \a o take is held, by another thread
+    #! and by the current one, and that the values that \a o holds (\a held) are marked (qore#8061)
+    /** The visitor of \a o waits only for the lock of the fields that it reads, which no thread holds while Qore code
+        runs
+    */
+    private loggerLockedCheck(string name, object o, list<object> held) {
+        HostHolder h();
+        h.v = 1;
+        set_app_registry(key("logger-locked-" + name), h);
+        HostHolder h2();
+        h2.v = 1;
+        set_app_registry(key("logger-locked-self-" + name), h2);
+        *hash<ExceptionInfo> err;
+        *hash<ExceptionInfo> err2;
         call_function("Qore::Logger::dbg_logger_with_lock", o, sub () {
             runInThread(sub () {
                 try {
@@ -950,19 +980,25 @@ int sub decision_of(code c) {
                     err = ex;
                 }
             });
+            try {
+                h2.v = o;
+            } catch (hash<ExceptionInfo> ex) {
+                err2 = ex;
+            }
         });
-        assertEq("SANDBOX-REGISTRATION-ERROR", err.err, name + ": refused");
-        assertRegex("busy.*" + name + ".*can be made again", err.desc, name);
-        assertEq(1, h.v, name + ": the store was not made");
-        # once the lock is released, the store is made
-        h.v = o;
-        assertTrue(h.v == o, name + ": made");
+        assertNothing(err, name + ": made by another thread");
+        assertNothing(err2, name + ": made by the thread that holds the lock");
+        assertTrue(h.v == o, name + ": stored");
+        assertTrue(h2.v == o, name + ": stored by the thread that holds the lock");
         assertTrue(SandboxManager::isRegisteredObject(o), name);
+        foreach object v in (held) {
+            assertTrue(SandboxManager::isRegisteredObject(v), name + ": " + v.className() + " marked");
+        }
     }
 
     loggerBusyTest() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
-            testSkip("the logger lock hook is only available in debug builds");
+            testSkip("the logger lock hooks are only available in debug builds");
         }
         loggerBusyCheck("Logger", new Logger("busy"));
         # the appender is not opened: no file is written
@@ -971,6 +1007,39 @@ int sub decision_of(code c) {
         loggerBusyCheck("LoggerLayoutPattern", new LoggerLayoutPattern("%m"));
         loggerBusyCheck("LoggerEvent", new LoggerEvent("fqcn", "category", LoggerLevel::getLevel("INFO"),
             "message"));
+
+        # a logger with a parent and an appender, whose layout and queue are marked through it
+        {
+            Logger parent("locked-parent");
+            LoggerLayoutPattern lp("%m");
+            LoggerAppenderQueue aq();
+            # the appender is not opened: no file is written
+            LoggerAppenderFile app("locked", lp, "/dev/null");
+            app.setQueue(aq);
+            Logger lg("locked");
+            lg.setParent(parent);
+            lg.addAppender(app);
+            loggerLockedCheck("Logger", lg, (parent, app, lp, aq));
+        }
+        # an appender with a layout and a queue
+        {
+            LoggerLayoutPattern lp("%m");
+            LoggerAppenderQueue aq();
+            LoggerAppenderFile app("locked", lp, "/dev/null");
+            app.setQueue(aq);
+            loggerLockedCheck("LoggerAppenderFile", app, (lp, aq));
+        }
+        # an event with its level object made (the field that changes after the event is made; a LoggerLevel holds no
+        # values, so the walk does not mark it) and an object in its arguments
+        {
+            HostBox arg();
+            LoggerEvent ev("fqcn", "category", LoggerLevel::getLevel("INFO"), "message %y", (arg,));
+            assertEq("INFO", ev.getLevel().getStr());
+            loggerLockedCheck("LoggerEvent", ev, (arg,));
+        }
+        # a pattern has no lock that Qore code runs with
+        assertThrows("DEBUG-ERROR", \call_function(), ("Qore::Logger::dbg_logger_with_lock",
+            new LoggerLayoutPattern("%m"), sub () {}));
     }
 
     fastPathTest() {
@@ -982,10 +1051,10 @@ int sub decision_of(code c) {
         set_app_registry(key("fast-path"), h);
         Queue q();
         Logger lg("fast-path");
-        # the host store fails for the logger, whose lock another thread holds; the queue, which holds nothing that the
+        # the host store fails for the logger, whose values cannot be read now; the queue, which holds nothing that the
         # walk reads, was marked done at once, and the logger stays pending
         *hash<ExceptionInfo> err;
-        call_function("Qore::Logger::dbg_logger_with_lock", lg, sub () {
+        call_function("Qore::Logger::dbg_logger_values_busy", lg, sub () {
             runInThread(sub () {
                 try {
                     h.v = (q, lg);
@@ -1022,7 +1091,7 @@ int sub decision_of(code c) {
             p.callFunction("keep", "hobj", hobj);
             # the host store fails for the logger, read first; hobj is left marked and unread (pending)
             *hash<ExceptionInfo> err;
-            call_function("Qore::Logger::dbg_logger_with_lock", lg, sub () {
+            call_function("Qore::Logger::dbg_logger_values_busy", lg, sub () {
                 runInThread(sub () {
                     try {
                         h.v = (hobj, lg);
@@ -1058,7 +1127,7 @@ int sub decision_of(code c) {
         p.callFunction("keep", "hobj", hobj);
         # the host store fails for the logger, read first; hobj is left marked and unread (pending)
         *hash<ExceptionInfo> err;
-        call_function("Qore::Logger::dbg_logger_with_lock", lg, sub () {
+        call_function("Qore::Logger::dbg_logger_values_busy", lg, sub () {
             runInThread(sub () {
                 try {
                     h.v = (hobj, lg);
@@ -1077,14 +1146,14 @@ int sub decision_of(code c) {
     }
 
     #! makes \a hobj registered with its contents still to be read: a store of host code that reaches it fails for a
-    #! logger whose lock another thread holds
+    #! logger whose values cannot be read now
     private makePending(object hobj, string name) {
         HostHolder h();
         h.v = 1;
         set_app_registry(key(name), h);
         Logger lg(name);
         *hash<ExceptionInfo> err;
-        call_function("Qore::Logger::dbg_logger_with_lock", lg, sub () {
+        call_function("Qore::Logger::dbg_logger_values_busy", lg, sub () {
             runInThread(sub () {
                 try {
                     h.v = (hobj, lg);
@@ -1232,7 +1301,7 @@ int sub decision_of(code c) {
         Logger lg("pending-tenant-object");
         # the host store fails for the logger; hobj and the tenant's object that it holds are left marked and pending
         *hash<ExceptionInfo> err;
-        call_function("Qore::Logger::dbg_logger_with_lock", lg, sub () {
+        call_function("Qore::Logger::dbg_logger_values_busy", lg, sub () {
             runInThread(sub () {
                 try {
                     h.v = (hobj, lg);
@@ -1354,7 +1423,7 @@ int sub decision_of(code c) {
         p.callFunction("keep", "hobj", hobj);
         # the host store fails for the logger, read first; hobj is left marked and unread (pending)
         *hash<ExceptionInfo> err;
-        call_function("Qore::Logger::dbg_logger_with_lock", lg, sub () {
+        call_function("Qore::Logger::dbg_logger_values_busy", lg, sub () {
             runInThread(sub () {
                 try {
                     h.v = (hobj, lg);
@@ -1378,7 +1447,7 @@ int sub decision_of(code c) {
             p.callFunction("keep", "c2", c);
             cyc_holder = c;
             *hash<ExceptionInfo> err2;
-            call_function("Qore::Logger::dbg_logger_with_lock", lg, sub () {
+            call_function("Qore::Logger::dbg_logger_values_busy", lg, sub () {
                 runInThread(sub () {
                     try {
                         h.v = (c, lg);

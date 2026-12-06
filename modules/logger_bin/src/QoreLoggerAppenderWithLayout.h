@@ -54,7 +54,7 @@ protected:
     DLLLOCAL void setLayoutLocked(ExceptionSink* xsink, const QoreObject* layout,
             ReferenceHolder<QoreLoggerLayoutPattern>& new_llp, ReferenceHolder<QoreObject>& displaced);
 
-    //! Adds the layout; called with the lock held (qore#7848)
+    //! Adds the layout; called with values_m held (qore#7848, qore#8061)
     DLLLOCAL virtual void addValuesForCheckLocked(QoreListNode& l) const override {
         if (layout) {
             l.push(layout->objectRefSelf(), nullptr);
