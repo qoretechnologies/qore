@@ -1,0 +1,119 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class FileLocationHandlerEnvFilterTest
+
+#! Tests the connection filter of the QORE_FILE_LOCATION_CONNECTIONS environment variable
+/** The environment is read in a child process, which gets the variable when it starts: ENV is a copy of the
+    environment of the process when it started
+*/
+public class FileLocationHandlerEnvFilterTest inherits QUnit::Test {
+    constructor() : Test("FileLocationHandler environment connection filter", "1.0") {
+        addTestCase("a sandboxed first caller", \sandboxedTest());
+        addTestCase("a trusted governed first caller", \trustedGovernedTest());
+        addTestCase("a trusted first caller", \trustedTest());
+        addTestCase("a list with no connection names", \emptyListTest());
+        addTestCase("a filter set in code", \replacedTest());
+        set_return_value(main());
+    }
+
+    #! qore#8808: the filter of the environment records no sandbox of the caller that initialized it
+    sandboxedTest() {
+        governedTest("sandboxed");
+    }
+
+    trustedGovernedTest() {
+        governedTest("trusted-governed");
+    }
+
+    trustedTest() {
+        hash<string, bool> rv = runChild("trusted", "conn-a" + PathSep + "conn-b");
+        assertHostFilter(rv, "host-");
+    }
+
+    emptyListTest() {
+        hash<string, bool> rv = runChild("trusted", PathSep + " " + PathSep);
+        assertFalse(rv."host-a", "a list with no names allows no connection");
+        assertFalse(rv."host-c");
+        assertTrue(rv."host-getter");
+        assertFalse(rv."host-getter-a");
+        assertTrue(rv."host-getter-clean");
+    }
+
+    replacedTest() {
+        hash<string, bool> rv = runChild("replaced", "conn-a");
+        assertHostFilter(rv, "env-");
+        # the filter set in code replaces the list
+        assertTrue(rv."set-a");
+        assertFalse(rv."set-a-write");
+        assertTrue(rv."set-c");
+        assertTrue(rv."set-getter");
+        assertTrue(rv."set-getter-c");
+        # with no filter, every connection is allowed: the list of the environment is not used again
+        assertTrue(rv."removed-a");
+        assertTrue(rv."removed-c");
+        assertFalse(rv."removed-getter");
+    }
+
+    #! Checks the results of a run whose first caller was code that a sandbox governs
+    private governedTest(string mode) {
+        hash<string, bool> rv = runChild(mode, "conn-a" + PathSep + "conn-b");
+        assertTrue(rv."tenant-a", "the tenant gets the filter of the environment");
+        assertFalse(rv."tenant-c", "the tenant gets the filter of the environment");
+        assertHostFilter(rv, "host-");
+    }
+
+    #! Checks that the host's code sees the filter of the list "conn-a:conn-b"
+    private assertHostFilter(hash<string, bool> rv, string prefix) {
+        assertTrue(rv{prefix + "a"});
+        assertTrue(rv{prefix + "a-write"});
+        assertFalse(rv{prefix + "c"});
+        assertTrue(rv{prefix + "getter"});
+        assertTrue(rv{prefix + "getter-a"});
+        assertFalse(rv{prefix + "getter-c"});
+        assertTrue(rv{prefix + "getter-clean"}, "the filter records no caller's sandbox");
+    }
+
+    #! Runs the child script with the given list of connections in the environment and returns its results
+    private hash<string, bool> runChild(string mode, string connections) {
+        *string previous = getenv("QORE_FILE_LOCATION_CONNECTIONS");
+        on_exit {
+            if (exists previous) {
+                setenv("QORE_FILE_LOCATION_CONNECTIONS", previous);
+            } else {
+                unsetenv("QORE_FILE_LOCATION_CONNECTIONS");
+            }
+        }
+        setenv("QORE_FILE_LOCATION_CONNECTIONS", connections);
+
+        list<string> args = (TestInterpreter::qore_interpreter(),)
+            + TestInterpreter::interpreter_options(get_script_path())
+            + (get_script_dir() + DirSep + "FileLocationHandlerEnvFilterChild.q", mode);
+        string cmd = (foldl $1 + " " + $2, (map shellQuote($1), args)) + " 2>&1";
+        int rc;
+        string output = backquote(cmd, \rc);
+        assertEq(0, rc, output);
+        hash<string, bool> rv = {};
+        foreach string line in (output.split("\n")) {
+            if (*list<*string> m = (line =~ x/^([a-z-]+)=(True|False)$/)) {
+                rv{m[0]} = m[1] == "True";
+            } else if (line.val()) {
+                fail(sprintf("unexpected output from the child: %y", line));
+            }
+        }
+        return rv;
+    }
+
+    #! Returns a string quoted for the shell
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+}
