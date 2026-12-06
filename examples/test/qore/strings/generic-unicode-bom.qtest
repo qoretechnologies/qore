@@ -332,14 +332,15 @@ class GenericUnicodeBomTest inherits QUnit::Test {
     }
 
     #! text read from a file after its start that starts with U+FEFF or U+FFFE keeps it as a character
-    /** File::readLine() does not resolve a byte order mark at the start of the file (qore#8689), so files without
-        one and with a big-endian one, the byte order of the generic encoding, are read
+    /** A byte order mark at the start of the file gives the byte order of the text read after it with readLine()
+        (qore#8689) and read(); getchar() returns the byte order mark as a character and does not resolve it, so it is
+        checked in files without one and with a big-endian one, the byte order of the generic encoding
     */
     testLaterFileText() {
         TmpDir tmp("qore-generic-unicode-bom-");
         string path = tmp.path + DirSep + "later";
         foreach hash<GenericUnicodeForm> f in (getForms()) {
-            foreach string lead in ("", "BE") {
+            foreach string lead in ("", "LE", "BE") {
                 foreach bool fffe in (False, True) {
                     hash<auto> inp = getLaterInput(f, lead, fffe);
                     {
@@ -362,6 +363,9 @@ class GenericUnicodeBomTest inherits QUnit::Test {
                         inp.label + " File::read(-1)");
                     file.close();
 
+                    if (lead == "LE") {
+                        continue;
+                    }
                     file.open2(path, O_RDONLY, 0, f.enc);
                     # the byte order mark at the start of the file, if any, then "a" and the line feed
                     if (lead) {

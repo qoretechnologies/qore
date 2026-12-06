@@ -305,7 +305,7 @@ struct qore_qf_private {
     //! keeps the shift state of text in a stateful encoding between reads of characters; protected by the lock
     QoreStatefulTextDecoder decoder;
     //! the encoding of the byte order given by a byte order mark at the start of the file in an encoding without a
-    //! byte order (ex: \c "UTF-16LE" for \c "UTF-16"), read by a line read, or nullptr (qore#8689)
+    //! byte order (ex: \c "UTF-16LE" for \c "UTF-16"), read by a line read or a read of text, or nullptr (qore#8689)
     /** Lines are read in it until the descriptor or the encoding of the file changes (see resetText()); protected by
         the lock
     */
@@ -365,8 +365,9 @@ struct qore_qf_private {
 
     //! returns the encoding of text read at the current position of the file; the lock must be held
     /** A byte order mark is resolved only at the start of a text: text in a generic Unicode encoding (ex:
-        \c "UTF-16") read after the start of the file is in the explicit big-endian encoding (ex: \c "UTF-16BE"), so
-        that U+FEFF or U+FFFE at its start is a character and not a byte order mark (qore#8686).  The start is the
+        \c "UTF-16") read after the start of the file is in the byte order given by a byte order mark at the start
+        (see line_bom_enc), else in the explicit big-endian encoding (ex: \c "UTF-16BE"), so that U+FEFF or U+FFFE
+        at its start is a character and not a byte order mark (qore#8686).  The start is the
         offset 0 of a regular file, and for any other file (ex: a pipe), the point before its first byte was read.
     */
     DLLLOCAL const QoreEncoding* getTextEncoding() const {
@@ -378,7 +379,8 @@ struct qore_qf_private {
         if (isRegularFile() ? !lseek(fd, 0, SEEK_CUR) : !data_read) {
             return charset;
         }
-        return frag;
+        // the byte order given by a byte order mark at the start of the file (qore#8689)
+        return line_bom_enc ? line_bom_enc : frag;
     }
 
     //! tags text read in its scope with the encoding of text at the position where the read started; the lock must
@@ -1714,6 +1716,8 @@ struct qore_qf_private {
         qore_encoding_errors_t mode;
         bool regular;
         bool at_start;
+        // the encoding of the byte order of the text read at the start of the file
+        const QoreEncoding* text_enc = nullptr;
         {
             AutoLocker al(m);
             // characters of text in a stateful encoding are read in the shift state left by the text read before
@@ -1732,8 +1736,17 @@ struct qore_qf_private {
         // in a regular file, the bytes read after the characters returned are given back with lseek(); otherwise
         // they stay with the text returned
         std::string leftover;
-        QoreStringNode* rv = q_read_string(xsink, size, enc, my_read, mode, "ReadOnlyFile", mname, nullptr, at_start,
+        QoreStringNode* rv = q_read_string(xsink, size, enc, my_read, mode, "ReadOnlyFile", mname, &text_enc, at_start,
             regular ? &leftover : nullptr);
+        if (at_start && text_enc && text_enc != enc
+                && !qore_encoding_private::get(*enc)->iconv_source_code.empty()) {
+            // a byte order mark at the start of the file gives the byte order of the text read after it, as with
+            // the lines (see getLineEncoding()); the encoding is checked as the lock was released
+            AutoLocker al(m);
+            if (is_open && charset == enc) {
+                line_bom_enc = text_enc;
+            }
+        }
         if (!leftover.empty()) {
             // the lock is held, so that a concurrent close() cannot make it seek a descriptor reused by then
             AutoLocker al(m);
