@@ -257,7 +257,14 @@ string TypedHash::getPathName() [flags=RET_VALUE_ONLY] {
 
     // the typed hash (hashdecl) ptr must be valid
     SimpleRefHolder<QoreStringNode> rv(new QoreStringNode);
-    rv->concat(thd->th->getNamespacePath());
+    if (thd->th->isRuntime()) {
+        // an unnamed typed hash (qore#2152): a path that names no declaration, so it cannot resolve to a typed hash
+        // that is declared in source with the same name
+        rv->concat("$runtime::");
+        rv->concat(thd->th->getName());
+    } else {
+        rv->concat(thd->th->getNamespacePath());
+    }
     return rv.release();
 }
 
@@ -977,7 +984,18 @@ hash<auto> row = th.doCast({"id": 1, "label": "x"});
 
     @note
     - the typed hash is sealed: its members cannot change; two calls create two distinct typed hashes, even with the
-      same fields and label
+      same fields and label; a value of one of them is not assignable to a typed hash declared in source, even if
+      that has the same name and members, and is not assignable to another runtime typed hash either
+    - a @ref Qore::Reflection::Type "Type" object is accepted as the type of a field as it is: a Type object can only
+      be obtained by code that was allowed to look up the type, so holding one is the permission to use it
+    - the typed hash is unnamed and belongs to no module, also if it is created while a module is loaded: its name is
+      the label (\c "<runtime>" without one), getPathName() returns \c "$runtime::" and the label, which names no
+      declaration and cannot be resolved with TypedHash::forName(), getModuleName() returns @ref nothing,
+      getSourceLocation() returns the builtin location, isBuiltin() is @ref False and isUser() is @ref True
+    - the handle belongs to the Program that created it: its methods throw \c PROGRAM-ERROR when that Program has
+      been deleted; the values of the typed hash do not depend on the Program and keep working
+    - create a typed hash once for each schema, not once for each row: freeing a typed hash makes the method dispatch
+      caches of the process miss once; TypedHash::getRuntimeCount() counts the typed hashes that exist now
     - the typed hash is not registered in any namespace, so TypedHash::forName() cannot find it and
       TypedHash::getNamespace() throws \c UNKNOWN-NAMESPACE; values of it keep it, and the declarations that its
       member types refer to, alive after every handle is gone
@@ -987,7 +1005,6 @@ hash<auto> row = th.doCast({"id": 1, "label": "x"});
     @since %Qore 3.0
  */
 static TypedHash TypedHash::create(list<auto> fields, *string label) [flags=RET_VALUE_ONLY] {
-    static std::atomic<uint64_t> serial{0};
     // names are compared with hash keys, which are UTF-8
     std::string name = "<runtime>";
     if (label) {
@@ -1004,7 +1021,7 @@ static TypedHash TypedHash::create(list<auto> fields, *string label) [flags=RET_
     struct Field {
         std::string name;
         ReferenceHolder<QoreType> type;
-        Field(std::string&& name, QoreType* t, ExceptionSink* xs) : name(std::move(name)), type(t, xs) {
+        Field(std::string&& name, ExceptionSink* xs) : name(std::move(name)), type(xs) {
         }
     };
     std::vector<std::unique_ptr<Field>> defs;
@@ -1036,6 +1053,8 @@ static TypedHash TypedHash::create(list<auto> fields, *string label) [flags=RET_
             xsink->raiseException("TYPED-HASH-CREATE-ERROR", "field '%s' has no \"type\" Type object", ns->c_str());
             return QoreValue();
         }
+        // everything that allocates is done before the reference to the type is taken
+        std::unique_ptr<Field> fld(new Field(std::string(ns->c_str()), xsink));
         QoreType* t = static_cast<QoreType*>(tv.get<const QoreObject>()->tryGetReferencedPrivateData(CID_TYPE, xsink));
         if (!t) {
             if (!*xsink) {
@@ -1044,8 +1063,8 @@ static TypedHash TypedHash::create(list<auto> fields, *string label) [flags=RET_
             }
             return QoreValue();
         }
-        // the field owns the reference to the type from here on, also if an allocation below fails
-        std::unique_ptr<Field> fld(new Field(std::string(ns->c_str()), t, xsink));
+        // the field owns the reference to the type from here on; nothing below can fail before it does
+        fld->type = t;
         if (!seen.insert(fld->name).second) {
             xsink->raiseException("TYPED-HASH-CREATE-ERROR", "field '%s' is declared more than once", ns->c_str());
             return QoreValue();
@@ -1054,9 +1073,8 @@ static TypedHash TypedHash::create(list<auto> fields, *string label) [flags=RET_
     }
 
     QoreProgram* pgm = runtime_cfg.getProgram() ? runtime_cfg.getProgram() : getProgram();
-    TypedHashDecl* thd = TypedHashDecl::createRuntime(name.c_str(), ++serial);
-    // take the creator's reference; released as soon as the handle holds the declaration
-    thd->ref();
+    // the declaration is created with one reference, which the handle takes over below
+    TypedHashDecl* thd = TypedHashDecl::createRuntime(name.c_str());
     ReferenceHolder<QoreReflectionTypedHash> rh(xsink);
     try {
         rh = new QoreReflectionTypedHash(pgm, thd, nullptr);
@@ -1064,13 +1082,36 @@ static TypedHash TypedHash::create(list<auto> fields, *string label) [flags=RET_
         thd->deref();
         throw;
     }
+    // the handle has its own reference: release the one of the creator, so the handle (and then the values) own the
+    // declaration; a failure below releases it with the handle
     thd->deref();
-    // the handle owns the declaration now: a failure below releases it with the handle
     for (auto& f : defs) {
-        thd->addRuntimeMember(f->name.c_str(), f->type->typeInfo);
+        if (thd->addRuntimeMember(f->name.c_str(), f->type->typeInfo, xsink)) {
+            return QoreValue();
+        }
     }
-    thd->sealRuntime();
+    if (thd->sealRuntime(xsink)) {
+        return QoreValue();
+    }
     return new QoreObject(QC_TYPEDHASH, pgm, rh.release());
+}
+
+//! Returns the number of typed hashes created with TypedHash::create() that exist now
+/** @par Example:
+    @code{.py}
+int n = TypedHash::getRuntimeCount();
+    @endcode
+
+    A typed hash created with TypedHash::create() exists while a handle of it or a value of it exists, or a value or
+    typed hash that names it in the type of a member.  A count that grows without bound while a program creates one
+    typed hash per schema shows that something keeps them alive.
+
+    @return the number of typed hashes created with TypedHash::create() that exist now
+
+    @since %Qore 3.0
+ */
+static int TypedHash::getRuntimeCount() [flags=RET_VALUE_ONLY] {
+    return (int64)TypedHashDecl::getRuntimeCount();
 }
 
 //! Returns a list of typed hashes (hashdecls) matching the regular expression pattern argument or an empty list if no typed hashes match

@@ -1660,6 +1660,10 @@
     @ref Qore::Reflection::TypedHash::create() "TypedHash::create()" builds an unnamed, sealed hashdecl from an ordered
     list of fields with resolved @ref Qore::Reflection::Type "Type" handles, for code that learns a record's shape only
     at runtime (SQL projections, SOAP types); values of it keep it alive and enforce it, also through references
+    and it is a type of its own: a value of it is not assignable to a hashdecl declared in source, or to another
+    runtime hashdecl, even with the same label and members. It is freed with its last handle and value
+    (@ref Qore::Reflection::TypedHash::getRuntimeCount() "TypedHash::getRuntimeCount()" counts the ones that
+    exist): create one for each schema, not for each row.
     (<a href="https://github.com/qoretechnologies/qore/issues/2152">issue 2152</a>).
 
     @par Data Breakpoints

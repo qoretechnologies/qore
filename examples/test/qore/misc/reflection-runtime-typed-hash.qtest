@@ -12,6 +12,21 @@
 
 %exec-class ReflectionRuntimeTypedHashTest
 
+#! source declarations that the runtime ones are compared with (qore#2152)
+hashdecl SourceRow {
+    int id;
+}
+
+hashdecl ParitySource {
+    int id;
+    string name;
+    *string tag;
+    *hash<auto> n;
+}
+
+sub takesSourceRow(hash<SourceRow> h) {
+}
+
 #! Typed hashes (hashdecls) created at runtime from field metadata (qore#2152)
 /** TypedHash::create() builds an unnamed, sealed hashdecl from an ordered list of fields with resolved
     @ref Qore::Reflection::Type "Type" handles.  The hashdecl is in no namespace and in no registry, so two
@@ -36,6 +51,16 @@ class ReflectionRuntimeTypedHashTest inherits QUnit::Test {
         addTestCase("threads", \threads());
         addTestCase("sandboxed Program", \sandboxed());
         addTestCase("encodings", \encodings());
+        addTestCase("declarations are released", \declarationsReleased());
+        addTestCase("member types kept only by the declaration", \memberTypesKeptByDeclaration());
+        addTestCase("declaration created in a Program that is deleted", \createdInDeletedProgram());
+        addTestCase("identity against source declarations", \identityAgainstSource());
+        addTestCase("parity with a source declaration", \parityWithSource());
+        addTestCase("schema refresh", \schemaRefresh());
+        addTestCase("same label in two Programs", \sameLabelTwoPrograms());
+        addTestCase("two schemas in one process", \twoSchemas());
+        addTestCase("reflection of an unnamed declaration", \reflectionOfUnnamed());
+        addTestCase("created while a module loads", \createdDuringModuleLoad());
         set_return_value(main());
     }
 
@@ -228,6 +253,251 @@ class ReflectionRuntimeTypedHashTest inherits QUnit::Test {
         c.waitForZero();
         assertEq(4, rows.size());
         assertEq((0, 1, 2, 3), (map $1.v, sort(rows, int sub (hash<auto> a, hash<auto> b) { return a.v <=> b.v; })));
+    }
+
+    #! the number of the runtime typed hashes that exist
+    private static int liveCount() {
+        return TypedHash::getRuntimeCount();
+    }
+
+    declarationsReleased() {
+        # a declaration lives while a handle or a value exists, and is freed with the last of them (qore#2152)
+        int base = liveCount();
+        for (int i = 0; i < 50; ++i) {
+            TypedHash th = TypedHash::create((field("id", "int"), field("label", "string")), "Row");
+            hash<auto> row = th.doCast({"id": i, "label": "x"});
+            assertEq(base + 1, liveCount());
+        }
+        assertEq(base, liveCount(), "no declaration is kept after its handle and its values are gone");
+        hash<auto> kept;
+        {
+            TypedHash th = TypedHash::create((field("id", "int"),), "Kept");
+            kept = th.doCast({"id": 1});
+        }
+        assertEq(base + 1, liveCount(), "a value keeps its declaration");
+        kept = {};
+        assertEq(base, liveCount(), "the declaration is freed with the last value");
+        # a rejected definition leaves nothing
+        assertThrows("TYPED-HASH-CREATE-ERROR", sub () {
+            TypedHash::create((field("a", "int"), field("a", "int")), "Atomic");
+        });
+        assertEq(base, liveCount());
+    }
+
+    memberTypesKeptByDeclaration() {
+        # the declarations of the member types are reachable only through the runtime declaration, after the Program
+        # that declared them and every handle are gone: writes are still checked against them, with no invalid reads
+        int base = liveCount();
+        hash<auto> row;
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.parse("class C { public { int v = 1; } }\n"
+                "hashdecl H { int a; }\n", "types");
+            TypedHash th = TypedHash::create((
+                {"name": "c", "type": Class::forName(p, "C").getType().getOrNothingType()},
+                {"name": "h", "type": TypedHash::forName(p, "H").getType().getOrNothingType()},
+            ), "Holder");
+            row = th.doCast({});
+        }
+        assertEq(base + 1, liveCount());
+        assertEq({}, row);
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { hash<auto> x = row; x.c = new Mutex(); });
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { hash<auto> x = row; x.c = 1; });
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { hash<auto> x = row; x.h = {"a": "bad"}; });
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { hash<auto> x = row; mutateRef(\x.h); });
+        row = {};
+        assertEq(base, liveCount(), "the declarations of the member types are released with the declaration");
+    }
+
+    createdInDeletedProgram() {
+        # a runtime declaration made in a Program that is then deleted: its values do not depend on the Program
+        int base = liveCount();
+        auto row;
+        auto th;
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.parse("%requires reflection\n"
+                "TypedHash sub make() {\n"
+                "    return TypedHash::create(({\"name\": \"id\", \"type\": new Type(\"int\")},), \"Made\");\n"
+                "}\n", "make");
+            th = p.callFunction("make");
+            row = th.doCast({"id": 1});
+        }
+        # the handle belongs to the Program that created it
+        assertThrows("PROGRAM-ERROR", sub () { th.getName(); });
+        assertEq({"id": 1}, row);
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { hash<auto> x = row; x.id = "bad"; });
+        assertThrows("INVALID-MEMBER", sub () { hash<auto> x = row; x.other = 1; });
+        assertEq(base + 1, liveCount());
+        th = NOTHING;
+        row = NOTHING;
+        assertEq(base, liveCount());
+    }
+
+    identityAgainstSource() {
+        # the same label and members do not make a runtime declaration the same type as a source declaration, or as
+        # another runtime declaration
+        TypedHash th = TypedHash::create((field("id", "int"),), "SourceRow");
+        TypedHash src = TypedHash::forName("SourceRow");
+        assertFalse(th.isEqual(src));
+        assertFalse(th.getType().isEqual(src.getType()));
+        assertFalse(th.getType().isAssignableFrom(src.getType()));
+        assertFalse(src.getType().isAssignableFrom(th.getType()));
+        auto rv = th.doCast({"id": 1});
+        assertFalse(rv instanceof hash<SourceRow>);
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { hash<SourceRow> h = rv; });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { takesSourceRow(rv); });
+        # converting through the destination's checks is the cast
+        auto converted = src.doCast(rv);
+        assertEq({"id": 1}, converted);
+        assertTrue(converted instanceof hash<SourceRow>);
+        TypedHash a = TypedHash::create((field("id", "int"),), "SourceRow");
+        TypedHash b = TypedHash::create((field("id", "int"),), "SourceRow");
+        assertFalse(a.getType().isAssignableFrom(b.getType()));
+        assertFalse(b.getType().isAssignableFrom(a.getType()));
+        assertFalse(a.doCast({"id": 1}) instanceof hash<SourceRow>);
+    }
+
+    parityWithSource() {
+        # values accepted and writes rejected are the same as for an equivalent source declaration
+        TypedHash th = TypedHash::create((field("id", "int"), field("name", "string"), field("tag", "*string"),
+            field("n", "*hash<auto>")), "Parity");
+        TypedHash src = TypedHash::forName("ParitySource");
+        list<hash<auto>> inputs = (
+            {"id": 1, "name": "a"},
+            {"id": 1, "name": "a", "tag": "t"},
+            {"id": 1, "name": "a", "tag": NOTHING, "n": {"k": 1}},
+            {"id": "1", "name": "a"},
+            {"id": 1, "name": 2},
+            {"id": 1, "name": "a", "tag": 3},
+            {"id": 1, "name": "a", "n": 3},
+            {"id": 1, "name": "a", "extra": 1},
+            {"name": "a"},
+            {},
+        );
+        foreach hash<auto> i in (inputs) {
+            *string rerr;
+            *string serr;
+            auto rval;
+            auto sval;
+            try {
+                rval = th.doCast(i);
+            } catch (hash<ExceptionInfo> ex) {
+                rerr = ex.err;
+            }
+            try {
+                sval = src.doCast(i);
+            } catch (hash<ExceptionInfo> ex) {
+                serr = ex.err;
+            }
+            assertEq(serr, rerr, sprintf("the exception for %y", i));
+            assertEq(sval, rval, sprintf("the value for %y", i));
+        }
+        # writes
+        hash<auto> r = th.doCast({"id": 1, "name": "a"});
+        hash<auto> s = src.doCast({"id": 1, "name": "a"});
+        foreach list<auto> w in (("id", "x"), ("id", 2), ("name", 1), ("tag", 1), ("tag", "ok"), ("n", 1), ("zzz", 1)) {
+            *string rerr;
+            *string serr;
+            try {
+                hash<auto> x = r;
+                x{w[0]} = w[1];
+            } catch (hash<ExceptionInfo> ex) {
+                rerr = ex.err;
+            }
+            try {
+                hash<auto> x = s;
+                x{w[0]} = w[1];
+            } catch (hash<ExceptionInfo> ex) {
+                serr = ex.err;
+            }
+            assertEq(serr, rerr, sprintf("the exception for the write %y", w));
+        }
+    }
+
+    schemaRefresh() {
+        # an old row keeps obeying the declaration that it was made with, a new definition is another declaration
+        auto v1 = TypedHash::create((field("id", "int"), field("label", "string")), "Table");
+        hash<auto> old = v1.doCast({"id": 1, "label": "x"});
+        TypedHash v2 = TypedHash::create((field("id", "int"), field("label", "string"), field("extra", "*int")),
+            "Table");
+        hash<auto> fresh = v2.doCast({"id": 2, "label": "y", "extra": 3});
+        assertFalse(v1.isEqual(v2));
+        assertEq({"id": 1, "label": "x"}, old);
+        assertEq({"id": 2, "label": "y", "extra": 3}, fresh);
+        # drop the handle of the old schema: the old row still enforces it
+        v1 = NOTHING;
+        assertThrows("INVALID-MEMBER", sub () { hash<auto> x = old; x.extra = 1; });
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { hash<auto> x = old; x.id = "bad"; });
+        hash<auto> f = fresh;
+        f.extra = 4;
+        assertEq(4, f.extra);
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { hash<auto> x = fresh; x.extra = "bad"; });
+    }
+
+    sameLabelTwoPrograms() {
+        # the same label for different shapes in two Programs
+        Program a(PO_NO_CHILD_PO_RESTRICTIONS);
+        Program b(PO_NO_CHILD_PO_RESTRICTIONS);
+        string code = "%requires reflection\n"
+            "hash<auto> sub make(string type) {\n"
+            "    TypedHash th = TypedHash::create(({\"name\": \"v\", \"type\": new Type(type)},), \"Shared\");\n"
+            "    return th.doCast({\"v\": type == \"int\" ? 1 : \"s\"});\n"
+            "}\n";
+        a.parse(code, "a");
+        b.parse(code, "b");
+        hash<auto> ra = a.callFunction("make", "int");
+        hash<auto> rb = b.callFunction("make", "string");
+        assertEq({"v": 1}, ra);
+        assertEq({"v": "s"}, rb);
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { hash<auto> x = ra; x.v = "s"; });
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { hash<auto> x = rb; x.v = 1; });
+    }
+
+    twoSchemas() {
+        # two schemas alternate in one process: nothing accumulates
+        int base = liveCount();
+        for (int i = 0; i < 20; ++i) {
+            TypedHash a = TypedHash::create((field("id", "int"),), "A");
+            TypedHash b = TypedHash::create((field("name", "string"), field("n", "*float")), "B");
+            hash<auto> ra = a.doCast({"id": i});
+            hash<auto> rb = b.doCast({"name": "x"});
+            assertEq(i, ra.id);
+            assertEq("x", rb.name);
+            assertThrows("INVALID-MEMBER", sub () { hash<auto> x = ra; x.name = "y"; });
+        }
+        assertEq(base, liveCount());
+    }
+
+    reflectionOfUnnamed() {
+        # the path of an unnamed declaration names no declaration: it cannot resolve to a source declaration with the
+        # same label
+        TypedHash th = TypedHash::create((field("id", "int"),), "SourceRow");
+        assertEq("SourceRow", th.getName());
+        assertEq("$runtime::SourceRow", th.getPathName());
+        assertTrue(th.getModuleName() === NOTHING);
+        assertTrue(th.isUser());
+        assertFalse(th.isBuiltin());
+        TypedHash found = TypedHash::forName("SourceRow");
+        assertFalse(found.isEqual(th));
+        assertThrows("UNKNOWN-TYPED-HASH", sub () { TypedHash::forName(th.getPathName()); });
+        TypedHash unlabeled = TypedHash::create((field("id", "int"),));
+        assertEq("<runtime>", unlabeled.getName());
+        assertEq("$runtime::<runtime>", unlabeled.getPathName());
+    }
+
+    createdDuringModuleLoad() {
+        # a declaration created while a module loads belongs to no module
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(sprintf("%%prepend-module-path \"%s/reflection-runtime-typed-hash\"\n"
+            "%%requires RuntimeTypedHashInit\n"
+            "hash<auto> sub row() { return RuntimeTypedHashInit::init_row(); }\n"
+            "*string sub module_name() { return RuntimeTypedHashInit::init_th.getModuleName(); }\n"
+            "string sub path_name() { return RuntimeTypedHashInit::init_th.getPathName(); }\n",
+            get_script_dir()), "module-load");
+        assertTrue(p.callFunction("module_name") === NOTHING);
+        assertEq("$runtime::FromModule", p.callFunction("path_name"));
+        assertEq({"id": 5}, p.callFunction("row"));
     }
 }
 
