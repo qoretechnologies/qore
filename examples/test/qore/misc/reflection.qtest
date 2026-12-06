@@ -1593,11 +1593,13 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedConstructorVariantCount("FilePollOperation", ("file", "path", "as_string", "num_bytes"));
         assertNamedConstructorVariantCount("SocketPollOperation", ("socket", "goal", "options"));
         assertNamedConstructorVariantCount("FtpControlPollOperation",
-            ("host", "port", "secure", "secure_data", "username", "password"));
+            ("host", "port", "secure", "secure_data", "username", "password", "ssl_verify_cert"));
         assertNamedClassMethodVariantCount("FtpControlPollOperation", "submitCommand",
             ("command", "argument"));
-        assertNamedConstructorVariantCount("FtpDataPollOperation", ("host", "port", "secure_data"));
-        assertNamedConstructorVariantCount("FtpDataPollOperation", ("host", "port", "data", "secure_data"));
+        assertNamedConstructorVariantCount("FtpDataPollOperation", ("host", "port", "secure_data", "ssl_verify_cert",
+            "ssl_verify_host"));
+        assertNamedConstructorVariantCount("FtpDataPollOperation", ("host", "port", "data", "secure_data",
+            "ssl_verify_cert", "ssl_verify_host"));
         assertNamedConstructorVariantCount("FtpPortAcceptPollOperation",
             ("listener_socket", "accept_operation", "secure_data"));
         assertNamedConstructorVariantCount("FtpClient", ("url",));
@@ -1626,6 +1628,7 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("FtpClient", "getControlPeerInfo", ("host_lookup",));
         assertNamedClassMethodVariantCount("FtpClient", "getDataPeerInfo", ("host_lookup",));
         assertNamedClassMethodVariantCount("FtpClient", "setSecure", ("secure",));
+        assertNamedClassMethodVariantCount("FtpClient", "setSslVerifyCert", ("verify",));
         assertNamedClassMethodVariantCount("FtpClient", "setEventQueue", ("queue", "argument", "with_data"));
         assertNamedClassMethodVariantCount("FtpClient", "setDataEventQueue", ("queue", "argument", "with_data"));
         assertNamedClassMethodVariantCount("FtpClient", "setControlEventQueue", ("queue", "argument", "with_data"));
