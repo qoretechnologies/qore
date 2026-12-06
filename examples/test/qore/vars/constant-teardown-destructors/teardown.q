@@ -236,6 +236,80 @@ class Holder {
     }
 }
 
+# objects that only constants hold, the first of which hands the other two to a global's object in its destructor:
+# they are held by the global then, and are not deleted with the first one (qore#8590)
+const HandA = new Hand(True);
+const HandB = new Hand(False);
+const HandQ = new Queue();
+
+# an object whose destructor hands two objects that only constants hold to a global's object, if it is the first one
+class Hand {
+    private {
+        bool first;
+    }
+
+    constructor(bool first) {
+        self.first = first;
+    }
+
+    destructor() {
+        if (first) {
+            Keeper.held = (HandB, HandQ);
+        }
+    }
+
+    string name() {
+        return "hand";
+    }
+}
+
+# a global's object that reports the objects handed to it when it is destroyed
+class HandKeeper {
+    public {
+        list<auto> held;
+    }
+
+    destructor() {
+        string r;
+        try {
+            r = sprintf("%s, queue size %d", held[0].name(), held[1].size());
+        } catch (hash<ExceptionInfo> ex) {
+            r = ex.err;
+        }
+        printf("objects handed to a global: %s\n", r);
+    }
+}
+
+our HandKeeper Keeper = new HandKeeper();
+
+# an object in a constant's list held by another constant's list, which a global's object holds: the edge from the
+# outer list is visited after the one to the object, so the propagation runs more than one pass (qore#8590)
+const NestedInner = (new Probe("nested"),);
+const NestedOuter = (NestedInner,);
+
+# a global's object that reads the object in the nested lists when it is destroyed
+class NestedReader {
+    private {
+        list<auto> l;
+    }
+
+    constructor(list<auto> l) {
+        self.l = l;
+    }
+
+    destructor() {
+        string r;
+        try {
+            r = l[0][0].name();
+        } catch (hash<ExceptionInfo> ex) {
+            r = ex.err;
+        }
+        printf("object in nested lists held by a global: %s\n", r);
+    }
+}
+
+our NestedReader Nested = new NestedReader(NestedOuter);
+
 Store::Var = new Reporter("namespace variable", \Store::name());
 
 # a global variable whose destructor reads a top-level constant

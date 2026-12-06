@@ -51,6 +51,8 @@ class ConstantTeardownDestructorsTest inherits QUnit::Test {
             "global list: ok",
             "global: ok",
             "namespace variable: ok",
+            "object in nested lists held by a global: nested",
+            "objects handed to a global: hand, queue size 0",
             "sole constant object: ok",
             "top-level local: ok",
         );

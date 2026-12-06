@@ -3546,8 +3546,9 @@ public:
         visit(v, NoParent);
     }
 
-    //! adds the objects that only the constants hold to \a objs, in the order in which they were visited
-    void get(std::vector<QoreObject*>& objs) {
+    //! adds the objects that only the constants hold to \a objs, with their reference counts, in the order in which
+    //! they were visited
+    void get(std::vector<std::pair<QoreObject*, int>>& objs) {
         for (Node& n : nodes) {
             n.external = n.refs > n.held;
         }
@@ -3565,7 +3566,7 @@ public:
         } while (changed);
         for (const Node& n : nodes) {
             if (n.obj && !n.external) {
-                objs.push_back(n.obj);
+                objs.emplace_back(n.obj, n.refs);
             }
         }
     }
@@ -3614,7 +3615,9 @@ private:
         switch (v.getType()) {
             case NT_OBJECT: {
                 QoreObject* o = v.get<QoreObject>();
-                if (o->isValid()) {
+                // an object being destroyed is not deleted again: its deletion would fail and leave it as it is, and
+                // the caller would find it again forever
+                if (o->isCurrent()) {
                     addRef(o, o, o->reference_count(), parent, i);
                 }
                 break;
@@ -3661,7 +3664,8 @@ private:
 }
 
 bool qore_program_private::deleteConstantOnlyObjects(ExceptionSink* xsink) {
-    std::vector<QoreObject*> objs;
+    // the objects with their reference counts when they were found
+    std::vector<std::pair<QoreObject*, int>> objs;
     {
         // the values are visited without references, as in collectOwnedConstantObjects()
         std::vector<QoreValue> vals;
@@ -3676,17 +3680,24 @@ bool qore_program_private::deleteConstantOnlyObjects(ExceptionSink* xsink) {
         return false;
     }
     // the references are taken once nothing can fail; the constants hold the objects until then
-    for (QoreObject* o : objs) {
-        o->ref();
+    for (const std::pair<QoreObject*, int>& i : objs) {
+        i.first->ref();
     }
-    for (QoreObject* o : objs) {
-        // the destructor of an object deleted before can have deleted it
-        if (o->isValid()) {
+    bool deleted = false;
+    for (const std::pair<QoreObject*, int>& i : objs) {
+        QoreObject* o = i.first;
+        // the destructor of an object deleted before can have deleted it, or stored it somewhere else, such as in a
+        // variable (one more reference than it had when it was found, besides the one taken above): it is left to the
+        // next call, which finds it again if only the constants still hold it
+        if (o->isCurrent() && o->reference_count() <= i.second + 1) {
             o->doDelete(xsink);
+            deleted = true;
         }
         o->deref(xsink);
     }
-    return true;
+    // the first object is always deleted, as no code runs before it: each call that finds an object deletes one,
+    // which is not found again
+    return deleted;
 }
 
 void qore_program_private::collectOwnedConstantObjects() {

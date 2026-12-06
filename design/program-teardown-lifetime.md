@@ -52,8 +52,16 @@ told:
   them).  The receiver of a closure is not visited, as the closure holds it with a weak reference.  The members of
   the objects are not visited either: an object that only such an object holds besides the constants is found after
   that object has been deleted, so the deletion is repeated until no object is found (`teardown.q`'s
-  `PairOuter`).  An object that only the constants hold in a way the finder does not visit (a call reference to a
-  method of the object) is destroyed when the constants are released, after the variables.
+  `PairOuter`).  The destructors that a deletion runs can store an object found with it elsewhere, such as in a
+  variable, before it is deleted: an object whose reference count has risen since it was found is not deleted, and
+  the next search looks at it again (`teardown.q`'s `HandA`).  The count does not see an object moved out of a holder
+  in the constants' values into a variable, such as out of a captured variable of a constant's closure: its count
+  stays the same, and it is deleted with the others (qore#8792).  An object being destroyed is not found, so that the
+  searches end.  An object that only the constants hold through a strong holder that the finder does not visit (a
+  pseudo-method call reference such as `\l.size()`, which holds its list or hash, or a reference to an lvalue) is
+  destroyed when the constants are released, after the variables; a method call reference (`\o.m()`) holds its object
+  only weakly.  The destructor of a variable's object that reads an object that only a constant holds finds it
+  deleted (`OBJECT-ALREADY-DELETED`), where it could crash the process before qore#8590.
 The deleted objects stay in the constants until the constants are released.  `del()` keeps the same order for a
 Program that never ran `waitForTerminationAndClear()`.
 

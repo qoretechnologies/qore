@@ -3526,7 +3526,8 @@ public:
     /** The constants are released after the variables, whose destructors can read them, but an object that only they
         hold is destroyed while the global and static class variables still have their values, as when the constants
         were released first: its destructor can read and assign them.  The constants keep the deleted objects until
-        they are released.
+        they are released.  An object that the destructor of an object deleted before has stored elsewhere (its
+        reference count has risen since it was found) is not deleted: the next call looks at it again.
 
         @return true if an object was deleted: an object that only a deleted object held besides the constants is
         found by the next call
