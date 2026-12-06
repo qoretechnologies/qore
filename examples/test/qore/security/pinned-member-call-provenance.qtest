@@ -1,0 +1,89 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+
+%exec-class PinnedMemberCallProvenanceTest
+
+#! A call that pins the code of a member before its arguments run keeps the sandbox of the calling code (qore#8409)
+/** This is a check of consistency and defence in depth, not of a gap: a pinned member is called by the code that
+    pins it, in the same frame, so no call reaches a pinned node from another sandbox context, and the invocation
+    methods of the pinned nodes apply the recorded provenance as every call reference does
+    (examples/test/runner/test_call_reference_provenance.py checks that they do).  The calls below check that the
+    sandbox of the calling %Program governs the pinned code in every execution mode.
+
+    The compiled execution modes choose the code of a member before they evaluate the arguments of the call when the
+    arguments can have side effects, and the pinned code is invoked through a call reference of its own; the call of
+    code that a member of an object holds, directly (\c o.c(f())) and through a call reference
+    (\c \\o.c()), is checked against the policy of the calling %Program as an unpinned call is, whatever the
+    execution mode.  The controls run the same calls in a %Program without a sandbox.  The name of a pinned member is
+    a constant of the call (a call through a name that an expression gives, \c o.(name)(), is not pinned), so the
+    short and the long names are called alike.
+*/
+class PinnedMemberCallProvenanceTest inherits QUnit::Test {
+    private { string path; }
+
+    const Source = "
+        class Holder { public { code c; code d; code cc; } }
+        object sub make() { return new Holder(); }
+        int sub side(int n) { return n; }
+        auto sub direct(object o, int n) { return o.c(side(n)); }
+        auto sub direct_dynamic(object o, int n) { string name = 'c'; return o.(name)(side(n)); }
+        auto sub via_ref(object o, int n) { code r = \\o.c(); return r(side(n)); }
+        auto sub short_name(object o, int n) { return o.d(side(n)); }
+        auto sub long_name(object o, int n) { return o.cc(side(n)); }
+    ";
+
+    constructor() : QUnit::Test("pinned member call provenance", "1.0", \ARGV) {
+        addTestCase("a sandboxed Program calls code held by a member", \sandboxed());
+        addTestCase("a Program without a sandbox calls it", \unrestricted());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        path = tmp_location() + DirSep + "qore-pinned-provenance-" + get_random_string(12);
+        File file();
+        file.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        file.write("pinned fixture\n");
+    }
+    globalTearDown() { unlink(path); }
+
+    private code<string(int)> reader() {
+        string p = path;
+        return string sub (int n) { return ReadOnlyFile::readTextFile(p); };
+    }
+
+    private object holder(Program program) {
+        object h = program.callFunction("make");
+        code<string(int)> r = reader();
+        h.c = r;
+        h.d = r;
+        h.cc = r;
+        return h;
+    }
+
+    private sandboxed() {
+        SandboxManager manager();
+        Program program(PO_MODERN);
+        program.setSandboxManager(manager);
+        program.parse(Source, "pinned-member-call-provenance");
+        object h = holder(program);
+        foreach string fn in ("direct", "direct_dynamic", "via_ref", "short_name", "long_name") {
+            assertThrows("FILESYSTEM-ACCESS-DENIED", NOTHING, \program.callFunction(), (fn, h, 1));
+        }
+    }
+
+    private unrestricted() {
+        Program program(PO_MODERN);
+        program.parse(Source, "pinned-member-call-provenance");
+        object h = holder(program);
+        foreach string fn in ("direct", "direct_dynamic", "via_ref", "short_name", "long_name") {
+            assertEq("pinned fixture\n", program.callFunction(fn, h, 1), fn);
+        }
+    }
+}

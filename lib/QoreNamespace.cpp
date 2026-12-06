@@ -44,6 +44,7 @@
 #include "qore/intern/StaticClassVarRefNode.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/typed_hash_decl_private.h"
 #include "qore/intern/qore_enum_decl_private.h"
 #include "qore/intern/QoreRegex.h"
@@ -265,6 +266,7 @@ DLLLOCAL void preinitInputStreamClass();
 DLLLOCAL void preinitOutputStreamClass();
 DLLLOCAL void preinitAbstractPollableIoObjectClass();
 DLLLOCAL void preinitSocketClass();
+DLLLOCAL void preinitDatasourceCreatorSnapshotClass();
 
 StaticSystemNamespace* staticSystemNamespace;
 
@@ -293,6 +295,7 @@ const TypedHashDecl* hashdeclStatInfo,
     * hashdeclExceptionInfo,
     * hashdeclStatementInfo,
     * hashdeclStepInTargetInfo,
+    * hashdeclJumpTargetInfo,
     * hashdeclNetIfInfo,
     * hashdeclScanStatsInfo,
     * hashdeclScanWaitInfo,
@@ -1255,6 +1258,30 @@ static void visit_namespace_tree(qore_ns_private& tree, F visit) {
     }
 }
 
+//! Clears the namespace of the classes declared in the namespace tree \a ns, including the namespaces that it retains;
+//! allocates nothing, as it is called by a destructor (see qore_root_ns_private::clearClassNamespaces())
+static void clear_class_namespaces(qore_ns_private& ns) {
+    ns.classList.namespaceDeleted(&ns);
+    for (QoreNamespace* rns : ns.retained_ns) {
+        clear_class_namespaces(*qore_ns_private::get(*rns));
+    }
+    for (auto& i : ns.nsl.nsmap) {
+        clear_class_namespaces(*qore_ns_private::get(*i.second));
+    }
+}
+
+void qore_root_ns_private::clearClassNamespaces() {
+    clear_class_namespaces(*this);
+}
+
+#ifdef DEBUG
+//! takes (\a lock true) or releases the runtime namespace write lock of the root namespace of \a pgm in the current
+//! thread (qore#8155); debug builds only, for tests (see dlsym())
+extern "C" DLLEXPORT void qore_dbg_program_runtime_ns_write_lock(QoreProgram* pgm, bool lock) {
+    qore_root_ns_private::get(*pgm->getRootNS())->dbgRuntimeNamespaceWriteLock(lock);
+}
+#endif
+
 //! Adds the builtin variants of the functions of a namespace that were not added to a namespace that no Program owns
 //! to the runtime variants of the root namespace (qore_root_ns_private::runtime_variants; qore#7540)
 static void add_runtime_function_variants(qore_ns_private& ns, qore_root_ns_private& rns) {
@@ -1304,7 +1331,7 @@ void qore_ns_private::markProgramLocal(qore_ns_private& tree) const {
             while (cli.next()) {
                 qore_class_private* cp = qore_class_private::get(*cli.get());
                 // a copy of the class of a module shares its private data, whose namespace is the module's
-                if (cp->ns == &ns) {
+                if (cp->getDeclaringNamespace() == &ns) {
                     cp->setProgramLocal(marked_types, marked_owners);
                 }
             }
@@ -1346,6 +1373,18 @@ void qore_ns_private::addCommitNamespaceIntern(qore_ns_private* nns) {
     nns = nsl.runtimeAdd(nns->ns, this);
 
     assert(nns->parent == this);
+
+    // the classes declared in the tree look up the Program that owns their namespace again, now that it is attached:
+    // one that looked it up before can have found that no Program owns it (qore#8155)
+    visit_namespace_tree(*nns, [](qore_ns_private& ns) {
+        ClassListIterator cli(ns.classList);
+        while (cli.next()) {
+            qore_class_private* cp = qore_class_private::get(*cli.get());
+            if (cp->getDeclaringNamespace() == &ns) {
+                cp->namespaceOwnerChanged();
+            }
+        }
+    });
 
     // see if namespace is attached to the root
     qore_root_ns_private* rns = getRoot();
@@ -1894,7 +1933,28 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
     {
         const qore_class_private* opriv = qore_class_private::get(*c);
         qore_root_ns_private* rns = getRoot();
-        npriv->refMortalImportSource(*opriv, !opriv->ns || !rns || opriv->ns->getRoot() != rns);
+        // the namespace of the source class is not dereferenced, as the Program that owns it can destroy it in another
+        // thread: one root namespace is that of one Program (qore#8155)
+        bool other_root;
+        if (!rns || !opriv->hasNamespace()) {
+            other_root = true;
+        } else if (rns->pgm) {
+            other_root = opriv->getNamespaceProgram() != rns->pgm;
+        } else {
+            // the root namespace of no Program: a namespace that a Program owns is not in its tree; that of one that no
+            // Program owns is read under the lock of the class
+            QoreProgram* op;
+            qore_program_id_t oid;
+            if (opriv->getNamespaceOwner(op, oid)) {
+                other_root = true;
+            } else {
+                other_root = true;
+                opriv->withNamespaceLocked([&other_root, rns](const qore_ns_private& ons) {
+                    other_root = ons.getRoot() != rns;
+                });
+            }
+        }
+        npriv->refMortalImportSource(*opriv, other_root);
     }
     // checkImportClass() above found no class with the name, and the namespace cannot change meanwhile
     classList.addReserved(std::move(entry), nc);
@@ -2042,6 +2102,12 @@ void QoreNamespace::deleteData(ExceptionSink* xsink) {
 void QoreNamespaceList::setVarsReleased() {
     for (auto& i : nsmap) {
         i.second->priv->setVarsReleased();
+    }
+}
+
+void QoreNamespaceList::markSourceClosed(const QoreProgram* pgm) {
+    for (auto& i : nsmap) {
+        i.second->priv->markSourceClosed(pgm);
     }
 }
 
@@ -2279,6 +2345,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclDataBreakpointHit = init_hashdecl_DataBreakpointHit(qns);
     hashdeclDataBreakpointInfo = init_hashdecl_DataBreakpointInfo(qns);
     hashdeclStepInTargetInfo = init_hashdecl_StepInTargetInfo(qns);
+    hashdeclJumpTargetInfo = init_hashdecl_JumpTargetInfo(qns);
     hashdeclNetIfInfo = init_hashdecl_NetIfInfo(qns);
     hashdeclScanStatsInfo = init_hashdecl_ScanStatsInfo(qns);
     hashdeclScanWaitInfo = init_hashdecl_ScanWaitInfo(qns);
@@ -2544,6 +2611,9 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     sqlns->addSystemClass(initColumnarResultClass(*sqlns));
     sqlns->addSystemClass(initAbstractSQLStatementClass(*sqlns));
     sqlns->addSystemClass(initAbstractDatasourceClass(*sqlns));
+    // the constructors of Datasource and DatasourcePool take a DatasourceCreatorSnapshot, whose class returns a
+    // Datasource (qore#8539)
+    preinitDatasourceCreatorSnapshotClass();
     sqlns->addSystemClass(initDatasourceClass(*sqlns));
     sqlns->addSystemClass(initDatasourceCreatorSnapshotClass(*sqlns));
     sqlns->addSystemClass(initDatasourcePoolClass(*sqlns));
@@ -4010,7 +4080,8 @@ void qore_root_ns_private::parseCheckClassShadowedByQore(const QoreProgramLocati
     }
     const QoreClass* qc = parseFindQoreClassIntern(oc->getName());
     if (qc && qc != oc) {
-        parseWarnShadowedByQoreSymbol(loc, "class", oc->getName(), declaring_ns, qore_class_private::get(*qc)->ns);
+        parseWarnShadowedByQoreSymbol(loc, "class", oc->getName(), declaring_ns,
+            qore_class_private::get(*qc)->getDeclaringNamespace());
     }
 }
 
@@ -4334,6 +4405,14 @@ void qore_ns_private::setVarsReleased() {
     nsl.setVarsReleased();
     for (QoreNamespace* rns : retained_ns) {
         rns->priv->setVarsReleased();
+    }
+}
+
+void qore_ns_private::markSourceClosed(const QoreProgram* pgm) {
+    classList.markSourceClosed(pgm);
+    nsl.markSourceClosed(pgm);
+    for (QoreNamespace* rns : retained_ns) {
+        rns->priv->markSourceClosed(pgm);
     }
 }
 

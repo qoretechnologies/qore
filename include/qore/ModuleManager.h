@@ -104,7 +104,9 @@
     qore_get_startup_environment() and qore_get_startup_environment_value() with their feature macro
     _QORE_HAS_STARTUP_ENVIRONMENT, the read-only copy of the environment at library initialization (#8215);
     QORE_MODULE_ISOLATED_DEPENDENCIES and qore_module_dependencies_isolated() with their feature macro
-    _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES, the isolation of the library dependencies of a module (#8402)
+    _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES, the isolation of the library dependencies of a module (#8402);
+    TypedHashDecl::createRuntime(), addRuntimeMember(), sealRuntime() and isRuntime() with their feature macro
+    _QORE_HAS_RUNTIME_HASHDECL, the hashdecls created at runtime from field metadata (#2152)
 */
 #define QORE_MODULE_API_MINOR 4
 

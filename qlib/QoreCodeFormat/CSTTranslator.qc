@@ -262,6 +262,42 @@ public class CSTTranslator {
         return {"name": getIdentName(identNode), "loc": identNode.loc};
     }
 
+    #! Returns the text of a modifier node
+    /** a \c deprecated("message") modifier keeps the string literals of its message as written; adjacent literals
+        stay adjacent, and those with white space or comments between them are separated by one space, as the
+        comments are emitted with the comments of the declaration (qore#96)
+    */
+    private *string getModifierText(hash<auto> mod) {
+        if (mod.type == "modifier" && exists mod.children) {
+            string msg;
+            *hash<auto> last;
+            foreach hash<auto> child in (mod.children) {
+                if (child.type != "string") {
+                    continue;
+                }
+                if (last) {
+                    hash<auto> gap = {
+                        "loc": {
+                            "start_line": last.loc.end_line,
+                            "start_column": last.loc.end_column,
+                            "end_line": child.loc.start_line,
+                            "end_column": child.loc.start_column,
+                        },
+                    };
+                    if (extractText(gap) != "") {
+                        msg += " ";
+                    }
+                }
+                msg += extractText(child);
+                last = child;
+            }
+            if (last) {
+                return "deprecated(" + msg + ")";
+            }
+        }
+        return getLeafText(mod);
+    }
+
     #! Get modifier string from a CST node by looking for modifiers children
     private *string getModifiers(hash<auto> node) {
         list<string> mods = ();
@@ -273,7 +309,7 @@ public class CSTTranslator {
                 # Modifiers node contains modifier children
                 if (exists child.children) {
                     foreach hash<auto> mod in (child.children) {
-                        *string modText = getLeafText(mod);
+                        *string modText = getModifierText(mod);
                         if (exists modText) {
                             mods += modText;
                         }
@@ -282,7 +318,7 @@ public class CSTTranslator {
                     mods += child.text;
                 }
             } else if (child.type == "modifier") {
-                *string modText = getLeafText(child);
+                *string modText = getModifierText(child);
                 if (exists modText) {
                     mods += modText;
                 }
@@ -2388,7 +2424,7 @@ public class CSTTranslator {
         string rest = isExtract ? text.substr(2) : text.substr(1);
 
         # Find the last /
-        int lastSlash = rest.size() - 1;
+        int lastSlash = rest.length() - 1;
         while (lastSlash >= 0 && rest[lastSlash] != "/") {
             --lastSlash;
         }
@@ -2483,7 +2519,7 @@ public class CSTTranslator {
         list<string> parts = ();
         string current = "";
         bool escaped = False;
-        for (int i = 0; i < text.size(); ++i) {
+        for (int i = 0; i < text.length(); ++i) {
             if (escaped) {
                 current += text[i];
                 escaped = False;

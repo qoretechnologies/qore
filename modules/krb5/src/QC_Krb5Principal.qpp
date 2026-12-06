@@ -30,7 +30,7 @@
 //! Kerberos principal parser and inspector
 /**
 */
-qclass Krb5Principal [arg=QoreKrb5Principal* principal; ns=Qore::Krb5; flags=final];
+qclass Krb5Principal [arg=QoreKrb5Principal* principal; ns=Qore::Krb5; flags=final,noQoreValues];
 
 //! Parses a Kerberos principal string
 /** @param principal_string a principal such as \c "HTTP/qorus.example.com@EXAMPLE.COM"

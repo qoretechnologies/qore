@@ -37,6 +37,7 @@
 #include "qore/intern/QC_FilePollOperation.h"
 #include "qore/intern/QC_File.h"
 #include "qore/intern/ql_debug.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/ModuleInfo.h"
@@ -996,7 +997,7 @@ int qore_qf_private::openUnnamed(const char* dir, int flags, int mode, const Qor
     if (cs) {
         charset = cs;
     }
-    decoder.reset();
+    resetText();
     resetReadWait();
     do_opened_event_unlocked(dir, flags, mode, enc);
     return 0;
@@ -1189,8 +1190,8 @@ int QoreFile::close(ExceptionSink* xsink) {
 void QoreFile::setEncoding(const QoreEncoding* cs) {
     AutoLocker al(priv->m);
     priv->charset = cs;
-    // text in the new encoding starts in the initial shift state
-    priv->resetDecoder();
+    // text in the new encoding starts in the initial shift state, and in the byte order of the encoding
+    priv->resetText();
 }
 
 int QoreFile::setEncoding(const QoreEncoding* cs, ExceptionSink* xsink) {
@@ -1200,8 +1201,8 @@ int QoreFile::setEncoding(const QoreEncoding* cs, ExceptionSink* xsink) {
     }
 
     priv->charset = cs;
-    // text in the new encoding starts in the initial shift state
-    priv->resetDecoder();
+    // text in the new encoding starts in the initial shift state, and in the byte order of the encoding
+    priv->resetText();
     return 0;
 }
 
@@ -1368,7 +1369,7 @@ void qore_file_ops::makeSpecialImpl(QoreFile* b, int sfd) {
     b->priv->is_open = true;
     b->priv->filename.clear();
     b->priv->charset = QCS_DEFAULT;
-    b->priv->resetDecoder();
+    b->priv->resetText();
     b->priv->special_file = true;
     b->priv->fd = sfd;
     b->priv->resetReadWait();
@@ -1669,17 +1670,50 @@ int qore_qf_private::moveFromStandardDescriptor(int fd) {
 #ifdef _Q_WINDOWS
     return fd;
 #else
-    if (fd < 0 || fd > 2 || !callerRestrictedForStandardStreams()) {
+    // one comparison: a negative number is above 2 as unsigned
+    if (static_cast<unsigned>(fd) > 2u) {
         return fd;
     }
-#ifdef F_DUPFD_CLOEXEC
-    int nfd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
-#else
-    int nfd = fcntl(fd, F_DUPFD, 3);
-    if (nfd >= 0) {
-        fcntl(nfd, F_SETFD, FD_CLOEXEC);
-    }
+    // a File of code that the rule allows keeps the lowest free descriptor also with a sandbox active: such a File on
+    // a standard number is the host's (lent Files with a standard descriptor are refused to restricted code)
+    return qore_move_from_standard_descriptor_intern(fd, false);
 #endif
+}
+
+std::atomic<bool> qore_standard_descriptors_reserved{false};
+
+int qore_move_from_standard_descriptor_intern(int fd, bool reserved) {
+#ifdef _Q_WINDOWS
+    return fd;
+#else
+    assert(fd >= 0 && fd <= 2);
+    if (!reserved || !qore_standard_descriptors_reserved.load(std::memory_order_acquire)) {
+        bool restricted;
+        try {
+            restricted = qore_qf_private::callerRestrictedForStandardStreams();
+        } catch (...) {
+            // fails closed
+            restricted = true;
+        }
+        if (!restricted) {
+            return fd;
+        }
+    }
+    int nfd = -1;
+#ifdef F_DUPFD_CLOEXEC
+    nfd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+    if (nfd < 0 && errno == EINVAL)
+#endif
+    {
+        // a system without F_DUPFD_CLOEXEC
+        nfd = fcntl(fd, F_DUPFD, 3);
+        if (nfd >= 0 && fcntl(nfd, F_SETFD, FD_CLOEXEC) < 0) {
+            int err = errno;
+            ::close(nfd);
+            errno = err;
+            nfd = -1;
+        }
+    }
     int err = errno;
     ::close(fd);
     if (nfd < 0) {
@@ -1690,78 +1724,202 @@ int qore_qf_private::moveFromStandardDescriptor(int fd) {
 }
 
 #ifdef DEBUG
-//! set by a debug hook: the open of the null device for a closed standard descriptor fails in this thread (qore#8347)
-static thread_local bool qore_dbg_standard_refill_fail = false;
+//! the plan of faults and concurrent changes that qore_refill_standard_descriptors() meets in this thread (qore#8347)
+static thread_local QoreDbgStandardRefillPlan* qore_dbg_standard_refill_plan = nullptr;
 
-bool qore_dbg_set_standard_refill_fails(bool fail) {
-    bool old = qore_dbg_standard_refill_fail;
-    qore_dbg_standard_refill_fail = fail;
+QoreDbgStandardRefillPlan* qore_dbg_set_standard_refill_plan(QoreDbgStandardRefillPlan* plan) {
+    QoreDbgStandardRefillPlan* old = qore_dbg_standard_refill_plan;
+    qore_dbg_standard_refill_plan = plan;
     return old;
+}
+
+//! the record of the last call of qore_refill_standard_descriptors() and its lock (qore#8533); never destroyed, as a
+//! sandbox can be activated while the static objects of the process are destroyed (qore#8450)
+static QoreNeverDestroyed<std::mutex> qore_dbg_standard_refill_record_lock_storage;
+static std::mutex& qore_dbg_standard_refill_record_lock = qore_dbg_standard_refill_record_lock_storage.value;
+static QoreNeverDestroyed<QoreDbgStandardRefillRecord> qore_dbg_standard_refill_record_storage;
+static QoreDbgStandardRefillRecord& qore_dbg_standard_refill_record = qore_dbg_standard_refill_record_storage.value;
+
+QoreDbgStandardRefillRecord qore_dbg_last_standard_refill() {
+    std::lock_guard<std::mutex> lg(qore_dbg_standard_refill_record_lock);
+    return qore_dbg_standard_refill_record;
+}
+
+namespace {
+//! publishes the record of a call of qore_refill_standard_descriptors() when the call returns (qore#8533)
+class DbgStandardRefillRecordHelper {
+public:
+    ~DbgStandardRefillRecordHelper() {
+        std::lock_guard<std::mutex> lg(qore_dbg_standard_refill_record_lock);
+        qore_dbg_standard_refill_record = rec;
+    }
+
+    //! records a descriptor found open, with the file that it refers to; a reopened one stays recorded as such
+    void open(int fd) {
+        if (rec.state[fd] == QoreDbgStandardRefillRecord::Reopened) {
+            return;
+        }
+        rec.state[fd] = QoreDbgStandardRefillRecord::Open;
+        struct stat sbuf;
+        if (!fstat(fd, &sbuf)) {
+            rec.dev[fd] = static_cast<int64>(sbuf.st_dev);
+            rec.ino[fd] = static_cast<int64>(sbuf.st_ino);
+        }
+    }
+
+    QoreDbgStandardRefillRecord rec;
+};
 }
 #endif
 
-int qore_refill_standard_descriptors(int& failed_fd) {
+#ifndef _Q_WINDOWS
+namespace {
+//! checks a descriptor for qore_refill_standard_descriptors(): fcntl(F_GETFD), or a fault of the debug plan
+int q_refill_getfd(int fd) {
+#ifdef DEBUG
+    QoreDbgStandardRefillPlan* plan = qore_dbg_standard_refill_plan;
+    if (plan && plan->getfd_eintr > 0) {
+        --plan->getfd_eintr;
+        errno = EINTR;
+        return -1;
+    }
+#endif
+    return fcntl(fd, F_GETFD);
+}
+
+//! simulates another thread that changes the descriptor table between the check of \a fd and the open (debug plan)
+void q_refill_race(int fd) {
+#ifdef DEBUG
+    QoreDbgStandardRefillPlan* plan = qore_dbg_standard_refill_plan;
+    if (!plan || plan->race_fd != fd || !plan->race_path) {
+        return;
+    }
+    plan->race_fd = -1;
+    plan->race_opened_fd = ::open(plan->race_path, O_RDONLY);
+    for (int i = 0; i < 3; ++i) {
+        if (plan->race_close_mask & (1 << i)) {
+            ::close(i);
+        }
+    }
+#endif
+}
+
+//! opens the null device for qore_refill_standard_descriptors() (close-on-exec where the system can open it so), or
+//! a fault of the debug plan
+int q_refill_open() {
+#ifdef DEBUG
+    QoreDbgStandardRefillPlan* plan = qore_dbg_standard_refill_plan;
+    if (plan && plan->open_fails) {
+        errno = ENFILE;
+        return -1;
+    }
+    if (plan && plan->open_eintr > 0) {
+        --plan->open_eintr;
+        errno = EINTR;
+        return -1;
+    }
+#endif
+#ifdef O_CLOEXEC
+    return ::open("/dev/null", O_RDWR | O_CLOEXEC);
+#else
+    // a descriptor above 2 is closed at once (see qore_refill_standard_descriptors()), and one numbered 0-2 is a
+    // standard descriptor, which is not close-on-exec: neither needs the flag
+    return ::open("/dev/null", O_RDWR);
+#endif
+}
+
+//! clears close-on-exec on a descriptor that the null device was reopened on, or a fault of the debug plan
+int q_refill_clear_cloexec(int fd) {
+#ifdef DEBUG
+    QoreDbgStandardRefillPlan* plan = qore_dbg_standard_refill_plan;
+    if (plan && plan->setfd_fails) {
+        errno = EBADF;
+        return -1;
+    }
+#endif
+#ifdef O_CLOEXEC
+    return fcntl(fd, F_SETFD, 0);
+#else
+    return 0;
+#endif
+}
+}
+#endif
+
+int qore_refill_standard_descriptors(ExceptionSink* xsink) {
+    assert(xsink);
 #ifdef _Q_WINDOWS
-    // descriptors are not numbered from the lowest free one in a way the guard relies on (see
+    // POSIX only: Windows does not give a new descriptor the lowest free number in a way that the guard relies on (see
     // qore_qf_private::moveFromStandardDescriptor())
     return 0;
 #else
+    // see qore_ensure_standard_fds() in include/qore/intern/qore_stdio.h for startup, which uses dup2() as no other
+    // thread runs then; here other threads may create descriptors, so a standard descriptor number is never given to
+    // dup2(), which would close a descriptor that another thread may have taken
+#ifdef DEBUG
+    DbgStandardRefillRecordHelper record;
+#endif
     for (int fd = 0; fd < 3; ++fd) {
         int flags;
         do {
-            flags = fcntl(fd, F_GETFD);
+            flags = q_refill_getfd(fd);
         } while (flags < 0 && errno == EINTR);
         if (flags >= 0) {
+#ifdef DEBUG
+            record.open(fd);
+#endif
             continue;
         }
         if (errno != EBADF) {
-            failed_fd = fd;
+            xsink->raiseErrnoException("SANDBOX-STANDARD-DESCRIPTOR-ERROR", errno, "cannot activate the sandbox: "
+                "standard descriptor %d cannot be checked", fd);
             return -1;
         }
 #ifdef DEBUG
-        if (qore_dbg_standard_refill_fail) {
-            failed_fd = fd;
-            errno = ENFILE;
-            return -1;
-        }
+        record.rec.state[fd] = QoreDbgStandardRefillRecord::Closed;
 #endif
+        q_refill_race(fd);
         // an open takes the lowest free descriptor: fd, as the lower standard descriptors are open (checked or
-        // reopened above); it is close-on-exec until it is known to be a standard descriptor
+        // reopened above), unless another thread changed the descriptor table meanwhile (handled below)
         int nfd;
         do {
-#ifdef O_CLOEXEC
-            nfd = ::open("/dev/null", O_RDWR | O_CLOEXEC);
-#else
-            nfd = ::open("/dev/null", O_RDWR);
-            if (nfd > 2) {
-                fcntl(nfd, F_SETFD, FD_CLOEXEC);
-            }
-#endif
+            nfd = q_refill_open();
         } while (nfd < 0 && errno == EINTR);
         if (nfd < 0) {
-            failed_fd = fd;
+            xsink->raiseErrnoException("SANDBOX-STANDARD-DESCRIPTOR-ERROR", errno, "cannot activate the sandbox: "
+                "standard descriptor %d is closed and the null device cannot be opened on it", fd);
             return -1;
         }
         if (nfd > 2) {
             // another thread created a descriptor between the check and the open, which took fd: fd is no longer
             // closed, and the descriptor opened here is not needed
             ::close(nfd);
+#ifdef DEBUG
+            record.open(fd);
+#endif
             continue;
         }
         // the null device is on a standard descriptor that was closed; standard descriptors are inherited by the
         // programs that the process starts (as at startup, qore_ensure_standard_fds())
-#ifdef O_CLOEXEC
-        if (fcntl(nfd, F_SETFD, 0) < 0) {
-            failed_fd = nfd;
+#ifdef DEBUG
+        record.rec.state[nfd] = QoreDbgStandardRefillRecord::Reopened;
+#endif
+        if (q_refill_clear_cloexec(nfd) < 0) {
+            // the descriptor is left open (close-on-exec), so that the number stays taken
+            xsink->raiseErrnoException("SANDBOX-STANDARD-DESCRIPTOR-ERROR", errno, "cannot activate the sandbox: "
+                "standard descriptor %d was reopened on the null device, but cannot be made inheritable by the "
+                "programs that the process starts", nfd);
             return -1;
         }
-#endif
         if (nfd != fd) {
             // another thread changed the descriptor table meanwhile, and the open took another standard descriptor
-            // that was closed: the descriptors are checked again from the first one
+            // that was closed: the descriptors are checked again from the first one, as a lower one may be closed
             fd = -1;
         }
     }
+    // the standard descriptors are open: from now on no descriptor that the library creates takes their numbers, also
+    // when a descriptor that another thread held on one of them is closed later (qore#8533)
+    qore_standard_descriptors_reserved.store(true);
     return 0;
 #endif
 }
@@ -2544,6 +2702,11 @@ void qore_file_ops::setEventQueueImpl(QoreFile* b, ExceptionSink* xsink, Queue* 
     b->priv->setEventQueue(xsink, q, arg, with_data);
 }
 
+int qore_file_ops::setEventQueueMarkedImpl(QoreFile* b, ExceptionSink* xsink, Queue* q, QoreValue arg,
+        bool with_data, const QoreObject* parent, bool was_registered) {
+    return b->priv->setEventQueue(xsink, q, arg, with_data, parent, was_registered);
+}
+
 void qore_file_ops::cleanupImpl(QoreFile* b, ExceptionSink* xsink) {
     b->priv->cleanup(xsink);
 }
@@ -2623,25 +2786,28 @@ void File::deref() {
 }
 
 QoreListNode* qore_qf_private::getValuesForCheck() {
-    // the values that the holders release on a failure path are released with this sink, while the lock is held
+    // the event argument and the event queue are read with the small lock that protects them, not with the file's lock,
+    // which a read can hold while it blocks (qore#7882); the values that the event queue holds, which only the file
+    // reaches, are given too (the queue's lock is taken after the small lock, and is held only briefly: a queue
+    // releases values with it released)
     ExceptionSink xs;
     ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
-    if (m.trylock()) {
-        return nullptr;
-    }
-    ON_BLOCK_EXIT_OBJ(m, &QoreThreadLock::unlock);
     try {
         ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
-        if (event_arg) {
-            rv->push(event_arg.refSelf(), nullptr);
-        }
-        // the values that the event queue holds, which the file's events are added to (the queue's lock is taken
-        // after the file's, as when an event is pushed)
-        if (event_queue) {
-            ReferenceHolder<QoreListNode> qv(qore_queue_check_values(event_queue), &xs);
-            if (!qv) {
-                return nullptr;
+        ReferenceHolder<QoreListNode> qv(&xs);
+        {
+            AutoLocker el(event_m);
+            if (event_arg) {
+                rv->push(event_arg.refSelf(), nullptr);
             }
+            if (event_queue) {
+                qv = qore_queue_check_values(event_queue);
+                if (!qv) {
+                    return nullptr;
+                }
+            }
+        }
+        if (qv) {
             ConstListIterator i(*qv);
             while (i.next()) {
                 rv->push(i.getReferencedValue(), nullptr);
@@ -2652,6 +2818,15 @@ QoreListNode* qore_qf_private::getValuesForCheck() {
         return nullptr;
     }
 }
+
+#ifdef DEBUG
+void qore_dbg_file_with_io_lock(File* f, const ResolvedCallReferenceNode* code, ExceptionSink* xsink) {
+    // the lock that a read holds while it blocks, held while the code runs (tests, qore#7882)
+    qore_qf_private* priv = qore_qf_private::get(*f);
+    AutoLocker al(priv->m);
+    code->execValue(nullptr, xsink).discard(xsink);
+}
+#endif
 
 QoreListNode* qore_file_check_values(AbstractPrivateData* pd) {
     return qore_qf_private::get(*static_cast<File*>(pd))->getValuesForCheck();

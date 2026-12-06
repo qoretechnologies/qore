@@ -469,7 +469,8 @@ DLLLOCAL QoreListNode* qore_dbg_http2_session_states() {
 #endif
 
 Http2Session::Http2Session(qore_socket_private* sock, bool is_server, const char* scheme)
-    : sock(sock), is_server(is_server), scheme(scheme ? scheme : "https") {
+    : sock(sock), is_server(is_server), scheme(scheme ? scheme : "https"),
+        ws_close_records(std::make_shared<Http2WebSocketCloseRecords>()) {
 }
 
 Http2Session::~Http2Session() {
@@ -4150,38 +4151,21 @@ int Http2Session::sendStreamCloseFrame(int32_t stream_id, const void* data, size
         // the connection's record outlives the stream and the session (#6077).  It is set here, under the
         // session's mutex, because every close frame of the stream is recorded here and the callers hold the mutex
         // already (the frame state's close frame comes through sendStreamControlFrame() under it); setting it is one
-        // atomic store, which calls nothing, so it cannot block or re-enter while the mutex is held
-        auto rit = ws_close_records.find(stream_id);
-        if (rit != ws_close_records.end()) {
-            rit->second->setCloseSent();
-        }
+        // atomic store under the records' leaf lock, which calls nothing, so it cannot block or re-enter while the
+        // mutex is held
+        ws_close_records->setCloseSent(stream_id);
     }
     return rv;
 }
 
 WebSocketCloseRecordRef Http2Session::getWebSocketCloseRecord(int32_t stream_id, bool create) {
-    std::lock_guard<std::recursive_mutex> lg(m);
-    auto it = ws_close_records.find(stream_id);
-    if (it != ws_close_records.end()) {
-        return it->second;
-    }
     if (!create) {
-        return WebSocketCloseRecordRef();
+        return ws_close_records->get(stream_id);
     }
-    WebSocketCloseRecordRef rec = WebSocketCloseRecordRef::create();
-    // a close frame buffered on the stream before the record was made
-    if (close_frame_streams.find(stream_id) != close_frame_streams.end()) {
-        rec->setCloseSent();
-    }
-    ws_close_records.emplace(stream_id, rec);
-    return rec;
-}
-
-std::map<int32_t, WebSocketCloseRecordRef> Http2Session::takeWebSocketCloseRecords() {
+    // the session's mutex keeps a close frame from being buffered on the stream between the check and the add
     std::lock_guard<std::recursive_mutex> lg(m);
-    std::map<int32_t, WebSocketCloseRecordRef> rv;
-    rv.swap(ws_close_records);
-    return rv;
+    // a close frame buffered on the stream before the record was made
+    return ws_close_records->getOrAdd(stream_id, close_frame_streams.find(stream_id) != close_frame_streams.end());
 }
 
 #ifdef DEBUG
@@ -4877,6 +4861,8 @@ void Http2Session::processStreamInputStreams(ExceptionSink* xsink) {
             if (it->second.claim_tid >= 0) {
                 ExceptionSink tmp;
                 it->second.input_stream->unassignThreadOf(it->second.claim_tid, &tmp);
+                assert(!tmp);
+                tmp.clear();
                 it->second.claim_tid = -1;
             }
             it = stream_input_streams_.erase(it);
@@ -4896,6 +4882,7 @@ void Http2Session::cleanupStreamInputStreams() {
         if (info.claim_tid >= 0) {
             ExceptionSink tmp;
             info.input_stream->unassignThreadOf(info.claim_tid, &tmp);
+            assert(!tmp);
             info.claim_tid = -1;
             if (tmp) {
                 tmp.clear();

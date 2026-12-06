@@ -91,6 +91,7 @@ static DBIDriver* DBID_DBITEST = nullptr;
 static DBIDriver* DBID_DBITEST_NO_BULK = nullptr;
 static DBIDriver* DBID_DBITEST_LEGACY_CLOSE = nullptr;
 static DBIDriver* DBID_DBITEST_SENSITIVE_DB = nullptr;
+static DBIDriver* DBID_DBITEST_NET = nullptr;
 
 static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink);
 static void dbitest_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink);
@@ -246,6 +247,8 @@ public:
     int64 direct_execs = 0;
     //! commit calls
     int64 commits = 0;
+    //! the reconnects made with the "dbitest-reconnect" command of the dbitestnet driver
+    int64 reconnects = 0;
     //! the number of driver calls on the connection; deliberately not atomic, as a real driver's connection state is
     //! used only by the thread that holds the connection, so a call from another thread is a data race
     int64 calls = 0;
@@ -492,6 +495,20 @@ static QoreValue dbitest_exec_intern(Datasource* ds, const QoreString* str, Exce
             return QoreValue();
         }
         return total;
+    }
+
+    // "dbitest-reconnect": the driver reconnects without Datasource::open(), as a driver whose client library resets
+    // a connection that the server closed does; it reconnects to the destinations checked at open only (qore#8669)
+    if (str && !strcmp(str->c_str(), "dbitest-reconnect")) {
+        ++conn->calls;
+#ifdef QORE_HAS_DBI_CHECK_RECONNECT
+        if (qore_dbi_check_reconnect(ds, xsink)) {
+            // the connection is not reestablished: the next use reopens the datasource, which checks it again
+            ds->connectionAborted(xsink);
+            return QoreValue();
+        }
+#endif
+        return ++conn->reconnects;
     }
 
     ++conn->direct_execs;
@@ -953,6 +970,27 @@ static int dbitest_stmt_close(SQLStatement* stmt, ExceptionSink* xsink) {
 
 /* ------------------------------------------------------------------------------ module glue */
 
+//! reports the destination of a dbitestnet connection: the host name and port of the datasource, or the UNIX socket
+//! named by a host name that is an absolute path; the driver connects to nothing
+static QoreListNode* dbitest_get_connect_targets(Datasource* ds, ExceptionSink* xsink) {
+    const char* host = ds->getHostName();
+    if (!host || !*host) {
+        xsink->raiseException("NETWORK-ACCESS-DENIED", "the dbitestnet driver needs a host name or socket path");
+        return nullptr;
+    }
+    ReferenceHolder<QoreHashNode> t(new QoreHashNode(autoTypeInfo), xsink);
+    if (*host == '/') {
+        t->setKeyValue("socket", new QoreStringNode(host), xsink);
+    } else {
+        int port = ds->getPort();
+        t->setKeyValue("host", new QoreStringNode(host), xsink);
+        t->setKeyValue("port", port ? port : 5432, xsink);
+    }
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
+    rv->push(t.release(), xsink);
+    return rv.release();
+}
+
 //! registers the driver's methods
 /** @param methods the method list to populate
     @param bulk_load registers the native bulk-load methods
@@ -1163,6 +1201,15 @@ static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
         | DBI_CAP_SENSITIVE_DBNAME
 #endif
         );
+    // A fifth name reports the destinations of its connections (the host name and port, or a UNIX socket), as a
+    // network driver does, so that the checks of a sandbox that restricts network or filesystem access apply to its
+    // connections, and its "dbitest-reconnect" command reconnects as a driver does on its own (qore#8669).
+    qore_dbi_method_list net_methods;
+    dbitest_add_methods(net_methods, false, true);
+    net_methods.add(QDBI_METHOD_GET_CONNECT_TARGETS, dbitest_get_connect_targets);
+    DBID_DBITEST_NET = DBI.registerDriver("dbitestnet", net_methods,
+        DBI_CAP_TRANSACTION_MANAGEMENT | DBI_CAP_BIND_BY_VALUE | DBI_CAP_HAS_EXECRAW
+        | DBI_CAP_HAS_SELECT_ROW | DBI_CAP_HAS_DESCRIBE);
 }
 
 static void dbitest_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

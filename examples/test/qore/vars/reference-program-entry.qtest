@@ -120,6 +120,41 @@ class ReferenceProgramEntryTest inherits QUnit::Test {
         assertThrows("DBG-ARGUMENT-ERROR", "no thread is held",
             sub () { call_function("dbg_continue_reference_lvalue", 100); });
         assertEq(False, call_function("dbg_wait_reference_lvalue_held", 10));
+        # the release ends a hold in any state without raising: with nothing armed or held
+        call_function("dbg_release_reference_lvalue_hold");
+        # an armed hold that holds no thread: a wait without a time limit ends, and a thread that assigns the value
+        # afterwards is not held
+        call_function("dbg_hold_reference_lvalue", Value);
+        call_function("dbg_release_reference_lvalue_hold");
+        assertEq(False, call_function("dbg_wait_reference_lvalue_held", -1), "a disarmed hold ends the wait");
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            on_exit call_function("dbg_release_reference_lvalue_hold");
+            int v;
+            ReferenceProgramEntryTest::setThroughReference(\v);
+        }();
+        done.waitForZero();
+        assertEq(False, call_function("dbg_wait_reference_lvalue_held", 0), "the later assignment is not held");
+        # a hold that holds a thread: the release lets it go
+        call_function("dbg_hold_reference_lvalue", Value);
+        Counter held_done(1);
+        background sub () {
+            on_exit held_done.dec();
+            # a thread that is not held disarms the hold, so the wait below cannot wait for it forever
+            on_exit call_function("dbg_release_reference_lvalue_hold");
+            int v;
+            ReferenceProgramEntryTest::setThroughReference(\v);
+        }();
+        assertEq(True, call_function("dbg_wait_reference_lvalue_held", -1), "the thread is held");
+        call_function("dbg_release_reference_lvalue_hold");
+        held_done.waitForZero();
+        assertEq(False, call_function("dbg_wait_reference_lvalue_held", 0), "the hold has ended");
+    }
+
+    #! assigns Value to the lvalue of \a r, reached through a reference
+    static setThroughReference(reference<int> r) {
+        r = Value;
     }
 
     #! runs a thread that takes a reference from the Program and assigns its lvalue, holding it after the assignment
@@ -144,9 +179,7 @@ class ReferenceProgramEntryTest inherits QUnit::Test {
         call_function("dbg_hold_reference_lvalue", Value);
         on_error {
             # a thread that is held is let go
-            if (call_function("dbg_wait_reference_lvalue_held", 0)) {
-                call_function("dbg_continue_reference_lvalue", StepTimeout);
-            }
+            call_function("dbg_release_reference_lvalue_hold");
         }
         int bg_tid = background ReferenceProgramEntryTest::assignThroughReference(p, getter, holder, read_back, tidq,
             result);

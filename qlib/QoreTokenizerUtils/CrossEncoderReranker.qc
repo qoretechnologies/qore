@@ -69,6 +69,14 @@ public hashdecl RerankerConfig {
     int connect_timeout_ms = 10000;
     #! HTTP request timeout in milliseconds; default 60000
     int timeout_ms = 60000;
+    #! HTTP mode: the TLS options of the HTTP client
+    /** The server's TLS certificate and host name are verified by default, with the system's CA certificates;
+        these options give a private CA (\c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path) or the explicit
+        opt-out (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
+        \c SSL_VERIFY_NONE); other keys are ignored; see
+        @ref RestClient::rest_service_tls_options() "rest_service_tls_options()"
+    */
+    *hash<auto> tls_options;
     #! HTTP / SGLang mode: maximum passages sent per rerank request; default 50
     int batch_size = 50;
 }
@@ -118,6 +126,8 @@ public class CrossEncoderReranker {
         #! HTTP timeouts
         int connect_timeout_ms;
         int timeout_ms;
+        #! HTTP mode: the TLS options of the HTTP client
+        *hash<auto> tls_options;
         #! Maximum candidate passages sent per HTTP / SGLang request
         int request_batch_size;
         #! Maximum sequence length for ONNX mode
@@ -161,6 +171,7 @@ public class CrossEncoderReranker {
             model = config.model;
             connect_timeout_ms = config.connect_timeout_ms;
             timeout_ms = config.timeout_ms;
+            tls_options = config.tls_options;
             if (config.batch_size < 1) {
                 throw "RERANKER-CONFIG-ERROR",
                     sprintf("batch_size must be at least 1, got %d", config.batch_size);
@@ -596,12 +607,13 @@ public class CrossEncoderReranker {
             rest_mutex.lock();
             on_exit rest_mutex.unlock();
             if (!rest_client) {
-                rest_client = new RestClientIo::RestClientIo({
+                # the server's TLS certificate and host name are verified unless tls_options opts out
+                rest_client = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({
                     "url": url,
                     "connect_timeout": connect_timeout_ms,
                     "timeout": timeout_ms,
                     "data": "json",
-                });
+                } + tls_options{RestClient::ServiceTlsOptions}));
             }
         }
     }

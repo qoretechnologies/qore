@@ -45,7 +45,7 @@ hash<KMeansResult> result = km.predict({"x": 1.0, "y": 2.0});
     When the distances of the k-means++ initialization have no finite positive sum (data with values that are not
     numbers or too large), the next initial centroid is chosen uniformly among the samples.
 */
-qclass KMeans [arg=QoreKMeans* kmeans; ns=Qore::ML; vparent=AbstractMLClusterer];
+qclass KMeans [arg=QoreKMeans* kmeans; ns=Qore::ML; vparent=AbstractMLClusterer; flags=noQoreValues];
 
 //! Creates a KMeans instance with the given options
 /** @param options a hash with the following keys:

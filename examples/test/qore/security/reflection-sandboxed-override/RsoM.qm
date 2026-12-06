@@ -1,0 +1,302 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires reflection
+
+#! a library module with a helper Program that it creates at load time, which loads RsoB (qore#8670)
+/** The module calls into its helper Program with the call methods of the Program object and with the reflection
+    API; each call through the reflection API must be decided as the call made with a call method of the Program
+    object, for a caller of the module that a sandbox governs or that is restricted.
+*/
+module RsoM {
+    version = "1.0";
+    desc = "a library module that calls into a helper Program with the reflection API";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () { RsoM::init(); };
+}
+
+public namespace RsoM {
+#! the helper Program, without restrictions
+our Program hp;
+
+#! the code of the helper Program
+const HelperCode = "%modern
+%requires RsoB
+#! the answers that the code of the helper Program gets to the questions of external information
+string sub probe() {
+    string uid;
+    try {
+        uid = sprintf(\"uid %s\", getuid().type());
+    } catch (hash<ExceptionInfo> ex) {
+        uid = ex.err;
+    }
+    string env;
+    try {
+        env = sprintf(\"env %s\", getenv(\"PATH\").type());
+    } catch (hash<ExceptionInfo> ex) {
+        env = ex.err;
+    }
+    return sprintf(\"%s; %s; tmp %s\", uid, env, SandboxManager::callerTempDir() ?? \"none\");
+}
+
+#! the result of the destructor of H
+our *string dres;
+
+class H {
+    public {
+        string d = probe();
+        string r;
+    }
+
+    constructor() {
+        r = probe();
+    }
+
+    copy() {
+        r = probe();
+    }
+
+    destructor() {
+        dres = probe();
+    }
+
+    static string s() {
+        return probe();
+    }
+
+    string n() {
+        return probe();
+    }
+}
+
+hashdecl HH {
+    string r = probe();
+}
+
+H sub mk_h() { return new H(); }
+string sub n_h(H h) { return h.n(); }
+string sub copy_h(H h) { return h.copy().r; }
+*string sub del_h(H h) { delete h; return dres; }
+string sub cast_hh() { return cast<hash<HH>>({}).r; }
+*string sub get_dres() { return dres; }
+nothing sub clear_dres() { remove dres; }
+
+RsoB::C sub mk_c() { return new RsoB::C(); }
+string sub n_c(RsoB::C c) { return c.n(); }
+string sub via_b() { return RsoB::cf(); }
+
+#! a callback that reports the restrictions that it sees, for a timer
+code sub mk_cb(Queue q) {
+    return sub () {
+        string uid;
+        try {
+            uid = sprintf(\"uid %s\", getuid().type());
+        } catch (hash<ExceptionInfo> ex) {
+            uid = ex.err;
+        }
+        q.push(sprintf(\"restricted %y; may-read %y; %s; b %s\", SandboxManager::isCallerRestricted(DOM_EXTERNAL_INFO),
+            SandboxManager::callerMayReadExternalInfo(), uid, RsoB::cf()));
+    };
+}
+
+#! adds a timer with the callback
+int sub add_timer(code cb) { return AsyncIoController::addTimer(now_us(), cb); }
+";
+
+#! creates the helper Program
+sub init() {
+    hp = new Program(PO_NEW_STYLE);
+    hp.parse(HelperCode, "rso-helper");
+}
+
+#! the module's own code: a call of a builtin function of EXTERNAL_INFO resolved at run time, or the error
+public string sub own_cf() {
+    try {
+        return sprintf("uid %s", call_function("Qore::getuid").type());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! the module's own code: whether its runtime parse options restrict EXTERNAL_INFO
+public string sub own_po() {
+    return sprintf("no-external-info: %y", boolean(get_parse_options() & PO_NO_EXTERNAL_INFO));
+}
+
+#! returns the result of a call or its error, with the caller's temporary directory replaced
+string sub run(code c, string tmp) {
+    try {
+        return replace(sprintf("%s", c()), tmp, "<caller-tmp>");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! returns the results of the calls of the code of the module RsoB that the helper Program loaded
+/** each case: the call with a call method of the Program object, and the call through the reflection API
+*/
+hash<string, list<code>> sub module_cases() {
+    object c = hp.callFunction("mk_c");
+    return {
+        # the module's own code called through the reflection API of its own Program keeps the override of the module
+        # call, and with it the restrictions of a sandboxed caller (qore#8656)
+        "own-function": (auto sub () { return own_cf(); },
+            auto sub () { return Function::forName("RsoM::own_cf").call(); }),
+        "own-options": (auto sub () { return own_po(); },
+            auto sub () { return Function::forName("RsoM::own_po").call(); }),
+        "b-function": (auto sub () { return hp.callFunction("RsoB::cf"); },
+            auto sub () { return Function::forName(hp, "RsoB::cf").call(); }),
+        "b-function-args": (auto sub () { return hp.callFunctionArgs("RsoB::cf", ()); },
+            auto sub () { return Function::forName(hp, "RsoB::cf").callArgs(()); }),
+        "b-function-variant": (auto sub () { return hp.callFunction("RsoB::cf"); },
+            auto sub () { return Function::forName(hp, "RsoB::cf").getVariants()[0].call(); }),
+        "b-options": (auto sub () { return hp.callFunction("RsoB::po"); },
+            auto sub () { return Function::forName(hp, "RsoB::po").call(); }),
+        "b-static": (auto sub () { return hp.callStaticMethod("RsoB::C", "s"); },
+            auto sub () { return Class::forName(hp, "RsoB::C").getStaticMethod("s").call(); }),
+        "b-static-args": (auto sub () { return hp.callStaticMethodArgs("RsoB::C", "s", ()); },
+            auto sub () { return Class::forName(hp, "RsoB::C").getStaticMethod("s").callArgs(); }),
+        "b-new-object": (auto sub () { return hp.callFunction("Qore::create_object", "RsoB::C").r; },
+            auto sub () { return Class::forName(hp, "RsoB::C").newObject().r; }),
+        "b-new-object-args": (auto sub () { return hp.callFunction("Qore::create_object_args", "RsoB::C", ()).r; },
+            auto sub () { return Class::forName(hp, "RsoB::C").newObjectArgs(()).r; }),
+        "b-call-constructor": (auto sub () { return hp.callFunction("Qore::create_object", "RsoB::C").r; },
+            auto sub () { return Class::forName(hp, "RsoB::C").callConstructor().r; }),
+        "b-constructor-method": (auto sub () { return hp.callFunction("Qore::create_object", "RsoB::C").r; },
+            auto sub () { return Class::forName(hp, "RsoB::C").getConstructorMethod().call().r; }),
+        # the helper Program's own code that calls the module is not restricted, through either kind of call
+        "b-via-helper-code": (auto sub () { return hp.callFunction("via_b"); },
+            auto sub () { return Function::forName(hp, "via_b").call(); }),
+        # a method of an object of the helper Program: the reflection API refuses the call to the module's code, which
+        # has fewer privileges than the helper Program
+        "b-normal": (auto sub () { return hp.callFunction("n_c", c); },
+            auto sub () { return Class::forName(hp, "RsoB::C").getNormalMethod("n").call(c); }),
+    };
+}
+
+#! returns the results of the calls of the helper Program's own code
+/** each case: the call with a call method of the Program object, and the call through the reflection API
+*/
+hash<string, list<code>> sub helper_cases() {
+    object h = hp.callFunction("mk_h");
+    object h1 = hp.callFunction("mk_h");
+    object h2 = hp.callFunction("mk_h");
+    return {
+        "function": (auto sub () { return hp.callFunction("probe"); },
+            auto sub () { return Function::forName(hp, "probe").call(); }),
+        "function-args": (auto sub () { return hp.callFunctionArgs("probe", ()); },
+            auto sub () { return Function::forName(hp, "probe").callArgs(()); }),
+        "function-variant": (auto sub () { return hp.callFunction("probe"); },
+            auto sub () { return Function::forName(hp, "probe").getVariants()[0].call(); }),
+        "function-variant-args": (auto sub () { return hp.callFunctionArgs("probe", ()); },
+            auto sub () { return Function::forName(hp, "probe").getVariants()[0].callArgs(()); }),
+        "static": (auto sub () { return hp.callStaticMethod("H", "s"); },
+            auto sub () { return Class::forName(hp, "H").getStaticMethod("s").call(); }),
+        "static-args": (auto sub () { return hp.callStaticMethodArgs("H", "s", ()); },
+            auto sub () { return Class::forName(hp, "H").getStaticMethod("s").callArgs(); }),
+        "static-variant": (auto sub () { return hp.callStaticMethod("H", "s"); },
+            auto sub () { return Class::forName(hp, "H").getStaticMethod("s").getVariants()[0].call(); }),
+        "static-variant-args": (auto sub () { return hp.callStaticMethodArgs("H", "s", ()); },
+            auto sub () { return Class::forName(hp, "H").getStaticMethod("s").getVariants()[0].callArgs(); }),
+        "new-object": (auto sub () { return hp.callFunction("mk_h").r; },
+            auto sub () { return Class::forName(hp, "H").newObject().r; }),
+        "new-object-args": (auto sub () { return hp.callFunction("mk_h").r; },
+            auto sub () { return Class::forName(hp, "H").newObjectArgs(()).r; }),
+        "call-constructor": (auto sub () { return hp.callFunction("mk_h").r; },
+            auto sub () { return Class::forName(hp, "H").callConstructor().r; }),
+        "constructor-method": (auto sub () { return hp.callFunction("mk_h").r; },
+            auto sub () { return Class::forName(hp, "H").getConstructorMethod().call().r; }),
+        "constructor-method-args": (auto sub () { return hp.callFunction("mk_h").r; },
+            auto sub () { return Class::forName(hp, "H").getConstructorMethod().callArgs().r; }),
+        "constructor-variant": (auto sub () { return hp.callFunction("mk_h").r; },
+            auto sub () { return Class::forName(hp, "H").getConstructorVariants()[0].call().r; }),
+        "constructor-variant-args": (auto sub () { return hp.callFunction("mk_h").r; },
+            auto sub () { return Class::forName(hp, "H").getConstructorVariants()[0].callArgs().r; }),
+        "member-default": (auto sub () { return hp.callFunction("mk_h").d; },
+            auto sub () { return Class::forName(hp, "H").getMember("d").getDefaultValue(); }),
+        "normal": (auto sub () { return hp.callFunction("n_h", h); },
+            auto sub () { return Class::forName(hp, "H").getNormalMethod("n").call(h); }),
+        "normal-args": (auto sub () { return hp.callFunction("n_h", h); },
+            auto sub () { return Class::forName(hp, "H").getNormalMethod("n").callArgs(h); }),
+        "normal-variant": (auto sub () { return hp.callFunction("n_h", h); },
+            auto sub () { return Class::forName(hp, "H").getNormalMethod("n").getVariants()[0].call(h); }),
+        "normal-variant-args": (auto sub () { return hp.callFunction("n_h", h); },
+            auto sub () { return Class::forName(hp, "H").getNormalMethod("n").getVariants()[0].callArgs(h); }),
+        "copy": (auto sub () { return hp.callFunction("copy_h", h); },
+            auto sub () { return Class::forName(hp, "H").getCopyMethod().call(h).r; }),
+        "copy-variant": (auto sub () { return hp.callFunction("copy_h", h); },
+            auto sub () { return Class::forName(hp, "H").getCopyVariant().call(h).r; }),
+        # the result of the destructor is cleared before each reflection call, so that it is the reflected call's
+        "destructor": (auto sub () { return hp.callFunction("del_h", hp.callFunction("mk_h")); },
+            auto sub () {
+                hp.callFunction("clear_dres");
+                auto unused = Class::forName(hp, "H").getDestructorMethod().call(h1);
+                return hp.callFunction("get_dres") ?? "destructor not run";
+            }),
+        "destructor-variant": (auto sub () { return hp.callFunction("del_h", hp.callFunction("mk_h")); },
+            auto sub () {
+                hp.callFunction("clear_dres");
+                auto unused = Class::forName(hp, "H").getDestructorVariant().call(h2);
+                return hp.callFunction("get_dres") ?? "destructor not run";
+            }),
+        "typed-hash-cast": (auto sub () { return hp.callFunction("cast_hh"); },
+            auto sub () { return TypedHash::forName(hp, "HH").doCast({}).r; }),
+        "typed-hash-cast-overrides": (auto sub () { return hp.callFunction("cast_hh"); },
+            auto sub () { return TypedHash::forName(hp, "HH").doCastWithOverrides({}, {}).r; }),
+        "typed-hash-cast-values": (auto sub () { return hp.callFunction("cast_hh"); },
+            auto sub () { return TypedHash::forName(hp, "HH").doCastValues({"v": {}}).v.r; }),
+        "typed-hash-cast-values-overrides": (auto sub () { return hp.callFunction("cast_hh"); },
+            auto sub () { return TypedHash::forName(hp, "HH").doCastValuesWithOverrides({"v": {}}, {}).v.r; }),
+    };
+}
+
+#! returns the results of each call with a call method of the Program object and through the reflection API
+/** @param prefix the prefix of the name of each case
+    @param tmp the temporary directory of the caller's Program, which the output gives as \c "<caller-tmp>"
+*/
+string sub case_results(string prefix, string tmp) {
+    string rv;
+    foreach hash<auto> i in ((module_cases() + helper_cases()).pairIterator()) {
+        rv += sprintf("%s%s: direct: %s; reflection: %s\n", prefix, i.key, run(i.value[0], tmp), run(i.value[1], tmp));
+    }
+    return rv;
+}
+
+#! runs each call with a call method of the Program object and through the reflection API, and prints both results
+/** The calls are made by the module's code called by the caller, then by the module's code on a thread and in a
+    timer that the module starts, where no Program of the caller is on the stack: each reflection call must be decided
+    as the direct call there as well (qore#8670)
+
+    @param tmp the temporary directory of the caller's Program, which the output gives as \c "<caller-tmp>"
+*/
+public sub all(string tmp) {
+    print(case_results("", tmp));
+    {
+        Queue tq();
+        background tq.push(case_results("thread-", tmp));
+        print(tq.get(60000));
+        auto unused = AsyncIoController::addTimer(now_us(), sub () { tq.push(case_results("module-timer-", tmp)); });
+        print(tq.get(60000));
+    }
+    # a timer that the helper Program's code adds runs as part of the call, with the caller's restrictions
+    # (qore#7693), and so does a timer that the reflection API adds directly (qore#8670); the queue is filled by the
+    # callback, so each read takes the value of its own timer
+    Queue q();
+    code cb = hp.callFunction("mk_cb", q);
+    printf("timer-helper-code: direct: %s; ", run(auto sub () {
+        auto unused = hp.callFunction("add_timer", cb);
+        return q.get(60000);
+    }, tmp));
+    printf("reflection: %s\n", run(auto sub () {
+        auto unused = Function::forName(hp, "add_timer").call(cb);
+        return q.get(60000);
+    }, tmp));
+    printf("timer-reflection: %s\n", run(auto sub () {
+        auto unused = Class::forName(hp, "Qore::AsyncIoController").getStaticMethod("addTimer").call(now_us(), cb);
+        return q.get(60000);
+    }, tmp));
+}
+}

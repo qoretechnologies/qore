@@ -7,9 +7,11 @@
 # controller aborts the response, which resets (HTTP/2) or cancels (HTTP/3) its stream with a command that the I/O
 # thread of the socket runs, and waits for it.  The I/O thread takes the server operation's lock when it continues the
 # operation or checks the renewal of its timeout, so the abort must not wait for it with that lock held, or the two
-# threads deadlock (qoretechnologies/qore#8496).  Each case holds the abort right before it aborts the inner operation
-# (the "server-abort-inner" debug hold) and wakes the socket: the I/O thread ends the closed operation meanwhile, and the
-# abort ends once released.
+# threads deadlock (qoretechnologies/qore#8496).  The abort cases hold the abort right before it aborts the inner
+# operation (the "server-abort-inner" debug hold) and wake the socket: the I/O thread ends the closed operation
+# meanwhile, and the abort ends once released.  A second abort that comes meanwhile returns only once the inner
+# operations are aborted ("server-abort-wait").  The shutdown() cases check its notice racing an abort
+# ("server-shutdown-notice") and its close of an operation without a session.
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -33,11 +35,148 @@ class ServerAbortDuringStreamTest inherits QUnit::Test {
             "thread", \testH3Abort());
         addTestCase("HTTP/2: the abort of a server operation with a streamed response does not deadlock with the I/O "
             "thread", \testH2Abort());
+        addTestCase("HTTP/3: a second abort returns once the first has aborted the inner operations",
+            \testH3SecondAbort());
+        addTestCase("HTTP/2: a second abort returns once the first has aborted the inner operation",
+            \testH2SecondAbort());
+        addTestCase("HTTP/3: an operation aborted while shutdown() sends its notice stays closed",
+            \testH3ShutdownRacingAbort());
+        addTestCase("HTTP/3: a failed shutdown notice records no error on an operation aborted meanwhile",
+            \testH3ShutdownFailedNoticeAfterAbort());
+        addTestCase("HTTP/3: shutdown() without a session closes an operation that the controller runs",
+            \testH3ShutdownNoSession());
         set_return_value(main());
+        if (stuck) {
+            # an abort that deadlocked with the I/O thread cannot end, nor can the process wait for its thread: the
+            # failed run ends here instead of hanging
+            exit(1);
+        }
     }
 
-    #! an HTTP/3 server operation sends a streamed response to a client that acknowledges nothing, and is aborted
     testH3Abort() {
+        runH3(\checkAbort());
+    }
+
+    testH2Abort() {
+        runH2(\checkAbort());
+    }
+
+    testH3SecondAbort() {
+        runH3(\checkSecondAbort());
+    }
+
+    testH2SecondAbort() {
+        runH2(\checkSecondAbort());
+    }
+
+    #! shutdown() of the response's session is held after its notice while the operation is aborted: the operation
+    #! stays closed (not draining), without an error
+    testH3ShutdownRacingAbort() {
+        runH3(sub (object op, DelegatingPollOperation dop, Socket udp, Queue done) {
+            Counter reached(1);
+            Counter release(1);
+            call_function("dbg_http_hold_at", "server-shutdown-notice", reached, release, op);
+            on_exit if (release.getCount()) {
+                release.dec();
+            }
+            Queue shut();
+            int sid = udp.getQuicSessionId();
+            background sub () {
+                try {
+                    op.shutdown(sid);
+                    shut.push(True);
+                } catch (hash<ExceptionInfo> ex) {
+                    shut.push(sprintf("%s: %s", ex.err, ex.desc));
+                }
+            }();
+            assertEq(0, reached.waitForZero(60s), "shutdown() is held after its notice");
+            op.abort();
+            release.dec();
+            assertEq(True, shut.get(60s), "shutdown() ends");
+            assertEq("closed", op.getState(), "the aborted operation stays closed");
+            assertNothing(op.getError(), "the operation has no error");
+            # the controller ends the closed operation once it runs it
+            AsyncIoController::wakeSocket(udp);
+            done.get(60s);
+        });
+    }
+
+    #! the notice of a session that does not exist fails after the operation was aborted: the failure is not recorded
+    #! as the error of the aborted operation
+    testH3ShutdownFailedNoticeAfterAbort() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library");
+        }
+        Socket udp();
+        on_exit udp.close();
+        udp.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        Http3ServerPollOperation op(udp);
+        on_exit op.abort();
+        on_exit call_function("dbg_http_hold_clear");
+        Counter reached(1);
+        Counter release(1);
+        call_function("dbg_http_hold_at", "server-shutdown-notice", reached, release, op);
+        on_exit if (release.getCount()) {
+            release.dec();
+        }
+        Queue shut();
+        background sub () {
+            try {
+                op.shutdown(1);
+                shut.push(True);
+            } catch (hash<ExceptionInfo> ex) {
+                shut.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        assertEq(0, reached.waitForZero(60s), "shutdown() is held after its notice");
+        op.abort();
+        release.dec();
+        assertEq(True, shut.get(60s), "shutdown() ends");
+        assertTrue(op.isClosed(), "the operation is closed");
+        assertNothing(op.getError(), "the failed notice is not recorded as the error of the aborted operation");
+    }
+
+    #! shutdown() of an operation without a request (no session) closes it while the controller runs it
+    testH3ShutdownNoSession() {
+        skipIfStuck();
+        Socket udp();
+        on_exit udp.close();
+        udp.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        Http3ServerPollOperation op(udp, 1s);
+        on_exit op.abort();
+        Queue done();
+        AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": udp,
+            "spop": new DelegatingPollOperation(op, sub (hash<SocketPollResultInfo> r) { done.push(r); }),
+            "owner": "read",
+            # a hang guard only
+            "to": 120s,
+        });
+        AsyncIoController::waitForProcessing();
+        op.shutdown();
+        assertTrue(op.isClosed(), "the operation is closed");
+        assertNothing(op.getError(), "the operation has no error");
+        # the controller ends the closed operation once it runs it
+        AsyncIoController::wakeSocket(udp);
+        hash<SocketPollResultInfo> r = done.get(60s);
+        assertNothing(r.ex, sprintf("the operation ended without an error: %y", r.ex));
+    }
+
+    #! skips a case that needs the I/O thread once an earlier case left it deadlocked: the case could only wait for
+    #! it until its bounds expire
+    private skipIfStuck() {
+        if (stuck) {
+            testSkip("an earlier case left the I/O thread deadlocked");
+        }
+    }
+
+    #! an HTTP/3 server operation sends a streamed response to a client that acknowledges nothing; @p check runs then
+    private runH3(code check) {
+        skipIfStuck();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("requires a debug build of the library");
         }
@@ -96,15 +235,16 @@ class ServerAbortDuringStreamTest inherits QUnit::Test {
         assertEq(0, full.waitForZero(60s), "the response waits for the client with its send buffer full");
 
         abort_started = True;
-        checkAbort(op, dop, udp, done);
+        check(op, dop, udp, done);
         # the client gets no response: the stream was canceled
         hash<auto> client = result.get(60s);
         assertTrue(exists client.err, sprintf("the client did not receive the response: %y", client));
     }
 
-    #! an HTTP/2 server operation sends a streamed response to a client that gives it no flow-control credit, and is
-    #! aborted
-    testH2Abort() {
+    #! an HTTP/2 server operation sends a streamed response to a client that gives it no flow-control credit; @p check
+    #! runs then
+    private runH2(code check) {
+        skipIfStuck();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("requires a debug build of the library");
         }
@@ -163,13 +303,13 @@ class ServerAbortDuringStreamTest inherits QUnit::Test {
         on_exit if (!stuck) {
             h.sock.close();
         }
-        checkAbort(h.op, h.dop, h.sock, h.done);
+        check(h.op, h.dop, h.sock, h.done);
     }
 
     #! aborts @p op, a server operation whose streamed response @p dop is submitted for @p sock, and checks that the
     #! I/O thread ends the operation while the abort is held before it aborts the inner operation; @p done gets
     #! the result of @p dop
-    private checkAbort(AbstractPollOperation op, DelegatingPollOperation dop, Socket sock, Queue done) {
+    private checkAbort(object op, DelegatingPollOperation dop, Socket sock, Queue done) {
         Counter reached(1);
         Counter release(1);
         call_function("dbg_http_hold_at", "server-abort-inner", reached, release, op);
@@ -205,6 +345,51 @@ class ServerAbortDuringStreamTest inherits QUnit::Test {
         release.dec();
         auto rv = aborted.get(60s);
         assertEq(True, rv, "the abort ends");
+        assertTrue(op.isClosed(), sprintf("the operation is closed: %y", r));
+    }
+
+    #! aborts @p op twice: the second abort, which comes while the first is held before it aborts the inner operations,
+    #! waits for them and returns once they are aborted
+    private checkSecondAbort(object op, DelegatingPollOperation dop, Socket sock, Queue done) {
+        Counter reached(1);
+        Counter release(1);
+        call_function("dbg_http_hold_at", "server-abort-inner", reached, release, op);
+        on_exit if (release.getCount()) {
+            release.dec();
+        }
+        Queue aborted1();
+        background sub () {
+            try {
+                op.abort();
+                aborted1.push(True);
+            } catch (hash<ExceptionInfo> ex) {
+                aborted1.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        assertEq(0, reached.waitForZero(60s), "the first abort is held before it aborts the inner operations");
+
+        Counter waiting(1);
+        call_function("dbg_http_hold_at", "server-abort-wait", waiting, new Counter(0), op);
+        Queue aborted2();
+        background sub () {
+            try {
+                op.abort();
+                aborted2.push(True);
+            } catch (hash<ExceptionInfo> ex) {
+                aborted2.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        # the second abort reports that it waits; one that does not wait returns without reaching the point
+        *hash<auto> early;
+        if (waiting.waitForZero(30s)) {
+            early = {"second abort": aborted2.size() ? aborted2.get() : NOTHING};
+        }
+        assertNothing(early, "the second abort waits while the first aborts the inner operations");
+        assertEq(0, aborted2.size(), "the second abort has not returned");
+        release.dec();
+        assertEq(True, aborted1.get(60s), "the first abort ends");
+        assertEq(True, aborted2.get(60s), "the second abort ends once the inner operations are aborted");
+        hash<SocketPollResultInfo> r = done.get(60s);
         assertTrue(op.isClosed(), sprintf("the operation is closed: %y", r));
     }
 

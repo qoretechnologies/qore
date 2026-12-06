@@ -2240,7 +2240,8 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
         // the receiver frame of a builtin method's call: a method of a builtin class (qore#7039)
         const QoreClass* method_class = func ? func->getClass() : nullptr;
         if (method_class && method_class->isSystem()) {
-            qore_mark_builtin_receiver_frame(static_cast<const QoreSandboxProvenanceHelper&>(*this));
+            qore_mark_builtin_receiver_frame(static_cast<const QoreSandboxProvenanceHelper&>(*this),
+                static_cast<const QoreStackLocation*>(this));
         }
         // the receiver's code is of another tenant than the trusted build that a tenant called (qore#6536)
         if (qore_sandbox_check_isolation(xsink, "calling a method")) {
@@ -2251,7 +2252,8 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
     // inherits (qore#7039)
     if (self && qore_object_private::get(*self)->builtin_origin) [[unlikely]] {
         const QoreClass* method_class = func ? func->getClass() : nullptr;
-        if (method_class && method_class->isSystem() && builtin_origin_frame.push(self, xsink)) {
+        if (method_class && method_class->isSystem()
+                && builtin_origin_frame.push(self, static_cast<const QoreStackLocation*>(this), xsink)) {
             return;
         }
     }
@@ -2824,6 +2826,12 @@ public:
         }
     }
 
+    //! Returns true if the variable is bound
+    /** false if binding it failed: MEMORY-ALLOCATION-ERROR is in the sink then (qore#8470) */
+    DLLLOCAL explicit operator bool() const {
+        return selfid != nullptr;
+    }
+
     DLLLOCAL ~ClosureSelfDefaultHelper() {
         if (selfid) {
             selfid->uninstantiateSelf();
@@ -2872,7 +2880,7 @@ static __attribute__((noinline)) QoreValue qore_eval_closure_default_arg(const Q
         if (const LocalVar* selfid = ClosureSelfDefaultHelper::getSelfId(closure)) {
             closure_self_var.emplace(selfid, obj, xsink);
             // MEMORY-ALLOCATION-ERROR if self could not be instantiated (qore#8470)
-            if (*xsink) {
+            if (!*closure_self_var) {
                 return QoreValue();
             }
         }
@@ -3506,6 +3514,8 @@ void UserSignature::setupFromAOTMetadata(
 
     typeList = std::move(paramTypes);
     names = std::move(paramNames);
+    // the variant can outlive its Program (issue #6419)
+    refSignatureTypes();
 
     // Take ownership of default-arg references (caller's vector is moved-from,
     // so no refSelf/discard round-trip is needed).
@@ -3668,6 +3678,10 @@ int UserSignature::resolveTypes() {
             }
         }
     }
+    // the variant can outlive its Program: the types read through the signature then are kept (issue #6419)
+    refSignatureTypes();
+    type_refs.add(type_param_default_types);
+    type_refs.add(type_param_bound_types);
     types_err = err;
     return err;
 }
@@ -4419,6 +4433,12 @@ static int qore_bind_runtime_named_args(const AbstractFunctionSignature* sig, co
     std::vector<bool> supplied(std::max(num_params, nargs), false);
     // the list is held by the caller's holder, which releases it also when the names cannot be bound
     bound_args = new QoreListNode(autoTypeInfo);
+    qore_list_private* bound = qore_list_private::get(**bound_args);
+    // each argument is bound to a parameter or to a position before the end of the arguments: the storage is
+    // allocated once, before any reference is taken
+    if (!supplied.empty()) {
+        bound->reserve(supplied.size());
+    }
     source_to_param.resize(nargs);
     size_t positional = 0;
     bool seen_named = false;
@@ -4445,9 +4465,8 @@ static int qore_bind_runtime_named_args(const AbstractFunctionSignature* sig, co
         }
         supplied[target] = true;
         source_to_param[i] = target;
-        // the slot is made before the argument's reference is taken: a slot whose storage cannot be allocated fails
-        // the call with std::bad_alloc, and the reference would be lost (qore#7466)
-        qore_list_private* bound = qore_list_private::get(**bound_args);
+        // the slot is made before the reference of the argument is taken: a growth of the list that failed with
+        // std::bad_alloc after the reference was taken lost it (qore#7466, qore#8009)
         bound->getEntryReference(target);
         bound->initEntry(target, args->retrieveEntry(i).refSelf());
     }
@@ -5123,12 +5142,20 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
         ? runtime_get_own_program_state_parse_options(ppo) : ppo);
     // code of a module that declares a domain may use the builtin functionality of the domain, also in a call resolved
     // at run time, through a call reference, and for a sandboxed caller, whose restrictions the module code runs with
-    // (qore#8523); only for a call that runs in the Program of that code: a call that entered another Program has the
-    // options of that Program, whose restrictions the module's declaration does not lift.  \a ppo are the options of
-    // the code making the call, also for a call through a call reference, so the code making it is tested, not the
-    // creator of the reference, whose restrictions are \a user_dom_po
-    if (caller_code_pgm && caller_code_pgm == run_pgm) {
-        po = qore_relieve_module_declared_domains(po, caller_code_pgm);
+    // (qore#8523, qore#8553); only for a call that runs in the Program of that code (run_pgm):
+    // - when the calling code is in run_pgm (caller_code_pgm == run_pgm, qore#8523), or
+    // - when Qore code calls a builtin call reference created by run_pgm (!variant->isUser() && user_dom_po &&
+    //   !user_dom_code_pgm, qore#8553); requiring caller_code_pgm != nullptr ensures this matches only a call-reference
+    //   call (where CodeEvaluationHelper sets user_dom_code_pgm = nullptr while caller_code_pgm is non-null) and not a
+    //   direct call with no calling Program (e.g. a foreign thread or QoreProgram::callFunction() from C++).
+    // A caller-created reference to a builtin method (including a static or instance method inherited by a
+    // Qore class of a module) runs in the caller's Program, so run_pgm is the caller's Program and this relief
+    // does not apply to it; qore_get_entered_builtin_method_denied_domains() provides defence in depth against
+    // *user_dom_po for entered builtin methods.
+    if (run_pgm && caller_code_pgm
+            && (caller_code_pgm == run_pgm
+                || (!variant->isUser() && user_dom_po && !user_dom_code_pgm))) {
+        po = qore_relieve_module_declared_domains(po, run_pgm);
     }
     return rv | qore_denied_domains(vflags, po);
 }
@@ -8641,6 +8668,11 @@ QoreParseOptions qore_relieve_module_declared_domains(const QoreParseOptions& po
     return trusted ? po & ~QoreParseOptions(trusted) : po;
 }
 
+QoreParseOptions qore_relieve_running_module_code_declared_domains(const QoreParseOptions& po,
+        const ThreadData* td, const QoreProgram* pgm) {
+    return pgm && runtime_get_module_call_program(td) == pgm ? qore_relieve_module_declared_domains(po, pgm) : po;
+}
+
 bool qore_program_is_module(const QoreProgram* pgm) {
     return qore_program_is_module_inline(pgm);
 }
@@ -9249,7 +9281,8 @@ void UserVariantBase::setCachedIR(QoreIRFunction* ir, bool promote_to_ir) const 
         }
         // else: another thread published first; ir_holder deletes our unpublished body
     }
-    ir_lower_once.call([] () { return true; });  // consume the flag safely
+    // the lowering is final: the variant has its IR
+    ir_lower_once.call([]() { return true; });
     if (promote_to_ir) {
         current_tier.store(TIER_IR, std::memory_order_release);
     }
@@ -9583,18 +9616,29 @@ void removeSignatureLocalsFromBodyLocals(std::vector<LocalVar*>& locals, const U
         }), locals.end());
 }
 
-// helper: collect all locals from a single statement and recurse into nested blocks.
-// Recurses into statement types that are fully lowered to IR (if/for/while/try/switch/block/on_block_exit).
+namespace {
+//! an item of the walk of collectAllStatementLocals(): a block, a statement, or a local variable to add
+struct CollectLocalsItem {
+    const StatementBlock* block = nullptr;
+    const AbstractStatement* stmt = nullptr;
+    LocalVar* local = nullptr;
+};
+}
+
+// helper: collect the locals of a single statement, and add the blocks nested in it to the walk in their order.
+// Walks into statement types that are fully lowered to IR (if/for/while/try/switch/block/on_block_exit).
 // With Phase 1 inline handler lowering, on_block_exit handler code is lowered directly into the
 // parent IR context, so handler-internal locals must be collected.
 // Statements delegated to AST via special IR opcodes (context, summarize, assert)
 // are skipped because the AST's LVListInstantiator handles their locals.
-static void collectStatementLocals(const AbstractStatement* stmt, std::vector<LocalVar*>& locals) {
+// The nested items are given in their order in \a nested; the caller walks them before the statement's next sibling
+static void collectStatementLocals(const AbstractStatement* stmt, std::vector<LocalVar*>& locals,
+        std::vector<CollectLocalsItem>& nested) {
     if (!stmt) {
         return;
     }
     if (auto* block = dynamic_cast<const StatementBlock*>(stmt)) {
-        collectAllStatementLocals(block, locals);
+        nested.push_back({block});
     } else if (auto* if_stmt = dynamic_cast<const IfStatement*>(stmt)) {
         // the branch that a boolean constant condition does not take is not lowered, and its locals are not the
         // function's (qore#8129)
@@ -9604,39 +9648,40 @@ static void collectStatementLocals(const AbstractStatement* stmt, std::vector<Lo
             return;
         }
         collectBlockLocals(if_stmt->getLVList(), locals);
-        collectAllStatementLocals(if_stmt->getIfCode(), locals);
-        collectAllStatementLocals(if_stmt->getElseCode(), locals);
+        nested.push_back({if_stmt->getIfCode()});
+        nested.push_back({if_stmt->getElseCode()});
     } else if (auto* for_stmt = dynamic_cast<const ForStatement*>(stmt)) {
         collectBlockLocals(for_stmt->getLVList(), locals);
-        collectAllStatementLocals(for_stmt->getCode(), locals);
+        nested.push_back({for_stmt->getCode()});
     } else if (auto* while_stmt = dynamic_cast<const WhileStatement*>(stmt)) {
         // Also covers DoWhileStatement (inherits from WhileStatement)
         collectBlockLocals(while_stmt->getLVList(), locals);
-        collectAllStatementLocals(while_stmt->getCode(), locals);
+        nested.push_back({while_stmt->getCode()});
     } else if (auto* try_stmt = dynamic_cast<const TryStatement*>(stmt)) {
-        collectAllStatementLocals(try_stmt->getTryBlock(), locals);
-        // Collect the catch variable (it's a separate LocalVar, not part of catch_block's LVList)
+        nested.push_back({try_stmt->getTryBlock()});
+        // Collect the catch variable (it's a separate LocalVar, not part of catch_block's LVList), after the locals
+        // of the try block
         if (LocalVar* catch_var = try_stmt->getCatchVar()) {
-            locals.push_back(catch_var);
+            nested.push_back({nullptr, nullptr, catch_var});
         }
-        collectAllStatementLocals(try_stmt->getCatchBlock(), locals);
+        nested.push_back({try_stmt->getCatchBlock()});
     } else if (auto* sw_stmt = dynamic_cast<const SwitchStatement*>(stmt)) {
         collectBlockLocals(sw_stmt->lvars, locals);
         const CaseNode* cn = sw_stmt->getCases();
         while (cn) {
-            collectAllStatementLocals(cn->code, locals);
+            nested.push_back({cn->code});
             cn = cn->next;
         }
     } else if (auto* foreach_stmt = dynamic_cast<const ForEachStatement*>(stmt)) {
         // Collect foreach locals for both reference and non-reference iteration.
         // Both are now fully lowered to IR.
         collectBlockLocals(foreach_stmt->getLVList(), locals);
-        collectAllStatementLocals(foreach_stmt->getCode(), locals);
+        nested.push_back({foreach_stmt->getCode()});
     } else if (auto* debug_stmt = dynamic_cast<const DebugStatement*>(stmt)) {
         // Debug is now fully lowered to IR: expression form has no locals,
-        // block form recurses into the statement block.
+        // block form walks into the statement block.
         if (StatementBlock* block = debug_stmt->getBlock()) {
-            collectAllStatementLocals(block, locals);
+            nested.push_back({block});
         }
     } else if (auto* obe_stmt = dynamic_cast<const OnBlockExitStatement*>(stmt)) {
         // Phase 1 inline lowering: on_exit handler code is directly lowered into the
@@ -9644,7 +9689,7 @@ static void collectStatementLocals(const AbstractStatement* stmt, std::vector<Lo
         // Handler-internal locals must be collected into pre_instantiated_locals so that
         // evalTiered() pre-instantiates them on the TLS stack before IR execution.
         // Without this, the IR interpreter cannot find handler locals (ThreadLocalVariableData::find asserts).
-        collectAllStatementLocals(obe_stmt->getCode(), locals);
+        nested.push_back({obe_stmt->getCode()});
     } else if (auto* ctx_stmt = dynamic_cast<const ContextStatement*>(stmt)) {
         // Native IR lowering (D2): the body block is inlined into the parent
         // IR function, so its locals (and any lvars declared by the context's
@@ -9652,27 +9697,53 @@ static void collectStatementLocals(const AbstractStatement* stmt, std::vector<Lo
         // Without this, body-scope StoreLocal hits
         // ThreadLocalVariableData::find's assertion when writing a local.
         collectBlockLocals(ctx_stmt->lvars, locals);
-        collectAllStatementLocals(ctx_stmt->code, locals);
+        nested.push_back({ctx_stmt->code});
     }
     // SummarizeStatement, AssertStatement: these still generate special
     // IR opcodes that call into the AST, which handles their locals via
     // LVListInstantiator.  Skip them.
 }
 
-// Recursively collect all local variables from a StatementBlock and all nested blocks
+// Collect all local variables from a StatementBlock and all nested blocks
 // that are fully lowered to IR.  This collects the block's own LVList plus all nested
-// block locals from if/for/while/try/switch statements.
+// block locals from if/for/while/try/switch statements, in the order of a depth-first walk of the code.
+// The walk is a loop with a stack of its own, not a recursion: code nested as deeply as the parser accepts would
+// otherwise need more stack than a thread with a small stack has above its IR lowering stack reserve, which IR
+// lowering checks only after this walk (qore#8033)
 // Note: this function is non-static because it's also used by StatementBlock.cpp for
 // top-level code IR lowering.
 void collectAllStatementLocals(const StatementBlock* block, std::vector<LocalVar*>& locals) {
     if (!block) {
         return;
     }
-    // Collect this block's own locals
-    collectBlockLocals(block->getLVList(), locals);
-    // Recurse into child statements
-    for (auto it = block->getStatements().begin(); it != block->getStatements().end(); ++it) {
-        collectStatementLocals(*it, locals);
+    // the items still to walk, the next one last
+    std::vector<CollectLocalsItem> pending;
+    std::vector<CollectLocalsItem> nested;
+    pending.push_back({block});
+    while (!pending.empty()) {
+        CollectLocalsItem item = pending.back();
+        pending.pop_back();
+        if (item.local) {
+            locals.push_back(item.local);
+            continue;
+        }
+        if (item.stmt) {
+            nested.clear();
+            collectStatementLocals(item.stmt, locals, nested);
+            pending.insert(pending.end(), nested.rbegin(), nested.rend());
+            continue;
+        }
+        if (!item.block) {
+            continue;
+        }
+        // Collect this block's own locals
+        collectBlockLocals(item.block->getLVList(), locals);
+        // then those of its statements, in their order
+        nested.clear();
+        for (auto it = item.block->getStatements().begin(); it != item.block->getStatements().end(); ++it) {
+            nested.push_back({nullptr, *it});
+        }
+        pending.insert(pending.end(), nested.rbegin(), nested.rend());
     }
 }
 
@@ -9750,7 +9821,8 @@ bool UserVariantBase::irLoweringStopped(unsigned found_count, bool raise_on_fail
 QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::string& unique_name,
         const QoreTypeInfo* specialization_receiver_type_info,
         const QoreTypeParamInstantiation* specialization_type_param_instantiation,
-        bool mark_failure, bool raise_on_failure, bool native_throw_terminates, bool enable_licm, bool* stopped) const {
+        bool mark_failure, bool raise_on_failure, bool native_throw_terminates, bool enable_licm, bool* stack_limited,
+        bool* stopped) const {
     assert(pgm);
     assert(statements);
     // a failure after one of the lowering's cancellation checks found a request is not a failure of the lowering
@@ -9864,27 +9936,42 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     QoreIRLowering lowering(builder, &parse_context);
     // the object of the calls through self (issue #5823)
     lowering.setSelfLocal(signature.selfid);
+    // the stack that the lowering of the function's statements uses, reported after a successful lowering
+    // (qore#8621)
+    const bool stack_stats = QORE_ENV_IS_SET("QORE_IR_LOWERING_STACK_STATS");
+    if (stack_stats) {
+        lowering.startStackStats();
+    }
     std::string error;
     if (!lowering.lowerStatementBlock(statements, error)) {
         delete func;
+        // a request pending for the thread that stopped the lowering makes no failure (qore#8321)
         if (irLoweringStopped(found_count, raise_on_failure, stopped)) {
             return nullptr;
         }
-        if (mark_failure) {
+        // a stack too small for the nesting of the code is not a gap in IR lowering: the function runs on the AST
+        // tier, which checks the stack as it executes, and a later call with more stack lowers it (qore#8033)
+        const bool stack_stop = lowering.stackLimitReached();
+        if (stack_stop) {
+            if (stack_limited) {
+                *stack_limited = true;
+            }
+        } else if (mark_failure) {
             ir_lower_failed = true;
         }
         printd(2, "UserVariantBase::attemptIRLowering() '%s' failed: %s\n", name, error.c_str());
         if (pgm) {
             pgm->recordIRFallback((std::string("lowering: ") + error).c_str());
         }
-        // a stack too small for the nesting of the code is not a gap in IR lowering: the function runs on the AST
-        // tier, which checks the stack as it executes
-        if (raise_on_failure && !lowering.stackLimitReached()) {
+        if (raise_on_failure && !stack_stop) {
             parseException(*signature.getParseLocation(), "IR-COMPILATION-ERROR",
                 "IR lowering of '%s' failed: %s (silent AST fallback disabled)",
                 name ? name : "<fn>", error.c_str());
         }
         return nullptr;
+    }
+    if (stack_stats) {
+        fprintf(stderr, "IR-LOWERING-STACK: %s: %zu\n", name ? name : "<fn>", lowering.getStackStatsUse());
     }
     if (!irBlockHasTerminatorFunc(builder.getBlock())) {
         builder.createReturnNothing();
@@ -9933,10 +10020,17 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     int handlers_compiled = lowering.compileAllHandlerIRs(handler_compile_error);
     if (handlers_compiled < 0) {
         delete func;
+        // a request pending for the thread that stopped the lowering makes no failure (qore#8321)
         if (irLoweringStopped(found_count, raise_on_failure, stopped)) {
             return nullptr;
         }
-        if (mark_failure) {
+        // a handler whose lowering stopped for lack of stack is not a gap in IR lowering either
+        const bool stack_stop = lowering.stackLimitReached();
+        if (stack_stop) {
+            if (stack_limited) {
+                *stack_limited = true;
+            }
+        } else if (mark_failure) {
             ir_lower_failed = true;
         }
         printd(2, "UserVariantBase::attemptIRLowering() '%s' handler compilation failed: %s\n",
@@ -9944,7 +10038,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
         if (pgm) {
             pgm->recordIRFallback((std::string("handler lowering: ") + handler_compile_error).c_str());
         }
-        if (raise_on_failure) {
+        if (raise_on_failure && !stack_stop) {
             parseException(*signature.getParseLocation(), "IR-COMPILATION-ERROR",
                 "IR handler lowering for '%s' failed: %s (silent AST fallback disabled)",
                 name ? name : "<fn>", handler_compile_error.c_str());
@@ -10150,7 +10244,9 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
 
     if (func->has_throw_dismissal) {
         func->native_throw_body.reset(lowerIRFunction(name, unique_name, specialization_receiver_type_info,
-            specialization_type_param_instantiation, mark_failure, raise_on_failure, true, enable_licm, stopped));
+            specialization_type_param_instantiation, mark_failure, raise_on_failure, true, enable_licm,
+            // the copy's lowering stops for lack of stack as the function's does (qore#8033)
+            stack_limited, stopped));
         if (!func->native_throw_body) {
             delete func;
             return nullptr;
@@ -10158,6 +10254,23 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     }
     printd(3, "UserVariantBase::lowerIRFunction() '%s' lowered to IR (%d guards)\n", name, func->num_guards);
     return func;
+}
+
+bool UserVariantBase::irLoweringStackStop(const char* name, size_t budget, bool at_start) const {
+    // a lowering that stopped at its start is recorded as a stopped lowering is (see lowerIRFunction())
+    if (at_start && pgm) {
+        pgm->recordIRFallback((std::string("lowering: ") + QORE_IR_LOWERING_STACK_ERROR).c_str());
+    }
+    // a later call with at least the stack that the retry needs lowers the variant again (see lowerIR())
+    size_t retry_budget = qore_ir_lowering_retry_budget(budget);
+    ir_lower_retry_budget.store(retry_budget, std::memory_order_relaxed);
+    printd(2, "UserVariantBase::irLoweringStackStop() '%s' stopped for lack of stack with %zu bytes; lowered again "
+        "with %zu\n", name, budget, retry_budget);
+    return false;
+}
+
+bool UserVariantBase::irLoweringStackBlocked(size_t retry_budget) const {
+    return q_thread_ir_lowering_stack_budget() < retry_budget;
 }
 
 bool UserVariantBase::attemptIRLowering(const char* name, bool raise_on_failure,
@@ -10198,6 +10311,13 @@ bool UserVariantBase::attemptIRLowering(const char* name, bool raise_on_failure,
         return true;
     }
 
+    // the stack that this lowering can use, recorded if it stops for lack of stack; a lowering that would stop at its
+    // first check stops here, before it allocates anything
+    const size_t budget = q_thread_ir_lowering_stack_budget();
+    if (!budget) {
+        return irLoweringStackStop(name, budget, true);
+    }
+
     // Make the IR function name unique per variant to avoid name collisions in the
     // JIT's compiled_functions map.  Multiple closures (or overloaded functions) can
     // share the same display name (e.g. "<anonymous closure>"), but each variant has
@@ -10208,15 +10328,23 @@ bool UserVariantBase::attemptIRLowering(const char* name, bool raise_on_failure,
     static std::atomic<uint64_t> variant_counter{0};
     std::string unique_name = std::string(name) + "@" + std::to_string(reinterpret_cast<uintptr_t>(this))
         + "_" + std::to_string(variant_counter.fetch_add(1));
+    bool stack_limited = false;
     bool stopped = false;
     std::unique_ptr<QoreIRFunction> func(
-        lowerIRFunction(name, unique_name, nullptr, nullptr, true, raise_on_failure, false, true, &stopped));
+        lowerIRFunction(name, unique_name, nullptr, nullptr, true, raise_on_failure, false, true, &stack_limited,
+            &stopped));
     if (!func) {
-        // a lowering stopped by a request pending for the thread is tried again by a later call (qore#8321)
-        return !stopped;
+        if (stopped) {
+            // a lowering stopped by a request pending for the thread is tried again by a later call (qore#8321)
+            return false;
+        }
+        if (!stack_limited) {
+            return true;
+        }
+        return irLoweringStackStop(name, budget, false);
     }
     // Claim-then-publish; see setCachedIR() for why the winner's body is never replaced.
-    // The ir_lower_once flag serialises lowerings against each other but gives no edge to
+    // The once flag of the lowering (ir_lower_once) serialises lowerings against each other but gives no edge to
     // setCachedIR(), which publishes without holding it, so the CAS is what makes this safe.
     [[maybe_unused]] const int num_guards = func->num_guards;
     const IRContextFlags flags = getIRContextFlags(func.get());
@@ -10883,6 +11011,13 @@ bool UserVariantBase::retryJITCompilationSplit(size_t instructions) const {
     return true;
 }
 
+void UserVariantBase::releaseJITClaim() const {
+    // only if this thread still holds the claim: another function's batch can have promoted this one meanwhile (state
+    // 2, registerPrecompiledFunction()), which must stay so (as in retryJITCompilationSplit())
+    int expected = 1;
+    jit_compile_state.compare_exchange_strong(expected, 0, std::memory_order_acq_rel);
+}
+
 void UserVariantBase::attemptJITCompilation() const {
     // One acquire load for the whole function: the published body never changes.
     QoreIRFunction* ir = cached_ir.load(std::memory_order_acquire);
@@ -10908,6 +11043,15 @@ void UserVariantBase::attemptJITCompilation() const {
         return;  // Already enqueued or completed
     }
 
+    // a split whose lowering stopped for lack of stack is lowered again only by a call with enough more stack (see
+    // below, qore#8033); a call with less releases the claim at once.  Checked with the claim held, so that the
+    // budget read is the one that the last stopped lowering stored before it released the claim
+    if (size_t split_retry = jit_split_retry_budget.load(std::memory_order_relaxed);
+            split_retry && irLoweringStackBlocked(split_retry)) {
+        releaseJITClaim();
+        return;
+    }
+
     // Keep an oversized function on the fully functional IR tier rather than enqueueing native
     // compilation work that costs far more than it returns; see QoreJIT::getMaxJITIRInstructions().
     const size_t jit_ir_budget = static_cast<size_t>(QoreJIT::getMaxJITIRInstructions());
@@ -10928,9 +11072,24 @@ void UserVariantBase::attemptJITCompilation() const {
         // candidates of the outlining of qcc; lowered as the body that native code is compiled from (ir is the
         // native body of a function with a throw-dismissal fallthrough), so that the copy has no native body of its
         // own, which QoreJIT::compileFunctionInternal() would compile instead of the split copy
+        const size_t split_budget = q_thread_ir_lowering_stack_budget();
+        bool split_stack_limited = false;
         split_ir.reset(lowerIRFunction(ir->getDisplayName().c_str(), ir->name, nullptr, nullptr, false, false,
-            /*native_throw_terminates=*/ir->native_throw_terminates, /*enable_licm=*/false, &split_stopped));
+            /*native_throw_terminates=*/ir->native_throw_terminates, /*enable_licm=*/false, &split_stack_limited,
+            &split_stopped));
         assert(!split_ir || !split_ir->native_throw_body);
+        if (!split_ir && split_stack_limited) {
+            // the lowering of the split stopped for lack of stack (qore#8033): this is not a failure of the function,
+            // whose split is lowered again by a later call with enough more stack (as its IR lowering is, see
+            // lowerIR()); the claim is released with jit_split_next unchanged, so that call splits it
+            jit_split_retry_budget.store(qore_ir_lowering_retry_budget(split_budget), std::memory_order_relaxed);
+            releaseJITClaim();
+            return;
+        }
+        if (split_ir) {
+            // the split was lowered: a compile of it that is cancelled later is not blocked by an earlier stop
+            jit_split_retry_budget.store(0, std::memory_order_relaxed);
+        }
         if (split_ir) {
             // the body locals that the wrapper of the native code instantiates: those of the published IR's list,
             // whose body is the one that the calls of the native code read (see evalTiered()), not the native body's
@@ -10941,7 +11100,7 @@ void UserVariantBase::attemptJITCompilation() const {
     if (split_stopped) {
         // a request pending for the thread stopped the lowering of the copy: the claim is released, and a later
         // promotion tries again (qore#8321)
-        jit_compile_state.store(0, std::memory_order_release);
+        releaseJITClaim();
         return;
     }
     if (split_next && !split_ir) {
@@ -11087,9 +11246,7 @@ void UserVariantBase::eagerlyCompileForExecMode(const char* name, qore_exec_mode
     // raise_on_failure=true: the user explicitly requested IR/JIT/tiered
     // execution, so any IR lowering gap must surface as a parse error
     // rather than silently falling back to AST.
-    ir_lower_once.call([this, name]() {
-        return attemptIRLowering(name, /*raise_on_failure=*/true);
-    });
+    lowerIR(name, /*raise_on_failure=*/true);
 
     // For JIT mode, set IR tier so function executes immediately, then enqueue
     // for background JIT compilation. This avoids blocking startup while LLVM
@@ -11309,8 +11466,9 @@ QoreSpecializedIRRef UserVariantBase::getOrCreateSpecializedIR(const char* name,
     return rv;
 }
 
-void UserVariantBase::SpecializedIRCache::evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
+bool UserVariantBase::SpecializedIRCache::evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
         qore_generic_cache_release_list_t& release) {
+    bool complete = true;
     std::lock_guard<std::mutex> lock(v.specializedIRMutex());
     for (auto i = v.specialized_ir_cache.begin(), e = v.specialized_ir_cache.end(); i != e;) {
         bool is_dead = dead.count(i->first.receiver);
@@ -11322,6 +11480,7 @@ void UserVariantBase::SpecializedIRCache::evictDeadTypes(const std::set<const Qo
             if (!release.add(i->second.getEntry(), [] (void* p) {
                     qore_release_specialized_ir(static_cast<QoreSpecializedIR*>(p));
                 })) {
+                complete = false;
                 ++i;
                 continue;
             }
@@ -11331,6 +11490,7 @@ void UserVariantBase::SpecializedIRCache::evictDeadTypes(const std::set<const Qo
             ++i;
         }
     }
+    return complete;
 }
 
 QORE_INTERN_ALWAYS_INLINE void QoreConstructorCompletion::capture(ExceptionSink* xsink) const {
@@ -11435,20 +11595,6 @@ static QORE_INTERN_ALWAYS_INLINE int qore_instantiate_call_argv(LocalVar* argvid
         return -1;
     }
     return 0;
-}
-
-//! Executes the AST body of a call (qore#8470)
-/** The block of the body instantiates its locals before its first statement: memory that it cannot allocate for them
-    raises MEMORY-ALLOCATION-ERROR in the call's frame, as a statement raises it (AbstractStatement::exec()), so that
-    the call releases what it holds (its gate, argv) as on any exception of the body
-*/
-static QORE_INTERN_ALWAYS_INLINE QoreValue qore_exec_call_body(StatementBlock* statements, ExceptionSink* xsink) {
-    try {
-        return statements->exec(xsink);
-    } catch (const std::bad_alloc&) {
-        qore_raise_allocation_failure(xsink, "the call of a function");
-        return QoreValue();
-    }
 }
 
 template <typename Completion>
@@ -11725,22 +11871,38 @@ QORE_INTERN_NOINLINE void UserVariantBase::promoteToIRTier(const char* name, boo
         // independently reaches the normal IR threshold.
         current_tier.store(TIER_IR, std::memory_order_release);
     } else {
-        // one call lowers the function; the calls made at the same time wait in ir_lower_once until it has published
-        // the IR (or failed), and then run on the tier that it left; a lowering that a request pending for its thread
-        // stopped is made again by a later call (qore#8321)
-        QoreIRLazyLowerPairHook* pair_hook = lazy_module_code ? QoreIRLazyLowerPairHook::get(name) : nullptr;
+        if (!lazy_module_code) {
+            lowerIR(name);
+            return;
+        }
+        // as lowerIR(), with the test hook and the trace of a first-call lowering of module code inside the once
+        // flag: one call lowers the function; the calls made at the same time wait in ir_lower_once until it has
+        // published the IR (or failed), and then run on the tier that it left; a lowering that stopped for lack of
+        // stack is made again by a later call with more stack (qore#8033), and one that a request pending for its
+        // thread stopped by a later call (qore#8321)
+        QoreIRLazyLowerPairHook* pair_hook = QoreIRLazyLowerPairHook::get(name);
         if (pair_hook) {
             pair_hook->enter();
         }
-        ir_lower_once.call([this, name, lazy_module_code, pair_hook]() {
+        if (ir_lower_once.isDone()) {
+            return;
+        }
+        size_t retry_budget = ir_lower_retry_budget.load(std::memory_order_relaxed);
+        if (retry_budget && irLoweringStackBlocked(retry_budget)) {
+            return;
+        }
+        ir_lower_once.call([this, name, pair_hook]() -> bool {
             if (pair_hook) {
                 pair_hook->waitForPair();
             }
-            bool done = attemptIRLowering(name);
-            if (lazy_module_code) {
-                qore_trace_lazy_lowering(name, getCachedIR() != nullptr, done);
+            // another thread's lowering can have stopped for lack of stack while this thread waited for it
+            size_t budget = ir_lower_retry_budget.load(std::memory_order_relaxed);
+            if (budget && irLoweringStackBlocked(budget)) {
+                return false;
             }
-            return done;
+            bool final = attemptIRLowering(name);
+            qore_trace_lazy_lowering(name, getCachedIR() != nullptr, final);
+            return final;
         });
     }
 }
@@ -12873,6 +13035,35 @@ void QoreFunction::resolvePendingSignaturesIntern() {
             ti = st;
         }
     }
+}
+
+const QoreStringNode* QoreFunction::parseGetUniqueDeprecationMessage(const qore_class_private* class_ctx) const {
+    // the candidate variants whose flags parseGetUniqueCallFlags() combines (see getUniqueFlags(), qore#8201)
+    QoreParseOptions po = parse_get_parse_options();
+    const QoreStringNode* rv = nullptr;
+    const qore_class_private* last_class = nullptr;
+    bool internal_access = false;
+    for (ilist_t::const_iterator aqfi = ilist.begin(), aqfe = ilist.end(); aqfi != aqfe; ++aqfi) {
+        QoreFunction* aqf = ilist.getFunction(class_ctx, last_class, aqfi, aqfe, internal_access);
+        if (!aqf) {
+            break;
+        }
+        for (const AbstractQoreFunctionVariant* v : aqf->vlist) {
+            if (last_class && skip_method_variant(aqf, v, class_ctx, internal_access)) {
+                continue;
+            }
+            if ((v->getFlags() & QCF_RUNTIME_NOOP) && (v->getParseOptions(po) & (PO_REQUIRE_TYPES | PO_STRICT_ARGS))) {
+                continue;
+            }
+            const UserVariantBase* uvb = v->getUserVariantBase();
+            const QoreStringNode* msg = uvb ? uvb->getDeprecationMessage() : nullptr;
+            if (!msg || (rv && !rv->equal(*msg))) {
+                return nullptr;
+            }
+            rv = msg;
+        }
+    }
+    return rv;
 }
 
 int QoreFunction::addPendingVariant(AbstractQoreFunctionVariant* variant) {

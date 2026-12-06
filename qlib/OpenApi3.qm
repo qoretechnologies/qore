@@ -362,7 +362,7 @@ public namespace OpenApi3 {
     @return the value that \a update returns
 */
 auto sub update_shared_cache(object obj, code update) {
-    if (SandboxManager::isSharedObject(obj)) {
+    if (SandboxManager::isSharedObject(obj) || SandboxManager::isRegisteredObject(obj)) {
         return SandboxManager::updateSharedObject(obj, update);
     }
     return update();
@@ -1319,7 +1319,8 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
                         scheme = urlInfo.protocol;
                     }
                     if (!host && urlInfo.host) {
-                        host = urlInfo.host;
+                        # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+                        host = format_url_host(urlInfo.host);
                         if (urlInfo.port) {
                             host += ":" + urlInfo.port;
                         }

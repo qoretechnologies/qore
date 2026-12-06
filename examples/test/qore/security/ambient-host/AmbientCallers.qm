@@ -36,6 +36,13 @@ public namespace AmbientCallers {
         "sandboxed": {"po": 0, "sandboxed": True, "read": True, "secrets": False},
     };
 
+    #! the time of a request to the fake metadata server in milliseconds (\c aws_imds_timeout)
+    /** Not the one second of AwsRestClient::AwsRestClientBase::ImdsTimeoutMs: the tests check which credentials each
+        kind of code gets, not timeouts, and a request that a background JIT compile delays under valgrind must not
+        expire (qore#8561); AwsRestClient.qtest checks that the timeout is honored
+    */
+    public const ImdsTimeout = 120000;
+
     #! the execution modes in which the Programs run
     public const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
 

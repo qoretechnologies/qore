@@ -80,7 +80,8 @@ class RpcClientHeaderValuesTest inherits QUnit::Test {
         compilation of the code of its whole path, in the client and in the server: seconds on an idle machine with the
         modules loaded from source, and more than the clients' default timeout of 45 seconds under the load of parallel
         tests, which the check reported as \c HTTPCLIENT-TIMEOUT.  The worker makes each request once with no time
-        limit before the checks (warm_up() in the worker); the trace of native compilation (\c QORE_JIT_TIMING), which
+        limit before the checks. It also makes one synchronous request before its connection can become ready and
+        another after its own connection reports ready (warm_up_readiness() in the worker). The trace (\c QORE_JIT_TIMING), which
         is written on stderr in order with the worker's <tt>[timed-begin <name>]</tt> and <tt>[timed-end <name>]</tt>
         lines, must have no compilation between them.
 

@@ -147,10 +147,9 @@ class ForkTypeRetirementLocksTest inherits QUnit::Test {
         call_function("dbg_force_bg_compile_epoch_hold", "forkTypeRetirementF");
         call_function("dbg_hold_bg_compile", "lowering", "forkTypeRetirementF");
         on_exit {
-            # the compile continues in the parent whatever happened
-            if (call_function("dbg_bg_compile_held")) {
-                call_function("dbg_continue_bg_compile", StepTimeout);
-            }
+            # the compile continues in the parent whatever happened: a hold that did not fire yet is disarmed, else
+            # the compile would stop at it later, and the wait below would not return (qore#8597)
+            call_function("dbg_cancel_bg_compile_hold");
             call_function("dbg_wait_bg_compile_idle");
         }
         assertEq(45 * 5000, p.callFunction("run"));
@@ -207,9 +206,10 @@ class ForkTypeRetirementLocksTest inherits QUnit::Test {
     }
 
     #! retires the declarations of a deleted Program and frees them; returns 0 if they were retired and freed
-    /** The values returned keep the derived types that name the declarations, so the declarations are retired, with
-        their tombstones, when the Program is deleted; they are freed once no thread can read them, which this thread,
-        quiescent in the free, does not hold back
+    /** The values returned keep the derived types that name the declarations; the types are made immortal (as a
+        saturated reference count makes them), so the declarations are retired, with their tombstones, when the
+        Program is deleted (issue #6419: a mortal derived type would keep them); they are freed once no thread can read
+        them, which this thread, quiescent in the free, does not hold back
     */
     static int retireAndFree() {
         hash<auto> before = call_function("dbg_type_retirement_info");
@@ -218,6 +218,7 @@ class ForkTypeRetirementLocksTest inherits QUnit::Test {
             Program p(Opts);
             p.parse(RetireSrc, "fork-type-retirement-retired");
             kept = p.callFunction("mk");
+            map call_function("dbg_make_type_immortal", $1), kept;
         }
         hash<auto> retired = call_function("dbg_type_retirement_info");
         if (retired."pending declarations" < before."pending declarations" + 3) {

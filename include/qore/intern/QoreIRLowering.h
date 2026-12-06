@@ -68,27 +68,32 @@ class QoreStreamingOperatorNode;
 class QoreSquareBracketsOperatorNode;
 class QoreIROnBlockExitInstruction;
 class ForEachStatement;
+class ReturnStatement;
+class IfStatement;
+class DoWhileStatement;
+class WhileStatement;
+class ForStatement;
+class OnBlockExitStatement;
+class AssertStatement;
+class ContextStatement;
+class SwitchStatement;
+class TryStatement;
+class ThrowStatement;
+class RethrowStatement;
 class QoreBackgroundOperatorNode;
 
 class QoreIRLowering;
-
-//! The stack that IR lowering keeps free above the thread's stack limit
-/** Lowering recurses with the nesting of the code, and several of its frames are large (much larger again with
-    AddressSanitizer), so each check leaves room for a few levels of nesting; code nested more deeply than the thread's
-    stack allows for lowering runs on the AST tier, which checks the stack itself and raises \c STACK-LIMIT-EXCEEDED if
-    it runs out.
-*/
-constexpr size_t QORE_IR_LOWERING_STACK_RESERVE = 128 * 1024;
 
 //! The lowering error when the reserve is reached
 constexpr const char* QORE_IR_LOWERING_STACK_ERROR = "the code is nested too deeply to be lowered within the stack of "
     "this thread";
 
-//! Returns true if the thread's stack has reached QORE_IR_LOWERING_STACK_RESERVE in a recursive walk of the code
+//! Returns true if the thread's stack has reached its IR lowering stack reserve in a recursive walk of the code
 /** For the analyses and walks of the AST or of the IR that lowering and IR optimization make: they recurse with the
     nesting of the code and stop when this returns true.  An analysis then returns its conservative answer; the
     lowering in progress in the thread, if any, fails with QORE_IR_LOWERING_STACK_ERROR (see
     QoreIRLowering::stackLimitReached()) so that a walk that had to be complete cannot leave its result incomplete.
+    The reserve depends on the stack of the thread (see q_thread_ir_lowering_stack_reserve_exceeded()).
 */
 DLLLOCAL bool qore_ir_walk_stack_reserve_reached();
 
@@ -175,6 +180,17 @@ public:
     QoreIRValue lowerExpression(const QoreValue& expr, std::string& error);
     bool lowerStatement(const AbstractStatement* stmt, std::string& error);
     bool lowerStatementBlock(const StatementBlock* block, std::string& error, LocalVar* debug_catch_var = nullptr);
+
+    //! Starts recording the stack that this lowering uses (QORE_IR_LOWERING_STACK_STATS, qore#8621)
+    /** From the current stack position to the deepest position at which lowerStatement() checks the stack: the stack
+        that the lowering of the code needs for the nesting of its statements; see getStackStatsUse().  Records nothing
+        where the stack position cannot be read (HAVE_CHECK_STACK_POS)
+    */
+    void startStackStats();
+
+    //! Returns the stack in bytes that this lowering used since startStackStats(), or 0 if it records none
+    size_t getStackStatsUse() const;
+
     void setParseContext(QoreParseContext* parse_context);
 
     //! Closes the innermost temp scope with a DiscardTemps instruction that has the active exception handler
@@ -198,12 +214,13 @@ public:
 
 public:
     //! Returns true if lowering stopped because the thread's stack is too small for the nesting of the code
-    /** The code itself can be lowered; the function runs on the AST tier, which checks the stack as it executes.
-        See QORE_IR_LOWERING_STACK_RESERVE.
+    /** The code itself can be lowered; the function runs on the AST tier, which checks the stack as it executes, and
+        its lowering is made again by a later call with more stack (see UserVariantBase::attemptIRLowering()).  Also
+        true when a lowering or a walk of the code made in this thread since this lowering started stopped at the
+        reserve (a lowering of a handler, of a background expression or of a callee), whose result this lowering
+        would have used (see q_thread_ir_lowering_stack_reserve_exceeded()).
     */
-    bool stackLimitReached() const {
-        return stack_limit_reached;
-    }
+    DLLLOCAL bool stackLimitReached() const;
 
     // Expression handler methods - public for use by QoreIRExprRegistry
     // These are implementation details not meant for external use
@@ -459,6 +476,17 @@ public:
     template <typename F>
     QoreIRValue lowerWithImplicitContext(QoreIRValue element, QoreIRValue index, const QoreProgramLocation* loc,
             QoreIRBasicBlock* loop_cleanup, std::string& error, F&& lower);
+    //! Lowers the code of an element of a loop whose implicit-argument context \a loop_ctx (the result of a
+    //! PushImplicitLoopContext) the loop began: the element is set and cleared in it (qore#7917)
+    template <typename F>
+    QoreIRValue lowerWithImplicitLoopElement(QoreIRValue loop_ctx, QoreIRValue element, QoreIRValue index,
+            const QoreProgramLocation* loc, QoreIRBasicBlock* loop_cleanup, std::string& error, F&& lower);
+    //! the implicit-argument context of a loop for the next lowerWithImplicitArgs() only, which takes it at its start
+    //! so that the code that it lowers does not see it (see lowerWithImplicitLoopElement())
+    QoreIRValue next_implicit_loop_ctx;
+    //! returns true if the loop of a functional operator whose body needs the implicit arguments begins an
+    //! implicit-argument context once instead of pushing them for each element (qore#7917)
+    bool useImplicitLoopContext() const;
     //! Builds the list<auto> exposed by $$ in a functional operator.
     QoreIRValue createImplicitArgList(QoreIRValue first, QoreIRValue second, const QoreProgramLocation* loc);
     //! Lowers code that runs with the implicit argument list (arg0) or (arg0, arg1) (see the definition)
@@ -499,16 +527,45 @@ public:
     QoreIRValue lowerStaticCall(const QoreValue& expr, std::string& error);
 
 private:
-    //! set when lowering stopped at QORE_IR_LOWERING_STACK_RESERVE; see stackLimitReached()
+    //! set when lowering stopped at the thread's IR lowering stack reserve; see stackLimitReached()
     bool stack_limit_reached = false;
 
-    //! the number of walks that stopped at the stack reserve in this thread when lowering started
-    /** see qore_ir_walk_stack_reserve_reached()
+    //! the number of lowerings and walks that stopped at the stack reserve in this thread when lowering started
+    /** see qore_ir_walk_stack_reserve_reached() and stackReserveReached()
     */
-    unsigned walk_stack_reserve_hits;
+    unsigned stack_reserve_stops;
 
     //! Returns true and sets the lowering error if the thread's stack has reached the lowering reserve
     bool stackReserveReached(std::string& error);
+
+    //! the stack position at which startStackStats() started recording the stack of this lowering, 0 if not recording
+    size_t stack_stats_start = 0;
+    //! the deepest stack position at a stack check of lowerStatement() since startStackStats()
+    size_t stack_stats_deepest = 0;
+
+    //! Records the current stack position if it is the deepest so far (see startStackStats())
+    void recordStackStats();
+
+    //! The lowerings of the statements of lowerStatement(), each in a function of its own (qore#8621)
+    /** Not inlined, so that the stack frame of lowerStatement(), which every nesting level of the code has, holds
+        only the locals of its dispatch, and each level has only the frame of the statement that it lowers: a
+        compiler that does not share the stack slots of the cases of one function (Clang at -O0) gave
+        lowerStatement() a frame of the locals of all of them
+    */
+    QORE_INTERN_NOINLINE bool lowerReturnStatement(const ReturnStatement* ret_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerIfStatement(const IfStatement* if_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerDoWhileStatement(const DoWhileStatement* do_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerWhileStatement(const WhileStatement* while_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerForStatement(const ForStatement* for_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerForEachStatement(const ForEachStatement* foreach_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerOnBlockExitStatement(const OnBlockExitStatement* on_block_exit_stmt,
+        std::string& error);
+    QORE_INTERN_NOINLINE bool lowerAssertStatement(const AssertStatement* assert_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerContextStatement(const ContextStatement* context_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerSwitchStatement(const SwitchStatement* switch_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerTryStatement(const TryStatement* try_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerThrowStatement(const ThrowStatement* throw_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerRethrowStatement(const RethrowStatement* rethrow_stmt, std::string& error);
 
     //! Native IR lowering for map operator with implicit argument context
     QoreIRValue lowerMapNative(const QoreMapOperatorNode* map, const QoreValue& expr, std::string& error);
@@ -1414,8 +1471,9 @@ private:
     std::vector<InlineHandler> block_handlers;
 
     //! True while lowering top-level code
-    /** Top-level IR is executed without the IR optimization passes, so the analysis that proves a local list
-        unique for a native list push (qore_ir_mark_local_list_pushes()) never runs for it; see lowerPush()
+    /** Top-level IR is executed without the IR optimization passes, so the analyses that prove a local list unique
+        for a native list push (qore_ir_mark_local_list_pushes()) and a local string unique for an append in place
+        (qore_ir_mark_in_place_string_appends()) never run for it; see lowerPush() and lowerPlusEquals() (qore#8695)
     */
     bool lowering_top_level = false;
 

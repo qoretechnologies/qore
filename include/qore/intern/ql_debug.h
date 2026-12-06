@@ -182,6 +182,11 @@ DLLLOCAL extern std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_file_read_start_ho
 typedef void (*qore_dbg_file_read_ready_hook_t)(int fd);
 DLLLOCAL extern std::atomic<qore_dbg_file_read_ready_hook_t> qore_dbg_file_read_ready_hook;
 
+//! called by is_writable() right after it opened the file that it checks, or the probe file that it creates in the
+//! directory that it checks, before it closes the descriptor; it can block the calling thread; set by
+//! dbg_hold_is_writable_probe() (qore#8701)
+DLLLOCAL extern std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_is_writable_probe_hook;
+
 //! called by ClosureVarValue::deref() when a dereference of a closure-bound variable that has a collection decision
 //! to make has taken its count, before it decides; called with no lock held; set by dbg_hold_closure_var_deref()
 //! called by an LValueHelper whose lvalue was reached through a reference and holds an integer, before it releases
@@ -598,6 +603,17 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an HTTP/3 client poll operation received the response of a request that is not registered yet and kept it for
     //! the registration (the I/O thread; armed with a release Counter of 0, the point only reports it)
     Http3ResponseBuffered,
+    //! a read pass of an HTTP/3 client poll operation found the connection closed, recorded the error, and released
+    //! the state of the requests that are not registered (the I/O thread; armed with a release Counter of 0, the point
+    //! only reports it; qore#8200)
+    Http3ReadClosed,
+    //! an HTTP/3 client poll operation registered a request that took buffered responses and is about to dispatch them
+    //! (the registering thread, after registerStream() released stream_lock; a later response or a reset of the stream
+    //! that arrives meanwhile is queued behind them; qore#8220, qore#8513)
+    Http3BufferedDispatch,
+    //! an HTTP/3 client poll operation took a stream's action on the I/O thread in handleReading() and is about to
+    //! dispatch the response outside stream_lock (the I/O thread; qore#8221)
+    Http3IoDispatch,
     //! the address family race of an HTTP/3 client connection found the connection attempt that wins, before the
     //! operation's socket takes it over (the I/O thread)
     Http3RaceWinner,
@@ -650,6 +666,14 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! released its lock, and is about to abort them, which waits for the I/O thread of the socket (the aborting
     //! thread; armed for the server operation's object; qore#8496)
     ServerAbortInner,
+    //! an abort() of an HTTP/2 or HTTP/3 server poll operation found the inner operations taken by another abort
+    //! that aborts them, and is about to wait for it (the waiting thread, without the operation's lock; armed for
+    //! the server operation's object; qore#8496)
+    ServerAbortWait,
+    //! Http3ServerPollOperation::shutdown() submitted the shutdown notice of a session and is about to record its
+    //! outcome (the shutting-down thread, without the operation's lock; armed for the server operation's object;
+    //! qore#8496)
+    ServerShutdownNotice,
     //! an HTTP/1.1 client poll operation's I/O thread took the action of a request for a delivery that does not end its
     //! response (the response header, a part of its body, or the end of the response of a protocol switch) and
     //! released its lock, before it delivers it; armed for the operation's object (qore#8552)
@@ -658,6 +682,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! response (the response header or a part of its body) and released its lock, before it delivers it; armed for
     //! the operation's object (qore#8552)
     Http2IoDispatch,
+    //! a streamed request's action delivered its error to the request's Channel, which is closed with it, and has
+    //! not released its lock yet (the thread that delivered the error); armed for the Channel's object (qore#8675)
+    ChannelErrorDelivered,
     //! the number of hold points
     Count,
 };

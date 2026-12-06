@@ -46,6 +46,7 @@
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreNamespaceIntern.h"
 #include "qore/intern/QoreClassIntern.h"
+#include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/QoreClassList.h"
 #include "qore/intern/ConstantList.h"
 #include "qore/intern/QoreTypeInfo.h"
@@ -61,6 +62,7 @@
 #include "qore/intern/QoreDotEvalOperatorNode.h"
 #include "qore/intern/QoreParseHashNode.h"
 #include "qore/intern/QoreParseListNode.h"
+#include "qore/intern/QoreAssignmentOperatorNode.h"
 #include "qore/intern/QoreQuestionMarkOperatorNode.h"
 #include "qore/intern/ReturnStatement.h"
 #include "qore/intern/ScopedObjectCallNode.h"
@@ -77,7 +79,6 @@
 #include "qore/intern/QoreSandboxProvenance.h"
 
 #include <string>
-#include <system_error>
 #include <set>
 #include "qore/intern/WeakHashReferenceNode.h"
 #include "qore/intern/WeakListReferenceNode.h"
@@ -1125,8 +1126,12 @@ public:
 QoreNeverDestroyed<ProgramThreadContainersForkHandler> program_thread_containers_fork_handler;
 }
 
+// never destroyed: code run at exit can use it (qore#8518)
+static QoreNeverDestroyed<qore_program_private_base::ThreadContainerShard[
+    1u << qore_program_private_base::ThreadContainerShardBits]> thread_container_shards_storage;
 qore_program_private_base::ThreadContainerShard
-    qore_program_private_base::thread_container_shards[1u << ThreadContainerShardBits];
+    (&qore_program_private_base::thread_container_shards)[1u << ThreadContainerShardBits]
+    = thread_container_shards_storage.value;
 
 void qore_set_program_parse_diagnostics_accumulated(QoreProgram& pgm) {
     qore_program_private::get(pgm)->setParseDiagnosticsAccumulated();
@@ -2694,7 +2699,11 @@ void qore_program_private_base::newProgram() {
     QoreProgramContextHelper pch(pgm);
 
     // setup namespaces
-    RootNS = qore_root_ns_private::copy(*staticSystemNamespace, pwo.parse_options, pgm);
+    {
+        // the copies are made before the Program's private data are complete (issue #6419)
+        QoreTypeOwnerProgramCopyScope copy_scope;
+        RootNS = qore_root_ns_private::copy(*staticSystemNamespace, pwo.parse_options, pgm);
+    }
 
     QoreNS = RootNS->rootGetQoreNamespace();
     assert(QoreNS);
@@ -2851,7 +2860,8 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
         ExceptionSink rah_xsink;
         ProgramRuntimeParseAccessHelper rah(&rah_xsink, p_pgm);
         rah_xsink.clear();
-        // setup derived namespaces
+        // setup derived namespaces; the copies are made before the Program's private data are complete (issue #6419)
+        QoreTypeOwnerProgramCopyScope copy_scope;
         RootNS = qore_root_ns_private::copy(*p_pgm->priv->RootNS, n_parse_options, pgm);
     }
     QoreNS = RootNS->rootGetQoreNamespace();
@@ -3251,6 +3261,14 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
     }
 
     if (need_cleanup) {
+        // the classes of the Program are marked before the Program, whose mark refuses the lookups of their methods
+        // made by other threads: the IR inline method cache leaves such calls to the lookup (qore#8466); the
+        // namespace tree is intact until the threads in the Program have left it
+        if (RootNS) {
+            // classes can be added to the committed namespaces at run time (by modules), under their write lock
+            qore_root_ns_private::RuntimeNamespaceReadLocker rnl(qore_root_ns_private::get(*RootNS));
+            qore_ns_private::get(*RootNS)->markSourceClosed(pgm);
+        }
         AutoLocker al(plock);
         // no fast entry is made into the Program from now on: new ones take the locked path, which refuses them once
         // the Program is marked, and the wait below waits for those made before (see fastEnter())
@@ -5709,12 +5727,168 @@ int ThreadLocalProgramData::dbgStep(const StatementBlock* blockStatement, const 
         const AbstractStatement* rts = runToStatement;
         runState = DBG_RS_STOPPED;
         runToStatement = nullptr;
+        // the stop that a jump requested while the debugger handles it is checked against (qore#5566): a stop of the
+        // AST interpreter is in the innermost block of dbg_blocks
+        {
+            std::lock_guard<std::mutex> lg(dbg_jump_lock);
+            dbg_stop_block = blockStatement;
+            dbg_stop_ast = dbg_ast_step && !dbg_blocks.empty() && dbg_blocks.back().block == blockStatement
+                && dbg_blocks.back().current == statement;
+            dbg_stop_depth = dbg_stop_ast ? dbg_blocks.size() - 1 : 0;
+            dbg_jump_new = false;
+        }
         getProgram()->priv->onStep(blockStatement, statement, bkptId, rc, rs, rts, xsink);
+        bool jump;
+        {
+            std::lock_guard<std::mutex> lg(dbg_jump_lock);
+            dbg_stop_block = nullptr;
+            jump = dbg_jump_new;
+            dbg_jump_new = false;
+        }
         setRunState(rs, rts);
         dbgDataBreakpointsResync(xsink);
+        // a requested jump leaves the blocks up to the one that has the target as a return request does; the block
+        // that has it continues there (StatementBlock::dbgTakeJump())
+        if (jump) {
+            rc = *xsink ? 0 : RC_RETURN;
+            if (!rc) {
+                std::lock_guard<std::mutex> lg(dbg_jump_lock);
+                dbg_jump_target = nullptr;
+            }
+        }
         printd(5, "ThreadLocalProgramData::dbgStep() this: %p, rs: %d, rts: %p, rc: %d, xsink:%d\n", this, runState, runToStatement, rc, xsink && xsink->isEvent());
     }
     return rc;
+}
+
+//! Returns the position of \a st in the statements of \a block, or -1
+static int qore_dbg_statement_pos(const StatementBlock* block, const AbstractStatement* st) {
+    if (!st) {
+        return -1;
+    }
+    int pos = 0;
+    for (const AbstractStatement* i : block->getStatements()) {
+        if (i == st) {
+            return pos;
+        }
+        ++pos;
+    }
+    return -1;
+}
+
+//! Returns true if the expression declares a variable: a declaration, a list of them, or the left side of an
+//! assignment that declares (int x = 1, (int a, int b) = l)
+static bool qore_dbg_expression_declares(QoreValue v) {
+    switch (v.getType()) {
+        case NT_VARREF:
+            return v.get<const VarRefNode>()->declaresVariable();
+        case NT_PARSE_LIST: {
+            const QoreParseListNode* l = v.get<const QoreParseListNode>();
+            for (size_t i = 0; i < l->size(); ++i) {
+                if (qore_dbg_expression_declares(l->get(i))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        default:
+            break;
+    }
+    if (const QoreAssignmentOperatorNode* a = dynamic_cast<const QoreAssignmentOperatorNode*>(v.getInternalNode())) {
+        return qore_dbg_expression_declares(a->getLeft());
+    }
+    return false;
+}
+
+//! Returns true if the statement declares a local variable of its block, which a forward jump over it would leave
+//! unassigned (qore#5566)
+static bool qore_dbg_statement_declares(const AbstractStatement* st) {
+    if (st->isDeclaration()) {
+        return true;
+    }
+    const ExpressionStatement* es = dynamic_cast<const ExpressionStatement*>(st);
+    return es && qore_dbg_expression_declares(es->getExpression());
+}
+
+int ThreadLocalProgramData::dbgSetJump(const AbstractStatement* target, std::string& reason, bool check_only) {
+    std::lock_guard<std::mutex> lg(dbg_jump_lock);
+    if (!dbg_stop_block) {
+        reason = "the thread is not stopped before a statement";
+        return -1;
+    }
+    if (!dbg_stop_ast) {
+        reason = "jumps are only supported in code that runs on the AST interpreter (code that started while the "
+            "debugger was attached); this frame runs compiled code";
+        return -1;
+    }
+    // a stop in an exit handler that a jump runs as it leaves its blocks: the jump is in progress
+    if (dbg_jump_target) {
+        reason = "a jump is in progress: the thread is leaving the blocks between its stop and its target";
+        return -1;
+    }
+    assert(dbg_stop_depth < dbg_blocks.size());
+    // the start of the stop's frame in dbg_blocks, if any
+    size_t frame = SIZE_MAX;
+    for (size_t idx = dbg_stop_depth + 1; idx-- > 0;) {
+        if (!dbg_blocks[idx].block) {
+            frame = idx;
+            break;
+        }
+    }
+    // the blocks of the stop's frame, innermost first, up to the start of the frame
+    for (size_t idx = dbg_stop_depth + 1; idx-- > 0;) {
+        const DbgBlockEntry& entry = dbg_blocks[idx];
+        if (!entry.block) {
+            break;
+        }
+        int tpos = qore_dbg_statement_pos(entry.block, target);
+        if (tpos >= 0) {
+            // a forward jump does not run the declarations that it passes: their variables would be read unassigned
+            int cpos = qore_dbg_statement_pos(entry.block, entry.current);
+            if (tpos > cpos) {
+                int pos = 0;
+                for (const AbstractStatement* st : entry.block->getStatements()) {
+                    if (pos >= tpos) {
+                        break;
+                    }
+                    if (pos >= cpos && pos >= 0 && qore_dbg_statement_declares(st)) {
+                        reason = "a forward jump over the declaration of a local variable is not supported";
+                        return -1;
+                    }
+                    ++pos;
+                }
+            }
+            if (!check_only) {
+                dbg_jump_target = target;
+                dbg_jump_new = true;
+                dbg_jump_frame = frame;
+            }
+            return 0;
+        }
+        // the block is left: not from an exit handler, whose block would continue after the jump
+        if (idx > 0 && dbg_blocks[idx - 1].block) {
+            for (const auto& h : dbg_blocks[idx - 1].block->getOnBlockExitList()) {
+                if (h.second == entry.block) {
+                    reason = "a jump out of an on_exit, on_success or on_error handler is not supported";
+                    return -1;
+                }
+            }
+        }
+    }
+    reason = "the statement is not in a block that the thread runs in its current function (a jump into a block "
+        "that has not started, or to another function, is not supported)";
+    return -1;
+}
+
+const AbstractStatement* ThreadLocalProgramData::dbgTakeJump(const StatementBlock* block) {
+    std::lock_guard<std::mutex> lg(dbg_jump_lock);
+    if (!dbg_jump_target || qore_dbg_statement_pos(block, dbg_jump_target) < 0) {
+        return nullptr;
+    }
+    const AbstractStatement* target = dbg_jump_target;
+    dbg_jump_target = nullptr;
+    dbg_jump_frame = SIZE_MAX;
+    return target;
 }
 
 int ThreadLocalProgramData::dbgSyntheticBlockStep(const StatementBlock* blockStatement, ExceptionSink* xsink) {
@@ -8552,18 +8726,41 @@ bool QoreProgram::checkAllowDebugging(ExceptionSink* xsink) {
 
 void QoreProgram::setSandboxManager(QoreSandboxManager* sm) {
     // a standard descriptor that the process has closed is reopened on the null device before the Program's code can
-    // be sandboxed, so that no descriptor that sandboxed code creates takes its number; if it cannot be, the Program
-    // gets no manager (qore#8347)
+    // be sandboxed, so that no descriptor that sandboxed code creates takes its number (qore#8347; see
+    // qore_refill_standard_descriptors(), and Program::setSandboxManager() in QC_Program.qpp for Qore code).  This
+    // variant reports no error: if a descriptor cannot be reopened, the Program's code is also governed by the manager
+    // that denies every policy access, so that it cannot create the descriptors that a policy governs
     if (sm) {
-        int fd = -1;
-        if (qore_refill_standard_descriptors(fd)) {
-            int err = errno;
-            throw std::system_error(err, std::generic_category(), "cannot set the sandbox manager of the Program: "
-                "standard descriptor " + std::to_string(fd) + " is closed and cannot be reopened on the null device");
+        // created first, so that std::bad_alloc leaves the Program as it was
+        qore_sandbox_prepare_deny_all();
+        ExceptionSink refill_xsink;
+        if (qore_refill_standard_descriptors(&refill_xsink)) {
+            refill_xsink.clear();
+            // before the manager is set, so that the code is never governed by the manager alone
+            priv->addDenyAllSandbox();
+            // the manager is set: no descriptor that the library creates from now on takes a standard descriptor
+            // number (qore#8533)
+            qore_standard_descriptors_reserved.store(true);
         }
     }
     // the C++ API sets a manager that governs the Program's code alone (see qore_program_private::own_manager_additive)
     priv->setOwnSandboxManager(sm, false, false);
+}
+
+int QoreProgram::setSandboxManager(QoreSandboxManager* sm, ExceptionSink* xsink) {
+    assert(xsink);
+    // see setSandboxManager(QoreSandboxManager*); a standard descriptor that cannot be reopened is reported, and the
+    // Program gets no manager, as with Program::setSandboxManager() (qore#8347); the C++ API makes no check of the
+    // caller's permission to replace the manager
+    try {
+        if (priv->setOwnSandboxManager(sm, false, false, xsink)) {
+            return -1;
+        }
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "QoreProgram::setSandboxManager()");
+        return -1;
+    }
+    return 0;
 }
 
 const AbstractQoreFunctionVariant* QoreProgram::runtimeFindCall(const char* name, const QoreListNode* params, ExceptionSink* xsink) const {
@@ -8726,15 +8923,18 @@ int QoreProgram::issueModuleCmd(const char* module, const char* cmd, ExceptionSi
     return *xsink ? -1 : 0;
 }
 
-QoreRWLock QoreBreakpoint::lck_breakpoint;
+// never destroyed: code run at exit can use them (qore#8518)
+static QoreNeverDestroyed<QoreRWLock> QoreBreakpoint_lck_breakpoint_storage;
+QoreRWLock& QoreBreakpoint::lck_breakpoint = QoreBreakpoint_lck_breakpoint_storage.value;
 // the breakpoint list can be used in a child process created with fork() (see QoreForkHandlers.h)
 QoreRWLock& qore_program_private::getBreakpointLockForFork() {
     return QoreBreakpoint::lck_breakpoint;
 }
 
-static QoreForkRWLock breakpoint_fork_handler(qore_program_private::getBreakpointLockForFork(), QFLR_LEAF,
-    "breakpoints");
-bkp_list_t QoreBreakpoint::breakpointList;
+static QoreNeverDestroyed<QoreForkRWLock> breakpoint_fork_handler(qore_program_private::getBreakpointLockForFork(),
+    QFLR_LEAF, "breakpoints");
+static QoreNeverDestroyed<bkp_list_t> QoreBreakpoint_breakpointList_storage;
+bkp_list_t& QoreBreakpoint::breakpointList = QoreBreakpoint_breakpointList_storage.value;
 unsigned QoreBreakpoint::breakpointIdCounter = 1;
 
 unsigned qore_breakpoint_ops::allocateBreakpointId() {
@@ -9085,12 +9285,35 @@ QoreObject* QoreBreakpoint::getQoreObject() {
 void QoreBreakpoint::setQoreObject(QoreObject *n_qo) {
 }
 
-QoreExternalProgramContextHelper::QoreExternalProgramContextHelper(ExceptionSink* xsink, QoreProgram* pgm) {
-    // a C++ exception of the entry propagates to the C++ code that enters the Program, once the thread is as it was
-    // (issue #6198); the interpreter's entries raise it as a Qore exception instead (issue #6255)
-    std::unique_ptr<ProgramThreadCountContextHelper> p(new ProgramThreadCountContextHelper);
-    p->setRethrow(xsink, pgm, true);
-    priv = p.release();
+//! the state of a QoreExternalProgramContextHelper: the record of the lent Program call, then the entry, which is left
+//! before the record is removed
+class QoreExternalProgramContextPriv {
+public:
+    //! records the entry as a lent Program call if the code that makes it may not read external information, then
+    //! enters the Program
+    /** The record is decided in the context of the code that makes the entry, before it switches to the Program, as
+        Program::callFunction() decides it; in the library, so that every binary module that enters another Program
+        with this helper (the reflection module's entries, also of a module built before the record was made by the
+        module: qore#8670) makes it.  In a process where no Program ever had a restriction, nothing can be lent and
+        nothing is allocated.  The record raises nothing into \a xsink, which can already hold an exception (an entry
+        made by a destructor that runs while an exception propagates): a record that cannot be made ends the process
+        (ExceptionSink::outOfMemory()), so no entry is made without it.
+    */
+    DLLLOCAL QoreExternalProgramContextPriv(ExceptionSink* xsink, QoreProgram* pgm) : lent_info(pgm, xsink) {
+        // a C++ exception of the entry propagates to the C++ code that enters the Program, once the thread is as it
+        // was (issue #6198); the interpreter's entries raise it as a Qore exception instead (issue #6255)
+        pch.setRethrow(xsink, pgm, true);
+    }
+
+private:
+    //! the record of the lent Program call, if made; declared first, so that it is removed after the entry is left
+    QoreLentProgramInfoHelper lent_info;
+    //! the entry
+    ProgramThreadCountContextHelper pch;
+};
+
+QoreExternalProgramContextHelper::QoreExternalProgramContextHelper(ExceptionSink* xsink, QoreProgram* pgm)
+        : priv(new QoreExternalProgramContextPriv(xsink, pgm)) {
 }
 
 QoreExternalProgramContextHelper::~QoreExternalProgramContextHelper() {

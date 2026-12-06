@@ -395,29 +395,79 @@ class DataFrameCsvTypeInferenceTest inherits QUnit::Test {
     }
 
     private DataFrame::DataFrame readFromFifo(string body, *hash<DataFrame::CsvOptions> opts,
-            *reference<bool> epipe_seen) {
+            *reference<bool> epipe_seen, *code before_open_hook) {
         string fifo = join_paths(tmp.path, sprintf("pipe%d.fifo", ++n));
         mkfifo(fifo, 0600);
         if (exists epipe_seen) {
             epipe_seen = False;
         }
+        bool aborted = False;
+        *hash<ExceptionInfo> writer_ex;
+        Counter writer_opened(1);
         Counter done(1);
         background sub () {
-            on_exit done.dec();
+            bool signaled_open = False;
+            on_exit {
+                if (!signaled_open) {
+                    # Writer failed before open2(O_WRONLY) paired with the reader: pair with readCSV()'s
+                    # blocking open(O_RDONLY) (or main's catch O_RDONLY|O_NONBLOCK unblock) and close immediately
+                    # so readCSV() receives EOF instead of blocking forever in wait_for_partner.
+                    try {
+                        File wake();
+                        wake.open2(fifo, O_WRONLY);
+                        wake.close();
+                    } catch () {
+                    }
+                    writer_opened.dec();
+                }
+                done.dec();
+            }
             try {
+                if (exists before_open_hook) {
+                    before_open_hook();
+                }
                 File f();
+                # Blocking O_WRONLY open waits until readCSV() opens the FIFO for reading (or the catch
+                # path below opens a temporary non-blocking reader to unblock it), preventing the writer
+                # from finishing and closing before readCSV() opens the FIFO.
                 f.open2(fifo, O_WRONLY);
+                signaled_open = True;
+                writer_opened.dec();
                 f.write(body);
                 f.close();
             } catch (hash<ExceptionInfo> ex) {
-                # EPIPE is expected when max_rows causes the reader to close early
-                if (ex.err == "FILE-WRITE-ERROR" && ex.arg == EPIPE && exists epipe_seen) {
-                    epipe_seen = True;
+                # EPIPE is expected when max_rows causes the reader to close early or when readCSV() aborted
+                if (ex.err == "FILE-WRITE-ERROR" && ex.arg == EPIPE) {
+                    if (exists epipe_seen) {
+                        epipe_seen = True;
+                        return;
+                    }
+                    if (aborted) {
+                        return;
+                    }
                 }
+                writer_ex = ex;
             }
         }();
-        on_exit done.waitForZero(10s);
-        return DataFrame::DataFrame::readCSV(fifo, opts);
+        DataFrame::DataFrame df;
+        try {
+            df = DataFrame::DataFrame::readCSV(fifo, opts);
+        } catch (hash<ExceptionInfo> ex) {
+            aborted = True;
+            # Open a temporary non-blocking reader to release a writer blocked in open2(O_WRONLY),
+            # then close it after the writer has opened so any write receives EPIPE and exits.
+            File unblock();
+            unblock.open2(fifo, O_RDONLY | O_NONBLOCK);
+            writer_opened.waitForZero();
+            unblock.close();
+            done.waitForZero();
+            rethrow;
+        }
+        done.waitForZero();
+        if (exists writer_ex) {
+            throw writer_ex.err, sprintf("unexpected FIFO writer error: %s", writer_ex.desc), writer_ex.arg;
+        }
+        return df;
     }
 
     fifoPipeInputTest() {
@@ -472,6 +522,23 @@ class DataFrameCsvTypeInferenceTest inherits QUnit::Test {
             assertEq(10, df.numRows());
             assertEq(9, df.getColumn("d")[9]);
             assertTrue(epipe_seen, "FIFO writer observed EPIPE when reader closed early");
+        }
+
+        # Case 4: readCSV() throws before opening the FIFO (invalid option) — writer must not hang
+        {
+            string body = "a\n" + strmul("1\n", 100000);
+            assertThrows("DATAFRAME-OPTION-ERROR", "separator",
+                \readFromFifo(), (body, <DataFrame::CsvOptions>{"separator": "\n"}),
+                "FIFO writer unblocks cleanly when readCSV throws before opening FIFO");
+        }
+
+        # Case 5: writer fails before open2() — readCSV() must receive EOF and propagate the writer error, not hang
+        {
+            assertThrows("FORCED-WRITER-FAIL", "writer failed before open2", sub () {
+                readFromFifo("a\n1\n", NOTHING, NOTHING, sub () {
+                    throw "FORCED-WRITER-FAIL", "writer failed before open2";
+                });
+            }, NOTHING, "FIFO reader unblocks cleanly when writer fails before open2()");
         }
     }
 
