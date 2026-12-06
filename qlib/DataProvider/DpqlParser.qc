@@ -252,7 +252,7 @@ public class DpqlParser {
             string sym = info.symbol;
             # Strip trailing () from display symbols (e.g. "substr()" -> "substr")
             if (sym =~ /\(\)$/) {
-                sym = substr(sym, 0, sym.size() - 2);
+                sym = substr(sym, 0, sym.length() - 2);
             }
             symbol_to_name{sym.lwr()} = ename;
         }
@@ -636,7 +636,7 @@ public class DpqlParser {
         if (expressions{exp_name} && expressions{exp_name}.symbol) {
             string sym = expressions{exp_name}.symbol;
             if (sym =~ /\(\)$/) {
-                sym = substr(sym, 0, sym.size() - 2);
+                sym = substr(sym, 0, sym.length() - 2);
             }
             return sym;
         }
@@ -1700,8 +1700,8 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                 val = substr(rest, 1, close_pos - 1);
             } else {
                 # Fallback: no matching '}' found; strip outer braces as best effort
-                if (rest.size() > 1 && rest[rest.size() - 1] == "}") {
-                    val = substr(rest, 1, rest.size() - 2);
+                if (rest.length() > 1 && rest[-1] == "}") {
+                    val = substr(rest, 1, rest.length() - 2);
                 } else {
                     val = substr(rest, 1);
                 }

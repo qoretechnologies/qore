@@ -2054,7 +2054,7 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         check_creator_file_access(sprintf("the file root %y of the file handler", new_file_root));
         file_root = normalize_dir(new_file_root);
         # make sure file_root ends in a directory separator character
-        if (file_root[file_root.size() - 1] != DirSep) {
+        if (file_root[-1] != DirSep) {
             file_root += DirSep;
         }
         default_target = opt.default_target;
@@ -2212,8 +2212,8 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         } catch (hash<ExceptionInfo> ex) {
             return;
         }
-        string prefix = real_root[real_root.size() - 1] == DirSep ? real_root : real_root + DirSep;
-        if (rp == real_root || rp.substr(0, prefix.size()) == prefix) {
+        string prefix = real_root[-1] == DirSep ? real_root : real_root + DirSep;
+        if (rp == real_root || rp.substr(0, prefix.length()) == prefix) {
             return rp;
         }
     }

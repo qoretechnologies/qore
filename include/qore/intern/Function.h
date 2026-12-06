@@ -1772,6 +1772,23 @@ DLLLOCAL bool qore_program_is_module(const QoreProgram* pgm);
 */
 DLLLOCAL QoreParseOptions qore_relieve_module_declared_domains(const QoreParseOptions& po, const QoreProgram* code_pgm);
 
+//! returns \a po, the effective runtime parse options of the code running in \a pgm, without the restrictions of the
+//! functional domains that the module of \a pgm declares, if that code is the module's own code
+/** Module code that a sandboxed caller calls runs with the caller's restrictions, from which the domains that its
+    module declares are lifted for the module's own code (qore#8523): only module code runs with the module's override
+    (runtime_get_module_call_program()), so code of the caller that runs while the module's code is called (a closure
+    or a call reference of the caller's) is not relieved, as it clears the module's override.  The decision of a
+    check that the running code makes itself at run time: the creator's options of a call reference that it creates
+    (qore#8553), and the class of an object that it creates with a class resolved by name (create_object(),
+    create_object_args(), a \c new expression whose class is resolved at run time; qore#8643)
+
+    @param po the effective runtime parse options of the code running in \a pgm
+    @param td the data of the current thread
+    @param pgm the Program that the code runs in
+*/
+DLLLOCAL QoreParseOptions qore_relieve_running_module_code_declared_domains(const QoreParseOptions& po,
+        const ThreadData* td, const QoreProgram* pgm);
+
 //! sets the runtime parse options override for a call of a user variant; see qore_set_user_call_runtime_po_override()
 /** The part of qore_set_user_call_runtime_po_override() for module code and for code that runs in a Program other
     than the one that defined it
@@ -3388,6 +3405,23 @@ public:
             }
         }
         return addAncestor(ancestor, access, std::move(owners));
+    }
+
+    //! returns true if \a f is in the inheritance list (the function itself is its first entry, with Public access),
+    //! with the access of its entry in \a access; the list is only read (qore#7702)
+    DLLLOCAL bool findAncestor(const QoreFunction* f, ClassAccess& access) const {
+        for (size_t i = 0, e = ilist.size(); i < e; ++i) {
+            if (ilist[i].func == f) {
+                access = ilist[i].access();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    //! returns the number of the entries of the inheritance list, the function itself included (for tests; qore#7702)
+    DLLLOCAL size_t ancestorCount() const {
+        return ilist.size();
     }
 
     //! removes the ancestors from the inheritance list, so that it can be built again

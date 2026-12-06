@@ -281,7 +281,8 @@ public class MongoDbConnection inherits ConnectionProvider::AbstractConnectionWi
         }
 
         # the host part: parse_url() reports the port separately, and an SRV URL has none
-        string host = h.host ?? "";
+        # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+        string host = format_url_host(h.host);
         if (h.port) {
             host += sprintf(":%d", h.port);
         }

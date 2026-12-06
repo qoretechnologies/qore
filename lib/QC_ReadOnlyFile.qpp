@@ -891,12 +891,24 @@ while (exists (*string line = f.readLine(False))) {
     have the value of an ASCII character (\c Shift_JIS, \c Big5, \c GBK), a marker byte that is the second byte of
     a character does not end the line, and in \c UTF-16 and \c UTF-32 a marker is found only at a whole character
 
+    @note a line read at the start of a file in a Unicode @ref character_encoding "character encoding" (\c UTF-16,
+    \c UTF-32 and their forms with a byte order) reads a byte order mark there, which is not part of the line; in an
+    encoding without a byte order (\c "UTF-16", \c "UTF-32"), the mark gives the byte order of the lines read, which
+    are tagged with the encoding of that byte order (ex: \c "UTF-16LE"), as with ReadOnlyFile::read() and
+    @ref Qore::StreamReader::readLine() "StreamReader::readLine()"; this byte order applies to the lines read after
+    it, also after the position in the file is changed, until the file is opened again, closed or redirected (see
+    File::redirect()) or its @ref character_encoding "character encoding" is set.  The start of the file is offset 0
+    of a regular file; a byte order mark at the start of the data of a pipe, a socket or a device is part of the
+    line read.  Other reads of text (ReadOnlyFile::read(), ReadOnlyFile::getchar()) do not use this byte order
+
     @see
     - @ref Qore::FileLineIterator
 
     @since
     - %Qore 3.0 the line read is checked with the @ref encoding_errors "encoding_errors" option
     - %Qore 3.0 the end of line marker ends a line only at a character boundary
+    - %Qore 3.0 a byte order mark at the start of a file in a Unicode encoding is read and gives the byte order of
+      the lines read
  */
 *string ReadOnlyFile::readLine(bool include_eol = True, *string eol) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "ReadOnlyFile::readLine", xsink))

@@ -2958,6 +2958,12 @@ struct QoreParseCreatorSandbox {
 
 class qore_pending_class_private;
 
+#ifdef DEBUG
+//! returns true if the current thread holds the lock of the registry of the data of classes (QoreClass.cpp,
+//! qore#7702): no lock that comes before it in the lock order may be taken then; debug builds only
+DLLLOCAL bool qore_data_registry_lock_held();
+#endif
+
 class qore_program_private : public qore_program_private_base {
 public:
     //! the pending classes scoped to the Program, which it references (qore#7703); guarded by the lock of the registry
@@ -4720,6 +4726,8 @@ public:
         // A module loader owns parsing before it takes a namespace write lock; a namespace reader that
         // waits for parse ownership inverts that order and can deadlock startup
         assert(parse_tid == tid || !qore_root_ns_private::threadHoldsRuntimeNamespaceReadLock());
+        // the parse lock comes before the lock of the registry of the data of classes (qore#7702)
+        assert(!qore_data_registry_lock_held());
 
         if (parse_tid != -1 && parse_tid != tid && !ptid && waitForParseLock(tid, xsink)) {
             return -1;
@@ -6027,7 +6035,8 @@ public:
                     return;
                 }
             } else {
-                fp = fopen(open_path ? open_path : filename, "r");
+                // close-on-exec where the C library supports it (qore#8641)
+                fp = fopen(open_path ? open_path : filename, "r" QORE_FOPEN_CLOEXEC);
             }
         }
         if (!fp) {

@@ -98,6 +98,20 @@ hash<auto> resp = rest.post(
 printf("Text: %s\n", resp.body.document.text);
     @endcode
 
+    @section googledocumentairestclient_tls_verification TLS Verification
+
+    The clients of this module verify the TLS certificate chain and the host name of their server by default (see
+    @ref restclient_service_tls): with the system's CA certificates, or with a private CA given with the
+    \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store option of the client.  An explicit opt-out in the client's
+    own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
+    \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
+    of a connection, whose default for it is @ref True "True".  The connections have no trust options: they verify
+    their server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR
+    environment variables.
+
+    The token exchange of the credential verifies its token endpoint with the client's trust options, without an
+    opt-out (see @ref gcpauthintro "GcpAuth").
+
     @section GoogleDocumentAiRestClientRelnotes Release Notes
 
     @subsection GoogleDocumentAiRestClientv1_1 GoogleDocumentAiRestClient v1.1
@@ -142,12 +156,15 @@ public class GoogleDocumentAiRestClientBase {
         *string credential_location;
         *string quota_project;
         string credential_origin;
+        # the trust options that verify the token endpoint, if any
+        *hash<auto> tls_trust;
     }
 
     constructor(hash<auto> opts) {
         credential_location = opts.gcp_sa_json_path;
         quota_project = opts.gcp_quota_project_id;
         credential_origin = getOptions(opts).url;
+        tls_trust = opts{RestClient::ServiceTlsTrustOptions};
     }
 
     #! Builds the per-region Document AI URL
@@ -185,7 +202,7 @@ public class GoogleDocumentAiRestClientBase {
                 throw "GOOGLE-DOCUMENTAI-CONFIG-ERROR", "use GcpAuth credentials for Document AI authentication";
             }
         }
-        return rv;
+        return RestClient::rest_service_tls_options(rv);
     }
 
     #! Returns transport options without unrelated credential mechanisms
@@ -238,7 +255,7 @@ public class GoogleDocumentAiRestClientBase {
         validateTarget(endpoint, path);
         # Resolve once so token and quota project come from the same credential selection.
         *string location = GcpAuth::resolveCredentialLocation(credential_location);
-        string token = GcpAuth::getAccessToken(location, DefaultScopes);
+        string token = GcpAuth::getAccessToken(location, DefaultScopes, NOTHING, tls_trust);
         *string project = GcpAuth::getQuotaProject(location, quota_project);
         headers = map {$1.key: $1.value}, headers.pairIterator(),
             $1.key.lwr() != "authorization" && $1.key.lwr() != "x-goog-user-project";
@@ -380,7 +397,7 @@ public class GoogleDocumentAiRestConnection inherits RestClient::RestConnection 
             "base_scheme_map": {
                 "https": "google-documentai",
             },
-            "options": GoogleDocumentAiRestClientBase::connectionOptions() + {
+            "options": GoogleDocumentAiRestClientBase::connectionOptions() + RestClient::ServiceTlsConnectionOptions + {
                 "gcp_project_id": <ConnectionOptionInfo>{
                     "display_name": "GCP project ID",
                     "short_desc": "GCP project that owns the Document AI processors",

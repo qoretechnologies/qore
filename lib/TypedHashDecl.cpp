@@ -1525,6 +1525,33 @@ void TypedHashDecl::addMember(const char* name, const QoreTypeInfo* memberTypeIn
     priv->addMember(name, memberTypeInfo, init_val);
 }
 
+std::atomic<uint64_t> qore_runtime_hashdecl_count{0};
+
+int TypedHashDecl::addRuntimeMember(const char* name, const QoreTypeInfo* memberTypeInfo, ExceptionSink* xsink) {
+    return priv->addRuntimeMember(name, memberTypeInfo, xsink);
+}
+
+TypedHashDecl* TypedHashDecl::createRuntime(const char* label) {
+    // the identity is allocated here: no caller can make two declarations the same
+    static std::atomic<uint64_t> serial{0};
+    std::string path = "$runtime-hashdecl-" + std::to_string(++serial) + "::" + (label ? label : "");
+    TypedHashDecl* thd = new TypedHashDecl(label ? label : "", path.c_str());
+    thd->priv->markRuntime();
+    return thd;
+}
+
+int TypedHashDecl::sealRuntime(ExceptionSink* xsink) {
+    return priv->sealRuntime(xsink);
+}
+
+bool TypedHashDecl::isRuntime() const {
+    return priv->isRuntime();
+}
+
+uint64_t TypedHashDecl::getRuntimeCount() {
+    return qore_runtime_hashdecl_count;
+}
+
 void TypedHashDecl::ref() const {
     priv->ref();
 }

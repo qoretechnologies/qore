@@ -1230,6 +1230,24 @@ iteration of a loop. An incoming value with no cleanup slot of its own gives the
 reference of its own. In the IR interpreter every Phi's slot owns its value, so every Phi is a
 temporary. `CallArgumentReleaseOrder.qtest`.
 
+A Phi whose every incoming value is a constant, another such Phi, or a read of a plain local
+(`qore_ir_is_plain_local_read()`: not closure-bound, top-level or of a reference type) that is not
+in `overwritten_local_reads` and whose local is neither weak-assigned nor an IR-only `foreach`
+element, is a borrowing Phi in native code (`borrowing_phis`, #5578) when it is not a loop header's
+Phi nor among its own incoming values, no use consumes or releases its value (a call argument,
+`CopyCallArg`, `Decref`, also through a guard), and any Phi that uses it is a borrowing Phi too: it
+is neither consumable nor owning, so it has no cleanup slot and is a plain LLVM PHI of the borrowed
+values, as the receiver of `a.m()` is the borrowed read itself, and `(c ? a : b).m()` in a loop no
+longer takes and releases a reference at each evaluation. The values stay valid until the Phi's last
+use: a write between a read and a use of the Phi (also through a closure, or in a function that
+creates a reference, any call) makes the read a reference of its own, which excludes the Phi; a read
+through a reference that the local holds owns its value in its read slot. A weak-assigned or element
+local is excluded because the hold of a weak reference's object during a call is set up only for a
+read that is itself the receiver. A Phi given to a call keeps its consumable slot, as does a Phi used
+by one that is not borrowing, so that the outer Phi of `g(x ? f() : (y ? a : b))` releases the value
+of `f()` when `g()` returns (qore#8312). A function with opaque AST local access has no borrowing
+Phis; `QORE_DISABLE_JIT_BORROWING_PHIS` disables them. `PhiBorrowedReceiver.qtest`.
+
 When an exception leaves an expression, the AST interpreter unwinds its evaluation: the arguments
 of each call (and the elements of each list or hash literal) evaluated before the exception are
 released with their argument list, first argument first, the innermost call's first, and an
@@ -1843,6 +1861,51 @@ at once in the JIT and in qcc, for diagnosis only. `QORE_IR_OPT_STATS` prints
 `cleanup-frame-lowered function=... slots=... untailed=...` for each lowered
 frame. The compile cost and the LLVM limits that matter here are in
 [`jit-compile-cost-budget.md`](jit-compile-cost-budget.md#the-cleanup-frame).
+
+**The slots that a large merged exit reads are in the frame (qore#8382).** Every
+exception check of a function branches to its merged exit: the error return
+(`error_return_block`), with the exception exit (`exception_exit_tail`), the
+shared return (`return_tail`) and the common cleanup of the landing pads
+(`function_common_cleanup`), which SimplifyCFG merges further. That exit releases
+the temporaries that the exits release inline (the first
+`getTempReleaseInlineTemps()` registered, `inlineExitCleanupCalls()`), the
+boxed-local cleanup values (`box_cleanup`, `trackBoxedTempCleanup()`) and the
+locals released inline. As allocas, SROA promotes them, and the value of each at
+the merged exit becomes a PHI with an incoming value for each of its edges, nearly
+all the constant 0: 2063 to 8063 PHI incoming values (one per predecessor of the
+optimized exit) in the rtstack functions of 200 to 800 statements, 999 to 3999
+in the calls functions. On x86-64, PHI elimination puts a copy of the constant in each
+predecessor, and the register coalescer rematerializes each and then walks every
+def and use of the PHI's register (`reMaterializeTrivialDef()` ->
+`updateRegDefsUses()`, LLVM 21), which is quadratic: up to 45% of llc. So when
+the heads of the merged exit have more than `getExitFrameSlotEdges()` predecessor
+edges in all (`DefaultExitFrameSlotEdges`, 256; `QORE_JIT_EXIT_FRAME_SLOT_EDGES`,
+0 turns it off), `finalizeExitFrameSlots()` makes every alloca that a block
+reachable from those heads loads a slot of the cleanup frame (an alloca of the
+entry block of at most 8 bytes, `isCleanupFrameSlotCandidate()`), as the
+table-released temporaries are: the optimizer does not promote frame slots, so
+no PHI with an incoming value per edge forms, and the loads, stores and inline
+releases stay as they are, through constant GEPs of the frame. It runs after the
+slot simplification (`simplifyLocalSlots()`), whose work on these allocas it
+keeps, from the one site of every mode (JIT, the size reference mode and qcc), so
+the rule and the threshold are the same in all of them (the JIT and qcc lower the
+same function differently, so they count different edges, ex: 365 in the JIT and
+243 in qcc for the calls function of 60 statements, and the move can happen in one
+and not the other); it removes the lifetime markers of the
+allocas that it moves, adds their slots after the others (the frame is resized,
+or made for them if the function had none) and drops their stores of zero before
+anything else uses them, as `finalizeCleanupFrame()` does. A function under the
+threshold is unchanged. Each moved slot keeps its loads and stores in memory on
+the hot path, as the table-released temporaries do, which only functions with
+such a large exit pay; qcc's functions of 200 blocks or more are `optnone` and
+promote nothing, so for them the change only moves allocas. `QORE_IR_OPT_STATS`
+ends the `cleanup-frame` line with `exit-edges=<E> exit-slots=<K>`, and the line
+counts the moved slots and their uses with the others;
+`ir/JITCleanupFrameExitSlots.qtest` checks the threshold and that the final
+module of a function above it has no PHI over it, and
+`ir/JITCleanupFrameExitSlotsUnwind.qtest` the exits of such a function in every
+mode and with qcc. The measurements are in
+[`jit-compile-cost-budget.md`](jit-compile-cost-budget.md#the-merged-exit).
 
 Two details matter for correctness. The runtime helper releases slots in LIFO
 order, so the slots are recorded in order and the values are released in

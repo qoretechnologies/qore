@@ -341,6 +341,11 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
 
 
     @section httputil1_6 HttpServerUtil 1.6
+    - the new method
+      @ref HttpServer::HttpListenerInterface::controllerStoppedAccepting() "HttpListenerInterface::controllerStoppedAccepting()"
+      tells a listener that the async I/O controller stopped its accepts on its own (issue #8666)
+    - fixed @ref HttpServer::AbstractUrlHandler::getRelativePath() "getRelativePath()" for multi-byte UTF-8
+      base paths (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - @ref HttpServer::http_get_url_from_bind() "http_get_url_from_bind()" encloses a host in brackets only if it is an
       IPv6 address, also one with an IPv4 part or a zone ID, and not a hostname of hex digits only, and encodes every
       reserved character in the path of a UNIX domain socket, so that the URL gives the path back (issue #8429)
@@ -3057,6 +3062,21 @@ public class HttpListenerInterface inherits AbstractLogger {
     */
     int getMaxDecodedBodySize() {
         return DefaultMaxDecodedBodySize;
+    }
+
+    #! Called when the async I/O controller has stopped the listener's accepts on its own
+    /** The controller stops accepting new connections and sessions on a listener without being asked to when the
+        listener can serve no more: its async target or its listening socket was deleted, or its listening socket is
+        no longer open (qore#8666).  The listener's connections in progress are served.  The call is made once per
+        stop, outside the controller's locks, in a thread of the controller's callback dispatcher: an implementation
+        must not block.  This implementation does nothing; the listener of an @ref HttpServer::HttpServer "HttpServer"
+        has the server stop it, so that the server no longer lists it.
+
+        @param reason why the listener's accepts were stopped, for the log
+
+        @since HttpServerUtil 1.6
+    */
+    controllerStoppedAccepting(string reason) {
     }
 
     #! Returns the encoding assumed for request text without an encoding declaration
@@ -8442,7 +8462,7 @@ public class AbstractUrlHandler inherits HttpServer::AbstractHttpRequestHandler 
     */
     string getRelativePath(string path) {
         if (url_root && path.equalPartialPath(url_root)) {
-            path = path.substr(url_root.size() + 1);
+            path = path.substr(url_root.length() + 1);
         }
         # combine multiple forward slashes
         path =~ s/\/+/\//g;

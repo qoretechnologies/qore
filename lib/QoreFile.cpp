@@ -997,7 +997,7 @@ int qore_qf_private::openUnnamed(const char* dir, int flags, int mode, const Qor
     if (cs) {
         charset = cs;
     }
-    decoder.reset();
+    resetText();
     resetReadWait();
     do_opened_event_unlocked(dir, flags, mode, enc);
     return 0;
@@ -1190,8 +1190,8 @@ int QoreFile::close(ExceptionSink* xsink) {
 void QoreFile::setEncoding(const QoreEncoding* cs) {
     AutoLocker al(priv->m);
     priv->charset = cs;
-    // text in the new encoding starts in the initial shift state
-    priv->resetDecoder();
+    // text in the new encoding starts in the initial shift state, and in the byte order of the encoding
+    priv->resetText();
 }
 
 int QoreFile::setEncoding(const QoreEncoding* cs, ExceptionSink* xsink) {
@@ -1201,8 +1201,8 @@ int QoreFile::setEncoding(const QoreEncoding* cs, ExceptionSink* xsink) {
     }
 
     priv->charset = cs;
-    // text in the new encoding starts in the initial shift state
-    priv->resetDecoder();
+    // text in the new encoding starts in the initial shift state, and in the byte order of the encoding
+    priv->resetText();
     return 0;
 }
 
@@ -1369,7 +1369,7 @@ void qore_file_ops::makeSpecialImpl(QoreFile* b, int sfd) {
     b->priv->is_open = true;
     b->priv->filename.clear();
     b->priv->charset = QCS_DEFAULT;
-    b->priv->resetDecoder();
+    b->priv->resetText();
     b->priv->special_file = true;
     b->priv->fd = sfd;
     b->priv->resetReadWait();

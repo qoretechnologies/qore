@@ -93,12 +93,25 @@ linked statically, qcc -S), and pushes with the generic in-place helper if it is
 `_QORE_HAS_STARTUP_ENVIRONMENT` (qore/SystemEnvironment.h), add exported functions under API 2.4 (#8215); no
 existing declaration or layout changes.
 
+`TypedHashDecl::createRuntime(label)`, `addRuntimeMember(name, type, xsink)`, `sealRuntime(xsink)`, `isRuntime()` and
+`getRuntimeCount()`, with their feature macro `_QORE_HAS_RUNTIME_HASHDECL` (qore/TypedHashDecl.h), add exported
+methods under API 2.4 (#2152); the layout of `TypedHashDecl` does not change (the state is in its private part).
+The identity of a runtime hashdecl is allocated by the library, not by the caller, and the seal is enforced in every
+build: the header record (`cmake/module-api-headers.txt`) is updated for these additive methods, which nothing built
+against an earlier 2.4 header can call or depend on.
+
 `QoreClass::setVariantCallableCheck()`, its callback type `q_external_variant_callable_t` and the code flag
 `QCF_CONDITIONAL_ACCESS` (feature macro `_QORE_HAS_QCF_CONDITIONAL_ACCESS`) are added under API 2.4 (#8285); the
 class layout is unchanged, and a module built with the previous headers does not use them.  Since #8463 the callback
 type has no exception specification (it was `noexcept` in the first #8285 headers, which did not compile before C++17
 and mangled the setter differently); the change was recorded without an API increment because no released module
 uses the interface, and a module built against those interim headers must be rebuilt.
+
+`QoreExternalProgramContextHelper` records an entry into a Program that code restricted from external information
+makes as a lent Program call (#8670) in the library, so that every binary module that enters another Program with it
+makes the record, also one built before #8670 (a record made by the module would fail open with such a module); its
+private data pointer names a class of the library's own (`QoreExternalProgramContextPriv`), with no
+change of the class's layout or of a mangled name, so the API stays 2.4.
 
 `DateTime::formatErrorInput()` adds an exported function under API 2.4 (#8427); no existing declaration or layout
 changes, and a module built with the previous headers does not use it.
@@ -120,6 +133,11 @@ module; dropping those private exports requires no API bump.
 `QoreClassOwnerModuleHelper` (with the feature macro `_QORE_HAS_CLASS_OWNER_MODULE_HELPER`) adds an exported class under
 API 2.4 (#7858): a binary module that creates classes on demand for any Program (the jni module) records itself as
 their owner; its deleted `operator new` (it is stack-only) adds no symbol.
+
+`qore_dbi_check_reconnect()` (with the feature macro `QORE_HAS_DBI_CHECK_RECONNECT`, qore/DBI.h) adds an exported
+function under API 2.4 (#8669): a DBI driver checks a reconnect that it makes on its own with it; no existing
+declaration or layout changes, and a driver built with the previous headers does not use it (it reconnects to the
+checked addresses without checking them again).
 
 ## Guard
 
