@@ -20,6 +20,9 @@
 %requires ConnectionProvider
 %requires RestClient
 %requires RestClientIo
+# removes the ambient credentials of the cloud clients from the environment unless live calls are enabled; the
+# test talks only to its own local TLS servers
+%requires ../../LiveProviderTest.qm
 %requires AnthropicRestClient
 %requires AssemblyAiRestClient
 %requires AwsRestClient
