@@ -4,23 +4,27 @@
 A process-wide registry (a setting, a table of factories, a logger, a callback, a cache) is shared by every caller of
 the process, and so by every tenant of a host that runs tenants in sandboxed Programs.  Code that a sandbox governs
 cannot change one: each place that changes one calls a process-wide registration check (the C++ functions
-qore_check_process_wide_registration() and qore_check_process_wide_registration_of(), the Qore methods
-SandboxManager::checkProcessWideRegistration(), SandboxManager::checkProcessWideRegistrationOf(),
-SandboxManager::isProcessWideRegistrationAllowed() and SandboxManager::isProcessWideRegistrationAllowedFor()), or a
-helper of a module that calls one.  What a registry stores is also seen by every caller that reads it back: an object
+qore_check_process_wide_registration(), qore_check_process_wide_registration_of() and
+qore_process_wide_registration_of_allowed(), the Qore methods SandboxManager::checkProcessWideRegistration(),
+SandboxManager::checkProcessWideRegistrationOf(), SandboxManager::isProcessWideRegistrationAllowed() and
+SandboxManager::isProcessWideRegistrationAllowedFor()), refuses sandboxed callers (the C++ functions
+qore_caller_is_restricted() and qore_caller_is_sandboxed(), the Qore method SandboxManager::isSandboxed()), or calls a
+helper that does one of them.  What a registry stores is also seen by every caller that reads it back: an object
 that a getter hands out live can be changed through the reference, so each registry is classed by what it stores and
 how it hands it out, and the getters that hand a registered value out are listed with the registry's class.
 
-These tests scan the C++ sources of the library and of the modules (lib, modules/*/src) and the standard modules
-(qlib) for every function or method whose code calls one of the checks, one of the helpers that
-process-wide-registries.txt next to this file lists, or qore_registered_object_hand_out() (the marker that a getter
-calls when it hands a registered object out), and fail for each one that the list does not have, for each entry of
-the list that the scan no longer finds or that is not in its file, and for an unknown kind or class.  A line of the
-list is:
+These tests scan the C++ sources of the library and of the modules (include, lib, modules/*/src) and the standard
+modules (qlib) for every function or method whose code calls one of the checks, one of the helpers that
+process-wide-registries.txt next to this file lists (a bare call of a helper method counts in its class and in the
+classes that inherit it), or qore_registered_object_hand_out() (the marker that a getter calls when it hands a
+registered object out), and fail for each one that the list does not have, for each call that is in no definition that
+the scan recognizes (the scanner must then learn the construct), for each entry of the list that the scan no longer
+finds or that is not in its file, and for an unknown kind or class.  A line of the list is:
 
     <kind> <class> <path> <name>
 
-where <name> is a function or Class::method (one line for all of its overloads), and <kind> is:
+where <name> is a function, Class::method (one line for all of its overloads) or module::<key> for a closure that a
+module block assigns (module::init), and <kind> is:
 
     entry     a definition that changes a process-wide registry (or reads it for its caller, such as a lookup that
               refuses sandboxed callers)
@@ -44,9 +48,11 @@ and <class>, for an entry or a getter, is what the registry stores and how it ha
 A class may end with "+code" when the registry stores code (a call reference or closure, or an object that holds one):
 the bound object and captures of the code are live state that the callback rule of qore#8245 covers.
 
-A getter that calls none of the checks and does not mark what it hands out cannot be found by the scan: such getters
-are listed with the kind "getter" all the same, and the tests check only that they are in their files.  A new getter
-of a listed registry must be added to the list by hand.
+A getter that calls none of the checks and does not mark what it hands out cannot be found by the scan: the getters of
+the registries that are not data-only are listed with the kind "getter" all the same, and the tests check only that
+they are in their files (and that they are not data-only: a data-only getter hands out nothing that a caller can
+change, and is listed only when the scan finds it).  A new getter of such a registry must be added to the list by
+hand.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -64,6 +70,7 @@ CLASSES = {"data-only", "never-handed-out", "frozen-on-publish", "copied-on-hand
 
 #! the checks and the hand-out marker in C++ sources
 CPP_CHECKS = ("qore_check_process_wide_registration", "qore_check_process_wide_registration_of",
+              "qore_process_wide_registration_of_allowed", "qore_caller_is_restricted", "qore_caller_is_sandboxed",
               "qore_registered_object_hand_out")
 
 #! the checks in Qore sources (SandboxManager's static methods)
@@ -78,15 +85,24 @@ EXCLUDED = {"lib/QC_SandboxManager.qpp", "lib/QoreSandboxManager.cpp"}
 SUFFIXES = {".cpp", ".h", ".qpp", ".qm", ".qc"}
 
 KEYWORDS = {"if", "for", "foreach", "while", "switch", "catch", "do", "else", "try", "sub", "return", "sizeof",
-            "on_exit", "on_error", "on_success", "synchronized", "case", "new", "cast", "throw", "lambda", "elif", "in"}
+            "on_exit", "on_error", "on_success", "case", "new", "cast", "throw", "lambda", "elif", "in"}
 
-CLASS_HEADER = re.compile(r"(?:^|[\s;])(?:qclass|class|struct)\s+([A-Za-z_]\w*)")
+#! a class header: its name (after an export macro) and the rest (its base classes)
+CLASS_HEADER = re.compile(r"(?:^|[\s;])(?:qclass|class|struct)\s+(?:(?:DLLLOCAL|DLLEXPORT)\s+)?([A-Za-z_]\w*)(.*)",
+                          re.S)
+#! a Qore module block
+MODULE_HEADER = re.compile(r"(?:^|\n)\s*module\s+\w+\s*$")
+#! a closure that a module block assigns to a key (init = sub () {...})
+MODULE_CLOSURE = re.compile(r"^\s*(\w+)\s*=\s*sub\s*\(.*\)\s*$", re.S)
+#! C++ qualifiers after the parameters of a function
+CPP_TRAILER = re.compile(r"(?:\b(?:const|override|final|volatile)|\bnoexcept\s*(?:\([^()]*\))?|&&?"
+                         r"|->\s*[\w:<>,\s*&]+)\s*$")
 NAME = re.compile(r"([A-Za-z_~]\w*(?:::[A-Za-z_~]\w*)*)\s*$")
 
 
 def sources():
     """Returns the files that the scan reads, as (relative path, path)."""
-    tops = [ROOT / "lib", ROOT / "qlib"] + sorted((ROOT / "modules").glob("*/src"))
+    tops = [ROOT / "include", ROOT / "lib", ROOT / "qlib"] + sorted((ROOT / "modules").glob("*/src"))
     for top in tops:
         for path in sorted(top.rglob("*")):
             rel = path.relative_to(ROOT).as_posix()
@@ -147,7 +163,12 @@ def definition_name(header):
     if first and first.group(0) in KEYWORDS:
         return None
     h = re.sub(r"\[[^\[\]]*\]\s*$", "", h).strip()
-    h = re.sub(r"\b(?:const|override|noexcept|final)\s*$", "", h).strip()
+    while True:
+        m = CPP_TRAILER.search(h)
+        # a qualifier after the parameters (noexcept(...) ends with a ")" itself)
+        if not m or not m.start() or (h.endswith(")") and not h[m.start():].startswith("noexcept")):
+            break
+        h = h[:m.start()].strip()
     # a constructor's base class or member initializers: the header ends at the ")" before the ":"
     depth = 0
     for k, c in enumerate(h):
@@ -189,7 +210,9 @@ def calls(code, callees):
     """
     rv = {}
     names = sorted(callees, key=len, reverse=True)
-    for m in re.finditer(r"(?<![\w.>$])(%s)\s*\(" % "|".join(re.escape(name) for name in names), code):
+    # a call of a method of another object (obj.name(), ptr->name()) does not count; self.name() is a bare call
+    for m in re.finditer(r"(?:(?<=\bself\.)|(?<![\w.>$]))(%s)\s*\(" % "|".join(re.escape(name) for name in names),
+                         code):
         name = m.group(1)
         classes = callees[name]
         qm = QUALIFIER.search(code, max(0, m.start() - 200), m.start())
@@ -204,22 +227,47 @@ def calls(code, callees):
     return rv
 
 
+#! {class: {base class}} of every class that the scan has read (by the last component of their names)
+BASES = {}
+
+
+def base_names(rest):
+    """Returns the base classes in the rest of a class header ("inherits A, B" or ": public A, private B")."""
+    m = re.match(r"\s*(?:inherits\b|:(?!:))(.*)$", rest, re.S)
+    if not m:
+        return set()
+    names = set()
+    for part in m.group(1).split(","):
+        words = [w for w in re.findall(r"[A-Za-z_][\w:]*", part)
+                 if w not in ("public", "private", "protected", "virtual", "internal", "hierarchy")]
+        if words:
+            names.add(words[0].split("::")[-1])
+    return names
+
+
 def definitions_in(code):
     """Returns [(start, end, name)] for the functions and methods defined in code (without comments and strings).
 
-    name is Class::method for a method (of the innermost class around it), the name in the source otherwise.
+    name is Class::method for a method (of the innermost class around it), module::<key> for a closure that a Qore
+    module block assigns to a key (its init closure), and the name in the source otherwise.  A brace in parentheses (a
+    default argument, a closure passed as an argument) is not a block: what is in it belongs to the block around it.
     """
     defs = []
     stack = []
     start = 0
     depth = 0
     for i, c in enumerate(code):
-        if c == "{":
+        if c == "{" and depth <= 0:
             header = code[start:i]
             cm = CLASS_HEADER.search(header)
             name = None if cm and not header.strip().endswith(")") else definition_name(header)
             if cm and not name:
                 stack.append(("class", cm.group(1), i))
+                BASES.setdefault(cm.group(1), set()).update(base_names(cm.group(2)))
+            elif MODULE_HEADER.search(header):
+                stack.append(("module", None, i))
+            elif stack and stack[-1][0] == "module" and MODULE_CLOSURE.match(header):
+                stack.append(("func", "module::" + MODULE_CLOSURE.match(header).group(1), i))
             elif name:
                 cls = next((n for k, n, _ in reversed(stack) if k == "class"), None)
                 stack.append(("func", name if "::" in name or not cls else "%s::%s" % (cls, name), i))
@@ -227,12 +275,13 @@ def definitions_in(code):
                 stack.append(("block", None, i))
             start = i + 1
             depth = 0
-        elif c == "}":
+        elif c == "}" and depth <= 0:
             if stack:
                 kind, name, begin = stack.pop()
                 if kind == "func":
                     defs.append((begin, i, name))
             start = i + 1
+            depth = 0
         elif c in "([":
             depth += 1
         elif c in ")]":
@@ -240,6 +289,35 @@ def definitions_in(code):
         elif c == ";" and depth <= 0:
             start = i + 1
     return defs
+
+
+#! a Qore class header with base classes (in the source, before comments are removed)
+QORE_INHERITS = re.compile(r"\bclass\s+(\w+)\s+inherits\s+([^{;]*)\{")
+
+
+def read_bases(files):
+    """Adds the base classes of the Qore classes in the files to BASES (a C++ class's are added when its file is
+    read)."""
+    for _, path in files:
+        if path.suffix in QORE_SUFFIXES:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if "inherits" in text:
+                for m in QORE_INHERITS.finditer(text):
+                    BASES.setdefault(m.group(1), set()).update(base_names("inherits " + m.group(2)))
+
+
+def inherits(cls, classes):
+    """True if the class or one of its base classes (in the classes that the scan has read) is one of the classes."""
+    seen = set()
+    todo = [cls]
+    while todo:
+        c = todo.pop()
+        if c in classes:
+            return True
+        if c not in seen:
+            seen.add(c)
+            todo.extend(BASES.get(c, ()))
+    return False
 
 
 _code = {}
@@ -257,8 +335,16 @@ def read_code(path):
     return code, defs
 
 
+#! a name for the call sites that are in no definition that the scan recognizes
+UNATTRIBUTED = "<no definition>"
+
+
 def scan_file(rel, path, callees):
-    """Returns {(path, definition): line} for the definitions in the file that call the callees."""
+    """Returns {(path, definition): line} for the definitions in the file that call the callees.
+
+    A call site that is in no definition that the scan recognizes is returned with the definition UNATTRIBUTED, so
+    that it is reported, not missed.
+    """
     code = read_code(path)[0]
     sites = calls(code, callees)
     if not sites:
@@ -268,15 +354,18 @@ def scan_file(rel, path, callees):
     for pos in sorted(sites):
         line_start = code.rfind("\n", 0, pos) + 1
         # the definition of a callee itself
-        if re.match(r"\s*(?:DLLEXPORT\s+)?(?:static\s+)?(?:int|bool|void)\s+$", code[line_start:pos]):
+        if re.match(r"\s*(?:(?:DLLEXPORT|DLLLOCAL)\s+)?(?:static\s+)?(?:int|bool|void)\s+$", code[line_start:pos]):
             continue
         # the innermost definition around the call
         around = [d for d in defs if d[0] < pos < d[1]]
         if not around:
+            if sites[pos][2] is None:
+                found.setdefault((rel, UNATTRIBUTED), code.count("\n", 0, pos) + 1)
             continue
         name = max(around, key=lambda d: d[0])[2]
         classes = sites[pos][2]
-        if classes is not None and (name.split("::")[-2] if "::" in name else None) not in classes:
+        # a bare call of a helper method: in its class or in a class that inherits it
+        if classes is not None and ("::" not in name or not inherits(name.split("::")[-2], classes)):
             continue
         found.setdefault((rel, name), code.count("\n", 0, pos) + 1)
     return found
@@ -287,7 +376,8 @@ def read_list():
     rv = {}
     for n, line in enumerate(LIST.read_text(encoding="utf-8").split("\n"), 1):
         line = line.split("#", 1)[0].strip()
-        if line:
+        # a line without four fields is reported by test_kinds_and_classes
+        if len(line.split()) == 4:
             kind, cls, path, name = line.split()
             rv[(path, name)] = (kind, cls, n)
     return rv
@@ -309,6 +399,7 @@ def scan(listed=None):
 def scan_helpers(helper_keys):
     """Returns {(path, definition): line} for every definition that calls a check, one of the helpers or the marker."""
     files = list(sources())
+    read_bases(files)
     texts = {}
     callees = {}
     found = {}
@@ -410,10 +501,49 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
                             "class O {\n    set() {\n        checkChange();\n    }\n"
                             "    other() {\n        R::checkChange();\n    }\n}\n", helper)
         self.assertEqual({("d.qc", "R::set"): 3, ("d.qc", "O::other"): 11}, rv)
+        # a subclass calls an inherited helper bare
+        rv = self.scan_text("g.qc", "class S inherits public R {\n    set() {\n        checkChange();\n    }\n}\n",
+                            helper)
+        self.assertEqual({("g.qc", "S::set"): 3}, rv)
+        # a helper called through self; a method of another object with the helper's name does not count
+        rv = self.scan_text("m.qc", "class R {\n    set() {\n        self.checkChange();\n    }\n"
+                            "    other(Foo f) {\n        f.checkChange();\n    }\n}\n", helper)
+        self.assertEqual({("m.qc", "R::set"): 3}, rv)
+        # synchronized methods; braces in default arguments
+        rv = self.scan_text("h.qc", "class H {\n    synchronized static f() {\n        SandboxManager::isSandboxed();\n"
+                            "    }\n    static g(hash<auto> o = {}, hash<X> x = <X>{}) {\n"
+                            "        SandboxManager::isSandboxed();\n    }\n}\n", checks)
+        self.assertEqual({("h.qc", "H::f"): 3, ("h.qc", "H::g"): 6}, rv)
+        # a closure passed as an argument belongs to the method around it
+        rv = self.scan_text("i.qc", "class I {\n    f() {\n        call(sub () {\n            if (x) {\n"
+                            "                SandboxManager::isSandboxed();\n            }\n        });\n    }\n}\n",
+                            checks)
+        self.assertEqual({("i.qc", "I::f"): 5}, rv)
+        # a module's init closure
+        rv = self.scan_text("j.qm", "module J {\n    version = \"1.0\";\n    init = sub () {\n"
+                            "        if (SandboxManager::isSandboxed()) {\n            return;\n        }\n    };\n}\n",
+                            checks)
+        self.assertEqual({("j.qm", "module::init"): 4}, rv)
+        # C++ qualifiers after the parameters; an export macro before a class name
+        cpp = {name: None for name in CPP_CHECKS}
+        rv = self.scan_text("k.cpp", "class DLLLOCAL K : public Base {\n    int f() const override {\n"
+                            "        return qore_caller_is_restricted();\n    }\n    void g() const noexcept(true) {\n"
+                            "        qore_caller_is_sandboxed();\n    }\n};\n", cpp)
+        self.assertEqual({("k.cpp", "K::f"): 3, ("k.cpp", "K::g"): 6}, rv)
+        # a call in no definition that the scan recognizes is reported, not missed
+        rv = self.scan_text("l.qc", "SandboxManager::isSandboxed();\n", checks)
+        self.assertEqual({("l.qc", UNATTRIBUTED): 1}, rv)
+
+    def test_every_call_is_attributed(self):
+        # a check that the scan cannot attribute to a definition would be missed: the scanner must learn the construct
+        unattributed = ["%s line %d" % (k[0], v) for k, v in sorted(scan().items()) if k[1] == UNATTRIBUTED]
+        self.assertEqual([], unattributed, "calls of the checks or of the helpers that are in no definition that the "
+                         "scan recognizes")
 
     def test_every_definition_is_listed(self):
         listed = read_list()
-        unlisted = ["%s %s (line %d)" % (k[0], k[1], v) for k, v in sorted(scan(listed).items()) if k not in listed]
+        unlisted = ["%s %s (line %d)" % (k[0], k[1], v) for k, v in sorted(scan(listed).items())
+                    if k not in listed and k[1] != UNATTRIBUTED]
         self.assertEqual([], unlisted, "definitions that change, check or hand out a process-wide registry and that "
                          "%s does not list with a kind and a class (see this test's description)" % LIST.name)
 
@@ -421,9 +551,9 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
         listed = read_list()
         found = scan(listed)
         stale = ["line %d: %s %s" % (v[2], k[0], k[1]) for k, v in sorted(listed.items())
-                 if k not in found and (v[0] != "getter" or k[1] not in definitions(k[0]))]
-        self.assertEqual([], stale, "entries of %s that the scan does not find (a getter: that its file does not "
-                         "define)" % LIST.name)
+                 if k not in found and (v[0] != "getter" or v[1] == "data-only" or k[1] not in definitions(k[0]))]
+        self.assertEqual([], stale, "entries of %s that the scan does not find (a getter that the scan does not find: "
+                         "that its file does not define, or of a data-only registry)" % LIST.name)
 
     def test_kinds_and_classes(self):
         lines = [line.split("#", 1)[0].split() for line in LIST.read_text(encoding="utf-8").split("\n")]
