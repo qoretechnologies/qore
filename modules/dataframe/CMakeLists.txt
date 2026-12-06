@@ -196,6 +196,7 @@ set(DF_CPP_SRC
     src/df_column.cpp
     src/DataFrame.cpp
     src/GroupedDataFrame.cpp
+    src/df_atomic_file.cpp
     src/df_csv.cpp
     src/df_join.cpp
     src/df_window.cpp

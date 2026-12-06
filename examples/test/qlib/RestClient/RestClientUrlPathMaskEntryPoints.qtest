@@ -1,0 +1,483 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires RestClient
+%requires Logger
+
+%exec-class RestClientUrlPathMaskEntryPointsTest
+
+# every exception that a request method or a poll operation of RestClient raises is masked with the URL path mask of
+# the client, and everything that the client logs is masked (qore#8630): each entry point is called for a server path
+# that redirects to itself, with the secret in the path
+
+class CaptureLogAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params;
+        }
+    }
+
+    list<string> getMessages() {
+        AutoLock al(m);
+        return messages;
+    }
+}
+
+class LoopHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path =~ /^\// ? hdr.path : "/" + hdr.path;
+        if (path =~ /\/redir-loop(\?|$)/) {
+            return makeResponse(302, "", {"Location": path});
+        }
+        if (path =~ /\/fail(\?|$)/) {
+            return makeResponse(404, sprintf("{\"error\": \"not found\", \"path\": \"%s\"}", path),
+                {"Content-Type": "application/json"});
+        }
+        return makeResponse(200, '{"ok": true}', {"Content-Type": "application/json"});
+    }
+}
+
+public class RestClientUrlPathMaskEntryPointsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        int port;
+        string sec;
+        string base_path;
+        string url;
+
+        const Masks = ("text", "path-anchored");
+
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the tenant's own client and logger; single-quoted: no escapes
+        const TenantLoggerCode = '
+class TenantCapture inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> messages = ();
+    }
+    constructor() : LoggerAppenderWithLayout("tenant-capture", new LoggerLayoutPattern("%m")) {
+    }
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params;
+        }
+    }
+    list<string> getMessages() {
+        AutoLock al(m);
+        return messages;
+    }
+}
+object sub new_client(string url) {
+    return new RestClient({"url": url, "data": "json"}, True);
+}
+auto sub set_own_logger(object rc) {
+    TenantCapture app();
+    app.open();
+    Logger lg("tenant", LoggerLevel::getLevelAll());
+    lg.addAppender(app);
+    try {
+        rc.setLogger(lg);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return app;
+}
+';
+    }
+
+    constructor() : Test("RestClientUrlPathMaskEntryPointsTest", "1.0") {
+        addTestCase("request methods", \requestTest());
+        addTestCase("poll operations", \pollTest());
+        addTestCase("HTTP errors", \httpErrorTest());
+        addTestCase("ping poll operation", \pingTest());
+        addTestCase("the client's own logging methods", \ownLoggingTest());
+        addTestCase("copies and logger orders", \copyAndOrderTest());
+        addTestCase("no mask: exceptions unchanged", \noMaskTest());
+        addTestCase("every URL and path in a text is masked", \textScanTest());
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            addTestCase("only the owner sets a mask, " + m, sub () { sandboxTest(m); });
+        }
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger srv_logger("srv", LoggerLevel::getLevelError());
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": srv_logger});
+        server.setDefaultHandler("loop", new LoopHandler());
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        sec = "rcep-secret-" + get_random_string(12);
+        base_path = sprintf("/links/%s/api/v1", sec);
+        url = sprintf("http://127.0.0.1:%d%s", port, base_path);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    code<string(string)> getMask(string kind) {
+        string s = sec;
+        if (kind == "text") {
+            return string sub (string t) {
+                return replace(t, s, "<masked>");
+            };
+        }
+        return string sub (string p) {
+            return regex_subst(p, "^/links/" + s, "/links/<masked>");
+        };
+    }
+
+    Logger getLogger(CaptureLogAppender app) {
+        Logger lg("mask-ep", LoggerLevel::getLevelDebug());
+        lg.addAppender(app);
+        return lg;
+    }
+
+    RestClient getClient(string kind, Logger logger) {
+        RestClient rc({"url": url, "logger": logger, "data": "json"}, True);
+        rc.setUrlPathMask(getMask(kind));
+        return rc;
+    }
+
+    #! returns True if the value has the secret: strings, the text in binary values (such as raw response bodies),
+    #! and the elements of lists and hashes at any depth
+    bool hasSecret(auto v) {
+        switch (v.typeCode()) {
+            case NT_STRING:
+                return v.find(sec) >= 0;
+            case NT_BINARY:
+                return binary_to_string(v, "ISO-8859-1").find(sec) >= 0;
+            case NT_LIST:
+                foreach auto e in (v) {
+                    if (hasSecret(e)) {
+                        return True;
+                    }
+                }
+                return False;
+            case NT_HASH:
+                foreach auto e in (v.values()) {
+                    if (hasSecret(e)) {
+                        return True;
+                    }
+                }
+                return False;
+        }
+        return False;
+    }
+
+    checkMasked(string label, hash<ExceptionInfo> ex, *string err) {
+        if (err) {
+            assertEq(err, ex.err, label + ": premise: the error of the request");
+        }
+        string text = sprintf("%y", ex{"err", "desc", "arg"});
+        # also in binary values, which %y shows in base64, and in chained exceptions
+        assertFalse(hasSecret(ex{"err", "desc", "arg", "next"}), label + ": the exception has no secret: " + text);
+        assertNeq(-1, text.find("<masked>"), label + ": the exception has the masked path: " + text);
+    }
+
+    checkCall(string label, code c, *string err = "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED") {
+        try {
+            c();
+            fail(label + ": no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "TEST-EXCEPTION") {
+                rethrow;
+            }
+            checkMasked(label, ex, err);
+        }
+    }
+
+    checkLogs(string label, CaptureLogAppender app) {
+        string logs = app.getMessages().join("\n");
+        assertNeq(-1, logs.find("RestClient sent:"), label + ": premise: the client logged");
+        assertEq(-1, logs.find(sec), label + ": the logs have no secret");
+        assertNeq(-1, logs.find("<masked>"), label + ": the logs have the masked path");
+    }
+
+    drivePoll(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> pi = op.continuePoll()) {
+            Socket::poll((pi,), 10s);
+        }
+    }
+
+    requestTest() {
+        foreach string kind in (Masks) {
+            CaptureLogAppender app();
+            app.open();
+            RestClient rc = getClient(kind, getLogger(app));
+            string k = kind + ": ";
+            hash<RestRequestTarget> rel = <RestRequestTarget>{"path": "redir-loop"};
+            hash<RestRequestTarget> abs = <RestRequestTarget>{
+                "mode": RestPathMode::OriginAbsolute,
+                "path": base_path + "/redir-loop",
+            };
+            checkCall(k + "get", sub () { rc.get("redir-loop"); });
+            checkCall(k + "get (body)", sub () { rc.get("redir-loop", {"a": 1}); });
+            checkCall(k + "put", sub () { rc.put("redir-loop", {"a": 1}); });
+            checkCall(k + "patch", sub () { rc.patch("redir-loop", {"a": 1}); });
+            checkCall(k + "post", sub () { rc.post("redir-loop", {"a": 1}); });
+            checkCall(k + "del", sub () { rc.del("redir-loop", NOTHING); });
+            checkCall(k + "restGet", sub () { rc.restGet("redir-loop"); });
+            checkCall(k + "restHead", sub () { rc.restHead("redir-loop"); });
+            checkCall(k + "restOptions", sub () { rc.restOptions("redir-loop"); });
+            checkCall(k + "restPost", sub () { rc.restPost("redir-loop", {"a": 1}); });
+            checkCall(k + "restPut", sub () { rc.restPut("redir-loop", {"a": 1}); });
+            checkCall(k + "restPatch", sub () { rc.restPatch("redir-loop", {"a": 1}); });
+            checkCall(k + "restDel", sub () { rc.restDel("redir-loop", NOTHING); });
+            checkCall(k + "restDoRequest", sub () { rc.restDoRequest("GET", "redir-loop", NOTHING); });
+            # a raw request does not join the path to the path of the client's URL
+            checkCall(k + "restDoRawRequest",
+                sub () { rc.restDoRawRequest("GET", base_path + "/redir-loop", NOTHING); });
+            checkCall(k + "restDoRequestTarget (relative)", sub () { rc.restDoRequestTarget("GET", rel, NOTHING); });
+            checkCall(k + "restDoRequestTarget (absolute)", sub () { rc.restDoRequestTarget("GET", abs, NOTHING); });
+            checkCall(k + "restDoRawRequestTarget (relative)",
+                sub () { rc.restDoRawRequestTarget("GET", rel, NOTHING); });
+            checkCall(k + "restDoRawRequestTarget (absolute)",
+                sub () { rc.restDoRawRequestTarget("GET", abs, NOTHING); });
+            checkCall(k + "doRequest", sub () { rc.doRequest("GET", "redir-loop"); });
+            checkCall(k + "doRequestWithResponseLimit",
+                sub () { rc.doRequestWithResponseLimit("GET", "redir-loop", NOTHING, 100000); });
+            checkCall(k + "doSignedRequest", sub () {
+                rc.doSignedRequest("X-Sig", string sub (hash<auto> h) { return "sig"; }, "GET", "redir-loop",
+                    NOTHING);
+            });
+            checkCall(k + "doValidatedRequest",
+                sub () { rc.doValidatedRequest("GET", base_path + "/redir-loop", NOTHING); });
+            checkLogs(kind, app);
+        }
+    }
+
+    pollTest() {
+        foreach string kind in (Masks) {
+            CaptureLogAppender app();
+            app.open();
+            RestClient rc = getClient(kind, getLogger(app));
+            string k = kind + ": ";
+            hash<RestRequestTarget> abs = <RestRequestTarget>{
+                "mode": RestPathMode::OriginAbsolute,
+                "path": base_path + "/redir-loop",
+            };
+            checkCall(k + "startPollDoRequest",
+                sub () { drivePoll(rc.startPollDoRequest("GET", "redir-loop", NOTHING)); });
+            checkCall(k + "startPollGet", sub () { drivePoll(rc.startPollGet("redir-loop", NOTHING)); });
+            checkCall(k + "startPollPost", sub () { drivePoll(rc.startPollPost("redir-loop", {"a": 1})); });
+            checkCall(k + "startPollPut", sub () { drivePoll(rc.startPollPut("redir-loop", {"a": 1})); });
+            checkCall(k + "startPollDel", sub () { drivePoll(rc.startPollDel("redir-loop", NOTHING)); });
+            checkCall(k + "startPollPatch", sub () { drivePoll(rc.startPollPatch("redir-loop", {"a": 1})); });
+            checkCall(k + "startPollRequestTarget",
+                sub () { drivePoll(rc.startPollRequestTarget("GET", abs, NOTHING)); });
+            # the goal of a poll operation
+            RestRequestPollOperation op = rc.startPollGet("ok", NOTHING);
+            assertEq(-1, op.getGoal().find(sec), k + "the goal has no secret");
+            assertNeq(-1, op.getGoal().find("<masked>"), k + "the goal has the masked path");
+            drivePoll(op);
+            string logs = app.getMessages().join("\n");
+            assertNeq(-1, logs.find("RestRequestPollOperation: sending"), k + "premise: the poll operation logged");
+            assertEq(-1, logs.find(sec), k + "the logs have no secret");
+        }
+    }
+
+    httpErrorTest() {
+        foreach string kind in (Masks) {
+            CaptureLogAppender app();
+            app.open();
+            RestClient rc = getClient(kind, getLogger(app));
+            string k = kind + ": ";
+            # the response body echoes the path, and the error has the response
+            checkCall(k + "get (404)", sub () { rc.get("fail"); }, "HTTP-CLIENT-RECEIVE-ERROR");
+            checkCall(k + "startPollGet (404)", sub () { drivePoll(rc.startPollGet("fail", NOTHING)); },
+                "REST-RESPONSE-ERROR");
+            checkLogs(kind, app);
+        }
+    }
+
+    pingTest() {
+        foreach string kind in (Masks) {
+            CaptureLogAppender app();
+            app.open();
+            Logger lg = getLogger(app);
+            RestConnection conn("mask-ping", "test", "rest" + url.substr(4), {}, {"ping_method": "GET",
+                "ping_path": "redir-loop"});
+            RestClient prc = conn.get(False);
+            prc.setLogger(lg);
+            prc.setUrlPathMask(getMask(kind));
+            RestPingPollOperation op(conn, prc, {"ping_method": "GET", "ping_path": "redir-loop"});
+            checkCall(kind + ": RestPingPollOperation", sub () {
+                drivePoll(op);
+                op.getOutput();
+            });
+            string logs = app.getMessages().join("\n");
+            assertNeq(-1, logs.find("start ping:"), kind + ": premise: the ping logged");
+            assertEq(-1, logs.find(sec), kind + ": the ping's logs have no secret");
+        }
+    }
+
+    ownLoggingTest() {
+        CaptureLogAppender app();
+        app.open();
+        Logger lg("own", LoggerLevel::getLevelAll());
+        lg.addAppender(app);
+        RestClient rc = getClient("text", lg);
+        string p = base_path + "/x";
+        rc.debug("debug %s", p);
+        rc.logPreformatted("INFO", "pre " + p);
+        rc.log("INFO", "log %s", p);
+        rc.assertLog(False, "assert %s", p);
+        rc.debugVar("var", p);
+        rc.traceVar("var", p);
+        rc.error("error %s", p, <ExceptionInfo>{"err": "E", "desc": p});
+        list<string> msgs = app.getMessages();
+        assertEq(7, msgs.size(), "premise: every message was logged");
+        assertEq(-1, msgs.join("\n").find(sec), "the client's own logging is masked");
+        # the logger is changed after the mask
+        CaptureLogAppender app2();
+        app2.open();
+        Logger lg2("own2", LoggerLevel::getLevelAll());
+        lg2.addAppender(app2);
+        rc.setLogger(lg2);
+        rc.info("info %s", p);
+        assertEq(1, app2.getMessages().size(), "the new logger is used");
+        assertEq(-1, app2.getMessages()[0].find(sec), "the new logger is masked");
+        assertTrue(rc.getLogger() === lg2, "getLogger() gives the logger, not the masking wrapper");
+        # the mask is cleared
+        rc.setUrlPathMask();
+        rc.info("info %s", p);
+        assertNeq(-1, app2.getMessages()[1].find(sec), "premise: without a mask the logs are not masked");
+    }
+
+    copyAndOrderTest() {
+        # the mask, then the logger
+        {
+            CaptureLogAppender app();
+            app.open();
+            RestClient rc({"url": url, "data": "json"}, True);
+            rc.setUrlPathMask(getMask("text"));
+            rc.setLogger(getLogger(app));
+            rc.get("ok");
+            checkLogs("mask, then setLogger()", app);
+        }
+        # a copy has the mask
+        {
+            CaptureLogAppender app();
+            app.open();
+            RestClient rc = getClient("text", getLogger(app));
+            RestClient copy = cast<RestClient>(rc.copyWithUrl(url));
+            assertEq("<masked>", copy.maskDiagnosticText(sec), "the copy has the mask");
+            CaptureLogAppender app2();
+            app2.open();
+            copy.setLogger(getLogger(app2));
+            checkCall("copy", sub () { copy.get("redir-loop"); });
+            checkLogs("copy", app2);
+            # clearing the mask of the copy leaves the original's
+            copy.setUrlPathMask();
+            assertEq("<masked>", rc.maskDiagnosticText(sec), "the original keeps its mask");
+        }
+    }
+
+    textScanTest() {
+        RestClient rc({"url": url}, True);
+        # a callback that masks only a path at the start of the text
+        rc.setUrlPathMask(getMask("path-anchored"));
+        # the path at the start and in a URL later in the text
+        string t = base_path + "?r=http://h" + base_path;
+        string mt = rc.maskDiagnosticText(t);
+        assertEq(-1, mt.find(sec), "every occurrence is masked: " + mt);
+        assertEq("/links/<masked>/api/v1?r=http://h/links/<masked>/api/v1", mt);
+        # a path that follows a host and port with no scheme
+        mt = rc.maskDiagnosticText("connecting to 127.0.0.1:80" + base_path);
+        assertEq("connecting to 127.0.0.1:80/links/<masked>/api/v1", mt, "a path after host:port is masked");
+        # a path with a colon
+        mt = rc.maskDiagnosticText("GET " + base_path + "/a:b failed");
+        assertEq("GET /links/<masked>/api/v1/a:b failed", mt, "a path with a colon is masked");
+        # a text mask that changed the text: the paths in it are still masked by the path-anchored callback
+        rc.setUrlPathMask(string sub (string s) {
+            s = replace(s, "token=abc", "token=***");
+            return regex_subst(s, "^/links/" + sec, "/links/<masked>");
+        });
+        mt = rc.maskDiagnosticText("token=abc at " + base_path);
+        assertEq("token=*** at /links/<masked>/api/v1", mt, "a text that the callback changed is scanned too");
+    }
+
+    noMaskTest() {
+        RestClient rc({"url": url}, True);
+        try {
+            rc.get("redir-loop");
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", ex.err);
+            assertNeq(-1, ex.desc.find(sec), "an exception of a client without a mask is not masked");
+        }
+        assertEq(NOTHING, rc.maskDiagnosticException(<ExceptionInfo>{"err": "X", "desc": base_path}));
+        assertEq(base_path, rc.maskDiagnosticValue(base_path));
+        # a mask that fails masks the whole text (fail closed)
+        rc.setUrlPathMask(string sub (string t) { throw "MASK-ERROR"; });
+        assertEq("<masked>", rc.maskDiagnosticText("x " + base_path));
+        assertEq("/<masked>", rc.maskDiagnosticPath(base_path));
+        hash<ExceptionInfo> mex = rc.maskDiagnosticException(<ExceptionInfo>{"err": "X", "desc": base_path,
+            "arg": {"p": base_path}});
+        assertEq("<masked>", mex.desc);
+        assertEq({"p": "<masked>"}, mex.arg);
+    }
+
+    sandboxTest(string mode) {
+        RestClient rc({"url": url}, True);
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setExecMode(Modes{mode});
+        SandboxManager sm();
+        # the tenant's own client connects to the test server
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("%modern
+%requires RestClient
+%requires Logger
+" + TenantLoggerCode + "
+string sub set_mask(object o) {
+    try {
+        o.setUrlPathMask(string sub (string t) { return t; });
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "tenant");
+        # a tenant cannot set the mask of the host's client: a mask sees every diagnostic text (fu3 S15)
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("set_mask", rc), "the host's client, " + mode);
+        assertEq(sec, rc.maskDiagnosticText(sec), "no mask after the refusal, " + mode);
+        rc.setUrlPathMask(getMask("text"));
+        assertEq("<masked>", rc.maskDiagnosticText(sec), "the host sets the mask, " + mode);
+        # the tenant sets the logger of its own client after the host set its mask: the tenant does not own the
+        # masking logger that the host created, and its logs are still masked
+        object trc = p.callFunction("new_client", url);
+        trc.setUrlPathMask(getMask("text"));
+        auto app = p.callFunction("set_own_logger", trc);
+        assertEq(NT_OBJECT, app.typeCode(), "the tenant sets the logger of its own client, " + mode + ": " + (app.typeCode() == NT_STRING ? app : "ok"));
+        trc.get("ok");
+        string logs = app.getMessages().join("\n");
+        assertNeq(-1, logs.find("RestClient sent:"), "premise: the tenant's logger logs, " + mode);
+        assertEq(-1, logs.find(sec), "the tenant's logs have no secret, " + mode);
+        assertNeq(-1, logs.find("<masked>"), "the tenant's logs have the masked path, " + mode);
+    }
+}

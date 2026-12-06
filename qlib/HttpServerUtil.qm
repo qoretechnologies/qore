@@ -145,7 +145,19 @@ module HttpServerUtil {
     @ref httputil_message_fields):
 
     @code{.py}
-*string accept = http_get_field(hdr, "accept");
+*string ct = http_get_field(hdr, "content-type");
+    @endcode
+
+    A field that a request has more than once is given as a list of its values, one for each field line.  The lines
+    of a field whose value is a comma-separated list (ex: \c Accept or \c Accept-Encoding) mean the same as one line
+    with the values joined with commas (RFC 9110 section 5.3); read such a field with
+    @ref HttpUtil::http_get_list_field() "http_get_list_field()", which gives that value whether the client sent
+    one line or several:
+
+    @code{.py}
+*string accept = http_get_list_field(hdr, "accept");
+# the media types of the list; a comma in a quoted string does not separate them
+list<string> types = http_split_list(accept);
     @endcode
 
     The server sets the following keys in them:
@@ -341,6 +353,11 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
 
 
     @section httputil1_6 HttpServerUtil 1.6
+    - the new method
+      @ref HttpServer::HttpListenerInterface::controllerStoppedAccepting() "HttpListenerInterface::controllerStoppedAccepting()"
+      tells a listener that the async I/O controller stopped its accepts on its own (issue #8666)
+    - fixed @ref HttpServer::AbstractUrlHandler::getRelativePath() "getRelativePath()" for multi-byte UTF-8
+      base paths (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - @ref HttpServer::http_get_url_from_bind() "http_get_url_from_bind()" encloses a host in brackets only if it is an
       IPv6 address, also one with an IPv4 part or a zone ID, and not a hostname of hex digits only, and encodes every
       reserved character in the path of a UNIX domain socket, so that the URL gives the path back (issue #8429)
@@ -479,6 +496,8 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
       events are pushed when they occur, so that open streams do not hold the threads of the handler pool
     - added @ref HttpServer::http_parse_content_length() "http_parse_content_length()", a strict parser of the
       \c Content-Length header (RFC 9110 section 8.6)
+    - a repeated \c Accept or \c Content-Encoding field of a request is read as the values of its field lines joined
+      with commas (<a href="https://github.com/qoretechnologies/qore/issues/8720">issue 8720</a>)
     - fixed logging sensitive data: @ref HttpServer::http_mask_data() "http_mask_data()" masked only the first
       \c pass or \c password value and no other credentials such as tokens, API keys and cookies; it now masks every
       value of the names listed in @ref HttpServer::http_is_sensitive_key() "http_is_sensitive_key()" and URL
@@ -3059,6 +3078,21 @@ public class HttpListenerInterface inherits AbstractLogger {
         return DefaultMaxDecodedBodySize;
     }
 
+    #! Called when the async I/O controller has stopped the listener's accepts on its own
+    /** The controller stops accepting new connections and sessions on a listener without being asked to when the
+        listener can serve no more: its async target or its listening socket was deleted, or its listening socket is
+        no longer open (qore#8666).  The listener's connections in progress are served.  The call is made once per
+        stop, outside the controller's locks, in a thread of the controller's callback dispatcher: an implementation
+        must not block.  This implementation does nothing; the listener of an @ref HttpServer::HttpServer "HttpServer"
+        has the server stop it, so that the server no longer lists it.
+
+        @param reason why the listener's accepts were stopped, for the log
+
+        @since HttpServerUtil 1.6
+    */
+    controllerStoppedAccepting(string reason) {
+    }
+
     #! Returns the encoding assumed for request text without an encoding declaration
     /** @return the encoding assumed for request text whose encoding is not declared or defined by its type; this
         implementation returns \c "ISO-8859-1", the default of
@@ -3294,7 +3328,7 @@ public class AbstractAuthenticator {
         @since HttpServerUtil 1.6
     */
     string getDefault401ContentType(*hash<auto> cx) {
-        *string accept = http_get_field(cx.hdr, "accept") ?? cx.hdr.Accept;
+        *string accept = http_get_list_field(cx.hdr, "accept") ?? cx.hdr.Accept;
         if (accept && accept =~ /text\/html/i) {
             return MimeTypeHtml;
         }
@@ -8212,11 +8246,11 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             }
         }
 
-        if (decode && body && http_get_field(hdr, "content-encoding") && decompress) {
+        if (decode && body && http_get_list_field(hdr, "content-encoding") && decompress) {
             # the decompressed octets are text in the charset of the request, decoded as an uncompressed body is,
             # with the socket's encoding as the assumed one (qore#6618)
-            body = AbstractHttpRequestHandler::decodeRequestBody(http_get_field(hdr, "content-encoding"), body, NOTHING,
-                getMaxDecodedBodySize(listener));
+            body = AbstractHttpRequestHandler::decodeRequestBody(http_get_list_field(hdr, "content-encoding"), body,
+                NOTHING, getMaxDecodedBodySize(listener));
             if (decompress_to_string) {
                 body = AbstractHttpRequestHandler::decodeRequestText(hdr, body, getAssumedTextEncoding(s, listener));
             }
@@ -8442,7 +8476,7 @@ public class AbstractUrlHandler inherits HttpServer::AbstractHttpRequestHandler 
     */
     string getRelativePath(string path) {
         if (url_root && path.equalPartialPath(url_root)) {
-            path = path.substr(url_root.size() + 1);
+            path = path.substr(url_root.length() + 1);
         }
         # combine multiple forward slashes
         path =~ s/\/+/\//g;

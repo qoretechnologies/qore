@@ -805,8 +805,8 @@ public class DiscordRestConnection inherits RestClient::RestConnection {
             path = path.substr(0, i);
         }
         # a trailing "/" names the same resource
-        while (path.val() && path[path.size() - 1] == "/") {
-            path = path.substr(0, path.size() - 1);
+        while (path.val() && path[-1] == "/") {
+            path = path.substr(0, path.length() - 1);
         }
         return path ?? "";
     }

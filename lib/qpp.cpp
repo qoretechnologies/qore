@@ -8060,7 +8060,8 @@ public:
                         is_deprecated = true;
                         continue;
                     }
-                    // the private data holds no Qore value, object or code (qore#7745)
+                    // the private data holds no Qore objects, closures or call references (scalar values only)
+                    // (qore#7745)
                     if (l[i] == "noQoreValues") {
                         no_qore_values = true;
                         continue;

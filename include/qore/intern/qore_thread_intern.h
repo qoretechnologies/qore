@@ -532,6 +532,14 @@ DLLLOCAL bool qore_cancel_stopped(unsigned found_count, ExceptionSink* xsink, co
 //! Checks for an explicit thread cancellation during parsing, respecting scope and cancellation deferral.
 DLLLOCAL bool qore_check_thread_cancel(ExceptionSink& xsink, const char* operation);
 
+//! Returns true if the current thread is cancelled or interrupted, as qore_check_cancel() decides, leaving out the
+//! sandbox call budgets and memory limits of its callers; raises nothing (qore#7882)
+/** For library work that the limits of governed code that called host code must not stop, such as the walk that
+    marks a registered graph for host code before it is stored (QoreRegisteredGraphMarker): its work is bounded by the
+    graph that it marks, and a cancellation or an interrupt of the thread still stops it.
+*/
+DLLLOCAL bool qore_check_cancel_no_limits(const char* operation);
+
 //! Requests the cancellation of the current thread, scoped to a Program, as a cancellation of another thread
 /** Program::cancelThread() refuses the current thread; a debugger callback that ends the thread while it raises
     another exception (the one that the callback was made for) makes the end of the thread stick with it: the next
@@ -914,6 +922,10 @@ DLLLOCAL QoreParseOptions runtime_get_effective_program_parse_options();
 */
 DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options();
 //! as runtime_take_call_caller_parse_options(), and returns the Program of the code making the call in \a code_pgm
+/** \a code_pgm is nullptr for code that runs in the Program of a library module that declares functional domains but
+    is not that module's own code (runtime_runs_library_own_code(), qore#8634): the domains that the module declares
+    relieve nothing for it (qore_relieve_module_declared_domains())
+*/
 DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(const QoreProgram*& code_pgm);
 DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, const QoreProgram*& code_pgm);
 //! returns the options and the Program (\a code_pgm) that runtime_take_call_caller_parse_options() would return,
@@ -2365,6 +2377,11 @@ DLLLOCAL void qore_dbg_release_thread_finish_hold();
     (qore#6433)
 */
 DLLLOCAL bool qore_dbg_wait_thread_counter_at_most(int count, int timeout_ms);
+//! Waits until every native thread reaper that was started has named itself; returns false on timeout (qore#8598)
+/** The reapers name themselves when they start, so that the library does not name another thread, which opens a
+    file of the thread on Linux
+*/
+DLLLOCAL bool qore_dbg_wait_thread_reapers_named(int timeout_ms);
 //! Holds the next thread that is started, before it registers, for up to \a ms milliseconds or until
 //! qore_dbg_release_thread_start() (qore#6469)
 DLLLOCAL void qore_dbg_hold_next_thread_start(int ms);
@@ -2807,6 +2824,30 @@ struct QoreCallParseOptionsOverride {
 //! another Program, or nullptr (QoreRuntimePoState::code_pgm; qore#7202)
 DLLLOCAL const QoreProgram* runtime_get_foreign_code_program(ThreadData* td);
 
+//! returns \a pgm as the Program of the code that makes a call, or nullptr if \a pgm is the Program of a library
+//! module that declares functional domains and the code running is not the module's own (qore#8634)
+/** For the checks of the functional domains of a call that take the Program of the calling code from the current
+    Program rather than from runtime_take_call_caller_parse_options() or runtime_get_call_caller_parse_options()
+    (variants found by argument types, variants fixed by the caller, the variants listed for a call), as those
+    functions decide it: the domains that the module declares relieve only its own code (see
+    qore_relieve_module_declared_domains()); nullptr gives no relief (fails closed)
+*/
+DLLLOCAL const QoreProgram* runtime_caller_code_program(const QoreProgram* pgm);
+
+//! Returns true if the code running now is the own code of the library module Program \a lib_pgm (qore#8634)
+/** Decided as the library relief of uncontrolled APIs decides it (qore#7832), failing closed: the options in effect
+    must be those of a call of the module's code (an override set for \a lib_pgm) or, without an override, those of
+    \a lib_pgm running its code; and code compiled in another Program that runs in it (the foreign-code marker,
+    QoreRuntimePoState::code_pgm, qore#7202) is not the module's, unless the call is of the module's own code, which
+    keeps the marker of its foreign caller with the override that it sets for the module's Program
+    (QoreRuntimePoState::override_pgm).  False without thread data.  Decided with the thread's state as it is when
+    the options of the code making a call are taken (runtime_take_call_caller_parse_options()), not after the call has
+    entered another Program or set its override
+*/
+DLLLOCAL bool runtime_runs_library_own_code(const QoreProgram* lib_pgm);
+//! as runtime_runs_library_own_code(const QoreProgram*), with the data of the current thread
+DLLLOCAL bool runtime_runs_library_own_code(const ThreadData* td, const QoreProgram* lib_pgm);
+
 //! Returns the Program that compiled the nearest code on the stack that is not a module's when that code runs in
 //! another Program and counts as the calling code (no module initialization barrier hides it), or nullptr (qore#7202)
 /** The trust tests of the calling code that look at the current Program (sandboxed or restricted code) look at this
@@ -2959,6 +3000,21 @@ public:
         restrictions keeps their generation otherwise
     */
     DLLLOCAL void set(ThreadData* td, const QoreCallParseOptionsOverride& o, bool new_gen = false);
+
+    //! sets the override of a reflection call into another Program for a helper created without one; may be called
+    //! once
+    /** Sets \a mask and \a value, the restrictions of the reflection caller, as the override, and keeps the state of a
+        sandboxed caller that the thread has: the sandboxed flag, the caller's application, the restrictions of the
+        caller (and their generation) and the Program of foreign code; the code that the call runs is not the code of
+        the module whose call set that state, so the module call state (the module Program, the Program of the override
+        and the replacement of the module's own options) is cleared, and with it the relief of the module's declared
+        domains (qore#8670)
+
+        The restrictions of the caller are then kept without a module Program: they count as restrictions of the
+        calling code (qore_get_calling_code_restrictions()), and the checks of the module's own code, which need the
+        module Program, do not apply them.
+    */
+    DLLLOCAL void setReflectionCall(const QoreParseOptions& mask, const QoreParseOptions& value);
 
     //! clears the override of the caller for a call, as set() with an empty override does; may be called once
     DLLLOCAL void setCleared();
@@ -3426,6 +3482,17 @@ private:
     Never changes from true to false.
 */
 DLLLOCAL bool qore_program_is_sandboxed(const QoreProgram* pgm);
+
+//! Returns a new context of the sandbox that governs the code of a Program, or nullptr if no manager governs it
+/** The context records the sandbox that governs the Program's code whoever calls it (its own manager combined with
+    the sandbox of the code that created it, see qore_program_private::getSandboxManagerRef()), as the provenance of
+    an object that the code creates would record it, without the sandboxes of a caller; it captures no budgets.  For
+    the publisher of a lazy value whose builder records no provenance but runs the code of a sandboxed Program
+    (qore#8574).  The caller owns the reference returned.
+
+    @throw std::bad_alloc the context or a composition of the managers could not be allocated
+*/
+DLLLOCAL QoreSandboxContext* qore_program_sandbox_context(const QoreProgram* pgm);
 
 //! Returns the restriction epoch of the process (qore#7303)
 /** A process-wide counter, never 0, that changes before and after every change of state that can make the code of a
@@ -3961,7 +4028,10 @@ DLLLOCAL size_t qore_thread_scope_class_frame_count();
     applied since \a marker was taken (qore#7737); a provenance frame does not (the code of the scope's Program that
     runs with it is the scope's code).  Fails closed: true if \a marker is not on the thread's Program context stack
 */
-DLLLOCAL bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker);
+/** @param governed true to count the code that any sandbox governs, also trusted (governed) code, for the rule of the
+    objects that a process-wide registration accepted (qore#7882), instead of restricted code only
+*/
+DLLLOCAL bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker, bool governed = false);
 
 //! Returns true if restricted code is on the calling thread's call stack (qore#7635)
 /** Code of a Program that qore_program_is_restricted() reports restricted (a sandbox that does not trust its code

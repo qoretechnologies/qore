@@ -105,7 +105,7 @@ hashdecl Qore::Krb5::Krb5CredentialCacheInfo {
 /** This class exposes default realm and credential-cache helpers that are
     useful for service configuration, diagnostics, and test setup.
 */
-qclass Krb5Context [arg=QoreKrb5Context* ctx; ns=Qore::Krb5; dom=FILESYSTEM; flags=final];
+qclass Krb5Context [arg=QoreKrb5Context* ctx; ns=Qore::Krb5; dom=FILESYSTEM; flags=final,noQoreValues];
 
 //! Creates a Kerberos runtime context
 /** @throw KRB5-INIT-ERROR if the underlying Kerberos context cannot be initialized

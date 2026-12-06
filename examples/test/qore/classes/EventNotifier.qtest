@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - EventNotifier wakeups via kqueue EVFILT_USER/pipes instead of eventfd, in the EventLoop
+# test-platform: macos - EventNotifier wakeups via kqueue EVFILT_USER instead of eventfd, in the EventLoop, and the inheritance of its descriptor by a program started while it is created
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -9,6 +9,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
 
 %exec-class EventNotifierTest
 
@@ -18,6 +19,7 @@ class EventNotifierTest inherits QUnit::Test {
         addTestCase("EventLoop integration test", \eventLoopTest());
         addTestCase("multiple notifications test", \multipleNotificationsTest());
         addTestCase("destroyed notifier test", \destroyedNotifierTest());
+        addTestCase("descriptor not inherited", \notInheritedTest());
         set_return_value(main());
     }
 
@@ -104,5 +106,24 @@ class EventNotifierTest inherits QUnit::Test {
         conn.onConnectionReady();
         assertEq(ENOENT, errno(), "the closed notifier's descriptor was not used");
         assertTrue(conn.isReady());
+    }
+
+    #! A program that another thread starts while an EventNotifier is created does not inherit its descriptor
+    #! (qore#8568)
+    /** A debug hook starts a shell that lists its descriptors right after the notifier has created its descriptor,
+        before the descriptor is set up; the same shell started before lists the descriptors that it inherits anyway.
+    */
+    private notInheritedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug hook of the creation of the notifier's descriptor");
+        }
+        if (PlatformOS == "Windows") {
+            testSkip("POSIX only");
+        }
+        TmpDir dir();
+        call_function("dbg_event_notifier_inherit_check", dir.path);
+        list<string> before = sort(ReadOnlyFile::readTextFile(dir.path + "/before").split("\n"));
+        list<string> during = sort(ReadOnlyFile::readTextFile(dir.path + "/during").split("\n"));
+        assertEq(before, during, "the program inherited no descriptor of the notifier");
     }
 }

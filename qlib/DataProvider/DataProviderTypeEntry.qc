@@ -146,6 +146,9 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
             # every type and field that it holds must be marked: one that sandboxed code created cannot be, and its
             # creator could delete it from the cache (qore#7740)
             Priv::freeze_for_shared(type);
+            # every caller of the cache gets the type: it is marked as registered with what it holds, once it is
+            # frozen (qore#7882)
+            SandboxManager::checkProcessWideRegistrationOf("register a data provider type", type);
         }
     }
 

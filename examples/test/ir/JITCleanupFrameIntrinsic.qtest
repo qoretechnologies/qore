@@ -248,7 +248,7 @@ class JITCleanupFrameIntrinsicTest inherits QUnit::Test {
 
     #! checks the statistics lines of the frame of big(): made with the intrinsic and lowered, or an alloca
     private checkStats(string err, bool intrinsic, string lbl) {
-        *list<*string> m = (err =~ x/IR-OPT-LLVM: cleanup-frame function=big[@_][^ ]+ slots=([0-9]+) frame-users=[0-9]+ slot-uses=[0-9]+ frame=([a-z]+)\n/);
+        *list<*string> m = (err =~ x/IR-OPT-LLVM: cleanup-frame function=big[@_][^ ]+ slots=([0-9]+) frame-users=[0-9]+ slot-uses=[0-9]+ frame=([a-z]+) exit-edges=[0-9]+ exit-slots=[0-9]+\n/);
         assertEq(2, m.size(), lbl + ": the cleanup frame line of big(): " + err.substr(0, 2000));
         assertEq(intrinsic ? "intrinsic" : "alloca", m[1], lbl + ": the frame");
         *list<*string> l = (err =~ x/IR-OPT-LLVM: cleanup-frame-lowered function=big[@_][^ ]+ slots=([0-9]+) untailed=[0-9]+\n/);

@@ -474,6 +474,18 @@ log("started listener on %s", lh.desc);
 
 
     @section http1_7 HttpServer 1.7
+    - a listener whose accepts the async I/O controller stopped on its own (its async target or its listening
+      socket was deleted, its listening socket is no longer open, or an accept operation of it could not be submitted
+      again) is stopped by the server, which no longer lists it; a later stop of the listener by the application
+      does nothing (see
+      @ref HttpServer::HttpListener::controllerStoppedAccepting() "HttpListener::controllerStoppedAccepting()",
+      issue #8666)
+    - a request with a field whose value is a list (\c Accept-Encoding, \c Accept, \c Content-Encoding, \c Expect)
+      in several field lines, as the HTTP client sends a list value of its header options, is served as the request
+      with the values joined in one line (RFC 9110 section 5.3): a repeated \c Accept-Encoding got no response (the
+      HTTP/1.1 connection was closed), a repeated \c Expect got none until the client sent the body, and a repeated
+      \c Accept did not select an HTML error body
+      (<a href="https://github.com/qoretechnologies/qore/issues/8720">issue 8720</a>)
     - the request targets that the server logs, and the arguments that handlers log, have the query values of a broad
       list of sensitive names masked, and
       the new options @ref HttpServer::HttpServerOptionInfo::request_query_log_masking "request_query_log_masking"
@@ -1760,6 +1772,18 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! the test hook that a stop calls when its body has ended, before its on_exit blocks (see
         #! dbgSetRunStopEndHook())
         static *code<nothing(HttpServer)> dbg_run_stop_end_hook;
+        #! the test hook that a thread of startControllerStop() calls before it stops the listener (see
+        #! dbgSetControllerStopHook())
+        static *code<nothing(HttpServer, int)> dbg_controller_stop_hook;
+        #! the test hook that a stop calls before it waits for the threads of startControllerStop() (see
+        #! dbgSetControllerStopWaitHook())
+        static *code<*bool(HttpServer, int)> dbg_controller_stop_wait_hook;
+        #! the test hook that a stop calls after it has waited for the threads of startControllerStop() (see
+        #! dbgSetControllerStopWaitedHook())
+        static *code<nothing(HttpServer, int)> dbg_controller_stop_waited_hook;
+        #! the test hook that startControllerStop() and stopListenerStoppedByController() call before starting a
+        #! background stop thread (see dbgSetControllerStopBgFailHook())
+        static *code<nothing(HttpServer, int, string)> dbg_controller_stop_bg_fail_hook;
         #! The capability of the server's dispatch to make the raw request of a request current (qore#6843)
         /** Claimed by the initialization of the module; without it, no raw request is current, and stream requests are
             refused (see AbstractHttpRequestHandler::claimServerDispatch())
@@ -1812,6 +1836,22 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! removeHandlerFromListenerID() runs: listener ID -> a Counter that reaches zero when the stop has ended;
         #! protected by lm, which the stop itself does not hold (qore#7692)
         hash<string, Counter> stop_reserved = {};
+
+        #! The threads that stop a listener whose accepts the async I/O controller stopped on its own (see
+        #! startControllerStop()); started only while the server is not stopping (under stop_m), and waited for by
+        #! runStop(), so that none outlives the server (qore#8666)
+        Counter controller_stop_threads();
+
+        #! The IDs of the listeners whose accepts the async I/O controller stopped on its own, which the server stops
+        #! (see stopListenerStoppedByController()): listener ID -> True; protected by lm.  A later stop of such a
+        #! listener by its ID returns without error (qore#8666)
+        hash<string, bool> controller_stopped = {};
+
+        #! The names and bind addresses of the listeners in #controller_stopped: a later stopListener() with one of them
+        #! returns without error; an entry is removed when a listener is added with that bind address, which then names
+        #! the new listener, once its addition has succeeded (the name of a listener ends with its ID, and is never
+        #! reused); protected by lm (qore#8666)
+        hash<string, bool> controller_stopped_binds = {};
 
         #! The IDs of the listeners whose stop has started (stopListenerAccepting()) and has not ended
         #! (listenerStopped()): listener ID -> True; protected by lm (qore#7692)
@@ -2821,8 +2861,13 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # the listener drains its sessions with the controller when it stops (qore#7692)
         http_listener.setDrainController(asyncIo, drain_timeout);
 
-        listeners{lid} = http_listener;
-        nmap{lname} = lid;
+        {
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Gate lm_pin = lm;
+            AutoGate ag(lm_pin);
+            listeners{lid} = http_listener;
+            nmap{lname} = lid;
+        }
         # NOTE: QUIC listeners are not added to smap (bind-address map) because
         # they use UDP sockets with a different address format than TCP listeners.
         # Use getListeners() or nmap (by name) to find QUIC listeners.
@@ -3267,6 +3312,146 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     }
     #! @endcond
 
+    #! @cond nodoc
+    #! Starts the stop of a listener whose accepts the async I/O controller stopped on its own; only called from the
+    #! listeners
+    /** The controller stops accepting on a listener that can serve no more (its async target or its listening socket
+        was deleted, or its listening socket is no longer open) and tells the listener
+        (HttpServer::HttpListenerInterface::controllerStoppedAccepting()), which calls this method in a thread of the
+        controller's callback dispatcher.  The listener is stopped in a thread of its own
+        (stopListenerStoppedByController()), as the stop waits for the lock of the listeners, which a stop of the
+        server holds while it stops them: the dispatcher's thread does not wait for it.  A server that is stopping, or
+        that has stopped, stops its listeners itself, and no thread is started; a stop of the server that starts later
+        waits for the thread (runStop()), so that it does not outlive the server (qore#8666).  An error is logged.
+
+        @param l the listener
+        @param reason why the controller stopped the listener's accepts, for the log
+    */
+    startControllerStop(HttpListener l, string reason) {
+        {
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex stop_m_pin = stop_m;
+            AutoLock al(stop_m_pin);
+            if (stopping || stopped) {
+                return;
+            }
+            controller_stop_threads.inc();
+        }
+        try {
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_controller_stop_bg_fail_hook) {
+                dbg_controller_stop_bg_fail_hook(self, l.getID(), "controller_stop_thread");
+            }
+            background controllerStopThread(l, reason);
+        } catch (hash<ExceptionInfo> ex) {
+            controller_stop_threads.dec();
+            try {
+                logError("listener %d (%y) could not be stopped after the async I/O controller stopped accepting on "
+                    "it: %s: %s", l.getID(), l.getName(), ex.err, ex.desc);
+            } catch () {
+            }
+        }
+    }
+    #! @endcond
+
+    #! The thread that stops a listener whose accepts the async I/O controller stopped (see startControllerStop())
+    /** An error of the stop is logged; a server that was deleted meanwhile (its stop waits for this thread) has its
+        stop refuse the calls of its methods, and that is no error (qore#7509)
+
+        @param l the listener
+        @param reason why the controller stopped the listener's accepts, for the log
+    */
+    private:internal controllerStopThread(HttpListener l, string reason) {
+        # pinned for the method: see @ref httpserver_lock_pin; the stop of the server waits for this count
+        Counter threads_pin = controller_stop_threads;
+        on_exit threads_pin.dec();
+        try {
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_controller_stop_hook) {
+                dbg_controller_stop_hook(self, l.getID());
+            }
+            stopListenerStoppedByController(l, reason);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "OBJECT-ALREADY-DELETED") {
+                try {
+                    logError("listener %d (%y) could not be stopped after the async I/O controller stopped accepting "
+                        "on it: %s: %s: %s", l.getID(), l.getName(), get_ex_pos(ex), ex.err, ex.desc);
+                } catch () {
+                }
+            }
+        }
+    }
+
+    #! Stops a listener whose accepts the async I/O controller stopped on its own (see startControllerStop())
+    /** The listener is stopped as with stopListenerIDNoWait(), also if it is the last one, so that the server no
+        longer lists it (qore#8666).  A later stop of the listener by its ID, name or bind address returns without
+        error.  The stop is reserved before the message about it is logged, so that a stop of the listener that the
+        application makes afterwards waits for it; a stop that is already in progress is left to run.  A server whose
+        stop has started stops the listener itself, and nothing is done.
+
+        @param l the listener
+        @param reason why the controller stopped the listener's accepts, for the log
+    */
+    private:internal stopListenerStoppedByController(HttpListener l, string reason) {
+        {
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex stop_m_pin = stop_m;
+            AutoLock al(stop_m_pin);
+            if (stopping || stopped) {
+                return;
+            }
+        }
+        int id = l.getID();
+        string lid = string(id);
+        *HttpListener sl;
+        {
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Gate lm_pin = lm;
+            AutoGate ag(lm_pin);
+            # a listener that has been stopped and removed already, or that is not this server's
+            if (!listeners{lid} || listeners{lid}.uniqueHash() != l.uniqueHash()) {
+                return;
+            }
+            controller_stopped{lid} = True;
+            # the names and bind addresses of the listener, which a later stopListener() can give
+            foreach hash<auto> i in (smap.pairIterator()) {
+                if (i.value == id) {
+                    controller_stopped_binds{i.key} = True;
+                }
+            }
+            foreach hash<auto> i in (nmap.pairIterator()) {
+                if (i.value == id) {
+                    controller_stopped_binds{i.key} = True;
+                }
+            }
+            # a stop that is in progress already is not waited for
+            *Counter in_progress;
+            sl = reserveListenerStopUnlocked(id, \in_progress, True);
+        }
+        # the stop has been reserved: a logger that fails does not keep it from being started, which ends the
+        # reservation (qore#8699)
+        try {
+            log("listener %d (%y) is stopped: the async I/O controller stopped accepting on it: %s", id, l.getName(),
+                reason);
+        } catch () {
+        }
+        if (sl) {
+            # the background thread does not hold the server, as with stopListenerIDNoWait(); the reservation ends in
+            # listenerStopped()
+            try {
+                if (Option::HAVE_LIBRARY_DEBUGGING && dbg_controller_stop_bg_fail_hook) {
+                    dbg_controller_stop_bg_fail_hook(self, id, "listener_stop");
+                }
+                background sl.stop();
+            } catch (hash<ExceptionInfo> ex) {
+                # no thread was started: the reservation ends here
+                endListenerStopReservation(id);
+                try {
+                    logError("listener %d (%y) could not be stopped: %s: %s", id, l.getName(), ex.err, ex.desc);
+                } catch () {
+                }
+            }
+        }
+    }
+
     #! Removes a listener whose stop has ended from the async I/O controller and from the server
     /** @param lid the ID of the listener
         @param lhash the unique hash of the listener
@@ -3551,6 +3736,31 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             remove stop_tid;
             stop_cond_pin.broadcast();
         }
+        # the threads that stop the listeners whose accepts the async I/O controller stopped have ended, so that none
+        # outlives the server; none starts any more, as the server is stopping, and those that run return without
+        # stopping their listener, which is stopped below (qore#8666); they do not wait for this thread
+        {
+            # pinned for the wait: see @ref httpserver_lock_pin
+            Counter threads_pin = controller_stop_threads;
+            bool skip_wait = False;
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_controller_stop_wait_hook) {
+                try {
+                    if (dbg_controller_stop_wait_hook(self, threads_pin.getCount())) {
+                        skip_wait = True;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }
+            if (!skip_wait) {
+                threads_pin.waitForZero();
+            }
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_controller_stop_waited_hook) {
+                try {
+                    dbg_controller_stop_waited_hook(self, threads_pin.getCount());
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }
+        }
         # the global controller logs through this server's logger until the server has stopped
         on_exit restoreControllerLogger();
         if (callback_appender) {
@@ -3724,7 +3934,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
         @param bind listener bind address
 
-        @throw INVALID-LISTENER-ERROR invalid listener bind address
+        @throw INVALID-LISTENER-ERROR invalid listener bind address; not raised for a listener that the server stopped
+        because the async I/O controller stopped its accepts on its own (qore#8666): the call returns then
         @throw HTTP-SERVER-ERROR cannot stop last listener
     */
     stopListener(softstring bind) {
@@ -3740,6 +3951,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             id = smap{bind} ?? nmap{bind};
 
             if (!exists id) {
+                # the listener was stopped because the async I/O controller stopped its accepts on its own (qore#8666)
+                if (controller_stopped_binds{bind}) {
+                    return;
+                }
                 throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with name or bind address %y", bind);
             }
             l = reserveListenerStopUnlocked(id, \in_progress);
@@ -3807,7 +4022,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
         @param id listener id
 
-        @throw INVALID-LISTENER-ERROR invalid listener ID
+        @throw INVALID-LISTENER-ERROR invalid listener ID; not raised for a listener that the server stopped because the
+        async I/O controller stopped its accepts on its own (qore#8666): the call returns then
         @throw HTTP-SERVER-ERROR cannot stop last listener
     */
     stopListenerID(softint id) {
@@ -3836,7 +4052,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
         @param id listener id
 
-        @throw INVALID-LISTENER-ERROR invalid listener ID
+        @throw INVALID-LISTENER-ERROR invalid listener ID; not raised for a listener that the server stopped because the
+        async I/O controller stopped its accepts on its own (qore#8666): the call returns then
         @throw HTTP-SERVER-ERROR cannot stop last listener
     */
     stopListenerIDNoWait(softint id) {
@@ -3867,14 +4084,23 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
         @param in_progress set to the Counter of the stop in progress if the stop is reserved already and the caller
         does not run in a request of the listener: the caller waits for it with waitListenerStop()
+        @param controller_stop if @ref True, the stop is that of a listener whose accepts the async I/O controller
+        stopped on its own (see stopListenerStoppedByController()): it is not refused for the last listener
 
-        @return the listener, or @ref nothing if its stop is reserved already (it is in progress)
+        @return the listener, or @ref nothing if its stop is reserved already (it is in progress), or if the listener
+        was stopped because the async I/O controller stopped its accepts on its own (qore#8666)
 
         @throw INVALID-LISTENER-ERROR invalid listener ID
         @throw HTTP-SERVER-ERROR cannot stop last listener
     */
-    private:internal *HttpListener reserveListenerStopUnlocked(softint id, reference<*Counter> in_progress) {
+    private:internal *HttpListener reserveListenerStopUnlocked(softint id, reference<*Counter> in_progress,
+            *bool controller_stop) {
         if (!listeners.hasKey(id)) {
+            # a listener whose accepts the async I/O controller stopped on its own was stopped by the server, and its
+            # later stop by the application has nothing left to do (qore#8666)
+            if (controller_stopped{id}) {
+                return;
+            }
             throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with ID %d", id);
         }
         # a listener that was deleted while its stop runs is no value (qore#7760): its stop, which the server ends,
@@ -3893,7 +4119,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         if (!l) {
             return;
         }
-        if (protect_last_listener) {
+        # a listener that the async I/O controller stopped accepting on its own serves no new connection whether it is
+        # the last one or not: its stop is not refused (qore#8666)
+        if (protect_last_listener && !controller_stop) {
             int left = 0;
             foreach softstring lid in (smap.iterator()) {
                 if (!stop_reserved{lid}) {
@@ -3983,6 +4211,107 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 "process control";
         }
         dbg_run_stop_end_hook = hook;
+    }
+
+    #! Sets the test hook that a thread that stops a listener whose accepts the async I/O controller stopped calls
+    #! before it stops the listener; a debug build of the library only
+    /** For tests (qore#8666): the hook is called in the thread (see HttpListener::controllerStoppedAccepting()) with
+        the server and the ID of the listener; an exception that it raises is logged as an error of the listener's
+        stop, which is not made then.  It is process-wide (it is called for every server in the process), so only
+        trusted code with process control can set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, or @ref nothing to remove it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetControllerStopHook(*code<nothing(HttpServer, int)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the controller stop hook of HTTP servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the controller stop hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_controller_stop_hook = hook;
+    }
+
+    #! Sets the test hook that a stop of a server calls before it waits for the threads that stop the listeners whose
+    #! accepts the async I/O controller stopped; a debug build of the library only
+    /** For tests (qore#8666, qore#8749): the hook is called in the thread of the stop with the server and the number
+        of such threads that are running. If the hook returns @ref True, the wait is skipped (for tests that verify
+        the count is 0 and must fail instead of hanging on a regression, as in waitListenerStop()). It is process-wide
+        (it is called for every server in the process), so only trusted code with process control can set it, and the
+        method exists only in a debug build of the library
+
+        @param hook the hook, or @ref nothing to remove it; an exception that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetControllerStopWaitHook(*code<*bool(HttpServer, int)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the controller stop wait hook of HTTP servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the controller stop wait hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_controller_stop_wait_hook = hook;
+    }
+
+    #! Sets the test hook that a stop of a server calls after it has waited for the threads that stop the listeners
+    #! whose accepts the async I/O controller stopped; a debug build of the library only
+    /** For tests (qore#8666, qore#8749): the hook is called in the thread of the stop with the server and the number
+        of such threads that are still running, which is 0 when the stop waited for them to finish, or the remaining
+        count when the hook set with @ref dbgSetControllerStopWaitHook() returned @ref True to skip the wait.  It is
+        process-wide (it is called for every server in the process), so only trusted code with process control can set
+        it, and the method exists only in a debug build of the library
+
+        @param hook the hook, or @ref nothing to remove it; an exception that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetControllerStopWaitedHook(*code<nothing(HttpServer, int)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the controller stop waited hook of HTTP servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the controller stop waited hook of HTTP servers from a context "
+                "with restricted process control";
+        }
+        dbg_controller_stop_waited_hook = hook;
+    }
+
+    #! Sets the test hook that startControllerStop() and stopListenerStoppedByController() call before starting a
+    #! background stop thread; a debug build of the library only
+    /** For tests (qore#8749): the hook is called inside the @c try block immediately before each @c background stop
+        thread is started, with the server, the ID of the listener, and the site name (@c "controller_stop_thread" in
+        startControllerStop() or @c "listener_stop" in stopListenerStoppedByController()); an exception that it raises
+        exercises the failed-thread-start recovery path.  It is process-wide (it is called for every server in the
+        process), so only trusted code with process control can set it, and the method exists only in a debug build of
+        the library
+
+        @param hook the hook, or @ref nothing to remove it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetControllerStopBgFailHook(*code<nothing(HttpServer, int, string)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the controller stop background failure hook of HTTP "
+            "servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the controller stop background failure hook of HTTP servers from a "
+                "context with restricted process control";
+        }
+        dbg_controller_stop_bg_fail_hook = hook;
     }
     #! @endcond
 %endif
@@ -4816,7 +5145,7 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
     }
 
     static bool acceptsHtml(hash<auto> cx) {
-        auto accept = http_get_field(cx.hdr, "accept");
+        *string accept = http_get_list_field(cx.hdr, "accept");
         if (!accept.val() || accept =~ /\btext\/html\b/i || accept =~ /\b\*\/\*\b/ || accept =~ /\btext\/\*\b/i) {
             return True;
         }
@@ -5987,6 +6316,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 removeFailedListener(l, id, effective_sock, info.name);
                 rethrow;
             }
+            # the bind address now names this listener, not one that the async I/O controller stopped (qore#8666): its
+            # entries are removed only once the addition can no longer fail, so that a failed addition leaves a later
+            # stop of the stopped listener by the address doing nothing; a stop of this listener by the controller,
+            # which records its address, waits for lm, which the addition holds.  The name of a listener is never
+            # reused (it ends with its ID)
+            remove controller_stopped_binds{sock};
+            remove controller_stopped_binds{effective_sock};
 
             # Notify that the listener is now accepting connections.  With the
             # event-driven async I/O model there are no per-listener threads, so
@@ -6757,7 +7093,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
         # Protocol header parsers expose encoding names but discard their q-values. Select
         # once from the original header so HTTP/1, HTTP/2, and HTTP/3 all honor exclusions.
-        hash<Priv::ContentEncodingInfo> encoding_info = getContentEncodingInfo(http_get_field(hdr,
+        hash<Priv::ContentEncodingInfo> encoding_info = getContentEncodingInfo(http_get_list_field(hdr,
             "accept-encoding"));
         cx."identity-acceptable" = encoding_info.identity_acceptable;
         if (!cx.encoding && encoding_info.encoding) {
@@ -6912,8 +7248,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # kept (qore#7303)
             remove request_helper.platform_changes;
 
-            if (handler && http_get_field(hdr, "expect")) {
-                if (http_get_field(hdr, "expect") == "100-continue") {
+            *string expect = handler ? http_get_list_field(hdr, "expect") : NOTHING;
+            if (expect) {
+                if (expect == "100-continue") {
                     hash<HttpResponseInfo> resp = restricted_handler
                         ? handler.handleExpectHeader(handler.withholdCredentialsForDispatch(cx, hdr).cx,
                             handler.withholdCredentialsForDispatch(cx, hdr).hdr)
@@ -6943,7 +7280,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         return;
                     }
                 } else {
-                    string etxt = sprintf("unrecognized 'Expect' header: %y", http_get_field(hdr, "expect"));
+                    string etxt = sprintf("unrecognized 'Expect' header: %y", expect);
                     string str = sprintf("%s: received from %s via %s (header: %y)", etxt,
                         cx."peer-info".address_desc, cx."socket-info".address_desc, maskLogValue(hdr));
                     listener.logError("%s", str);
@@ -7106,7 +7443,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     # which is answered with 413, and text that is not valid in its encoding
                     # HTTP-BODY-ENCODING-ERROR, which is answered with 400
                     auto content_encoding = body && handler.decompress
-                        ? http_get_field(hdr, "content-encoding")
+                        ? http_get_list_field(hdr, "content-encoding")
                         : NOTHING;
                     if (content_encoding) {
                         # the decompressed octets are text in the charset of the request, decoded as an
@@ -9922,6 +10259,24 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             rv = getStreamMaxRequestBodySize();
         }
         return rv ?: DefaultMaxDecodedBodySize;
+    }
+
+    #! Has the server stop the listener, whose accepts the async I/O controller has stopped on its own (qore#8666)
+    /** The controller stops accepting on a listener that can serve no more, such as one whose async target was
+        deleted; the server then stops the listener as with
+        @ref HttpServer::HttpServer::stopListenerIDNoWait() "HttpServer::stopListenerIDNoWait()", also if it is the last
+        one, so that it no longer lists the listener.  Does not block: the server stops the listener in a thread of
+        its own, which its stop waits for.  A server that was deleted, or that is stopping, stops its listeners
+        itself.
+
+        @param reason why the listener's accepts were stopped, for the log
+
+        @since HttpServer 1.7
+    */
+    controllerStoppedAccepting(string reason) {
+        if (serv) {
+            serv.startControllerStop(self, reason);
+        }
     }
 
     #! Returns the SSL certificate object if configured

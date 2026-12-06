@@ -66,7 +66,7 @@ printf("Cluster: %d, Probability: %f\n", result.cluster, result.max_probability)
     When the distances of the k-means++ initialization have no finite positive sum (data with values that are not
     numbers or too large), the next initial mean is chosen uniformly among the samples.
 */
-qclass GMM [arg=QoreGMM* gmm; ns=Qore::ML; vparent=AbstractMLClusterer];
+qclass GMM [arg=QoreGMM* gmm; ns=Qore::ML; vparent=AbstractMLClusterer; flags=noQoreValues];
 
 //! Creates a GMM with the given options
 /** @param options a hash with the following keys:
