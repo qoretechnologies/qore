@@ -1066,6 +1066,10 @@ class BuildMatchTest(BuildMatchFixture):
             stdout, stderr = process.communicate(timeout=120)
         finally:
             end_session(process)
+            if process.stdout is not None:
+                process.stdout.close()
+            if process.stderr is not None:
+                process.stderr.close()
             watcher.join(timeout=30)
         self.assertEqual(-signal.SIGTERM, process.returncode, stdout + stderr)
         self.assertEqual([], list((self.tree / "tmp").glob("qore-build-*")))

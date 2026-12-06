@@ -39,6 +39,9 @@ class ProgressHandler inherits AbstractHttpRequestHandler {
             try {
                 FileInputStream fis(fifo);
                 opened = True;
+                if (fifo_guard) {
+                    fifo_guard.peerOpened();
+                }
                 return makeResponse(200, fis, {"Content-Length": PartSize * 2});
             } catch (hash<ExceptionInfo> ex) {
                 open_err = sprintf("%s: %s", ex.err, ex.desc);
@@ -130,20 +133,45 @@ class HttpServerResponseSendProgressTest inherits QUnit::Test {
         client.connect("127.0.0.1:" + port);
         on_exit client.close();
         client.send("GET /idle HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n");
-        # the open waits for the handler to open the FIFO for reading (or fails promptly if handler fails before opening)
-        File w = fifo_guard.openForWrite();
-        on_exit w.close();
-        w.write(binary(strmul("a", ProgressHandler::PartSize)));
+        # Run the FIFO writer on a background thread so the main thread reads the HTTP response concurrently:
+        # any server-side failure before handleRequest() opens the FIFO (dispatch error, early throw, 4xx/5xx,
+        # connection close) causes readHTTPHeader() or assertEq(200, ...) to fail immediately, and on_exit unblocks
+        # the writer thread via fifo_guard.peerExited() (qore#8760).
+        Counter send_part2(1);
+        Counter writer_done(1);
+        Queue writer_errors();
+        background sub () {
+            on_exit writer_done.dec();
+            try {
+                File w = fifo_guard.openForWrite();
+                on_exit w.close();
+                w.write(binary(strmul("a", ProgressHandler::PartSize)));
+                if (send_part2.waitForZero(30s) != 0) {
+                    return;
+                }
+                w.write(binary(strmul("b", ProgressHandler::PartSize)));
+            } catch (hash<ExceptionInfo> ex) {
+                writer_errors.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        on_exit {
+            fifo_guard.peerExited("request ended before handler opened FIFO");
+            if (send_part2.getCount() > 0) {
+                send_part2.dec();
+            }
+            writer_done.waitForZero(30s);
+        }
         hash<auto> header = client.readHTTPHeader(60s);
         assertEq(200, header.status_code);
         assertEq(ProgressHandler::PartSize * 2, header."content-length".toInt());
         assertEq(ProgressHandler::PartSize, recvAll(client, ProgressHandler::PartSize).size(), "first part");
         # the response is being sent: the server waits for the rest of the body; twice the ttl passes
         call_function("dbg_http_idle_clock_offset", 120s);
-        w.write(binary(strmul("b", ProgressHandler::PartSize)));
-        w.close();
+        send_part2.dec();
         assertEq(binary(strmul("b", ProgressHandler::PartSize)), recvAll(client, ProgressHandler::PartSize),
             "last part");
+        assertEq(0, writer_done.waitForZero(30s), "FIFO writer thread finished");
+        assertEq(0, writer_errors.size(), writer_errors.size() ? writer_errors.get() : "");
         # the ttl starts after the last byte: the connection serves another request
         client.send("GET /ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
         assertEq(200, client.readHTTPHeader(60s).status_code);

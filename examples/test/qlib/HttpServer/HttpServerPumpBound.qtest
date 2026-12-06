@@ -222,22 +222,27 @@ class HttpServerPumpBoundTest inherits QUnit::Test {
             }
         }();
         # if the request fails, unblock a writer still waiting in openForWrite() or drain a writer blocked in write(),
-        # without any sleep or race between the two ends (qore#8760)
+        # using the same lock-and-isDataAvailable drain as HttpServerPumpPipeBody.qtest (qore#8760)
         on_exit {
             writer_guard.peerExited("request ended before writer opened FIFO");
-            bool still_writing = False;
-            {
-                AutoLock al(wm);
-                still_writing = !writer_exited && writer_guard.isOpened();
-            }
-            if (still_writing) {
-                try {
-                    File r();
-                    r.open2(path, O_RDONLY | O_NONBLOCK);
-                    while (r.readBinary(65536)) {
+            try {
+                File r();
+                bool opened_drain = False;
+                {
+                    AutoLock al(wm);
+                    if (!writer_exited && writer_guard.isOpened()) {
+                        r.open2(path, O_RDONLY | O_NONBLOCK);
+                        opened_drain = True;
                     }
-                } catch (hash<ExceptionInfo> ex) {
                 }
+                if (opened_drain) {
+                    while (r.isDataAvailable(30s)) {
+                        if (!r.readBinary(65536)) {
+                            break;
+                        }
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
             }
             done.waitForZero(30s);
         }
