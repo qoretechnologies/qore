@@ -2061,10 +2061,16 @@ struct qore_httpclient_priv {
             h->setKeyValueIntern("ssl_ca_path", new QoreStringNode(sock.getReportedCaPath()));
         }
         // the pinned certificate in PEM format, which can be serialized and given to a client in another process
-        // (qore#8723)
+        // (qore#8723); the pin is never left out: if it cannot be encoded in PEM format, it is given in DER format,
+        // which the option also takes, so that a client made from the configuration cannot accept another
+        // certificate
         if (sock.hasSslPinnedCert()) {
             if (QoreStringNode* pem = q_ssl_get_cert_pem(sock.ssl_pinned_cert_der)) {
                 h->setKeyValueIntern("ssl_pinned_cert", pem);
+            } else {
+                SimpleRefHolder<BinaryNode> der(new BinaryNode);
+                der->append(sock.ssl_pinned_cert_der.data(), sock.ssl_pinned_cert_der.size());
+                h->setKeyValueIntern("ssl_pinned_cert", der.release());
             }
         }
         // the trust store object, which cannot be serialized: a client that uses one is not serialized without it
