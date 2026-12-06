@@ -251,6 +251,9 @@ $function$
       schema, so that the triggers that PostgreSQL clones to the partitions of a partitioned table, or triggers of
       the same name on other tables, added their columns to it and aligning an unchanged table created it again
       (<a href="https://github.com/qoretechnologies/qore/issues/8775">issue 8775</a>)
+    - fixed describing multi-event triggers with an <tt>UPDATE OF</tt> column list, which attached the column list to
+      the first event instead of to <tt>UPDATE</tt>, producing invalid SQL and recreating unchanged triggers on every
+      alignment (<a href="https://github.com/qoretechnologies/qore/issues/8790">issue 8790</a>)
     - fixed multi-byte UTF-8 character offset handling when parsing PostgreSQL trigger sources
       (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - implemented the \c "nowait" and \c "skip_locked" modes of the SqlUtil
@@ -2318,6 +2321,23 @@ public class PgsqlTrigger inherits SqlUtil::AbstractTrigger {
         src =~ s/\s+/ /g;
         # make everything lower case but quoted identifiers and string literals, whose case is significant
         src = pgsql_lower_unquoted(src);
+        # PostgreSQL stores trigger events as a bitmask (tgtype), not in declaration order; canonicalize
+        # OR-separated events between timing and ON so equivalent event orders compare equal (qore#8790)
+        if (*list<*string> m = (src =~ x/^(before|after|instead of) (.+?) (on .+)$/)) {
+            list<string> parts = m[1].split(" or ");
+            if (parts.size() > 1) {
+                bool all_events = True;
+                foreach string p in (parts) {
+                    if (p !~ /^(?:insert|update(?:\s+of\s+.+)?|delete|truncate)$/) {
+                        all_events = False;
+                        break;
+                    }
+                }
+                if (all_events) {
+                    src = sprintf("%s %s %s", m[0], sort(parts).join(" or "), m[2]);
+                }
+            }
+        }
         # issue #3589: PostgreSQL 12+ compatibility
         # make sure text always says "execute function" and not "execute procedure"
         src =~ s/execute function/execute procedure/;
@@ -6141,7 +6161,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     private Triggers getTriggersImpl() {
         hash<string, PgsqlTrigger> rv;
-        hash<string, string> trigger_sources;
+        hash<string, hash<auto>> trigger_info;
 
         # get trigger description
         *hash<auto> qh = ds.select("select * from information_schema.triggers where event_object_schema = %v and "
@@ -6164,38 +6184,54 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 # in another case
                 row.action_statement = pgsql_lower_unquoted(row.action_statement);
             }
-            *string trigger_src = trigger_sources{row.trigger_name};
-            if (trigger_src) {
-                # add event to trigger
-                *string px = (trigger_src =~ x/(.+) on/i)[0];
-                if (!px)
-                    throw "PGSQL-TRIGGER-ERROR", sprintf("cannot find beginning of trigger source: %s",
-                        trigger_src);
-                splice trigger_src, px.length(), 0, " or " + row.event_manipulation;
-                trigger_sources{row.trigger_name} = trigger_src;
-                continue;
+
+            string event = row.event_manipulation;
+            string event_key = event.lwr();
+            if (event_key == "update") {
+                # issue #3466: get any column restrictions, in the order of the trigger's column list; a trigger name
+                # is unique only on its table, so the trigger is read from this table: reading it by its schema and
+                # name merged the columns of the triggers of that name on every table of the schema, such as the
+                # triggers that a partitioned table's trigger is cloned to on its partitions (qore#8775); only UPDATE
+                # takes a column list (qore#8790)
+                *hash<auto> cols = ds.select("select a.attname from (select t.tgrelid, t.tgattr, "
+                    "pg_catalog.generate_subscripts(t.tgattr, 1) as pos from pg_catalog.pg_trigger t "
+                    "where t.tgrelid = %v::regclass and t.tgname = %v) ta "
+                    "join pg_catalog.pg_attribute a on a.attrelid = ta.tgrelid and a.attnum = ta.tgattr[ta.pos] "
+                    "order by ta.pos", getSqlName(), row.trigger_name);
+                if (cols.attname) {
+                    event += " of " + (foldl $1 + ", " + $2, cols.attname);
+                }
             }
 
-            # issue #3466: get any column restrictions, in the order of the trigger's column list; a trigger name is
-            # unique only on its table, so the trigger is read from this table: reading it by its schema and name
-            # merged the columns of the triggers of that name on every table of the schema, such as the triggers
-            # that a partitioned table's trigger is cloned to on its partitions (qore#8775)
-            *hash<auto> cols = ds.select("select a.attname from (select t.tgrelid, t.tgattr, "
-                "pg_catalog.generate_subscripts(t.tgattr, 1) as pos from pg_catalog.pg_trigger t "
-                "where t.tgrelid = %v::regclass and t.tgname = %v) ta "
-                "join pg_catalog.pg_attribute a on a.attrelid = ta.tgrelid and a.attnum = ta.tgattr[ta.pos] "
-                "order by ta.pos", getSqlName(), row.trigger_name);
-            string src = sprintf("%s %s", row.action_timing, row.event_manipulation);
-            if (cols.attname) {
-                src += " of ";
-                src += foldl $1 + ", " + $2, cols.attname;
+            if (!trigger_info{row.trigger_name}) {
+                trigger_info{row.trigger_name} = {
+                    "action_timing": row.action_timing,
+                    "action_orientation": row.action_orientation,
+                    "action_statement": row.action_statement,
+                    "events": {},
+                };
             }
-            src += sprintf(" on %s for each %s %s", getSqlTableName(), row.action_orientation,
-                row.action_statement);
-            trigger_sources{row.trigger_name} = src;
+            trigger_info{row.trigger_name}.events{event_key} = event;
         }
 
-        map rv{$1.key} = new PgsqlTrigger($1.key, $1.value), trigger_sources.pairIterator();
+        foreach hash<auto> i in (trigger_info.pairIterator()) {
+            # emit events in deterministic SQL order (INSERT, UPDATE, DELETE, TRUNCATE)
+            list<string> ordered_events = ();
+            foreach string ev in (("insert", "update", "delete", "truncate")) {
+                if (exists i.value.events{ev}) {
+                    ordered_events += i.value.events{ev};
+                }
+            }
+            foreach hash<auto> ev in (i.value.events.pairIterator()) {
+                if (ev.key != "insert" && ev.key != "update" && ev.key != "delete" && ev.key != "truncate") {
+                    ordered_events += ev.value;
+                }
+            }
+            string src = sprintf("%s %s on %s for each %s %s", i.value.action_timing,
+                ordered_events.join(" or "), getSqlTableName(), i.value.action_orientation,
+                i.value.action_statement);
+            rv{i.key} = new PgsqlTrigger(i.key, src);
+        }
 
         if (tfh) {
             hash<auto> fh;

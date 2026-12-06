@@ -48,6 +48,10 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             \changedPartitionedTrigger());
         addTestCase("UPDATE OF triggers of the same name on unrelated tables keep their own columns (qore#8775)",
             \unrelatedSameNamedTriggers());
+        addTestCase("UPDATE OF triggers of the same name in different schemas keep their own columns regardless of "
+            "search_path (qore#8775)", \crossSchemaSameNamedTriggers());
+        addTestCase("multi-event UPDATE OF triggers attach columns only to UPDATE and align unchanged (qore#8790)",
+            \multiEventUpdateOfTriggers());
         set_return_value(main());
     }
 
@@ -385,5 +389,113 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             "functions": {"pa_tf()": TriggerFunctionSource},
             "triggers": {"pa_same": "before update of b, a on pa_u1 for each row execute function pa_tf()"},
         }));
+    }
+
+    #! Two schemas with a table and trigger of the same name on different UPDATE OF columns keep their own columns
+    #! regardless of search_path (qore#8775)
+    crossSchemaSameNamedTriggers() {
+        Datasource ds = datasource(110000);
+        string suffix = sprintf("%d_%d", getpid(), abs(rand()) % 100000);
+        string s1 = "pa_s1_" + suffix;
+        string s2 = "pa_s2_" + suffix;
+        on_exit {
+            ds.rollback();
+            try {
+                ds.execRaw(sprintf("drop schema if exists %s, %s cascade", s1, s2));
+                ds.commit();
+            } catch () {
+                ds.rollback();
+            }
+        }
+
+        ds.execRaw(sprintf("create schema %s", s1));
+        ds.execRaw(sprintf("create schema %s", s2));
+        ds.execRaw(sprintf("create function %s.pa_tf() %s", s1, TriggerFunctionSource));
+        ds.execRaw(sprintf("create function %s.pa_tf() %s", s2, TriggerFunctionSource));
+        ds.execRaw(sprintf("create table %s.same_tbl (id integer not null, a integer, b integer, c integer)", s1));
+        ds.execRaw(sprintf("create table %s.same_tbl (id integer not null, a integer, b integer, c integer)", s2));
+        ds.execRaw(sprintf("create trigger same_trg before update of a, b on %s.same_tbl for each row "
+            "execute function %s.pa_tf()", s1, s1));
+        ds.execRaw(sprintf("create trigger same_trg before update of c on %s.same_tbl for each row "
+            "execute function %s.pa_tf()", s2, s2));
+
+        foreach string sp in ((s1, s2, "")) {
+            ds.execRaw(sprintf("set local search_path = %s", sp.val() ? sp : "''"));
+            assertEq("a, b", getTriggerColumns(ds, s1 + ".same_tbl", "same_trg"),
+                sprintf("s1 columns with search_path=%y", sp));
+            assertEq("c", getTriggerColumns(ds, s2 + ".same_tbl", "same_trg"),
+                sprintf("s2 columns with search_path=%y", sp));
+        }
+    }
+
+    #! Multi-event triggers with UPDATE OF attach the column list only to UPDATE and align unchanged (qore#8790)
+    multiEventUpdateOfTriggers() {
+        Datasource ds = datasource(110000);
+        on_exit ds.rollback();
+        ds.execRaw("create function pa_tf() " + TriggerFunctionSource);
+        ds.execRaw("create table pa_me (id integer not null, a integer, b integer, c integer)");
+        ds.execRaw("create trigger t_ins_upd before insert or update of a on pa_me "
+            "for each row execute function pa_tf()");
+        ds.execRaw("create trigger t_upd_del before update of a, b or delete on pa_me "
+            "for each row execute function pa_tf()");
+        ds.execRaw("create trigger t_upd_only before update of b, a on pa_me "
+            "for each row execute function pa_tf()");
+        ds.execRaw("create trigger t_upd_plain before update on pa_me "
+            "for each row execute function pa_tf()");
+        ds.execRaw("create trigger t_all_three before insert or update of c, a or delete on pa_me "
+            "for each row execute function pa_tf()");
+
+        PgsqlTable t(ds, "pa_me");
+        Triggers trgs = t.getTriggers();
+
+        assertEq("before insert or update of a on pa_me for each row execute function pa_tf()",
+            trgs.t_ins_upd.src, "insert or update of a");
+        assertEq("before update of a, b or delete on pa_me for each row execute function pa_tf()",
+            trgs.t_upd_del.src, "update of a, b or delete");
+        assertEq("before update of b, a on pa_me for each row execute function pa_tf()",
+            trgs.t_upd_only.src, "update of b, a alone");
+        assertEq("before update on pa_me for each row execute function pa_tf()",
+            trgs.t_upd_plain.src, "update alone without OF");
+        assertEq("before insert or update of c, a or delete on pa_me for each row execute function pa_tf()",
+            trgs.t_all_three.src, "insert or update of c, a or delete");
+
+        # aligning an unchanged table yields no SQL
+        hash<auto> desc = {
+            "columns": {
+                "id": {"native_type": "integer", "notnull": True},
+                "a": {"native_type": "integer"},
+                "b": {"native_type": "integer"},
+                "c": {"native_type": "integer"},
+            },
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "t_ins_upd": "before insert or update of a on pa_me for each row execute function pa_tf()",
+                "t_upd_del": "before update of a, b or delete on pa_me for each row execute function pa_tf()",
+                "t_upd_only": "before update of b, a on pa_me for each row execute function pa_tf()",
+                "t_upd_plain": "before update on pa_me for each row execute function pa_tf()",
+                "t_all_three": "before insert or update of c, a or delete on pa_me for each row execute function pa_tf()",
+            },
+        };
+        assertEq((), preview(ds, "pa_me", desc), "unchanged table with multi-event UPDATE OF triggers aligns cleanly");
+
+        # equivalent event order ("delete or update of a, b") also aligns with no SQL
+        hash<auto> desc_reordered = desc;
+        desc_reordered.triggers.t_upd_del =
+            "before delete or update of a, b on pa_me for each row execute function pa_tf()";
+        assertEq((), preview(ds, "pa_me", desc_reordered),
+            "reordered equivalent events (delete or update of a, b) align cleanly");
+
+        # changing the UPDATE OF column list produces drop + create SQL with valid syntax
+        hash<auto> desc_changed = desc;
+        desc_changed.triggers.t_ins_upd =
+            "before insert or update of b on pa_me for each row execute function pa_tf()";
+        list<auto> sql = preview(ds, "pa_me", desc_changed);
+        assertEq(2, sql.size(), sprintf("%y", sql));
+        assertRegex("^drop trigger (if exists )?t_ins_upd on ", sql[0]);
+        assertRegex("^create trigger t_ins_upd before insert or update of b on ", sql[1]);
+        run(ds, sql);
+        assertEq("before insert or update of b on pa_me for each row execute function pa_tf()",
+            (new PgsqlTable(ds, "pa_me")).getTriggers().t_ins_upd.src);
+        assertEq((), preview(ds, "pa_me", desc_changed));
     }
 }
