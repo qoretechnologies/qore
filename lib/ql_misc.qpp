@@ -2224,6 +2224,12 @@ nothing parseURL() [flags=RUNTIME_NOOP] {
     - Without a SandboxManager, the child stays in the current process group, so terminal signals (for example, Ctrl-C)
       are delivered to both the parent and child as usual.
 
+    @par Output pipe:
+    The output of the command is read from a pipe whose ends are close-on-exec: a process that another thread starts
+    while the command runs does not inherit it, so backquote() returns when its command ends, whatever other processes
+    run.  The flag is set atomically where the system has \c pipe2() (on macOS from macOS 27 on); elsewhere it is set
+    right after the pipe is created, and a process started by another thread in between still inherits the pipe.
+
     @par Example:
     @code{.py}
 int rc;
@@ -2249,6 +2255,8 @@ string files = backquote("ls", \rc);
       character
     - %Qore 3.0 a command that a signal ended gives 128 + the number of the signal in \a return_code also where
       \c /bin/sh runs the last command in its own process (busybox \c sh); previously -1 there
+    - %Qore 3.0 the pipe of the output is close-on-exec, so a process that another thread starts meanwhile does not
+      keep backquote() from returning
 */
 string backquote(string command, *reference<int> return_code) [dom=EXTERNAL_PROCESS;flags=NAMED_ARGS] {
     // the command is passed to the shell as a C string, which would be cut at a NUL character

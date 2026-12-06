@@ -30,10 +30,16 @@
 
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <cerrno>
+#include <sys/stat.h>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <csignal>
 #include <unistd.h>
+#include <fcntl.h>
 #ifdef HAVE_POLL_H
 #include <poll.h>
 #endif
@@ -400,6 +406,91 @@ QoreChildWaitResult qore_wait_child_process(pid_t pid, pid_t kill_target, int& s
 }
 #endif
 
+#ifdef DEBUG
+namespace {
+//! the hold of qore_dbg_backquote_hold_arm()
+struct QoreDbgBackquoteHold {
+    std::mutex m;
+    std::condition_variable cond;
+    //! read without the lock by every backquoteEval() of a debug build
+    std::atomic<bool> armed_flag{false};
+    bool armed = false;
+    bool held = false;
+    bool released = false;
+    QoreDbgBackquotePipe pipe;
+};
+
+QoreDbgBackquoteHold& qore_dbg_backquote_hold() {
+    // never destroyed: code run at exit can still reach it
+    static QoreNeverDestroyed<QoreDbgBackquoteHold> h;
+    return h.value;
+}
+
+#if defined(QORE_BACKQUOTE_POSIX_SPAWN) || (defined(HAVE_FORK) && defined(HAVE_SIGNAL_HANDLING) && defined(HAVE_POLL))
+//! holds the calling thread with its pipe, if armed, until qore_dbg_backquote_release()
+void qore_dbg_backquote_hold_point(const int fds[2]) {
+    QoreDbgBackquoteHold& h = qore_dbg_backquote_hold();
+    if (!h.armed_flag.load(std::memory_order_acquire)) {
+        return;
+    }
+    QoreDbgBackquotePipe pipe;
+    for (int i = 0; i < 2; ++i) {
+        pipe.fds[i] = fds[i];
+        int flags = fcntl(fds[i], F_GETFD);
+        pipe.cloexec[i] = flags >= 0 && (flags & FD_CLOEXEC);
+    }
+    struct stat sbuf;
+    if (!fstat(fds[0], &sbuf)) {
+        pipe.ino = static_cast<int64>(sbuf.st_ino);
+    }
+    std::unique_lock<std::mutex> lock(h.m);
+    if (!h.armed) {
+        return;
+    }
+    // one hold per arming
+    h.armed = false;
+    h.armed_flag.store(false, std::memory_order_release);
+    h.pipe = pipe;
+    h.held = true;
+    h.cond.notify_all();
+    h.cond.wait(lock, [&h] () { return h.released; });
+    h.held = false;
+    h.released = false;
+    h.cond.notify_all();
+}
+#endif
+}
+
+void qore_dbg_backquote_hold_arm() {
+    QoreDbgBackquoteHold& h = qore_dbg_backquote_hold();
+    std::lock_guard<std::mutex> lock(h.m);
+    h.armed = true;
+    h.released = false;
+    h.armed_flag.store(true, std::memory_order_release);
+}
+
+bool qore_dbg_backquote_wait_held(QoreDbgBackquotePipe& pipe) {
+    QoreDbgBackquoteHold& h = qore_dbg_backquote_hold();
+    std::unique_lock<std::mutex> lock(h.m);
+    h.cond.wait(lock, [&h] () { return h.held || !h.armed; });
+    if (h.held) {
+        pipe = h.pipe;
+    }
+    return h.held;
+}
+
+void qore_dbg_backquote_release() {
+    QoreDbgBackquoteHold& h = qore_dbg_backquote_hold();
+    std::lock_guard<std::mutex> lock(h.m);
+    h.armed = false;
+    h.armed_flag.store(false, std::memory_order_release);
+    if (h.held) {
+        h.released = true;
+    }
+    h.cond.notify_all();
+}
+#endif
+
 QoreStringNode* backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink) {
     rc = 0;
     // the child runs in its own process group when a sandbox governs the thread, so that interrupting the sandbox
@@ -425,6 +516,10 @@ QoreStringNode* backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink) {
             xsink->raiseException("BACKQUOTE-ERROR", q_strerror(errno));
             return nullptr;
         }
+#ifdef DEBUG
+        // the tests start a process in another thread while the pipe exists
+        qore_dbg_backquote_hold_point(pipefd);
+#endif
 
         pid_t pid = -1;
         posix_spawn_file_actions_t actions;
@@ -569,6 +664,10 @@ QoreStringNode* backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink) {
             xsink->raiseException("BACKQUOTE-ERROR", q_strerror(errno));
             return nullptr;
         }
+#ifdef DEBUG
+        // the tests start a process in another thread while the pipe exists
+        qore_dbg_backquote_hold_point(pipefd);
+#endif
 
         // the child gets a copy of the environment, which it passes to the command: the library's fork handlers hold
         // the environment lock while the process is copied
@@ -670,7 +769,15 @@ QoreStringNode* backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink) {
     FILE* p;
     {
         QoreEnvironmentReadLock env_lock;
+        // the pipe that popen() makes is close-on-exec where the C library supports the "e" mode (glibc, musl,
+        // FreeBSD; qore#8641), so that a program that another thread starts does not inherit it; this path is used
+        // only where commands are not started with posix_spawn() or fork() above (Windows, or a build without
+        // signal handling or poll())
+#if defined(__linux__) || defined(__FreeBSD__)
+        p = popen(cmd, "re");
+#else
         p = popen(cmd, "r");
+#endif
     }
     if (!p) {
         // could not fork or create pipe
