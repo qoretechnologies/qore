@@ -4,7 +4,9 @@
 #
 # test-platform: macos - the async I/O thread's waits for an HTTP/2 socket whose peer does not read
 # A server whose HTTP/2 client does not read waits for the client's socket to become writable instead of running its
-# I/O operation continuously (qoretechnologies/qore#7641).
+# I/O operation continuously (qoretechnologies/qore#7641).  The check counts the waits of the I/O threads
+# (AsyncIoController::getInfo()), not CPU time: the CPU time of the process includes the test's own thread and depends
+# on the load of the host, while a thread that runs its operation again and again polls thousands of times a second.
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -14,7 +16,6 @@
 %requires HttpServer
 %requires ../../TestCertificates.qm
 %requires ../../RawHttp2TestClient.qm
-%requires ../../TestCpuTime.qm
 %requires FsUtil
 
 %exec-class HttpServerH2StoppedClientTest
@@ -24,6 +25,19 @@ const StopSecs = 6;
 
 #! the size of the body: far larger than the socket buffers
 const BodySize = 64 * 1024 * 1024;
+
+#! the most polls that the I/O threads may make from the request to the end of the stop
+/** Sending the part of the body that the socket buffers take costs about a hundred polls (each poll is followed by a
+    write of up to the send buffer of the session), and the wait while the client does not read none; before the fix
+    of qoretechnologies/qore#7641 the I/O thread polled about 230000 times a second for the whole stop
+*/
+const MaxPolls = 1000;
+
+#! the most polls with a timeout of 0 that the I/O threads may make from the request to the end of the stop
+/** The send of the body and the wait make none; before the fix of qoretechnologies/qore#7641 each run of the operation
+    while the client did not read was followed by one, about 230000 a second
+*/
+const MaxImmediatePolls = 100;
 
 #! responds with a large file body, which the I/O thread sends
 class FileBodyHandler inherits AbstractHttpRequestHandler {
@@ -81,20 +95,44 @@ class HttpServerH2StoppedClientTest inherits QUnit::Test {
         # client's flow-control credit, and that reads nothing until the end of the stop
         RawHttp2Client c(port);
         on_exit c.close();
+        # the count covers the whole send of the body up to the full socket buffers as well as the wait after it, so
+        # it does not depend on when the buffers become full: no event marks that point, as the server also waits for
+        # the socket to become writable between its writes while the buffers fill
+        hash<string, list<int>> start = getPollCounts();
         int stream_id = c.get("/");
         assertEq(True, h.received.get(30s), "the request was received");
-        # the socket's buffers fill at once; then the server only waits
-        usleep(1s);
-        hash<string, int> start = TestCpuTime::cpuSnapshot();
         usleep(StopSecs * 1000000);
-        float used = TestCpuTime::cpuTimeSince(start);
-        # an idle server uses a few milliseconds (under 0.05 s under valgrind); one that runs its operation
-        # continuously uses a whole CPU core for the whole stop
-        assertLt(0.1, used, sprintf("the server used %.2f s of CPU time while the client did not read for "
-            "%d s", used, StopSecs));
+        hash<string, int> used = getPollsSince(start);
+        assertLt(MaxPolls, used.polls, sprintf("the I/O threads polled %d times while the client did not read for "
+            "%d s", used.polls, StopSecs));
+        assertLt(MaxImmediatePolls, used.immediate_polls, sprintf("the I/O threads polled %d times with a timeout of "
+            "0 while the client did not read for %d s", used.immediate_polls, StopSecs));
         hash<RawHttp2StreamResult> r = c.readStream(stream_id, 60s);
         assertEq(BodySize, r.data_bytes, "the whole body arrived once the client read");
         assertTrue(r.ended, "the stream ended");
         assertNothing(r.reset_code, "the stream was not reset");
+    }
+
+    #! Returns the poll counts of the I/O threads by thread index: [polls, immediate_polls]
+    private static hash<string, list<int>> getPollCounts() {
+        hash<string, list<int>> rv();
+        foreach hash<auto> t in (AsyncIoController::getInfo().threads) {
+            rv{t.index} = (t.polls, t.immediate_polls);
+        }
+        return rv;
+    }
+
+    #! Returns the polls of the I/O threads since getPollCounts() returned @p start
+    /** Each I/O thread answers getInfo() between two polls, so the getInfo() of @p start can add a poll to each thread
+        that it lists, which is not counted; a thread started since is counted in full
+    */
+    private static hash<string, int> getPollsSince(hash<string, list<int>> start) {
+        hash<string, int> rv = {"polls": 0, "immediate_polls": 0};
+        foreach hash<auto> i in (getPollCounts().pairIterator()) {
+            *list<int> s = start{i.key};
+            rv.polls += s ? max(0, i.value[0] - s[0] - 1) : i.value[0];
+            rv.immediate_polls += i.value[1] - (s ? s[1] : 0);
+        }
+        return rv;
     }
 }
