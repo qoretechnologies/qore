@@ -12,12 +12,12 @@
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
-%requires FsUtil
 %requires Logger
 %requires AsyncSocketIo
 %requires HttpServerUtil
 %requires HttpServerAsyncIo
 %requires HttpServer
+%requires ../../TestSocketDir.qm
 %exec-class HttpServerControllerStoppedListenerTest
 
 #! a hang guard only, never a timing assertion
@@ -256,7 +256,8 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         # a new listener takes the bind address of a listener that the controller stopped (a UNIX socket path of the
         # test's own, whose file a listener removes and creates; the names of listeners are never reused): a stop by
         # the address stops the new listener, and once it is stopped, the address is unknown again
-        TmpDir tmp("http-ctl-stopped-");
+        # a short directory: the path must fit in a UNIX socket address whatever the length of TMPDIR
+        TestSocketDir tmp();
         string path = tmp.path + "/s";
         int uid = srv.addListener(<HttpListenerOptionInfo>{"node": path}).id;
         srv.waitForAsyncIo();
@@ -320,7 +321,8 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         StopCapture cap = s.capture;
 
         # a UNIX socket path of the test's own, whose file a listener removes and creates
-        TmpDir tmp("http-ctl-stopped-add-");
+        # a short directory: the path must fit in a UNIX socket address whatever the length of TMPDIR
+        TestSocketDir tmp();
         string path = tmp.path + "/s";
         int uid = srv.addListener(<HttpListenerOptionInfo>{"node": path}).id;
         srv.waitForAsyncIo();
