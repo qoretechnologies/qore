@@ -4805,13 +4805,30 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
     }
 
     #! called to log information to the registered log code
+    /** An exception of the logger is not propagated: a logging failure never interrupts the server's logic, such as a
+        stop or the stop of a listener (qore#8731), as in HttpListener::log();
+        a subclass that reimplements this method should not let its logging failures escape either
+    */
     log(string fmt, ...) {
-        logger.logArgs(LoggerLevel::INFO, "HttpServer: " + fmt, argv);
+        try {
+            logger.logArgs(LoggerLevel::INFO, "HttpServer: " + fmt, argv);
+        } catch () {
+            # a logging failure is not the server's (see above)
+        }
     }
 
     #! called to log error information to the registered error log code
+    /** An exception of the logger is not propagated: a logging failure never interrupts the server's logic, such as a
+        stop or the stop of a listener (qore#8731), as in
+        HttpListener::logError(); a subclass that reimplements this method
+        should not let its logging failures escape either
+    */
     logError(string fmt, ...) {
-        logger.logArgs(LoggerLevel::ERROR, "HttpServer: " + fmt, argv);
+        try {
+            logger.logArgs(LoggerLevel::ERROR, "HttpServer: " + fmt, argv);
+        } catch () {
+            # a logging failure is not the server's (see above)
+        }
     }
 
     #! Returns the character encoding of the text of a response: the charset parameter of its Content-Type, else the given encoding
@@ -16912,15 +16929,21 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         }
     }
 
-    #! Logs a message
+    #! Logs a message; an exception of the logger is not propagated
+    /** A logging failure never interrupts the handling of a connection's events (qore#8731)
+    */
     private log(int level, string fmt) {
-        # the message is formatted only if it is logged: this is called several times for every request
-        if (logger && logger.isEnabledFor(level)) {
-            # use "%s" wrapper so the already-formatted message is treated as a
-            # literal — re-passing it as Logger::log()'s format string would
-            # re-interpret any embedded "%XY" (e.g. URL-encoded "%2F") and
-            # collapse pure "%s" results to empty output
-            logger.log(level, "%s", vsprintf(fmt, argv));
+        try {
+            # the message is formatted only if it is logged: this is called several times for every request
+            if (logger && logger.isEnabledFor(level)) {
+                # use "%s" wrapper so the already-formatted message is treated as a
+                # literal — re-passing it as Logger::log()'s format string would
+                # re-interpret any embedded "%XY" (e.g. URL-encoded "%2F") and
+                # collapse pure "%s" results to empty output
+                logger.log(level, "%s", vsprintf(fmt, argv));
+            }
+        } catch () {
+            # a logging failure is not the target's (see above)
         }
     }
 }

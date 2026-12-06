@@ -14,6 +14,10 @@
       the socket wakes of a drain, the removal of a listener)
     - the errors of the cancel of delayed responses, of the removal of a listener from the controller, and the
       controller's message that a listener was removed (which is not reported as an error of the removal)
+    - the controller's message that a client closed its connection (the connection is removed, and its persistent
+      session told to close, so that a drain does not wait for it)
+    The controller's and the server's logging helpers drop the errors of the logger, so that a logging failure never
+    interrupts their logic.
 */
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -252,6 +256,8 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
             \delayedResponseErrorsTest());
         addTestCase("a logger that fails on the messages of the removal of a listener does not keep it listed, nor "
             "is reported as an error", \listenerRemovalTest());
+        addTestCase("a logger that fails on the message of a connection closed by its client does not keep the "
+            "connection registered", \connectionClosedTest());
         set_return_value(main());
     }
 
@@ -495,6 +501,9 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         assertEq(1, session.size(), "the persistent session is told to close");
         assertEq("close", session.get().type, "the persistent session gets the close");
         assertRegex("^SOCKET-(CLOSED|RECV-ERROR)$", readError(idle), "the idle connection is closed");
+        # the completion of the connection's canceled operation, which logs too, has run
+        flushCallbacks(conn_keys[0]);
+        assertFalse(inlist(conn_keys[0], srv.io().getConnectionKeys()), "the connection is no longer registered");
         assertFalse(srv.io().hasListener(lhash), "the controller no longer has the listener");
         assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
         assertEq("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
@@ -513,6 +522,7 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         fio.fail = True;
         TestController io(fio, logger);
         cap.raise_pattern = "^DEBUG ";
+        on_exit remove cap.raise_pattern;
 
         # a missing socket, and a wake that fails
         *hash<ExceptionInfo> err;
@@ -566,7 +576,6 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
 
         # missing socket, failed wake, 2 prefix sessions, the session of the connection, the other owner's session
         assertEq(6, cap.raised.size(), "the logger was called on each debug message, and raised");
-        remove cap.raise_pattern;
     }
 
     #! the errors of the cancel of the delayed responses of a listener's connections, which the stop of the listener
@@ -671,6 +680,53 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
     #! returns the error of a call that should not fail, or an empty string if it did not fail
     private string errStr(*hash<ExceptionInfo> err) {
         return err ? sprintf("%s: %s", err.err, err.desc) : "";
+    }
+
+    #! the controller's message that a client closed its idle connection: the connection is removed, its persistent
+    #! session is told to close, and a stop with a drain does not wait for it (qore#8731)
+    connectionClosedTest() {
+        hash<auto> s = startServer(1, 3s);
+        DrainServer srv = s.server;
+        RaisingCapture cap = s.capture;
+        on_exit {
+            remove cap.raise_pattern;
+            srv.stopImmediate();
+        }
+        Socket idle = openIdle(s.ports[0]);
+        list<string> conn_keys = srv.io().getConnectionKeys();
+        assertEq(1, conn_keys.size(), "the idle connection is registered");
+        string uh = conn_keys[0];
+        Queue session();
+        srv.io().registerPersistentQueue(uh, session);
+
+        cap.raise_pattern = "^Connection closed";
+        idle.close();
+        # the controller's handling of the close has logged (the hang guard is the only wait)
+        assertRegex("^Connection closed", cap.raised.get(HangGuard), "the logger raised on the message of the close");
+        # and has returned
+        flushCallbacks(uh);
+        remove cap.raise_pattern;
+        assertFalse(inlist(uh, srv.io().getConnectionKeys()), "the connection is no longer registered");
+        assertEq(1, session.size(), "the persistent session is told to close");
+        assertEq("close", session.get().type, "the persistent session gets the close");
+
+        # the drain of the stop has no connection to wait for
+        *hash<ExceptionInfo> err;
+        try {
+            srv.stop();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", errStr(err), "stop() returns without an error");
+        assertEq((), cap.getMessages("did not finish in the drain timeout"),
+            "the stop does not wait for the drain timeout");
+        assertEq({}, srv.getListeners(), "the server lists no listener");
+    }
+
+    #! waits for the running callbacks of the given owner on the async I/O controller to return
+    private flushCallbacks(string owner) {
+        AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
+        ctrl.flushCallbacksByOwner(owner);
     }
 
     #! returns True if debugging is enabled (--enable-debug), which logs the debug messages of the stop
