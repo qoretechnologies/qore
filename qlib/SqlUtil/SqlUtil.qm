@@ -9071,7 +9071,7 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
     public *code sub sqlutil_get_table_resolver() {
         # the resolver is host code that runs with its own Program's access: code that a sandbox governs, that is
         # restricted or that may not access a database does not get it (qore#8800)
-        if (SandboxManager::isSandboxed() || SandboxManager::isRestricted()
+        if (!SandboxManager::isProcessWideRegistrationAllowed() || SandboxManager::isRestricted()
             || SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             return;
         }
