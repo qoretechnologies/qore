@@ -2778,9 +2778,12 @@ struct qore_httpclient_priv {
             return -1;
         }
 
+        // the proxy URL is set only if it is valid: a URL that is refused leaves the proxy URL as it was (qore#8710)
+        con_info next;
         bool port_set = false;
-        if (proxy_connection.set_url(url, port_set, xsink))
+        if (next.set_url(url, port_set, xsink)) {
             return -1;
+        }
 
         const QoreString *tmp = url.getProtocol();
         if (tmp) {
@@ -2794,17 +2797,20 @@ struct qore_httpclient_priv {
             assert(i != prot_map.end());
 
             // set port only if it wasn't overridden in the URL
-            if (!port_set && !proxy_connection.is_unix)
-                proxy_connection.port = get_port(i->second);
+            if (!port_set && !next.is_unix) {
+                next.port = get_port(i->second);
+            }
 
             // set SSL setting from protocol default
-            proxy_connection.ssl = get_ssl(i->second);
+            next.ssl = get_ssl(i->second);
         } else {
-            proxy_connection.ssl = false;
-            if (!port_set)
-                proxy_connection.port = default_port;
+            next.ssl = false;
+            if (!port_set) {
+                next.port = default_port;
+            }
         }
 
+        proxy_connection = next;
         return 0;
     }
 

@@ -3628,6 +3628,9 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - fixed @ref Qore::HTTPClient "HTTPClient" URLs and proxy URLs to refuse a port that is not from 1 to 65535: a
+      numeric host such as \c "70000" or \c "-1" and an explicit port \c 0 were accepted (see
+      @ref httpclient_url_port; <a href="https://github.com/qoretechnologies/qore/issues/8710">issue 8710</a>)
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
       rejected (<a href="https://github.com/qoretechnologies/qore/issues/8610">issue 8610</a>)

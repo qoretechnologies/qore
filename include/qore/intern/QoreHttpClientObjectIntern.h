@@ -32,8 +32,11 @@
 #ifndef QORE_HTTP_CLIENT_OBJECT_INTERN_H_
 #define QORE_HTTP_CLIENT_OBJECT_INTERN_H_
 
+#include <cctype>
 #include <map>
 #include <set>
+
+#include "qore/intern/qore_url_authority.h"
 
 // ssl-enabled protocols are stored as negative numbers, non-ssl as positive
 #define make_protocol(a, b) ((a) * ((b) ? -1 : 1))
@@ -107,6 +110,30 @@ struct con_info {
         return !host.empty();
     }
 
+    //! returns true if the host reads as a decimal number: digits with an optional sign and spaces around them
+    DLLLOCAL static bool host_is_number(const std::string& h) {
+        size_t start = 0;
+        size_t end = h.size();
+        while (start < end && isspace(static_cast<unsigned char>(h[start]))) {
+            ++start;
+        }
+        while (end > start && isspace(static_cast<unsigned char>(h[end - 1]))) {
+            --end;
+        }
+        if (start < end && (h[start] == '+' || h[start] == '-')) {
+            ++start;
+        }
+        if (start == end) {
+            return false;
+        }
+        for (size_t i = start; i < end; ++i) {
+            if (h[i] < '0' || h[i] > '9') {
+                return false;
+            }
+        }
+        return true;
+    }
+
     DLLLOCAL int set_url(QoreURL& url, bool& port_set, ExceptionSink* xsink) {
         port = 0;
         is_unix = false;
@@ -124,15 +151,26 @@ struct con_info {
         }
         host = url.getHost() ? url.getHost()->c_str() : "";
 
-        // check if hostname is really a local port number (for a URL string like: "8080")
-        if (!url.getPort() && !host.empty()) {
-            char *aux;
-            int val = strtol(host.c_str(), &aux, 10);
-            if (aux == (host.c_str() + host.size())) {
-                host = HTTPCLIENT_DEFAULT_HOST;
-                port = val;
-                port_set = true;
+        // an explicit port 0 was read as no port (qore#8710)
+        if (url.hasPort() && !url.getPort()) {
+            xsink->raiseException("HTTP-CLIENT-URL-ERROR", "invalid URL port 0; the port must be from 1 to 65535");
+            return -1;
+        }
+
+        // a host that is only a number is a port on the default host (a URL string like "8080"); a host that reads as
+        // a number with a sign or spaces, as strtol() read it before, or with a value out of range is refused: before,
+        // it was taken as a port without a range check and cut to an int (qore#8710)
+        if (!url.getPort() && host_is_number(host)) {
+            int val = qore_parse_url_port(host.data(), host.size());
+            if (val <= 0) {
+                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "invalid URL host '%s': a host that is a number is "
+                    "the port on '%s', which must be a decimal number from 1 to 65535", host.c_str(),
+                    HTTPCLIENT_DEFAULT_HOST);
+                return -1;
             }
+            host = HTTPCLIENT_DEFAULT_HOST;
+            port = val;
+            port_set = true;
         }
 
         const QoreString* tmp = url.getPath();

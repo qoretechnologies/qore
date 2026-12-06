@@ -181,7 +181,8 @@ public:
         int tcp_user_timeout_ms = 30000;
 
         //! Optional proxy URL (e.g., "http://proxy.example.com:8080");
-        //! empty string means no proxy.  Parsed in the constructor.
+        //! empty string means no proxy.  Parsed in the constructor: a port, if given, must be a decimal number from
+        //! 1 to 65535 (no sign, space or other text), or the constructor raises HTTPCLIENT-OPTION-ERROR.
         std::string proxy_url;
 
         //! SSL certificate verification mode (SSL_VERIFY_NONE or SSL_VERIFY_PEER).
