@@ -7,7 +7,7 @@
 #
 # The clients that cloud and AI providers, embedders, rerankers, vector stores, gateways and token exchanges create
 # themselves verify the TLS certificate chain and the host name of their server by default, with the trust options
-# of their configuration or the system's CA certificates (qoretechnologies/qore#8679)
+# of their configuration or the system's CA certificates (qoretechnologies/qore#8679, qoretechnologies/qore#8696)
 
 %modern
 
@@ -36,6 +36,8 @@
 %requires HuggingFaceDataProvider
 %requires GoogleCloudStorageRestClient
 %requires GoogleCloudStorageDataProvider
+%requires GoogleDocumentAiRestClient
+%requires GoogleDocumentAiDataProvider
 %requires ../../ServiceTlsTestPki.qm
 
 %exec-class CloudServiceTlsSitesTest
@@ -51,6 +53,16 @@ class SignedUrlProbe inherits GoogleCloudStorageCreateSignedUrlDataProvider {
 
     RestClientIo::RestClientIo iam() {
         return getIamClient();
+    }
+}
+
+#! Gives the tests the client of the Document AI data provider
+class DocumentAiProbe inherits GoogleDocumentAiDataProvider::GoogleDocumentAiDataProvider {
+    constructor(*hash<auto> options) : GoogleDocumentAiDataProvider(options) {
+    }
+
+    GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo client() {
+        return rest;
     }
 }
 
@@ -149,6 +161,13 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
                 VertexAiRestClient::VertexAiEmbedder emb(<EmbedderConfig>{"url": e.url, "model": "text-embedding-005",
                     "options": {"gcp_project_id": "p", "gcp_sa_json_path": sa_files{e.kind}} + tls});
                 emb.encode("x");
+            }, "token": True},
+            # a Document AI provider created from options takes the trust of its restclient_options, for the
+            # server and for the token endpoint of the credential
+            {"name": "GoogleDocumentAiDataProvider", "run": sub (TlsTestEndpoint e, *hash<auto> tls) {
+                DocumentAiProbe dp({"gcp_project_id": "p", "url": e.url, "gcp_sa_json_path": sa_files{e.kind},
+                    "restclient_options": tls});
+                dp.client().restPost("/v1/projects/p/locations/us/processors/x:process", {});
             }, "token": True},
             {"name": "BedrockLlmProvider", "run": sub (TlsTestEndpoint e, *hash<auto> tls) {
                 BedrockRestClient::BedrockLlmProvider p(<LlmBackendConfig>{"mode": "bedrock", "url": e.url,
@@ -337,5 +356,34 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
         assertEq("/test/ca", opts.ssl_ca_path);
         # the storage client itself verifies by default
         assertEq(True, gcs.getConstructorOptions().ssl_verify_cert);
+
+        # the Document AI client of a provider created from options verifies by default ...
+        DocumentAiProbe dai({"gcp_project_id": "p"});
+        opts = dai.client().getConstructorOptions();
+        assertEq(True, opts.ssl_verify_cert);
+        assertFalse(opts.hasKey("ssl_ca_file"));
+        # ... and takes the options of the client, the trust options among them, from restclient_options
+        dai = new DocumentAiProbe({"gcp_project_id": "p", "restclient_options": {"ssl_ca_file": "/test/ca.pem",
+            "timeout": 12s}});
+        opts = dai.client().getConstructorOptions();
+        assertEq(True, opts.ssl_verify_cert);
+        assertEq("/test/ca.pem", opts.ssl_ca_file);
+        assertEq(12s, opts.timeout);
+        # ... while the provider's own options take precedence over them
+        dai = new DocumentAiProbe({"gcp_project_id": "p", "url": "https://docai.example.invalid",
+            "restclient_options": {"url": "https://other.example.invalid", "gcp_region": "eu"}});
+        assertEq("https://docai.example.invalid", dai.client().getUrl());
+        assertEq("us", dai.client().getConstructorOptions().gcp_region);
+        # ... and an empty trust value given there is no trust
+        dai = new DocumentAiProbe({"gcp_project_id": "p", "restclient_options": {"ssl_ca_file": ""}});
+        opts = dai.client().getConstructorOptions();
+        assertFalse(opts.hasKey("ssl_ca_file"));
+        assertEq(True, opts.ssl_verify_cert);
+        # restclient_options does not apply to a client object given with the restclient option
+        GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo given({});
+        dai = new DocumentAiProbe({"gcp_project_id": "p", "restclient": given,
+            "restclient_options": {"ssl_ca_file": "/test/ca.pem"}});
+        assertTrue(given == dai.client(), "the given client is used");
+        assertFalse(dai.client().getConstructorOptions().hasKey("ssl_ca_file"));
     }
 }
