@@ -3283,6 +3283,13 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
             collectOwnedConstantObjects();
         }
         deleteOwnedConstantObjects(xsink);
+        // the objects that only the constants hold are destroyed now too, while the variables have their values, as
+        // when the constants were released before them; the constants themselves are released after the variables,
+        // whose destructors can read them (qore#8590)
+        if (!ns_const) {
+            while (deleteConstantOnlyObjects(xsink)) {
+            }
+        }
     }
 
     if (clr) {
@@ -3462,10 +3469,9 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
 namespace {
 //! collects the objects of the Program's own classes in a value of a constant, also in its lists and hashes, that
 //! something else holds too: they are deleted before the Program's variables are released (#6791)
-/** An object that only the constants hold is not deleted: it is destroyed when the constants' values are released,
-    after the variables, like any other value whose last reference is released then; its reference count cannot tell
-    whether only a constant holds it, as a list, hash or closure that holds it can be held by a variable too
-    (qore#8590)
+/** The objects that only the constants hold are found by QoreConstantOnlyObjectFinder, which follows every holder of
+    an object; its own reference count cannot tell whether only a constant holds it, as a list, hash or closure that
+    holds it can be held by a variable too (qore#8590)
 */
 class QoreOwnedConstantObjectCollector {
 public:
@@ -3518,6 +3524,169 @@ private:
     //! the containers and objects visited, which constant values can share
     std::unordered_set<const void*> seen;
 };
+}
+
+namespace {
+//! finds the objects that only the values of a Program's constants hold, at its teardown (qore#8590)
+/** The values of the constants are visited as a graph: the lists, hashes and closures in them, the captured variables
+    of the closures and the objects that they hold (not the members of the objects).  Each node counts the references
+    that the constants and the visited nodes hold to it; a node with more references than that is held by something
+    else too (a variable, a thread, an object's member), and so is every node that it holds.  An object that is not
+    held from outside this way is held only by the constants: it would be destroyed when they are released, and it is
+    deleted before the Program's variables are released, as the constants were before qore#8590, so that its destructor
+    sees the values of the global and static class variables.
+
+    The receiver of a closure is not visited: the closure holds it with a weak reference, so its reference count does
+    not count it.
+*/
+class QoreConstantOnlyObjectFinder {
+public:
+    //! visits the value of a constant, which holds one reference of it
+    void visitConstant(QoreValue v) {
+        visit(v, NoParent);
+    }
+
+    //! adds the objects that only the constants hold to \a objs, in the order in which they were visited
+    void get(std::vector<QoreObject*>& objs) {
+        for (Node& n : nodes) {
+            n.external = n.refs > n.held;
+        }
+        // a node that an outside holder holds keeps the nodes that it holds; repeated until nothing changes, as an
+        // edge can lead to a node visited before its source
+        bool changed;
+        do {
+            changed = false;
+            for (const std::pair<size_t, size_t>& e : edges) {
+                if (nodes[e.first].external && !nodes[e.second].external) {
+                    nodes[e.second].external = true;
+                    changed = true;
+                }
+            }
+        } while (changed);
+        for (const Node& n : nodes) {
+            if (n.obj && !n.external) {
+                objs.push_back(n.obj);
+            }
+        }
+    }
+
+private:
+    static constexpr size_t NoParent = static_cast<size_t>(-1);
+
+    struct Node {
+        //! the object, or nullptr for a container or a captured variable
+        QoreObject* obj;
+        //! the reference count of the node
+        int refs;
+        //! the references that the constants and the visited nodes hold to it
+        int held = 0;
+        //! true if something other than the constants holds it, directly or through the nodes that hold it
+        bool external = false;
+
+        Node(QoreObject* obj, int refs) : obj(obj), refs(refs) {
+        }
+    };
+
+    //! the nodes, in the order of their first visit
+    std::vector<Node> nodes;
+    //! the references between the nodes: (holder, held)
+    std::vector<std::pair<size_t, size_t>> edges;
+    //! the index of each node visited
+    std::unordered_map<const void*, size_t> index;
+
+    //! records a reference from \a parent (NoParent: a constant) to \a p; returns true if \a p is visited first
+    bool addRef(const void* p, QoreObject* obj, int refs, size_t parent, size_t& i) {
+        std::pair<std::unordered_map<const void*, size_t>::iterator, bool> r = index.insert({p, nodes.size()});
+        bool first = r.second;
+        if (first) {
+            nodes.emplace_back(obj, refs);
+        }
+        i = r.first->second;
+        if (parent != NoParent) {
+            edges.emplace_back(parent, i);
+        }
+        ++nodes[i].held;
+        return first;
+    }
+
+    void visit(QoreValue v, size_t parent) {
+        size_t i;
+        switch (v.getType()) {
+            case NT_OBJECT: {
+                QoreObject* o = v.get<QoreObject>();
+                if (o->isValid()) {
+                    addRef(o, o, o->reference_count(), parent, i);
+                }
+                break;
+            }
+            case NT_LIST: {
+                const QoreListNode* l = v.get<const QoreListNode>();
+                if (addRef(l, nullptr, l->reference_count(), parent, i)) {
+                    ConstListIterator li(l);
+                    while (li.next()) {
+                        visit(li.getValue(), i);
+                    }
+                }
+                break;
+            }
+            case NT_HASH: {
+                const QoreHashNode* h = v.get<const QoreHashNode>();
+                if (addRef(h, nullptr, h->reference_count(), parent, i)) {
+                    ConstHashIterator hi(h);
+                    while (hi.next()) {
+                        visit(hi.get(), i);
+                    }
+                }
+                break;
+            }
+            case NT_RUNTIME_CLOSURE: {
+                const QoreClosureBase* c = v.get<const QoreClosureBase>();
+                if (addRef(c, nullptr, c->reference_count(), parent, i)) {
+                    if (cvv_vec_t* cvec = c->getCvec()) {
+                        for (ClosureVarValue* cvv : *cvec) {
+                            size_t ci;
+                            if (addRef(cvv, nullptr, cvv->references.load(), i, ci)) {
+                                visit(cvv->val.getValue(), ci);
+                            }
+                        }
+                    }
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+};
+}
+
+bool qore_program_private::deleteConstantOnlyObjects(ExceptionSink* xsink) {
+    std::vector<QoreObject*> objs;
+    {
+        // the values are visited without references, as in collectOwnedConstantObjects()
+        std::vector<QoreValue> vals;
+        qore_root_ns_private::collectConstantValues(*RootNS, vals);
+        QoreConstantOnlyObjectFinder f;
+        for (QoreValue v : vals) {
+            f.visitConstant(v);
+        }
+        f.get(objs);
+    }
+    if (objs.empty()) {
+        return false;
+    }
+    // the references are taken once nothing can fail; the constants hold the objects until then
+    for (QoreObject* o : objs) {
+        o->ref();
+    }
+    for (QoreObject* o : objs) {
+        // the destructor of an object deleted before can have deleted it
+        if (o->isValid()) {
+            o->doDelete(xsink);
+        }
+        o->deref(xsink);
+    }
+    return true;
 }
 
 void qore_program_private::collectOwnedConstantObjects() {
@@ -4752,6 +4921,9 @@ void qore_program_private::del(ExceptionSink* xsink) {
     if (!ns_const) {
         collectOwnedConstantObjects();
         deleteOwnedConstantObjects(xsink);
+        // and the objects that only the constants hold (see waitForTerminationAndClear(); qore#8590)
+        while (deleteConstantOnlyObjects(xsink)) {
+        }
     }
 
     // have to delete global variables first because of destructors.

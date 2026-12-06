@@ -95,6 +95,12 @@ const Bound = make_bound();
 # a constant's closure whose captured variable a closure held by a global variable shares
 const SharedCapture = make_shared_capture();
 
+# objects that only constants hold, directly, in a list, and through a closure and another such object
+const Viewer = new GlobalViewer("constant-only object");
+const ViewerList = (new GlobalViewer("constant-only object in a list"),);
+const PairClosure = make_pair_closure();
+const PairOuter = PairClosure();
+
 # returns a closure that holds an object whose destructor reads a constant when the constants' values are released
 code sub make_closure() {
     LateReader r("constant closure");
@@ -148,7 +154,42 @@ class Shared {
     public {
         # holds the object that a constant's closure is bound to
         static *Probe Receiver;
+        # read and assigned by the destructors of the objects that only constants hold
+        static string Note = "static-set";
     }
+}
+
+# read and assigned by the destructors of the objects that only constants hold
+our int Counter = 1;
+
+# an object whose destructor reads and assigns a global and a class static variable: when only constants hold it, it
+# is destroyed before the variables are released, so it sees their values, and the assignments are legal (qore#8590)
+class GlobalViewer {
+    private {
+        string what;
+        *GlobalViewer held;
+    }
+
+    constructor(string what, *GlobalViewer held) {
+        self.what = what;
+        self.held = held;
+    }
+
+    destructor() {
+        string r = sprintf("global %s, static %s", Counter == 1 ? "set" : "wrong: " + Counter,
+            Shared::Note == "static-set" ? "set" : "wrong: " + Shared::Note);
+        Counter = 1;
+        Shared::Note = "static-set";
+        printf("%s: %s, assigned\n", what, r);
+    }
+}
+
+# returns a closure that holds an object and returns a new object holding it: the first object is held by the
+# closure, which a constant holds, and by the second one, which only a constant holds; it is found to be held only by
+# the constants once the second one has been deleted
+code sub make_pair_closure() {
+    GlobalViewer inner("constant-only object held by another one");
+    return GlobalViewer sub () { return new GlobalViewer("constant-only object holding another one", inner); };
 }
 
 # holds a closure that shares a captured variable with a constant's closure
@@ -182,10 +223,10 @@ class Holder {
         static Reporter Static = new Reporter("class static", \Ledger::path());
         # a constant that holds an object whose destructor reads constants (#6791)
         const Held = new Reporter("constant object", string sub () { return Ledger::path() + TopName; });
-        # a constant that is the only holder of an object: it is destroyed when the constants' values are released,
-        # after the variables (qore#8590)
+        # a constant that is the only holder of an object: it is destroyed before the variables are released, as
+        # when the constants were released first (qore#8590)
         const Sole = new Reporter("sole constant object", string sub () {
-            return exists Global ? "wrong: before the variables" : "after the variables-ok";
+            return exists Global ? "before the variables-ok" : "wrong: after the variables";
         });
         # a constant holding a closure that holds an object whose destructor reads a constant
         const Closure = make_closure();
@@ -215,6 +256,7 @@ our list<Probe> ProbeListRef = ProbeList;
 # the closures are called once: code compiled ahead of time can make a constant's value when it is first read
 Bound();
 SharedCapture();
+bool viewers = exists Viewer && exists ViewerList && exists PairOuter;
 
 # top-level locals whose destructors use objects that variables hold through constants' values: they are released
 # before the global and static variables, which still hold the objects then (qore#8590)

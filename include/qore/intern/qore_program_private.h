@@ -3522,6 +3522,17 @@ public:
     //! can run code, and only the thread that deletes it can (#6791)
     DLLLOCAL void deleteOwnedConstantObjects(ExceptionSink* xsink);
 
+    //! deletes the objects that only the values of the constants hold, before the variables are released (qore#8590)
+    /** The constants are released after the variables, whose destructors can read them, but an object that only they
+        hold is destroyed while the global and static class variables still have their values, as when the constants
+        were released first: its destructor can read and assign them.  The constants keep the deleted objects until
+        they are released.
+
+        @return true if an object was deleted: an object that only a deleted object held besides the constants is
+        found by the next call
+    */
+    DLLLOCAL bool deleteConstantOnlyObjects(ExceptionSink* xsink);
+
     DLLLOCAL void discardPendingParse(ExceptionSink* xsink, bool idle_only);
 
     // called when the program's ref count = 0 (but the dc count may not go to 0 yet)

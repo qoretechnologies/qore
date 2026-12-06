@@ -20,7 +20,9 @@
     release of a variable that read a constant whose value is made at run time (the code refers to such a constant,
     not to its value) read a freed constant: it got no value, or the process crashed at its end.  The constants are
     now released after the variables, and the objects of the Program's own classes that the constants hold are
-    deleted first, while all of its data is there (#6791).
+    deleted first, while all of its data is there (#6791), and then the objects that only the constants hold, which
+    were destroyed before the variables when the constants were released first: their destructors read and assign
+    global and static class variables, which have their values then.
 
     The script next to the test (constant-teardown-destructors/teardown.q) has a top-level local variable, a global
     variable, an object in a list of a global variable, a namespace variable, a class static variable and a constant
@@ -40,6 +42,10 @@ class ConstantTeardownDestructorsTest inherits QUnit::Test {
             "constant list held by a global: list",
             "constant object: ok",
             "constant queue: ok",
+            "constant-only object held by another one: global set, static set, assigned",
+            "constant-only object holding another one: global set, static set, assigned",
+            "constant-only object in a list: global set, static set, assigned",
+            "constant-only object: global set, static set, assigned",
             "first read: class constant released, namespace constant released, top-level constant released, "
                 "literal [1, \"two\"]",
             "global list: ok",

@@ -5604,9 +5604,9 @@
     - when the OpenSSL legacy provider could not be loaded, the next OpenSSL error that the main thread reported was
       that of the failed load (see @ref openssl_legacy_provider)
       (<a href="https://github.com/qoretechnologies/qore/issues/8222">issue 8222</a>)
-    - a destructor that runs at the end of a @ref Qore::Program "Program", from its local or global variables, can
-      read the Program's constants: they were deleted first, so such a destructor got no value or crashed the process;
-      the constants are now released after the variables, also destroying the objects that only they hold then
+    - a destructor run by the release of a @ref Qore::Program "Program's" variables at its end can read its constants,
+      which were deleted first (no value or a crash); they are now released after the variables, while the objects
+      that only they hold are still destroyed before them
       (<a href="https://github.com/qoretechnologies/qore/issues/8590">issue 8590</a>)
 
     @section qore_2_2_1 Qore 2.2.1
