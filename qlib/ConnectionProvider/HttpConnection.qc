@@ -707,7 +707,8 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         hash<HttpClientIo::HttpClientConnectionManagerOptions> async_opts =
             <HttpClientIo::HttpClientConnectionManagerOptions>{
                 "protocol": protocol,
-                # HTTPClient's ssl_verify_cert defaults to False, whereas HttpClientIo verifies by default
+                # the connection's ssl_verify_cert option selects verification, as for HTTPClient; without it,
+                # the server is not verified
                 "ssl_verify_mode": opts.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE,
                 "redirect_passthru": opts.redirect_passthru.toBool(),
                 "logger": logger,

@@ -89,9 +89,20 @@ hash<auto> ans = rest.get("/calendar/users/me/calendarList");
 printf("%Y\n", ans.body);
     @endcode
 
+    @section googlerestclient_tls_verification TLS Verification
+
+    The clients and connections of this module verify the TLS certificate chain and the host name of their server by
+    default (see @ref restclient_service_tls): with the system's CA certificates, or with a private CA given with the
+    \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store option.  An explicit opt-out in the client's own options
+    (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
+    \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
+    of a connection, whose default for it is @ref True "True".
+
     @section Googlerestclientrelnotes Release Notes
 
     @subsection Googlerestclientv1_0_1 GoogleRestClient v1.0.1
+    - the clients and connections verify the TLS certificate and host name of their server by default;
+      \c ssl_verify_cert @ref False "False" opts out (see @ref googlerestclient_tls_verification)
     - the \c "pop3" data provider of a @ref GoogleRestClient::GmailRestConnection "GmailRestConnection" can be
       created (it raised \c ABSTRACT-CLASS-ERROR): it connects to Gmail's POP3 server with the connection's
       credentials, a \c url constructor option that names another server, a \c token or \c password constructor
@@ -252,7 +263,8 @@ public class GoogleRestClientBase {
             # set ping options
             map opts{$1.key} = $1.value, conf.pairIterator(), !opts.hasKey($1.key);
         }
-        return DefaultOptions + opts;
+        # the server's TLS certificate and host name are verified unless the options opt out
+        return RestClient::rest_service_tls_options(DefaultOptions + opts);
     }
 }
 
@@ -321,7 +333,7 @@ public class GoogleRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {
                 "https": "grests",
             },
-            "options": RestConnection::ConnectionScheme.options + {
+            "options": RestConnection::ConnectionScheme.options + RestClient::ServiceTlsConnectionOptions + {
                 "api_profile": <ConnectionOptionInfo>{
                     "display_name": "API profile",
                     "short_desc": "Sets the Google service API profile",

@@ -32,6 +32,7 @@
 %requires JsonRpcHandler
 %requires Logger
 %requires HttpClientIo
+%requires RestClient
 %requires DataProvider
 %requires(reexport) A2aClient
 %try-module uuid
@@ -116,10 +117,35 @@ module A2aServerHandler {
     @ref A2aServerHandler::A2aServerHandler::setPushConnectionManager() "setPushConnectionManager()".  The webhook URLs
     come from the agent's clients, so the sandbox that governs the delivering code still applies to every connection.
 
+    @section A2aServerHandler_push_tls TLS Verification of Push Notification Deliveries
+
+    Push notifications are delivered to a webhook server only if its TLS certificate chain and host name are
+    verified: with the system's CA certificates (which honor \c SSL_CERT_FILE and \c SSL_CERT_DIR), or with a
+    private CA given with
+    @ref A2aServerHandler::A2aServerHandler::setPushTlsOptions() "setPushTlsOptions()" (\c ssl_ca_file,
+    \c ssl_ca_path or \c ssl_trust_store); a delivery that fails verification is logged as a failed delivery.  An
+    explicit opt-out given there (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or
+    \c ssl_verify_mode \c SSL_VERIFY_NONE) turns verification off.  A host that builds the manager itself passes the
+    same options to
+    @ref A2aServerHandler::A2aServerHandler::getPushConnectionManagerOptions() "getPushConnectionManagerOptions()";
+    a manager given with
+    @ref A2aServerHandler::A2aServerHandler::setPushConnectionManager() "setPushConnectionManager()" uses its own
+    TLS settings.
+
+    @par Example:
+    @code{.py}
+A2aServerHandler handler(logger, agent_card);
+# webhooks with certificates of a private CA
+handler.setPushTlsOptions({"ssl_ca_file": "/etc/pki/webhook-ca.pem"});
+    @endcode
+
     @section A2aServerHandler_relnotes A2aServerHandler Release Notes
 
     @subsection A2aServerHandler_1_0 A2aServerHandler v1.0
     - initial release
+    - push notifications verify the webhook server's certificate and host name; a private CA or an explicit opt-out
+      is given with @ref A2aServerHandler::A2aServerHandler::setPushTlsOptions() "setPushTlsOptions()" (see
+      @ref A2aServerHandler_push_tls)
 */
 
 #! the %A2aServerHandler namespace holds all public definitions in the %A2aServerHandler module

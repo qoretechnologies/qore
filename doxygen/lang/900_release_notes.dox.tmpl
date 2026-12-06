@@ -1670,6 +1670,11 @@
     \c DATASOURCE-ACCESS-DENIED. Code restricted with @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE" can use a
     host-chosen datasource (see @ref sandbox_raw_datasource_host_duties and <a href="https://github.com/qoretechnologies/qore/issues/8320">issue 8320</a>).
 
+    @par Cloud and AI Service Clients Verify TLS Peers by Default
+    The OpenAI, AWS and Google API clients and connections, and the Google API Discovery requests, verify the
+    server's TLS certificate and host name with the configured or system CA certificates; \c ssl_verify_cert set to
+    @ref False "False" opts out (see @ref restclient_service_tls).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Data Provider Request Observation
     @ref DataProvider::AbstractDataProvider::doRequestObserved() "Data providers" can report the effective request
@@ -2670,6 +2675,7 @@
     - @ref awsrestclientintro "AwsRestClient" module
       - the full AWS credential chain (environment, ECS task role, IMDSv2 and STS \c AssumeRole)
       - signed raw-body requests for schema-driven AWS integrations
+      - the clients and connections verify TLS peers by default (see @ref awsrestclient_tls_verification)
       - see @ref awsrestclientv1_4 for all changes
 
     - @ref bulksqlutilintro "BulkSqlUtil" module
@@ -2893,9 +2899,11 @@
       - see @ref googlecalendardataprovider_v2_1 for all changes
 
     - @ref googledataproviderintro "GoogleDataProvider" module
+      - Discovery documents are fetched with the TLS peer verified
       - see @ref googledataprovider_v2_2 for all changes
 
     - @ref googlerestclientintro "GoogleRestClient" module
+      - the clients and connections verify TLS peers by default (see @ref googlerestclient_tls_verification)
       - see @ref Googlerestclientv1_0_1 for all changes
 
     - @ref httpclientdataproviderintro "HttpClientDataProvider" module
@@ -3002,6 +3010,8 @@
     - @ref openairestclientintro "OpenAiRestClient" module
       - native OpenAI reasoning requests use the Responses API
       - @ref OpenAiRestClient::OpenAiLlmProvider "OpenAiLlmProvider" is the base for any OpenAI-compatible backend
+      - the clients, connections and LLM providers verify TLS peers by default (see
+        @ref openairestclient_tls_verification)
       - see @ref OpenAiRestClientv1_2 for all changes
 
     - @ref oraclesqlutilbaseintro "OracleSqlUtilBase" module
@@ -3070,6 +3080,8 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
       - explicit request targets (see @ref restclienttargets), and credential headers are redacted in exceptions
         and logs
+      - @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and the \c ServiceTls constants: the
+        TLS verification policy of the cloud and AI service clients (see @ref restclient_service_tls)
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
         (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
       - a connection that offers OAuth2 with a key as the fallback and is configured with the key does not use the
@@ -3209,6 +3221,8 @@
       - see @ref vda_v0_3 for all changes
 
     - @ref websocketclientintro "WebSocketClient" module
+      - honors \c ssl_verify_cert and the CA and trust-store options on every protocol, as
+        @ref restclientiointro "RestClientIo" does (see @ref websocketclient_relnotes)
       - HTTP/3 WebSocket support (<a href="https://datatracker.ietf.org/doc/html/rfc9220">RFC 9220</a>) and
         permessage-deflate compression
         (<a href="https://github.com/qoretechnologies/qore/issues/5065">issue 5065</a>)

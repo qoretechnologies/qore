@@ -149,6 +149,19 @@ hash<ChatResponse> r = p.chat((
 ));
     @endcode
 
+    @section bedrockrestclient_tls_verification TLS Verification
+
+    The clients of this module verify the TLS certificate chain and the host name of their server by default (see
+    @ref restclient_service_tls): with the system's CA certificates, or with a private CA given with the
+    \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store option.  An explicit opt-out in the client's own options
+    (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
+    \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
+    of a connection, whose default for it is @ref True "True".
+
+    @ref BedrockRestClient::BedrockLlmProvider "BedrockLlmProvider" and
+    @ref BedrockRestClient::BedrockEmbedder "BedrockEmbedder" take the same TLS options from \c provider_options and
+    \c options.
+
     @section bedrockrestclientrelnotes Release Notes
 
     @subsection bedrockrestclient_v1_2 BedrockRestClient v1.2
@@ -2122,10 +2135,11 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
                 opts.aws_region = region;
                 opts.aws_service = BedrockService;
                 # forward optional credential knobs from provider_options
+                # and the TLS options; the AWS client verifies its TLS peer unless they opt out
                 foreach string key in (("aws_keyid", "aws_secret", "aws_token",
                         "aws_role_arn", "aws_role_session_name",
                         "aws_external_id", "aws_imds_disabled",
-                        "aws_imds_url", "aws_sts_endpoint")) {
+                        "aws_imds_url", "aws_sts_endpoint") + RestClient::ServiceTlsOptions) {
                     if (exists getConfig().provider_options{key}) {
                         opts{key} = getConfig().provider_options{key};
                     }
@@ -2329,8 +2343,9 @@ public class BedrockEmbedder inherits QoreRagUtils::AbstractEmbedder {
                     ?? "https://" + sprintf(BedrockRuntimeHostPattern, region);
                 opts.aws_region = region;
                 opts.aws_service = BedrockService;
+                # the TLS options too; the AWS client verifies its TLS peer unless they opt out
                 foreach string key in (("aws_keyid", "aws_secret", "aws_token",
-                        "aws_role_arn", "aws_imds_disabled", "aws_imds_url")) {
+                        "aws_role_arn", "aws_imds_disabled", "aws_imds_url") + RestClient::ServiceTlsOptions) {
                     if (exists config.options{key}) {
                         opts{key} = config.options{key};
                     }
