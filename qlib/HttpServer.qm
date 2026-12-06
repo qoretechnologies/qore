@@ -14420,12 +14420,12 @@ enum Http1ResponseSend : int {
     getSocketInfo(), isOpen(), isSecure(), isHttp2(), isQuic(), getSSLCipherName(), getSSLCipherVersion(),
     getAlpnProtocol(), getRemoteCertificate(), verifyPeerCertificate(), pendingHttpChunkedBody(),
     unfinishedHttpChunkedBody(), getPort(), getConnectionId(), getNoDelay(), getUserTimeout(), getMaxHeaderSize(),
-    getMaxLineSize(), getSslVerifyMode(), isSslVerifyModeSet() and getAcceptAllCertificates().  isDataAvailable() tells whether data of
-    the request's body that was not read is available (its chunked body before it is read, the rest of a body with
-    a \c Content-Length that the server did not read), and isWriteFinished() whether what was sent on the connection
-    was written; both raise an exception once the request ended, as its reads and sends do.  getCharset() and
-    setCharset() are getEncoding() and setEncoding().  Every other method of Socket raises an exception: none runs
-    on the object's own socket, which is not connected (qore#7567).
+    getMaxLineSize(), getSslVerifyMode(), isSslVerifyModeSet() and getAcceptAllCertificates().  isDataAvailable()
+    tells whether data of the request's body that was not read is available (its chunked body before it is read, the
+    rest of a body with a \c Content-Length that the server did not read), and isWriteFinished() whether what was
+    sent on the connection was written; both raise an exception once the request ended, as its reads and sends do.
+    getCharset() and setCharset() are getEncoding() and setEncoding().  Every other method of Socket raises an
+    exception: none runs on the object's own socket, which is not connected (qore#7567).
 
     The server ends the object before it sends a response for the request, or reads the next request: its methods
     that send or read then raise an exception, and isOpen() returns @ref False "False"; a send or read of another

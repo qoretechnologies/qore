@@ -365,7 +365,8 @@ class HttpClientInvalidStatusLineTest inherits QUnit::Test {
             first = hc.send(NOTHING, "GET", "/first", NOTHING, True);
             second = hc.send(NOTHING, "GET", "/second", NOTHING, True);
         } else {
-            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1", "ssl_verify_mode": SSL_VERIFY_NONE});
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1",
+                "ssl_verify_mode": SSL_VERIFY_NONE});
             # the client's connections are closed before the server is stopped
             on_exit delete mgr;
             first = mgr.request(url, "GET", "/first", NOTHING, NOTHING, RequestTimeout);
