@@ -3673,9 +3673,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
-    - fixed TLS client connections without a target host name, such as
-      @ref Qore::Socket::connectUNIXSSL() "Socket::connectUNIXSSL()", which always failed because an empty server
-      name was sent (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)
+    - fixed @ref Qore::Socket::startPollConnectSsl() "Socket::startPollConnectSsl()" and
+      @ref Qore::Socket::startPollUpgradeClientToSSL() "Socket::startPollUpgradeClientToSSL()" on a UNIX domain
+      socket, which always failed because an empty server name was sent
+      (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)
 
     - Server-Sent Events streams are always sent in UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the
       \c Accept-Charset of the request; an HTTP/1.x stream whose event could not be converted to the socket's encoding
