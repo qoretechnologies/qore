@@ -26460,35 +26460,66 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             {"http://[::1]", "::1", 80},
             {"https://[2001:db8::1]", "2001:db8::1", 443},
             {"http://[2001:db8::1]:8080/path", "2001:db8::1", 8080},
+            // a zone after "%25" (RFC 6874) or after a raw '%' (as format_url_host() writes it) is kept in the
+            // host after a single '%' (qore#8674)
+            {"http://[fe80::1%25eth0]:3128", "fe80::1%eth0", 3128},
+            {"http://[fe80::1%eth0]:3128", "fe80::1%eth0", 3128},
+            {"https://[fe80::1%25en0]/p", "fe80::1%en0", 443},
+            {"http://[fe80::1%2]", "fe80::1%2", 80},
+            {"http://[fe80::1%252]", "fe80::1%2", 80},
         };
+        int i = 0;
         for (auto& tc : ok_cases) {
+            ++i;
+            std::string label = "accepted IPv6 proxy URL case " + std::to_string(i) + ": ";
             HttpClientConnectionManagerBase::Options opts;
             opts.proxy_url = tc.url;
             ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
-            UT_ASSERT(c, !xsink, "an IPv6 proxy URL parses");
-            UT_ASSERT(c, mgr->hasProxy(), "an IPv6 proxy URL gives a proxy");
+            UT_ASSERT(c, !xsink, (label + "the URL parses").c_str());
+            UT_ASSERT(c, mgr->hasProxy(), (label + "the URL gives a proxy").c_str());
             if (!xsink && mgr->hasProxy()) {
-                UT_ASSERT(c, mgr->proxyHost() == tc.host, "the IPv6 proxy host is kept without its brackets");
-                UT_ASSERT(c, mgr->proxyPort() == tc.port, "the IPv6 proxy port is the given or the default port");
+                UT_ASSERT(c, mgr->proxyHost() == tc.host,
+                    (label + "the host is kept without its brackets, with its zone after a single '%'").c_str());
+                UT_ASSERT(c, mgr->proxyPort() == tc.port,
+                    (label + "the port is the given or the default port").c_str());
             }
             xsink.clear();
         }
     }
 
-    // a malformed IPv6 address literal, an empty one, or an empty port is refused
-    for (const char* url : {"http://[::1", "http://[::1]x", "http://[::1]3128", "http://[]:3128", "http://[]",
-            "http://[::1]:"}) {
-        HttpClientConnectionManagerBase::Options opts;
-        opts.proxy_url = url;
-        ReferenceHolder<HttpClientConnectionManagerBase> mgr(
-            new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
-        UT_ASSERT(c, xsink.isException(), "a malformed IPv6 proxy URL is refused");
-        if (xsink) {
-            QoreStringValueHelper err(xsink.getExceptionErr());
-            UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
-                "a malformed IPv6 proxy URL raises HTTPCLIENT-OPTION-ERROR");
+    // a malformed IPv6 address literal, an empty one, an empty zone or an empty port is refused
+    {
+        struct {
+            const char* url;
+            const char* expect;
+        } bad_cases[] = {
+            {"http://[::1", "invalid IPv6 address literal"},
+            {"http://[::1]x", "invalid IPv6 address literal"},
+            {"http://[::1]3128", "invalid IPv6 address literal"},
+            {"http://[]:3128", "invalid IPv6 address literal"},
+            {"http://[]", "invalid IPv6 address literal"},
+            {"http://[fe80::1%25]", "invalid IPv6 address literal"},
+            {"http://[fe80::1%25]:3128", "invalid IPv6 address literal"},
+            {"http://[::1]:", "has an invalid port"},
+        };
+        int i = 0;
+        for (auto& tc : bad_cases) {
+            ++i;
+            std::string label = "malformed IPv6 proxy URL case " + std::to_string(i) + ": ";
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = tc.url;
+            ReferenceHolder<HttpClientConnectionManagerBase> mgr(
+                new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
+            UT_ASSERT(c, xsink.isException(), (label + "the URL is refused").c_str());
+            if (xsink) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                    (label + "the URL raises HTTPCLIENT-OPTION-ERROR").c_str());
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                UT_ASSERT(c, strstr(desc->c_str(), tc.expect), (label + "the message is: " + tc.expect).c_str());
+            }
+            xsink.clear();
         }
-        xsink.clear();
     }
 
     // Valid http proxy URL with explicit port
@@ -26731,7 +26762,7 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
                 UT_ASSERT(c, !strchr(desc->c_str(), '\''),
                     (label + "the message does not give any text of the URL").c_str());
             } else if (mgr->hasProxy()) {
-                printf("  %sthe URL gave a proxy on port %d\n", label.c_str(), mgr->proxyPort());
+                printf("  FAIL: %sthe URL gave a proxy on port %d\n", label.c_str(), mgr->proxyPort());
             }
             xsink.clear();
         }
