@@ -704,8 +704,8 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
             addTestCase(sprintf("a queued WebSocket drainer that %s after the controller was deleted finishes its "
                 "operation once without processing its frames", cancel ? "the pool cancels" : "runs"),
                 \deletedControllerDrainerTest(), (cancel, True));
-            addTestCase(sprintf("a queued WebSocket drainer that %s after the controller was deleted, without a result, "
-                "fails the connection without processing its frames", cancel ? "the pool cancels" : "runs"),
+            addTestCase(sprintf("a queued WebSocket drainer that %s after the controller was deleted, without a "
+                "result, fails the connection without processing its frames", cancel ? "the pool cancels" : "runs"),
                 \deletedControllerDrainerTest(), (cancel, False));
         }
         addTestCase("h2: a request whose dispatch context cannot be saved cancels its preparation once",
@@ -716,7 +716,7 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
             foreach bool terminal in (False, True) {
                 addTestCase(sprintf("a task of %s whose target is deleted in the %s of its dispatch context %s",
                     terminal ? "submitToHandlerPoolOrGiveBack()" : "submitToHandlerPool()", point,
-                    point == "restore" ? "has run" : (terminal ? "runs once" : "is dropped")),
+                    point == "restore" ? "has run" : (terminal ? "runs once" : "runs without the context")),
                     \liveTaskTargetDeletedTest(), (point, terminal));
             }
         }
@@ -727,8 +727,8 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         addTestCase("h1: a request that cannot run, whose controller was deleted and whose target is deleted in the "
             "cancel of its preparation, ends its count", \deletedTargetInAbortCancelTest(), True);
         foreach string kind in ("h2", "h2-connect", "h3") {
-            addTestCase(sprintf("%s: a request whose task cannot be submitted, whose target is deleted in the cancel of "
-                "its preparation, logs no error for it", kind), \deletedTargetInSubmitFailureTest(), kind);
+            addTestCase(sprintf("%s: a request whose task cannot be submitted, whose target is deleted in the cancel "
+                "of its preparation, logs no error for it", kind), \deletedTargetInSubmitFailureTest(), kind);
         }
         set_return_value(main());
     }

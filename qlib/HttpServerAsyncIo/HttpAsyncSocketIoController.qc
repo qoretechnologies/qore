@@ -3207,8 +3207,8 @@ public class HttpAsyncSocketIoController {
         on_exit {
             Priv::running_dispatch = NOTHING;
             # a target that the request deleted (qore#7996) or another thread deletes has no context to restore (see
-            # Priv::HttpTaskHandoff::callTarget())
-            Priv::HttpTaskHandoff::callTarget(target, sub () { target.restoreDispatchContext(save); });
+            # Priv::HttpTaskHandoff::restoreContext())
+            Priv::HttpTaskHandoff::restoreContext(target, save);
         }
         body();
     }
@@ -3316,8 +3316,8 @@ public class HttpAsyncSocketIoController {
         on_exit {
             Priv::running_dispatch = NOTHING;
             # a target that the request deleted (qore#7996) or another thread deletes has no context to restore (see
-            # Priv::HttpTaskHandoff::callTarget())
-            Priv::HttpTaskHandoff::callTarget(target, sub () { target.restoreDispatchContext(save); });
+            # Priv::HttpTaskHandoff::restoreContext())
+            Priv::HttpTaskHandoff::restoreContext(target, save);
         }
         body();
     }
@@ -11513,9 +11513,10 @@ class HttpTaskHandoff {
         cancel: the caller goes on without it.  Any other exception, and \c OBJECT-ALREADY-DELETED while the target is
         still a value (raised for another object), is raised.
 
-        Every call of the restoreDispatchContext() and cancelPreparedHttpRequest() of a target is made with it: the
-        restores of HttpAsyncSocketIoController::runDispatchBody(), HttpAsyncSocketIoController::runHandlerBody() and
-        runAbortedItem(), and the cancels of HttpAsyncSocketIoController::abortMultiplexedRequest(),
+        Every call of the restoreDispatchContext() and cancelPreparedHttpRequest() of a target is made with it, or with
+        restoreContext(), which makes the restores of HttpAsyncSocketIoController::runDispatchBody(),
+        HttpAsyncSocketIoController::runHandlerBody() and runAbortedItem() the same way without a closure, as they run
+        at the end of every task: the cancels of HttpAsyncSocketIoController::abortMultiplexedRequest(),
         HttpAsyncSocketIoController::endOrphanedDispatch(), HttpAsyncSocketIoController::cancelPreparedRequest() and
         of an HTTP/2 or HTTP/3 request whose task could not be submitted; so is the saveDispatchContext() call of
         runAbortedItem().  The saves of a task's run are not:
@@ -11541,6 +11542,29 @@ class HttpTaskHandoff {
             rethrow;
         }
         return True;
+    }
+
+    #! Restores the dispatch context of a target that the application can delete at any time, as callTarget() calls a
+    #! target's method, without a closure (qore#8600)
+    /** The restore at the end of every task: a deleted target, before or during the call, has no context to restore,
+        and any other exception, and \c OBJECT-ALREADY-DELETED while the target is still a value, is raised (keep in
+        step with callTarget())
+
+        @param target the target; a deleted one is no value (qore#7760)
+        @param save the context that the target's saveDispatchContext() returned
+    */
+    static restoreContext(*HttpAsyncTarget target, auto save) {
+        if (!target) {
+            return;
+        }
+        try {
+            target.restoreDispatchContext(save);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "OBJECT-ALREADY-DELETED" && !target) {
+                return;
+            }
+            rethrow;
+        }
     }
 
     #! Ends the work item that a task left here because its target's dispatch context could not be saved (qore#8116,
@@ -11644,6 +11668,14 @@ class HttpTaskHandoff {
         @return True if the work item was still here and was ended, False if a run took it
     */
     bool runAborted(*HttpHandlerPool pool) {
+        # an active count that a run handed over is ended here too, after the work item, so that no path can strand
+        # it (no run that hands one over leaves its work item to this method today: see runForTaskError())
+        *Counter kept = remove kept_count;
+        on_exit {
+            if (kept) {
+                kept.dec();
+            }
+        }
         # only one of the task's runner (after its run raised an exception) and the pool's cancel callback calls this
         if (!task.body) {
             return False;
@@ -11715,8 +11747,8 @@ class HttpTaskHandoff {
         on_exit {
             running_dispatch = NOTHING;
             # a target that the body deleted (qore#7996) or another thread deletes has no context to restore (see
-            # callTarget())
-            callTarget(target, sub () { target.restoreDispatchContext(save); });
+            # restoreContext())
+            restoreContext(target, save);
         }
         if (kind == HttpHandlerTaskKind::SelfEnding) {
             aborting_task = True;
