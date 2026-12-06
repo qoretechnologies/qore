@@ -513,6 +513,11 @@ results."foreign-runtime-frame-unknown" = call_function("dbg_attest_call_with_fo
     Program p = tenant(0, new SandboxManager(), mode);
     results."class-sandboxed" = call_function("dbg_call_in_class_context", p, "TenantDtor", \A.checkReason());
 }
+# a class of an unrestricted Program that is not in the attestation's allowed set: its Program's mask counts
+{
+    Program p = tenant(0, NOTHING, mode);
+    results."class-unlisted" = call_function("dbg_call_in_class_context", p, "TenantDtor", \A.checkReason());
+}
 results."class-host" = call_function("dbg_call_in_class_context", NOTHING, "HostJob", \A.checkReason());
 # the governed host closure made before the attestation: refused, and its provenance entry is tagged
 results."governed-closure-tagged" = sprintf("%s,tagged:%y", governed_closure(),

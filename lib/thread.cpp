@@ -14086,12 +14086,19 @@ static void qore_walk_call_chain(ThreadData* td, QoreChainWalk& w) {
         const qore_class_private* cls = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
             : runtime_get_class();
         if (cls && !cls->sys) {
-            // a reference, as the class's Program can be another than the current one; nullptr for a released
-            // Program, whose sandboxed state qore_calling_class_is_restricted() has tested
+            // a reference, as the class's Program can be another than the current one
             SimpleRefHolder<QoreProgram> spgm(cls->getReferencedSourceProgram());
-            w.frame(*spgm);
-            if (w.reason != QAR_OK) {
-                return;
+            if (*spgm) {
+                w.frame(*spgm);
+                if (w.reason != QAR_OK) {
+                    return;
+                }
+            } else if (qore_program_id_t id = cls->released_spgm_id.load()) {
+                // a released (or deleted) source Program: its sandboxed state is recorded
+                // (qore_calling_class_is_restricted() has tested it), but not its parse options, and it can no longer
+                // be judged as a frame; the mask that the Program has now by its ID counts, which is 0 for a Program
+                // that is gone, so this fails closed
+                w.mask &= qore_program_private::getAttestationMaskById(id);
             }
         }
     }

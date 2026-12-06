@@ -340,6 +340,7 @@ class HostAttestationTest inherits QUnit::Test {
             "sandboxed-caller-hidden=UNTRUSTED-FRAME",
             "class-restricted=UNTRUSTED-FRAME",
             "class-sandboxed=UNTRUSTED-FRAME",
+            "class-unlisted=DISALLOWED-FRAME",
             "class-host=OK",
             "governed-closure-tagged=TAINTED-PROVENANCE,tagged:True",
         );

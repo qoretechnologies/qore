@@ -109,10 +109,10 @@ QoreSandboxContext* attest_unclean_origin_context() {
 
 //! returns true if the reference or closure was created on a thread whose chain origin was not clean (qore#8257)
 /** See qore_capture_call_reference_origin(); a closure by its type code (only QoreClosureBase's constructor gives
-    NT_RUNTIME_CLOSURE), a reference of an internal class by qore_get_resolved_call_reference_intern(); a binding
-    (SandboxManager::bindCall(), a capability) has the flag of the callback that it binds, so that binding a flagged
-    callback needs no registry entry while no attestation exists, and a capability registered again is returned as it
-    is; any other has no flag
+    NT_RUNTIME_CLOSURE), a reference of an internal class as qore_get_resolved_call_reference_intern() finds it; a
+    binding (SandboxManager::bindCall(), a capability) has the flag of the callback that it binds, so that binding a
+    flagged callback needs no registry entry while no attestation exists, and a capability registered again is
+    returned as it is; any other has no flag
 
     Every call through a reference makes this test once an attestation exists (qore_get_call_reference_provenance()),
     so the final classes of the references that the library creates are tested first, by their type_info object
