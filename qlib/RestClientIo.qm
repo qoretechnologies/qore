@@ -4411,12 +4411,17 @@ rest.addSensitiveHeaders("Qorus-Token");
             - the description and argument of every exception that the request methods of the client raise, or that
               their futures, poll operations and streams give, are masked: the request paths that all of them share
               mask the exception where it leaves them (see @ref maskDiagnosticException()); also the errors of
-              @ref copyWithUrl(), of the SSE reader that @ref restSseReader() returns, and of the event streams of
-              @ref AwsRestClient::AwsRestClientIo "AwsRestClientIo".  The strings in an exception argument are masked
-              at any depth, as is the text in its binary values (such as \c response_body_raw).
+              @ref copyWithUrl(), of the SSE reader that @ref restSseReader() returns, of the event streams of
+              @ref AwsRestClient::AwsRestClientIo "AwsRestClientIo", of the request and stream methods of
+              @ref DataStreamClient::DataStreamClientIo "DataStreamClientIo" and of opening an audio upload
+              (@ref AssemblyAiRestClient::AssemblyAiAudioUpload "AssemblyAiAudioUpload").  The strings in an exception
+              argument are masked at any depth, as is the text in its binary values (such as \c response_body_raw).
 
             An exception chained to a masked exception (raised while the request ended, for example by an
-            \c on_exit block) is not masked (qoretechnologies/qore#8755).
+            \c on_exit block) is not masked (qoretechnologies/qore#8755).  Code that sends a request through the
+            connection manager of the client (@ref getConnectionManager()) rather than through the request methods of
+            the client, as some data providers do, gets its exceptions unmasked: mask them with
+            @ref maskDiagnosticException() (qoretechnologies/qore#8799).
 
             Copies made with @ref copyWithUrl() have the callback of the client; changing the callback of a copy or of
             the client later does not change the other's.
