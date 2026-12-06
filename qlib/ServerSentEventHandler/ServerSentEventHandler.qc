@@ -129,6 +129,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         @param opts options for the object with the following optional keys:
         - \c heartbeat: a non-negative integer value giving seconds for the heartbeat interval for the server
           connection; \c 0 disables heartbeats (default: 20 seconds)
+        - \c heartbeat_msg: a string giving the event stream text sent as a heartbeat, normally a comment (a line that
+          starts with \c ":"; default: <tt>":hb\n\n"</tt>); it is converted to UTF-8, the encoding of an event
+          stream, when the handler is created (since %ServerSentEventHandler 1.2)
         - \c logger: a LoggerInterface object for logging
         - \c asyncapi: a string URL or file path to an AsyncAPI schema to load for automatic message validation
           on all new connections
@@ -141,7 +144,8 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         - \c sse_max_buffer_size: the bound in bytes of the data held for the client of each stream of this handler;
           overrides the \c sse_max_buffer_size option of the listener (see @ref setSseMaxBufferSize())
 
-        @throw SERVERSENTEVENTHANDLER-OPTION-ERROR unknown or invalid option
+        @throw SERVERSENTEVENTHANDLER-OPTION-ERROR unknown or invalid option, or a \c heartbeat_msg that cannot be
+        converted to UTF-8
     */
     constructor(*HttpServer::AbstractAuthenticator auth, *hash<auto> opts)
             : HttpServer::AbstractHttpSocketHandler(auth) {
@@ -807,6 +811,24 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
                             "to an integer giving the number of seconds in the heartbeat interval", h.key, h.value);
                     }
                     setHeartbeat(h.value);
+                    break;
+                }
+                case "heartbeat_msg": {
+                    if (h.value.typeCode() != NT_STRING) {
+                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y has type %y; expecting "
+                            "\"string\"", h.key, h.value.fullType());
+                    }
+                    # an event stream is always UTF-8: the message is converted here, so that one that cannot be
+                    # converted is an error of the handler, not of each stream that sends it (qore#8793)
+                    try {
+                        heartbeat_msg = h.value.encoding() == "UTF-8"
+                            ? h.value
+                            : convert_encoding(h.value, "UTF-8");
+                    } catch (hash<ExceptionInfo> ex) {
+                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y value in encoding %y cannot "
+                            "be converted to UTF-8, the encoding of an event stream: %s: %s", h.key,
+                            h.value.encoding(), ex.err, ex.desc);
+                    }
                     break;
                 }
                 case "logger": {

@@ -3634,9 +3634,9 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
-    - Server-Sent Events streams are always sent in UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the
-      \c Accept-Charset of the request; an HTTP/1.x stream whose event could not be converted to the socket's encoding
-      ended without an error (see @ref httpserverasyncio_sse_encoding)
+    - the Server-Sent Events streams of the HTTP server and the responses of its event sources are always sent in
+      UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the \c Accept-Charset of the request; before, an
+      event was sent in the encoding of the connection's socket (see @ref httpserverasyncio_sse_encoding)
       (<a href="https://github.com/qoretechnologies/qore/issues/8793">issue 8793</a>)
 
     - a PostgreSQL foreign constraint that references a partitioned table was described with the rows that PostgreSQL

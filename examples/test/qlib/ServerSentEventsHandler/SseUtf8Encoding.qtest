@@ -28,6 +28,10 @@
     stream stays open.  Before, an HTTP/1.1 stream converted its events to the socket's encoding (set from the
     Accept-Charset of a request) and ended without an error when that failed, and the HTTP/2 and HTTP/3 streams sent
     the bytes of a string in its own encoding.
+
+    The response of an event source that is not sent as a stream declares "charset=utf-8" too, while a handler's own
+    send_callback is sent as it is; the heartbeat_msg option of ServerSentEventHandler is converted to UTF-8 when the
+    handler is created, so that one that cannot be converted raises an error in its constructor.
 */
 
 %modern
@@ -78,7 +82,13 @@ class RegisteringSseHandler inherits ServerSentEventHandler::ServerSentEventHand
         Queue registered();
     }
 
-    constructor() : ServerSentEventHandler::ServerSentEventHandler({"heartbeat": 0, "data": "none"}) {
+    constructor(*hash<auto> opts) : ServerSentEventHandler::ServerSentEventHandler({"heartbeat": 0, "data": "none"}
+            + opts) {
+    }
+
+    #! Returns the configured heartbeat message
+    string getConfiguredHeartbeatMsg() {
+        return heartbeat_msg;
     }
 
     connectionRegisteredImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
@@ -97,16 +107,51 @@ class ViewSseHandler inherits RegisteringSseHandler {
 #! A handler whose response has an event source (sseObservableResponse()): the server sends the events of the source
 #! on its stream, or with the response's send_callback for a response that is not a stream (a 404 here)
 class ObservableSseHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the results of the after_send callbacks of the responses that are not streams
+        Queue sent();
+    }
+
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         Observable src();
         # the events are the initial event, and the terminal event that ends the stream
         string data = foldl $1 + "|" + $2, (map $1.data, Events);
-        return sseObservableResponse(src, {
+        hash<auto> rv = sseObservableResponse(src, {
             "code": hdr.path =~ /fallback/ ? 404 : 200,
             "serialization": "none",
             "initial_event": {"event": "end", "data": data},
             "terminate_on": "end",
         });
+        # the result of the response that is not a stream; that of a stream is False (it is never completely sent)
+        if (hdr.path =~ /fallback/) {
+            rv.after_send = sub (hash<auto> cx, bool ok) {
+                sent.push(ok);
+            };
+        }
+        return rv;
+    }
+}
+
+#! A handler that is not a socket handler and sends its events with a send_callback, as A2aServerHandler does: in
+#! UTF-8 with "charset=utf-8"; the path "/callback/latin1" sends an event in ISO-8859-1 with "charset=iso-8859-1"
+class CallbackSseHandler inherits AbstractHttpRequestHandler {
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        list<string> chunks;
+        string ct;
+        if (hdr.path =~ /latin1/) {
+            chunks = (convert_encoding("event: de\ndata: Grüße\n\n", "ISO-8859-1"),);
+            ct = MimeTypeSse + "; charset=iso-8859-1";
+        } else {
+            chunks = map sprintf("event: %s\ndata: %s\n\n", $1.event, $1.data), Events;
+            ct = MimeTypeSse + "; charset=utf-8";
+        }
+        return {
+            "code": 200,
+            "hdr": {"Content-Type": ct},
+            "send_callback": *string sub () {
+                return shift chunks;
+            },
+        };
     }
 }
 
@@ -145,6 +190,7 @@ class SseUtf8EncodingTest inherits QUnit::Test {
         HttpServer server;
         RegisteringSseHandler sse_handler();
         ViewSseHandler view_handler();
+        ObservableSseHandler observable_handler();
         int h1_port;
         int h2_port;
         int h3_port;
@@ -163,6 +209,13 @@ class SseUtf8EncodingTest inherits QUnit::Test {
         addTestCase("HTTP/2 stream", \h2Test());
         addTestCase("HTTP/3 stream", \h3Test());
         addTestCase("HTTP/2 stream with an event that cannot be converted", \h2UnconvertibleTest());
+        addTestCase("HTTP/1.1 events of a handler's send_callback", \h1HandlerCallbackTest());
+        addTestCase("HTTP/2 events of a handler's send_callback", \h2HandlerCallbackTest());
+        addTestCase("HTTP/1.1 event of a handler's send_callback in another encoding",
+            \h1HandlerCallbackLatin1Test());
+        addTestCase("ServerSentEventHandler heartbeat_msg option", \heartbeatMsgOptionTest());
+        addTestCase("HTTP/1.1 stream with a heartbeat_msg in another encoding", \h1HeartbeatMsgTest());
+        addTestCase("SseObservableBridge chunks are UTF-8", \bridgeChunkTest());
 
         string cert_dir = get_script_dir() + "/../ConnectionProvider/";
         SSLCertificate cert(ReadOnlyFile::readTextFile(cert_dir + "mycert.pem"));
@@ -181,7 +234,8 @@ class SseUtf8EncodingTest inherits QUnit::Test {
             delete server;
         }
         server.setHandler("view", "/view", NOTHING, view_handler);
-        server.setHandler("observable", "/observable", NOTHING, new ObservableSseHandler());
+        server.setHandler("observable", "/observable", NOTHING, observable_handler);
+        server.setHandler("callback", "/callback", NOTHING, new CallbackSseHandler());
         server.setHandler("body", "/body", NOTHING, new BodySseHandler());
         server.setDefaultHandler("sse", sse_handler);
         h1_port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
@@ -244,7 +298,11 @@ class SseUtf8EncodingTest inherits QUnit::Test {
         hash<auto> rv = h1Get("/observable/fallback", True);
         assertEq(404, rv.hdr.status_code);
         assertEq("chunked", rv.hdr."transfer-encoding");
+        # the response is not a stream, but its message body is event stream text, which is always UTF-8
+        assertEq(MimeTypeSse + ";charset=utf-8", rv.hdr."content-type");
         assertEq(binary("event: end\ndata: " + (foldl $1 + "|" + $2, (map $1.data, Events)) + "\n\n"), rv.body);
+        # the response was sent completely
+        assertEq(True, observable_handler.sent.get(StepTimeout));
     }
 
     h1BodyTest() {
@@ -324,6 +382,108 @@ class SseUtf8EncodingTest inherits QUnit::Test {
         conn.sendEncoded("event: cs\ndata: " + Czech + "\n\n");
         conn.getAsyncSseConnection().close();
         assertEq(binary("event: cs\ndata: " + Czech + "\n\n"), readStream(stream).body);
+    }
+
+    #! the chunks of a handler's own send_callback, and its Content-Type, are sent as they are: the handler sends
+    #! UTF-8 and declares it
+    h1HandlerCallbackTest() {
+        hash<auto> rv = h1Get("/callback", True);
+        assertEq(200, rv.hdr.status_code);
+        assertEq("chunked", rv.hdr."transfer-encoding");
+        assertEq(MimeTypeSse + "; charset=utf-8", rv.hdr."content-type");
+        assertEq(expected_events(), rv.body);
+    }
+
+    h2HandlerCallbackTest() {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "request_timeout": StepTimeout,
+            "connect_timeout": StepTimeout,
+        });
+        on_exit delete mgr;
+        HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(sprintf("https://127.0.0.1:%d", h2_port), "GET",
+            "/callback", {"Accept": MimeTypeSse, "Accept-Charset": "iso-8859-1"});
+        on_exit stream.cancel();
+        hash<auto> rv = readStream(stream);
+        assertEq(200, rv.status_code);
+        assertEq(MimeTypeSse + "; charset=utf-8", rv."content-type");
+        assertEq(expected_events(), rv.body);
+    }
+
+    #! the server does not convert the chunks of a handler's own send_callback: a chunk in another encoding is sent
+    #! as its bytes, with the Content-Type of the handler (see httpserverasyncio_sse_encoding)
+    h1HandlerCallbackLatin1Test() {
+        hash<auto> rv = h1Get("/callback/latin1", True);
+        assertEq(200, rv.hdr.status_code);
+        assertEq(MimeTypeSse + "; charset=iso-8859-1", rv.hdr."content-type");
+        assertEq(binary(convert_encoding("event: de\ndata: Grüße\n\n", "ISO-8859-1")), rv.body);
+    }
+
+    #! the heartbeat_msg option is converted to UTF-8 when the handler is created; one that cannot be converted is
+    #! an error of the constructor, not of each stream
+    heartbeatMsgOptionTest() {
+        RegisteringSseHandler h({"heartbeat_msg": convert_encoding(":hb " + Czech + "\n\n", "UTF-16LE")});
+        assertEq(":hb " + Czech + "\n\n", h.getConfiguredHeartbeatMsg());
+        assertEq("UTF-8", h.getConfiguredHeartbeatMsg().encoding());
+        # a UTF-8 message is kept as it is
+        h = new RegisteringSseHandler({"heartbeat_msg": ":hb " + Japanese + "\n\n"});
+        assertEq(":hb " + Japanese + "\n\n", h.getConfiguredHeartbeatMsg());
+
+        assertThrows("SERVERSENTEVENTHANDLER-OPTION-ERROR", "heartbeat_msg.*cannot be converted to UTF-8",
+            \new_sse_handler(), {"heartbeat_msg": get_unconvertible()});
+        assertThrows("SERVERSENTEVENTHANDLER-OPTION-ERROR", "heartbeat_msg.*expecting \"string\"",
+            \new_sse_handler(), {"heartbeat_msg": 1});
+    }
+
+    #! a stream sends the configured heartbeat message as its UTF-8 bytes
+    h1HeartbeatMsgTest() {
+        string hb = ":hb " + Czech + "\n\n";
+        RegisteringSseHandler h({"heartbeat": 1, "heartbeat_msg": convert_encoding(hb, "UTF-16LE")});
+        server.setHandler("hb", "/hb", NOTHING, h);
+        on_exit server.removeHandler("hb");
+        Socket c = h1Request("/hb");
+        on_exit c.close();
+        ServerSentEventHandler::ServerSentEventConnection conn = h.registered.get(StepTimeout);
+        on_exit conn.getAsyncSseConnection().close();
+        hash<auto> hdr = c.readHTTPHeader(StepTimeout);
+        assertEq(200, hdr.status_code);
+        assertEq(MimeTypeSse + ";charset=utf-8", hdr."content-type");
+        # the stream sends nothing else, so its data is the heartbeat (a chunked body has a chunk header first);
+        # each read waits for the next heartbeat, which the stream sends every second
+        string expected = binary_to_string(binary(hb), "ISO-8859-1");
+        string raw = "";
+        while (!raw.contains(expected)) {
+            binary b = c.recvBinary(-1, StepTimeout);
+            if (!b) {
+                break;
+            }
+            raw += binary_to_string(b, "ISO-8859-1");
+        }
+        assertTrue(raw.contains(expected), raw);
+    }
+
+    #! the chunks of an SseObservableBridge are UTF-8 whatever the encoding of the event, so that the stream never
+    #! raises SSE-EVENT-ERROR for them (the bridge ignores an error of the stream); an event that cannot be converted
+    #! raises an error when it is encoded, before anything is queued
+    bridgeChunkTest() {
+        # text whose bytes are not valid in its encoding (0xff is not a byte of a Shift_JIS character)
+        string bad = binary_to_string(binary("bad ") + <ff>, "SHIFT_JIS");
+        foreach string ser in ("none", "json") {
+            SseObservableBridge bridge(new Observable(), {"serialization": ser});
+            string chunk = bridge.encodeMessage(<SseMessageInfo>{
+                "event": convert_encoding("cs", "UTF-16LE"),
+                "data": convert_encoding(Czech, "ISO-8859-2"),
+                "comment": convert_encoding("Grüße", "ISO-8859-1"),
+            });
+            assertEq("UTF-8", chunk.encoding(), ser);
+            assertTrue(chunk.contains(Czech), ser);
+            assertTrue(chunk.contains(": Grüße\n"), ser);
+            assertThrows("ENCODING-CONVERSION-ERROR", \bridge.encodeMessage(),
+                <SseMessageInfo>{"data": bad});
+            assertThrows("ENCODING-CONVERSION-ERROR", \bridge.encodeMessage(),
+                <SseMessageInfo>{"event": bad});
+        }
     }
 
     #! Sends the events on an HTTP/1.1 stream of the given handler and checks the bytes that the client gets
@@ -441,6 +601,11 @@ class SseUtf8EncodingTest inherits QUnit::Test {
         if (hdr."transfer-encoding" == "chunked") {
             return {"hdr": hdr, "body": c.readHTTPChunkedBodyBinary(StepTimeout).body};
         }
+        return {"hdr": hdr, "body": readToClose(c)};
+    }
+
+    #! Reads the bytes that the server sends until it closes the connection
+    private binary readToClose(Socket c) {
         binary body;
         while (True) {
             try {
@@ -457,8 +622,13 @@ class SseUtf8EncodingTest inherits QUnit::Test {
                 rethrow;
             }
         }
-        return {"hdr": hdr, "body": body};
+        return body;
     }
+}
+
+#! Returns a new handler with the given options
+RegisteringSseHandler sub new_sse_handler(hash<auto> opts) {
+    return new RegisteringSseHandler(opts);
 }
 
 #! Returns a string whose bytes are not valid in its encoding, so that it cannot be converted to UTF-8
