@@ -34,6 +34,7 @@
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/ql_thread.h"
+#include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreCancelScope.h"
@@ -314,6 +315,20 @@ hashdecl ThreadCancelInfo {
 
     //! the TID of the cancelled thread
     int tid;
+}
+
+//! Per-thread CPU time information returned by @ref Qore::get_process_thread_cpu_times()
+/** @since %Qore 3.0
+*/
+hashdecl ThreadCpuTimeInfo {
+    //! the OS thread ID (Linux TID on Linux; Mach thread ID on macOS)
+    int tid;
+
+    //! the OS thread name (empty string if unnamed)
+    string name;
+
+    //! total user and system CPU time consumed by the thread, in nanoseconds
+    int cpu_ns;
 }
 
 /** @defgroup threading_functions Threading Functions
@@ -1707,6 +1722,81 @@ if (info.source == "scope") {
 */
 *hash<ThreadCancelInfo> thread_cancel_info() [dom=THREAD_INFO;flags=CONSTANT] {
     return qore_thread_cancel_info();
+}
+
+//! Returns the CPU time consumed by the calling thread, in nanoseconds
+/** Reads the OS per-thread CPU clock for the calling thread (\c clock_gettime(CLOCK_THREAD_CPUTIME_ID) on Linux
+    and POSIX systems; Mach \c thread_info(THREAD_BASIC_INFO) on macOS).
+
+    @return the calling thread's user plus system CPU time in nanoseconds
+
+    @par Example:
+    @code{.py}
+int start_ns = get_thread_cpu_time_ns();
+do_work();
+int elapsed_ns = get_thread_cpu_time_ns() - start_ns;
+    @endcode
+
+    @note Allowed for sandboxed code when @ref Qore::PO_NO_THREAD_INFO is not set, as it reads only the calling
+    thread's own CPU clock
+
+    @throw UNSUPPORTED-OPERATION-ERROR the platform does not provide a per-thread CPU clock
+
+    @see get_process_thread_cpu_times()
+
+    @since %Qore 3.0
+*/
+int get_thread_cpu_time_ns() [flags=RET_VALUE_ONLY;dom=THREAD_INFO] {
+    int64 ns = QoreThreadCpuClock::readCurrentThreadNs();
+    if (ns < 0) {
+        xsink->raiseException("UNSUPPORTED-OPERATION-ERROR",
+            "get_thread_cpu_time_ns() is not supported on this platform");
+        return 0;
+    }
+    return ns;
+}
+
+//! Returns per-thread CPU time information for all OS threads in the current process
+/** Enumerates every OS thread in the current process (including native runtime threads such as the JIT background
+    compiler thread \c qore-jit-bg):
+    - On Linux: reads \c /proc/self/task/<tid>/schedstat (or \c stat as fallback) and \c comm
+    - On macOS: queries \c proc_pidinfo(PROC_PIDLISTTHREADS) and \c proc_pidinfo(PROC_PIDTHREADINFO)
+
+    @return a list of @ref Qore::ThreadCpuTimeInfo hashes, one per OS thread in the process
+
+    @par Example:
+    @code{.py}
+list<hash<ThreadCpuTimeInfo>> threads = get_process_thread_cpu_times();
+foreach hash<ThreadCpuTimeInfo> t in (threads) {
+    if (t.name != "qore-jit-bg") {
+        printf("OS tid %d (%s): %d ns\n", t.tid, t.name, t.cpu_ns);
+    }
+}
+    @endcode
+
+    @note Refused to sandboxed callers (\c SANDBOX-ACCESS-DENIED), because the process-wide OS thread list exposes
+    host and other tenants' threads
+
+    @throw SANDBOX-ACCESS-DENIED called from sandboxed code
+    @throw UNSUPPORTED-OPERATION-ERROR the platform is neither Linux nor macOS
+    @throw CPU-TIME-ERROR the OS thread CPU times could not be read
+
+    @see get_thread_cpu_time_ns()
+
+    @since %Qore 3.0
+*/
+list<hash<ThreadCpuTimeInfo>> get_process_thread_cpu_times() [flags=RET_VALUE_ONLY;dom=THREAD_INFO] {
+    if (qore_caller_is_sandboxed()) {
+        xsink->raiseException("SANDBOX-ACCESS-DENIED",
+            "get_process_thread_cpu_times() cannot be called from sandboxed code: the process-wide OS thread list "
+            "exposes host and other tenants' threads");
+        return QoreValue();
+    }
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(hashdeclThreadCpuTimeInfo->getTypeInfo()), xsink);
+    if (qore_get_process_thread_cpu_times(*rv, xsink)) {
+        return QoreValue();
+    }
+    return rv.release();
 }
 
 //! Discards the pending external cancellation requests of the current thread

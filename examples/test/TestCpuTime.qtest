@@ -1,8 +1,9 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - per-thread OS CPU time via Mach proc_pidinfo/thread_info and qore-jit-bg exclusion
 # TestCpuTime.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# Unit tests for examples/test/TestCpuTime.qm (qoretechnologies/qore#8734).
+# Unit tests for examples/test/TestCpuTime.qm and per-thread CPU time builtins (qore#8734, qore#8776).
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../qlib"
@@ -15,6 +16,10 @@ class TestCpuTimeTest inherits QUnit::Test {
     constructor() : QUnit::Test("TestCpuTime", "1.0") {
         addTestCase("JIT background compile thread CPU is excluded while worker CPU is counted",
             \testJitBgThreadExcluded());
+        addTestCase("get_thread_cpu_time_ns and get_process_thread_cpu_times basic contracts",
+            \testBuiltinsBasic());
+        addTestCase("sandbox and QDOM_THREAD_INFO restrictions",
+            \testSandboxAndDomainRestrictions());
         set_return_value(main());
     }
 
@@ -77,9 +82,18 @@ class TestCpuTimeTest inherits QUnit::Test {
     }
 
     testJitBgThreadExcluded() {
-        if (!Option::HAVE_THREAD_NAME || !is_readable("/proc/self/task")
-                || (!is_readable("/proc/thread-self/schedstat") && !is_readable("/proc/thread-self/stat"))) {
-            testSkip("requires /proc/self/task, /proc/thread-self, and thread names");
+        if (!Option::HAVE_THREAD_NAME) {
+            testSkip("requires Option::HAVE_THREAD_NAME");
+        }
+        try {
+            list<hash<ThreadCpuTimeInfo>> probe_all = get_process_thread_cpu_times();
+            int probe_self = get_thread_cpu_time_ns();
+            assertTrue(probe_all.size() > 0 && probe_self >= 0);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "UNSUPPORTED-OPERATION-ERROR") {
+                testSkip("per-thread CPU time builtins unsupported on this platform");
+            }
+            rethrow;
         }
         # Warm up TestCpuTime so first-call JIT/Valgrind translation cost is not charged to the measurement window
         TestCpuTime::cpuTimeSince(TestCpuTime::cpuSnapshot());
@@ -89,5 +103,72 @@ class TestCpuTimeTest inherits QUnit::Test {
 
         int worker_cpu = measureBusyThreadCpuMs("test-busy", 200);
         assertGe(150, worker_cpu, sprintf("non-JIT worker thread CPU must still be counted (got %d ms)", worker_cpu));
+    }
+
+    testBuiltinsBasic() {
+        int t0;
+        list<hash<ThreadCpuTimeInfo>> threads;
+        try {
+            t0 = get_thread_cpu_time_ns();
+            threads = get_process_thread_cpu_times();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "UNSUPPORTED-OPERATION-ERROR") {
+                testSkip("per-thread CPU time builtins unsupported on this platform");
+            }
+            rethrow;
+        }
+        assertGe(0, t0, "get_thread_cpu_time_ns returns non-negative nanoseconds");
+        int acc = 0;
+        for (int i = 0; i < 50000; ++i) {
+            acc += i;
+        }
+        int t1 = get_thread_cpu_time_ns();
+        assertGe(t0, t1, sprintf("get_thread_cpu_time_ns is monotonic (t0=%d, t1=%d, acc=%d)", t0, t1, acc));
+
+        assertTrue(threads.size() > 0, "get_process_thread_cpu_times returns at least one thread");
+        foreach hash<ThreadCpuTimeInfo> th in (threads) {
+            assertTrue(th.tid > 0, sprintf("OS tid %d > 0", th.tid));
+            assertEq(NT_STRING, th.name.typeCode(), "thread name is a string");
+            assertGe(0, th.cpu_ns, sprintf("thread %d cpu_ns %d >= 0", th.tid, th.cpu_ns));
+        }
+    }
+
+    testSandboxAndDomainRestrictions() {
+        # 1. PO_NO_THREAD_INFO blocks both builtins at parse time
+        {
+            Program p1(PO_NEW_STYLE | PO_NO_THREAD_INFO);
+            assertThrows("PARSE-EXCEPTION", "PO_NO_THREAD_INFO|THREAD_INFO", sub () {
+                p1.parse("int sub f() { return get_thread_cpu_time_ns(); }", "no-ti-1");
+            });
+            Program p2(PO_NEW_STYLE | PO_NO_THREAD_INFO);
+            assertThrows("PARSE-EXCEPTION", "PO_NO_THREAD_INFO|THREAD_INFO", sub () {
+                p2.parse("auto sub f() { return get_process_thread_cpu_times(); }", "no-ti-2");
+            });
+        }
+
+        # 2. Sandboxed code (with THREAD_INFO allowed):
+        #    - get_process_thread_cpu_times() is refused (SANDBOX-ACCESS-DENIED)
+        #    - get_thread_cpu_time_ns() is allowed (reads only the calling thread)
+        {
+            Program sb(PO_NEW_STYLE);
+            SandboxManager sm();
+            sb.setSandboxManager(sm);
+            sb.parse("
+%modern
+int sub own_cpu() { return get_thread_cpu_time_ns(); }
+auto sub all_cpu() { return get_process_thread_cpu_times(); }
+", "sb-cpu-time");
+            try {
+                int ns = sb.callFunction("own_cpu");
+                assertGe(0, ns, "sandboxed code may read its own thread CPU time");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "UNSUPPORTED-OPERATION-ERROR") {
+                    rethrow;
+                }
+            }
+            assertThrows("SANDBOX-ACCESS-DENIED", sub () {
+                sb.callFunction("all_cpu");
+            });
+        }
     }
 }
