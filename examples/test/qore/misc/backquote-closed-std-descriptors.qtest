@@ -62,7 +62,7 @@ class BackquoteClosedStdDescriptorsTest inherits QUnit::Test {
     private hash<string, string> runChild(string closed, string mode) {
         TmpDir dir("backquote-closed-std-");
         string out = dir.path + "/result.txt";
-        list<string> opts = ("--exec-mode=" + mode,);
+        list<string> opts = ("--enable-debug", "--exec-mode=" + mode);
         if (mode == "tiered") {
             opts += ("--jit-ir-threshold=3", "--jit-jit-threshold=10");
         }
