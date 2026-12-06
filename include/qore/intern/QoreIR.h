@@ -6131,14 +6131,23 @@ public:
         statement, and the variable keeps the value until then, so the release cannot be observed and only costs an
         instruction for each element (qore#8093, qore#8125).
 
-        Must run after computeIROnlyLocals().
+        A read whose release cannot be observed (qore_ir_value_may_be_observable()) of a local that can hold a string
+        or a binary, also of top-level code, is released after its last use as well when the statement changes the
+        local in place later (splice, extract, += through the lvalue path; not a store of a new value): its reference
+        would otherwise make the change copy the whole value, as in <tt>splice s, s.size() - 2</tt>, while the AST
+        interpreter changes the value that the variable holds alone (qore#8695).
+
+        Must run after computeIROnlyLocals(), except for top-level code (\a top_level), whose locals are all on the
+        thread-local stack and for which only the reads of the last paragraph are released.
     */
-    void releasePlainLocalReadsBeforeWrites();
+    void releasePlainLocalReadsBeforeWrites(bool top_level = false);
 
     //! returns true if the statement of temp scope \a scope can write \a local after instruction \a start of
     //! \a block, in that block or in a block that the statement continues in (see releasePlainLocalReadsBeforeWrites())
+    /** @param in_place only a write that changes the local's value in place (qore_ir_changes_local_in_place()) counts
+    */
     bool statementWritesLocalAfter(const QoreIRBasicBlock* block, size_t start, const LocalVar* local,
-        uint32_t scope) const;
+        uint32_t scope, bool in_place = false) const;
 
     //! Derives the handler's own closure-bound parent-slot locals from its IR, for an artifact without them
     /** These are the closure-bound parent-slot locals that the handler instantiates or uninstantiates itself.  This is

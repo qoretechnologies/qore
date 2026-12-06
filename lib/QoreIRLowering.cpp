@@ -11863,7 +11863,14 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
                 || qore_ir_is_enum_lvalue_type(ti)
                 // a union lvalue that holds an int is assigned the result of the arithmetic operator for a float or a
                 // number operand, which the union accepts (doPlusEqualsOnLValue(), qore#6407)
-                || QoreTypeInfo::getUnionType(ti)) {
+                || QoreTypeInfo::getUnionType(ti)
+                // a softstring is appended to by the generic +=, which no analysis makes in place, so that it copied
+                // the string for every append (qore#8695)
+                || ti == softStringTypeInfo
+                // the append to a string local is made in place by an optimization pass
+                // (qore_ir_mark_in_place_string_appends()), which top-level code does not run: see lowering_top_level
+                // (qore#8695)
+                || (lowering_top_level && ti == stringTypeInfo)) {
             left_var = nullptr;  // Force lvalue path
         }
     }
