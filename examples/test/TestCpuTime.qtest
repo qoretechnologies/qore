@@ -63,6 +63,8 @@ class TestCpuTimeTest inherits QUnit::Test {
         }();
         assertEq(0, started.waitForZero(30s), sprintf("worker thread %y started before timeout", thread_name));
         hash<string, int> start_cpu = TestCpuTime::cpuSnapshot();
+        assertFalse(start_cpu.hasKey("ps"), "per-thread CPU source must be used instead of ps(1) fallback");
+        assertTrue(start_cpu.size() > 0, "per-thread CPU snapshot must contain at least one thread");
         go.dec();
         assertEq(0, burned.waitForZero(30s), sprintf("worker thread %y finished burning CPU before timeout",
             thread_name));
