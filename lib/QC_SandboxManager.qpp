@@ -37,6 +37,7 @@
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QC_SandboxManager.h"
+#include "qore/intern/QC_HostAttestation.h"
 #include "qore/intern/CallReferenceNode.h"
 
 #include <atomic>
@@ -3998,6 +3999,59 @@ static bool SandboxManager::isImmediateCallerModule(string module) [flags=RET_VA
         return QoreValue();
     }
     return *info.module_name == str->c_str();
+}
+
+//! Creates the attestation of the host, which its services use to tell that an operation runs for the host
+/** The calling code's %Program is the attestation's owner; it and the Programs in @p also_trusted form its allowed
+    set, which cannot be changed.  See @ref Qore::HostAttestation "HostAttestation" for the semantics.
+
+    The host must create its attestation first, on the main thread, before it starts any worker thread, pool, timer
+    or asynchronous operation and before it runs any tenant code: work captured before the first attestation existed in
+    the process is never attested, and neither is a closure or call reference that host code created before then on
+    any thread but the main thread.
+
+    A process can create at most 64 attestations in its lifetime.  Once one exists, only code that an existing
+    attestation attests (its owner, on a call chain that is clean for its allowed set) can create another, so that
+    tenants cannot use up the attestations of the process; a tenant that runs before the host created its first
+    attestation could create the first one itself, which is why the host creates its attestation first.
+
+    @param also_trusted the Programs whose code is allowed on an attested call chain besides the owner's (and library
+    module code); a sandboxed or restricted Program in it is never attested all the same
+
+    @return the attestation
+
+    @throw HOST-ATTESTATION-ERROR the calling code is the code of a module, of a sandboxed or restricted Program, or
+    the call chain is not known and free of untrusted code (only the main thread, or a thread or work item captured
+    from an attested chain, qualifies); an attestation exists and none attests the calling code; an element of
+    @p also_trusted is not a Program; or the process created the maximum number of attestations
+
+    @par Example:
+    @code{.py}
+const Attestation = SandboxManager::createHostAttestation();
+    @endcode
+
+    @since %Qore 3.0
+*/
+static HostAttestation SandboxManager::createHostAttestation(*softlist<auto> also_trusted) [dom=UNCONTROLLED_API] {
+    return qore_create_host_attestation_object(also_trusted, xsink);
+}
+
+//! Returns @ref True if the call chain of the calling code is known and free of restricted code
+/** The whole call chain is examined: every frame, through library modules, grants and capabilities, the closures,
+    call references and objects that were called with a recorded origin, the code that started the thread or
+    submitted the work that it runs (as captured once a host attestation exists), and the thread's root.  Anything
+    unknown gives @ref False.
+
+    This is not an authorization check and does not identify the host: an unrestricted Program of another
+    application passes it.  Host services use @ref Qore::HostAttestation "HostAttestation" for that.
+
+    @return @ref True if no sandboxed or restricted code supplied any code of the calling code's call chain and the
+    chain is known, @ref False otherwise
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isCallChainFreeOfRestrictedCode() [flags=RET_VALUE_ONLY] {
+    return !qore_check_call_chain_trusted();
 }
 
 //! Returns @ref True if the code that calls into the library is restricted from any of the given functional domains

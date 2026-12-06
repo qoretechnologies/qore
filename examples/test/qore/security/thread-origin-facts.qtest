@@ -1,0 +1,86 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%exec-class ThreadOriginFactsTest
+
+#! The facts of a thread's origin (qore_get_thread_origin_facts(), qore#8256), with the restricted classification of
+#! the thread's sandbox context (qore#8257)
+/** On a thread that a tenant started, the sandbox context that the thread inherited is untrusted; it is also
+    restricted for a tenant whose sandbox restricts it, and not for a tenant whose sandbox trusts it with uncontrolled
+    APIs; a tenant restricted only by its options gives the thread caller restrictions and no context; the host's own
+    thread has none.  Read with the debug hook dbg_thread_origin_facts() (debug builds only).
+*/
+class ThreadOriginFactsTest inherits QUnit::Test {
+    public {
+        const TenantCode = "%modern
+auto sub t_thread(code c) {
+    Queue q();
+    background (sub () { try { q.push(c()); } catch (hash<ExceptionInfo> ex) { q.push(ex.err); } })();
+    return q.get();
+}
+";
+    }
+
+    constructor() : QUnit::Test("ThreadOriginFactsTest", "1.0", \ARGV) {
+        addTestCase("the facts of threads that tenants and the host start", \testFacts());
+        set_return_value(main());
+    }
+
+    #! the facts of the calling thread
+    private static hash<auto> facts() {
+        return call_function("dbg_thread_origin_facts");
+    }
+
+    private static Program tenant(int po, *SandboxManager sm) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | po, True);
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        p.parse(TenantCode, "tenant");
+        return p;
+    }
+
+    testFacts() {
+%ifndef QoreDebug
+        testSkip("dbg_thread_origin_facts() is only in a debug build of the library");
+%endif
+        code f = \ThreadOriginFactsTest::facts();
+        hash<auto> none = {
+            "untrusted_context": False,
+            "restricted_context": False,
+            "caller_restrictions": False,
+            "under_barrier": False,
+        };
+        # the host's own thread
+        {
+            Queue q();
+            background q.push(facts());
+            assertEq(none, q.get(), "host thread");
+        }
+        # a tenant whose sandbox restricts it: its sandbox refuses the debug hook on its threads, so the hook applies
+        # the context that such a thread inherits
+        Program restricting = tenant(0, new SandboxManager());
+        assertEq(none + {"untrusted_context": True, "restricted_context": True},
+            call_function("dbg_thread_origin_facts_inherited", restricting), "restricting sandbox");
+        assertEq("INVALID-FUNCTION-ACCESS", restricting.callFunction("t_thread", f), "restricting sandbox thread");
+        # a tenant whose sandbox trusts it with uncontrolled APIs: untrusted, not restricted
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        Program trusting = tenant(0, sm);
+        assertEq(none + {"untrusted_context": True}, trusting.callFunction("t_thread", f), "trusting sandbox");
+        assertEq(none + {"untrusted_context": True}, call_function("dbg_thread_origin_facts_inherited", trusting),
+            "trusting sandbox inherited");
+        # a Program without a sandbox gives no context
+        assertEq(none, call_function("dbg_thread_origin_facts_inherited", tenant(0, NOTHING)), "no sandbox");
+        # a tenant restricted by its options only: the restrictions of the code that started the thread
+        Program options = tenant(PO_NO_NETWORK, NOTHING);
+        assertEq(none + {"caller_restrictions": True}, options.callFunction("t_thread", f), "parse options");
+        # the main thread, which no other code started
+        assertEq(none, facts(), "main thread");
+    }
+}
