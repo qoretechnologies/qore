@@ -17890,9 +17890,16 @@ static QORE_INTERN_NOINLINE bool qore_rt_try_call_function_reference_held(const 
         }
     }
     QoreFunctionReferenceCall call;
-    switch (qore_rt_admit_function_reference<true>(node, nargs, true, [args, nargs, xsink](const UserVariantBase* uvb) {
-                return closureDirectArgsNeedNoBinding<true>(uvb, args, nargs, xsink);
-            }, call, xsink)) {
+    QoreFunctionReferenceAdmission admission = qore_rt_admit_function_reference<true>(node, nargs, true,
+        [args, nargs, xsink](const UserVariantBase* uvb) {
+            return closureDirectArgsNeedNoBinding<true>(uvb, args, nargs, xsink);
+        }, call, xsink);
+    // only the admission takes the carried record as applied: a call of the same reference in the callee pushes it
+    // again (qore#8690)
+    if (carried) {
+        carried->endApplied();
+    }
+    switch (admission) {
         case QoreFunctionReferenceAdmission::Miss:
         case QoreFunctionReferenceAdmission::NeedsHold:
             return false;

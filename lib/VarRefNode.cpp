@@ -818,7 +818,8 @@ QoreValue VarRefNewObjectNode::constructValue(ExceptionSink* xsink) const {
             if (qore_class_private::runtimeCheckInstantiateClassByName(*qc, getProgram(), xsink)) {
                 return QoreValue();
             }
-            return qc->execConstructor(args, xsink);
+            // the code's own new: a hand-out of its Program, also in a lent Program call (qore#8690)
+            return qore_class_exec_own_constructor(*qc, args, xsink);
         }
 
         case VRN_DYNAMIC_HASHDECL: {

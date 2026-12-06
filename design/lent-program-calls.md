@@ -56,16 +56,25 @@ borrower's own Program.  A helper that cannot push refuses the call (`outOfMemor
   record fails `ResolvedCallReferenceNodeIntern::creatorContextIsCurrent()`, so every fast call path takes the
   generic dispatch, which pushes it, except the runtime's fast call of a reference to a function of another Program
   that it holds (`qore_rt_try_call_function_reference_held()`): it pushes the record itself first and marks the
-  reference as applied (`ThreadData::carried_lent_applied_ref`, `qore_carried_lent_call_applied()`), which its
-  admission accepts.
+  reference as applied (`ThreadData::carried_lent_applied_ref`, `qore_carried_lent_call_applied()`) for its
+  admission only (`QoreCarriedLentCallHelper::endApplied()`), so a call of the same reference in the callee pushes
+  the record again.
 - What cannot carry the record is refused when a builtin makes it by name in a lent call (fails closed): a
   reference to a method of an object (`qore_call_reference_carry_lent_call()`, `CALL-REFERENCE-ERROR`) and an object
-  of a class of a Program that answers for the host (`qore_lent_call_check_object_by_name()` in `create_object()` and
-  `create_object_args()`, `CREATE-OBJECT-ERROR`), whose methods would run outside the call.
+  of a class of a Program that answers for the host (`qore_lent_call_check_object_by_name()`, `CREATE-OBJECT-ERROR`),
+  whose methods would run outside the call: in `create_object()` and `create_object_args()`, in the library's
+  constructor API for C++ code (`QoreClass::execConstructor()`, `execConstructorVariant()`,
+  `qore_lexical_reflection_construct()`: the constructors of the reflection API, also of a reflection module built
+  before the check, and of any binary module) and for the class names in the data of a deserialization
+  (`QoreSerializable`).  The library's own construction of an object that the code makes itself (the instance of an
+  exec class, a `new` whose class an AOT build resolves at run time) uses `qore_class_exec_own_constructor()`, which
+  does not check: it is a hand-out, as `new` is.
 - What the target's own code makes in a lent call without a name (a closure, a reference with the `\` operator, an
   object with `new`) is a hand-out: it runs as the target's code when it is called later.  A value
   that the borrower fetches by name from a global variable of the Program and that holds such code is refused
-  (`qore_value_holds_host_code()`), except references that carry a lent call or that a Program object gave.
+  (`qore_value_holds_host_code()`), except references that a Program object gave and references that carry the
+  record of a lent call of the fetching borrower itself (`QoreCarriedLentCall::isForBorrower()`): the borrower of a
+  carried record is fixed when the reference is made, so another borrower would get answers for the first one.
 
 ## Regression coverage
 

@@ -1321,6 +1321,12 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                     }
                     return QoreValue();
                 }
+                // an object of a class of a Program that answers for the host in a lent Program call, made from a
+                // class name in the data, cannot carry the record of the call: its methods would run outside of it,
+                // as with create_object() (qore#8690)
+                if (qore_lent_call_check_object_by_name(*cls, xsink)) {
+                    return QoreValue();
+                }
                 // code that does not get the state of a class cannot create an object of a class whose hierarchy has
                 // non-public state that the class declares, without the object's constructor (qore#7146)
                 if (qore_class_private::get(*cls)->sandboxDeserializationRefused()

@@ -6926,7 +6926,8 @@ void QoreProgram::runClass(const char* classname, ExceptionSink* xsink) {
         // deadlocks or use-after-free.  The instance is discarded in
         // waitForTerminationAndClear() after all threads have terminated.
         priv->exec_class_inst.discard(xsink);
-        priv->exec_class_inst = qc->execConstructor((QoreListNode*)0, xsink);
+        // the Program's own instance of its exec class, also in a lent Program call (qore#8690)
+        priv->exec_class_inst = qore_class_exec_own_constructor(*qc, nullptr, xsink);
         // the debugger's exit event of the exec class gets the value that Program::run() returns (the return value
         // that the class set), which it can replace (#3401)
         priv->dbgRunExit(priv->exec_class_rv, xsink);
@@ -7181,10 +7182,10 @@ int qore_lent_call_check_object_by_name(const QoreClass& cls, ExceptionSink* xsi
             const QoreProgram* cpgm = c->getProgram();
             if (cpgm && !qore_program_is_module_inline(cpgm)
                     && qore_fetched_code_program_answers_for_host(cpgm, borrower)) {
-                xsink->raiseException("CREATE-OBJECT-ERROR", "an object of class '%s' cannot be created by name in a "
-                    "call of a Program for code restricted from external information (see Program::callFunction()): "
-                    "the methods of class '%s' would run as the code of that Program outside of the call",
-                    cls.getName(), c->getName());
+                xsink->raiseException("CREATE-OBJECT-ERROR", "an object of class '%s' cannot be created by name, "
+                    "from data or by C++ code (such as the reflection API) in a call of a Program for code restricted "
+                    "from external information (see Program::callFunction()): the methods of class '%s' would run as "
+                    "the code of that Program outside of the call", cls.getName(), c->getName());
                 return -1;
             }
         }
@@ -7291,15 +7292,16 @@ static bool qore_value_holds_host_code(const QoreValue& val, const QoreProgram* 
         switch (v.getType()) {
             case NT_FUNCREF: {
                 const AbstractQoreNode* n = v.getInternalNode();
-                // a reference that a Program object gave is called as a lent call, which answers as the borrower, as
-                // is one that carries the record of a lent call (qore#8690)
+                // a reference that a Program object gave is called as a lent call, which answers as the code that
+                // calls it (qore#7678); one that carries the record of a lent call answers as the borrower of that
+                // call, so it is given only to that borrower (qore#8690)
                 if (const FunctionCallReferenceNode* f = dynamic_cast<const FunctionCallReferenceNode*>(n)) {
-                    if (f->isLentProgram() || f->carriesLentCall()) {
+                    if (f->isLentProgram() || f->getCarriedLentCall().isForBorrower(caller_pgm)) {
                         break;
                     }
                 } else if (const StaticMethodCallReferenceNode* m
                         = dynamic_cast<const StaticMethodCallReferenceNode*>(n)) {
-                    if (m->isLentProgram() || m->carriesLentCall()) {
+                    if (m->isLentProgram() || m->getCarriedLentCall().isForBorrower(caller_pgm)) {
                         break;
                     }
                 }

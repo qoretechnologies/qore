@@ -2377,8 +2377,13 @@ pgm.setTempDir(tmp);
     reference to).  What cannot carry the record is refused when a builtin makes it by name in such a call (fails
     closed): a call reference to a method of an object (\c CALL-REFERENCE-ERROR), and an object of a class of a
     %Program that answers for the host, made with @ref Qore::create_object() "create_object()" or
-    @ref Qore::create_object_args() "create_object_args()" (\c CREATE-OBJECT-ERROR), whose methods would run outside of
-    the call.  What the %Program's own code makes without a name is a hand-out: a closure, a call reference made with
+    @ref Qore::create_object_args() "create_object_args()", with the constructors of the reflection API (such as
+    <tt>Class::newObject()</tt>), from a class name in the data of
+    @ref Qore::Serializable::deserialize() "Serializable::deserialize()", or by the C++ code of a binary module, such as
+    a foreign-language bridge (the \c jni, \c python and \c v8 modules) that makes an object of such a class in the
+    call (\c CREATE-OBJECT-ERROR), whose methods would run outside of the call.  The borrower of a carried record is
+    the one of the call in which the reference was made: a reference that another borrower fetches is refused (see
+    below).  What the %Program's own code makes without a name is a hand-out: a closure, a call reference made with
     the <tt>\\</tt> operator or an object made with the @ref new "new" operator answers for the host when the borrower
     calls it later:
     @code{.py}
@@ -2417,7 +2422,10 @@ c();               # the host's user name: a closure that the host's code handed
     @ref Qore::Serializable "Serializable", of @ref Qore::Program "Program" and of
     @ref Qore::Expression "Expression" (whose calls are lent calls) are not, nor are objects of a builtin class that
     keeps no private data for them (such as an abstract iterator class).  The values of the borrower's own %Program
-    are not refused: it reaches them without these calls.
+    are not refused: it reaches them without these calls.  Neither are call references that a %Program object gave
+    (which answer as the code that calls them) and call references that carry the record of a lent call of the
+    borrower itself (@ref sandbox_lent_program_callables); one that carries the record of a lent call of another
+    borrower is refused.
     Such code cannot compile code into the %Program either (@ref Qore::Expression "Expression",
     @ref Qore::Program::getExpression() "Program::getExpression()", @ref Qore::Program::parse() "Program::parse()",
     @ref Qore::Program::parsePending() "Program::parsePending()", and the module loads of the %Program, such as

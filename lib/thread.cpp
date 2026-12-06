@@ -13893,6 +13893,13 @@ void QoreCarriedLentCallHelper::push(const QoreCarriedLentCall& rec, const void*
     td = t;
 }
 
+void QoreCarriedLentCallHelper::endApplied() {
+    if (applied_ref) {
+        td->carried_lent_applied_ref = old_applied_ref;
+        applied_ref = false;
+    }
+}
+
 void QoreCarriedLentCallHelper::pop() {
     if (applied_ref) {
         td->carried_lent_applied_ref = old_applied_ref;

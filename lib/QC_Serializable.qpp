@@ -517,6 +517,9 @@ auto val = Serializable::deserialize(stream);
 
     @return the value represented by the serialization stream
 
+    @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
+    a call of it for code restricted from external information, which cannot be made in the call (see
+    @ref sandbox_lent_program_callables)
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl, or a hash key in the data has a NUL character, which a hash key
     cannot hold, or a string in the data has a character encoding that %Qore does not know (see
@@ -539,6 +542,9 @@ auto val = Serializable::deserialize(bin);    @endcode
 
     @return the value represented by the data
 
+    @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
+    a call of it for code restricted from external information, which cannot be made in the call (see
+    @ref sandbox_lent_program_callables)
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl, or a hash key in the data has a NUL character, which a hash key
     cannot hold, or a string in the data has a character encoding that %Qore does not know (see
@@ -562,6 +568,9 @@ auto val = Serializable::deserialize(bin);
 
     @return the value represented by the data
 
+    @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
+    a call of it for code restricted from external information, which cannot be made in the call (see
+    @ref sandbox_lent_program_callables)
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl, or a hash key in the data has a NUL character, which a hash key
     cannot hold, or a string in the data has a character encoding that %Qore does not know (see
@@ -587,6 +596,9 @@ auto val = Serializable::deserialize(h);
 
     @return the value represented by the data
 
+    @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
+    a call of it for code restricted from external information, which cannot be made in the call (see
+    @ref sandbox_lent_program_callables)
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl
     @throw HASH-KEY-ERROR a name in the data of an object that the object uses as a hash key, such as a column
@@ -803,6 +815,9 @@ auto val = Serializable::deserializeTrusted(bin);
 
     @return the value represented by the data
 
+    @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
+    a call of it for code restricted from external information, which cannot be made in the call (see
+    @ref sandbox_lent_program_callables)
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted by a sandbox or acts for restricted code, or restricted
@@ -837,6 +852,9 @@ auto val = Serializable::deserializeTrusted(str);
 
     @return the value represented by the data
 
+    @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
+    a call of it for code restricted from external information, which cannot be made in the call (see
+    @ref sandbox_lent_program_callables)
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted by a sandbox or acts for restricted code, or restricted
@@ -871,6 +889,9 @@ auto val = Serializable::deserializeTrusted(stream);
 
     @return the value represented by the data
 
+    @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
+    a call of it for code restricted from external information, which cannot be made in the call (see
+    @ref sandbox_lent_program_callables)
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted by a sandbox or acts for restricted code, or restricted
@@ -905,6 +926,9 @@ auto val = Serializable::deserializeTrusted(h);
 
     @return the value represented by the data
 
+    @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
+    a call of it for code restricted from external information, which cannot be made in the call (see
+    @ref sandbox_lent_program_callables)
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted by a sandbox or acts for restricted code, or restricted

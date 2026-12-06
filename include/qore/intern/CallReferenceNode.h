@@ -52,7 +52,10 @@ class FunctionEntry;
 //! qore#7678); does nothing for any other value
 DLLLOCAL void qore_call_reference_set_lent_program(QoreValue v);
 
+// QoreCarriedLentCall, which the references below hold, is defined in qore/intern/qore_thread_intern.h, which
+// qore/intern/QoreLibIntern.h includes before this header
 class QoreCarriedLentCall;
+
 //! makes a call reference that a builtin made by name carry the record of a lent Program call (qore#8690)
 /** @return 0 if the reference carries the record, or -1 with an exception raised if it cannot carry one (a
     reference to a method of an object): the caller must then not give the reference (fails closed)
@@ -373,6 +376,11 @@ public:
         assert(rec);
         carried_lent.assign(rec);
         setCarriesLentCall();
+    }
+
+    //! returns the record of the lent Program call that the reference carries, if any (see carryLentCall())
+    DLLLOCAL const QoreCarriedLentCall& getCarriedLentCall() const {
+        return carried_lent;
     }
 
 private:

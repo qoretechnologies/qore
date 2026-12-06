@@ -1692,6 +1692,11 @@ public:
         return set;
     }
 
+    //! returns true if the record is one of a lent Program call for the borrower \a pgm
+    DLLLOCAL bool isForBorrower(const QoreProgram* pgm) const {
+        return set && target && borrower == pgm;
+    }
+
     //! takes the record of the lent Program call that the code that calls the library runs in, if any
     /** @return true if a record was taken
     */
@@ -1747,6 +1752,10 @@ public:
             pop();
         }
     }
+
+    //! ends the mark of the reference as applied, keeping the record: only the admission of the fast call through
+    //! the reference needs it, and a call of the same reference in the callee must push the record again
+    DLLLOCAL void endApplied();
 
     QoreCarriedLentCallHelper(const QoreCarriedLentCallHelper&) = delete;
     QoreCarriedLentCallHelper& operator=(const QoreCarriedLentCallHelper&) = delete;

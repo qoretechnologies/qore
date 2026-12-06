@@ -11,7 +11,7 @@
 const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
 
 #! the code of the host Programs, which may read external information
-const HostCode = "
+const HostCode = "%requires reflection
 string sub uid_now() {
     try {
         return sprintf(\"uid %s\", getuid().type());
@@ -21,6 +21,7 @@ string sub uid_now() {
 }
 sub push_uid(Queue q) { q.push(uid_now()); }
 class H {
+    constructor() {}
     static string uid_now() { return ::uid_now(); }
     string uid() { return ::uid_now(); }
     # a call reference to a method of this object, made by name
@@ -33,6 +34,25 @@ code sub obj_ref() { if (!keep_h) { keep_h = new H(); } return keep_h.mref(); }
 code sub own_ref() { return get_call_reference(\"uid_now\"); }
 # an object that hp's own code makes by name in a lent call: refused, as it cannot carry the record
 object sub own_object() { return create_object(\"H\"); }
+# objects that hp's own code makes with the reflection API in a lent call: refused, as by name
+object sub refl_new() { return Class::forName(\"H\").newObject(); }
+object sub refl_new_args() { return Class::forName(\"H\").newObjectArgs(); }
+object sub refl_call_ctor() { return Class::forName(\"H\").callConstructor(); }
+object sub refl_ctor_method() { return Class::forName(\"H\").getConstructorMethod().call(); }
+object sub refl_ctor_method_args() { return Class::forName(\"H\").getConstructorMethod().callArgs(); }
+object sub refl_ctor_variant() { return Class::forName(\"H\").getConstructorVariant().call(); }
+object sub refl_ctor_variant_args() { return Class::forName(\"H\").getConstructorVariant().callArgs(); }
+# an object of a builtin class made with the reflection API: library code, which acts for its caller
+object sub refl_builtin() { return Class::forName(\"Qore::Thread::Queue\").newObject(); }
+# an object of hp's class in the data of a deserialization: refused, as by name
+class HS inherits Serializable {
+    string uid() { return ::uid_now(); }
+}
+binary sub ser() { return Serializable::serialize(new HS()); }
+object sub deser(binary b) { return Serializable::deserialize(b); }
+# a by-name reference that hp keeps in a global variable: it carries the record of the lent call that made it
+our *code kept_ref;
+sub keep_ref() { kept_ref = get_call_reference(\"uid_now\"); }
 # an object that hp's own code makes with new: a hand-out
 object sub new_object() { return new H(); }
 # a closure that hp's own code makes: a hand-out, which runs as hp's code
@@ -73,7 +93,15 @@ auto sub try_call(code c) {
 code sub by_name_ref(Program hp) { return hp.callFunction(\"get_call_reference\", \"uid_now\"); }
 code sub program_ref(Program hp) { return hp.getCallReference(\"uid_now\"); }
 
-hash<auto> sub run(Program hp, Program hp2, code handout) {
+# fetches a global variable of hp that holds a call reference and calls it
+auto sub fetch_ref(Program hp, string name) {
+    return try_call(auto sub () {
+        code c = hp.getGlobalVariable(name);
+        return c();
+    });
+}
+
+hash<auto> sub run(Program hp, Program hp2, code handout, binary ser_data) {
     hash<auto> rv;
     rv.\"direct\" = hp.callFunction(\"uid_now\");
     # a call reference that a builtin makes from a name in a lent call
@@ -105,6 +133,26 @@ hash<auto> sub run(Program hp, Program hp2, code handout) {
     # an object of a builtin class made by name: library code, which acts for its caller
     rv.\"create_object() of a builtin class\" = try_call(auto sub () {
         return hp.callFunction(\"create_object\", \"Qore::Thread::Queue\").className();
+    });
+    # objects of hp's class made with the reflection API in a lent call: refused, as by name
+    foreach string f in ((\"refl_new\", \"refl_new_args\", \"refl_call_ctor\", \"refl_ctor_method\",
+            \"refl_ctor_method_args\", \"refl_ctor_variant\", \"refl_ctor_variant_args\")) {
+        rv{\"reflection by hp's code in a lent call: \" + f} = try_call(auto sub () {
+            return hp.callFunction(f).uid();
+        });
+    }
+    rv.\"reflection by hp's code in a lent call: builtin class\" = try_call(auto sub () {
+        return hp.callFunction(\"refl_builtin\").className();
+    });
+    # an object of hp's class in the data of a deserialization by hp's code in a lent call
+    rv.\"deserialization by hp's code in a lent call\" = try_call(auto sub () {
+        return hp.callFunction(\"deser\", ser_data).uid();
+    });
+    # a reference that hp's code keeps in a lent call, fetched by the borrower of that call
+    hp.callFunction(\"keep_ref\");
+    rv.\"kept ref, fetched by its borrower\" = try_call(auto sub () {
+        code c = hp.getGlobalVariable(\"kept_ref\");
+        return c();
     });
     # a timer that hp's code adds in the lent call fires after the call returned: it runs as part of the call
     Queue q();
@@ -155,10 +203,25 @@ if (Modes{mode}) {
     p.setExecMode(Modes{mode});
 }
 p.parse(CallerCode, "caller");
-hash<auto> rv = p.callFunction("run", hp, hp2, handout);
+# serialized data of an object of hp's class, made outside of a lent call
+binary ser_data = hp.callFunction("ser");
+hash<auto> rv = p.callFunction("run", hp, hp2, handout, ser_data);
 foreach hash<auto> i in (rv.pairIterator()) {
     printf("%s: %s\n", i.key, i.value);
 }
+# deserialization by hp's code outside of a lent call: no record, the object answers for hp
+printf("trusted deserialization: %s\n", hp.callFunction("deser", ser_data).uid());
+# the reference that hp kept in the caller's lent call, fetched by another restricted Program: it carries the record
+# of the caller's call, so it is refused (it would answer for that caller)
+Program p2(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+if (kind == "sandboxed") {
+    p2.setSandboxManager(new SandboxManager());
+}
+if (Modes{mode}) {
+    p2.setExecMode(Modes{mode});
+}
+p2.parse(CallerCode, "caller2");
+printf("kept ref, fetched by another borrower: %s\n", p2.callFunction("fetch_ref", hp, "kept_ref"));
 # references that the restricted caller got, called later by trusted code on this thread and on another
 code r = p.callFunction("by_name_ref", hp);
 printf("by-name ref, called by trusted code: %s\n", r());

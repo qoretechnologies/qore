@@ -12,6 +12,16 @@ create_object() of a host class: CREATE-OBJECT-ERROR
 create_object_args() of a host class: CREATE-OBJECT-ERROR
 create_object() by hp's code in a lent call: CREATE-OBJECT-ERROR
 create_object() of a builtin class: Queue
+reflection by hp's code in a lent call: refl_new: CREATE-OBJECT-ERROR
+reflection by hp's code in a lent call: refl_new_args: CREATE-OBJECT-ERROR
+reflection by hp's code in a lent call: refl_call_ctor: CREATE-OBJECT-ERROR
+reflection by hp's code in a lent call: refl_ctor_method: CREATE-OBJECT-ERROR
+reflection by hp's code in a lent call: refl_ctor_method_args: CREATE-OBJECT-ERROR
+reflection by hp's code in a lent call: refl_ctor_variant: CREATE-OBJECT-ERROR
+reflection by hp's code in a lent call: refl_ctor_variant_args: CREATE-OBJECT-ERROR
+reflection by hp's code in a lent call: builtin class: Queue
+deserialization by hp's code in a lent call: CREATE-OBJECT-ERROR
+kept ref, fetched by its borrower: INVALID-FUNCTION-ACCESS
 timer added by hp's code, after the call: INVALID-FUNCTION-ACCESS
 timer added by hp's code, by-name ref: INVALID-FUNCTION-ACCESS
 timer added with Program::callStaticMethod(): uid integer
@@ -20,6 +30,8 @@ closure made by hp in a lent call: uid integer
 object made with new by hp in a lent call: uid integer
 hand-out closure: uid integer
 caller's own timer in a callback: uid integer
+trusted deserialization: uid integer
+kept ref, fetched by another borrower: SANDBOX-ACCESS-ERROR
 by-name ref, called by trusted code: INVALID-FUNCTION-ACCESS
 by-name ref, called by trusted code on another thread: INVALID-FUNCTION-ACCESS
 Program::getCallReference() ref, called by trusted code: INVALID-FUNCTION-ACCESS
