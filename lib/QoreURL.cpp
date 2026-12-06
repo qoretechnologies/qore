@@ -310,7 +310,8 @@ private:
 
         bool has_port = false;
         // see if there's a port; after an IPv6 address in brackets, all that follows the ":" after the "]" is the
-        // port, so that anything else there is refused as a non-numeric port and not dropped (qore#8673)
+        // port, so that anything else there is refused as a non-numeric port and not dropped (qore#8673); sbuf[0] is
+        // that ":" when sbuf is not empty, as only a ":" can follow the "]" (checked above)
         size_t port_start = ip_literal ? (sbuf.empty() ? std::string::npos : 0) : sbuf.rfind(':');
         if (port_start != std::string::npos) {
             // see if it's IPv6 localhost (::)

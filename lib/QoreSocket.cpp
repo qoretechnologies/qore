@@ -7692,9 +7692,16 @@ ares_socket_t QoreCaresSockets::asocket(int domain, int type, int protocol, void
     // a UDP socket of a test's channel is one end of a socketpair (see setDbgLocalTransport())
     if (self->dbg_local_peer && type == SOCK_DGRAM) {
         int sv[2];
+        // both ends close-on-exec atomically where the system has SOCK_CLOEXEC (qore#8641)
+#ifdef SOCK_CLOEXEC
+        if (socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, sv)) {
+            return ARES_SOCKET_BAD;
+        }
+#else
         if (socketpair(AF_UNIX, SOCK_DGRAM, 0, sv)) {
             return ARES_SOCKET_BAD;
         }
+#endif
         // the end of the test is closed on exec too; this end is set up below
         if (fcntl(sv[1], F_SETFD, FD_CLOEXEC) < 0) {
             int err = errno;
@@ -7718,8 +7725,10 @@ ares_socket_t QoreCaresSockets::asocket(int domain, int type, int protocol, void
     } else
 #endif
     {
-        // never on a standard descriptor number (qore#8533)
-        fd = qore_move_from_standard_descriptor(::socket(domain, type, protocol));
+        // close-on-exec atomically where the platform supports it, so that a program that another thread starts
+        // meanwhile does not inherit the socket (qore#8641), and never on a standard descriptor number (qore#8533,
+        // qore_socket_cloexec() moves it); the flag is set again below for the test transport
+        fd = qore_socket_cloexec(domain, type, protocol);
     }
     if (fd < 0) {
         return ARES_SOCKET_BAD;

@@ -392,7 +392,7 @@ hashdecl DirStatInfo inherits StatInfo {
 
     @note This class is not available with the @ref PO_NO_FILESYSTEM parse option
  */
-qclass Dir [arg=Dir* d; dom=FILESYSTEM];
+qclass Dir [arg=Dir* d; dom=FILESYSTEM; flags=noQoreValues];
 
 //! Creates the Directory object
 /** The object will point to the currect directory of the process

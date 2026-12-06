@@ -35,6 +35,7 @@
 #include <climits>
 #include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/QoreTypeInfo.h"
+#include "qore/intern/QoreObjectIntern.h"
 
 static const QoreTypeInfo* get_queue_value_type(const QoreTypeInfo* queue_type_info) {
     const QoreParameterizedClassTypeInfo* queue_type = QoreTypeInfo::getParameterizedClassType(queue_type_info);
@@ -165,10 +166,19 @@ Queue::copy() {
     @throw QUEUE-TIMEOUT The timeout value was exceeded
     @throw QUEUE-ERROR The queue was deleted while at least one thread was blocked on it
     @throw QUEUE-TIMEOUT-ERROR the timeout value must be >= -2147483648 and <= 2147483647 or this exception is thrown
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the queue (see
+    @ref sandbox_registered_objects), and code that a sandbox with an isolation domain governs tried to add a value, or
+    code that a sandbox governs tried to add an object that is not registered or code
 
     @since %Qore 0.8.4 this method takes a timeout parameter
  */
 nothing Queue::push(T value, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
+    // a queue that a process-wide registration accepted gets plain data or registered objects only from code that a
+    // sandbox governs (qore#7882); the mark is tested inline, as push() is on the hot path
+    if (qore_object_private::get(*self)->isRegistered()
+            && qore_check_registered_object_change(self, QRCK_DATA, &value, 1, "push a value to", xsink)) {
+        return QoreValue();
+    }
     if (pre_check_timeout(timeout_ms, xsink)) {
         return QoreValue();
     }
@@ -187,10 +197,18 @@ nothing Queue::push(T value, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
     @throw QUEUE-TIMEOUT The timeout value was exceeded
     @throw QUEUE-ERROR The queue was deleted while at least one thread was blocked on it
     @throw QUEUE-TIMEOUT-ERROR the timeout value must be >= -2147483648 and <= 2147483647 or this exception is thrown
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the queue (see
+    @ref sandbox_registered_objects), and code that a sandbox with an isolation domain governs tried to add a value, or
+    code that a sandbox governs tried to add an object that is not registered or code
 
     @since %Qore 0.8.4 this method takes a timeout parameter
  */
 nothing Queue::insert(T value, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
+    // as push() (qore#7882)
+    if (qore_object_private::get(*self)->isRegistered()
+            && qore_check_registered_object_change(self, QRCK_DATA, &value, 1, "insert a value in", xsink)) {
+        return QoreValue();
+    }
     if (pre_check_timeout(timeout_ms, xsink)) {
         return QoreValue();
     }
@@ -422,6 +440,11 @@ if (exists result) {
     @note This method does not throw any exceptions, but exceptions could be thrown by in destructors of objects that go out of scope by being removed from the Queue
  */
 nothing Queue::clear() {
+    // a data change of a queue that a process-wide registration accepted (qore#7882)
+    if (qore_object_private::get(*self)->isRegistered()
+            && qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "clear", xsink)) {
+        return QoreValue();
+    }
     q->clear(xsink, self);
 }
 
@@ -524,6 +547,11 @@ int Queue::getWriteWaiting() [flags=CONSTANT] {
     @since %Qore 0.8.12
 */
 Queue::setError(string error, string description) [flags=NAMED_ARGS] {
+    // a data change of a queue that a process-wide registration accepted (qore#7882)
+    if (qore_object_private::get(*self)->isRegistered()
+            && qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "set the error status of", xsink)) {
+        return QoreValue();
+    }
     q->setError(error->c_str(), description, self, xsink);
 }
 
@@ -537,5 +565,10 @@ Queue::setError(string error, string description) [flags=NAMED_ARGS] {
     @since %Qore 0.8.12
 */
 Queue::clearError() {
+    // a data change of a queue that a process-wide registration accepted (qore#7882)
+    if (qore_object_private::get(*self)->isRegistered()
+            && qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "clear the error status of", xsink)) {
+        return QoreValue();
+    }
     q->clearError();
 }

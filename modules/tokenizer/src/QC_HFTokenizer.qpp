@@ -44,7 +44,7 @@ extern const TypedHashDecl* hashdeclTokenizerModelInputBatch;
 
     @since tokenizer 1.0
 */
-qclass HFTokenizer [arg=QoreHFTokenizer* tok; ns=Qore::Tokenizer; flags=final];
+qclass HFTokenizer [arg=QoreHFTokenizer* tok; ns=Qore::Tokenizer; flags=final,noQoreValues];
 
 //! Creates a new HFTokenizer from a parsed tokenizer.json configuration hash
 /** @param config the parsed tokenizer.json hash (from parse_json())
