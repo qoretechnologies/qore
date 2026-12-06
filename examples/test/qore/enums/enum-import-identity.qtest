@@ -23,6 +23,8 @@ class EnumImportIdentityTest inherits QUnit::Test {
         addTestCase("different members", \differentMembers());
         addTestCase("negative", \negative());
         addTestCase("containers and switch", \containers());
+        addTestCase("another Program loads the module", \loadedByAnotherProgram());
+        addTestCase("values outlive their Program", \outlivesItsProgram());
         set_return_value(main());
     }
 
@@ -69,12 +71,63 @@ class EnumImportIdentityTest inherits QUnit::Test {
         hash<auto> h = {"a": EnumIdentity::get_a()};
         assertTrue(h.a === EnumIdentity::get_b_a());
         assertTrue((EnumIdentity::get_a(),) === (EnumIdentity::get_b_a(),));
+        bool matched = False;
         switch (EnumIdentity::get_a()) {
             case EnumIdentity::E::A:
-                assertTrue(True);
+                matched = True;
                 break;
             default:
-                assertTrue(False, "switch on the enum member of the module");
+                break;
         }
+        assertTrue(matched, "switch on the enum member of the module");
+    }
+
+    #! returns the parse directives that give a Program the module path of the test modules
+    private static string modulePathDirective() {
+        return sprintf("%%prepend-module-path \"%s/enum-import-identity\"\n", get_script_dir());
+    }
+
+    loadedByAnotherProgram() {
+        # a second Program that loads the module itself has a copy of the enum declaration of its own: its members
+        # are the same members as those of the module and of this Program
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(modulePathDirective() + "%requires EnumIdentityA\n"
+            "auto sub get_a() { return EnumIdentity::E::A; }\n"
+            "auto sub get_b() { return EnumIdentity::E::B; }\n", "getters");
+        auto a = p.callFunction("get_a");
+        auto b = p.callFunction("get_b");
+        assertTrue(a === EnumIdentity::E::A);
+        assertTrue(EnumIdentity::E::A === a);
+        assertTrue(a === EnumIdentity::get_a());
+        assertTrue(b === EnumIdentity::E::B);
+        assertFalse(a === EnumIdentity::E::B);
+        assertFalse(b === EnumIdentity::get_a());
+        assertTrue(a !== b);
+        assertFalse(a !== EnumIdentity::E::A);
+    }
+
+    outlivesItsProgram() {
+        # values whose Program was deleted: they keep their enum member, and so their identity
+        auto module_value;
+        auto local_value;
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.parse(modulePathDirective() + "%requires EnumIdentityA\n"
+                "public enum L : string { A = \"a\" }\n"
+                "auto sub get_module() { return EnumIdentity::E::A; }\n"
+                "auto sub get_local() { return L::A; }\n", "outlives");
+            module_value = p.callFunction("get_module");
+            local_value = p.callFunction("get_local");
+        }
+        # the copy of the module's enum in the deleted Program is the module's enum
+        assertTrue(module_value === EnumIdentity::E::A);
+        assertTrue(EnumIdentity::E::A === module_value);
+        assertTrue(module_value === EnumIdentity::get_a());
+        assertFalse(module_value === EnumIdentity::E::B);
+        # an enum that only the deleted Program declared is another enum, with the same text as the module's
+        assertTrue(local_value === local_value);
+        assertFalse(local_value === module_value);
+        assertFalse(module_value === local_value);
+        assertTrue(local_value == module_value);
     }
 }

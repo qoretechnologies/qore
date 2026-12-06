@@ -773,18 +773,29 @@ bool qore_value_ops::isEqualHardInternImpl(QoreValue* b, const QoreValue& other,
     // TAG_ENUM hard comparison: enums are only === to the same enum member
     if (b->isEnum() || other.isEnum()) {
         if (b->isEnum() && other.isEnum()) {
+            // the same member has identical bits, which returned above, so the members differ here
             const QoreEnumMember* ma = b->getEnumMember();
             const QoreEnumMember* mb = other.getEnumMember();
-            if (ma == mb) {
-                return true;
+            // a value holds a reference on the declaration of its member, so both declarations are live
+            const QoreEnumDecl* da = ma->getEnumDecl();
+            const QoreEnumDecl* db = mb->getEnumDecl();
+            assert(da && db);
+            // the members of one declaration are the same member only if they are the same object: only a
+            // comparison of values that come from different Programs goes on to the declaration number and the name
+            if (da == db) {
+                return ma == mb;
             }
             // a Program that imports an enum from a module has a copy of the declaration with members of its own
             // (qore#8633): the same member of the same enum, the copy of which keeps the process-unique declaration
-            // number of the original, is the same member whichever Program it comes from
-            const QoreEnumDecl* da = ma->getEnumDecl();
-            const QoreEnumDecl* db = mb->getEnumDecl();
-            return da && db && qore_enum_decl_private::get(*da)->getDeclSeq()
-                    == qore_enum_decl_private::get(*db)->getDeclSeq()
+            // number of the original, is the same member whichever Program it comes from.
+            //
+            // The identity of the declaration is required, not only its shape: the type checks accept any
+            // structurally equal declaration (same name, path, members and values; QoreTypeSpec::acceptsEnumDecl()),
+            // but two declarations of the same shape that do not descend from one another are not the same enum, and
+            // their members are not ===.  The same holds for a declaration that was made from the tombstone of a
+            // retired enum: it has a declaration number of its own, so a value made from it is not === to the member
+            // of the original.
+            return qore_enum_decl_private::get(*da)->getDeclSeq() == qore_enum_decl_private::get(*db)->getDeclSeq()
                 && !strcmp(ma->getName(), mb->getName());
         }
         // enum !== non-enum (strict type safety)
