@@ -103,31 +103,38 @@ static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
     names and of how each is shown.
 */
 static const char* const dbitest_rule_option_names[] = {
-    // the credential-like options of the DBI drivers and generic credential names ("api_token" and "dsn_name" are
-    // registered by dbitest_add_methods(), and "secret" is declared sensitive there)
-    "conn", "url", "password", "passwd", "pwd", "client-secret", "token",
-    "auth-token", "access_token", "api-key", "apikey", "private_key", "sslkey", "ssl-key", "keyfile", "credentials",
-    "cred", "conninfo", "connstr", "connection-string", "connection_string", "ConnectionString", "jdbc-url", "dsn",
-    "sslpassword", "ssl-key-passphrase", "trustStorePassword", "keytab", "kerberos-keytab",
-    "ssl_key_file", "authToken", "OAuth2", "oauth2-token", "conn-str", "connect-string", "odbc-conn",
-    "connection", "connection-uri", "auth", "authorization", "classpath-password",
-    // the compound forms of "key"
-    "accesskey", "accountkey", "aeskey", "appkey", "clientkey", "cryptkey", "datakey", "enckey", "encryptkey",
-    "encryptionkey", "gpgkey", "hmackey", "hostkey", "licensekey", "masterkey", "pgpkey", "privkey", "privatekey",
-    "pubkey", "publickey", "rootkey", "rsakey", "serverkey", "servicekey", "sessionkey", "sharedkey", "signkey",
-    "signingkey", "sshkey", "storagekey", "tlskey", "userkey", "keychain", "keydata", "keyder", "keyfiles",
-    "keymaterial", "keypair", "keypath", "keypem", "keyring", "keys", "keystore", "keystr", "keystring", "keytext",
-    // the compound forms of "auth"
-    "apiauth", "appauth", "basicauth", "bearerauth", "clientauth", "dbauth", "digestauth", "gssauth", "httpauth",
-    "krbauth", "ntlmauth", "oauth", "proxyauth", "saslauth", "userauth", "authcert", "authcode", "authcookie",
-    "authdata", "authenticate", "authentication", "authfile", "authheader", "authinfo", "authkey", "authn",
-    "authorisation", "authority", "auths", "authstr", "authstring", "authuser", "authz",
-    // the non-secret options of the DBI drivers and names that only have a part of a word of the rule
-    "connect-timeout", "connection-timeout", "login-timeout", "application-name", "keepalives", "keepalives-idle",
-    "keepalives-interval", "keepalives-count", "tcp-user-timeout", "recv-timeout", "timezone", "qore-timezone",
-    "collation", "classpath", "lob-max-size", "tds-version", "bigint-native", "fractional-precision", "preserve-case",
-    "keyspace", "keyword", "monkey", "author", "authors", "max-connections", "security-level",
+    // the credential-like options of the DBI drivers and of their client libraries
+    "conn", "url", "sslpassword", "passfile", "bindpw",
+    // generic credential names
+    "password", "passwd", "pwd", "client-secret", "client_secret", "token", "auth-token", "access_token", "sas_token",
+    "api-key", "apikey", "private_key", "private-key", "sslkey", "ssl-key", "keyfile", "credentials", "cred",
+    "ssl-key-passphrase", "trustStorePassword", "keytab", "kerberos-keytab", "ssl_key_file", "authToken", "OAuth2",
+    "oauth2-token", "auth", "authorization",
+    // connection strings and URIs
+    "conninfo", "connstr", "conn-str", "conn_str", "connection-string", "connection_string", "ConnectionString",
+    "connect-string", "connect_str", "connection_str", "connectionstr", "connection_info", "connectionInfo",
+    "connect_info", "dbconn", "pgconn", "ODBCConn", "conn_params", "connection-params", "connect-descriptor",
+    "odbc-conn", "connection", "jdbc-connection", "max-connections", "jdbc-url", "dbconn_url", "dsn", "connection-uri",
+    "DBURI", "jdbcuri", "serviceuri",
+    // compound forms of "key"
+    "jwtkey", "kmskey", "cryptokey", "cipherkey", "pkey", "sharedaccesskey", "accesskeyid", "keyfilepath",
+    "keyfilename", "keystorepath", "keystorefile", "keytabfile", "privatekey", "accesskey", "keystore", "keyspacekey",
+    "monkeykey",
+    // compound forms of "auth"
+    "authpw", "authparams", "authmode", "auth-mode", "ldapauth", "iamauth", "kerberosauth", "authenticator", "oauth",
+    "authn", "authz", "authority", "authorkey",
+    // the non-secret options of the DBI drivers
+    "connect-timeout", "connection-timeout", "login-timeout", "query-timeout", "application-name", "keepalives",
+    "keepalives-idle", "keepalives-interval", "keepalives-count", "tcp-user-timeout", "recv-timeout", "timezone",
+    "qore-timezone", "collation", "classpath", "lob-max-size", "tds-version", "optimized-date-binds", "bigint-native",
+    "bigint-string", "fractional-precision", "preserve-case", "optimal-numbers", "string-numbers", "numeric-numbers",
+    // names of the client libraries that hold no secret
+    "service", "sslcert", "sslrootcert", "sslmode", "krbsrvname", "gssencmode", "wallet", "tnsnames", "binddn",
+    // the harmless words of the rule
+    "keyspace", "keyspaces", "keyword", "keywords", "monkey", "author", "authors", "security-level", "connect-retries",
+    "connection-retry", "connect-attempts", "connection-limit",
 };
+
 static void dbitest_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink);
 static void dbitest_module_delete();
 

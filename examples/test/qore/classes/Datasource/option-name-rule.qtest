@@ -10,8 +10,8 @@
 #! The option name rule of the masked forms of a datasource (qore#7070, qore#8811)
 /** The value of a driver option whose name can name a credential, or a connection string or URL that can embed one, is
     masked whatever the driver declares (defense in depth against an option declared not sensitive by mistake); the
-    rule matches such names precisely, so that the values of other options that a driver declares not sensitive are
-    shown.
+    rule is fail-closed for its words and knows the harmless words that have them, so that the values of other
+    options that a driver declares not sensitive are shown.  The rule does not depend on the case of the name.
 
     The "dbitestoptnames" mock driver registers every name of the tables below with option flags and declares it not
     sensitive, so that only the name decides whether its value is masked.
@@ -23,44 +23,49 @@ class DatasourceOptionNameRuleTest inherits QUnit::Test {
 
         #! the option names that must be masked by their names
         const Masked = (
-            # the credential-like options of the DBI drivers (ODBC, FreeTDS: "conn"; JDBC: "url") and the cases of
-            # qore#7070 (the options of the base dbitest driver)
-            "conn", "url", "api_token", "dsn_name",
-            # generic credential and connection string names
-            "password", "passwd", "pwd", "client-secret", "token", "auth-token", "access_token", "api-key",
-            "apikey", "private_key", "sslkey", "ssl-key", "keyfile", "credentials", "cred", "conninfo", "connstr",
-            "connection-string", "connection_string", "ConnectionString", "jdbc-url", "dsn", "sslpassword",
-            "ssl-key-passphrase", "trustStorePassword", "keytab", "kerberos-keytab",
-            "ssl_key_file", "authToken", "OAuth2", "oauth2-token", "conn-str", "connect-string", "odbc-conn",
-            "connection", "connection-uri", "auth", "authorization", "classpath-password",
-            # the compound forms of "key"
-            "accesskey", "accountkey", "aeskey", "appkey", "clientkey", "cryptkey", "datakey", "enckey", "encryptkey",
-            "encryptionkey", "gpgkey", "hmackey", "hostkey", "licensekey", "masterkey", "pgpkey", "privkey",
-            "privatekey", "pubkey", "publickey", "rootkey", "rsakey", "serverkey", "servicekey", "sessionkey",
-            "sharedkey", "signkey", "signingkey", "sshkey", "storagekey", "tlskey", "userkey", "keychain", "keydata",
-            "keyder", "keyfiles", "keymaterial", "keypair", "keypath", "keypem", "keyring", "keys", "keystore",
-            "keystr", "keystring", "keytext",
-            # the compound forms of "auth"
-            "apiauth", "appauth", "basicauth", "bearerauth", "clientauth", "dbauth", "digestauth", "gssauth",
-            "httpauth", "krbauth", "ntlmauth", "oauth", "proxyauth", "saslauth", "userauth", "authcert", "authcode",
-            "authcookie", "authdata", "authenticate", "authentication", "authfile", "authheader", "authinfo",
-            "authkey", "authn", "authorisation", "authority", "auths", "authstr", "authstring", "authuser", "authz",
+            # the options of the base dbitest driver masked by their names (qore#7070)
+            "api_token", "dsn_name",
+            # the credential-like options of the DBI drivers and of their client libraries
+            "conn", "url", "sslpassword", "passfile", "bindpw",
+            # generic credential names
+            "password", "passwd", "pwd", "client-secret", "client_secret", "token", "auth-token", "access_token",
+            "sas_token", "api-key", "apikey", "private_key", "private-key", "sslkey", "ssl-key", "keyfile",
+            "credentials", "cred", "ssl-key-passphrase", "trustStorePassword", "keytab", "kerberos-keytab",
+            "ssl_key_file", "authToken", "OAuth2", "oauth2-token", "auth", "authorization",
+            # connection strings and URIs
+            "conninfo", "connstr", "conn-str", "conn_str", "connection-string", "connection_string",
+            "ConnectionString", "connect-string", "connect_str", "connection_str", "connectionstr", "connection_info",
+            "connectionInfo", "connect_info", "dbconn", "pgconn", "ODBCConn", "conn_params", "connection-params",
+            "connect-descriptor", "odbc-conn", "connection", "jdbc-connection", "max-connections", "jdbc-url",
+            "dbconn_url", "dsn", "connection-uri", "DBURI", "jdbcuri", "serviceuri",
+            # compound forms of "key"
+            "jwtkey", "kmskey", "cryptokey", "cipherkey", "pkey", "sharedaccesskey", "accesskeyid", "keyfilepath",
+            "keyfilename", "keystorepath", "keystorefile", "keytabfile", "privatekey", "accesskey", "keystore",
+            "keyspacekey", "monkeykey",
+            # compound forms of "auth"
+            "authpw", "authparams", "authmode", "auth-mode", "ldapauth", "iamauth", "kerberosauth", "authenticator",
+            "oauth", "authn", "authz", "authority", "authorkey",
         );
 
         #! the option names that must be shown: the non-secret options of the DBI drivers, and names that have only a
         #! part of a word of the rule
         const Shown = (
-            "connect-timeout", "connection-timeout", "login-timeout", "application-name", "keepalives",
-            "keepalives-idle", "keepalives-interval", "keepalives-count", "tcp-user-timeout", "recv-timeout",
-            "timezone", "qore-timezone", "collation", "classpath", "lob-max-size", "tds-version", "bigint-native",
-            "fractional-precision", "preserve-case", "keyspace", "keyword", "monkey", "author", "authors",
-            "max-connections", "security-level",
+            # the non-secret options of the DBI drivers
+            "connect-timeout", "connection-timeout", "login-timeout", "query-timeout", "application-name",
+            "keepalives", "keepalives-idle", "keepalives-interval", "keepalives-count", "tcp-user-timeout",
+            "recv-timeout", "timezone", "qore-timezone", "collation", "classpath", "lob-max-size", "tds-version",
+            "optimized-date-binds", "bigint-native", "bigint-string", "fractional-precision", "preserve-case",
+            "optimal-numbers", "string-numbers", "numeric-numbers",
+            # names of the client libraries that hold no secret
+            "service", "sslcert", "sslrootcert", "sslmode", "krbsrvname", "gssencmode", "wallet", "tnsnames", "binddn",
+            # the harmless words of the rule
+            "keyspace", "keyspaces", "keyword", "keywords", "monkey", "author", "authors", "security-level",
+            "connect-retries", "connection-retry", "connect-attempts", "connection-limit",
         );
 
         #! the lists of the rule
         const RuleLists = (
-            "anywhere", "joined", "last-word", "word", "key-prefix", "key-suffix", "auth-prefix",
-            "auth-suffix",
+            "anywhere", "stem", "key-except", "auth-except", "uri-except", "conn-except", "conn-except-next",
         );
     }
 
@@ -115,15 +120,44 @@ class DatasourceOptionNameRuleTest inherits QUnit::Test {
     }
 
     otherCase() {
-        # the driver matches option names without case, and the rule reads the name as given: an upper-case letter
-        # after a lower-case one starts a word
-        foreach string name in ("sslKey", "SSLKEY", "ApiKey", "PrivateKey", "API-KEY", "Password", "CONN",
-            "OAuth") {
-            assertEq({name: "****"}, mask_datasource_options(Driver, {name: "v"}), name);
+        # the driver matches option names without case, and so does the rule: every spelling of a name is shown or
+        # masked as the name is, in every masked form, as the option information gives it
+        hash<auto> opts = dbi_get_driver_options(Driver);
+        foreach string name in (Masked) {
+            assertEq(False, opts{name}.showable, name);
+            foreach string spelling in (spellings(name)) {
+                checkForms(spelling, "****");
+            }
         }
-        foreach string name in ("Connect-Timeout", "KEYSPACE", "Author", "Application-Name", "ClassPath") {
-            assertEq({name: "v"}, mask_datasource_options(Driver, {name: "v"}), name);
+        foreach string name in (Shown) {
+            assertEq(True, opts{name}.showable, name);
+            foreach string spelling in (spellings(name)) {
+                checkForms(spelling, "v");
+            }
         }
+    }
+
+    #! returns the spellings of a name in other cases: upper case, and two of mixed case
+    private static list<string> spellings(string name) {
+        list<string> rv = (name.upr(),);
+        foreach int phase in (0, 1) {
+            string str;
+            for (int i = 0; i < name.length(); ++i) {
+                string c = name.substr(i, 1);
+                str += (i % 2 == phase) ? c.upr() : c.lwr();
+            }
+            rv += str;
+        }
+        return rv;
+    }
+
+    #! checks that the value of an option given with \a name is shown as \a expected in every masked form
+    private checkForms(string name, string expected) {
+        assertEq({name: expected}, mask_datasource_options(Driver, {name: "v"}), name);
+        hash<auto> h = {"type": Driver, "db": "db", "options": {name: "v"}};
+        assertEq({name: expected}, mask_datasource_hash(h, {"show_options": True}).options, name + ": hash");
+        assertEq(Driver + ":****/****@db{" + name + "=" + expected + "}", mask_datasource(h, {"show_db": True,
+            "show_options": True}), name + ": string");
     }
 
     declarations() {
@@ -150,21 +184,20 @@ class DatasourceOptionNameRuleTest inherits QUnit::Test {
         assertEq(RuleLists, keys rule);
         foreach string list_name in (keys rule) {
             assertGt(0, rule{list_name}.size(), list_name + ": has entries");
-            # an entry is needed if a name that must be masked is shown without it
+            # an exception (a list "*-except*") is needed if a name that must be shown is masked without it; every
+            # other entry is needed if a name that must be masked is shown without it
+            bool exception = list_name =~ /-except/;
             foreach string entry in (rule{list_name}) {
-                list<string> shown;
-                foreach string name in (Masked) {
-                    if (!call_function("dbg_dbi_option_name_is_sensitive_without", name, list_name, entry)) {
-                        shown += name;
+                list<string> changed;
+                foreach string name in (exception ? Shown : Masked) {
+                    bool sensitive = call_function("dbg_dbi_option_name_is_sensitive_without", name, list_name,
+                        entry);
+                    if (sensitive == exception) {
+                        changed += name;
                     }
                 }
-                assertGt(0, shown.size(), sprintf("%s %y: a name that must be masked is shown without it",
-                    list_name, entry));
-            }
-            # leaving out an entry only shows less: every name that must be shown is still shown
-            foreach string name in (Shown) {
-                assertFalse(call_function("dbg_dbi_option_name_is_sensitive_without", name, list_name,
-                    rule{list_name}[0]), name);
+                assertGt(0, changed.size(), sprintf("%s %y: a name of the tables changes without it", list_name,
+                    entry));
             }
         }
         # a list or an entry that the rule does not have is an error

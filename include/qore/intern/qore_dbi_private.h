@@ -70,7 +70,8 @@ typedef std::map<const char*, DbiOptInfo, ltcstrcase> dbi_opt_map_t;
 //! (qore#7070, qore#8811); the value of such an option is never shown in a masked form of a datasource
 DLLLOCAL bool q_dbi_option_name_is_sensitive(const char* key);
 
-//! the option name rule without one of its entries, for the test of the rule (qore#8811)
+#ifdef DEBUG
+//! the option name rule without one of its entries, for the test of the rule in debug builds (qore#8811)
 /** @param key the name of the option
     @param list the name of a list of the rule (a key of q_dbi_option_name_rule_hash())
     @param entry the entry of the list that is left out
@@ -80,8 +81,10 @@ DLLLOCAL bool q_dbi_option_name_is_sensitive(const char* key);
 */
 DLLLOCAL int q_dbi_option_name_is_sensitive_without(const char* key, const char* list, const char* entry);
 
-//! returns the lists of the option name rule: the name of each list to its entries (qore#8811)
+//! returns the lists of the option name rule: the name of each list to its entries, for the test of the rule in debug
+//! builds (qore#8811)
 DLLLOCAL QoreHashNode* q_dbi_option_name_rule_hash();
+#endif
 
 struct dbi_driver_stmt {
     q_dbi_stmt_prepare_t prepare = nullptr;
@@ -601,11 +604,13 @@ struct qore_dbi_private {
         qore_dbi_method_list::registerOption() with flags, which decides whether the option is sensitive) without
         @ref QDBI_OPT_SENSITIVE can be shown; an option registered without flags, and an option that the driver does
         not register (a defensive backstop: the library refuses to set such an option), is treated as sensitive
-        (qore#7070)
+        (qore#7070); the option name rule is applied to the name that the driver registered, as in the option
+        information, and to the name as given, which the driver matches without case: the value is masked if either
+        names a credential (qore#8811)
     */
     DLLLOCAL bool isOptionShowable(const char* opt) const {
         dbi_opt_map_t::const_iterator i = omap.find(opt);
-        return i != omap.end() && isShowable(opt, i->second);
+        return i != omap.end() && isShowable(i->first, i->second) && !q_dbi_option_name_is_sensitive(opt);
     }
 
     //! returns true if the value of an option with the given name and information can be shown (qore#7070)

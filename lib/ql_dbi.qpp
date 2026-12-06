@@ -233,34 +233,22 @@ nothing getDBIDriverCapabilities() [flags=NOOP,DEPRECATED] {
       connection string with credentials is not shown; the value is then given as a string
 
     The option name rule is defense in depth against an option declared not sensitive by mistake (since %Qore 3.0,
-    issues #7070 and #8811).  The name of an option is read without case as words, which are separated by every
-    character other than an ASCII letter or digit, between a lower-case and an upper-case letter, and between a letter
-    and a digit (so \c "apiKey", \c "api-key" and \c "api_key" have the words \c "api" and \c "key", and
-    \c "oauth2" the words \c "oauth" and \c "2"); the name names a credential or a connection string or URL if:
-    - it has \c "pass", \c "pwd", \c "secret", \c "token", \c "cred", \c "url" or \c "dsn" anywhere in it (ex:
-      \c "password", \c "sslpassword", \c "access_token", \c "jdbc-url")
-    - its words joined without separators have \c "conninfo", \c "connstr", \c "connectstring" or
-      \c "connectionstring" in them (ex: \c "conninfo", \c "conn-str", \c "connection-string",
-      \c "ConnectionString")
-    - its last word is \c "conn" or \c "connection", which names a connection, whose value can be a connection string
-      (ex: \c "conn", \c "odbc-conn"; not \c "connect-timeout" or \c "connection-timeout")
-    - a word of it is \c "uri", or is \c "key" or \c "auth" alone or in one of the compound forms below (ex:
-      \c "api-key", \c "private_key", \c "apikey", \c "keyfile", \c "auth", \c "auth-mode", \c "oauth",
-      \c "authorization"; not \c "keyspace", \c "keyword", \c "monkey", \c "author" or \c "keepalives")
+    issues #7070 and #8811).  It is applied to the name that the driver registered and to the name as given, without
+    case: the value is masked if either matches.  The words of a name are separated by every character other than an
+    ASCII letter or digit (so \c "api-key" and \c "api_key" have the words \c "api" and \c "key"; \c "apiKey" is one
+    word); the name names a credential or a connection string or URL if:
+    - it has \c "pass", \c "pw", \c "secret", \c "token", \c "cred", \c "url" or \c "dsn" anywhere in it (ex:
+      \c "password", \c "pwd", \c "bindpw", \c "access_token", \c "jdbc-url")
+    - a word of it has \c "key", \c "auth", \c "uri" or \c "conn" anywhere in it, unless the whole word is one of the
+      harmless words below (ex: \c "apikey", \c "sslkey", \c "keyfile", \c "oauth", \c "authorization", \c "dburi",
+      \c "conn", \c "dbconn", \c "conninfo", \c "connect-string", \c "connection")
 
-    |!Word|!Compound forms: the word with a prefix, a suffix, or both
-    |\c "key"|prefixes: \c "access", \c "account", \c "aes", \c "api", \c "app", \c "client", \c "crypt", \
-        \c "data", \c "enc", \c "encrypt", \c "encryption", \c "gpg", \c "hmac", \c "host", \c "license", \
-        \c "master", \c "pgp", \c "priv", \c "private", \c "pub", \c "public", \c "root", \c "rsa", \
-        \c "server", \c "service", \c "session", \c "shared", \c "sign", \c "signing", \c "ssh", \c "ssl", \
-        \c "storage", \c "tls", \c "user" (ex: \c "sslkey"); suffixes: \c "chain", \c "data", \c "der", \
-        \c "file", \c "files", \c "material", \c "pair", \c "path", \c "pem", \c "ring", \c "s", \c "store", \
-        \c "str", \c "string", \c "tab", \c "text" (ex: \c "keystore", \c "sslkeyfile")
-    |\c "auth"|prefixes: \c "api", \c "app", \c "basic", \c "bearer", \c "client", \c "db", \c "digest", \
-        \c "gss", \c "http", \c "krb", \c "ntlm", \c "o", \c "proxy", \c "sasl", \c "user" (ex: \c "oauth"); \
-        suffixes: \c "cert", \c "code", \c "cookie", \c "data", \c "enticate", \c "entication", \c "file", \
-        \c "header", \c "info", \c "key", \c "n", \c "orisation", \c "orization", \c "ority", \c "s", \
-        \c "str", \c "string", \c "user", \c "z" (ex: \c "authorization", \c "authn")
+    |!Word in the name|!Harmless words (whole words only, without case)
+    |\c "key"|\c "keyspace", \c "keyspaces", \c "keyword", \c "keywords", \c "monkey"
+    |\c "auth"|\c "author", \c "authors"
+    |\c "uri"|\c "security"
+    |\c "conn"|\c "connect" and \c "connection", only when the next word of the name is \c "timeout", \c "retries", \
+        \c "retry", \c "attempts" or \c "limit" (ex: \c "connect-timeout")
 
     An option that the rule does not match, such as \c "connect-timeout", \c "application-name" or \c "keyspace",
     is shown only if its driver declares it not sensitive, as above.

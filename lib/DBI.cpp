@@ -45,7 +45,6 @@
 #include <cstring>
 #include <map>
 #include <string>
-#include <vector>
 
 typedef std::map<std::string, std::string> strstrmap_t;
 // never destroyed: code run at exit can use it (qore#8458)
@@ -948,18 +947,21 @@ static QoreStringNode* q_ds_shown_option_value(const QoreValue v);
 
 /* The option name rule (qore#7070, qore#8811): the name of an option can name a credential or a connection string or
    URL that can embed one if, without case:
-   - it has a word of the list "anywhere" anywhere in it
-   - the words of the name (see q_dbi_option_name_words()) joined without separators have an entry of the list
-     "joined" in them
-   - the last word of the name is an entry of the list "last-word"
-   - a word of the name is <prefix><stem><suffix>, where the stem is an entry of the list "word", and the prefix and
-     the suffix are each empty or an entry of the stem's lists "<stem>-prefix" and "<stem>-suffix"
+   - it has an entry of the list "anywhere" anywhere in it
+   - a word of the name has a stem of the list "stem" anywhere in it, unless the whole word is an exception of the
+     stem: an entry of the list "<stem>-except", and, for "conn", the word after it is an entry of the list
+     "conn-except-next" (so "connect-timeout" is not matched, but "connect-string" and a name that ends in "connection"
+     are)
 
-   The words "key" and "auth" are matched as words or as the known compound forms of a word, as they are parts of
-   other words (such as "keyspace", "monkey" and "author"); the word "conn" is matched in the names of connection
-   strings and as the last word of a name, which names the value of the option, as a name such as "connect-timeout"
-   names no connection string.  Each entry of the lists is needed: the test of the rule shows for each one that a name
-   that must be masked is shown without it (see q_dbi_option_name_is_sensitive_without()).
+   The words of a name are separated by every character other than an ASCII letter or digit.  Case never separates
+   words and never matters, so the result is the same for every spelling of a name that a driver matches without case,
+   and an exception is a whole word, never a prefix: a word that only starts or ends with an exception, such as
+   "keyspacekey", is matched.  The rule is fail-closed for its stems: every word with a stem that is not a known
+   harmless word is matched.  Each entry of the lists is needed: the test of the rule shows for each one that a name
+   that must be masked is shown without it, or, for an exception, that a name that must be shown is masked without it
+   (see q_dbi_option_name_is_sensitive_without()).
+
+   The rule allocates no memory.
 */
 namespace {
 struct QoreDbiOptNameSkip;
@@ -973,11 +975,12 @@ struct QoreDbiOptNameList {
     //! the number of entries
     size_t size;
 
-    //! returns true if \a str is an entry of the list other than the entry that \a skip leaves out
-    bool has(const std::string& str, const QoreDbiOptNameSkip& skip) const;
-
     //! returns true if entry \a i of the list is left out by \a skip
     bool skipped(size_t i, const QoreDbiOptNameSkip& skip) const;
+
+    //! returns true if the word of \a len characters at \a word is an entry of the list (without case) other than the
+    //! entry that \a skip leaves out
+    bool hasWord(const char* word, size_t len, const QoreDbiOptNameSkip& skip) const;
 };
 
 //! the entry of a list of the option name rule that is left out, for the test of the rule
@@ -992,131 +995,90 @@ bool QoreDbiOptNameList::skipped(size_t i, const QoreDbiOptNameSkip& skip) const
     return skip.list == this && skip.index == i;
 }
 
-bool QoreDbiOptNameList::has(const std::string& str, const QoreDbiOptNameSkip& skip) const {
+bool QoreDbiOptNameList::hasWord(const char* word, size_t len, const QoreDbiOptNameSkip& skip) const {
     for (size_t i = 0; i < size; ++i) {
-        if (!skipped(i, skip) && str == entries[i]) {
+        if (!skipped(i, skip) && strlen(entries[i]) == len && !strncasecmp(word, entries[i], len)) {
             return true;
         }
     }
     return false;
 }
 
-// the words that make a name name a credential anywhere in it
-const char* const q_dbi_optname_anywhere[] = {"pass", "pwd", "secret", "token", "cred", "url", "dsn"};
-// the names of connection strings, in the words of a name joined without separators
-const char* const q_dbi_optname_joined[] = {"conninfo", "connstr", "connectstring", "connectionstring"};
-// the last words of a name that name a connection, whose value can be a connection string
-const char* const q_dbi_optname_last_word[] = {"conn", "connection"};
-// the stems of words that name a credential or a URI
-const char* const q_dbi_optname_word[] = {"key", "auth", "uri"};
-// the prefixes of "key" in a word: kinds of keys (ex: "apikey", "sslkey", "privatekey")
-const char* const q_dbi_optname_key_prefix[] = {
-    "access", "account", "aes", "api", "app", "client", "crypt", "data", "enc", "encrypt", "encryption", "gpg",
-    "hmac", "host", "license", "master", "pgp", "priv", "private", "pub", "public", "root", "rsa", "server", "service",
-    "session", "shared", "sign", "signing", "ssh", "ssl", "storage", "tls", "user",
-};
-// the suffixes of "key" in a word: forms that hold a key (ex: "keys", "keyfile", "keystore")
-const char* const q_dbi_optname_key_suffix[] = {
-    "chain", "data", "der", "file", "files", "material", "pair", "path", "pem", "ring", "s", "store", "str", "string",
-    "tab", "text",
-};
-// the prefixes of "auth" in a word: kinds of authentication (ex: "oauth", "basicauth")
-const char* const q_dbi_optname_auth_prefix[] = {
-    "api", "app", "basic", "bearer", "client", "db", "digest", "gss", "http", "krb", "ntlm", "o", "proxy", "sasl",
-    "user",
-};
-// the suffixes of "auth" in a word: forms of authentication and what holds it (ex: "authorization", "authkey")
-const char* const q_dbi_optname_auth_suffix[] = {
-    "cert", "code", "cookie", "data", "enticate", "entication", "file", "header", "info", "key", "n", "orisation",
-    "orization", "ority", "s", "str", "string", "user", "z",
-};
+// the words that make a name name a credential or a connection string or URL anywhere in it ("pw" also covers "pwd")
+const char* const q_dbi_optname_anywhere[] = {"pass", "pw", "secret", "token", "cred", "url", "dsn"};
+// the stems that make a word name a credential or a connection string or URI anywhere in it, unless the word is one
+// of the stem's exceptions
+const char* const q_dbi_optname_stem[] = {"key", "auth", "uri", "conn"};
+// the words with "key" that name no credential
+const char* const q_dbi_optname_key_except[] = {"keyspace", "keyspaces", "keyword", "keywords", "monkey"};
+// the words with "auth" that name no credential
+const char* const q_dbi_optname_auth_except[] = {"author", "authors"};
+// the words with "uri" that name no URI
+const char* const q_dbi_optname_uri_except[] = {"security"};
+// the words with "conn" that name no connection string when the next word is one of "conn-except-next"
+const char* const q_dbi_optname_conn_except[] = {"connect", "connection"};
+// the words after a word of "conn-except" that make it name a setting of a connection, not a connection string
+const char* const q_dbi_optname_conn_except_next[] = {"timeout", "retries", "retry", "attempts", "limit"};
 
 #define QORE_DBI_OPTNAME_LIST(name, a) {name, a, sizeof(a) / sizeof(a[0])}
 const QoreDbiOptNameList q_dbi_optname_lists[] = {
     QORE_DBI_OPTNAME_LIST("anywhere", q_dbi_optname_anywhere),
-    QORE_DBI_OPTNAME_LIST("joined", q_dbi_optname_joined),
-    QORE_DBI_OPTNAME_LIST("last-word", q_dbi_optname_last_word),
-    QORE_DBI_OPTNAME_LIST("word", q_dbi_optname_word),
-    QORE_DBI_OPTNAME_LIST("key-prefix", q_dbi_optname_key_prefix),
-    QORE_DBI_OPTNAME_LIST("key-suffix", q_dbi_optname_key_suffix),
-    QORE_DBI_OPTNAME_LIST("auth-prefix", q_dbi_optname_auth_prefix),
-    QORE_DBI_OPTNAME_LIST("auth-suffix", q_dbi_optname_auth_suffix),
+    QORE_DBI_OPTNAME_LIST("stem", q_dbi_optname_stem),
+    QORE_DBI_OPTNAME_LIST("key-except", q_dbi_optname_key_except),
+    QORE_DBI_OPTNAME_LIST("auth-except", q_dbi_optname_auth_except),
+    QORE_DBI_OPTNAME_LIST("uri-except", q_dbi_optname_uri_except),
+    QORE_DBI_OPTNAME_LIST("conn-except", q_dbi_optname_conn_except),
+    QORE_DBI_OPTNAME_LIST("conn-except-next", q_dbi_optname_conn_except_next),
 };
 #undef QORE_DBI_OPTNAME_LIST
 
 // the indexes of the lists in q_dbi_optname_lists
 enum QoreDbiOptNameListIndex : size_t {
     QDOL_ANYWHERE = 0,
-    QDOL_JOINED,
-    QDOL_LAST_WORD,
-    QDOL_WORD,
-    QDOL_KEY_PREFIX,
-    QDOL_KEY_SUFFIX,
-    QDOL_AUTH_PREFIX,
-    QDOL_AUTH_SUFFIX,
+    QDOL_STEM,
+    QDOL_KEY_EXCEPT,
+    QDOL_AUTH_EXCEPT,
+    QDOL_URI_EXCEPT,
+    QDOL_CONN_EXCEPT,
+    QDOL_CONN_EXCEPT_NEXT,
     QDOL_COUNT,
 };
 static_assert(QDOL_COUNT == sizeof(q_dbi_optname_lists) / sizeof(q_dbi_optname_lists[0]),
     "every list of the option name rule has an index");
+// the exception list of each stem, in the order of q_dbi_optname_stem
+const QoreDbiOptNameListIndex q_dbi_optname_stem_except[] = {
+    QDOL_KEY_EXCEPT, QDOL_AUTH_EXCEPT, QDOL_URI_EXCEPT, QDOL_CONN_EXCEPT,
+};
+static_assert(sizeof(q_dbi_optname_stem_except) / sizeof(q_dbi_optname_stem_except[0])
+    == sizeof(q_dbi_optname_stem) / sizeof(q_dbi_optname_stem[0]), "every stem has an exception list");
 
-//! returns true if the ASCII character is a lower-case letter
-bool q_dbi_optname_lower(char c) {
-    return c >= 'a' && c <= 'z';
+//! returns true if the character is an ASCII letter or digit, which make up the words of an option name
+bool q_dbi_optname_word_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
 }
 
-//! returns true if the ASCII character is an upper-case letter
-bool q_dbi_optname_upper(char c) {
-    return c >= 'A' && c <= 'Z';
-}
-
-//! returns true if the ASCII character is a digit
-bool q_dbi_optname_digit(char c) {
-    return c >= '0' && c <= '9';
-}
-
-//! returns the words of an option name in lower case
-/** Words are separated by every character other than an ASCII letter or digit, between a lower-case and an upper-case
-    letter (so that "apiKey" is read as "api" and "key"), and between a letter and a digit (so that "oauth2" is read as
-    "oauth" and "2")
-*/
-std::vector<std::string> q_dbi_option_name_words(const char* key) {
-    std::vector<std::string> words;
-    std::string word;
-    char prev = '\0';
-    for (const char* p = key; *p; ++p) {
-        char c = *p;
-        bool letter = q_dbi_optname_lower(c) || q_dbi_optname_upper(c);
-        if (!letter && !q_dbi_optname_digit(c)) {
-            if (!word.empty()) {
-                words.push_back(std::move(word));
-                word.clear();
-            }
-            prev = '\0';
-            continue;
-        }
-        if (!word.empty() && ((q_dbi_optname_lower(prev) && q_dbi_optname_upper(c))
-            || (q_dbi_optname_digit(prev) != q_dbi_optname_digit(c)))) {
-            words.push_back(std::move(word));
-            word.clear();
-        }
-        word += q_dbi_optname_upper(c) ? static_cast<char>(c - 'A' + 'a') : c;
-        prev = c;
+//! finds the next word of an option name at or after \a p; returns its start, or nullptr if there is none, and gives
+//! its length in \a len
+const char* q_dbi_optname_next_word(const char* p, size_t& len) {
+    while (*p && !q_dbi_optname_word_char(*p)) {
+        ++p;
     }
-    if (!word.empty()) {
-        words.push_back(std::move(word));
+    if (!*p) {
+        return nullptr;
     }
-    return words;
+    const char* e = p;
+    while (*e && q_dbi_optname_word_char(*e)) {
+        ++e;
+    }
+    len = e - p;
+    return p;
 }
 
-//! returns true if the word is <prefix><stem><suffix>, with the prefix and the suffix each empty or in their lists
-bool q_dbi_optname_stem_match(const std::string& word, const char* stem, const QoreDbiOptNameList* prefixes,
-        const QoreDbiOptNameList* suffixes, const QoreDbiOptNameSkip& skip) {
-    size_t len = strlen(stem);
-    for (size_t pos = word.find(stem); pos != std::string::npos; pos = word.find(stem, pos + 1)) {
-        std::string pre = word.substr(0, pos);
-        std::string post = word.substr(pos + len);
-        if ((pre.empty() || (prefixes && prefixes->has(pre, skip)))
-            && (post.empty() || (suffixes && suffixes->has(post, skip)))) {
+//! returns true if the word of \a len characters at \a word has \a stem in it, without case
+bool q_dbi_optname_word_has(const char* word, size_t len, const char* stem) {
+    size_t slen = strlen(stem);
+    for (size_t i = 0; i + slen <= len; ++i) {
+        if (!strncasecmp(word + i, stem, slen)) {
             return true;
         }
     }
@@ -1136,45 +1098,27 @@ bool q_dbi_option_name_rule(const char* key, const QoreDbiOptNameSkip& skip) {
             }
         }
     }
-    std::vector<std::string> words = q_dbi_option_name_words(key);
-    if (words.empty()) {
-        return false;
-    }
-    if (lists[QDOL_LAST_WORD].has(words.back(), skip)) {
-        return true;
-    }
-    {
-        std::string joined;
-        for (const std::string& w : words) {
-            joined += w;
-        }
-        const QoreDbiOptNameList& l = lists[QDOL_JOINED];
-        for (size_t i = 0; i < l.size; ++i) {
-            if (!l.skipped(i, skip) && joined.find(l.entries[i]) != std::string::npos) {
+    const QoreDbiOptNameList& stems = lists[QDOL_STEM];
+    size_t len = 0;
+    for (const char* word = q_dbi_optname_next_word(key, len); word;) {
+        size_t next_len = 0;
+        const char* next = q_dbi_optname_next_word(word + len, next_len);
+        for (size_t i = 0; i < stems.size; ++i) {
+            if (stems.skipped(i, skip) || !q_dbi_optname_word_has(word, len, stems.entries[i])) {
+                continue;
+            }
+            QoreDbiOptNameListIndex except = q_dbi_optname_stem_except[i];
+            bool harmless = lists[except].hasWord(word, len, skip);
+            // a word of "conn-except" is harmless only before a word of "conn-except-next"
+            if (harmless && except == QDOL_CONN_EXCEPT) {
+                harmless = next && lists[QDOL_CONN_EXCEPT_NEXT].hasWord(next, next_len, skip);
+            }
+            if (!harmless) {
                 return true;
             }
         }
-    }
-    const QoreDbiOptNameList& stems = lists[QDOL_WORD];
-    for (size_t i = 0; i < stems.size; ++i) {
-        if (stems.skipped(i, skip)) {
-            continue;
-        }
-        const char* stem = stems.entries[i];
-        const QoreDbiOptNameList* prefixes = nullptr;
-        const QoreDbiOptNameList* suffixes = nullptr;
-        if (!strcmp(stem, "key")) {
-            prefixes = &lists[QDOL_KEY_PREFIX];
-            suffixes = &lists[QDOL_KEY_SUFFIX];
-        } else if (!strcmp(stem, "auth")) {
-            prefixes = &lists[QDOL_AUTH_PREFIX];
-            suffixes = &lists[QDOL_AUTH_SUFFIX];
-        }
-        for (const std::string& w : words) {
-            if (q_dbi_optname_stem_match(w, stem, prefixes, suffixes, skip)) {
-                return true;
-            }
-        }
+        word = next;
+        len = next_len;
     }
     return false;
 }
@@ -1187,6 +1131,7 @@ bool q_dbi_option_name_is_sensitive(const char* key) {
     return q_dbi_option_name_rule(key, QoreDbiOptNameSkip());
 }
 
+#ifdef DEBUG
 int q_dbi_option_name_is_sensitive_without(const char* key, const char* list, const char* entry) {
     for (const QoreDbiOptNameList& l : q_dbi_optname_lists) {
         if (strcmp(l.name, list)) {
@@ -1216,6 +1161,7 @@ QoreHashNode* q_dbi_option_name_rule_hash() {
     }
     return rv.release();
 }
+#endif
 
 // returns the value of Qore's own pool option "min" or "max" to show, or nullptr if it is masked: these options are
 // never given to a driver (DatasourcePool takes them as the pool's size), and a pool size is not a credential, so a
