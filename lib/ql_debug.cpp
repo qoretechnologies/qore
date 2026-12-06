@@ -45786,6 +45786,114 @@ static QoreValue f_dbg_rename_no_replace_fallback(const QoreListNode* params, Ru
 #endif
 
 namespace {
+//! the armed hold of dbg_hold_is_writable_probe() and the descriptor that it held last (qore#8701)
+struct IsWritableProbeHold {
+    std::mutex m;
+    //! the Counters, with a reference each, or nullptr if no hold is armed
+    Counter* held = nullptr;
+    Counter* release = nullptr;
+    //! the descriptor held last, or -1 if none was held since the hold was armed
+    int fd = -1;
+    //! true if the descriptor held last was close-on-exec
+    bool cloexec = false;
+};
+
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<IsWritableProbeHold> is_writable_probe_hold_storage;
+IsWritableProbeHold& is_writable_probe_hold = is_writable_probe_hold_storage.value;
+
+//! holds is_writable() with the descriptor that it opened, if a hold is armed; disarms it, so it holds one call
+void dbg_hold_is_writable_probe_hook(int fd) {
+    IsWritableProbeHold& h = is_writable_probe_hold;
+    ExceptionSink xsink;
+    ReferenceHolder<Counter> held(&xsink);
+    ReferenceHolder<Counter> release(&xsink);
+    {
+        std::lock_guard<std::mutex> l(h.m);
+        if (!h.held) {
+            return;
+        }
+        held = h.held;
+        release = h.release;
+        h.held = nullptr;
+        h.release = nullptr;
+        qore_dbg_is_writable_probe_hook.store(nullptr);
+#ifndef _Q_WINDOWS
+        int flags = fcntl(fd, F_GETFD);
+        h.cloexec = flags != -1 && (flags & FD_CLOEXEC);
+#endif
+        h.fd = fd;
+    }
+    held->dec(&xsink);
+    if (!xsink) {
+        release->waitForZero(&xsink);
+    }
+    if (xsink) {
+        QoreStringValueHelper err(xsink.getExceptionErr());
+        printd(0, "dbg_hold_is_writable_probe(): %s\n", err->c_str());
+        xsink.clear();
+    }
+}
+}
+
+//! holds the next is_writable() that opens a descriptor, before it closes it (qore#8701)
+/** The next call of is_writable() (in any thread) that opens the file that it checks, or the probe file that it
+    creates in the directory that it checks, decrements \a held right after the open, and then waits for \a release
+    to reach zero before it closes the descriptor; dbg_is_writable_probe_info() then gives the descriptor.  Tests use
+    this to start a process while is_writable() holds the descriptor.  The hold is made once; a hold armed before is
+    replaced.
+
+    @param held decremented once is_writable() is held
+    @param release is_writable() closes the descriptor and returns when this Counter reaches zero
+*/
+static QoreValue f_dbg_hold_is_writable_probe(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<Counter> held(get_counter_arg(params, 0, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<Counter> release(get_counter_arg(params, 1, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<Counter> old_held(xsink);
+    ReferenceHolder<Counter> old_release(xsink);
+    {
+        IsWritableProbeHold& h = is_writable_probe_hold;
+        std::lock_guard<std::mutex> l(h.m);
+        old_held = h.held;
+        old_release = h.release;
+        h.held = held.release();
+        h.release = release.release();
+        h.fd = -1;
+        h.cloexec = false;
+        qore_dbg_is_writable_probe_hook.store(dbg_hold_is_writable_probe_hook);
+    }
+    return QoreValue();
+}
+
+//! returns the descriptor that the last hold of dbg_hold_is_writable_probe() held (qore#8701)
+/** @return a hash with \c "fd": the descriptor, and \c "cloexec": True if it was close-on-exec (\c FD_CLOEXEC) when
+    it was held; or nothing if no descriptor was held since the hold was armed
+*/
+static QoreValue f_dbg_is_writable_probe_info(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int fd;
+    bool cloexec;
+    {
+        IsWritableProbeHold& h = is_writable_probe_hold;
+        std::lock_guard<std::mutex> l(h.m);
+        fd = h.fd;
+        cloexec = h.cloexec;
+    }
+    if (fd == -1) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("fd", fd, xsink);
+    h->setKeyValue("cloexec", cloexec, xsink);
+    return h.release();
+}
+
+namespace {
 //! the armed hold of dbg_hold_closure_var_deref(); one at a time
 struct ClosureVarDerefHold {
     std::mutex m;
@@ -52252,6 +52360,11 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "unlink_errno",
         stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "replacement");
 #endif
+    qns.addBuiltinVariant("dbg_hold_is_writable_probe", f_dbg_hold_is_writable_probe, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 2, QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(),
+        QORE_PARAM_NO_ARG, "release");
+    qns.addBuiltinVariant("dbg_is_writable_probe_info", f_dbg_is_writable_probe_info, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        autoHashOrNothingTypeInfo);
     qns.addBuiltinVariant("dbg_hold_closure_var_deref", f_dbg_hold_closure_var_deref,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "name",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
