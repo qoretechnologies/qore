@@ -155,8 +155,9 @@ public:
     }
 
     //! test hook (qore#8540): a descriptor that the next io_uring created by this thread closes after creating its
-    //! eventfd and before setting up its ring, as another thread can; -1: none
-    static thread_local int dbg_close_after_eventfd;
+    //! eventfd and before setting up its ring, as another thread can; -1: none; only libqore sets it (ql_debug.cpp),
+    //! so it is not exported (examples/test/runner/test_libqore_exports.py)
+    DLLLOCAL static thread_local constinit int dbg_close_after_eventfd;
 #endif
 
 private:
