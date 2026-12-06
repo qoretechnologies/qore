@@ -49,7 +49,7 @@ class TimestampZoneDriverTypes inherits QUnit::Test {
             AbstractColumn target = pair[1];
             assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tz_counts.*stamp.*1 non-NULL",
                 \current.getModifySql(), (counts, target));
-            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-UNSUPPORTED", "tz_counts.*stamp.*1 non-NULL",
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "tz_counts.*stamp.*1 non-NULL",
                 \current.getModifySql(), (counts, target, {"timestamp_source_zones": {"tz_counts": {"stamp": "UTC"}}}));
         }
     }

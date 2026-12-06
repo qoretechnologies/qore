@@ -41,21 +41,33 @@ class MysqlTimestampZoneAlignment inherits QUnit::Test {
         }
         ds.execRaw("insert into " + name + " values ('2026-07-14 12:00:00'), (null)");
         ds.commit();
-        hash<auto> options = {"timestamp_source_zones": {name: {"stamp": "-04:00"}}};
-        foreach string target in (("timestamp", "datetime")) {
-            MysqlTable live(ds, name);
-            hash<auto> field = {"native_type": target};
-            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.*stamp.*1 non-NULL", name),
-                \live.getModifyColumnSql(), ("stamp", field));
-            if (ds.selectRow("select version() as v").v !~ /MariaDB/i) {
-                assertThrows("TIMESTAMP-ZONE-ALIGNMENT-UNSUPPORTED", \live.getModifyColumnSql(),
-                    ("stamp", field, True, options));
-                break;
+        foreach hash<auto> sample in (({"zone": "+05:00", "utc": "07:00"}, {"zone": "-04:00", "utc": "16:00"},
+                {"zone": "UTC", "utc": "12:00"}, {"zone": "America/New_York", "utc": "16:00"})) {
+            hash<auto> options = {"timestamp_source_zones": {name: {"stamp": sample.zone}}};
+            foreach string target in (("timestamp", "datetime")) {
+                MysqlTable live(ds, name);
+                hash<auto> field = {"native_type": target};
+                assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.*stamp.*1 non-NULL", name),
+                    \live.getModifyColumnSql(), ("stamp", field));
+                if (ds.selectRow("select version() as v").v !~ /MariaDB/i) {
+                    assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", \live.getModifyColumnSql(),
+                        ("stamp", field, True, options));
+                    break;
+                }
+                list<auto> plan = live.getModifyColumnSql("stamp", field, True, options);
+                if (sample.zone == "America/New_York" && !ds.selectRow("select "
+                        + "convert_tz('2026-07-14 12:00:00', 'America/New_York', '+00:00') as converted").converted) {
+                    # MariaDB installations without region data must reject the named zone before ALTER.
+                    assertThrows("DBI:MYSQL:SELECT-ERROR", "Unknown or incorrect time zone", \ds.execRaw(), (plan[0],));
+                    assertEq("datetime", ds.selectRow("select data_type from information_schema.columns "
+                        + "where table_schema = database() and table_name = %v and column_name = 'stamp'", name).data_type);
+                    break;
+                }
+                map ds.execRaw($1), plan;
+                assertEq("+00:00", ds.selectRow("select @@session.time_zone as tz").tz);
+                assertEq(target == "timestamp" ? sample.utc : "12:00",
+                    ds.selectRow("select time_format(stamp, '%H:%i') as value from " + name + " where stamp is not null").value);
             }
-            map ds.execRaw($1), live.getModifyColumnSql("stamp", field, True, options);
-            assertEq("+00:00", ds.selectRow("select @@session.time_zone as tz").tz);
-            assertEq(target == "timestamp" ? "16:00" : "12:00",
-                ds.selectRow("select time_format(stamp, '%H:%i') as value from " + name + " where stamp is not null").value);
         }
 %endif
     }

@@ -2339,7 +2339,12 @@ list<auto> sql = live_orders.getAlignSql(template_orders, opt);
     @endcode
 
     The keys identify the destination table and column, including their names after an alignment rename.
-    PostgreSQL (native and JDBC) embeds the zone in a @c USING expression. A plan for an empty column
+    Use UTC, an IANA region such as America/New_York, or an ISO offset from -13:59 to +14:00 in signed HH:MM
+    form. A positive offset is east of UTC: 12:00 at +05:00 is 07:00 UTC. Supply the option in the combined
+    creation options when aligning through Schema. PostgreSQL date and timestamp arrays follow the same rule.
+    For times without a calendar date, choose UTC or a fixed offset; a region alone cannot resolve DST.
+    For a PostgreSQL array of zoned times without dates, convert the elements explicitly before removing
+    their offsets. Native and JDBC PostgreSQL apply the explicit zone to the cast. A plan for an empty column
     rechecks for values under the table lock when executed. MariaDB gives its ALTER statement a local
     @c time_zone setting; named zones require the server's zone tables. Its session setting is preserved
     after the statement. A maintenance window must cover planning and execution when returning standalone
@@ -2347,7 +2352,7 @@ list<auto> sql = live_orders.getAlignSql(template_orders, opt);
 
     Oracle and Firebird cannot change these populated columns with an ordinary ALTER. MySQL lacks MariaDB's
     statement-scoped time-zone setting. On these drivers, a supplied zone for a populated column raises
-    @c TIMESTAMP-ZONE-ALIGNMENT-UNSUPPORTED; use an explicit column migration
+    @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED; use an explicit column migration
     (see @ref oracle_timestamp_migration for Oracle). The SQL Server drivers also refuse recognized
     @c datetimeoffset transitions. SQL Server @c timestamp is a row version. SQLite has no native zoned
     timestamp type.
@@ -10348,6 +10353,8 @@ list l = col.getModifySql(t, newcol);
             @param opt column modification options (if supported by the underlying driver)
 
             @return a list of sql strings that can be used to modify the column to the new definition; if the column definitions are identical then an empty list is returned
+            @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
+            @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
          */
         list<auto> getModifySql(AbstractTable t, AbstractColumn c, *hash<auto> opt) {
             checkTimestampAlignment(t, c, opt, t.getName());
@@ -10355,10 +10362,15 @@ list l = col.getModifySql(t, newcol);
         }
 
         #! Checks the live source before a rename, returning the generator to run under the final DDL names
-        code<list<auto>()> prepareTimestampAlignment(AbstractTable t, AbstractColumn target, *hash<auto> opt,
+        /** @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR a populated conversion requires a valid explicit zone
+            @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a populated conversion requires a manual migration
+        */
+        code<list<auto>(AbstractTable, AbstractColumn)> prepareTimestampAlignment(AbstractTable t, AbstractColumn target, *hash<auto> opt,
                 string target_table) {
             checkTimestampAlignment(t, target, opt, target_table);
-            return list<auto> sub () { return getCheckedModifySql(t, target, opt); };
+            return list<auto> sub (AbstractTable table, AbstractColumn current) {
+                return current.getCheckedModifySql(table, target, opt);
+            };
         }
 
         #! Whether the native type represents a timestamp with a zone; NOTHING for other types
@@ -10367,7 +10379,7 @@ list l = col.getModifySql(t, newcol);
         }
 
         #! Whether the driver can embed the chosen zone in the column's ALTER statement
-        private bool supportsTimestampSourceZone(AbstractTable t) {
+        private bool supportsTimestampSourceZone(AbstractTable t, string zone) {
             return False;
         }
 
@@ -10385,11 +10397,13 @@ list l = col.getModifySql(t, newcol);
             }
             auto zone = opt.timestamp_source_zones{target_table}{target.name};
             if (exists zone) {
-                if (zone.typeCode() != NT_STRING || zone !~ /\S/) {
-                    throw "TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.%s requires a nonempty source zone",
+                if (zone.typeCode() != NT_STRING || (zone != "UTC"
+                        && zone !~ /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-][A-Za-z0-9_+-]*)+\z/
+                        && zone !~ /^([+-](0[0-9]|1[0-3]):[0-5][0-9]|\+14:00)\z/)) {
+                    throw "TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.%s requires a nonempty source zone (UTC, an IANA region, or a signed HH:MM offset)",
                         target_table, target.name);
                 }
-                if (supportsTimestampSourceZone(t)) {
+                if (supportsTimestampSourceZone(t, zone)) {
                     return;
                 }
             }
@@ -10398,7 +10412,7 @@ list l = col.getModifySql(t, newcol);
             }
             int rows = countTimestampValues(t);
             if (rows) {
-                throw exists zone ? "TIMESTAMP-ZONE-ALIGNMENT-UNSUPPORTED" : "TIMESTAMP-ZONE-ALIGNMENT-ERROR",
+                throw exists zone ? "TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED" : "TIMESTAMP-ZONE-ALIGNMENT-ERROR",
                     sprintf("%s.%s has %d non-NULL timestamp row(s); %s", t.getName(), name, rows,
                         exists zone ? "this driver requires an explicit column migration; see the SqlUtil timestamp migration guide"
                             : "set timestamp_source_zones for this table and column or migrate the values explicitly");

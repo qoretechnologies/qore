@@ -162,14 +162,12 @@ class TestRunIsolationTest inherits QUnit::Test {
             assertTrue(desc.val(), "an error is raised");
             assertEq(-1, desc.find(pw), desc);
         }
-        string desc;
-        try {
-            OracleRunSchema::getConnectionString("oracle:user/" + pw + "@db%host:12x", "x");
-        } catch (hash<ExceptionInfo> ex) {
-            desc = ex.err + ": " + ex.desc;
-        }
-        assertTrue(desc.val(), "an error is raised");
-        assertEq(-1, desc.find(pw), desc);
+        *string admin = ENV.QORE_DB_CONNSTR_ORACLE_SYS;
+        on_exit ENV.QORE_DB_CONNSTR_ORACLE_SYS = admin;
+        remove ENV.QORE_DB_CONNSTR_ORACLE_SYS;
+        string oracle = "oracle:user/" + pw + "@db%host:12x";
+        assertThrows("DATASOURCE-PARSE-ERROR", "port", \OracleRunSchema::getConnectionString(), (oracle, "x"));
+        assertEq(-1, TestRun::maskSecrets("error in " + at, (at, NOTHING)).find(pw));
     }
 
     private lockName() {

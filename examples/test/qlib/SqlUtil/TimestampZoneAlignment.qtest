@@ -11,6 +11,18 @@
 %endtry
 %exec-class TimestampZoneAlignment
 
+class PopulationCountDatasource inherits Datasource {
+    public { int counts = 0; }
+    constructor(string url) : Datasource(url) {
+    }
+    auto selectRow(string sql, ...) {
+        if (sql == "select count(%s) n from %s" && argv[0] == "stamp") {
+            ++counts;
+        }
+        return Datasource::vselectRow(sql, argv);
+    }
+}
+
 class TimestampZoneAlignment inherits QUnit::Test {
     constructor() : Test("TimestampZoneAlignment", "1.0", \ARGV) {
         addTestCase("populated timestamp alignment requires a zone for this table and column", \refusal());
@@ -20,6 +32,9 @@ class TimestampZoneAlignment inherits QUnit::Test {
         addTestCase("schema alignment refuses before any DDL callback, including on rename", \schemaPlan());
         addTestCase("direct column modification requires the same qualified zone", \directModify());
         addTestCase("filtered rows cannot be treated as an empty timestamp column", \filteredRows());
+        addTestCase("ISO offsets have the same meaning for both timestamp directions", \offsets());
+        addTestCase("date, time and timestamp arrays keep their explicit zone", \otherTypes());
+        addTestCase("schema preflight reads the column population once", \oneCount());
         set_return_value(main());
     }
 
@@ -119,6 +134,76 @@ class TimestampZoneAlignment inherits QUnit::Test {
             assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tz_filtered.*stamp.*1", \plan(),
                 (ds, "tz_filtered", "timestamptz"));
         }
+    }
+
+    private offsets() {
+        Datasource ds = fixture("tz_offsets");
+        on_exit ds.rollback();
+        ds.exec("insert into tz_offsets values (timestamp '2026-07-14 12:00')");
+        foreach hash<auto> sample in (({"zone": "+05:00", "utc": "07:00"}, {"zone": "-04:00", "utc": "16:00"})) {
+            hash<auto> opt = {"timestamp_source_zones": {"tz_offsets": {"stamp": sample.zone}}};
+            map ds.execRaw($1), plan(ds, "tz_offsets", "timestamptz", opt);
+            assertEq(sample.utc, ds.selectRow("select to_char(stamp at time zone 'UTC', 'HH24:MI') v from tz_offsets").v);
+            map ds.execRaw($1), plan(ds, "tz_offsets", "timestamp", opt);
+            assertEq("12:00", ds.selectRow("select to_char(stamp, 'HH24:MI') v from tz_offsets").v);
+        }
+        foreach string invalid in (("+05:99", "-14:30", "5 hours", "Mars/../GMT", "PST8PDT")) {
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", \plan(), (ds, "tz_offsets", "timestamptz",
+                {"timestamp_source_zones": {"tz_offsets": {"stamp": invalid}}}));
+        }
+    }
+
+    private otherTypes() {
+        Datasource ds = fixture("tz_other");
+        on_exit ds.rollback();
+        ds.exec("alter table tz_other add d date, add t time, add a timestamp[], add ta timetz[]");
+        ds.exec("insert into tz_other(d,t,a,ta) values (date '2026-07-14',time '12:00', "
+            + "'[0:1]={\"2026-07-14 12:00:00.123456\",NULL}'::timestamp[], array[time with time zone '07:00+00'])");
+        PgsqlTable original(ds, "tz_other");
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "tz_other.*t.*1 non-NULL",
+            \original.getModifyColumnSql(), ("t", {"native_type": "timetz"}, True,
+                {"timestamp_source_zones": {"tz_other": {"t": "America/New_York"}}}));
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "tz_other.*ta.*1 non-NULL",
+            \original.getModifyColumnSql(), ("ta", {"native_type": "time[]"}, True,
+                {"timestamp_source_zones": {"tz_other": {"ta": "+05:00"}}}));
+        foreach hash<auto> sample in (({"col": "d", "target": "timestamptz"}, {"col": "t", "target": "timetz"},
+                {"col": "a", "target": "timestamptz[]"})) {
+            PgsqlTable live(ds, "tz_other");
+            hash<auto> target = {"native_type": sample.target};
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tz_other.*1 non-NULL", \live.getModifyColumnSql(),
+                (sample.col, target));
+            hash<auto> options = {"timestamp_source_zones": {"tz_other": {sample.col: "+05:00"}}};
+            map ds.execRaw($1), live.getModifyColumnSql(sample.col, target, True, options);
+        }
+        hash<auto> v = ds.selectRow("select d = timestamptz '2026-07-13 19:00+00' as d, "
+            + "t = timetz '12:00+05' as t, a[0] = timestamptz '2026-07-14 07:00:00.123456+00' as a, "
+            + "array_dims(a) as dims, a[1] is null as nil, current_setting('TimeZone') as zone from tz_other");
+        assertEq({"d": True, "t": True, "a": True, "dims": "[0:1]", "nil": True, "zone": "UTC"}, v);
+        ds.exec("update tz_other set t = timetz '07:00+00'");
+        foreach hash<auto> sample in (({"col": "d", "target": "date"}, {"col": "t", "target": "time"},
+                {"col": "a", "target": "timestamp[]"})) {
+            PgsqlTable live(ds, "tz_other");
+            hash<auto> target = {"native_type": sample.target};
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", \live.getModifyColumnSql(), (sample.col, target));
+            hash<auto> options = {"timestamp_source_zones": {"tz_other": {sample.col: "+05:00"}}};
+            map ds.execRaw($1), live.getModifyColumnSql(sample.col, target, True, options);
+        }
+        assertEq({"d": True, "t": True, "a": True, "dims": "[0:1]", "nil": True, "zone": "UTC"},
+            ds.selectRow("select d = date '2026-07-14' as d, t = time '12:00' as t, "
+                + "a[0] = timestamp '2026-07-14 12:00:00.123456' as a, array_dims(a) as dims, a[1] is null as nil, "
+                + "current_setting('TimeZone') as zone from tz_other"));
+
+    }
+
+    private oneCount() {
+        Datasource ds = fixture("tz_once");
+        on_exit ds.rollback();
+        PopulationCountDatasource recording(ENV.QORE_DB_CONNSTR_PGSQL);
+        on_exit recording.rollback();
+        PgsqlDatabase db(recording);
+        list<auto> sql = db.getAlignSql({"tables": {"tz_once": {"columns": {"stamp": {"native_type": "timestamptz"}}}}});
+        assertTrue(!!sql);
+        assertEq(1, recording.counts);
     }
 
     private savedPlan() {

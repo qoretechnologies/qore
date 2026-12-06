@@ -87,6 +87,11 @@ module OracleSqlUtil {
 ALTER TABLE orders ADD (placed_at_z TIMESTAMP(6) WITH TIME ZONE);
 UPDATE orders SET placed_at_z = FROM_TZ(placed_at, 'America/New_York');
     @endcode
+    A local time in a spring-forward gap has no instant. For example, 02:30 on 8 March 2026 in New York
+    can raise @c ORA-01878. Reconcile such rows with the source record before bulk conversion. If the record
+    supplies an actual offset, convert that row with @c FROM_TZ(placed_at,'-05:00') using its verified offset;
+    otherwise leave it unresolved for correction. An overlap likewise needs the recorded offset to distinguish
+    the two possible instants.
     To materialize wall time in the opposite direction, use a plain timestamp shadow column:
     @code{.sql}
 UPDATE orders SET placed_at_plain = CAST((placed_at_z AT TIME ZONE 'America/New_York') AS TIMESTAMP(6));

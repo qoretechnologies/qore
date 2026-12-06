@@ -665,7 +665,7 @@ public namespace MysqlSqlUtil {
     public class MysqlColumn inherits SqlUtil::AbstractColumn {
 
         #! MariaDB supports a time zone local to one ALTER statement
-        private bool supportsTimestampSourceZone(AbstractTable t) {
+        private bool supportsTimestampSourceZone(AbstractTable t, string zone) {
             return t.getDatasource().selectRow("select version() as server_version").server_version =~ /MariaDB/i;
         }
 
@@ -779,8 +779,8 @@ list<auto> l = col.getModifySql(t, newcol);
             string alter = sprintf("alter table %s modify %s", t.getSqlName(), ntd);
             if (changesTimestampZone(c)) {
                 *string zone = opt.timestamp_source_zones{t.getName()}{c.name};
-                if (exists zone && supportsTimestampSourceZone(t)) {
-                    alter = sprintf("set statement time_zone=%s for %s", t.getSqlValue(zone), alter);
+                if (exists zone && supportsTimestampSourceZone(t, zone)) {
+                    alter = sprintf("set statement time_zone=%s for %s", t.getSqlValue(zone == "UTC" ? "+00:00" : zone), alter);
                 }
             }
             return alter;

@@ -46,9 +46,21 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
             hash<auto> field = {"native_type": change.type};
             string reason = sprintf("%s.*%s.*1 non-NULL", name, change.col);
             assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", reason, \live.getModifyColumnSql(), (change.col, field));
-            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-UNSUPPORTED", reason, \live.getModifyColumnSql(),
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", reason, \live.getModifyColumnSql(),
                 (change.col, field, True, {"timestamp_source_zones": {name: {change.col: "America/New_York"}}}));
         }
+        # A regional spring-forward gap needs the recorded offset, as in the staged migration guide.
+        ds.execRaw("update " + name + " set plain = timestamp '2026-03-08 02:30:00'");
+        *string gap_error;
+        try {
+            ds.execRaw("update " + name + " set aware = from_tz(plain, 'America/New_York')");
+        } catch (hash<ExceptionInfo> ex) {
+            gap_error = ex.desc;
+        }
+        assertRegex("ORA-01878", gap_error ?? "");
+        ds.execRaw("update " + name + " set aware = from_tz(plain, '-05:00')");
+        assertEq("2026-03-08 07:30", ds.selectRow("select to_char(sys_extract_utc(aware), "
+            + "'YYYY-MM-DD HH24:MI') utc_time from " + name).utc_time);
         ds.execRaw("delete from " + name);
         ds.commit();
         map ds.execRaw($1), live.getModifyColumnSql("plain", {"native_type": "timestamp(6) with time zone"});

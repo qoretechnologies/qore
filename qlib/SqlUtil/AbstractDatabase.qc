@@ -478,6 +478,8 @@ list l = db.getAlignSql(schema_hash);
         @throw FOREIGN-CONSTRAINT-ERROR a foreign constraint of a table description references columns of another
         table of the schema that are a unique key of the table in the database, but not in its description, so that
         it would not reference a unique key; raised before any SQL
+        @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
+        @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
     */
     list<auto> getAlignSql(hash schema_hash, *hash<auto> opt, *Tables table_cache) {
         validateOptionsIntern("SCHEMA-DESCRIPTION-ERROR", getSchemaDescriptionOptions(), \schema_hash);
@@ -517,6 +519,8 @@ list l = db.getAlignSql(schema_hash);
 
         # create template tables; every section of a schema description is optional; no SQL is run before the
         # foreign constraints of the templates are checked below
+        AbstractDatabase::checkDriverOptions(\schema_hash.tables, drv);
+        hash<string, code<list<auto>()>> prepared_tables;
         if (schema_hash.tables) {
             table_cache.populate(ds, schema_hash.tables, copt);
             *hash<string, bool> renamed = map {$1: True}, keys table_renames;
@@ -529,7 +533,11 @@ list l = db.getAlignSql(schema_hash);
                 *AbstractTable current = exists table_renames{dest} ? table_renames{dest}.getTable()
                     : (opt.db_table_cache.hasKey(dest) ? opt.db_table_cache{dest} : NOTHING);
                 if (current) {
-                    current.prepareTimestampAlignments(target, opt + schema_hash.tables{dest}.rename);
+                    *code<list<auto>()> prepared = current.prepareSchemaTableAlignment(target,
+                        opt + schema_hash.tables{dest}.rename + {"table_cache": table_cache});
+                    if (prepared) {
+                        prepared_tables{dest} = prepared;
+                    }
                 }
             }
         }
@@ -597,7 +605,6 @@ list l = db.getAlignSql(schema_hash);
         }
 
         # now process DB tables
-        AbstractDatabase::checkDriverOptions(\schema_hash.tables, drv);
         foreach string name in (schema_hash.tables.keyIterator()) {
             #printf("processing table %y\n", name);
             AbstractTable t;
@@ -609,7 +616,8 @@ list l = db.getAlignSql(schema_hash);
                 opt.db_table_cache.add(name, t);
             }
 
-            tl = t.getAlignSql(table_cache{name}, opt + schema_hash.tables{name}.rename + ("table_cache": table_cache));
+            tl = prepared_tables{name} ? prepared_tables{name}()
+                : t.getAlignSql(table_cache{name}, opt + schema_hash.tables{name}.rename + {"table_cache": table_cache});
             if (tl)
                 l += tl;
             opt.foreign_constraint_alignment.tableAligned(name);
