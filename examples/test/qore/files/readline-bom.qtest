@@ -51,6 +51,9 @@ class ReadLineBomTest inherits QUnit::Test {
         addTestCase("a new encoding or descriptor drops the byte order", \reset());
         addTestCase("files without text after the mark", \shortFiles());
         addTestCase("a mark after the start is a character", \notAtStart());
+        addTestCase("files without a mark", \noMark());
+        addTestCase("every byte is reported read once", \readEvents());
+        addTestCase("the mark is part of the data of a pipe", \pipeData());
         set_return_value(main());
     }
 
@@ -191,7 +194,9 @@ class ReadLineBomTest inherits QUnit::Test {
             f.open2(path, O_RDONLY, 0, c[0]);
             assertEq("AB", convert_encoding(f.readLine(False), "UTF-8"), label + ": reopened");
             f.open2(be_path, O_RDONLY, 0, c[0]);
-            assertEq(c[0], f.readLine(False).encoding(), label + ": a new file without a mark");
+            line = f.readLine(False);
+            assertEq(c[0], line.encoding(), label + ": a new file without a mark");
+            assertEq("AB", convert_encoding(line, "UTF-8"), label + ": a new file without a mark");
             assertEq("çd", convert_encoding(f.readLine(False), "UTF-8"), label + ": a new file without a mark");
         }
     }
@@ -213,9 +218,93 @@ class ReadLineBomTest inherits QUnit::Test {
             f.open2(writeFile(binary()), O_RDONLY, 0, c[0]);
             assertEq(NOTHING, f.readLine(), label + ": empty file");
             # a part of a mark is no mark: it is a character cut off by the end of the file
-            f.open2(writeFile(c[1].substr(0, 1)), O_RDONLY, 0, c[0]);
-            assertThrows("INVALID-ENCODING", \f.readLine(), NOTHING, label + ": a part of the mark");
+            for (int i = 1; i < c[1].size(); ++i) {
+                f.open2(writeFile(c[1].substr(0, i)), O_RDONLY, 0, c[0]);
+                assertThrows("INVALID-ENCODING", \f.readLine(), NOTHING,
+                    sprintf("%s: %d bytes of the mark", label, i));
+            }
         }
+    }
+
+    noMark() {
+        # the byte order of the encoding, and big-endian for the generic encodings; the bytes read ahead to look for
+        # a mark are part of the first line
+        foreach list<auto> c in (("UTF-16", "UTF-16BE"), ("UTF-16LE", "UTF-16LE"), ("UTF-16BE", "UTF-16BE"),
+                ("UTF-32", "UTF-32BE"), ("UTF-32LE", "UTF-32LE"), ("UTF-32BE", "UTF-32BE")) {
+            string path = writeFile(binary(convert_encoding(Text, c[1])));
+            foreach bool incl_eol in ((False, True)) {
+                File f();
+                f.open2(path, O_RDONLY, 0, c[0]);
+                assertEq(incl_eol ? LinesEol : Lines, readLines(f, c[0], incl_eol, NOTHING, c[0]),
+                    sprintf("%s file without a mark (include_eol: %y)", c[0], incl_eol));
+            }
+        }
+    }
+
+    readEvents() {
+        # no lone carriage return: the look-ahead for a line feed after one is reported read again (a separate issue)
+        string text = "AB\nçd\r\n€\nz";
+        foreach list<auto> c in (BomCases) {
+            # without a mark, text in the default byte order of the encoding: big-endian for the generic encodings
+            string form = c[0] == "UTF-16" ? "UTF-16BE" : (c[0] == "UTF-32" ? "UTF-32BE" : c[0]);
+            foreach binary data in ((caseData(c, text), binary(convert_encoding(text, form)))) {
+                string label = sprintf("%s file of %d bytes%s", c[0], data.size(),
+                    data.substr(0, c[1].size()) == c[1] ? " with a mark" : "");
+                File f();
+                f.open2(writeFile(data), O_RDONLY, 0, c[0]);
+                Queue q();
+                f.setEventQueue(q);
+                while (exists f.readLine()) {
+                }
+                f.close();
+                int bytes = 0;
+                while (q.size()) {
+                    hash<auto> e = q.get();
+                    if (e.event == EVENT_DATA_READ) {
+                        bytes += e.read;
+                    }
+                }
+                assertEq(data.size(), bytes, label + ": bytes reported read");
+            }
+        }
+    }
+
+    pipeData() {
+        if (Platform.Windows) {
+            testSkip("no named pipes on Windows");
+        }
+        string path = tmp.path + DirSep + "pipe";
+        if (mkfifo(path)) {
+            testSkip("mkfifo(): " + strerror());
+        }
+        binary data = <feff> + binary(convert_encoding("AB\nz", "UTF-16BE"));
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                File w();
+                w.open2(path, O_WRONLY);
+                w.write(data);
+                w.close();
+            } catch (hash<ExceptionInfo> ex) {
+                # the reader failed and opened the pipe only to end the writer's open
+            }
+        }();
+        bool opened;
+        on_exit {
+            # the writer's open waits for a reader
+            if (!opened) {
+                File u();
+                u.open2(path, O_RDONLY | O_NONBLOCK);
+                u.close();
+            }
+            done.waitForZero();
+        }
+        File f();
+        f.open2(path, O_RDONLY, 0, "UTF-16BE");
+        opened = True;
+        list<string> lines = readLines(f, "UTF-16BE", False, NOTHING, "pipe");
+        assertEq(("﻿AB", "z"), lines, "the mark at the start of the data of a pipe is part of the first line");
     }
 
     notAtStart() {

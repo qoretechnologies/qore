@@ -1732,9 +1732,10 @@ struct qore_qf_private {
     /** A line read at the start of a file in a Unicode encoding (UTF-16, UTF-32, ...) reads a byte order mark there,
         which is not part of the line; in an encoding without a byte order (\c "UTF-16", \c "UTF-32"), the mark gives
         the byte order of the line and of the lines read after it, as with File::read() and StreamReader::readLine()
-        (qore#8689).  The start of the file is where a file that can be positioned is at offset 0.
+        (qore#8689).  The start of the file is offset 0 of a regular file; the mark is not looked for in the data of a
+        pipe, a socket or a device.
 
-        @param xsink for the exception raised when the read of the start of the file is cancelled; may be nullptr
+        @param xsink for the exception raised when the read of the mark is cancelled; may be nullptr
 
         @return the encoding, or nullptr if an exception was raised
     */
@@ -1743,31 +1744,68 @@ struct qore_qf_private {
         if (!max_bom || lseek(fd, 0, SEEK_CUR) != 0) {
             return line_bom_enc ? line_bom_enc : charset;
         }
+        struct stat sbuf;
+        if (fstat(fd, &sbuf) || !S_ISREG(sbuf.st_mode)) {
+            return line_bom_enc ? line_bom_enc : charset;
+        }
         // the start of the file gives the byte order of the lines read in it
         line_bom_enc = nullptr;
         assert(max_bom <= 4);
         char buf[4];
-        size_t len = 0;
-        while (len < max_bom) {
-            ssize_t rc = read(buf + len, max_bom - len, xsink);
+        size_t len = peekStart(buf, max_bom);
+        size_t bom_len = 0;
+        const QoreEncoding* bom_enc = q_get_start_bom(charset, buf, len, bom_len);
+        if (!bom_enc) {
+            return charset;
+        }
+        // the mark is read as the first bytes of the line are (with their read events), and is not part of the line
+        char mark[4];
+        size_t read_len = 0;
+        while (read_len < bom_len) {
+            ssize_t rc = read(mark + read_len, bom_len - read_len, xsink);
             if (rc <= 0) {
                 if (xsink && *xsink) {
                     return nullptr;
                 }
+                // the file was truncated meanwhile: the bytes read are the line
+                lseek(fd, 0, SEEK_SET);
+                return charset;
+            }
+            read_len += rc;
+        }
+        if (bom_enc != charset) {
+            line_bom_enc = bom_enc;
+        }
+        return bom_enc;
+    }
+
+    //! copies up to \a size bytes from the start of a regular file to \a buf without reading them; the lock must be
+    //! held
+    /** The position of the file does not change, and no read event is raised
+
+        @return the number of bytes copied; 0 at the end of the file or for an error
+    */
+    DLLLOCAL size_t peekStart(char* buf, size_t size) const {
+        size_t len = 0;
+        while (len < size) {
+#ifdef _Q_WINDOWS
+            // the file is at offset 0 (see getLineEncoding()); it is returned there below
+            ssize_t rc = ::read(fd, buf + len, size - len);
+#else
+            ssize_t rc = ::pread(fd, buf + len, size - len, static_cast<off_t>(len));
+#endif
+            if (rc < 0 && errno == EINTR) {
+                continue;
+            }
+            if (rc <= 0) {
                 break;
             }
             len += rc;
         }
-        size_t bom_len = 0;
-        const QoreEncoding* bom_enc = q_get_start_bom(charset, buf, len, bom_len);
-        // the bytes after the mark are part of the line
-        if (len > bom_len) {
-            lseek(fd, -static_cast<off_t>(len - bom_len), SEEK_CUR);
-        }
-        if (bom_enc && bom_enc != charset) {
-            line_bom_enc = bom_enc;
-        }
-        return line_bom_enc ? line_bom_enc : charset;
+#ifdef _Q_WINDOWS
+        lseek(fd, 0, SEEK_SET);
+#endif
+        return len;
     }
 
     //! reads one character of text in a stateful encoding; the lock must be held

@@ -894,9 +894,10 @@ while (exists (*string line = f.readLine(False))) {
     encoding without a byte order (\c "UTF-16", \c "UTF-32"), the mark gives the byte order of the lines read, which
     are tagged with the encoding of that byte order (ex: \c "UTF-16LE"), as with ReadOnlyFile::read() and
     @ref Qore::StreamReader::readLine() "StreamReader::readLine()"; this byte order applies to the lines read after
-    it, also after the position in the file is changed, until the file is opened again or its
-    @ref character_encoding "character encoding" is set.  The start of the file is where a file whose position can be
-    set is at offset 0; a byte order mark at the start of the data of a pipe or a terminal is not recognized
+    it, also after the position in the file is changed, until the file is opened again, closed or redirected (see
+    File::redirect()) or its @ref character_encoding "character encoding" is set.  The start of the file is offset 0
+    of a regular file; a byte order mark at the start of the data of a pipe, a socket or a device is part of the
+    line read.  Other reads of text (ReadOnlyFile::read(), ReadOnlyFile::getchar()) do not use this byte order
 
     @see
     - @ref Qore::FileLineIterator
