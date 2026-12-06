@@ -28,7 +28,11 @@ class DestructorMemberOrderTest inherits QUnit::Test {
             + "held-call: held\n"
             + "held-after: events=destructor held,sentinel held same_tid=True\n"
             + "xthread: events=destructor xthread,sentinel xthread same_tid=True\n"
-            + "internal: events=destructor internal,sentinel internal,internal-sentinel internal same_tid=True\n";
+            + "internal: events=destructor internal,sentinel internal,internal-sentinel internal same_tid=True\n"
+            + "exc-delete-in-dtor: events=sentinel del-in-dtor,destructor del-in-dtor same_tid=True\n"
+            + "exc-shared-before: events=destructor shared same_tid=True\n"
+            + "exc-shared-after: events=sentinel shared same_tid=True\n"
+            + "exc-obj-cycle: count=2 sorted=destructor A,destructor B same_tid=True\n";
 
         const ExpectedJni =
             "jni-ok: hashCode_is_int=True\n"
@@ -38,7 +42,8 @@ class DestructorMemberOrderTest inherits QUnit::Test {
             + "held-before: events= same_tid=True\n"
             + "held-call: held\n"
             + "held-after: events=destructor held,sentinel held same_tid=True\n"
-            + "xthread: events=destructor xthread,sentinel xthread same_tid=True\n";
+            + "xthread: events=destructor xthread,sentinel xthread same_tid=True\n"
+            + "internal: events=destructor internal,sentinel internal,internal-sentinel internal same_tid=True\n";
     }
 
     private {

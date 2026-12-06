@@ -127,8 +127,11 @@ h = NOTHING;
 report("held-after", main_tid);
 
 # 5. Cross-thread drop of last strong holder: destructor() and sentinel run on the dropping thread
+# xh is declared outside the inner block and moved with `remove xh` after `s` leaves scope, so the worker holds the
+# only remaining strong reference when it drops wh = NOTHING (no race with main leaving scope).
 {
     Queue q();
+    Counter worker_dropped(1);
     Counter done(1);
     int worker_tid = -1;
     background sub () {
@@ -136,12 +139,16 @@ report("held-after", main_tid);
         worker_tid = gettid();
         *code wh = q.get(30s);
         wh = NOTHING;
+        worker_dropped.dec();
     }();
+    *code xh;
     {
         Svc s("xthread");
-        *code xh = s.aliasCb();
-        q.push(xh);
+        xh = s.aliasCb();
     }
+    q.push(remove xh);
+    # Hold main until after the worker has dropped its reference, proving main holds no reference.
+    worker_dropped.waitForZero(30s);
     done.waitForZero(30s);
     if (worker_tid == main_tid) {
         printf("xthread: ERROR worker_tid == main_tid\n");
@@ -155,3 +162,88 @@ report("held-after", main_tid);
     Svc s("internal", True);
 }
 report("internal", main_tid);
+
+# 7. Documented exception 1: enclosing destructor() explicitly deletes its member -> member destructor runs inside it
+class DeleteInDtorSvc {
+    private {
+        *Sentinel s;
+    }
+
+    constructor(string n) {
+        s = new Sentinel("sentinel " + n);
+    }
+
+    destructor() {
+        delete s;
+        Log::record("destructor del-in-dtor");
+    }
+}
+
+{
+    DeleteInDtorSvc d("del-in-dtor");
+}
+report("exc-delete-in-dtor", main_tid);
+
+# 8. Documented exception 2: member also held elsewhere is only released, not destroyed, when enclosing object dies
+class SharedMemberSvc {
+    private {
+        Sentinel s;
+        string name;
+    }
+
+    constructor(string n, Sentinel ext) {
+        name = n;
+        s = ext;
+    }
+
+    destructor() {
+        Log::record("destructor " + name);
+    }
+}
+
+{
+    *Sentinel ext = new Sentinel("sentinel shared");
+    {
+        SharedMemberSvc sh("shared", ext);
+    }
+    report("exc-shared-before", main_tid);
+    ext = NOTHING;
+    report("exc-shared-after", main_tid);
+}
+
+# 9. Documented exception 3: object<->object member cycle collected at scope exit (one destructor runs before the other)
+class CycleNode {
+    public {
+        string name;
+        *CycleNode peer;
+    }
+
+    constructor(string n) {
+        name = n;
+    }
+
+    destructor() {
+        Log::record("destructor " + name);
+    }
+}
+
+{
+    CycleNode a("A");
+    CycleNode b("B");
+    a.peer = b;
+    b.peer = a;
+}
+{
+    hash<auto> r = Log::take();
+    list<string> sorted = sort(r.events);
+    bool same_tid = True;
+    foreach int t in (r.tids) {
+        if (t != main_tid) {
+            same_tid = False;
+            break;
+        }
+    }
+    # Both destructors ran on main_tid; since A is B's member and B is A's member, whichever ran first necessarily
+    # ran before the other's destructor.
+    printf("exc-obj-cycle: count=%d sorted=%s same_tid=%y\n", r.events.size(), sorted.join(","), same_tid);
+}
