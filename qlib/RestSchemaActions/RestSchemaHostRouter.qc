@@ -262,8 +262,9 @@ public class RestSchemaHostRouter {
                 "host outside the declared suffixes is refused rather than tried", src.name, info.host,
                 src.allowed_host_suffixes);
         }
-        return sprintf("%s://%s%s%s", src.scheme.lwr(), info.host, info.port ? ":" + info.port : "",
-            info.path ?? "");
+        # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+        return sprintf("%s://%s%s%s", src.scheme.lwr(), format_url_host(info.host),
+            info.port ? ":" + info.port : "", info.path ?? "");
     }
 
     #! Returns @ref True if the host equals one of the suffixes or is a subdomain of one
@@ -288,7 +289,7 @@ public class RestSchemaHostRouter {
             if (h == s) {
                 return True;
             }
-            if (h.size() > s.size() && h.substr(h.size() - s.size() - 1) == "." + s) {
+            if (h.length() > s.length() && h.substr(h.length() - s.length() - 1) == "." + s) {
                 return True;
             }
         }

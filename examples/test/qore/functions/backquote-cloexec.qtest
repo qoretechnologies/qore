@@ -1,0 +1,157 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - close-on-exec pipes of commands started with posix_spawn() and pipe2() or its fallback
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class BackquoteCloexecTest
+
+#! the pipe of the output of a command run by backquote() is not inherited by other processes (qore#8641)
+/** A process that another thread starts while backquote() has the pipe of its command's output open must not inherit
+    the pipe: if it did, backquote() would not see the end of the output until that process ended.  The test holds a
+    backquote() after it created its pipe and before it started its command (dbg_backquote_hold(), debug builds),
+    starts a long-running process from another thread meanwhile, checks that the process holds no end of the pipe,
+    and then lets backquote() finish while the process still runs.
+*/
+class BackquoteCloexecTest inherits QUnit::Test {
+    constructor() : Test("BackquoteCloexecTest", "1.0") {
+        addTestCase("the ends of the pipe are close-on-exec", \pipeFlags());
+        addTestCase("the ends of the pipe are close-on-exec without pipe2()", \pipeFlagsFallback());
+        addTestCase("a process started meanwhile does not inherit the pipe", \concurrentProcess());
+        addTestCase("a file redirected to another file stays close-on-exec", \redirectedFile());
+        set_return_value(main());
+    }
+
+    #! the ends of the pipe of a held backquote() are close-on-exec
+    pipeFlags() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the pipe is checked through the debug hooks");
+        }
+        checkPipeFlags();
+    }
+
+    #! the ends of the pipe are close-on-exec where the system has no pipe2() (as macOS before 27): the pipe is created
+    #! as there (dbg_pipe2_fallback(), debug builds)
+    pipeFlagsFallback() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the fallback is forced and the pipe is checked through the debug hooks");
+        }
+        bool prev = call_function("dbg_pipe2_fallback", True);
+        on_exit call_function("dbg_pipe2_fallback", prev);
+        checkPipeFlags();
+    }
+
+    #! checks the flags of the ends of the pipe of a held backquote()
+    private checkPipeFlags() {
+        Queue q = startHeld("echo held");
+        hash<auto> pipe = call_function("dbg_backquote_wait_held");
+        on_error call_function("dbg_backquote_release");
+        assertEq((True, True), pipe.cloexec, "both ends of the pipe are close-on-exec");
+        call_function("dbg_backquote_release");
+        assertEq("held\n", q.get(), "the command's output");
+    }
+
+    #! a process started by another thread while the pipe exists holds no end of it, and backquote() returns while
+    #! that process still runs
+    concurrentProcess() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the pipe is held through the debug hooks");
+        }
+        Queue q = startHeld("echo first");
+        hash<auto> pipe = call_function("dbg_backquote_wait_held");
+        bool released = False;
+        on_exit if (!released) {
+            call_function("dbg_backquote_release");
+        }
+        # a long-running process started by this thread while the other thread's pipe exists
+        string pid = trim(backquote("sleep 600 </dev/null >/dev/null 2>&1 & echo $!"));
+        assertRegex("^[0-9]+$", pid, "the process is started");
+        bool killed = False;
+        code kill_it = sub () {
+            if (!killed) {
+                system("kill -9 " + pid + " 2>/dev/null");
+                killed = True;
+            }
+        };
+        on_exit kill_it();
+        bool inherited = !pipe.cloexec[0] || !pipe.cloexec[1];
+        if (is_dir("/proc/" + pid + "/fd")) {
+            # Linux: the descriptors of the process name the pipes they refer to
+            list<string> held = ();
+            foreach string fd in (glob("/proc/" + pid + "/fd/*")) {
+                try {
+                    if (readlink(fd) == sprintf("pipe:[%d]", pipe.ino)) {
+                        held += basename(fd);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    # a descriptor closed meanwhile
+                }
+            }
+            assertEq((), held, "the process holds no end of the pipe");
+            inherited = inherited || held;
+        }
+        assertFalse(inherited, "the process does not inherit the pipe");
+        if (inherited) {
+            # the command could not end while the process runs: it is ended first, so that the test does not hang
+            kill_it();
+        }
+        released = True;
+        call_function("dbg_backquote_release");
+        assertEq("first\n", q.get(), "backquote() returns while the other process runs");
+        assertFalse(killed, "the other process was still running");
+    }
+
+    #! the descriptor of a File redirected to another file with File::redirect() is not inherited by a process that
+    #! the process starts: dup2() clears the close-on-exec flag, which the redirect sets again (qore#8641)
+    redirectedFile() {
+        if (!is_dir("/proc/self/fd")) {
+            testSkip("the descriptors of a process are listed in /proc on Linux only");
+        }
+        string dir = make_tmp_dir("qore-backquote-cloexec-");
+        on_exit remove_tree(dir);
+        string a_path = dir + DirSep + "a.txt";
+        string b_path = dir + DirSep + "b.txt";
+        File a();
+        a.open2(a_path, O_CREAT | O_WRONLY | O_TRUNC);
+        File b();
+        b.open2(b_path, O_CREAT | O_WRONLY | O_TRUNC);
+        # the files' own descriptors are close-on-exec: neither is inherited
+        assertEq((), inheritedPaths(dir), "the files are not inherited");
+        a.redirect(b);
+        assertEq((), inheritedPaths(dir), "the file redirected to another file is not inherited");
+    }
+
+    #! returns the paths in the directory given that a process started with backquote() holds
+    private list<string> inheritedPaths(string dir) {
+        list<string> rv = ();
+        foreach string line in (backquote("ls -l /proc/self/fd/ 2>/dev/null").split("\n")) {
+            if (line =~ /-> / && (*string target = (line =~ x/-> (.*)$/)[0]) && target.equalPartial(dir)) {
+                rv += target;
+            }
+        }
+        return rv;
+    }
+
+    #! starts a backquote() of the command in another thread, held after it created its pipe; returns the queue that
+    #! gets its output
+    private Queue startHeld(string cmd) {
+        call_function("dbg_backquote_hold");
+        Queue q();
+        background sub () {
+            try {
+                q.push(backquote(cmd));
+            } catch (hash<ExceptionInfo> ex) {
+                # a backquote() that fails before the hold point releases the hold, so that a waiter returns
+                call_function("dbg_backquote_release");
+                q.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        return q;
+    }
+}

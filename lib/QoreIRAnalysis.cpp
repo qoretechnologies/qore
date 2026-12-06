@@ -639,6 +639,25 @@ const LocalVar* qore_ir_get_written_local(
     }
 }
 
+// documented in QoreIRAnalysis.h
+const LocalVar* qore_ir_get_local_changed_in_place(const QoreIRInstruction* inst) {
+    if (!inst) {
+        return nullptr;
+    }
+    switch (inst->opcode) {
+        // a store of a new value, the start or end of the local's scope, and an int change, which has no buffer
+        case QoreIROpcode::StoreLocal:
+        case QoreIROpcode::StoreClosure:
+        case QoreIROpcode::InstantiateLocal:
+        case QoreIROpcode::UninstantiateLocal:
+        case QoreIROpcode::AddAssignLocalInt:
+        case QoreIROpcode::IncrementLocalInt:
+            return nullptr;
+        default:
+            return qore_ir_get_written_local(inst);
+    }
+}
+
 // the operation of an instruction: an Invoke (an operation that can raise in a try block) performs its invoke_opcode
 static QoreIROpcode qore_ir_release_class_opcode(const QoreIRInstruction* inst) {
     return inst->opcode == QoreIROpcode::Invoke
@@ -21966,7 +21985,7 @@ bool qore_ir_is_plain_local_read(const QoreIRLocalInstruction& load) {
 
 // documented in QoreIR.h
 bool QoreIRFunction::statementWritesLocalAfter(const QoreIRBasicBlock* block, size_t start, const LocalVar* local,
-        uint32_t scope) const {
+        uint32_t scope, bool in_place) const {
     // the end of the statement: the release of its temporaries
     auto ends_statement = [scope](const QoreIRInstruction* inst) -> bool {
         return (inst->opcode == QoreIROpcode::DiscardTemps || inst->opcode == QoreIROpcode::DiscardTempsKeep)
@@ -21977,7 +21996,7 @@ bool QoreIRFunction::statementWritesLocalAfter(const QoreIRBasicBlock* block, si
     auto scan = [&](const QoreIRBasicBlock* b, size_t from) -> int {
         for (size_t j = from; j < b->instructions.size(); ++j) {
             const QoreIRInstruction* next = b->instructions[j].get();
-            if (qore_ir_get_written_local(next) == local) {
+            if ((in_place ? qore_ir_get_local_changed_in_place(next) : qore_ir_get_written_local(next)) == local) {
                 return 1;
             }
             if (ends_statement(next)) {
@@ -22034,13 +22053,14 @@ bool QoreIRFunction::statementWritesLocalAfter(const QoreIRBasicBlock* block, si
 }
 
 // documented in QoreIR.h
-void QoreIRFunction::releasePlainLocalReadsBeforeWrites() {
+void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
     if (detectCreatesReference()) {
         return;
     }
     // the release of a map-select's predicate that is a plain read of a local, which the statement does not write
-    // after the read, cannot be observed (see elidable_predicate_reads, qore#8093)
-    if (!elidable_predicate_reads.empty()) {
+    // after the read, cannot be observed (see elidable_predicate_reads, qore#8093); not made for top-level code, whose
+    // reads are released only before a change in place (see the declaration)
+    if (!top_level && !elidable_predicate_reads.empty()) {
         std::unordered_set<uint32_t> elided;
         for (const auto& block : blocks) {
             const auto& insts = block->instructions;
@@ -22171,8 +22191,35 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites() {
                 continue;
             }
             const auto* load = static_cast<const QoreIRLocalInstruction*>(inst);
-            if (!qore_ir_is_plain_local_read(*load) || !qore_ir_value_may_be_observable(*this, load->result,
-                    load->local->getTypeInfo())) {
+            // a read of a local that can hold a reference (is_ref: an untyped parameter, or a local assigned a value
+            // that can be one, such as the value of a call) is taken as well, and released with ReleasePlainLocalRead:
+            // a read of a plain value is released as a plain read is, while a read through a reference keeps a value
+            // whose lifetime can be observed (an object, a list, a hash) until the statement ends, as the AST
+            // interpreter keeps it in the statement's temp scope (QoreStatementTempScope::holdRead(), qore#5638); a
+            // string or a binary read through a reference is released, so that a change in place does not copy it
+            // (qore#8702)
+            if (!load->local || load->is_closure || load->local->closureUse()
+                    || QoreTypeInfo::isReference(load->local->getTypeInfo())) {
+                continue;
+            }
+            // a read whose release cannot be observed, of a local that can hold a string or a binary, is released
+            // only before a change of the local in place, which its reference would make copy the value (qore#8695);
+            // in top-level code, only such a read is released, also of a top-level local; there, the read of a local
+            // whose type can hold only a string, a binary or no value cannot be observed either (in a function, such
+            // a read is released before any write of the local below)
+            const QoreTypeInfo* ti = load->local->getTypeInfo();
+            bool in_place_read = false;
+            if (!qore_ir_value_may_be_observable(*this, load->result, ti)
+                    || (top_level && (ti == stringOrNothingTypeInfo || ti == softStringOrNothingTypeInfo
+                        || ti == binaryOrNothingTypeInfo || ti == softBinaryTypeInfo
+                        || ti == softBinaryOrNothingTypeInfo || ti == dataTypeInfo
+                        || ti == dataOrNothingTypeInfo))) {
+                if (!QoreTypeInfo::parseAcceptsReturns(ti, NT_STRING)
+                        && !QoreTypeInfo::parseAcceptsReturns(ti, NT_BINARY)) {
+                    continue;
+                }
+                in_place_read = true;
+            } else if (top_level || load->local->isTopLevel()) {
                 continue;
             }
             auto uses_it = uses.find(load->result.id);
@@ -22218,7 +22265,8 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites() {
             const size_t release_pos = continuation ? 0 : last_use + 1;
             bool released = false;
             for (size_t j = release_pos; j < release_insts.size()
-                    && release_insts[j]->opcode == QoreIROpcode::ReleaseOwnedTemp; ++j) {
+                    && (release_insts[j]->opcode == QoreIROpcode::ReleaseOwnedTemp
+                        || release_insts[j]->opcode == QoreIROpcode::ReleasePlainLocalRead); ++j) {
                 if (!release_insts[j]->operands.empty() && release_insts[j]->operands[0].id == load->result.id) {
                     released = true;
                     break;
@@ -22229,10 +22277,11 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites() {
             }
             // the statement writes the local after the read, before it ends
             const uint32_t scope = inst->temp_scope_id;
-            if (!scope || !statementWritesLocalAfter(block.get(), i + 1, load->local, scope)) {
+            if (!scope || !statementWritesLocalAfter(block.get(), i + 1, load->local, scope, in_place_read)) {
                 continue;
             }
-            auto release = std::make_unique<QoreIRInstruction>(QoreIROpcode::ReleaseOwnedTemp);
+            auto release = std::make_unique<QoreIRInstruction>(load->is_ref
+                ? QoreIROpcode::ReleasePlainLocalRead : QoreIROpcode::ReleaseOwnedTemp);
             release->operands.push_back(load->result);
             release->loc = insts[last_use]->loc;
             release->stmt_loc = insts[last_use]->stmt_loc;

@@ -2941,10 +2941,13 @@ Datasource DatasourceCreatorSnapshot::newDatasource() {
     resolver that it registered, for example) while it serves sandboxed code uses a proof that it created beforehand.
 
     The proof is a capability: whoever holds it can create a datasource or pool for <b>any</b> target under its
-    creator's raw datasource policy.  Trusted code must never lend it to other code, nor pass it a target that the
-    other code chose; a proof that sandboxed code creates captures that code, and its datasources are refused as any
-    other that such code chooses.  Unlike a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot", it
-    is not bound to a configuration.  It cannot be serialized.
+    creator's raw datasource policy.  Trusted code must never lend it to other code, and passes it only a target that
+    it chose itself: one that it resolved, or one that it approved and holds in its own state (see
+    @ref sandbox_raw_datasource_host_duties), never a target that untrusted code chose at run time (one taken from
+    its arguments, a request or a message without that approval); a proof that sandboxed code creates captures that
+    code, and its datasources are refused as any other that such code chooses.  Unlike a
+    @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot", it is not bound to a configuration.  It
+    cannot be serialized.
 
     @since %Qore 3.0
 */

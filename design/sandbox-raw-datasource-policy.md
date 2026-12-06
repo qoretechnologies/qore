@@ -100,11 +100,20 @@ target or credentials.
 This covers every constructor (C++ and Qore, string, hash and driver forms, a DSN in the driver argument),
 deserialization (the deserializing code is the creator), the value setters, destination options,
 `setPendingConnectionValues()` and the connections a pool grows.  Because the managers are read live, a policy denied
-after creation applies at the next `open()`.
+after creation applies at the next `open()`, and at the next reconnect that a driver makes on its own.
 
-DBI rule (documented): a driver connects only from its open function (and its own reconnect of an open
-connection, which reuses the values and targets already checked); it must not connect from an option setter on an open
-connection.  No current driver does; the DBI docs say so.
+DBI rule (documented): a driver connects only from its open function and from its own reconnect of an open
+connection, which reuses the values and targets already checked; it must not connect from an option setter on an open
+connection.  No current driver does; the DBI docs say so.  Before its own reconnect, a driver calls
+`qore_dbi_check_reconnect()` (`qore_ds_private::checkReconnect()`, qore#8669), which applies the decisions of `open()`
+with the policies in force then: `checkRawDatasourceChoosers()` (`DATASOURCE-ACCESS-DENIED`), then the live
+restricting managers (a record that cannot be read refuses), then each checked target again without DNS (the pinned
+addresses with their host name, so host patterns apply; UNIX sockets with `qore_socket_check_unix_sandbox_rules()`);
+a connection opened unchecked that a manager restricts now is refused (`NETWORK-ACCESS-DENIED`), as the driver would
+resolve and reach destinations never checked.  A `DBI_CAP_LOCAL_ONLY` driver checks its paths itself.  On a refusal the
+driver does not connect and calls `Datasource::connectionAborted()`, so the next use reopens through `open()`.  The
+`dbitestnet` mock driver (`modules/dbi_test`) reports its host and port (or a UNIX socket) as its target and reconnects
+with its `dbitest-reconnect` command (`examples/test/qore/classes/Datasource/driver-reconnect-sandbox.qtest`).
 
 ### Copies: copier records
 
@@ -155,7 +164,12 @@ Sites that create a **host-chosen** target for sandboxed code:
   the proof creator's record as its chooser source.  The proof is a **capability**: whoever holds it can create a
   datasource for any target under its creator's record, so hosts keep it private and never lend it (lending a datasource,
   a pool or a snapshot is safe).  A proof constructed by sandboxed code captures the sandboxed record and is refused at
-  open (tested).
+  open (tested).  The host passes the proof only a target that it chose: one that it resolved, or one that sandboxed
+  code proposed and the host approved and holds in its own state, as a validated registration of a tenant's datasource
+  (qore#8667, decided by David for Qorus #1688): the host creates the snapshot from its own registration only (it
+  refuses unregistered and stale configurations and ones given in a request or message) and constructs the pool in the
+  tenant's sandbox context, so that the tenant's destination policy governs every open.  Never a target that untrusted
+  code chose at run time.
 - The `Datasource` and `DatasourcePool` constructors that take a `DatasourceCreatorSnapshot` (qore#8539): a host's own
   subclass (Qorus's `QorusDatasourcePool`, with an event queue) cannot be made by `newPool()`, which creates only the
   base class; its constructor passes a snapshot of the host's proof to the base constructor, which creates the object

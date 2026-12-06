@@ -34,6 +34,9 @@
 
 #include <exception>
 #include <unistd.h>
+#ifndef _Q_WINDOWS
+#include <fcntl.h>
+#endif
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreFormatBounds.h"
@@ -3629,7 +3632,8 @@ bool q_path_is_readable(const char* path) {
         return false;
     }
 
-    rc = open(path, O_RDONLY);
+    // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641)
+    rc = open(path, O_RDONLY | O_CLOEXEC);
     if (rc != -1) {
         close(rc);
         return true;
@@ -3651,7 +3655,8 @@ bool q_path_is_readable(const char* path) {
         return true;
 
     // otherwise try to open file, if successful, then the file is readable
-    rc = open(path, O_RDONLY);
+    // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641)
+    rc = open(path, O_RDONLY | O_CLOEXEC);
     if (rc != -1) {
         close(rc);
         return true;
@@ -4364,6 +4369,59 @@ int q_fstatvfs(const char* filepath, struct statvfs* buf) {
 }
 #endif
 
+#ifndef _Q_WINDOWS
+#ifdef DEBUG
+std::atomic<bool> qore_dbg_pipe2_fallback{false};
+#endif
+
+//! creates the pipe with pipe2() if the running system has it; returns 1 if it has not (nothing is created then), else
+//! 0 or -1 (errno set) as pipe2() does
+static int q_pipe2_cloexec(int fds[2]) {
+#ifdef DEBUG
+    if (qore_dbg_pipe2_fallback.load(std::memory_order_relaxed)) {
+        return 1;
+    }
+#endif
+#ifdef HAVE_PIPE2
+#ifdef DARWIN
+#ifdef __clang__
+    // pipe2() is weakly linked when the deployment target is below macOS 27 (see the declaration of q_pipe_cloexec())
+    if (__builtin_available(macOS 27.0, *)) {
+        return pipe2(fds, O_CLOEXEC) ? -1 : 0;
+    }
+#endif
+    return 1;
+#else
+    return pipe2(fds, O_CLOEXEC) ? -1 : 0;
+#endif
+#else
+    return 1;
+#endif
+}
+
+int q_pipe_cloexec(int fds[2]) {
+    int rc = q_pipe2_cloexec(fds);
+    if (rc <= 0) {
+        return rc;
+    }
+    // not atomic: a program that another thread starts before the flag is set inherits the ends (see the declaration)
+    if (pipe(fds)) {
+        return -1;
+    }
+    for (int i = 0; i < 2; ++i) {
+        int flags = fcntl(fds[i], F_GETFD);
+        if (flags < 0 || fcntl(fds[i], F_SETFD, flags | FD_CLOEXEC) < 0) {
+            int err = errno;
+            close(fds[0]);
+            close(fds[1]);
+            errno = err;
+            return -1;
+        }
+    }
+    return 0;
+}
+#endif
+
 // call to get a node with reference count 1 (copy on write)
 void ensure_unique(AbstractQoreNode* *v, ExceptionSink* xsink) {
     assert(*v);
@@ -4837,37 +4895,45 @@ int q_env_subst(QoreString& str) {
     return 0;
 }
 
+const QoreEncoding* q_get_start_bom(const QoreEncoding* enc, const char* p, size_t len, size_t& bom_len) {
+    if (enc == QCS_UTF16 || enc == QCS_UTF16BE || enc == QCS_UTF16LE) {
+        if (len < 2) {
+            return nullptr;
+        }
+        unsigned char b0 = static_cast<unsigned char>(p[0]);
+        unsigned char b1 = static_cast<unsigned char>(p[1]);
+        if ((enc == QCS_UTF16 || enc == QCS_UTF16BE) && b0 == 0xfe && b1 == 0xff) {
+            bom_len = 2;
+            return QCS_UTF16BE;
+        }
+        if ((enc == QCS_UTF16 || enc == QCS_UTF16LE) && b0 == 0xff && b1 == 0xfe) {
+            bom_len = 2;
+            return QCS_UTF16LE;
+        }
+        return nullptr;
+    }
+    // a Unicode encoding created on the fly (ex: UTF-32): the byte order mark of the encoding, and for an encoding
+    // with a byte order mark (ex: "UTF-32"), the mark in either byte order
+    return qore_encoding_private::get(*enc)->getBomEncoding(enc, p, len, bom_len);
+}
+
+size_t q_get_bom_max_len(const QoreEncoding* enc) {
+    if (enc == QCS_UTF16 || enc == QCS_UTF16BE || enc == QCS_UTF16LE) {
+        return 2;
+    }
+    const qore_encoding_private* ep = qore_encoding_private::get(*enc);
+    return QORE_MAX(ep->bom.size(), ep->swapped_bom.size());
+}
+
 static void q_remove_bom_intern(QoreString* str, const QoreEncoding*& enc) {
     assert(str->getEncoding() == enc);
-    if (enc != QCS_UTF16 && enc != QCS_UTF16BE && enc != QCS_UTF16LE) {
-        // a Unicode encoding created on the fly (ex: UTF-32): the byte order mark of the encoding is removed, and for
-        // an encoding with a byte order mark (ex: "UTF-32"), the string gets the encoding of the byte order found
-        size_t bom_len;
-        const QoreEncoding* bom_enc = qore_encoding_private::get(*enc)->getBomEncoding(enc, str->c_str(),
-            str->size(), bom_len);
-        if (bom_enc) {
-            str->replace(0, bom_len, static_cast<const char*>(nullptr));
-            if (bom_enc != enc) {
-                str->setEncoding(bom_enc);
-                enc = bom_enc;
-            }
-        }
-        return;
-    }
-    if (str->size() > 1 && !enc->isAsciiCompat()) {
-        if ((enc == QCS_UTF16 || enc == QCS_UTF16BE) && str->c_str()[0] == (char)0xfe && str->c_str()[1] == (char)0xff) {
-            str->replace(0, 2, (const char*)nullptr);
-            if (enc == QCS_UTF16) {
-                str->setEncoding(QCS_UTF16BE);
-                enc = QCS_UTF16BE;
-            }
-        }
-        else if ((enc == QCS_UTF16 || enc == QCS_UTF16LE) && str->c_str()[1] == (char)0xfe && str->c_str()[0] == (char)0xff) {
-            str->replace(0, 2, (const char*)nullptr);
-            if (enc == QCS_UTF16) {
-                str->setEncoding(QCS_UTF16LE);
-                enc = QCS_UTF16LE;
-            }
+    size_t bom_len;
+    const QoreEncoding* bom_enc = q_get_start_bom(enc, str->c_str(), str->size(), bom_len);
+    if (bom_enc) {
+        str->replace(0, bom_len, static_cast<const char*>(nullptr));
+        if (bom_enc != enc) {
+            str->setEncoding(bom_enc);
+            enc = bom_enc;
         }
     }
 }

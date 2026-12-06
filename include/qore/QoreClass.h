@@ -1275,14 +1275,30 @@ public:
         rescanParents()); but a QoreClass that inherits a QoreBuiltinClass whose ancestry is not complete is
         completed like any other subclass.
 
-        Limits: the abstract methods of the subclass are not completed: the initialization of the subclass
-        initializes this class early (its builtin parent classes are initialized with it), which merges the abstract
-        methods of the parent classes that this class has then into this class and the subclass, so the abstract
-        methods of the ancestors that this class gets afterwards are not reflected in them (qore#7702).  A class that
-        is closed with this call but never finalized (registered, or finalized with
-        finalizeBuiltinWithoutRegistration()) never completes the members of its subclasses (they keep what they
-        have); a subclass parsed from %Qore code (or imported from compiled code) while this class is not complete
-        gets only the completion of its list of ancestors; a member gate or member write gate that this class gets
+        The abstract methods of this class are merged into the subclass for the first time when it is completed, and
+        resolved, so that the subclass is abstract if this class is, and not abstract if this class implements the
+        abstract methods of its parent classes; the initialization of the subclass does not initialize this class
+        while its base classes are still being added (it is initialized by this call).  A subclass that is not
+        published yet (registered in a namespace) is resolved as it resolved its own abstract methods (with
+        runtimeResolveAbstractMethods() if it was called for the subclass), which can add methods to it and rebuild
+        the inheritance lists of its methods.  A published subclass, whose methods other threads can look up and call
+        meanwhile (also one that is not registered itself, but whose own subclass is published), changes only its
+        abstract methods, which are replaced as a whole under a lock of the library that
+        their readers (such as the check made when an object is created, and isAbstract()) take until the subclass is
+        complete: method lookups and calls are not affected.  An abstract method of this class that another parent
+        class of the subclass implements is resolved if a call of the method on an object of the subclass reaches the
+        implementation with the access that a method created in the subclass would give it (that of the abstract
+        declaration when the subclass does not reach the implementing class publicly, qore#7277); otherwise (the
+        lookup of the method by name finds a method that has only the abstract declaration first, or the call reaches
+        the implementation only through a private inheritance), it stays abstract in the published subclass, as only
+        a method created in the subclass would reach it (qore#7702).
+
+        Limits: a class that is closed with this call but never finalized (registered, or finalized with
+        finalizeBuiltinWithoutRegistration()) never completes the members and abstract methods of its subclasses
+        (they keep what they have); a subclass parsed from %Qore code (or imported from compiled code) while this class is not complete
+        gets only the completion of its list of ancestors, and is checked against the abstract methods that the
+        builtin subclasses have then; the inheritance lists of the methods of a published subclass do not get the
+        methods that the ancestors of this class get afterwards (qore#7703); a member gate or member write gate that this class gets
         after a subclass inherited it is not inherited by the subclass; a QoreClass (not a QoreBuiltinClass) that
         inherits this class is completed like a builtin subclass, but its own subclasses registered before it are
         not.
@@ -1705,12 +1721,14 @@ cls->addBuiltinMemberWithAccessors("count", Public, bigIntOrNothingTypeInfo, jav
         The lock is taken after any lock that the caller holds (such as the parse lock of a Program); it must not be
         called from code that runs under it (no callback of the library is made under it).
 
-        @note A resolution writes the data of the class (the inheritance lists of its methods, its method map and its
-        abstract methods): a thread that only reads them, such as one calling a method of the class or parsing code
-        that uses it, must not run at the same time as a call that resolves.  The class must therefore be resolved
-        before other threads can use it (before it is published in a namespace), and no method may be added to it or
-        to its ancestors afterwards; resolving a published class again after such a change is not safe for such
-        readers (qore#7702)
+        @note Before the class is published (registered in a namespace), a resolution writes the data of the class
+        (the inheritance lists of its methods, its method map and its abstract methods).  Once it is published, a
+        resolution changes only its abstract methods, and only while the class is not complete (a parent class of it
+        still gets base classes or methods): they are replaced as a whole under the lock, which their readers take
+        until the class is complete; its methods, which other threads look up and call without a lock, are not
+        changed (qore#7702).  An abstract method that only a method created in the class would implement stays
+        abstract then, and so does one that a method added to an ancestor after the class was complete would
+        implement.  A class resolved before it or its ancestors changed is resolved again when it is registered.
 
         @since %Qore 3.0
      */
@@ -1931,7 +1949,10 @@ public:
     DLLLOCAL QoreClassHolder(QoreClass* c) : c(c) {
     }
 
-    //! deletes the QoreClass object if still managed
+    //! releases the reference to the QoreClass object if still managed
+    /** The class is deleted with its last reference: a subclass references each of its ancestors, so a parent class
+        released here while a subclass exists is kept until the subclass is destroyed
+    */
     DLLEXPORT ~QoreClassHolder();
 
     //! implicit conversion to QoreClass*
@@ -1952,6 +1973,11 @@ private:
 };
 
 //! creates a builtin class
+/** @note A builtin class must never be deleted directly (with \c delete) while it is referenced, as by a subclass, a
+    namespace or an object: it is released, by the namespace that it is added to or with QoreClassHolder, and deleted
+    with its last reference.  A subclass references each of its ancestors and keeps pointers to their class objects,
+    which deleting one would leave dangling (qore#8487).
+*/
 class QoreBuiltinClass : public QoreClass {
 public:
     //! Creates the object and marks it as a builtin class

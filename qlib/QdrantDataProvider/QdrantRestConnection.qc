@@ -65,7 +65,7 @@ public class QdrantRestConnection inherits RestClient::RestConnection {
                 "https": "qdrantrests",
                 "http": "qdrantrest",
             },
-            "options": RestConnection::ConnectionScheme.options + {
+            "options": RestConnection::ConnectionScheme.options + RestClient::ServiceTlsConnectionOptions + {
                 "api_key": <ConnectionOptionInfo>{
                     "display_name": "API key",
                     "short_desc": "The Qdrant API key for authentication",

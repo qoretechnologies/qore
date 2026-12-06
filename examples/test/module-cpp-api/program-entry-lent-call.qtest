@@ -1,0 +1,117 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+/*  program-entry-lent-call.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%enable-all-warnings
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires cppapiuser
+
+%exec-class ProgramEntryLentCallTest
+
+#! the entry of C++ code into another Program is a lent Program call for a caller restricted from external information
+/** A binary module that calls code of another Program from C++ enters it with QoreExternalProgramContextHelper
+    (ProgramContextProbe::callEntered(), the cppapiuser test module).  For code that may not read external information
+    (PO_NO_EXTERNAL_INFO, with or without a sandbox), the entry is recorded as a lent Program call in the library, as
+    a call with Program::callFunction() is: the code of the host Program then answers the questions of external
+    information as the caller would.  Before the review of qore#8670 the record was made by the reflection module, so
+    a module that made none of its own (a reflection module built before it, or any other binary module) let the
+    host's code read the user and the environment for the restricted caller.  The entry is also made and recorded
+    when the sink given to the helper holds an exception (a destructor that runs while an exception propagates).
+*/
+class ProgramEntryLentCallTest inherits QUnit::Test {
+    public {
+        #! the code of the host Program, which is not restricted
+        const HostCode = "%new-style\n"
+            "string sub probe() {\n"
+            "    string uid;\n"
+            "    try { uid = sprintf(\"uid %s\", getuid().type()); } catch (hash<ExceptionInfo> ex) { uid = ex.err; }\n"
+            "    return sprintf(\"%s; may-read %y; tmp %s\", uid, SandboxManager::callerMayReadExternalInfo(),\n"
+            "        SandboxManager::callerTempDir() ?? \"none\");\n"
+            "}\n";
+
+        #! the code of the caller Program: a call through the module, and the same call with Program::callFunction()
+        const CallerCode = "%new-style\n%requires cppapiuser\n"
+            "string sub entered(Program hp) { return ProgramContextProbe::callEntered(hp, \"probe\"); }\n"
+            "string sub direct(Program hp) { return hp.callFunction(\"probe\"); }\n"
+            "string sub pending(Program hp) {\n"
+            "    hash<auto> h = ProgramContextProbe::callEnteredPending(hp, \"probe\");\n"
+            "    return sprintf(\"entered %y; %s\", h.entered, h.result);\n"
+            "}\n";
+    }
+
+    private {
+        TmpDir tmp("program-entry-lent-call-");
+    }
+
+    constructor() : QUnit::Test("program-entry-lent-call", "1.0") {
+        addTestCase("a restricted caller", sub () { restrictedTest(False); });
+        addTestCase("a sandboxed caller", sub () { restrictedTest(True); });
+        addTestCase("a caller that is not restricted", \unrestrictedTest());
+        set_return_value(main());
+    }
+
+    #! returns the host Program
+    private static Program host() {
+        Program hp(PO_NEW_STYLE);
+        hp.parse(HostCode, "host");
+        return hp;
+    }
+
+    #! returns a caller Program
+    private Program caller(bool restricted, bool sandboxed) {
+        Program p(PO_NEW_STYLE | (restricted ? PO_NO_EXTERNAL_INFO : 0));
+        if (sandboxed) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        p.setTempDir(tmp.path);
+        p.parse(CallerCode, "caller");
+        return p;
+    }
+
+    #! a restricted caller: the host's code answers as for it, through the module as with Program::callFunction()
+    private restrictedTest(bool sandboxed) {
+        Program hp = ProgramEntryLentCallTest::host();
+        Program p = caller(True, sandboxed);
+        string expected = sprintf("INVALID-FUNCTION-ACCESS; may-read False; tmp %s", tmp.path);
+        assertEq(expected, p.callFunction("direct", hp), "Program::callFunction()");
+        assertEq(expected, p.callFunction("entered", hp), "the entry of the module's C++ code");
+        assertEq("entered True; " + expected, p.callFunction("pending", hp),
+            "the entry made while an exception propagates");
+    }
+
+    #! a caller that is not restricted: nothing is lent, the host's code reads external information and answers for
+    #! itself (it has no temporary directory of its own)
+    private unrestrictedTest() {
+        Program hp = ProgramEntryLentCallTest::host();
+        Program p = caller(False, False);
+        assertEq("uid integer; may-read True; tmp none", p.callFunction("direct", hp), "Program::callFunction()");
+        assertEq("uid integer; may-read True; tmp none", p.callFunction("entered", hp),
+            "the entry of the module's C++ code");
+        assertEq("entered True; uid integer; may-read True; tmp none", p.callFunction("pending", hp),
+            "the entry made while an exception propagates");
+    }
+}

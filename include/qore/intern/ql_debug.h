@@ -182,6 +182,11 @@ DLLLOCAL extern std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_file_read_start_ho
 typedef void (*qore_dbg_file_read_ready_hook_t)(int fd);
 DLLLOCAL extern std::atomic<qore_dbg_file_read_ready_hook_t> qore_dbg_file_read_ready_hook;
 
+//! called by is_writable() right after it opened the file that it checks, or the probe file that it creates in the
+//! directory that it checks, before it closes the descriptor; it can block the calling thread; set by
+//! dbg_hold_is_writable_probe() (qore#8701)
+DLLLOCAL extern std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_is_writable_probe_hook;
+
 //! called by ClosureVarValue::deref() when a dereference of a closure-bound variable that has a collection decision
 //! to make has taken its count, before it decides; called with no lock held; set by dbg_hold_closure_var_deref()
 //! called by an LValueHelper whose lvalue was reached through a reference and holds an integer, before it releases
@@ -677,6 +682,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! response (the response header or a part of its body) and released its lock, before it delivers it; armed for
     //! the operation's object (qore#8552)
     Http2IoDispatch,
+    //! a streamed request's action delivered its error to the request's Channel, which is closed with it, and has
+    //! not released its lock yet (the thread that delivered the error); armed for the Channel's object (qore#8675)
+    ChannelErrorDelivered,
     //! the number of hold points
     Count,
 };

@@ -58,7 +58,8 @@ QoreSSLCertificate::QoreSSLCertificate(const BinaryNode* bin, ExceptionSink* xsi
 
 // DEPRECATED constructor
 QoreSSLCertificate::QoreSSLCertificate(const char* fn, ExceptionSink* xsink) : priv(new qore_sslcert_private(0)) {
-    FILE* fp = fopen(fn, "r");
+    // close-on-exec where the C library supports it (qore#8641)
+    FILE* fp = fopen(fn, "r" QORE_FOPEN_CLOEXEC);
     if (!fp) {
         xsink->raiseErrnoException("SSLCERTIFICATE-CONSTRUCTOR-ERROR", errno, "'%s'", fn);
         return;

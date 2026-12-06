@@ -83,6 +83,11 @@ class MyHostFtpPoller inherits FtpPoller {
     constructor(hash<auto> opts) : FtpPoller(opts) {
     }
 
+    #! returns the URL of the FtpClient that the poller made from its options
+    string getClientUrl() {
+        return ftp.getURL();
+    }
+
     singleFileEvent(hash<FtpPollerFileEventInfo> fih) {
         files += fih;
     }
@@ -160,6 +165,7 @@ class FtpPollerTest inherits QUnit::Test {
             \stopBetweenSubdirCheckAndListTest());
         addTestCase("a real post-transfer DELE error still marks the poller fatal",
             \postTransferRealErrorStillFatalTest());
+        addTestCase("an IPv6 address literal as the host", \ipv6HostTest());
 
         # Return for compatibility with test harness that checks return value
         set_return_value(main());
@@ -334,6 +340,32 @@ class FtpPollerTest inherits QUnit::Test {
                     "path": tmp_dir.path} + opts);
             }, NOTHING, sprintf("hash constructor: %y", opts));
         }
+    }
+
+    #! the URL that the poller makes from its \c host option has an IPv6 address literal in brackets (qore#8645)
+    private ipv6HostTest() {
+        FtpServer serv;
+        try {
+            serv = new FtpServer(getPort(), m_options.verbose - 1, "::1");
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("cannot listen on ::1: %s: %s", ex.err, ex.desc));
+        }
+        on_exit serv.shutdown();
+        TmpDir tmp_dir();
+        serv.setPwd(tmp_dir.path);
+        TmpFile file("ftp_ipv6_", NOTHING, tmp_dir.path);
+        int port = serv.getPort();
+        # the poller logs in when it is created
+        list<string> info;
+        MyHostFtpPoller poller({"host": "::1", "port": port, "user": "user", "pass": "pass",
+            "path": tmp_dir.path, "log_info": sub (string msg) { info += msg; }});
+        assertEq(sprintf("ftp://user:pass@[::1]:%d", port), poller.getClientUrl());
+        # the URL in the log of the login has the brackets too
+        string root_msg = sprintf("ftp://user@[::1]:%d: root path: ", port);
+        assertEq(1, (select info, $1.equalPartial(root_msg)).size(), sprintf("%y", info));
+        # a poll over the IPv6 connection finds the file
+        assertTrue(poller.runOnce());
+        assertEq((basename(file.path),), map $1.name, poller.files);
     }
 
     # issue #7888: the data provider passes its sort options to its poller

@@ -1319,7 +1319,8 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
                         scheme = urlInfo.protocol;
                     }
                     if (!host && urlInfo.host) {
-                        host = urlInfo.host;
+                        # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+                        host = format_url_host(urlInfo.host);
                         if (urlInfo.port) {
                             host += ":" + urlInfo.port;
                         }

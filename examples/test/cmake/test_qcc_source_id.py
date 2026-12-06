@@ -12,7 +12,7 @@ Three places derive it and must agree: libqore's batch compile (qore_aot_script_
 of `qcc -c --output-dir`), qcc's get_batch_object_path() and QORE_QCC_SOURCE_ID() in cmake/QoreMacros.cmake.  The
 test checks the CMake function and qcc against the rule written out here.
 
-The qcc tests need qcc: QORE_QCC_EXECUTABLE, or the build in QORE_TEST_BUILD_DIR, or the one in the PATH.
+The qcc tests use QORE_TEST_BUILD_DIR. Without it, QORE_QCC_EXECUTABLE or the checkout's build/qcc is used.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -25,6 +25,11 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+
+if __package__:
+    from .build_tools import build_tool
+else:
+    from build_tools import build_tool
 
 ROOT = Path(__file__).resolve().parents[3]
 CMAKE = os.environ.get("CMAKE_EXECUTABLE", "cmake")
@@ -50,17 +55,6 @@ def source_id(path):
         return mangled
     digest = hashlib.sha256(path.encode()).hexdigest()[:32]
     return f"_h{digest}_{mangled[len(mangled) - (SOURCE_ID_MAX - 35):]}"
-
-
-def find_tool(env_name, name):
-    """Returns the path of a Qore tool: from the environment, the test build, or the PATH."""
-    path = os.environ.get(env_name)
-    if path:
-        return path
-    build = os.environ.get("QORE_TEST_BUILD_DIR")
-    if build and (Path(build) / name).is_file():
-        return str(Path(build) / name)
-    return shutil.which(name)
 
 
 class QccSourceIdTest(unittest.TestCase):
@@ -137,9 +131,7 @@ class QccSourceIdTest(unittest.TestCase):
 
     def test_qcc_batch(self):
         """qcc -c --output-dir names the objects of long paths as CMake does, and links them."""
-        qcc = find_tool("QORE_QCC_EXECUTABLE", "qcc")
-        if not qcc:
-            self.skipTest("qcc is required")
+        qcc = build_tool(ROOT, "qcc", "QORE_QCC_EXECUTABLE")
         sources = self.write_sources()
         expected = sorted(source_id(path) + ".qo" for path in sources)
         self.assertEqual(sorted(name + ".qo" for name in self.cmake_ids(sources)), expected,
@@ -167,9 +159,7 @@ class QccSourceIdTest(unittest.TestCase):
 
     def test_qcc_multi_source_executable(self):
         """qcc -o with several sources of long paths names its temporary objects as its batch compile does."""
-        qcc = find_tool("QORE_QCC_EXECUTABLE", "qcc")
-        if not qcc:
-            self.skipTest("qcc is required")
+        qcc = build_tool(ROOT, "qcc", "QORE_QCC_EXECUTABLE")
         sources = self.write_sources()
         app = self.root / "app"
         # qcc finds the objects that its batch compile wrote by their names; it named them after it had ended the
@@ -200,9 +190,7 @@ class QccSourceIdTest(unittest.TestCase):
 
     def test_qcc_missing_source(self):
         """A source that does not exist is an error, and no object is named for it."""
-        qcc = find_tool("QORE_QCC_EXECUTABLE", "qcc")
-        if not qcc:
-            self.skipTest("qcc is required")
+        qcc = build_tool(ROOT, "qcc", "QORE_QCC_EXECUTABLE")
         out = self.root / "qo"
         out.mkdir()
         present = self.long_dir / "present.q"

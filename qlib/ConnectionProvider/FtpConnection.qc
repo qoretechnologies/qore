@@ -351,7 +351,9 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
 
         string url = self.url;
         if (opts.username.val() && opts.password.val() && (!urlh.username.val() || !urlh.password.val())) {
-            url = sprintf("%s://%s:%s@%s", urlh.protocol, opts.username, opts.password, urlh.host);
+            # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+            url = sprintf("%s://%s:%s@%s", urlh.protocol, opts.username, opts.password,
+                format_url_host(urlh.host));
             if (urlh.port) {
                 url += sprintf(":%d", urlh.port);
             }
@@ -423,13 +425,15 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
 
         # build the authority, merging in credentials from options when the URL does not carry them; this mirrors
         # the URL handling in getImpl()
+        # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+        string host = format_url_host(urlh.host);
         string authority;
         if (opts.username.val() && opts.password.val() && (!urlh.username.val() || !urlh.password.val())) {
-            authority = sprintf("%s:%s@%s", opts.username, opts.password, urlh.host);
+            authority = sprintf("%s:%s@%s", opts.username, opts.password, host);
         } else if (urlh.username.val() && urlh.password.val()) {
-            authority = sprintf("%s:%s@%s", urlh.username, urlh.password, urlh.host);
+            authority = sprintf("%s:%s@%s", urlh.username, urlh.password, host);
         } else {
-            authority = urlh.host;
+            authority = host;
         }
         if (urlh.port) {
             authority += sprintf(":%d", urlh.port);

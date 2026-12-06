@@ -48,6 +48,7 @@ class ForkLeafLocksTest inherits QUnit::Test {
             "ir_inline_sites",
             "native_call_names",
             "class_member_add",
+            "class_data_registry",
         );
 
         const Opts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION;
@@ -92,6 +93,8 @@ class ForkLeafLocksTest inherits QUnit::Test {
         addTestCase("a child constructs an object with the copied handle of a class whose data lock another thread "
             "held at fork()", \testClassCopyConstruction());
         addTestCase("fork() while another thread holds each other leaf lock", \testOtherLeafLocks());
+        addTestCase("a child commits a class after another thread held the lock of the registry of class data at "
+            "fork()", \testClassDataRegistry());
         addTestCase("the process-wide locks", \processLocksTest());
         addTestCase("the per-object cache locks", \stripesTest());
         addTestCase("an unknown stripe", \unknownStripeTest());
@@ -190,6 +193,25 @@ class ForkLeafLocksTest inherits QUnit::Test {
         assertTrue(r.copy, "the child Program has a copy of the class");
         assertFalse(r.hang, "the child constructed an object of the class as module-python does");
         assertEq(0, r.status, "the child constructed an object of the class as module-python does");
+    }
+
+    testClassDataRegistry() {
+        # the lock of the registry of the data of builtin classes is taken when a class is published, as a parse
+        # commits it, and when the data of classes are completed (qore#7702): a child made while another thread held
+        # it waited forever for it at its first class commit
+        hash<auto> r = forkWhileTypeLockHeld("class_data_registry", \ForkLeafLocksTest::commitClassInProgram());
+        assertNeq(98, r.status, "the child did not inherit the lock of the registry of class data held");
+        assertEq(0, r.status, "the child committed and instantiated a class");
+        assertTrue(r.waited, "fork() waited for the thread holding the lock of the registry of class data");
+    }
+
+    #! parses a class in a new Program, creates an object of it and returns 0 if it was created
+    static int commitClassInProgram() {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        p.parse("class ForkLeafRegistryC { int v() { return 1; } } "
+            "int sub f() { return (new ForkLeafRegistryC()).v(); }",
+            "fork-leaf-locks-class");
+        return p.callFunction("f") == 1 ? 0 : 1;
     }
 
     #! constructs an object in a new Program and returns 0 if it was constructed

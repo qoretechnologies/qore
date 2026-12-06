@@ -114,6 +114,17 @@ module PineconeRestClient {
 
     Database operations continue to use the project's API key through the \c pinecone scheme.
 
+    @section pineconerestclient_tls_verification TLS Verification
+
+    The clients of this module verify the TLS certificate chain and the host name of their server by default (see
+    @ref restclient_service_tls): with the system's CA certificates, or with a private CA given with the
+    \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store option of the client.  An explicit opt-out in the client's
+    own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
+    \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
+    of a connection, whose default for it is @ref True "True".  The connections have no trust options: they verify
+    their server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR
+    environment variables.
+
     @section PineconeRestClientRelnotes Release Notes
 
     @subsection PineconeRestClientv1_0 PineconeRestClient v1.0
@@ -176,7 +187,7 @@ public class PineconeRestClientBase {
             rv.headers = dh;
             delete rv.apikey;
         }
-        return rv;
+        return RestClient::rest_service_tls_options(rv);
     }
 }
 
@@ -234,7 +245,7 @@ public class PineconeRestConnection inherits RestClient::RestConnection {
             "auto_url": True,
             "schemes": {"pinecone": True},
             "base_scheme_map": {"https": "pinecone"},
-            "options": RestConnection::ConnectionScheme.options + {
+            "options": RestConnection::ConnectionScheme.options + RestClient::ServiceTlsConnectionOptions + {
                 "apikey": <ConnectionOptionInfo>{
                     "display_name": "API key",
                     "short_desc": "The Pinecone API key",
@@ -365,7 +376,7 @@ public class PineconeAdminRestClientBase {
         rv.oauth2_token_args = (rv.oauth2_token_args ?? {}) + {"audience": Audience};
         rv.headers = {PineconeRestClientBase::VersionHeader: PineconeRestClientBase::ApiVersion}
             + (rv.headers ?? {});
-        return rv;
+        return RestClient::rest_service_tls_options(rv);
     }
 }
 
@@ -430,7 +441,7 @@ public class PineconeAdminRestConnection inherits RestClient::RestConnection {
             "schemes": {"pinecone-admin": True},
             "base_scheme_map": {"https": "pinecone-admin"},
             "required_options": "oauth2_grant_type,oauth2_token_url,oauth2_client_id,oauth2_client_secret",
-            "options": RestConnection::ConnectionScheme.options + {
+            "options": RestConnection::ConnectionScheme.options + RestClient::ServiceTlsConnectionOptions + {
                 "oauth2_grant_type": connection_option_override(
                     RestConnection::ConnectionScheme.options.oauth2_grant_type, {
                         "default_value": "client_credentials",

@@ -113,6 +113,15 @@
     rule and callable-domain checks still apply; the constructed class runs under the application's sandbox. This
     grants no access to the module's globals or other symbols.
 
+    A call through this module that runs code of another %Program is made as a call of the same code with
+    @ref Qore::Program::callFunction() "Program::callFunction()" or another call method of the
+    @ref Qore::Program "Program" object: the code of the %Program called answers the questions of external
+    information for a caller that is restricted from it (the user, the environment, the caller's temporary directory;
+    see @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), also in
+    the threads and the timers that it starts, and the code of a module that it calls runs with the restrictions of a
+    sandboxed caller; module code that calls another %Program through this module does not give that %Program's code
+    the options of its own module, such as the functional domains that the module declares.
+
     Inspection never authorizes execution or state access: a caller can discover a function or typed hash without
     being allowed to call the function or evaluate the hash's initializers. Builtin functions and constructors also
     require full access: they can create Programs or invoke target constructors, even without a user-code body. Constants remain value access because they may contain

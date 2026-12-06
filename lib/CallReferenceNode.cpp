@@ -614,17 +614,13 @@ static int check_background_creator(const ResolvedCallReferenceNodeIntern* r, Ex
 //! returns the effective parse options that a reference created now by the code of \a pgm, the thread's current
 //! Program, records as its creator's (see ResolvedCallReferenceNodeIntern::captureCreatorParseOptions())
 static QoreParseOptions qore_current_creator_parse_options(ThreadData* td, const QoreProgram* pgm) {
-    QoreParseOptions po = runtime_get_effective_parse_options_for(td, pgm);
     // a reference that module code creates while it runs with the restrictions of a sandboxed caller runs with the
-    // permissions of that code, which uses the domains that its module declares (see
-    // qore_relieve_module_declared_domains()); only module code runs with the module's override, so a reference that
-    // the caller's code creates to the module's code is not relieved (the caller's code clears the module's
-    // override); the Program running the code is tested, not the Program of the reference, which is the object's for
-    // a method reference
-    if (pgm && runtime_get_module_call_program(td) == pgm) {
-        po = qore_relieve_module_declared_domains(po, pgm);
-    }
-    return po;
+    // permissions of that code, which uses the domains that its module declares; a reference that the caller's code
+    // creates to the module's code is not relieved (see qore_relieve_running_module_code_declared_domains()); the
+    // Program running the code is tested, not the Program of the reference, which is the object's for a method
+    // reference
+    return qore_relieve_running_module_code_declared_domains(runtime_get_effective_parse_options_for(td, pgm), td,
+        pgm);
 }
 
 void ResolvedCallReferenceNodeIntern::captureCreatorParseOptions() {
