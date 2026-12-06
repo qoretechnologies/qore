@@ -655,6 +655,32 @@ class RestHandlerContentLengthStreamTest inherits QUnit::Test {
             assertEq(records, rec.records, label);
         }
 
+        # a comma in a quoted string of DataStream-Accept does not separate media types: a YAML type in a quoted
+        # parameter is not accepted, in one line or in several
+        foreach list<string> lines in (
+                ("text/plain;x=\"a, application/yaml;y=1\"",),
+                (MimeTypeJson, "text/plain;x=\"a, application/yaml\""),
+            ) {
+            string label = sprintf("quoted DataStream-Accept %y", lines);
+            list<auto> records;
+            binary body = makeBody(False, 50, \records);
+            hash<auto> resp = post(port, "/records", body, requestHeaders(False, {"DataStream-Accept": lines}));
+            assertEq(406, resp.status_code, respText(resp, label));
+            # the handler records the refusal
+            assertEq(406, recorder.records.get(Timeout).error.code, label);
+        }
+        # a quoted string before a YAML type does not hide it
+        {
+            list<auto> records;
+            binary body = makeBody(False, 50, \records);
+            hash<auto> resp = post(port, "/records", body, requestHeaders(False,
+                {"DataStream-Accept": "text/plain;x=\"a, b\", application/yaml"}));
+            assertEq(200, resp.status_code, respText(resp, "quoted string before a YAML type"));
+            hash<StreamRecord> rec = recorder.records.get(Timeout);
+            assertEq(NOTHING, rec.error);
+            assertEq(records, rec.records);
+        }
+
         # Content-Encoding and DataStream-Content-Encoding in several lines, with a body of a length and a chunked
         # one: the joined value, a list of codings that is refused in both forms in the same way
         foreach string field in (("DataStream-Content-Encoding", "Content-Encoding")) {
@@ -688,6 +714,23 @@ class RestHandlerContentLengthStreamTest inherits QUnit::Test {
                 assertRegex("gzip, gzip", resps[0].body.toString(), label);
                 assertEq(resps[1].body, resps[0].body, label);
             }
+        }
+
+        # Connect-Content-Encoding of a Connect request in several lines: the receive callback of Connect mode
+        # (connect_get_recv()) reads the joined value, a list of codings that is refused in both forms in the same way
+        {
+            list<hash<auto>> resps = ();
+            code compress = ds_get_content_encode("gzip");
+            binary body = encodeRecord(True, makeRecord(0, "x"), compress);
+            foreach bool repeat in ((True, False)) {
+                resps += post(port, "/records", body, requestHeaders(True,
+                    {"Connect-Content-Encoding": repeat ? ("gzip", "gzip") : "gzip, gzip"}));
+            }
+            string label = "Connect-Content-Encoding";
+            assertEq(resps[1].status_code, resps[0].status_code, respText(resps[0], label));
+            assertNeq(200, resps[0].status_code, respText(resps[0], label));
+            assertRegex("gzip, gzip", resps[0].body.toString(), label);
+            assertEq(resps[1].body, resps[0].body, label);
         }
     }
 }

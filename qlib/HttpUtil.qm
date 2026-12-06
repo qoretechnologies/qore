@@ -60,9 +60,9 @@ module HttpUtil {
     (RFC 7616) authentication challenges.
 
     It also provides @ref HttpUtil::http_get_field() "http_get_field()", @ref HttpUtil::http_get_list_field()
-    "http_get_list_field()", @ref HttpUtil::http_get_fields() "http_get_fields()" and @ref HttpUtil::http_set_field()
-    "http_set_field()", which read and write the fields of the hash of an HTTP message (see
-    @ref httputil_message_fields).
+    "http_get_list_field()", @ref HttpUtil::http_split_list() "http_split_list()",
+    @ref HttpUtil::http_get_fields() "http_get_fields()" and @ref HttpUtil::http_set_field() "http_set_field()", which
+    read and write the fields of the hash of an HTTP message (see @ref httputil_message_fields).
 
     @section httputil_message_fields The Fields of an HTTP Message Hash
 
@@ -90,6 +90,13 @@ string ct = http_get_field(hdr, "content-type") ?? MimeTypeText;
 
     @code{.py}
 *string accept = http_get_list_field(hdr, "accept");
+    @endcode
+
+    @ref HttpUtil::http_split_list() "http_split_list()" gives the elements of such a value, splitting it only on the
+    commas that are not in a quoted string:
+
+    @code{.py}
+list<string> types = http_split_list(http_get_list_field(hdr, "accept"));
     @endcode
 
     @section httputilrelnotes Release Notes
@@ -174,6 +181,66 @@ public *string sub http_get_list_field(*hash<auto> msg, string name) {
             return values ? values.join(", ") : NOTHING;
         }
     }
+}
+
+#! Returns the elements of the value of an HTTP field that is a comma-separated list
+/** Splits the value on the commas that are not in a quoted string (RFC 9110 section 5.6.1; a quoted string, section
+    5.6.4, can hold commas and backslash escapes, ex: a parameter <tt>x="a, b"</tt>); each element is trimmed of
+    whitespace, and the empty elements are left out, as RFC 9110 section 5.6.1 requires of a recipient.  The elements
+    are returned as they are, with their parameters and quoted strings; an unterminated quoted string ends at the
+    end of the value.
+
+    @param value the value of the field, as @ref http_get_list_field() gives it
+
+    @return the elements of the list; an empty list if \a value is @ref nothing or has no element
+
+    @par Example:
+    @code{.py}
+list<string> types = http_split_list(http_get_list_field(hdr, "accept"));
+    @endcode
+
+    @see @ref httputil_message_fields
+*/
+public list<string> sub http_split_list(*string value) {
+    list<string> rv = ();
+    if (!value.val()) {
+        return rv;
+    }
+    string elem = "";
+    bool quoted = False;
+    int len = value.length();
+    for (int i = 0; i < len; ++i) {
+        string c = value[i];
+        if (quoted) {
+            elem += c;
+            if (c == "\\") {
+                # a quoted pair: the next character is taken as it is
+                if (++i < len) {
+                    elem += value[i];
+                }
+            } else if (c == "\"") {
+                quoted = False;
+            }
+            continue;
+        }
+        if (c == ",") {
+            trim elem;
+            if (elem.val()) {
+                push rv, elem;
+            }
+            elem = "";
+            continue;
+        }
+        if (c == "\"") {
+            quoted = True;
+        }
+        elem += c;
+    }
+    trim elem;
+    if (elem.val()) {
+        push rv, elem;
+    }
+    return rv;
 }
 
 #! Returns the fields of the hash of an HTTP message
