@@ -3574,8 +3574,12 @@ static bool SandboxManager::isProcessWideRegistrationAllowedFor(auto value) [fla
     \c SANDBOX-REGISTRATION-BUSY, which the caller can retry (the reader of the private data of some builtin classes,
     such as a @ref Qore::Thread::Queue "Queue", takes their internal lock, which is held only briefly and never while
     Qore code runs); no lock is held while Qore code runs, and no method,
-    gate (\c memberGate()) or iterator of the value is called.  The limits of the calling code's sandbox and the
-    cancellation and interrupts of the thread are checked every 4096 values; a stop refuses the publication.  The
+    gate (\c memberGate()) or iterator of the value is called.  Every publication walk (host, governed, trusted
+    lazy-value builds, and builder pre-checks) bounds unique graph nodes visited (lists, hashes, objects, and
+    closures/call references) to 1,000,000 (scalars do not count toward the node limit) and checks the limits of the
+    calling code's sandbox and the cancellation and interrupts of the thread every 4096 values visited; exceeding the
+    limit or a stop refuses the publication.  Because every walk verifies the full reachable graph, publish a set of
+    entries sharing a graph once as one list rather than one entry at a time.  The
     shared marks are set last, once the whole walk and all checks succeeded: a refused publication marks nothing as
     shared (the objects that its walk marked as registered stay registered: they are the publisher's objects, which
     code that no sandbox governs still changes freely).  The marks are never cleared, and are not copied with an

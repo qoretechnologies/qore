@@ -1704,12 +1704,24 @@ public class DataProviderActionCatalog {
         */
         static *code lazy_worker_start = DataProviderActionCatalog::initLazyWorker();
 
-        #! Queue of one-shot trusted deferred init jobs run on a clean host thread when a worker re-enters
-        #! initPending() through a sandboxed closure (qore#6947)
-        static Queue trusted_deferred_host_jobs();
+        #! Serializes handoff of one-shot trusted deferred init jobs to their spawned host threads (qore#6947)
+        static Mutex trusted_deferred_host_lck();
+
+        #! Signals a spawned host thread that its TID entry is in @ref trusted_deferred_host_jobs
+        static Condition trusted_deferred_host_cond();
+
+        #! One-shot trusted deferred init jobs keyed by the spawned host thread's TID (qore#6947)
+        static hash<string, hash<auto>> trusted_deferred_host_jobs = {};
+
+        #! Process ID owning @ref trusted_deferred_host_jobs (reset after fork())
+        static int trusted_deferred_host_pid = getpid();
 
         #! Capability that runs one job from @ref trusted_deferred_host_jobs on a host thread with no sandbox on stack
         static *code trusted_deferred_host_start = DataProviderActionCatalog::initTrustedDeferredHost();
+%ifdef QoreDebug
+        #! Test hook overriding @ref trusted_deferred_host_start (DEBUG builds only; qore#6947)
+        static *code dbg_trusted_deferred_host_start_override;
+%endif
 
         #! Lazy values: ID -> \c value (the @ref Qore::Thread::LazySharedValue "LazySharedValue") and \c owner; see
         #! registerLazyValue()
@@ -4255,145 +4267,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         }
         *string module_path = DataProviderActionCatalog::registrationModulePath();
 
-        # check for required keys
-        if (*hash<auto> missing = RequiredActionKeys - keys action) {
-            throw "ACTION-ERROR", sprintf("action is missing the following required keys: %y (action: %y)",
-                keys missing, action);
-        }
-        list<string> missing_keys = ();
-        foreach hash<auto> elem in (action{keys RequiredActionKeys}.pairIterator()) {
-            if (!elem.value.val()) {
-                missing_keys += elem.key;
-            }
-        }
-        if (missing_keys) {
-            throw "ACTION-ERROR", sprintf("action is missing the following required keys: %y (action: %y)",
-                missing_keys, action);
-        }
-        if (!ActionCodeFlagMap.hasKey(action.action_code)) {
-            throw "ACTION-ERROR", sprintf("invalid action code %y in action: %y", action.action_code, action);
-        }
-        if (action.action_code == DPAT_PIPELINE_PROCESSOR && !action.processor_capabilities) {
-            throw "ACTION-ERROR", sprintf("pipeline processor action %y/%y must have processor_capabilities set",
-                action.app, action.action);
-        }
-        if (DataProviderActionCatalog::checkName(action.action)) {
-            throw "APP-ERROR", sprintf("Action name %y is illegal; only A-Za-z0-9_- are accepted", action.action);
-        }
-        DataProviderActionCatalog::checkProcessingAndBilling("ACTION-ERROR", sprintf("action %s/%s", action.app,
-            action.action), action.processing, action.billing);
-        DataProvider::checkPublication(action);
-        if (exists action.message_formats) {
-            DataProviderMessageFormat::validate(action);
-        }
-        action.path = DataProviderActionCatalog::normalizePath(action.path);
-
-        # check that all path variables are defined
-        if (action.path_vars) {
-            softlist<string> vars = (action.path =~ x/\{([^\}]*)}/g);
-            if (*hash<string, hash<DataProviderPathVarInfo>> pvc = (action.path_vars - vars)) {
-                throw "ACTION-ERROR", sprintf("action has definitions for nonexistent path variables: %y", keys pvc);
-            }
-            if (vars) {
-                hash<string, bool> vmap = map {$1: True}, vars;
-                if (*hash<string, bool> ev = vmap - keys action.path_vars) {
-                    throw "ACTION-ERROR", sprintf("action is missing definitions for path variables: %y", keys ev);
-                }
-            }
-        } else {
-            if (*string var = (action.path =~ x/\{([^\}]*)}/[0])) {
-                throw "ACTION-ERROR", sprintf("action has path variables without definitions; path: %y", action.path);
-            }
-        }
-
-        bool has_get_output_type = action.hasKey("get_output_type");
-        if (action.output_type && has_get_output_type) {
-            throw "ACTION-ERROR", sprintf("action has both \"output_type\" and \"get_output_type\"; path: %y",
-                action.path);
-        }
-        if (action.output_data_type == DPAD_CREATE_OUTPUT) {
-            if (action.action_code != DPAT_CREATE) {
-                throw "ACTION-ERROR", sprintf("action %s/%s has output data type %y, which is only valid for create "
-                    "actions", action.app, action.action, DPAD_CREATE_OUTPUT);
-            }
-            # the nothing type describes no output
-            if (AbstractDataProviderType::isNothingType(action.output_type) && !has_get_output_type) {
-                throw "ACTION-ERROR", sprintf("action %s/%s has output data type %y but no output type describing the "
-                    "generated output", action.app, action.action, DPAD_CREATE_OUTPUT);
-            }
-        }
-
-        if (action.hasKey("get_dynamic_options") && !action.has_dynamic_options) {
-            action.has_dynamic_options = True;
-        }
-
-        # code that a sandbox governs: the action's callbacks run now, on this thread, so that none runs later on the
-        # thread of another reader, where it could block other tenants or trusted code
-        bool governed = DataProviderActionCatalog::isGoverned();
-        if (has_get_output_type && (governed || !lazy_worker_start)) {
-            *code get_output_type = remove action.get_output_type;
-            has_get_output_type = False;
-            if (get_output_type) {
-                action.output_type = get_output_type();
-            }
-        }
-        if (governed) {
-            if (*code get_dynamic_options = remove action.get_dynamic_options) {
-                get_dynamic_options(\action);
-            }
-        }
-
-        # auto-detect the module providing the class so callers can load it before Class::forName()
-        if (action.cls && !action.cls_mod) {
-            action.cls_mod = DataProviderActionCatalog::registrationModuleName();
-        }
-
-        if (!action.input_data_types) {
-            switch (action.action_code) {
-                case DPAT_CREATE:
-                case DPAT_UPSERT:
-                    action.input_data_types = {
-                        DPAD_NORMAL: True,
-                        DPAD_RECORD_SET: True,
-                        DPAD_RECORD_STREAM: True,
-                    };
-                    break;
-
-                case DPAT_PIPELINE_PROCESSOR:
-                    action.input_data_types = {
-                        DPAD_NORMAL: True,
-                        DPAD_RECORD_SET: True,
-                    };
-                    break;
-
-                default:
-                    action.input_data_types = {
-                        DPAD_NORMAL: True,
-                    };
-                    break;
-            }
-        }
-
-        if (!action.output_data_type) {
-            switch (action.action_code) {
-                case DPAT_FIND:
-                    action.output_data_type = DPAD_RECORD_STREAM;
-                    break;
-
-                case DPAT_CREATE:
-                    action.output_data_type = DPAD_RECORD_SET;
-                    break;
-
-                case DPAT_PIPELINE_PROCESSOR:
-                    action.output_data_type = DPAD_NORMAL;
-                    break;
-
-                default:
-                    action.output_data_type = DPAD_NORMAL;
-                    break;
-            }
-        }
-
+        # check for required keys and normalize action fields
+        bool has_get_output_type = DataProviderActionCatalog::prepareAction(\action, True);
         string key = sprintf("%s/%s", action.app, action.action);
 
         # a pending app is initialized before the catalog lock is taken: its initialization registers through the
@@ -4474,6 +4349,301 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         }
         DataProviderActionCatalog::clearSuccessfulInitializationState(
             action.app, action.action);
+    }
+
+    #! Registers a list of data provider actions in one publication pass per application
+    /** Publishes all actions belonging to the same application together as one list so that a shared schema or type
+        graph is walked once per action set rather than once per action (qore#6947).
+
+        @param actions the list of action definitions to register
+
+        @throw ACTION-ERROR an action definition is invalid, duplicates another entry in \a actions, or conflicts
+        with an already registered action
+        @throw APP-ERROR an action name is illegal
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the caller or a value in \a actions cannot be published
+        @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock needed by the publication walk
+
+        @since DataProvider 3.13
+    */
+    static registerActions(list<hash<DataProviderActionInfo>> actions) [dom=PROCESS_CONTROL] {
+        if (!actions) {
+            return;
+        }
+        # Admission check and single preflight walk for the entire batch
+        string first_app = actions[0].app ?? "";
+        DataProviderSandboxState::checkRegistrationAdmission("actions", first_app, actions, NOTHING, True);
+        if (DataProviderSandboxState::detachRegistration()) {
+            DataProviderSandboxState::runRegistration(sub () { DataProviderActionCatalog::registerActions(actions); });
+            return;
+        }
+        # checkRegistrationAdmission() already ran checkPublication(actions) unless inside a trusted deferred init
+        # or already-checked registration
+        if (Priv::_trusted_deferred_init || DataProviderSandboxState::inCheckedRegistration()) {
+            DataProvider::checkPublication(actions);
+        }
+        *string module_path = DataProviderActionCatalog::registrationModulePath();
+
+        # Validate and normalize every action, grouping by app in declaration order
+        hash<string, list<hash<auto>>> by_app = {};
+        list<string> app_order = ();
+        hash<string, bool> batch_keys = {};
+        foreach hash<DataProviderActionInfo> action in (actions) {
+            bool has_get_output_type = DataProviderActionCatalog::prepareAction(\action, False);
+            string key = sprintf("%s/%s", action.app, action.action);
+            if (batch_keys{key}) {
+                throw "ACTION-ERROR", sprintf("Action with application %y, action %y is duplicated in registerActions()",
+                    action.app, action.action);
+            }
+            batch_keys{key} = True;
+            if (!by_app{action.app}) {
+                by_app{action.app} = ();
+                app_order += action.app;
+            }
+            by_app{action.app} += {
+                "action": action,
+                "key": key,
+                "has_get_output_type": has_get_output_type,
+            };
+        }
+
+        # Initialize any pending apps outside lck
+        foreach string app_name in (app_order) {
+            DataProviderActionCatalog::initPending(app_name, InitPendingApp);
+        }
+
+        DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+        foreach string app_name in (app_order) {
+            DataProviderActionCatalog::waitForPublication(app_name);
+            *hash<DataProviderAppInfo> app = appcache{app_name};
+            if (!app) {
+                throw "ACTION-ERROR", sprintf("Application %y not registered (action %y)", app_name,
+                    by_app{app_name}[0].action);
+            }
+
+            list<hash<auto>> to_publish = ();
+            list<hash<auto>> duplicates = ();
+            foreach hash<auto> entry in (by_app{app_name}) {
+                hash<DataProviderActionInfo> action = entry.action;
+                if (app.scheme && exists action.cls) {
+                    throw "ACTION-ERROR", sprintf("Application %y has scheme %y and action has cls %y; it is not "
+                        "allowed to provide an action class when the application has a scheme", action.app,
+                        app.scheme, action.cls);
+                }
+                if (*hash<DataProviderActionInfo> act = app_actionmap{action.app}{action.action}) {
+                    if (exists _lazy_reg_id && lazy_action_regs{action.app}{action.action} == _lazy_reg_id) {
+                        entry.replace = True;
+                        to_publish += entry;
+                        continue;
+                    }
+                    hash<DataProviderActionInfo> registered = action;
+                    if (entry.has_get_output_type && !act.get_output_type
+                            && action.get_output_type == resolved_output_type_callbacks{action.app}{action.action}) {
+                        remove registered.get_output_type;
+                        registered.output_type = act.output_type;
+                    }
+                    if (!DataProviderActionCatalog::compareActions(registered, act)) {
+                        duplicates += entry;
+                        continue;
+                    }
+                    list<string> diff = ();
+                    foreach hash<auto> elem in (act.pairIterator()) {
+                        if (elem.value != registered{elem.key}) {
+                            diff += elem.key;
+                        }
+                    }
+                    throw "ACTION-ERROR", sprintf("Action with application %y, action %y already registered; diff: %y",
+                        act.app, act.action, diff);
+                }
+                entry.replace = False;
+                to_publish += entry;
+            }
+
+            if (to_publish) {
+                list<hash<DataProviderActionInfo>> pub_list = map $1.action, to_publish;
+                DataProviderActionCatalog::publishForCatalog(app_name, pub_list);
+            }
+
+            foreach hash<auto> entry in (duplicates) {
+                hash<DataProviderActionInfo> action = entry.action;
+                DataProviderActionCatalog::recordActionRegistration(action);
+                if (module_path) {
+                    bool new_owner = !actionmodmap{action.app}{action.action}{module_path};
+                    actionmodmap{action.app}{action.action}{module_path} = True;
+                    if (new_owner) {
+                        ++catalog_revision;
+                    }
+                }
+                DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action);
+            }
+
+            foreach hash<auto> entry in (to_publish) {
+                hash<DataProviderActionInfo> action = entry.action;
+                DataProviderActionCatalog::recordActionRegistration(action);
+                if (entry.replace) {
+                    DataProviderActionCatalog::replaceAction(app, entry.key, action, entry.has_get_output_type);
+                    continue;
+                }
+                top_actionmap{entry.key} = action;
+                app_actionmap{action.app}{action.action} = action;
+                ++catalog_revision;
+                if (exists _lazy_reg_id) {
+                    lazy_action_regs{action.app}{action.action} = _lazy_reg_id;
+                }
+                if (module_path) {
+                    actionmodmap{action.app}{action.action}{module_path} = True;
+                }
+                if (app.scheme) {
+                    if (!smap{app.scheme}) {
+                        smap{app.scheme} = ();
+                    }
+                    smap{app.scheme} += action;
+                }
+                if (entry.has_get_output_type) {
+                    resolve_output_types{action.app}{action.action} = True;
+                }
+                DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action);
+            }
+        }
+    }
+
+    #! Validates and normalizes one action definition before destination checks and publication
+    private:internal static bool prepareAction(reference<hash<DataProviderActionInfo>> action, bool check_pub) {
+        if (*hash<auto> missing = RequiredActionKeys - keys action) {
+            throw "ACTION-ERROR", sprintf("action is missing the following required keys: %y (action: %y)",
+                keys missing, action);
+        }
+        list<string> missing_keys = ();
+        foreach hash<auto> elem in (action{keys RequiredActionKeys}.pairIterator()) {
+            if (!elem.value.val()) {
+                missing_keys += elem.key;
+            }
+        }
+        if (missing_keys) {
+            throw "ACTION-ERROR", sprintf("action is missing the following required keys: %y (action: %y)",
+                missing_keys, action);
+        }
+        if (!ActionCodeFlagMap.hasKey(action.action_code)) {
+            throw "ACTION-ERROR", sprintf("invalid action code %y in action: %y", action.action_code, action);
+        }
+        if (action.action_code == DPAT_PIPELINE_PROCESSOR && !action.processor_capabilities) {
+            throw "ACTION-ERROR", sprintf("pipeline processor action %y/%y must have processor_capabilities set",
+                action.app, action.action);
+        }
+        if (DataProviderActionCatalog::checkName(action.action)) {
+            throw "APP-ERROR", sprintf("Action name %y is illegal; only A-Za-z0-9_- are accepted", action.action);
+        }
+        DataProviderActionCatalog::checkProcessingAndBilling("ACTION-ERROR", sprintf("action %s/%s", action.app,
+            action.action), action.processing, action.billing);
+        if (check_pub) {
+            DataProvider::checkPublication(action);
+        }
+        if (exists action.message_formats) {
+            DataProviderMessageFormat::validate(action);
+        }
+        action.path = DataProviderActionCatalog::normalizePath(action.path);
+
+        if (action.path_vars) {
+            softlist<string> vars = (action.path =~ x/\{([^\}]*)}/g);
+            if (*hash<string, hash<DataProviderPathVarInfo>> pvc = (action.path_vars - vars)) {
+                throw "ACTION-ERROR", sprintf("action has definitions for nonexistent path variables: %y", keys pvc);
+            }
+            if (vars) {
+                hash<string, bool> vmap = map {$1: True}, vars;
+                if (*hash<string, bool> ev = vmap - keys action.path_vars) {
+                    throw "ACTION-ERROR", sprintf("action is missing definitions for path variables: %y", keys ev);
+                }
+            }
+        } else {
+            if (*string var = (action.path =~ x/\{([^\}]*)}/[0])) {
+                throw "ACTION-ERROR", sprintf("action has path variables without definitions; path: %y", action.path);
+            }
+        }
+
+        bool has_get_output_type = action.hasKey("get_output_type");
+        if (action.output_type && has_get_output_type) {
+            throw "ACTION-ERROR", sprintf("action has both \"output_type\" and \"get_output_type\"; path: %y",
+                action.path);
+        }
+        if (action.output_data_type == DPAD_CREATE_OUTPUT) {
+            if (action.action_code != DPAT_CREATE) {
+                throw "ACTION-ERROR", sprintf("action %s/%s has output data type %y, which is only valid for create "
+                    "actions", action.app, action.action, DPAD_CREATE_OUTPUT);
+            }
+            if (AbstractDataProviderType::isNothingType(action.output_type) && !has_get_output_type) {
+                throw "ACTION-ERROR", sprintf("action %s/%s has output data type %y but no output type describing the "
+                    "generated output", action.app, action.action, DPAD_CREATE_OUTPUT);
+            }
+        }
+
+        if (action.hasKey("get_dynamic_options") && !action.has_dynamic_options) {
+            action.has_dynamic_options = True;
+        }
+
+        bool governed = DataProviderActionCatalog::isGoverned();
+        if (has_get_output_type && (governed || !lazy_worker_start)) {
+            *code get_output_type = remove action.get_output_type;
+            has_get_output_type = False;
+            if (get_output_type) {
+                action.output_type = get_output_type();
+            }
+        }
+        if (governed) {
+            if (*code get_dynamic_options = remove action.get_dynamic_options) {
+                get_dynamic_options(\action);
+            }
+        }
+
+        if (action.cls && !action.cls_mod) {
+            action.cls_mod = DataProviderActionCatalog::registrationModuleName();
+        }
+
+        if (!action.input_data_types) {
+            switch (action.action_code) {
+                case DPAT_CREATE:
+                case DPAT_UPSERT:
+                    action.input_data_types = {
+                        DPAD_NORMAL: True,
+                        DPAD_RECORD_SET: True,
+                        DPAD_RECORD_STREAM: True,
+                    };
+                    break;
+
+                case DPAT_PIPELINE_PROCESSOR:
+                    action.input_data_types = {
+                        DPAD_NORMAL: True,
+                        DPAD_RECORD_SET: True,
+                    };
+                    break;
+
+                default:
+                    action.input_data_types = {
+                        DPAD_NORMAL: True,
+                    };
+                    break;
+            }
+        }
+
+        if (!action.output_data_type) {
+            switch (action.action_code) {
+                case DPAT_FIND:
+                    action.output_data_type = DPAD_RECORD_STREAM;
+                    break;
+
+                case DPAT_CREATE:
+                    action.output_data_type = DPAD_RECORD_SET;
+                    break;
+
+                case DPAT_PIPELINE_PROCESSOR:
+                    action.output_data_type = DPAD_NORMAL;
+                    break;
+
+                default:
+                    action.output_data_type = DPAD_NORMAL;
+                    break;
+            }
+        }
+
+        return has_get_output_type;
     }
 
     #! Removes a pending action entry from initactionmap and drops the app entry if empty; lck is held
@@ -7297,7 +7467,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Runs one trusted deferred registration job on a host thread with no sandbox on its call stack
     private:internal static trustedDeferredHostMain() {
-        hash<auto> job = trusted_deferred_host_jobs.get();
+        string key = string(gettid());
+        hash<auto> job;
+        {
+            AutoLock al(trusted_deferred_host_lck);
+            while (!exists trusted_deferred_host_jobs{key}) {
+                trusted_deferred_host_cond.wait(trusted_deferred_host_lck);
+            }
+            job = remove trusted_deferred_host_jobs{key};
+        }
         *list<string> save_frames = Priv::_lazy_frames;
         on_exit {
             Priv::_lazy_frames = save_frames;
@@ -7310,6 +7488,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             job.result.push(ex);
         }
     }
+
+%ifdef QoreDebug
+    #! Test hook: overrides the host-thread starter used when a lazy worker re-enters initPending() through a
+    #! sandboxed closure; pass @ref nothing to restore (DEBUG builds only; qore#6947)
+    static dbgSetTrustedDeferredHostStart(*code c) [dom=PROCESS_CONTROL] {
+        AutoLock al(trusted_deferred_host_lck);
+        dbg_trusted_deferred_host_start_override = c;
+    }
+%endif
 
     #! Runs a registration's initialization now, on this thread: for code that a sandbox governs, detached from it
     /** The initialization, which the caller registered and which therefore records no sandbox (see
@@ -7798,14 +7985,31 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 && trusted_deferred_host_start) {
             Counter done(1);
             Queue result();
-            trusted_deferred_host_jobs.push({
+            hash<auto> job = {
                 "h": h,
                 "frames": Priv::_lazy_frames,
                 "done": done,
                 "result": result,
-            });
-            code start = trusted_deferred_host_start;
-            start();
+            };
+            {
+                AutoLock al(trusted_deferred_host_lck);
+                int pid = getpid();
+                if (trusted_deferred_host_pid != pid) {
+                    trusted_deferred_host_jobs = {};
+                    trusted_deferred_host_pid = pid;
+                }
+                code start = trusted_deferred_host_start;
+%ifdef QoreDebug
+                if (dbg_trusted_deferred_host_start_override) {
+                    start = dbg_trusted_deferred_host_start_override;
+                }
+%endif
+                # Bind the job to the exact TID returned by start() under the handoff lock; if start() fails,
+                # no job is ever recorded and no other thread can consume it (qore#6947)
+                int tid = start();
+                trusted_deferred_host_jobs{string(tid)} = job;
+                trusted_deferred_host_cond.broadcast();
+            }
             done.waitForZero();
             if (result.size()) {
                 hash<ExceptionInfo> ex = result.get();

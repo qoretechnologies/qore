@@ -60059,6 +60059,19 @@ static QoreValue f_dbg_publication_resolve_fail_next(const QoreListNode* params,
     return QoreValue();
 }
 
+//! Overrides the graph-node limit of publication and detached-value walks; 0 restores the default (1,000,000)
+//! (qore#6947)
+static QoreValue f_dbg_publication_node_limit(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_publication_node_limit(get_param_value(params, 0).getAsBigInt());
+    return QoreValue();
+}
+
+//! Returns the number of publication check walks performed in the process, optionally resetting the counter to 0
+//! (qore#6947)
+static QoreValue f_dbg_publication_walk_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_publication_walk_count(get_param_value(params, 0).getAsBool());
+}
+
 //! Runs the code with the write lock of the member storage of the object held, the lock that the walk of a publication
 //! takes only if it is free; the lock is released when the code returns, also if it raises an exception (qore#6945)
 /** The code must not use the object; a publication that must see the lock as busy runs in another thread (in the
@@ -61789,6 +61802,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     qns.addBuiltinVariant("dbg_publication_resolve_fail_next", f_dbg_publication_resolve_fail_next, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "what");
+    qns.addBuiltinVariant("dbg_publication_node_limit", f_dbg_publication_node_limit, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "limit");
+    qns.addBuiltinVariant("dbg_publication_walk_count", f_dbg_publication_walk_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, boolOrNothingTypeInfo, QORE_PARAM_NO_ARG, "reset");
     qns.addBuiltinVariant("dbg_with_object_storage_locked", f_dbg_with_object_storage_locked, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "o", codeTypeInfo,
         QORE_PARAM_NO_ARG, "c");

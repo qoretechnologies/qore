@@ -2087,11 +2087,21 @@ authenticate();
     The publication never waits for a lock that other code can hold: it takes the lock of each object that it reads
     only if it is free, and a lock that another thread holds refuses it with \c SANDBOX-REGISTRATION-BUSY, which the
     registry can retry; it calls no method, gate or iterator of the value, and holds no lock while %Qore code runs.
-    The limits of the calling code's sandbox and the cancellation and interrupts of the thread are checked every 4096
-    values, and a stop refuses it.  The shared marks are set last, once the whole walk and every check succeeded: a
-    refused publication marks nothing as shared, and the registry keeps its previous value.  The objects that its walk
-    marked as registered stay registered, as for a failed registration; they are the publisher's objects, which code
-    that no sandbox governs still changes freely.
+    Every publication walk — host, governed, sandboxed-reader trusted builds, and the
+    @ref Qore::Thread::LazySharedValue "LazySharedValue" builder pre-check — bounds the number of unique graph nodes
+    visited (lists, hashes, objects, and closures/call references) to 1,000,000 (scalars do not count toward the node
+    limit); a graph that exceeds the node limit or the nesting depth limit (256) is refused.  The limits of the calling
+    code's sandbox and the cancellation and interrupts of the thread are checked every 4096 values visited (including
+    scalars), and a stop refuses the publication.  The shared marks are set last, once the whole walk and every check
+    succeeded: a refused publication marks nothing as shared, and the registry keeps its previous value.  The objects
+    that its walk marked as registered stay registered, as for a failed registration; they are the publisher's objects,
+    which code that no sandbox governs still changes freely.
+
+    Because every publication walk verifies the full reachable graph without skipping already-shared objects, a
+    registry or module publishing a set of entries that share a schema or type graph (such as a REST schema action set)
+    should publish the set once as a single list (for example via
+    @ref DataProvider::DataProviderActionCatalog::registerActions()) rather than publishing each entry individually, so
+    the shared graph is walked once per set rather than once per entry.
 
     A registry whose validation of a value calls the value's objects (their methods, gates or callbacks) checks the
     value first with @ref Qore::SandboxManager::checkPublication() "SandboxManager::checkPublication()", which makes

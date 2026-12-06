@@ -1178,7 +1178,11 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
 
     #! Protects the data types and fields a process-wide catalog entry publishes
     /** Call after @ref checkPublication() and destination validation, before storing the entry.
-        The native check examines member storage without dispatching to the supplied classes. A refusal leaves the
+        The native check examines member storage without dispatching to the supplied classes. Every publication walk
+        (including trusted builds and builder pre-checks) counts unique graph nodes (lists, hashes, objects, and
+        closures/call references) against the 1,000,000-node limit (scalars do not count toward the node limit).
+        Action sets sharing a schema or type graph should publish their actions once as a single list via
+        @ref DataProviderActionCatalog::registerActions() rather than one action at a time. A refusal leaves the
         previous catalog entry in place. \c SANDBOX-REGISTRATION-BUSY is retryable.
 
         @param value the value to publish

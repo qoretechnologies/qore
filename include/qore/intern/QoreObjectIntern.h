@@ -269,6 +269,12 @@ DLLLOCAL void qore_dbg_publication_busy_next(int n);
 //! value), if it is governed, fail to resolve its publisher (\a what 1) or compare each detached object as one with no
 //! recorded creator (\a what 2); 0 for none; the next publication takes it, governed or not (DEBUG builds; qore#8574)
 DLLLOCAL void qore_dbg_publication_resolve_fail_next(int what);
+//! Overrides the graph-node limit of publication and detached-value walks for testing; 0 restores the default
+//! (1,000,000) (DEBUG builds; qore#6947)
+DLLLOCAL void qore_dbg_publication_node_limit(int64 limit);
+//! Returns the number of publication check walks performed in the process, optionally resetting the counter to 0
+//! (DEBUG builds; qore#6947)
+DLLLOCAL int64 qore_dbg_publication_walk_count(bool reset);
 //! Returns true once after qore_dbg_set_registration_walk_busy_once() (DEBUG builds; qore#7882)
 DLLLOCAL bool qore_dbg_registration_walk_busy_once();
 //! Sets the code that an lvalue write of a registered object runs with the object's lock released while it waits for
