@@ -273,7 +273,7 @@ run_bounded_child(\"exec 3>\" + quote_shell(ARGV[0]) + \" && echo ready $$ $PPID
             string launcher = sprintf("%%modern
 Socket s();
 s.connect(\"127.0.0.1:\" + ENV.DATAFRAME_TEST_CHILD_PORT, 60s);
-s.send(ENV.DATAFRAME_TEST_CHILD_TOKEN + \" pid=%d\\n\");
+s.send(ENV.DATAFRAME_TEST_CHILD_HANDSHAKE + \" pid=%d\\n\");
 try {
     s.recv(1);
 } catch (hash<ExceptionInfo> ex) {

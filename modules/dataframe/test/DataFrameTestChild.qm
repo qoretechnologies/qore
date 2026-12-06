@@ -118,7 +118,7 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
     string script = "unset " + LauncherEnv.values().join(" ") + " && " + (setup ? setup + " && " : "") + "exec "
         + cmd;
     string shell_cmd = LauncherEnv.SCRIPT + "=" + quote_shell(script) + " " + LauncherEnv.PORT + "=" + port + " "
-        + LauncherEnv.TOKEN + "=" + token + " " + LauncherEnv.TIMEOUT + "=" + CleanupTimeout + " exec "
+        + LauncherEnv.HANDSHAKE + "=" + token + " " + LauncherEnv.TIMEOUT + "=" + CleanupTimeout + " exec "
         + quote_shell(TestInterpreter::qore_interpreter()) + " -e " + quote_shell(hooks.launcher ?? Launcher);
 
     Queue result();
@@ -393,12 +393,12 @@ public int sub get_own_pgrp() {
     return out.toInt();
 }
 
-#! the environment variables that pass the script, the port and token of the caller and the time limit to the
+#! the environment variables that pass the script, the port and handshake value of the caller and the time limit to the
 #! launcher
 const LauncherEnv = {
     "SCRIPT": "DATAFRAME_TEST_CHILD_SCRIPT",
     "PORT": "DATAFRAME_TEST_CHILD_PORT",
-    "TOKEN": "DATAFRAME_TEST_CHILD_TOKEN",
+    "HANDSHAKE": "DATAFRAME_TEST_CHILD_HANDSHAKE",
     "TIMEOUT": "DATAFRAME_TEST_CHILD_TIMEOUT",
 };
 
@@ -414,7 +414,7 @@ if (setsid() == -1) {
     stderr.printf("setsid(): %s\n", strerror());
     exit(1);
 }
-string token = ENV.DATAFRAME_TEST_CHILD_TOKEN;
+string token = ENV.DATAFRAME_TEST_CHILD_HANDSHAKE;
 Socket parent();
 try {
     parent.connect("127.0.0.1:" + ENV.DATAFRAME_TEST_CHILD_PORT, ENV.DATAFRAME_TEST_CHILD_TIMEOUT.toInt());
