@@ -110,6 +110,13 @@ class TestSseStartOp inherits RestClientIo::RestClientIoSseObservableStartOperat
 }
 
 %ifndef NoTokenizer
+our int dc_conv_calls;
+
+string sub counting_convert_encoding(string s, string enc) {
+    ++dc_conv_calls;
+    return Qore::convert_encoding(s, enc);
+}
+
 class TestDocumentChunker inherits QoreTokenizerUtils::DocumentChunker {
     constructor(auto tokenizer_config, *hash<auto> opts)
             : QoreTokenizerUtils::DocumentChunker(tokenizer_config, opts) {
@@ -513,6 +520,63 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
             assertEq(sbuf, convert_encoding(convert_encoding(sbuf, "UTF-16"), "UTF-8"),
                 "Site 1 straddle B: resulting body is valid UTF-8");
         }
+        # Case C: 3+1 split of a 4-byte emoji at the cap (kills buf window 3 -> 2 mutant M1):
+        # chunk 1 = cap - 4 ASCII + <f09f98> (= cap - 1, under cap); chunk 2 = <80> + "x" (completes emoji at cap)
+        {
+            binary split_c1 = strmul("a", cap - 4).toBinary() + <f09f98>;
+            binary split_c2 = <80> + ("x").toBinary();
+            bool sc1 = False;
+            string sbuf = client.testAppendSseErrorBody("", split_c1, \sc1);
+            assertFalse(sc1, "Site 1 straddle C (3+1): chunk 1 under cap is not capped yet");
+            assertEq(cap - 1, sbuf.size(), "Site 1 straddle C (3+1): chunk 1 stored at cap - 1");
+            bool sc2 = False;
+            sbuf = client.testAppendSseErrorBody(sbuf, split_c2, \sc2);
+            assertTrue(sc2, "Site 1 straddle C (3+1): chunk 2 reaching cap sets capped");
+            assertEq(cap, sbuf.size(), "Site 1 straddle C (3+1): 4-byte emoji completed at exact cap (kills M1)");
+            assertEq("😀", sbuf.substr(-1), "Site 1 straddle C (3+1): ends with completed 4-byte emoji");
+            assertEq(sbuf, convert_encoding(convert_encoding(sbuf, "UTF-16"), "UTF-8"),
+                "Site 1 straddle C (3+1): resulting body is valid UTF-8");
+        }
+        # Case D: single chunk ending in an incomplete lead sequence exactly at the cap (kills next_size <= cap mutant M3):
+        {
+            binary exact_lead = strmul("a", cap - 2).toBinary() + <f09f>;
+            bool sc = False;
+            string sbuf = client.testAppendSseErrorBody("", exact_lead, \sc);
+            assertTrue(sc, "Site 1 exact-cap lead: sets capped when chunk fills cap exactly (kills M3)");
+            assertEq(cap - 2, sbuf.size(),
+                "Site 1 exact-cap lead: trims trailing incomplete <f09f> at exact cap (kills M3)");
+            assertEq(sbuf, convert_encoding(convert_encoding(sbuf, "UTF-16"), "UTF-8"),
+                "Site 1 exact-cap lead: resulting body is valid UTF-8");
+        }
+        # Case E: valid 4-byte emoji followed by an orphan 0x80 continuation byte must NOT leave a dangling 0xF0 byte
+        # (both single-chunk at cap and cross-chunk across cap):
+        {
+            binary emoji_orphan = strmul("a", cap - 5).toBinary() + ("😀").toBinary() + <80>;
+            bool sc = False;
+            string sbuf = client.testAppendSseErrorBody("", emoji_orphan, \sc);
+            assertTrue(sc, "Site 1 emoji+orphan single: sets capped");
+            assertEq(cap - 1, sbuf.size(),
+                "Site 1 emoji+orphan single: drops only orphan 0x80, keeping complete 4-byte emoji");
+            assertEq("😀", sbuf.substr(-1), "Site 1 emoji+orphan single: ends on complete emoji (no dangling 0xF0)");
+            assertEq(sbuf, convert_encoding(convert_encoding(sbuf, "UTF-16"), "UTF-8"),
+                "Site 1 emoji+orphan single: resulting body is valid UTF-8");
+        }
+        {
+            binary c1 = strmul("a", cap - 5).toBinary() + ("😀").toBinary();
+            binary c2 = <80> + ("x").toBinary();
+            bool sc1 = False;
+            string sbuf = client.testAppendSseErrorBody("", c1, \sc1);
+            assertFalse(sc1, "Site 1 emoji+orphan cross-chunk: chunk 1 under cap is not capped");
+            bool sc2 = False;
+            sbuf = client.testAppendSseErrorBody(sbuf, c2, \sc2);
+            assertTrue(sc2, "Site 1 emoji+orphan cross-chunk: chunk 2 at cap sets capped");
+            assertEq(cap - 1, sbuf.size(),
+                "Site 1 emoji+orphan cross-chunk: drops only orphan 0x80, keeping complete 4-byte emoji");
+            assertEq("😀", sbuf.substr(-1),
+                "Site 1 emoji+orphan cross-chunk: ends on complete emoji (no dangling 0xF0)");
+            assertEq(sbuf, convert_encoding(convert_encoding(sbuf, "UTF-16"), "UTF-8"),
+                "Site 1 emoji+orphan cross-chunk: resulting body is valid UTF-8");
+        }
 
         # Binary chunk cut mid-character beyond the remaining budget must NOT throw INVALID-ENCODING
         binary mid_cut_bin = strmul("é", 32768).toBinary().substr(0, 65535);
@@ -657,6 +721,51 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
             "Site 2 straddle B: split 4-byte emoji completed cleanly at exact cap");
         assertEq("😀", op.getErrorBody().substr(-1),
             "Site 2 straddle B: ends with completed 4-byte emoji");
+
+        # Site 2 straddle C: 3+1 split of a 4-byte emoji at the cap (kills M1)
+        op.resetErrorBody();
+        assertFalse(op.testCaptureErrorBody(strmul("a", cap - 4).toBinary() + <f09f98>),
+            "Site 2 straddle C (3+1): chunk 1 under cap returns False");
+        assertTrue(op.testCaptureErrorBody(<80> + ("x").toBinary()),
+            "Site 2 straddle C (3+1): chunk 2 at cap returns True");
+        assertEq(cap, op.getErrorBody().size(),
+            "Site 2 straddle C (3+1): 4-byte emoji completed cleanly at exact cap (kills M1)");
+        assertEq("😀", op.getErrorBody().substr(-1),
+            "Site 2 straddle C (3+1): ends with completed 4-byte emoji");
+        assertEq(op.getErrorBody(), convert_encoding(convert_encoding(op.getErrorBody(), "UTF-16"), "UTF-8"),
+            "Site 2 straddle C (3+1): resulting body is valid UTF-8");
+
+        # Site 2 exact-cap single chunk ending in incomplete lead sequence (kills M3)
+        op.resetErrorBody();
+        assertTrue(op.testCaptureErrorBody(strmul("a", cap - 2).toBinary() + <f09f>),
+            "Site 2 exact-cap lead: returns True when chunk fills cap exactly (kills M3)");
+        assertEq(cap - 2, op.getErrorBody().size(),
+            "Site 2 exact-cap lead: trims trailing incomplete <f09f> at exact cap (kills M3)");
+        assertEq(op.getErrorBody(), convert_encoding(convert_encoding(op.getErrorBody(), "UTF-16"), "UTF-8"),
+            "Site 2 exact-cap lead: resulting body is valid UTF-8");
+
+        # Site 2 valid emoji + orphan 0x80 (single-chunk and cross-chunk) must not leave a dangling 0xF0 byte
+        op.resetErrorBody();
+        assertTrue(op.testCaptureErrorBody(strmul("a", cap - 5).toBinary() + ("😀").toBinary() + <80>),
+            "Site 2 emoji+orphan single: returns True at cap");
+        assertEq(cap - 1, op.getErrorBody().size(),
+            "Site 2 emoji+orphan single: drops only orphan 0x80, keeping complete 4-byte emoji");
+        assertEq("😀", op.getErrorBody().substr(-1),
+            "Site 2 emoji+orphan single: ends on complete emoji (no dangling 0xF0)");
+        assertEq(op.getErrorBody(), convert_encoding(convert_encoding(op.getErrorBody(), "UTF-16"), "UTF-8"),
+            "Site 2 emoji+orphan single: resulting body is valid UTF-8");
+
+        op.resetErrorBody();
+        assertFalse(op.testCaptureErrorBody(strmul("a", cap - 5).toBinary() + ("😀").toBinary()),
+            "Site 2 emoji+orphan cross-chunk: chunk 1 under cap returns False");
+        assertTrue(op.testCaptureErrorBody(<80> + ("x").toBinary()),
+            "Site 2 emoji+orphan cross-chunk: chunk 2 at cap returns True");
+        assertEq(cap - 1, op.getErrorBody().size(),
+            "Site 2 emoji+orphan cross-chunk: drops only orphan 0x80, keeping complete 4-byte emoji");
+        assertEq("😀", op.getErrorBody().substr(-1),
+            "Site 2 emoji+orphan cross-chunk: ends on complete emoji (no dangling 0xF0)");
+        assertEq(op.getErrorBody(), convert_encoding(convert_encoding(op.getErrorBody(), "UTF-16"), "UTF-8"),
+            "Site 2 emoji+orphan cross-chunk: resulting body is valid UTF-8");
     }
 
     documentChunkerUtf8Test() {
@@ -710,6 +819,31 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
         );
         assertEq("café résumé", fallback_chunk.text,
             "DocumentChunker::buildChunk() fallback decodes pre-converted utf8_bytes as UTF-8");
+
+        # Behavioral check (no timing): parse the real DocumentChunker.qc in an isolated Program with
+        # PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS where convert_encoding() is imported as a counting wrapper.
+        # A per-chunk convert_encoding() inside chunkText()'s overflow loop (DocumentChunker.qc:163, mutant K9b)
+        # or inside buildChunk() increments dc_conv_calls once per chunk instead of once per document.
+        string dc_src = ReadOnlyFile::readTextFile(
+            get_script_dir() + "/../../../../qlib/QoreTokenizerUtils/DocumentChunker.qc"
+        );
+        Program probe_pgm(PO_NEW_STYLE | PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS | PO_NO_INHERIT_USER_CLASSES);
+        probe_pgm.importFunction("counting_convert_encoding", "convert_encoding");
+        probe_pgm.importFunction("sprintf");
+        probe_pgm.parse("%modern\n%requires tokenizer\n" + dc_src + "\n"
+            "list<hash<auto>> sub run_probe(hash<auto> cfg, string text) {\n"
+            "    QoreTokenizerUtils::DocumentChunker c(cfg, {\"chunk_size\": 2, \"chunk_overlap\": 0});\n"
+            "    return c.chunkText(text);\n"
+            "}\n",
+            "DocumentChunkerConvProbe"
+        );
+        dc_conv_calls = 0;
+        list<hash<auto>> probe_chunks = probe_pgm.callFunction("run_probe", tok_cfg,
+            "café résumé naïve world café résumé");
+        assertGe(3, probe_chunks.size(),
+            "premise: behavioral probe produces at least 3 chunks (exercises overflow loop)");
+        assertEq(1, dc_conv_calls,
+            "DocumentChunker::chunkText() converts the document to UTF-8 once, not once per chunk (kills K9b)");
 %endif
     }
 }

@@ -8570,47 +8570,55 @@ public class RestClientSyncSseStream {
     }
 }
 
-#! Module-private helper: truncates a binary or string chunk at a UTF-8 character boundary so its byte length is at most \a max_bytes
-#! Returns the number of trailing bytes (0..3) to drop from \a b so it does not end in an incomplete UTF-8 sequence or orphan continuation bytes
+#! Module-private helper: returns the number of trailing bytes to drop from \a b so it does not end in an incomplete UTF-8 sequence or orphan continuation bytes
 int sub utf8_trailing_drop_bytes(binary b) {
-    int cut = b.size();
-    if (!cut) {
-        return 0;
-    }
-    int last = b[cut - 1];
-    if (!(last & 0x80)) {
-        return 0;
-    }
-    # Walk back over at most 3 UTF-8 continuation bytes (10xxxxxx) to reach the lead byte
-    int pos = cut - 1;
-    while (pos > 0 && (cut - 1 - pos) < 3 && (b[pos] & 0xC0) == 0x80) {
-        --pos;
-    }
-    int lead = b[pos];
-    int seq_len = 0;
-    if ((lead & 0xE0) == 0xC0) {
-        seq_len = 2;
-    } else if ((lead & 0xF0) == 0xE0) {
-        seq_len = 3;
-    } else if ((lead & 0xF8) == 0xF0) {
-        seq_len = 4;
-    }
-    if (seq_len > 0) {
-        if (cut - pos < seq_len) {
-            # Incomplete multi-byte UTF-8 sequence at the end of the prefix: drop it
-            return cut - pos;
+    int orig_cut = b.size();
+    int cut = orig_cut;
+    while (cut > 0) {
+        int last = b[cut - 1];
+        if (!(last & 0x80)) {
+            break;
         }
-        return 0;
+        # Walk back over all trailing UTF-8 continuation bytes (10xxxxxx) to reach any preceding byte
+        int pos = cut - 1;
+        while (pos >= 0 && (b[pos] & 0xC0) == 0x80) {
+            --pos;
+        }
+        if (pos < 0) {
+            # Entire remaining prefix is orphan continuation bytes: drop them all
+            cut = 0;
+            break;
+        }
+        int lead = b[pos];
+        int seq_len = 0;
+        if ((lead & 0xE0) == 0xC0) {
+            seq_len = 2;
+        } else if ((lead & 0xF0) == 0xE0) {
+            seq_len = 3;
+        } else if ((lead & 0xF8) == 0xF0) {
+            seq_len = 4;
+        }
+        if (seq_len > 0) {
+            int have = cut - pos;
+            if (have < seq_len) {
+                # Incomplete multi-byte UTF-8 sequence at the end: drop it and re-check what precedes it
+                cut = pos;
+                continue;
+            }
+            if (have > seq_len) {
+                # Complete multi-byte sequence followed by orphan continuation byte(s): drop only the trailing orphans
+                cut = pos + seq_len;
+            }
+            break;
+        }
+        if (pos < cut - 1) {
+            # Trailing orphan continuation byte(s) immediately after a non-lead byte: drop the orphans
+            cut = pos + 1;
+            continue;
+        }
+        break;
     }
-    if ((lead & 0xC0) == 0x80) {
-        # Trailing orphan continuation byte(s) with no lead byte within 4 bytes: drop them
-        return cut - pos;
-    }
-    if (pos < cut - 1) {
-        # Trailing orphan continuation byte(s) immediately after a non-lead byte: drop them
-        return cut - (pos + 1);
-    }
-    return 0;
+    return orig_cut - cut;
 }
 
 #! Extracts up to \a max_bytes UTF-8 bytes from \a chunk in O(max_bytes) time without throwing
@@ -8683,7 +8691,19 @@ string sub append_to_byte_limit(string buf, auto chunk, int max_bytes, *referenc
     # Reached or exceeded the cap: cut cleanly on a UTF-8 character boundary across the buf + part join
     capped = True;
     binary eb_bin = existing_size > 0 ? buf.toBinary() : binary();
-    int tail_start = existing_size > 3 ? existing_size - 3 : 0;
+    # Include any trailing continuation bytes in buf plus their preceding lead byte (and at least 3 trailing bytes)
+    # so a complete multi-byte character followed by an orphan continuation byte in part does not lose its lead byte
+    int tail_start = existing_size;
+    while (tail_start > 0 && (eb_bin[tail_start - 1] & 0xC0) == 0x80) {
+        --tail_start;
+    }
+    if (tail_start > 0) {
+        --tail_start;
+    }
+    int min_tail_start = existing_size > 3 ? existing_size - 3 : 0;
+    if (tail_start > min_tail_start) {
+        tail_start = min_tail_start;
+    }
     binary window = (tail_start < existing_size ? eb_bin.substr(tail_start) : binary()) + part;
     int drop = utf8_trailing_drop_bytes(window);
     if (drop == 0) {
@@ -8698,23 +8718,4 @@ string sub append_to_byte_limit(string buf, auto chunk, int max_bytes, *referenc
     return buf_keep > 0 ? eb_bin.substr(0, buf_keep).toString("UTF-8") : "";
 }
 
-/** Always returns the longest valid UTF-8 prefix whose byte size is \<= \a max_bytes in O(max_bytes) time for
-    binary and UTF-8 string inputs, without throwing on incomplete multi-byte sequences.
-
-    @param chunk the input chunk (binary, string, or value convertible to string)
-    @param max_bytes maximum byte size of the returned string
-    @param truncated optional output flag set to @ref True when \a chunk exceeded \a max_bytes and was cut
-*/
-string sub truncate_to_byte_limit(auto chunk, int max_bytes, *reference<bool> truncated) {
-    binary b = chunk_to_utf8_prefix_bytes(chunk, max_bytes, \truncated);
-    if (!b.size()) {
-        return "";
-    }
-    if (!truncated) {
-        return b.toString("UTF-8");
-    }
-    int drop = utf8_trailing_drop_bytes(b);
-    int keep = b.size() - drop;
-    return keep > 0 ? b.substr(0, keep).toString("UTF-8") : "";
-}
 } # namespace RestClientIo
