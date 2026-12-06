@@ -1664,6 +1664,14 @@ public:
     of another Program must enter it with this helper (or a full context entry); QoreProgramContextHelper is not an
     entry (qore#6185).
 
+    An entry made for code that may not read external information (see Qore::PO_NO_EXTERNAL_INFO) into another
+    Program (one without Qore::PO_NO_EXTERNAL_INFO, or one with it and without a temporary directory of its own) is
+    recorded as a lent Program call, as a call of a method of the Program's Program object that runs its code is:
+    while the entry lasts, the code of the Program answers the questions of external information as the code that
+    entered it would.  The record is decided in the context of the code that makes the entry, before the entry; if the
+    record cannot be made (no memory could be allocated), the process ends, so no entry is made without it
+    (qore#8670).
+
     @since %Qore 0.9
 */
 class QoreExternalProgramContextHelper {
@@ -1675,7 +1683,7 @@ public:
     DLLEXPORT ~QoreExternalProgramContextHelper();
 
 private:
-    class ProgramThreadCountContextHelper* priv;
+    class QoreExternalProgramContextPriv* priv;
 };
 
 //! the Qore library provides qore_program_thread_entry_pending()

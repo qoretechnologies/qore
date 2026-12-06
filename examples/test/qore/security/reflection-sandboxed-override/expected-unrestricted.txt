@@ -40,5 +40,89 @@ typed-hash-cast: direct: uid integer; env string; tmp none; reflection: uid inte
 typed-hash-cast-overrides: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
 typed-hash-cast-values: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
 typed-hash-cast-values-overrides: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-own-function: direct: uid integer; reflection: uid integer
+thread-own-options: direct: no-external-info: False; reflection: no-external-info: False
+thread-b-function: direct: uid integer; reflection: uid integer
+thread-b-function-args: direct: uid integer; reflection: uid integer
+thread-b-function-variant: direct: uid integer; reflection: uid integer
+thread-b-options: direct: no-external-info: False; reflection: no-external-info: False
+thread-b-static: direct: uid integer; reflection: uid integer
+thread-b-static-args: direct: uid integer; reflection: uid integer
+thread-b-new-object: direct: uid integer; reflection: uid integer
+thread-b-new-object-args: direct: uid integer; reflection: uid integer
+thread-b-call-constructor: direct: uid integer; reflection: uid integer
+thread-b-constructor-method: direct: uid integer; reflection: uid integer
+thread-b-via-helper-code: direct: uid integer; reflection: uid integer
+thread-b-normal: direct: uid integer; reflection: uid integer
+thread-function: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-function-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-function-variant: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-function-variant-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-static: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-static-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-static-variant: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-static-variant-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-new-object: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-new-object-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-call-constructor: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-constructor-method: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-constructor-method-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-constructor-variant: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-constructor-variant-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-member-default: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-normal: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-normal-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-normal-variant: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-normal-variant-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-copy: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-copy-variant: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-destructor: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-destructor-variant: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-typed-hash-cast: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-typed-hash-cast-overrides: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-typed-hash-cast-values: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+thread-typed-hash-cast-values-overrides: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-own-function: direct: uid integer; reflection: uid integer
+module-timer-own-options: direct: no-external-info: False; reflection: no-external-info: False
+module-timer-b-function: direct: uid integer; reflection: uid integer
+module-timer-b-function-args: direct: uid integer; reflection: uid integer
+module-timer-b-function-variant: direct: uid integer; reflection: uid integer
+module-timer-b-options: direct: no-external-info: False; reflection: no-external-info: False
+module-timer-b-static: direct: uid integer; reflection: uid integer
+module-timer-b-static-args: direct: uid integer; reflection: uid integer
+module-timer-b-new-object: direct: uid integer; reflection: uid integer
+module-timer-b-new-object-args: direct: uid integer; reflection: uid integer
+module-timer-b-call-constructor: direct: uid integer; reflection: uid integer
+module-timer-b-constructor-method: direct: uid integer; reflection: uid integer
+module-timer-b-via-helper-code: direct: uid integer; reflection: uid integer
+module-timer-b-normal: direct: uid integer; reflection: uid integer
+module-timer-function: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-function-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-function-variant: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-function-variant-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-static: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-static-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-static-variant: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-static-variant-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-new-object: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-new-object-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-call-constructor: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-constructor-method: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-constructor-method-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-constructor-variant: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-constructor-variant-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-member-default: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-normal: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-normal-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-normal-variant: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-normal-variant-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-copy: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-copy-variant: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-destructor: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-destructor-variant: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-typed-hash-cast: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-typed-hash-cast-overrides: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-typed-hash-cast-values: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+module-timer-typed-hash-cast-values-overrides: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
 timer-helper-code: direct: restricted False; may-read True; uid integer; b uid integer; reflection: restricted False; may-read True; uid integer; b uid integer
 timer-reflection: restricted False; may-read True; uid integer; b uid integer
