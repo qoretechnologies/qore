@@ -1,0 +1,254 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - sandbox network policy and UNIX socket filesystem policy of a DBI driver's own reconnect
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires dbitest
+
+%exec-class DriverReconnectSandboxTest
+
+#! A DBI driver's own reconnect is checked as an open of the connection is (qore#8669)
+/** A driver that reconnects without Datasource::open() (a reset of a connection that the server closed) calls
+    qore_dbi_check_reconnect() first, which decides the reconnect with the policies in force at the time of the
+    reconnect: the raw datasource policy of the code that chose the target, and the network and filesystem policy of
+    the sandbox that governed it, against the destinations checked when the connection was opened.  When the reconnect
+    is refused, the driver aborts the connection, and the next use reopens it through Datasource::open(), which checks
+    it again.
+
+    The "dbitestnet" mock driver reports the host and port of the datasource (or the UNIX socket that a host name that
+    is an absolute path names) as the destination of its connection, connects to nothing, and reconnects with its
+    "dbitest-reconnect" command, which returns the number of reconnects of the connection.  The datasources are created
+    by code that a sandbox governs; the test, as the host, tightens the policy of the sandbox while the connection is
+    open.
+*/
+class DriverReconnectSandboxTest inherits QUnit::Test {
+    public {
+        #! a documentation address (TEST-NET-1, RFC 5737): the driver connects to nothing
+        const Addr = "192.0.2.10";
+        const ConnStr = "dbitestnet:u/p@db%" + Addr + ":5432";
+        const Reconnect = "dbitest-reconnect";
+    }
+
+    private {
+        #! an unrestricted connection that reads the number of the driver's open connections in the process
+        Datasource probe("dbitest:u/p@db");
+    }
+
+    constructor() : QUnit::Test("DriverReconnectSandboxTest", "1.0", \ARGV) {
+        probe.open();
+        addTestCase("a reconnect that the policy allows", \testAllowed());
+        addTestCase("a reconnect to a destination that the tightened policy denies", \testNetworkDenied());
+        addTestCase("a host pattern still applies to the checked addresses", \testHostPattern());
+        addTestCase("a port that the tightened policy denies", \testPortDenied());
+        addTestCase("the sandbox of the code that set the host", \testSetterSandbox());
+        addTestCase("a connection opened without checked destinations", \testUncheckedAtOpen());
+        addTestCase("the raw datasource policy revoked", \testRawPolicyRevoked());
+        addTestCase("a UNIX socket that the tightened policy denies", \testSocketDenied());
+        addTestCase("a pooled connection", \testPool());
+        addTestCase("a connection that no sandbox restricts", \testUnrestricted());
+        set_return_value(main());
+    }
+
+    #! a sandbox that lets its code choose the target of a datasource and allows everything else, with a restricting
+    #! rule (a denied range where no destination of the test is), so that it restricts network access
+    static SandboxManager restricting() {
+        SandboxManager sm = DriverReconnectSandboxTest::allowing();
+        sm.addNetworkDeniedIPRange("203.0.113.0/24");
+        return sm;
+    }
+
+    #! a sandbox that lets its code choose the target of a datasource and restricts nothing
+    static SandboxManager allowing() {
+        SandboxManager sm();
+        sm.setRawDatasourcePolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        return sm;
+    }
+
+    #! returns a datasource opened by code that the sandbox governs
+    static Datasource open(SandboxManager sm, string connstr = ConnStr) {
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("Datasource sub open(string c) { Datasource ds(c); ds.open(); return ds; }", "sandboxed");
+        return p.callFunction("open", connstr);
+    }
+
+    #! returns the error of an open by code that the sandbox governs, or "opened"
+    static string openError(SandboxManager sm, string connstr) {
+        try {
+            Datasource ds = DriverReconnectSandboxTest::open(sm, connstr);
+            ds.close();
+            return "opened";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! returns the number of reconnects, or the error of the reconnect
+    static auto reconnect(AbstractDatasource ds) {
+        try {
+            auto rv = ds.exec(Reconnect);
+            ds.commit();
+            return rv;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! returns the number of the driver's open connections in the process
+    int live() {
+        return probe.getOption("live-connections");
+    }
+
+    #! returns "opened", or the error of an open
+    static string reopen(Datasource ds) {
+        try {
+            ds.open();
+            return "opened";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    testAllowed() {
+        Datasource ds = DriverReconnectSandboxTest::open(DriverReconnectSandboxTest::restricting());
+        on_exit ds.close();
+        assertEq(Addr, ds.getHostName());
+        assertEq(1, DriverReconnectSandboxTest::reconnect(ds));
+        assertEq(2, DriverReconnectSandboxTest::reconnect(ds));
+    }
+
+    testNetworkDenied() {
+        SandboxManager sm = DriverReconnectSandboxTest::restricting();
+        Datasource ds = DriverReconnectSandboxTest::open(sm);
+        on_exit ds.close();
+        assertEq(1, DriverReconnectSandboxTest::reconnect(ds));
+        int open_count = live();
+        sm.addNetworkDeniedIPRange(Addr + "/32");
+        assertEq("NETWORK-ACCESS-DENIED", DriverReconnectSandboxTest::reconnect(ds));
+        assertEq(open_count - 1, live(), "the refused reconnect aborted the connection");
+        # the next open checks the connection again
+        assertEq("NETWORK-ACCESS-DENIED", DriverReconnectSandboxTest::reopen(ds));
+        assertEq(open_count - 1, live(), "the refused open made no connection");
+    }
+
+    testHostPattern() {
+        # only the host name is allowed: the checked address is allowed by its host name, at open and at reconnect
+        SandboxManager sm = DriverReconnectSandboxTest::allowing();
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedHost("localhost");
+        Datasource ds = DriverReconnectSandboxTest::open(sm, "dbitestnet:u/p@db%localhost:5432");
+        on_exit ds.close();
+        assertEq(1, DriverReconnectSandboxTest::reconnect(ds));
+        # control: an address that the host name does not resolve to is denied
+        assertEq("NETWORK-ACCESS-DENIED", DriverReconnectSandboxTest::openError(sm, ConnStr));
+    }
+
+    testPortDenied() {
+        SandboxManager sm = DriverReconnectSandboxTest::restricting();
+        Datasource ds = DriverReconnectSandboxTest::open(sm);
+        on_exit ds.close();
+        assertEq(1, DriverReconnectSandboxTest::reconnect(ds));
+        int open_count = live();
+        # only ports 1-100 are allowed now: not the port of the connection (5432)
+        sm.addNetworkAllowedPortRange(1, 100);
+        assertEq("NETWORK-ACCESS-DENIED", DriverReconnectSandboxTest::reconnect(ds));
+        assertEq(open_count - 1, live(), "the refused reconnect aborted the connection");
+    }
+
+    testSetterSandbox() {
+        # the datasource is created by code of one sandbox, and its host set by code of another
+        SandboxManager creator_sm = DriverReconnectSandboxTest::restricting();
+        SandboxManager setter_sm = DriverReconnectSandboxTest::restricting();
+        Program creator(PO_NEW_STYLE);
+        creator.setSandboxManager(creator_sm);
+        creator.parse("Datasource sub mk(string c) { return new Datasource(c); }", "creator");
+        Program setter(PO_NEW_STYLE);
+        setter.setSandboxManager(setter_sm);
+        setter.parse("sub set(Datasource ds, string h) { ds.setHostName(h); }", "setter");
+        Datasource ds = creator.callFunction("mk", "dbitestnet:u/p@db%198.51.100.1:5432");
+        setter.callFunction("set", ds, Addr);
+        ds.open();
+        on_exit ds.close();
+        assertEq(Addr, ds.getHostName());
+        assertEq(1, DriverReconnectSandboxTest::reconnect(ds));
+        # the creator's sandbox denies the address that the creator chose, which the connection does not use
+        creator_sm.addNetworkDeniedIPRange("198.51.100.0/24");
+        assertEq(2, DriverReconnectSandboxTest::reconnect(ds));
+        # the setter's sandbox denies the address in use
+        int open_count = live();
+        setter_sm.addNetworkDeniedIPRange(Addr + "/32");
+        assertEq("NETWORK-ACCESS-DENIED", DriverReconnectSandboxTest::reconnect(ds));
+        assertEq(open_count - 1, live(), "the refused reconnect aborted the connection");
+    }
+
+    testUncheckedAtOpen() {
+        # no restriction at open: no destination was checked
+        SandboxManager sm = DriverReconnectSandboxTest::allowing();
+        Datasource ds = DriverReconnectSandboxTest::open(sm);
+        on_exit ds.close();
+        assertEq(1, DriverReconnectSandboxTest::reconnect(ds));
+        # a rule that does not deny the destination makes the sandbox restrict the connection
+        int open_count = live();
+        sm.addNetworkDeniedIPRange("203.0.113.0/24");
+        assertEq("NETWORK-ACCESS-DENIED", DriverReconnectSandboxTest::reconnect(ds));
+        assertEq(open_count - 1, live(), "the refused reconnect aborted the connection");
+        # reopened, its destination is checked, and it may reconnect
+        assertEq("opened", DriverReconnectSandboxTest::reopen(ds));
+        assertEq(1, DriverReconnectSandboxTest::reconnect(ds));
+    }
+
+    testRawPolicyRevoked() {
+        SandboxManager sm = DriverReconnectSandboxTest::restricting();
+        Datasource ds = DriverReconnectSandboxTest::open(sm);
+        on_exit ds.close();
+        assertEq(1, DriverReconnectSandboxTest::reconnect(ds));
+        int open_count = live();
+        sm.setRawDatasourcePolicy(False);
+        assertEq("DATASOURCE-ACCESS-DENIED", DriverReconnectSandboxTest::reconnect(ds));
+        assertEq(open_count - 1, live(), "the refused reconnect aborted the connection");
+        assertEq("DATASOURCE-ACCESS-DENIED", DriverReconnectSandboxTest::reopen(ds));
+    }
+
+    testSocketDenied() {
+        TmpDir tmp("qore-driver-reconnect-");
+        string sock = tmp.path + "/db.sock";
+        SandboxManager sm = DriverReconnectSandboxTest::restricting();
+        Datasource ds = DriverReconnectSandboxTest::open(sm, "dbitestnet:u/p@db%" + sock);
+        on_exit ds.close();
+        assertEq(1, DriverReconnectSandboxTest::reconnect(ds));
+        int open_count = live();
+        sm.addFilesystemDeniedPath(tmp.path);
+        assertEq("FILESYSTEM-ACCESS-DENIED", DriverReconnectSandboxTest::reconnect(ds));
+        assertEq(open_count - 1, live(), "the refused reconnect aborted the connection");
+    }
+
+    testPool() {
+        SandboxManager sm = DriverReconnectSandboxTest::restricting();
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("DatasourcePool sub pool(string c) { return new DatasourcePool(c + \"{min=1,max=1}\"); }",
+            "sandboxed");
+        DatasourcePool pool = p.callFunction("pool", ConnStr);
+        assertEq(1, DriverReconnectSandboxTest::reconnect(pool));
+        sm.addNetworkDeniedIPRange(Addr + "/32");
+        assertEq("NETWORK-ACCESS-DENIED", DriverReconnectSandboxTest::reconnect(pool));
+        # the aborted connection is reopened through Datasource::open(), which is denied
+        assertEq("NETWORK-ACCESS-DENIED", DriverReconnectSandboxTest::reconnect(pool));
+    }
+
+    testUnrestricted() {
+        Datasource ds(ConnStr);
+        ds.open();
+        on_exit ds.close();
+        assertEq(1, DriverReconnectSandboxTest::reconnect(ds));
+        assertEq(2, DriverReconnectSandboxTest::reconnect(ds));
+    }
+}
