@@ -278,9 +278,22 @@ struct qore_encoding_private {
         such text does not take a U+FEFF or U+FFFE at its start for a byte order mark; any other encoding is
         returned as it is
 
+        Inline, as inline code of the headers that code outside libqore can include calls it (ex: StreamReader in
+        the stream test program \c qore-stream-peek-test); it uses only this object and exported symbols
+
         @param enc the encoding; this object must be its private implementation
     */
-    DLLLOCAL const QoreEncoding* getFragmentEncoding(const QoreEncoding* enc) const;
+    DLLLOCAL const QoreEncoding* getFragmentEncoding(const QoreEncoding* enc) const {
+        assert(get(*enc) == this);
+        if (iconv_source_code.empty()) {
+            return enc;
+        }
+        // the built-in encodings need no lookup
+        if (enc == QCS_UTF16) {
+            return QCS_UTF16BE;
+        }
+        return QoreEncodingManager::findCreate(iconv_target_code.c_str());
+    }
 
     //! sets the character functions and widths of the encoding
     DLLLOCAL void setCharFunctions(const form_functions& f);

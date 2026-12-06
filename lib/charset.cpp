@@ -1994,18 +1994,6 @@ const QoreEncoding* qore_encoding_private::getBomEncoding(const QoreEncoding* en
     return nullptr;
 }
 
-const QoreEncoding* qore_encoding_private::getFragmentEncoding(const QoreEncoding* enc) const {
-    assert(get(*enc) == this);
-    if (iconv_source_code.empty()) {
-        return enc;
-    }
-    // the built-in encodings need no lookup
-    if (enc == QCS_UTF16) {
-        return QCS_UTF16BE;
-    }
-    return QoreEncodingManager::findCreate(iconv_target_code.c_str());
-}
-
 void qore_encoding_private::setCharFunctions(const form_functions& f) {
     fcharlen = f.charlen;
     get_unicode = f.get_unicode;
