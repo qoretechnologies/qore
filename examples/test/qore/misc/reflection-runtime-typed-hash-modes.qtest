@@ -1,0 +1,87 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - JIT and AOT code generation and linking of a program that creates hashdecls at runtime
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ReflectionRuntimeTypedHashModesTest
+
+#! Hashdecls created at runtime behave the same in every execution mode and in a qcc-compiled executable (qore#2152)
+/** The probe (reflection-runtime-typed-hash/probe.q) creates two schemas with the same label, a nested record, checks
+    writes (also through a reference), rejected definitions and the refusal to serialize; it runs in each execution
+    mode in a child process, with tiered execution at the IR tier and promoted to native code, and as qcc-compiled
+    executables (-O0, -O3).
+*/
+class ReflectionRuntimeTypedHashModesTest inherits QUnit::Test {
+    public {
+        const ExecModes = ("ast", "ir", "jit", "tiered");
+
+        const Expected = "a={id: 1, name: \"x\"} b={ts: 2.5} same=False\n"
+            "outer={in: {n: 1}, k: \"v\"}\n"
+            "assign=RUNTIME-TYPE-ERROR\n"
+            "reference=RUNTIME-TYPE-ERROR\n"
+            "unknown-member=INVALID-MEMBER\n"
+            "nested-assign=RUNTIME-TYPE-ERROR\n"
+            "nested-unknown=INVALID-MEMBER\n"
+            "plain={id: 3, extra: True}\n"
+            "duplicate=TYPED-HASH-CREATE-ERROR\n"
+            "no-name=TYPED-HASH-CREATE-ERROR\n"
+            "serialize=SERIALIZATION-ERROR\n"
+            "serialize-handle=SERIALIZATION-ERROR\n";
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string probe;
+    }
+
+    constructor() : QUnit::Test("ReflectionRuntimeTypedHashModes", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        probe = get_script_dir() + DirSep + "reflection-runtime-typed-hash" + DirSep + "probe.q";
+
+        addTestCase("every execution mode", \testModes());
+        addTestCase("qcc executables", \testQcc());
+        set_return_value(main());
+    }
+
+    private string env() {
+        return sprintf("QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=5 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s",
+            libqore_dir, libqore_dir);
+    }
+
+    testModes() {
+        foreach string mode in (ExecModes) {
+            assertEq(Expected, backquote(sprintf("%s %s --exec-mode=%s %s 2>&1", env(), qore_bin, mode, probe)), mode);
+        }
+        assertEq(Expected, backquote(sprintf("%s %s --exec-mode=tiered --jit-ir-threshold=1 "
+            "--jit-jit-threshold=1000000 %s 2>&1", env(), qore_bin, probe)), "tiered, IR tier");
+        assertEq(Expected, backquote(sprintf("%s %s --exec-mode=tiered --jit-ir-threshold=1 --jit-jit-threshold=1 "
+            "%s 2>&1", env(), qore_bin, probe)), "tiered, promoted");
+    }
+
+    testQcc() {
+        TmpDir tmp("qore-runtime-typed-hash-");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = tmp.path + DirSep + "probe" + opt;
+            string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
+                probe));
+            assertTrue(is_file(exe), sprintf("qcc %s compiled the executable: %s", opt, out));
+            hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s %s", libqore_dir, libqore_dir, exe), NOTHING, "QORE_JIT_TIMING=1");
+            assertEq(0, res.rc, sprintf("qcc %s: exit status (output: %y)", opt, res.out));
+            assertEq(Expected, res.stdout, "qcc " + opt);
+            assertEq("", res.stderr, "qcc " + opt + ": stderr");
+        }
+    }
+}

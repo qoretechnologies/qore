@@ -173,6 +173,9 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
 
         #! Serializes the creation and setting of @ref push_mgr
         Mutex push_mgr_lock();
+
+        #! The TLS options of the push notification deliveries (see @ref setPushTlsOptions())
+        *hash<auto> push_tls_opts;
     }
 
     #! Creates the handler with a logger, agent card, and authenticator
@@ -1369,18 +1372,46 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
 
     #! Returns the options of the connection manager that delivers push notifications
     /** A host that builds the manager itself (@ref setPushConnectionManager()) uses these options, so that its
-        deliveries behave as the handler's own: the push notification timeout and no cookies.
+        deliveries behave as the handler's own: the push notification timeout, no cookies, and the verification of
+        the webhook server's TLS certificate and host name (see @ref A2aServerHandler_push_tls).
+
+        @param tls_opts the TLS options of the deliveries, if any: \c ssl_ca_file, \c ssl_ca_path or
+        \c ssl_trust_store (a private CA), or an explicit opt-out (\c ssl_verify_cert @ref False "False",
+        \c accept_all_certs @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_NONE); other keys are ignored
 
         @return the options of the push notification connection manager
 
         @since A2aServerHandler 1.0
     */
-    static hash<HttpClientIo::HttpClientConnectionManagerOptions> getPushConnectionManagerOptions() {
-        return <HttpClientIo::HttpClientConnectionManagerOptions>{
+    static hash<HttpClientIo::HttpClientConnectionManagerOptions> getPushConnectionManagerOptions(
+            *hash<auto> tls_opts) {
+        hash<HttpClientIo::HttpClientConnectionManagerOptions> rv = <HttpClientIo::HttpClientConnectionManagerOptions>{
             "connect_timeout": PushNotificationTimeoutMs,
             "request_timeout": PushNotificationTimeoutMs,
             "enable_cookies": False,
         };
+        # the webhook server is verified unless the options opt out
+        rv += HttpClientIo::http_client_tls_manager_options(
+            RestClient::rest_service_tls_options(tls_opts{RestClient::ServiceTlsOptions} ?? {}));
+        return rv;
+    }
+
+    #! Sets the TLS options of the push notification deliveries of the handler's own connection manager
+    /** @param tls_opts \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store (a private CA that verifies the
+        webhook servers), or an explicit opt-out (\c ssl_verify_cert @ref False "False", \c accept_all_certs
+        @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_NONE); other keys are ignored; see
+        @ref A2aServerHandler_push_tls
+
+        @throw A2A-SERVER-ERROR the handler already has a connection manager, whose options are set
+
+        @since A2aServerHandler 1.0
+    */
+    setPushTlsOptions(hash<auto> tls_opts) {
+        AutoLock al(push_mgr_lock);
+        if (push_mgr) {
+            throw "A2A-SERVER-ERROR", "the handler already has a push notification connection manager";
+        }
+        push_tls_opts = tls_opts{RestClient::ServiceTlsOptions};
     }
 
     #! Sets the connection manager that delivers push notifications
@@ -1412,7 +1443,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
     private HttpClientIo::HttpClientConnectionManager getPushConnectionManager() {
         AutoLock al(push_mgr_lock);
         if (!push_mgr) {
-            push_mgr = new HttpClientIo::HttpClientConnectionManager(getPushConnectionManagerOptions());
+            push_mgr = new HttpClientIo::HttpClientConnectionManager(getPushConnectionManagerOptions(push_tls_opts));
         }
         return push_mgr;
     }

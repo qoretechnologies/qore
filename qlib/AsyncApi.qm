@@ -2342,10 +2342,10 @@ public class AsyncApiSchemaTokenizer {
             }
 
             # Extract the message name using regex
-            string rest = block.substr(start + msg_type.size() + 2);
+            string rest = block.substr(start + msg_type.length() + 2);
             auto name_match = (rest =~ x/^(\w+)/);
             string name = name_match.typeCode() == NT_LIST ? name_match[0] : "";
-            int name_end = start + msg_type.size() + 2 + name.size();
+            int name_end = start + msg_type.length() + 2 + name.length();
 
             # Find the fields section - lines starting with "- " until next @ tag or empty line
             int fields_start = block.find("\n", name_end);
@@ -2358,10 +2358,11 @@ public class AsyncApiSchemaTokenizer {
             # Find the end of fields - next @subscribe/@publish/@ENDASYNCAPI tag, or end of block
             string fields_text = "";
             int line_start = fields_start;
-            while (line_start < block.size()) {
+            int block_len = block.length();
+            while (line_start < block_len) {
                 int line_end = block.find("\n", line_start);
                 if (line_end < 0) {
-                    line_end = block.size();
+                    line_end = block_len;
                 }
                 string line = block.substr(line_start, line_end - line_start);
                 string trimmed = trim(line);
@@ -2600,9 +2601,9 @@ public class AsyncApiSchemaTokenizer {
             if (trimmed.size() <= tag_prefix.size()) {
                 continue;
             }
-            if (trimmed.substr(0, tag_prefix.size()) == tag_prefix
-                    && trimmed.substr(tag_prefix.size(), 1) =~ /\s/) {
-                return trim(trimmed.substr(tag_prefix.size()));
+            if (trimmed.substr(0, tag_prefix.length()) == tag_prefix
+                    && trimmed.substr(tag_prefix.length(), 1) =~ /\s/) {
+                return trim(trimmed.substr(tag_prefix.length()));
             }
         }
     }

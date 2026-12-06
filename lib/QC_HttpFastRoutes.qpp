@@ -381,7 +381,7 @@ listener_socket.setHttpFastRoutes(routes);
 
     @since %Qore 3.0
  */
-qclass HttpFastRoutes [arg=QoreHttpFastRoutes* hr; ns=Qore; dom=NETWORK];
+qclass HttpFastRoutes [arg=QoreHttpFastRoutes* hr; ns=Qore; dom=NETWORK; flags=noQoreValues];
 
 //! Creates an empty set of routes
 /** @par Example:

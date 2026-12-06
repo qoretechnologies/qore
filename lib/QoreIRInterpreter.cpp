@@ -46,6 +46,7 @@
 #include <qore/intern/OnBlockExitStatement.h>
 #include "qore/intern/QorePseudoMethods.h"
 #include "qore/intern/QoreIRPointerSlot.h"
+#include "qore/intern/QoreStatementTemps.h"
 #include <qore/intern/QoreRegex.h>
 #include <qore/intern/StaticClassVarRefNode.h>
 #include <qore/intern/QoreRegexSubst.h>
@@ -20884,7 +20885,8 @@ load_local_done:
                 }
                 // The iterator now owns its source or construction failed. End the borrow on either path:
                 // iterable is a named operand, so the generic operand loop cannot retire its slot. Only a plain
-                // value borrows from the cache. A read through a reference keeps its normal statement cleanup.
+                // value borrows from the cache. A read through a reference is left to the ReleasePlainLocalRead that
+                // follows, which keeps an observable value in its normal statement cleanup.
                 if (iter_inst->interpreter_ends_source_borrow && releaseBorrowedTemp(iter_inst->iterable.id)) {
                     ++ip;  // the adjacent ReleasePlainLocalRead has no owned source left to release
                 }
@@ -21508,8 +21510,13 @@ load_local_done:
                 break;
             }
             case QoreIROpcode::ReleasePlainLocalRead: {
+                // a value read through a reference whose lifetime can be observed stays a temporary of the statement,
+                // as the AST interpreter keeps it in the statement's temp scope (QoreStatementTempScope::holdRead());
+                // one that cannot be observed (a string, a binary, ...) is released, as the AST interpreter does not
+                // keep it (qore#8702)
                 uint32_t id = inst->operands.front().id;
-                if (id < local_owned_slots.size() && (local_owned_slots[id] & IRCallFrame::ReadThroughReference)) {
+                if (id < local_owned_slots.size() && (local_owned_slots[id] & IRCallFrame::ReadThroughReference)
+                        && (id >= values.size() || QoreStatementTempScope::isObservable(values[id]))) {
                     ++ip;
                     break;
                 }
@@ -23258,7 +23265,15 @@ load_local_done:
                         // thread.  ~LValueHelper() releases its locks before discarding its own temporaries for the
                         // same reason.
                         if (pending_delete_finish) {
-                            finish_delete_result(res, pending_delete_direct_list);
+                            // nothing is deleted after the lvalue raised an exception, such as a removal that the
+                            // commit of a registered write refused when the lvalue ended (qore#7882): the value is
+                            // only released, as the AST interpreter does (LValueRemoveHelper)
+                            if (*xsink && path_inst->unary_op == LVUnaryOp::Delete) {
+                                res.discard(xsink);
+                                res = QoreValue();
+                            } else {
+                                finish_delete_result(res, pending_delete_direct_list);
+                            }
                         }
                     } else if (is_remove) {
                         // Single-step path: navigate to the variable itself and clear.
@@ -23363,9 +23378,11 @@ load_local_done:
                                 if (o->isSystemObject()) {
                                     xsink->raiseException("SYSTEM-OBJECT-ERROR",
                                         "cannot delete a system constant object (class '%s')", o->getClassName());
-                                } else {
+                                } else if (!*xsink) {
                                     // refused for a shared object (qore#6843), then for one that the code's sandbox
-                                    // does not own (qore#6842), in qore_operator_delete_object()
+                                    // does not own (qore#6842), in qore_operator_delete_object(); not after the
+                                    // lvalue raised an exception, such as a removal that the commit of a registered
+                                    // write refused (qore#7882), as the AST interpreter deletes nothing then
                                     qore_operator_delete_object(o, xsink);
                                 }
                             }
@@ -27937,9 +27954,12 @@ static __attribute__((noinline, cold)) QoreValue plusEqualsWeakObject(LValueHelp
         // released its lock when it holds that of the object merged into or merged from (qore#7107), and before the
         // setters of members held in external storage run
         const QoreVarRWLock* vl_lock = qore_auto_vlock_ops(&v.getAutoVLock()).getRWL();
+        // a merge into an object that a process-wide registration accepted marks what host code merges with no lock
+        // of an object held (qore#7882)
         if (qore_class_private::get(*o->getClass())->mayHaveMemberAccessors()
                 || (vl_lock && (vl_lock == &qore_object_private::get(*o)->rml
-                    || (rtype == NT_OBJECT && vl_lock == &qore_object_private::get(*right.get<QoreObject>())->rml)))) {
+                    || (rtype == NT_OBJECT && vl_lock == &qore_object_private::get(*right.get<QoreObject>())->rml)
+                    || qore_object_private::get(*o)->isRegistered()))) {
             // the lvalue releases its locks and temporaries here; the object is kept by the reference taken above,
             // which becomes the value of the operator, and is released with no lock held
             v.finishForCallback();
@@ -28218,7 +28238,10 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
                     && (accessors || vl_lock == &qore_object_private::get(*o)->rml
                         || (rtype == NT_OBJECT
                             && vl_lock == &qore_object_private::get(*right.get<QoreObject>())->rml)
-                        || qore_object_private::get(*o)->mergeMayBindReference(right))) {
+                        || qore_object_private::get(*o)->mergeMayBindReference(right)
+                        // what host code merges into a registered object is marked with no lock of an object held
+                        // (qore#7882)
+                        || (vl_lock && qore_object_private::get(*o)->isRegistered()))) {
                 return mergeObjectMembersUnlocked<Lexical>(v, o, right, xsink, policy);
             }
         }

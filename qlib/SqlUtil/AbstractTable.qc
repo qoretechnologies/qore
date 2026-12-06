@@ -7671,7 +7671,7 @@ string sql = table.getSelectSql(sh, \args);
                 AbstractTable ct = t;
                 *string prefix = (col =~ x/^(\w+)\..+/)[0];
                 if (prefix) {
-                    splice col, 0, prefix.size() + 1;
+                    splice col, 0, prefix.length() + 1;
                     if (prefix != anchor.alias) {
                         *AbstractTable jt = getRecursiveQueryJoinTableIntern(anchor, prefix, opt);
                         if (!jt) {
@@ -8182,7 +8182,7 @@ string sql = table.getSelectSql(sh, \args);
                     "query: %y", getDesc(), table_prefix, column_name, keys info.join_map);
             }
             # remove table alias from column name
-            splice column_name, 0, table_prefix.size() + 1;
+            splice column_name, 0, table_prefix.length() + 1;
             # the alias is an identifier in SQL, as in the join
             table_prefix_sql = getSqlIdentifier(table_prefix);
 
@@ -8389,7 +8389,7 @@ string sql = table.getSelectSql(sh, \args);
         } else {
             *string table_prefix = (column_name =~ x/(\w+)\..+/)[0];
             if (table_prefix) {
-                splice column_name, 0, table_prefix.size() + 1;
+                splice column_name, 0, table_prefix.length() + 1;
                 cols = info.join_map{table_prefix}.describe();
             } else if (!info.pseudo_column_map{column_name} && !info.subquery_column_map) {
                 cols = columns;
@@ -12536,9 +12536,10 @@ string sql = table.getCreateTableSql();
         int start = 0;
         int depth;
         bool quoted;
-        for (int i = 0; i < sql.size(); ++i) {
+        int sql_len = sql.length();
+        for (int i = 0; i < sql_len; ++i) {
             if (sql[i] == "'") {
-                if (quoted && i + 1 < sql.size() && sql[i + 1] == "'") {
+                if (quoted && i + 1 < sql_len && sql[i + 1] == "'") {
                     ++i;
                 } else {
                     quoted = !quoted;
@@ -13167,7 +13168,7 @@ list<auto> l = table.getAlignSql(table2);
         return list<auto> sub () { return alignTable(t, opt, prepared); };
     }
 
-    private list<auto> alignTable(AbstractTable t, *hash<auto> opt,
+    private:internal list<auto> alignTable(AbstractTable t, *hash<auto> opt,
             *hash<string, code<list<auto>(AbstractTable, AbstractColumn)>> prepared) {
         if (self.className() != t.className())
             throw "ALIGN-TABLE-ERROR", sprintf("cannot align %s of class %y with %s of class %y", getDesc(),
@@ -13225,7 +13226,8 @@ list<auto> l = table.getAlignSql(table2);
     }
 
     #! Checks populated timestamp changes under the catalog names before a callback can execute any DDL
-    private hash<string, code<list<auto>(AbstractTable, AbstractColumn)>> prepareTimestampAlignments(AbstractTable target, *hash<auto> opt) {
+    private:internal hash<string, code<list<auto>(AbstractTable, AbstractColumn)>> prepareTimestampAlignments(
+            AbstractTable target, *hash<auto> opt) {
         checkAlignmentRecovery();
         hash<string, code<list<auto>(AbstractTable, AbstractColumn)>> plans = {};
         Columns desired = target.describe();

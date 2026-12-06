@@ -1,0 +1,124 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes or are qcc executables
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%try-module jni
+%define NoJni
+%endtry
+
+%exec-class DestructorMemberOrderTest
+
+#! Pins the destructor-then-member-destruction order across all execution modes and qcc (qore#8747, qorus#1745)
+class DestructorMemberOrderTest inherits QUnit::Test {
+    public {
+        const ExpectedCore =
+            "plain: events=destructor plain,sentinel plain same_tid=True\n"
+            + "cyc: events=destructor cyc,sentinel cyc same_tid=True\n"
+            + "del: events=destructor del,sentinel del same_tid=True\n"
+            + "held-before: events= same_tid=True\n"
+            + "held-call: held\n"
+            + "held-after: events=destructor held,sentinel held same_tid=True\n"
+            + "xthread: events=destructor xthread,sentinel xthread same_tid=True\n"
+            + "internal: events=destructor internal,sentinel internal,internal-sentinel internal same_tid=True\n"
+            + "exc-delete-in-dtor: events=sentinel del-in-dtor,destructor del-in-dtor same_tid=True\n"
+            + "exc-reassign-in-dtor: events=sentinel reassign-in-dtor,destructor reassign-in-dtor same_tid=True\n"
+            + "exc-shared-before: events=destructor shared same_tid=True\n"
+            + "exc-shared-after: events=sentinel shared same_tid=True\n"
+            + "exc-obj-cycle: premise=True count=2 sorted=destructor A,destructor B both_had_peer=True peer_alive_flags=True,False same_tid=True\n";
+
+        const ExpectedJni =
+            "jni-ok: hashCode_is_int=True\n"
+            + "plain: events=destructor plain,sentinel plain same_tid=True\n"
+            + "cyc: events=destructor cyc,sentinel cyc same_tid=True\n"
+            + "del: events=destructor del,sentinel del same_tid=True\n"
+            + "held-before: events= same_tid=True\n"
+            + "held-call: held\n"
+            + "held-after: events=destructor held,sentinel held same_tid=True\n"
+            + "xthread: events=destructor xthread,sentinel xthread same_tid=True\n"
+            + "internal: events=destructor internal,sentinel internal,internal-sentinel internal same_tid=True\n";
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string probe_dir;
+    }
+
+    constructor() : QUnit::Test("DestructorMemberOrder", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        probe_dir = get_script_dir() + DirSep + "destructor-member-order";
+
+        addTestCase("destructor() runs before member destruction in all execution modes", \testModes());
+        addTestCase("destructor() runs before member destruction in qcc -O0 and -O3", \testQcc());
+        addTestCase("destructor() runs before member destruction for a JNI-inherited class", \testJni());
+        set_return_value(main());
+    }
+
+    private static string shQuote(string arg) {
+        return "'" + replace(arg, "'", "'\\''") + "'";
+    }
+
+    private runProbeModes(string probe_path, string expected, string tag) {
+        string lib_env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", shQuote(libqore_dir), shQuote(libqore_dir));
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string cmd = sprintf("%s %s --exec-mode=%s %s", lib_env, shQuote(qore_bin), mode, shQuote(probe_path));
+            string out = ExecModeHarness::run_stdout(cmd, ExecModeHarness::NativeCheck::JitAndTiered);
+            assertEq(expected, out, sprintf("%s (%s)", tag, mode));
+        }
+        string ir_tier_cmd = sprintf("%s %s --exec-mode=tiered %s", lib_env, shQuote(qore_bin), shQuote(probe_path));
+        string ir_tier_out = ExecModeHarness::run_ir_tier(ir_tier_cmd);
+        assertEq(expected, ir_tier_out, sprintf("%s (%s)", tag, ExecModeHarness::IRTierName));
+    }
+
+    private runProbeQcc(string probe_path, string expected, string tag) {
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin || !is_executable(qcc_bin)) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-destructor-member-order-");
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = tmp.path + DirSep + tag + opt;
+            hash<ExecModeHarness::ModeRunResult> comp = ExecModeHarness::run_command(
+                sprintf("QORE_LIBDIR=%s %s %s -o %s %s",
+                    shQuote(libqore_dir), shQuote(qcc_bin), opt, shQuote(exe), shQuote(probe_path)),
+                NOTHING, "");
+            assertEq(0, comp.rc, sprintf("%s qcc %s compile (stderr: %s)", tag, opt, comp.stderr));
+            assertTrue(is_file(exe), sprintf("%s qcc %s produced executable", tag, opt));
+
+            string lbl = sprintf("%s qcc %s", tag, opt);
+            hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(
+                sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s",
+                    shQuote(libqore_dir), shQuote(libqore_dir), shQuote(exe)),
+                NOTHING, "QORE_JIT_TIMING=1");
+            assertEq(0, res.rc, sprintf("%s: exit status (stderr: %s)", lbl, res.stderr));
+            assertEq(expected, res.stdout, lbl);
+            assertEq("", res.stderr, lbl + ": stderr");
+        }
+    }
+
+    testModes() {
+        runProbeModes(probe_dir + DirSep + "probe.qr", ExpectedCore, "core");
+    }
+
+    testQcc() {
+        runProbeQcc(probe_dir + DirSep + "probe.qr", ExpectedCore, "core");
+    }
+
+    testJni() {
+%ifdef NoJni
+        testSkip("jni module is not available");
+%endif
+        string jni_probe = probe_dir + DirSep + "probe-jni.qr";
+        runProbeModes(jni_probe, ExpectedJni, "jni");
+    }
+}

@@ -1,0 +1,257 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+
+# The fixture of PhiBorrowedReceiver.qtest: Phis of values read from variables (c ? a : b) as the receiver of a call,
+# whose native code borrows the values read when nothing can release them before the call returns (#5578); the
+# destructors log where each object is released, which must be where the AST interpreter releases it
+
+%modern
+%allow-weak-references
+
+class T {
+    public { string n; }
+    constructor(string n) { self.n = n; }
+    destructor() { printf("dtor %s\n", n); }
+    m(*code clear) {
+        if (clear) {
+            clear();
+        }
+        printf("m %s\n", n);
+    }
+    mr(reference<*T> r) {
+        remove r;
+        printf("m %s\n", n);
+    }
+    ma(*T arg) { printf("m %s arg %s\n", n, arg.n); }
+    mg() {
+        remove g_h{n};
+        printf("m %s\n", n);
+    }
+}
+
+class S {
+    public { string n; int k; bool fail; }
+    constructor(string n, int k, bool fail = False) { self.n = n; self.k = k; self.fail = fail; }
+    destructor() { printf("dtor %s\n", n); }
+    int next(int v) { return (v * 33 + k) & 65535; }
+    int step(int i) {
+        if (fail && i >= 5) {
+            throw "STEP", n;
+        }
+        return i + k;
+    }
+}
+
+class SB inherits S {
+    constructor(string n) : S(n, 19) {}
+    int next(int v) { return (v * 33 + 19) & 65535; }
+}
+
+class SC inherits S {
+    constructor(string n) : S(n, 23) {}
+    int next(int v) { return (v * 33 + 23) & 65535; }
+}
+
+our hash<string, T> g_h;
+
+# 1: the method clears the variable through a closure: the object lives until the call returns
+sub case1(bool c) {
+    printf("== case1 %y ==\n", c);
+    *T a = new T("a1");
+    *T b = new T("b1");
+    code clr = sub () { remove a; };
+    (c ? a : b).m(clr);
+    printf("after\n");
+    remove a;
+    remove b;
+    printf("end\n");
+}
+
+# 2: the method clears the variable through a reference
+sub case2(bool c) {
+    printf("== case2 %y ==\n", c);
+    *T a = new T("a2");
+    *T b = new T("b2");
+    (c ? a : b).mr(\a);
+    printf("after\n");
+    remove a;
+    remove b;
+    printf("end\n");
+}
+
+# 3: a weak reference whose object loses its last strong reference in the call
+sub case3(bool c) {
+    printf("== case3 %y ==\n", c);
+    g_h.w3 = new T("w3");
+    T w := g_h.w3;
+    *T b = new T("b3");
+    (c ? w : b).mg();
+    printf("after\n");
+    remove b;
+    remove g_h.w3;
+    printf("end\n");
+}
+
+# 4: the argument assigns the variable that the receiver was read from
+sub case4(bool c) {
+    printf("== case4 %y ==\n", c);
+    *T a = new T("a4");
+    *T b = new T("b4");
+    (c ? a : b).ma(a = new T("a4b"));
+    printf("after\n");
+    remove a;
+    remove b;
+    printf("end\n");
+}
+
+sub g5(*T t, *code clear) {
+    if (clear) {
+        clear();
+    }
+    printf("g %s\n", t.n);
+}
+
+sub g5r(*T t, reference<*T> r) {
+    remove r;
+    printf("g %s\n", t.n);
+}
+
+# 5: the Phi is a call argument, and the callee removes the variable's object
+sub case5(bool c) {
+    printf("== case5 %y ==\n", c);
+    *T a = new T("a5");
+    *T b = new T("b5");
+    code clr = sub () { remove a; };
+    g5(c ? a : b, clr);
+    printf("after\n");
+    *T a2 = new T("a5r");
+    g5r(c ? a2 : b, \a2);
+    printf("after ref\n");
+    remove a;
+    remove a2;
+    remove b;
+    printf("end\n");
+}
+
+T sub f6(string n) { return new T(n); }
+
+string sub g6(*T t) {
+    printf("g %s\n", t.n);
+    return t.n;
+}
+
+string sub h6() {
+    printf("h\n");
+    return "h";
+}
+
+# 6: an outer Phi of a temporary and an inner Phi of variables: the temporary is released when g6() returns
+sub case6(bool x, bool y) {
+    printf("== case6 %y %y ==\n", x, y);
+    *T a = new T("a6");
+    *T b = new T("b6");
+    string s = g6(x ? f6("f6") : (y ? a : b)) + h6();
+    printf("s %s\n", s);
+    remove a;
+    remove b;
+    printf("end\n");
+}
+
+# the loop of the benchmark's dynamicIntResultCall: auto parameters
+int sub loopAuto(int count, int seed, auto a, auto b, auto c) {
+    int value = seed;
+    int sum = 0;
+    for (int i = 0; i < count; ++i) {
+        sum += int((i % 3 == 0 ? a : i % 3 == 1 ? b : c).next(value));
+        value = 65535 - value;
+    }
+    return sum;
+}
+
+# the loop of the benchmark's polymorphicExpressionCall, whose native loop body releases nothing
+int sub phiBorrowLoop(int count, int seed, S a, S b, S c) {
+    int sum = 0;
+    for (int i = 0; i < count; ++i) {
+        seed = (i % 3 == 0 ? a : i % 3 == 1 ? b : c).next(seed);
+        sum += seed;
+    }
+    return sum;
+}
+
+# 7: loops over three receivers
+sub case7() {
+    printf("== case7 ==\n");
+    printf("loopAuto %d\n", loopAuto(10, 5, new S("a7", 17), new SB("b7"), new SC("c7")));
+    printf("loop %d\n", phiBorrowLoop(10, 5, new S("a7t", 17), new SB("b7t"), new SC("c7t")));
+    printf("end\n");
+}
+
+int sub loopThrow(S a, S b, S c) {
+    int sum = 0;
+    for (int i = 0; i < 9; ++i) {
+        sum += (i % 3 == 0 ? a : i % 3 == 1 ? b : c).step(i);
+    }
+    return sum;
+}
+
+# 8: a loop over three receivers whose call raises an exception
+sub case8() {
+    printf("== case8 ==\n");
+    *S a = new S("a8", 1);
+    *S b = new S("b8", 2);
+    *S c = new S("c8", 3, True);
+    int sum = 0;
+    try {
+        for (int i = 0; i < 9; ++i) {
+            sum += (i % 3 == 0 ? a : i % 3 == 1 ? b : c).step(i);
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        printf("caught %s %s sum %d\n", ex.err, ex.desc, sum);
+    }
+    remove a;
+    remove b;
+    remove c;
+    printf("after\n");
+    try {
+        printf("loopThrow %d\n", loopThrow(new S("a8o", 1), new S("b8o", 2), new S("c8o", 3, True)));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("caught %s %s\n", ex.err, ex.desc);
+    }
+    printf("end\n");
+}
+
+*T sub pick(bool c, *T a, *T b) { return c ? a : b; }
+
+# 9: the Phi's value stored and returned
+sub case9(bool c) {
+    printf("== case9 %y ==\n", c);
+    *T a = new T("a9");
+    *T b = new T("b9");
+    *T x = c ? a : b;
+    remove a;
+    printf("x %s\n", x.n);
+    remove x;
+    printf("removed x\n");
+    *T y = pick(c, new T("p9"), b);
+    printf("y %s\n", y.n);
+    remove y;
+    printf("removed y\n");
+    remove b;
+    printf("end\n");
+}
+
+foreach bool c in ((True, False)) {
+    case1(c);
+    case2(c);
+    case3(c);
+    case4(c);
+    case5(c);
+    case9(c);
+}
+case6(True, True);
+case6(False, True);
+case6(False, False);
+case7();
+case8();
+printf("done\n");

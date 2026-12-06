@@ -1761,7 +1761,7 @@ getHandlerNames
         }
         # remove option string from location string on exit
         on_exit {
-            splice location, -opt_str.size();
+            splice location, -opt_str.length();
         }
         auto v = parse_to_qore_value(opt_str);
         if (v.typeCode() != NT_HASH) {
