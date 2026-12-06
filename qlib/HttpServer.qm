@@ -4258,10 +4258,11 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
     #! Sets the test hook that a stop of a server calls after it has waited for the threads that stop the listeners
     #! whose accepts the async I/O controller stopped; a debug build of the library only
-    /** For tests (qore#8666): the hook is called in the thread of the stop with the server and the number of such
-        threads that are still running, which is always 0.  It is process-wide (it is called for every server in the
-        process), so only trusted code with process control can set it, and the method exists only in a debug build of
-        the library
+    /** For tests (qore#8666, qore#8749): the hook is called in the thread of the stop with the server and the number
+        of such threads that are still running, which is 0 when the stop waited for them to finish, or the remaining
+        count when the hook set with @ref dbgSetControllerStopWaitHook() returned @ref True to skip the wait.  It is
+        process-wide (it is called for every server in the process), so only trusted code with process control can set
+        it, and the method exists only in a debug build of the library
 
         @param hook the hook, or @ref nothing to remove it; an exception that it raises is ignored
 
