@@ -321,7 +321,23 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
                     # a shared operation is changed only by code that may change shared state (qore#7714)
                     if (DataProvider::mayRegisterShared() && (!SandboxManager::isSharedObject(self)
                             || SandboxManager::isProcessWideRegistrationAllowed())) {
-                        publishResponseValues(built);
+                        if (built.type && SandboxManager::isSharedObject(self)
+                                && SandboxManager::isRegisteredObject(self)
+                                && DataProvider::deferPublishedObject(built.type, sub () {
+                                    schema.runTypeBuild(sub () {
+                                        if (response_pending) {
+                                            built.type.freeze();
+                                            response_type = built.type;
+                                            response_conv = built.conv;
+                                            remove response_schema;
+                                            response_pending = False;
+                                        }
+                                    });
+                                })) {
+                            # will be published once with the catalog batch and committed after
+                        } else {
+                            publishResponseValues(built);
+                        }
                     }
                 }
             });

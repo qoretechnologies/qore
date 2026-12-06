@@ -24,6 +24,8 @@
 
 #! Contains all public definitions in the DataProvider module
 public namespace DataProvider {
+#! Thread-local deferred publication batch collector used by DataProviderActionCatalog::resolveOutputTypes()
+thread_local *list<hash<auto>> _dp_pub_batch;
 /** @defgroup DataProviderGlobalOptions Data Provider Global Options
     These are constants for global data provider behavior
 
@@ -1208,6 +1210,33 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
     */
     static checkPublication(auto value) {
         DataProvider::publishObjects(value, True);
+    }
+
+    #! Defers publication and commit of a shared-schema object into an active catalog batch, if one is open
+    /** When @ref DataProviderActionCatalog::resolveOutputTypes() resolves multiple deferred output types for an
+        application, it opens a thread-local publication batch so shared-schema objects (such as
+        \c RestSchemaActionOperation) can register their newly built types and commit callbacks to be published once
+        with the batch instead of walking the shared type graph once per action.
+
+        @param value the value to include in the batch's @ref freezePublishedObjects() call
+        @param commit a zero-argument callback run after @ref freezePublishedObjects() succeeds on the batch; it is
+        not run if the batch publication fails
+
+        @return @ref True if a host publication batch was active and the entry was queued (the caller must not
+        publish or store \a value immediately); @ref False if no batch is active or the caller is sandboxed (the
+        caller must publish \a value immediately)
+
+        @since DataProvider 3.14
+    */
+    static bool deferPublishedObject(auto value, code commit) {
+        if (exists _dp_pub_batch && !SandboxManager::isSandboxed()) {
+            push _dp_pub_batch, {
+                "value": value,
+                "commit": commit,
+            };
+            return True;
+        }
+        return False;
     }
 
     private:internal static publishObjects(auto value, bool check_only) {

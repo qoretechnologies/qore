@@ -88,14 +88,16 @@ module FireworksDataProvider {
         # the actions are built from the vendored API description the first time that the catalog is asked for
         # them, not when the module is loaded; see the DataProvider module's lazy action registration
         DataProviderActionCatalog::registerLazyAppActions(FireworksDataProvider::AppName, sub () {
+            list<hash<DataProviderActionInfo>> batch = ();
             foreach RestSchemaActionSet aset in (FireworksSchema::getActionSets()) {
                 foreach hash<DataProviderActionInfo> action in (aset.getActionInfoList(FireworksDataProvider::AppName)) {
                     if (inlist(action.action, ("get-model", "list-models", "list-datasets", "get-dataset", "list-deployments"))) {
                         action.billing = <DataProviderBillingInfo>{"model": "included"};
                     }
-                    DataProviderActionCatalog::registerAction(action);
+                    push batch, action;
                 }
             }
+            DataProviderActionCatalog::registerActions(batch);
 
             DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
                 "app": FireworksDataProvider::AppName,

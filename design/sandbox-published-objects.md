@@ -54,9 +54,13 @@ Publication mode of `QoreDetachedValueCheck`:
 - members are read with `getMemberValuesForCheck(..., try_lock=true)`; `QRMV_BUSY` fails the walk as busy; a closure's
   captured variables are read with the `busy` out-parameter; a private-data visitor that returns nullptr with
   `qore_private_data_values_busy()` set fails as busy
-- the shared count of values is bounded (1M), and every 4096 values the cancellation and interrupts of the thread
-  (host: `qore_check_cancel_no_limits()`) or the limits of the governed caller's sandbox (`qore_check_cancel()`) are
-  checked; a stop refuses
+- the shared count of **graph nodes** (lists, hashes, objects, and call references/closures — each counted once on
+  first visit; scalars are not counted against the node limit) is bounded (1M) across both governed and host/trusted
+  publication walks, while a separate step counter over all visited values triggers the cancellation/interrupt check
+  every 4096 values (host: `qore_check_cancel_no_limits()`, governed: `qore_check_cancel()`); a stop refuses.
+  Shared schema graphs (such as `RestSchemaActionSet` action sets and deferred output types in
+  `DataProviderActionCatalog::resolveOutputTypes()`) are published **once per set** (`registerActions()` / batched
+  `publishForCatalog()`) rather than re-walking the shared graph per action
 - host mode (`pub_host`): weak list/hash references are skipped (not followed, as in the host marking walk), every
   reference (an element, a member, or one that a closure captured) is followed to the storage that it designates
   (`QoreDetachedValueCheck::checkReference()`, as the host marking walk follows it, qore#9043), and the

@@ -97,12 +97,14 @@ module KlaviyoDataProvider {
         DataProviderActionCatalog::registerLazyAppActions(KlaviyoDataProvider::AppName, sub () {
             # register every action in the manifest
             RestSchemaActionSet action_set = KlaviyoSchema::getActionSet();
+            list<hash<DataProviderActionInfo>> batch = ();
             foreach hash<DataProviderActionInfo> action in (action_set.getActionInfoList(KlaviyoDataProvider::AppName)) {
                 if (action.action == "send_campaign") {
                     action.billing = <DataProviderBillingInfo>{"model": "metered"};
                 }
-                DataProviderActionCatalog::registerAction(action);
+                push batch, action;
             }
+            DataProviderActionCatalog::registerActions(batch);
 
             # register the record-based table actions; declaring the tables is only half of it, and a table no
             # action reaches is offered to nobody

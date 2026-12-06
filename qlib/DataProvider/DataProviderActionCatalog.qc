@@ -4363,7 +4363,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @throw DATA-PROVIDER-REGISTRATION-DENIED the caller or a value in \a actions cannot be published
         @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock needed by the publication walk
 
-        @since DataProvider 3.13
+        @since DataProvider 3.14
     */
     static registerActions(list<hash<DataProviderActionInfo>> actions) [dom=PROCESS_CONTROL] {
         if (!actions) {
@@ -4376,9 +4376,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             DataProviderSandboxState::runRegistration(sub () { DataProviderActionCatalog::registerActions(actions); });
             return;
         }
-        # checkRegistrationAdmission() already ran checkPublication(actions) unless inside a trusted deferred init
-        # or already-checked registration
-        if (Priv::_trusted_deferred_init || DataProviderSandboxState::inCheckedRegistration()) {
+        # checkRegistrationAdmission() already ran checkPublication(actions) unless inside an already-checked
+        # registration; trusted deferred host init publishes the whole batch via publishForCatalog() below
+        # (which runs the full publication check before marking anything) without paying an extra full-graph walk
+        if (DataProviderSandboxState::inCheckedRegistration() && !Priv::_trusted_deferred_init) {
             DataProvider::checkPublication(actions);
         }
         *string module_path = DataProviderActionCatalog::registrationModulePath();
@@ -6614,33 +6615,96 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             # Output-type callbacks can lazily load provider modules whose initializers register apps or actions.
             # Never hold the catalog mutex while invoking them.  Two threads asking for the same action both call
             # its callback; the first result is published and the second finds the action resolved.
+            bool use_pub_batch = pending.size() > 1 && !SandboxManager::isSandboxed();
+            *list<hash<auto>> prev_pub_batch = _dp_pub_batch;
+            on_exit _dp_pub_batch = prev_pub_batch;
             list<hash<auto>> results = ();
             foreach hash<auto> item in (pending) {
+                if (use_pub_batch) {
+                    _dp_pub_batch = ();
+                }
                 try {
                     item.output_type = item.get_output_type();
+                    if (use_pub_batch && _dp_pub_batch) {
+                        item.deferred_pub = _dp_pub_batch;
+                    }
                 } catch (hash<ExceptionInfo> ex) {
                     item.ex = ex;
                 }
                 results += item;
             }
+            _dp_pub_batch = prev_pub_batch;
 
-            DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
-            foreach hash<auto> item in (results) {
-                if (!item.ex) {
-                    try {
-                        DataProviderActionCatalog::publishOutputType(item.app, item.action, item.get_output_type,
-                            item.output_type);
-                    } catch (hash<ExceptionInfo> ex) {
-                        item.ex = ex;
+            list<code> deferred_commits = ();
+            {
+                DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+                # Group successful output-type results by app so shared schema graphs are published once per app
+                # rather than re-walked once per action (qore#6947).
+                hash<string, list<int>> app_indices;
+                for (int i = 0; i < results.size(); ++i) {
+                    if (!results[i].ex) {
+                        app_indices{results[i].app} += (i,);
                     }
                 }
-                if (item.ex) {
-                    if (*hash<DataProviderInitializationFailureInfo> failure
-                            = DataProviderActionCatalog::recordOutputTypeFailure(item.app, item.action,
-                                item.get_output_type, item.ex)) {
-                        failures += failure;
+                hash<string, bool> batch_published;
+                foreach string app in (keys app_indices) {
+                    list<int> idxs = app_indices{app};
+                    if (idxs.size() <= 1) {
+                        continue;
+                    }
+                    DataProviderActionCatalog::waitForPublication(app);
+                    list<auto> batch_types = ();
+                    foreach int idx in (idxs) {
+                        hash<auto> item = results[idx];
+                        string key = item.app + "/" + item.action;
+                        *hash<DataProviderActionInfo> top_action = top_actionmap{key};
+                        *hash<DataProviderActionInfo> app_action = app_actionmap{item.app}{item.action};
+                        if (top_action && app_action && top_action.get_output_type == item.get_output_type) {
+                            if (item.output_type) {
+                                push batch_types, item.output_type;
+                            }
+                            if (item.deferred_pub) {
+                                foreach hash<auto> d in (item.deferred_pub) {
+                                    push batch_types, d.value;
+                                }
+                            }
+                        }
+                    }
+                    if (batch_types) {
+                        try {
+                            DataProviderActionCatalog::publishForCatalog(app, batch_types);
+                            batch_published{app} = True;
+                        } catch (hash<ExceptionInfo> ex) {
+                            # Fall back to per-action publication below so only the failing action(s) record failures.
+                        }
                     }
                 }
+                foreach hash<auto> item in (results) {
+                    if (!item.ex) {
+                        try {
+                            DataProviderActionCatalog::publishOutputType(item.app, item.action, item.get_output_type,
+                                item.output_type, batch_published{item.app} ?? False);
+                            if (batch_published{item.app} && item.deferred_pub) {
+                                foreach hash<auto> d in (item.deferred_pub) {
+                                    push deferred_commits, d.commit;
+                                }
+                            }
+                        } catch (hash<ExceptionInfo> ex) {
+                            item.ex = ex;
+                        }
+                    }
+                    if (item.ex) {
+                        if (*hash<DataProviderInitializationFailureInfo> failure
+                                = DataProviderActionCatalog::recordOutputTypeFailure(item.app, item.action,
+                                    item.get_output_type, item.ex)) {
+                            failures += failure;
+                        }
+                    }
+                }
+            }
+            # Commit deferred shared-schema state outside the catalog lock to avoid lock-order inversion.
+            foreach code commit in (deferred_commits) {
+                commit();
             }
         }
 
@@ -6659,7 +6723,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     /** Nothing is published into an action that was resolved, removed or replaced while its callback ran.
     */
     private:internal static publishOutputType(string app, string action, code get_output_type,
-            *AbstractDataProviderType output_type) {
+            *AbstractDataProviderType output_type, bool already_published = False) {
         DataProviderActionCatalog::waitForPublication(app);
         string key = app + "/" + action;
         *hash<DataProviderActionInfo> top_action = top_actionmap{key};
@@ -6667,7 +6731,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (!top_action || !app_action || top_action.get_output_type != get_output_type) {
             return;
         }
-        if (output_type) {
+        if (output_type && !already_published) {
             DataProviderActionCatalog::publishForCatalog(app, output_type);
         }
         top_action.output_type = output_type;
@@ -7975,6 +8039,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 h.module_context);
         }
     }
+
+%ifdef QoreDebug
+    #! Debug helper: returns the number of pending trusted deferred host-handoff jobs (must be 0 when idle)
+    static int dbgGetTrustedDeferredHostJobCount() {
+        AutoLock al(trusted_deferred_host_lck);
+        return trusted_deferred_host_jobs.size();
+    }
+%endif
 
     #! Runs initialization in the registration context of its module
     private:internal static doInitIntern(hash<auto> h) {

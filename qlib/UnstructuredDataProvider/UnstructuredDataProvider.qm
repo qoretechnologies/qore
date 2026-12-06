@@ -186,6 +186,7 @@ module UnstructuredDataProvider {
         DataProviderActionCatalog::registerLazyAppActions(UnstructuredDataProvider::AppName, sub () {
             # Platform API actions, generated from the vendored schema.  The generator paths them at the
             # root, and they live under the "platform" child, so each path is prefixed here.
+            list<hash<DataProviderActionInfo>> batch = ();
             foreach hash<DataProviderActionInfo> action in (UnstructuredPlatformSchema::getActionSet()
                     .getActionInfoList(UnstructuredDataProvider::AppName)) {
                 action.path = "/" + UnstructuredPlatformDataProvider::ProviderName + action.path;
@@ -193,8 +194,9 @@ module UnstructuredDataProvider {
                 if (action.action != "run-workflow") {
                     action.billing = <DataProviderBillingInfo>{"model": "included"};
                 }
-                DataProviderActionCatalog::registerAction(action);
+                push batch, action;
             }
+            DataProviderActionCatalog::registerActions(batch);
 
             DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
                 "app": UnstructuredDataProvider::AppName,

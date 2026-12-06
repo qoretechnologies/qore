@@ -93,6 +93,7 @@ module StabilityAiDataProvider {
         # the actions are built from the vendored API description the first time that the catalog is asked for
         # them, not when the module is loaded; see the DataProvider module's lazy action registration
         DataProviderActionCatalog::registerLazyAppActions(StabilityAiDataProvider::AppName, sub () {
+            list<hash<DataProviderActionInfo>> batch = ();
             foreach hash<DataProviderActionInfo> action in (StabilityAiApi::getActionSet()
                     .getActionInfoList(StabilityAiDataProvider::AppName)) {
                 if (action.metadata.kind != "json") {
@@ -105,8 +106,9 @@ module StabilityAiDataProvider {
                 } else {
                     action.billing = <DataProviderBillingInfo>{"unit": "credit"};
                 }
-                DataProviderActionCatalog::registerAction(action);
+                push batch, action;
             }
+            DataProviderActionCatalog::registerActions(batch);
             foreach hash<auto> job in (StabilityAiWaitDataProvider::Jobs.pairIterator()) {
                 DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
                     "billing": <DataProviderBillingInfo>{"model": "included"},

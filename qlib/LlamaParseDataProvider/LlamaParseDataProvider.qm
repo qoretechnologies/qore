@@ -86,6 +86,7 @@ module LlamaParseDataProvider {
             # every action generated from the vendored LlamaIndex Cloud API description; see
             # LlamaParseManifest for what is exported and why
             RestSchemaActionSet actions = LlamaParseSchema::getActionSet();
+            list<hash<DataProviderActionInfo>> batch = ();
             foreach hash<DataProviderActionInfo> action in (actions.getActionInfoList(LlamaParseDataProvider::AppName)) {
                 if (inlist(action.action, ("parse-file", "extract-from-document", "classify-document",
                         "split-document", "create-batch"))) {
@@ -93,8 +94,9 @@ module LlamaParseDataProvider {
                 } else if (actions.getOperationEx(action.action).getMethod().upr() == "GET") {
                     action.billing = <DataProviderBillingInfo>{"model": "included"};
                 }
-                DataProviderActionCatalog::registerAction(action);
+                push batch, action;
             }
+            DataProviderActionCatalog::registerActions(batch);
 
             DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
                 "app": LlamaParseDataProvider::AppName,

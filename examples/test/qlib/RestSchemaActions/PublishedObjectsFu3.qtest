@@ -152,12 +152,15 @@ class PublishedObjectsFu3Test inherits QUnit::Test {
         # 1. Scalars do not count toward the graph-node limit: 1 list node + 100 strings passes
         list<string> scalar_heavy = map sprintf("s%d", $1), xrange(100);
         SandboxManager::freezePublishedObjects(scalar_heavy, ("PubHolder",));
-        assertTrue(True, "scalar-heavy 1-node list passes under 10-node limit");
+        assertEq(100, scalar_heavy.size(), "scalar-heavy 1-node list passes under 10-node limit");
 
-        # 2. > 10 graph nodes fails host publication
+        # 2. > 10 graph nodes fails host publication (hashes AND objects)
         list<hash<auto>> big_nodes = makeBigNodes(15);
         assertThrows("SANDBOX-REGISTRATION-ERROR", "too many graph nodes",
             sub () { SandboxManager::freezePublishedObjects(big_nodes, ("PubHolder",)); });
+        list<PubHolder> big_objs = map new PubHolder($1), xrange(15);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "too many graph nodes",
+            sub () { SandboxManager::freezePublishedObjects(big_objs, ("PubHolder",)); });
 
         # 3. > 10 graph nodes fails governed publication (trusted sandbox, detached value)
         {
@@ -380,6 +383,58 @@ sub build_and_register(string app, string schema_json, list<hash<RestSchemaActio
         # 1 preflight walk + 2 host publication walks (check + mark + check) = 3 walks total, not 30+
         assertTrue(walks > 0 && walks <= 4,
             sprintf("expected <= 4 publication walks for 10-action set, got %d", walks));
+
+        # 2. Batched deferred output-type publication in getActions() publishes once per app, not per action
+        string ot_app = registerTempApp("WalkCountOutputTypes");
+        AbstractDataProviderType shared_ot = new HashDataType("SharedOutType");
+        list<hash<DataProviderActionInfo>> ot_actions = ();
+        for (int i = 0; i < 10; ++i) {
+            push ot_actions, <DataProviderActionInfo>{
+                "app": ot_app,
+                "action": sprintf("ot-act-%d", i),
+                "display_name": sprintf("OT %d", i),
+                "short_desc": sprintf("OT %d", i),
+                "desc": sprintf("OT %d", i),
+                "path": sprintf("/ot/%d", i),
+                "action_code": DPAT_API,
+                "get_output_type": AbstractDataProviderType sub () { return shared_ot; },
+            };
+        }
+        DataProviderActionCatalog::registerActions(ot_actions);
+        dbg_publication_walk_count(True);
+        *list<hash<DataProviderActionInfo>> resolved = DataProviderActionCatalog::getActions(ot_app, True);
+        int ot_walks = dbg_publication_walk_count(False);
+        assertEq(10, resolved.size(), "all 10 deferred output types resolved");
+        assertTrue(ot_walks > 0 && ot_walks <= 4,
+            sprintf("expected <= 4 publication walks for batched getActions() output types, got %d", ot_walks));
+
+        # 3. Converted REST-schema modules: Stripe getApp() and getActions() + MistralAi getActions()
+        load_module("StripeDataProvider");
+        dbg_publication_walk_count(True);
+        *hash<DataProviderAppInfo> stripe_app = DataProviderActionCatalog::getApp("Stripe");
+        int stripe_app_walks = dbg_publication_walk_count(False);
+        assertTrue(exists stripe_app, "Stripe app loaded");
+        # Before fu4: 170 walks for 57 actions (~3/action); now batched via registerActions() (3 batches: schema, record, events)
+        assertTrue(stripe_app_walks <= 15,
+            sprintf("expected <= 15 publication walks for Stripe getApp(), got %d", stripe_app_walks));
+
+        dbg_publication_walk_count(True);
+        *list<hash<DataProviderActionInfo>> stripe_acts = DataProviderActionCatalog::getActions("Stripe");
+        int stripe_act_walks = dbg_publication_walk_count(False);
+        assertTrue(stripe_acts.size() >= 50, sprintf("Stripe actions loaded (%d)", stripe_acts.size()));
+        # Before fu4: 152 walks; now batched in resolveOutputTypes()
+        assertTrue(stripe_act_walks <= 6,
+            sprintf("expected <= 6 publication walks for Stripe getActions(), got %d", stripe_act_walks));
+
+        load_module("MistralDataProvider");
+        DataProviderActionCatalog::getApp("MistralAi");
+        dbg_publication_walk_count(True);
+        *list<hash<DataProviderActionInfo>> mistral_acts = DataProviderActionCatalog::getActions("MistralAi");
+        int mistral_act_walks = dbg_publication_walk_count(False);
+        assertTrue(mistral_acts.size() >= 300, sprintf("MistralAi actions loaded (%d)", mistral_acts.size()));
+        # Before fu4: 1,256 walks; now batched in resolveOutputTypes()
+        assertTrue(mistral_act_walks <= 6,
+            sprintf("expected <= 6 publication walks for MistralAi getActions(), got %d", mistral_act_walks));
 %else
         testSkip("requires DEBUG build (dbg_publication_walk_count)");
 %endif
@@ -445,8 +500,10 @@ code sub make_inner_reader(string a) {
             # doInit() catches and records the failure without hanging
             sb.callFunction("read_app", outer_app);
             assertEq(1, start_calls, "overridden start() was invoked once");
-            # inner_app failed to initialize (no actions registered)
+            # inner_app failed to initialize (no actions registered) and job map is empty
             assertEq((), DataProviderActionCatalog::getActions(inner_app, False) ?? ());
+            assertEq(0, DataProviderActionCatalog::dbgGetTrustedDeferredHostJobCount(),
+                "no stale N2 jobs left after start() failure");
         }
 
         # 2. After clearing the override, a fresh re-entrant pair succeeds cleanly with zero leaked state
@@ -482,6 +539,8 @@ code sub make_inner_reader(string a) {
         *list<hash<DataProviderActionInfo>> inner_acts = DataProviderActionCatalog::getActions(inner_app2, False);
         assertEq(1, inner_acts.size(), "inner_app2 initialized cleanly on host thread");
         assertEq("inner-act-2", inner_acts[0].action);
+        assertEq(0, DataProviderActionCatalog::dbgGetTrustedDeferredHostJobCount(),
+            "N2 job map is empty after successful handoff");
 %else
         testSkip("requires DEBUG build (dbgSetTrustedDeferredHostStart)");
 %endif
