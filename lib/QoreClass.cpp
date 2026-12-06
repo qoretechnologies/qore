@@ -2514,6 +2514,7 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         member_write_gate(old.member_write_gate),
         member_write_gate_classid(old.member_write_gate_classid),
         variant_callable_check(old.variant_callable_check.load(std::memory_order_acquire)),
+        variant_callable_object_check(old.variant_callable_object_check.load(std::memory_order_acquire)),
         has_member_accessors(old.has_member_accessors.load(std::memory_order_relaxed)),
         serializer(old.serializer),
         deserializer(old.deserializer),
@@ -7966,6 +7967,10 @@ int qore_class_private::checkExternalMemberCode(const qore_class_private& code_c
 
 void QoreClass::setVariantCallableCheck(q_external_variant_callable_t f) {
     priv->variant_callable_check.store(f, std::memory_order_release);
+}
+
+void QoreClass::setVariantCallableObjectCheck(q_external_variant_callable_object_t f) {
+    priv->variant_callable_object_check.store(f, std::memory_order_release);
 }
 
 QoreValue qore_class_private::evalMemberWriteGate(QoreObject* self, const char* member, QoreValue value,
@@ -19900,23 +19905,26 @@ static void qore_variant_callable_check_raised(const QoreMethod* qmethod, const 
 }
 #endif
 
-//! calls the check that the class registered with QoreClass::setVariantCallableCheck(), if any (qore#8285)
+//! calls the check that the class registered with QoreClass::setVariantCallableObjectCheck() (qore#8566), with the
+//! object of the call, or else the one registered with QoreClass::setVariantCallableCheck(), if any (qore#8285)
 /** the check's type has no exception specification, so that the public header is the same for every C++ standard
     (qore#8463); an exception that escapes the check is caught here, and the variant is then taken as one that cannot
     be called now (fails closed: the search takes another variant, or calls this one so that its module raises its
     own error), as no exception can propagate from a variant search.  Debug builds count these exceptions and report
     the first one of the process, so that the author of a module sees that its check raises
 */
-static bool qore_external_variant_callable_now(const QoreMethod* qmethod, const void* ptr) noexcept {
+static bool qore_external_variant_callable_now(const QoreMethod* qmethod, const void* ptr,
+        const QoreObject* self) noexcept {
     assert(qmethod);
     const QoreClass* qc = qmethod->getClass();
-    q_external_variant_callable_t f
-        = qore_class_private::get(*qc)->variant_callable_check.load(std::memory_order_acquire);
-    if (!f) {
+    const qore_class_private* qcp = qore_class_private::get(*qc);
+    q_external_variant_callable_object_t of = qcp->variant_callable_object_check.load(std::memory_order_acquire);
+    q_external_variant_callable_t f = of ? nullptr : qcp->variant_callable_check.load(std::memory_order_acquire);
+    if (!of && !f) {
         return true;
     }
     try {
-        return f(*qc, ptr);
+        return of ? of(*qc, ptr, self) : f(*qc, ptr);
     } catch (const std::exception& e) {
 #ifdef DEBUG
         qore_variant_callable_check_raised(qmethod, e.what());
@@ -19930,16 +19938,16 @@ static bool qore_external_variant_callable_now(const QoreMethod* qmethod, const 
     }
 }
 
-bool BuiltinExternalNormalMethodValueVariant::isCallableNow() const {
-    return qore_external_variant_callable_now(qmethod, ptr);
+bool BuiltinExternalNormalMethodValueVariant::isCallableNow(const QoreObject* self) const {
+    return qore_external_variant_callable_now(qmethod, ptr, self);
 }
 
-bool BuiltinExternalStaticMethodValueVariant::isCallableNow() const {
-    return qore_external_variant_callable_now(qmethod, ptr);
+bool BuiltinExternalStaticMethodValueVariant::isCallableNow(const QoreObject* self) const {
+    return qore_external_variant_callable_now(qmethod, ptr, self);
 }
 
-bool BuiltinExternalConstructorValueVariant::isCallableNow() const {
-    return qore_external_variant_callable_now(qmethod, ptr);
+bool BuiltinExternalConstructorValueVariant::isCallableNow(const QoreObject* self) const {
+    return qore_external_variant_callable_now(qmethod, ptr, self);
 }
 
 const char* MethodVariantBase::getAbstractSignature() {

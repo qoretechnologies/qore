@@ -183,6 +183,7 @@
 #include <functional>
 #include <limits>
 #include <mutex>
+#include <string>
 #include <type_traits>
 #include <algorithm>
 #include <array>
@@ -30405,6 +30406,76 @@ static QoreValue f_dbg_conditional_access_set_throws(const QoreListNode* params,
     return dbg_conditional_access_throws.exchange(get_param_value(params, 0).getAsBool(), std::memory_order_relaxed);
 }
 
+//! Debug-only: DbgConditionalAccess, to register its check that gets the object of the call (qore#8566)
+static QoreClass* dbg_conditional_access_class = nullptr;
+
+//! Debug-only: the state of the check of DbgConditionalAccess that gets the object of the call (qore#8566)
+struct DbgConditionalAccessObjectState {
+    std::mutex lock;
+    //! the name of the class of the objects for which the check refuses the variants with QCF_CONDITIONAL_ACCESS
+    std::string denied_class;
+    //! the name of the class of the last object that the check was called for
+    std::string last_class;
+    //! the number of calls of the check, and of those without an object
+    int64 calls = 0;
+    int64 static_calls = 0;
+};
+static DbgConditionalAccessObjectState dbg_ca_object_state;
+
+//! the check of DbgConditionalAccess that gets the object of the call (qore#8566): refuses the variants with
+//! QCF_CONDITIONAL_ACCESS for an object of the class that dbg_conditional_access_set_object_check() names, and
+//! otherwise answers as the check without the object; records the calls and the class of the object
+static bool dbg_conditional_access_object_check(const QoreClass& qc, const void* ptr, const QoreObject* self) {
+    assert(ptr);
+    assert(static_cast<const DbgConditionalAccessVariant*>(ptr)->conditional);
+    assert(static_cast<const DbgConditionalAccessVariant*>(ptr)->checked);
+    assert(!strcmp(qc.getName(), "DbgConditionalAccess"));
+    std::lock_guard<std::mutex> guard(dbg_ca_object_state.lock);
+    ++dbg_ca_object_state.calls;
+    if (!self) {
+        ++dbg_ca_object_state.static_calls;
+    } else {
+        dbg_ca_object_state.last_class = self->getClassName();
+        if (dbg_ca_object_state.last_class == dbg_ca_object_state.denied_class) {
+            return false;
+        }
+    }
+    return dbg_conditional_access_callable.load(std::memory_order_relaxed);
+}
+
+//! Debug-only: dbg_conditional_access_set_object_check(*string denied_class): registers the check of
+//! DbgConditionalAccess that gets the object of the call, which refuses the variants with QCF_CONDITIONAL_ACCESS for
+//! the objects of \a denied_class, and resets its record; without an argument, removes it (qore#8566)
+static QoreValue f_dbg_conditional_access_set_object_check(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    assert(dbg_conditional_access_class);
+    const QoreStringNode* denied = get_param_value(params, 0).get<const QoreStringNode>();
+    {
+        std::lock_guard<std::mutex> guard(dbg_ca_object_state.lock);
+        dbg_ca_object_state.denied_class = denied ? denied->c_str() : "";
+        dbg_ca_object_state.last_class.clear();
+        dbg_ca_object_state.calls = 0;
+        dbg_ca_object_state.static_calls = 0;
+    }
+    dbg_conditional_access_class->setVariantCallableObjectCheck(denied ? dbg_conditional_access_object_check
+        : nullptr);
+    return QoreValue();
+}
+
+//! Debug-only: dbg_conditional_access_object_checks(): the record of the check that gets the object of the call:
+//! \c calls, \c static_calls (the calls without an object) and \c last_class (the class of the last object, if any)
+static QoreValue f_dbg_conditional_access_object_checks(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    std::lock_guard<std::mutex> guard(dbg_ca_object_state.lock);
+    h->setKeyValue("calls", dbg_ca_object_state.calls, xsink);
+    h->setKeyValue("static_calls", dbg_ca_object_state.static_calls, xsink);
+    if (!dbg_ca_object_state.last_class.empty()) {
+        h->setKeyValue("last_class", new QoreStringNode(dbg_ca_object_state.last_class), xsink);
+    }
+    return h.release();
+}
+
 //! Debug-only: dbg_conditional_access_checks(): the number of calls of the check of DbgConditionalAccess so far
 static QoreValue f_dbg_conditional_access_checks(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -30490,6 +30561,7 @@ static QoreClass* dbg_make_conditional_access_class(bool checked, int64 dom) {
         qc->addMethod(&dbg_ca_u_auto, "dbg_ca_u", f_dbg_conditional_access_m, Public, QCF_NAMED_ARGS,
             dom, stringTypeInfo, {autoTypeInfo}, {QoreValue()}, {"a"});
         qc->setVariantCallableCheck(dbg_conditional_access_check);
+        dbg_conditional_access_class = qc;
     }
     qc->addMethod("dbg_ca_ctor", f_dbg_conditional_access_ctor, Public, QCF_NO_FLAGS, dom,
         stringTypeInfo);
@@ -52064,6 +52136,11 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "throws");
     qns.addBuiltinVariant("dbg_conditional_access_checks", f_dbg_conditional_access_checks, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 0);
+    qns.addBuiltinVariant("dbg_conditional_access_set_object_check", f_dbg_conditional_access_set_object_check,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringOrNothingTypeInfo, QORE_PARAM_NO_ARG,
+        "denied_class");
+    qns.addBuiltinVariant("dbg_conditional_access_object_checks", f_dbg_conditional_access_object_checks,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 0);
     qns.addBuiltinVariant("dbg_variant_callable_check_exceptions", f_dbg_variant_callable_check_exceptions,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 0);
     qns.addBuiltinVariant("dbg_new_object_call_bound", f_dbg_new_object_call_bound, QCF_NO_FLAGS,

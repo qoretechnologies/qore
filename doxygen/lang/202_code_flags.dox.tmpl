@@ -161,6 +161,12 @@ binary frame = ws_encode_frame(message: payload, opcode: WSOP_Text, masked: Fals
       the class that it was added to: the variants of a subclass with the subclass's check, and the variants that a copy
       of the class shares with the class with the class's check; a variant with the flag of a class without a check, or
       one that is not an external variant, can always be called
+    - <b>the object of the call</b>: a class can register instead a check that also gets the object that the call is
+      made for, with \c QoreClass::setVariantCallableObjectCheck() (\c _QORE_HAS_VARIANT_CALLABLE_OBJECT_CHECK): the
+      object of a normal method call, the new object of a constructor call (also of a subclass, as for the call of a
+      base class constructor), and no object for a static method call; it is then called instead of the check that
+      \c QoreClass::setVariantCallableCheck() registered, for a module whose answer depends on the object, such as on
+      the %Program of the object, whose state the module's call uses (issue 8566)
     - <b>variants chosen explicitly</b> (reflection, the explicit-variant calls of the C++ API) and the lookups of
       variants by type are not checked: the variant is called, and its module decides
     - <b>class signatures and AOT</b>: the flag is not part of the signature of the class, and AOT files do not store

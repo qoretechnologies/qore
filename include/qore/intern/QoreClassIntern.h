@@ -1084,7 +1084,7 @@ public:
     }
 
     //! calls the check of the class for a variant with QCF_CONDITIONAL_ACCESS (qore#8285)
-    DLLLOCAL bool isCallableNow() const override;
+    DLLLOCAL bool isCallableNow(const QoreObject* self) const override;
     DLLLOCAL virtual QoreValue evalImpl(QoreObject* self, AbstractPrivateData* private_data, const QoreListNode* args,
             RuntimeConfig& rc, ExceptionSink* xsink) const override {
         return method(*qmethod, ptr, self, private_data, args, rc, xsink);
@@ -1118,7 +1118,7 @@ public:
     }
 
     //! calls the check of the class for a variant with QCF_CONDITIONAL_ACCESS (qore#8285)
-    DLLLOCAL bool isCallableNow() const override;
+    DLLLOCAL bool isCallableNow(const QoreObject* self) const override;
 
     DLLLOCAL virtual QoreValue evalMethod(QoreObject* self, CodeEvaluationHelper& ceh,
             ExceptionSink* xsink) const override {
@@ -1193,7 +1193,7 @@ public:
     }
 
     //! calls the check of the class for a variant with QCF_CONDITIONAL_ACCESS (qore#8285)
-    DLLLOCAL bool isCallableNow() const override;
+    DLLLOCAL bool isCallableNow(const QoreObject* self) const override;
 
     DLLLOCAL virtual bool evalConstructor(const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const override;
 
@@ -4385,6 +4385,10 @@ public:
     /** see QoreClass::setVariantCallableCheck(); atomic, as a module can register it while searches run
     */
     std::atomic<q_external_variant_callable_t> variant_callable_check{nullptr};
+    //! the check of the variants with QCF_CONDITIONAL_ACCESS that gets the object of the call (qore#8566)
+    /** see QoreClass::setVariantCallableObjectCheck(); preferred to variant_callable_check when set
+    */
+    std::atomic<q_external_variant_callable_object_t> variant_callable_object_check{nullptr};
 
     //! set when the class declares or inherits a member whose value is held in external storage
     /** see QoreClass::addBuiltinMemberWithAccessors(); set before the class is published, so that member access

@@ -208,6 +208,27 @@ using q_member_write_gate_t = QoreValue (*)(QoreObject* self, AbstractPrivateDat
 */
 using q_external_variant_callable_t = bool (*)(const QoreClass& qc, const void* ptr);
 
+//! A callback that tells whether an external builtin variant with QCF_CONDITIONAL_ACCESS can be called for an object
+/** @param qc the class that the variant's method belongs to (the class that registered the callback)
+    @param ptr the module data registered with the variant (the \c ptr argument of QoreClass::addMethod(),
+    addConstMethod(), addStaticMethod() or addConstructor())
+    @param self the object that the call is made for: the object of a normal method call, the new object of a
+    constructor call (also of a subclass, as for a call of a base class constructor); nullptr for a static method call
+
+    @return true if the variant can be called now for \a self; false if the run-time variant search is to take another
+    variant
+
+    @note the same rules as for @ref q_external_variant_callable_t apply: called from any thread and concurrently,
+    without any %Qore lock held, it must be thread safe and cheap, must not call %Qore code, and must not raise an
+    exception.  It may read \a self (for example its Program with QoreObject::getProgram()), which is valid for the
+    call, but must not keep it
+
+    @see QoreClass::setVariantCallableObjectCheck()
+
+    @since %Qore 3.0
+*/
+using q_external_variant_callable_object_t = bool (*)(const QoreClass& qc, const void* ptr, const QoreObject* self);
+
 //! A callback that reads a declared member whose value is held in external storage
 /** @param self the object; borrowed for the duration of the call
     @param data the object's private data for the class that declared the member; referenced for the duration of
@@ -1117,6 +1138,20 @@ public:
         @since %Qore 3.0
     */
     DLLEXPORT void setVariantCallableCheck(q_external_variant_callable_t f);
+
+    //! Registers the object-aware check of the external builtin variants of the class with QCF_CONDITIONAL_ACCESS
+    /** As setVariantCallableCheck(), but the check also gets the object that the call is made for, so that a module
+        whose answer depends on the object (for example on the Program that the object belongs to, whose state the
+        module's call of the variant uses) can give it for each object; while it is registered, the check that
+        setVariantCallableCheck() registered is not called for the variants of the class
+
+        @param f the check; nullptr removes it, and then the check of setVariantCallableCheck(), if any, is called
+
+        @note the same rules as for setVariantCallableCheck() apply (see @ref q_external_variant_callable_object_t)
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT void setVariantCallableObjectCheck(q_external_variant_callable_object_t f);
 
     //! returns true if the class implements a "memberGate" method
     DLLEXPORT bool hasMemberGate() const;

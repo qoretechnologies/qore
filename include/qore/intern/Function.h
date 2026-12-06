@@ -1401,7 +1401,7 @@ protected:
             const qore_class_private* cctx, LexicalSemanticPolicy invocation_policy, const QoreObject* self);
 
     DLLLOCAL int findVariantNamed(const QoreFunction* func, const AbstractQoreFunctionVariant*& variant,
-            const qore_class_private* class_ctx, LexicalSemanticPolicy invocation_policy);
+            const qore_class_private* class_ctx, LexicalSemanticPolicy invocation_policy, const QoreObject* self);
     //! the variant search of a call whose variant committed at parse time rejected its arguments, made after the
     //! callee's receiver is current: the caller's receiver is made current again for the search of a call with
     //! explicit type arguments (qore#5892); out of line, as it is not on a call's common path
@@ -1415,7 +1415,7 @@ protected:
     //! the variant search of findVariant() with the QRFV_* filter of the call flags (not 0); out of line, as it is
     //! not on a call's common path
     DLLLOCAL QORE_INTERN_NOINLINE const AbstractQoreFunctionVariant* findFilteredVariant(const QoreFunction* func,
-        const qore_class_private* class_ctx);
+        const qore_class_private* class_ctx, const QoreObject* self);
 
     DLLLOCAL int setTypeParamInstantiation(const AbstractQoreFunctionVariant* variant,
         const AbstractFunctionSignature* sig);
@@ -1539,10 +1539,12 @@ public:
     //! Returns true if the variant can be called now (see QCF_CONDITIONAL_ACCESS)
     /** Called by the run-time variant search only for a variant with QCF_CONDITIONAL_ACCESS; the external builtin
         variants of a class call the check that the class's module registered with
-        QoreClass::setVariantCallableCheck(); any other variant, and one of a class without a check, can always be
-        called (qore#8285)
+        QoreClass::setVariantCallableObjectCheck() or QoreClass::setVariantCallableCheck(); any other variant, and one
+        of a class without a check, can always be called (qore#8285)
+
+        @param self the object that the call is made for; nullptr for a static method (qore#8566)
     */
-    DLLLOCAL virtual bool isCallableNow() const {
+    DLLLOCAL virtual bool isCallableNow(const QoreObject* self) const {
         return true;
     }
 
@@ -3830,7 +3832,8 @@ public:
             const QoreTypeParamInstantiation* explicit_type_param_inst = nullptr,
             bool* content_dependent = nullptr, const QoreParseOptions* user_dom_po = nullptr,
             const QoreProgram* user_dom_code_pgm = nullptr, const QoreProgram* caller_code_pgm = nullptr,
-            const name_vec_t* arg_names = nullptr, QoreListNode** named_bound_args = nullptr) const;
+            const name_vec_t* arg_names = nullptr, QoreListNode** named_bound_args = nullptr,
+            const QoreObject* self = nullptr) const;
 
     //! runtimeFindVariant() for a named call resolved by parameter name, with the semantic policy of the call
     /** @param invocation_policy the semantic policy of a legacy AST call (default for any other call)
@@ -3841,19 +3844,21 @@ public:
             const QoreTypeParamInstantiation* explicit_type_param_inst, bool* content_dependent,
             LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
             const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm, const name_vec_t& arg_names,
-            QoreListNode** named_bound_args) const;
+            QoreListNode** named_bound_args, const QoreObject* self = nullptr) const;
 
     DLLLOCAL const AbstractQoreFunctionVariant* runtimeFindVariant(ExceptionSink* xsink, const QoreListNode* args,
             unsigned variant_filter, const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
             QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
             bool* content_dependent, LexicalSemanticPolicy invocation_policy,
             const QoreParseOptions* user_dom_po = nullptr, const QoreProgram* user_dom_code_pgm = nullptr,
-            const QoreProgram* caller_code_pgm = nullptr) const;
+            const QoreProgram* caller_code_pgm = nullptr, const QoreObject* self = nullptr) const;
 
     //! the variant search; LexicalInvocation: a legacy AST call; NAMED: a named call resolved by parameter name
     //! (see runtimeFindVariantNamed()); AnyAccess: a variant with QCF_CONDITIONAL_ACCESS is a candidate whether it
     //! can be called now or not (see runtimeFindInaccessibleVariant()); DropPass: only a variant that would leave an
-    //! argument with a value unused is a candidate, which is searched for when no other variant matches (qore#8433)
+    //! argument with a value unused is a candidate, which is searched for when no other variant matches (qore#8433);
+    //! \a self is the object that the call is made for (nullptr for a static method or a function), which the check
+    //! of a variant with QCF_CONDITIONAL_ACCESS gets (qore#8566)
     template <bool LexicalInvocation, bool NAMED, bool AnyAccess = false, bool DropPass = false>
     DLLLOCAL const AbstractQoreFunctionVariant* runtimeFindVariantImpl(ExceptionSink* xsink, const QoreListNode* args,
             unsigned variant_filter, const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
@@ -3861,7 +3866,7 @@ public:
             bool* content_dependent, LexicalSemanticPolicy invocation_policy,
             const QoreParseOptions* user_dom_po = nullptr, const QoreProgram* user_dom_code_pgm = nullptr,
             const QoreProgram* caller_code_pgm = nullptr, const name_vec_t* arg_names = nullptr,
-            QoreListNode** named_bound_args = nullptr) const;
+            QoreListNode** named_bound_args = nullptr, const QoreObject* self = nullptr) const;
 
     //! returns true if a variant of the function or of an ancestor has QCF_CONDITIONAL_ACCESS (qore#8285)
     /** Called only by the run-time variant search of a call that no variant matched
@@ -3891,7 +3896,7 @@ public:
             QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
             bool* content_dependent, LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
             const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm, const name_vec_t* arg_names,
-            QoreListNode** named_bound_args) const;
+            QoreListNode** named_bound_args, const QoreObject* self) const;
 
     //! the variant search of a call with positional arguments that no variant taking all its arguments matched,
     //! once the variants that would leave an argument with a value unused were skipped: the search again, with only
@@ -3905,7 +3910,7 @@ public:
             const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
             QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
             bool* content_dependent, LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
-            const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm) const;
+            const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm, const QoreObject* self) const;
 
     // finds the best match with the given arg types
     DLLLOCAL const AbstractQoreFunctionVariant* runtimeFindVariant(ExceptionSink* xsink, const type_vec_t& args,

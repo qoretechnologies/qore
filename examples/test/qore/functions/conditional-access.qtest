@@ -33,6 +33,18 @@ class ConditionalAccessSubOver inherits DbgConditionalAccess {
     }
 }
 
+#! its objects are the ones for which the check that gets the object refuses the variants with the flag
+class ConditionalAccessDenied inherits DbgConditionalAccess {
+    constructor(auto a) : DbgConditionalAccess(a) {
+    }
+}
+
+#! its objects are accepted by the check that gets the object
+class ConditionalAccessAllowed inherits DbgConditionalAccess {
+    constructor(auto a) : DbgConditionalAccess(a) {
+    }
+}
+
 #! makes an object of the class in the default value of a member
 class ConditionalAccessHolder {
     public {
@@ -57,6 +69,11 @@ class ConditionalAccessHolder {
       module check could; the variants with the flag are then taken as ones that cannot be called now (qore#8463)
     - dbg_variant_callable_check_exceptions(): the number of exceptions that escaped a check and that the variant
       search caught so far (counted by debug builds, which report the first one on stderr)
+    - dbg_conditional_access_set_object_check(): registers the check of DbgConditionalAccess that gets the object of
+      the call (QoreClass::setVariantCallableObjectCheck()), which refuses the variants with the flag for the objects of
+      the class it names and is called instead of the check without the object; without an argument, removes it
+      (qore#8566); dbg_conditional_access_object_checks() gives its record (calls, calls without an object, the class
+      of the last object)
     - dbg_new_object_call_bound(): whether the call expression that QoreClass::getNewObjectExpression() makes for a
       class and arguments has its constructor variant bound from the arguments' values
 
@@ -84,6 +101,7 @@ class ConditionalAccessTest inherits QUnit::Test {
         addTestCase("subclasses, members, call references and the *_args() functions", \formsTest());
         addTestCase("a call bound from its arguments' values is left unbound only for a variant with the flag",
             \bindingTest());
+        addTestCase("the check that gets the object of the call", \objectCheckTest());
 %else
         addTestCase("requires a debug build", \testRequiresDebugBuild());
 %endif
@@ -94,6 +112,84 @@ class ConditionalAccessTest inherits QUnit::Test {
     globalTearDown() {
         dbg_conditional_access_set_callable(True);
         dbg_conditional_access_set_throws(False);
+        dbg_conditional_access_set_object_check();
+    }
+
+    #! the check that gets the object of the call decides for each object; it gets the new object of a constructor
+    #! call (also of a base class constructor called by a subclass) and no object for a static method, and is called
+    #! instead of the check without the object while it is registered (qore#8566)
+    objectCheckTest() {
+        on_exit {
+            dbg_conditional_access_set_object_check();
+            dbg_conditional_access_set_callable(True);
+        }
+
+        int checks = dbg_conditional_access_checks();
+        dbg_conditional_access_set_object_check("ConditionalAccessDenied");
+
+        # constructors: the base class constructor called by the subclass gets the new object
+        ConditionalAccessAllowed ok(1);
+        ConditionalAccessDenied no(1);
+        assertEq("int", ok.dbg_ca_ctor());
+        assertEq("auto", no.dbg_ca_ctor());
+        assertEq("ConditionalAccessDenied", dbg_conditional_access_object_checks().last_class);
+        DbgConditionalAccess base(1);
+        assertEq("int", base.dbg_ca_ctor());
+        assertEq("DbgConditionalAccess", dbg_conditional_access_object_checks().last_class);
+
+        # normal methods: the same call site decides for each object
+        foreach DbgConditionalAccess o in ((ok, no, base, no, ok)) {
+            string expected = o instanceof ConditionalAccessDenied ? "auto" : "int";
+            assertEq(expected, o.dbg_ca_m(1), o.className());
+            assertEq(o.className(), dbg_conditional_access_object_checks().last_class);
+            assertEq(expected, o.dbg_ca_m(a: 1), "named: " + o.className());
+            code c = \o.dbg_ca_m();
+            assertEq(expected, c(1), "call reference: " + o.className());
+            assertEq(expected, call_object_method(o, "dbg_ca_m", 1), "call_object_method(): " + o.className());
+        }
+        # only the refused variant matches: it is called (and accepts the call here)
+        assertEq("string2", no.dbg_ca_m("x", "y"));
+
+        # static methods: no object, also through a subclass
+        hash<auto> rec = dbg_conditional_access_object_checks();
+        assertEq("int", DbgConditionalAccess::dbg_ca_sm(1));
+        assertEq("int", ConditionalAccessDenied::dbg_ca_sm(1));
+        hash<auto> rec2 = dbg_conditional_access_object_checks();
+        # each search checks the variants with the flag that it considers, all without an object
+        assertGt(rec.static_calls, rec2.static_calls);
+        assertEq(rec.calls - rec.static_calls, rec2.calls - rec2.static_calls);
+        assertEq(rec.last_class, rec2.last_class);
+
+        # the object's class decides, not the Program of the code that makes the call
+        Program child(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+        child.parse("class ChildDenied inherits DbgConditionalAccess { constructor() : DbgConditionalAccess(1.5) {} }
+object sub make() { return new ChildDenied(); }
+string sub call(object o) { return o.dbg_ca_m(1); }", "child");
+        object co = child.callFunction("make");
+        assertEq("int", co.dbg_ca_m(1), "not denied yet");
+        dbg_conditional_access_set_object_check("ChildDenied");
+        assertEq("auto", co.dbg_ca_m(1), "a call from the parent");
+        assertEq("ChildDenied", dbg_conditional_access_object_checks().last_class);
+        assertEq("int", child.callFunction("call", ok), "a call from the child of an object of the parent");
+        assertEq("auto", child.callFunction("call", co), "a call from the child of its object");
+        dbg_conditional_access_set_object_check("ConditionalAccessDenied");
+
+        # the object check also answers whether the variants can be called now
+        dbg_conditional_access_set_callable(False);
+        assertEq("auto", ok.dbg_ca_m(1));
+        assertEq("auto", DbgConditionalAccess::dbg_ca_sm(1));
+        dbg_conditional_access_set_callable(True);
+
+        # the check without the object was not called while the object check was registered
+        assertEq(checks, dbg_conditional_access_checks());
+
+        # removed: the check without the object decides again, the same for every object
+        dbg_conditional_access_set_object_check();
+        hash<auto> before = dbg_conditional_access_object_checks();
+        assertEq("int", no.dbg_ca_m(1));
+        assertEq("int", new ConditionalAccessDenied(1).dbg_ca_ctor());
+        assertGt(checks, dbg_conditional_access_checks());
+        assertEq(before, dbg_conditional_access_object_checks());
     }
 
     #! the check's type has no exception specification (qore#8463): an exception that escapes the check is caught by

@@ -233,6 +233,13 @@ typedef std::vector<int> sig_vec_t;
 */
 #define _QORE_HAS_QCF_CONDITIONAL_ACCESS 1
 
+//! QoreClass::setVariantCallableObjectCheck() is available
+/** The check of a variant with QCF_CONDITIONAL_ACCESS can get the object that the call is made for (qore#8566)
+
+    @since %Qore 3.0
+*/
+#define _QORE_HAS_VARIANT_CALLABLE_OBJECT_CHECK 1
+
 // composite flags
 
 //! the call yields a value and has no side effects the caller need care about; discarding the result is almost certainly an error
