@@ -1,0 +1,173 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - dataframe CSV and Parquet file I/O standard descriptor guard
+# test-exec-mode: children - the checks run in child processes that set their own --exec-mode
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../../../examples/test/TestSocketDir.qm
+%requires ../../../examples/test/TestInterpreter.qm
+%requires dataframe
+%requires cppapiuser
+
+%exec-class DataFrameStdDescriptorTest
+
+class DataFrameStdDescriptorTest inherits QUnit::Test {
+    public {
+        const Modes = ("ast", "ir", "jit", "tiered");
+    }
+
+    constructor() : QUnit::Test("DataFrameStdDescriptorTest", "1.0") {
+        addTestCase("DataFrame::readCSV moves descriptor off closed fd 1", \readCsvTest());
+        addTestCase("DataFrame::writeCSV moves descriptor off closed fd 1", \writeCsvTest());
+        addTestCase("DataFrame::writeParquet/readParquet move descriptors off closed fd 1", \parquetTest());
+        addTestCase("DataFrame CSV round-trip with closed fd 1 without sandbox", \stdoutTargetTest());
+        addTestCase("DataFrame CSV error paths report open and write/close errors", \errorPathsTest());
+        set_return_value(main());
+    }
+
+    private hash<string, string> runChild(string run_case, string mode, *string env_prefix) {
+        TestSocketDir dir();
+        string out = dir.path + "/result.txt";
+        string args = sprintf("'%s/dataframe-std-descriptor-child.q' '%s' %s '%s'",
+            get_script_dir(), out, run_case, dir.path);
+        string cmd = sprintf("%s'%s' -b --exec-mode=%s %s </dev/null >/dev/null 2>&1",
+            env_prefix.val() ? env_prefix + " " : "",
+            TestInterpreter::qore_interpreter(), mode, args);
+        string label = sprintf("%s/%s", run_case, mode);
+        assertEq(0, system(cmd), label + ": child exited cleanly");
+        hash<string, string> rv = {};
+        if (is_file(out)) {
+            foreach string line in (ReadOnlyFile::readTextFile(out).split("\n")) {
+                if (line) {
+                    *list<auto> w = regex_extract(line, "^([^ ]+) (.*)$");
+                    assertTrue(exists w, sprintf("%s: result line format: %y", label, line));
+                    if (w) {
+                        rv{w[0]} = w[1];
+                    }
+                }
+            }
+        }
+        assertGt(0, rv.size(), label + ": child wrote results");
+        assertFalse(rv.hasKey("error"), sprintf("%s: no error: %y", label, rv.error));
+        return rv;
+    }
+
+    readCsvTest() {
+        foreach string mode in (Modes) {
+            hash<string, string> r1 = runChild("read-no-sandbox", mode);
+            assertEq("4000", r1.rows, "read-no-sandbox/" + mode + ": read 4000 rows from FIFO");
+            assertTrue(r1.fd1_during == "closed" || r1.fd1_during == "transient",
+                "read-no-sandbox/" + mode + ": fd 1 does not hold FIFO while readCSV is open (got " + r1.fd1_during + ")");
+            assertEq("closed", r1.stdout_after, "read-no-sandbox/" + mode + ": fd 1 stays closed");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r1.moves_delta.toInt(), "read-no-sandbox/" + mode + ": moved off fd 1");
+            }
+
+            hash<string, string> r2 = runChild("read-sandbox", mode);
+            assertEq("2", r2.rows, "read-sandbox/" + mode + ": read 2 rows");
+            assertEq("null", r2.stdout_after, "read-sandbox/" + mode + ": fd 1 healed to /dev/null");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r2.moves_delta.toInt(), "read-sandbox/" + mode + ": moved off fd 1");
+            }
+        }
+    }
+
+    writeCsvTest() {
+        foreach string mode in (Modes) {
+            hash<string, string> r1 = runChild("write-no-sandbox", mode);
+            assertEq("1", r1.written_ok, "write-no-sandbox/" + mode + ": CSV written to FIFO");
+            assertTrue(r1.fd1_during == "closed" || r1.fd1_during == "transient",
+                "write-no-sandbox/" + mode + ": fd 1 does not hold FIFO while writeCSV is open (got " + r1.fd1_during + ")");
+            assertEq("closed", r1.stdout_after, "write-no-sandbox/" + mode + ": fd 1 stays closed");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r1.moves_delta.toInt(), "write-no-sandbox/" + mode + ": moved off fd 1");
+            }
+
+            hash<string, string> r2 = runChild("write-sandbox", mode);
+            assertEq("1", r2.written_ok, "write-sandbox/" + mode + ": CSV written");
+            assertEq("null", r2.stdout_after, "write-sandbox/" + mode + ": fd 1 healed to /dev/null");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r2.moves_delta.toInt(), "write-sandbox/" + mode + ": moved off fd 1");
+            }
+        }
+    }
+
+    parquetTest() {
+        foreach string mode in (Modes) {
+            hash<string, string> r1 = runChild("parquet-no-sandbox", mode);
+            assertEq("2", r1.rows, "parquet-no-sandbox/" + mode + ": read 2 rows");
+            assertEq("closed", r1.stdout_after, "parquet-no-sandbox/" + mode + ": fd 1 stays closed");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(2, r1.moves_delta.toInt(), "parquet-no-sandbox/" + mode + ": write and read moved off fd 1");
+            }
+
+            hash<string, string> r2 = runChild("parquet-sandbox", mode);
+            assertEq("2", r2.rows, "parquet-sandbox/" + mode + ": read 2 rows");
+            assertEq("null", r2.stdout_after, "parquet-sandbox/" + mode + ": fd 1 healed to /dev/null");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r2.moves_delta.toInt(), "parquet-sandbox/" + mode + ": moved off fd 1");
+            }
+        }
+    }
+
+    # Note: readCSV() and writeCSV() open and close their descriptors before returning, so stdout_after is "closed"
+    # even without the move guard. In Debug builds, moves_delta >= 2 verifies the moves; in Release builds, this case
+    # is a round-trip smoke check and Release-observable fd-1 protection is verified by the FIFO cases in readCsvTest()
+    # and writeCsvTest() (which probe fd1_during while the descriptor is held open).
+    stdoutTargetTest() {
+        foreach string mode in (Modes) {
+            hash<string, string> r = runChild("stdout-target", mode);
+            assertEq("2", r.rows, "stdout-target/" + mode + ": read 2 rows");
+            assertEq("1", r.written_ok, "stdout-target/" + mode + ": CSV written cleanly");
+            assertEq("closed", r.stdout_after, "stdout-target/" + mode + ": fd 1 stays closed");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(2, r.moves_delta.toInt(), "stdout-target/" + mode + ": both CSV opens moved off fd 1");
+            }
+        }
+    }
+
+    errorPathsTest() {
+        hash<string, string> r = runChild("error-paths", "ir");
+        assertEq("DATAFRAME-IO-ERROR", r.read_err, "missing CSV raises DATAFRAME-IO-ERROR");
+        if (is_dev("/dev/full")) {
+            assertEq("DATAFRAME-IO-ERROR", r.devfull_err, "writeCSV to /dev/full raises DATAFRAME-IO-ERROR");
+            assertEq("1", r.devfull_still_exists, "writeCSV error on /dev/full does not remove /dev/full");
+        }
+        assertEq("DATAFRAME-IO-ERROR", r.fifo_err, "writeCSV to closed-reader FIFO raises DATAFRAME-IO-ERROR");
+        assertEq("1", r.fifo_still_exists, "writeCSV error on FIFO does not remove the FIFO");
+        if (is_dev("/dev/full")) {
+            assertEq("DATAFRAME-IO-ERROR", r.sym_devfull_err,
+                "writeCSV through symlink to /dev/full raises DATAFRAME-IO-ERROR");
+            assertEq("1", r.sym_devfull_is_symlink,
+                "writeCSV error on symlink to /dev/full preserves the symlink");
+        }
+        assertEq("DATAFRAME-IO-ERROR", r.sym_fifo_err,
+            "writeCSV through symlink to closed-reader FIFO raises DATAFRAME-IO-ERROR");
+        assertEq("1", r.sym_fifo_is_symlink,
+            "writeCSV error on symlink to FIFO preserves the symlink");
+        assertEq("1", r.sym_fifo_target_exists,
+            "writeCSV error on symlink to FIFO preserves the target FIFO");
+        assertTrue(r.reader_fail_err.find("FIFO-READER-ERROR: FILE-OPEN2-ERROR") == 0,
+            sprintf("forced FIFO reader open failure propagates error instead of hanging (got: %y)",
+                r.reader_fail_err));
+
+        # Symlink to a regular file on encoding error: pins lstat() vs stat() in writeCSV() cleanup
+        hash<string, string> r_sym = runChild("error-paths-symlink-reg", "ir", "QORE_CHARSET=ISO-8859-1");
+        assertEq("DATAFRAME-ENCODING-ERROR", r_sym.sym_reg_err,
+            "writeCSV encoding error through symlink to regular file raises DATAFRAME-ENCODING-ERROR");
+        assertEq("1", r_sym.sym_reg_is_symlink,
+            "writeCSV encoding error through symlink to regular file preserves the symlink");
+        assertEq("1", r_sym.sym_reg_target_exists,
+            "writeCSV encoding error through symlink to regular file preserves the target file");
+        assertEq("DATAFRAME-ENCODING-ERROR", r_sym.direct_reg_err,
+            "writeCSV encoding error on direct regular file raises DATAFRAME-ENCODING-ERROR");
+        assertEq("1", r_sym.direct_reg_removed,
+            "writeCSV encoding error on direct regular file removes the partial file");
+    }
+}

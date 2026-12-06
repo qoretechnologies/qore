@@ -26,6 +26,7 @@
 
 #include "cppapiuser-module.h"
 #include <qore/OutputStream.h>
+#include <qore/QoreFdStreambuf.h>
 #include <qore/QoreColumnarResult.h>
 #include <qore/QoreSandboxManager.h>
 #include <qore/QoreSocketObject.h>
@@ -3533,6 +3534,148 @@ hash<auto> cpp_api_runtime_hashdecl() [flags=RET_VALUE_ONLY] {
     rv->setKeyValue("after_one_deref", (int64)(TypedHashDecl::getRuntimeCount() - base), xsink);
     thd->deref();
     rv->setKeyValue("after_all_deref", (int64)(TypedHashDecl::getRuntimeCount() - base), xsink);
+    return rv.release();
+}
+
+//! Exercises QoreFdStreambuf / QoreFdIStream / QoreFdOStream while standard descriptors may be closed (qore#8639)
+hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
+#ifndef _QORE_HAS_FD_STREAMBUF
+#error "_QORE_HAS_FD_STREAMBUF must be defined by qore/QoreFdStreambuf.h"
+#endif
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    int write_fd = -1;
+    int read_fd = -1;
+    bool write_cloexec = false;
+    bool read_cloexec = false;
+    bool write_stdout_ebadf = false;
+    bool write_ok = false;
+    bool putback_ok = false;
+    bool tell_unsupported = false;
+    std::string read_back;
+
+    {
+        QoreFdOStream ofs(path->c_str());
+        if (!ofs.is_open()) {
+            xsink->raiseErrnoException("FD-STREAMBUF-OPEN-ERROR", ofs.getErrno(),
+                "cannot open '%s' for writing", path->c_str());
+            return QoreValue();
+        }
+        write_fd = ofs.getFd();
+#ifndef _WIN32
+        int wflags = fcntl(write_fd, F_GETFD);
+        write_cloexec = (wflags >= 0) && ((wflags & FD_CLOEXEC) != 0);
+        // Attempt a direct write to fd 1 while ofs is open: when fd 1 was closed without sandbox,
+        // it must fail with EBADF (proving fd 1 is not aliasing the open output file).
+        errno = 0;
+        ssize_t wrc = ::write(1, "STDOUT_LEAK_MARKER", 18);
+        write_stdout_ebadf = (wrc < 0 && errno == EBADF);
+#else
+        write_cloexec = true;
+        write_stdout_ebadf = true;
+#endif
+        tell_unsupported = (ofs.tellp() == std::ostream::pos_type(-1));
+        // write via formatted insertion (tests overflow + xsputn for > 8 KiB payloads)
+        ofs << content->c_str();
+        ofs.close();
+        write_ok = static_cast<bool>(ofs);
+    }
+
+    {
+        QoreFdIStream ifs(path->c_str());
+        if (!ifs.is_open()) {
+            xsink->raiseErrnoException("FD-STREAMBUF-OPEN-ERROR", ifs.getErrno(),
+                "cannot open '%s' for reading", path->c_str());
+            return QoreValue();
+        }
+        read_fd = ifs.getFd();
+#ifndef _WIN32
+        int rflags = fcntl(read_fd, F_GETFD);
+        read_cloexec = (rflags >= 0) && ((rflags & FD_CLOEXEC) != 0);
+#else
+        read_cloexec = true;
+#endif
+        tell_unsupported = tell_unsupported && (ifs.tellg() == std::istream::pos_type(-1));
+        if (content->size() > 0) {
+            int first = ifs.get();
+            ifs.unget();
+            int again = ifs.get();
+            putback_ok = (first == again);
+            ifs.unget();
+        } else {
+            putback_ok = true;
+        }
+        read_back.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        ifs.close();
+    }
+
+    // verify all non-O_WRONLY access modes are rejected with EINVAL without creating or truncating files (qore#8639)
+    const int bad_ostream_flags[] = {
+        O_RDWR,
+        O_RDONLY | O_CREAT | O_TRUNC,
+        O_CREAT | O_TRUNC,
+        O_WRONLY | O_RDWR,
+    };
+    bool bad_flags_all_rejected = true;
+    bool bad_flags_none_created = true;
+    std::string bad_new = std::string(path->c_str()) + ".badflags.8639";
+    for (int bf : bad_ostream_flags) {
+        // existing file: must not open, errno == EINVAL
+        {
+            QoreFdOStream bad_existing(path->c_str(), bf);
+            if (bad_existing.is_open() || bad_existing.getErrno() != EINVAL) {
+                bad_flags_all_rejected = false;
+            }
+        }
+        // non-existent file: must not open, errno == EINVAL, and file must not be created
+        {
+            QoreFdOStream bad_create(bad_new.c_str(), bf | O_CREAT | O_TRUNC);
+            if (bad_create.is_open() || bad_create.getErrno() != EINVAL) {
+                bad_flags_all_rejected = false;
+            }
+            struct stat st{};
+            if (::stat(bad_new.c_str(), &st) == 0) {
+                bad_flags_none_created = false;
+            }
+        }
+    }
+    // verify QoreFdStreambuf::open() directly rejects O_RDWR and O_WRONLY | O_RDWR
+    for (int bf : {O_RDWR, O_WRONLY | O_RDWR}) {
+        QoreFdStreambuf sb;
+        if (sb.open(path->c_str(), bf) || sb.is_open() || sb.getErrno() != EINVAL) {
+            bad_flags_all_rejected = false;
+        }
+    }
+    // re-read existing file to verify none of the rejected opens truncated or modified it
+    std::string after_bad_flags;
+    {
+        QoreFdIStream verify_ifs(path->c_str());
+        if (verify_ifs.is_open()) {
+            after_bad_flags.assign((std::istreambuf_iterator<char>(verify_ifs)), std::istreambuf_iterator<char>());
+            verify_ifs.close();
+        }
+    }
+    bool bad_flags_content_unchanged = (after_bad_flags == read_back);
+
+    // verify error path on non-existent file records errno and leaves buffer closed
+    std::string missing = std::string(path->c_str()) + ".nonexistent.8639";
+    QoreFdIStream missing_ifs(missing.c_str());
+    bool missing_open = missing_ifs.is_open();
+    int missing_errno = missing_ifs.getErrno();
+
+    rv->setKeyValue("write_fd", static_cast<int64>(write_fd), xsink);
+    rv->setKeyValue("read_fd", static_cast<int64>(read_fd), xsink);
+    rv->setKeyValue("write_cloexec", write_cloexec, xsink);
+    rv->setKeyValue("read_cloexec", read_cloexec, xsink);
+    rv->setKeyValue("write_stdout_ebadf", write_stdout_ebadf, xsink);
+    rv->setKeyValue("tell_unsupported", tell_unsupported, xsink);
+    rv->setKeyValue("write_ok", write_ok, xsink);
+    rv->setKeyValue("putback_ok", putback_ok, xsink);
+    rv->setKeyValue("content", new QoreStringNode(read_back), xsink);
+    rv->setKeyValue("bad_flags_all_rejected", bad_flags_all_rejected, xsink);
+    rv->setKeyValue("bad_flags_none_created", bad_flags_none_created, xsink);
+    rv->setKeyValue("bad_flags_content_unchanged", bad_flags_content_unchanged, xsink);
+    rv->setKeyValue("missing_open", missing_open, xsink);
+    rv->setKeyValue("missing_errno", static_cast<int64>(missing_errno), xsink);
     return rv.release();
 }
 
