@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 (QUIC) WebSocket connections and the async I/O controller's delivery
+# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 (QUIC) WebSocket connections and async I/O delivery
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -106,6 +106,8 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
                 ver), \testFramesAfterFailure(), ver);
             addTestCase(sprintf("HTTP/%s: a raw callback that fails for the last frame received", ver),
                 \testLastFrameFails(), ver);
+            addTestCase(sprintf("HTTP/%s: the return value of a raw callback for a pong is ignored", ver),
+                \testControlFrameReturn(), ver);
         }
         set_return_value(main());
     }
@@ -164,6 +166,24 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
         checkLogged(c, 1);
     }
 
+    #! A raw callback that returns no value for a control frame (a pong) is no error: its return value is ignored
+    testControlFrameReturn(string ver) {
+        Client c = connect(ver);
+        on_exit c.disconnect();
+
+        c.wsc.ping("probe");
+        assertEq("probe", c.pongs.get(HangGuard), "the pong is received");
+        # a message after the pong shows that the frames that follow it are delivered
+        c.wsc.send("batch after");
+        c.waitFor(1);
+        assertEq(("after",), c.getReceived());
+        # the raw callback sees the control frames on HTTP/2 and HTTP/3 only
+        if (ver != "1.1") {
+            assertEq(("pong",), c.getControl(), "the raw callback saw the pong");
+        }
+        assertEq((), c.log.getErrors(), "no error is logged");
+    }
+
     private checkLogged(Client c, int count) {
         list<string> errs = (select c.log.getErrors(), $1 =~ /TEST-RAW-ERROR/);
         assertEq(count, errs.size(), sprintf("each exception of the raw callback is logged once: %y", errs));
@@ -174,6 +194,9 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
     }
 
     private Client connect(string ver) {
+        if (ver == "3.0" && !Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available in this build");
+        }
         Client c(port, ver);
         c.wsc.connect();
         if (ver == "2.0" && !c.wsc.isHttp2()) {
@@ -196,6 +219,12 @@ class Client {
         list<string> received = ();
         list<string> raw = ();
         Counter pending();
+        list<string> control = ();
+    }
+
+    public {
+        #! the payloads of the pongs received
+        Queue pongs();
     }
 
     constructor(int port, string ver) {
@@ -210,6 +239,9 @@ class Client {
             "heartbeat": HeartbeatInterval * 1000,
             "logger": logger,
             "raw_callback": \rawFrame(),
+            "pong_callback": sub (*data msg) {
+                pongs.push(msg.typeCode() == NT_BINARY ? msg.toString() : msg);
+            },
         });
     }
 
@@ -241,6 +273,11 @@ class Client {
         return received;
     }
 
+    list<string> getControl() {
+        AutoLock al(m);
+        return control;
+    }
+
     list<string> getRaw() {
         AutoLock al(m);
         return raw;
@@ -257,8 +294,13 @@ class Client {
         }
     }
 
-    private int rawFrame(hash<WsMsgInfo> event) {
-        # control frames (a heartbeat's ping) are not recorded
+    #! the raw frame callback: returns no value for a control frame, whose return value is ignored
+    private auto rawFrame(hash<WsMsgInfo> event) {
+        if (event.op == WSOP_Ping || event.op == WSOP_Pong) {
+            AutoLock al(m);
+            control += event.op == WSOP_Ping ? "ping" : "pong";
+            return;
+        }
         if (event.op != WSOP_Text) {
             return WSC_Process;
         }
