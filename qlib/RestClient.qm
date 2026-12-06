@@ -851,10 +851,11 @@ public const ServiceTlsConnectionOptions = {
 /** Cloud and AI service clients verify the certificate chain and the host name of the TLS server they connect to by
     default; this function applies that policy to the options of such a client, for both
     @ref RestClient::RestClient "RestClient" and @ref restclientiointro "RestClientIo":
-    - the trust options (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions": \c ssl_trust_store,
-      \c ssl_ca_file and \c ssl_ca_path) that \a opts does not give are copied from \a trust_src, so that a client
+    - if \a opts gives none of the trust options (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions":
+      \c ssl_trust_store, \c ssl_ca_file and \c ssl_ca_path), those of \a trust_src are copied, so that a client
       that a service client creates for another request (a token endpoint, for example) trusts the same private CA;
-      the options of \a opts are kept
+      if \a opts gives any of them, none is taken from \a trust_src, so that the caller's trust is never combined
+      with another source's (a trust store takes precedence over CA files)
     - if \a opts gives none of \c ssl_verify_cert, \c ssl_verify_mode and a true \c accept_all_certs,
       \c ssl_verify_cert is set to @ref True "True": the server's certificate is verified with the trust options,
       or with the system's default CA certificates when no trust option is given (OpenSSL's default verify paths,
@@ -870,7 +871,7 @@ public const ServiceTlsConnectionOptions = {
     @ref Qore::HTTPClient "HTTPClient", and it is idempotent: applying it to its own result returns the same options.
 
     @param opts the client options
-    @param trust_src the options to take missing trust options from, if any; only the
+    @param trust_src the options to take the trust options from when \a opts gives none, if any; only the
     @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions" are read from it
     @param force if @ref True "True", verification is required and an opt-out in \a opts is overridden
 
@@ -896,10 +897,10 @@ opts = rest_service_tls_options({"url": "https://localhost:8443", "ssl_verify_ce
 public hash<auto> sub rest_service_tls_options(hash<auto> opts, *hash<auto> trust_src, bool force = False) {
     # the caller's options may be narrowed (ex: hash<string, string>), and a bool value is added
     hash<auto!> rv = opts;
-    foreach string key in (ServiceTlsTrustOptions) {
-        if (!exists rv{key} && exists trust_src{key}) {
-            rv{key} = trust_src{key};
-        }
+    # the trust of the source is taken as a whole, and only when the caller gives none: a trust option of the caller
+    # is never combined with one of the source, which could take precedence over it (a trust store over a CA file)
+    if (!rv{ServiceTlsTrustOptions} && trust_src) {
+        rv += trust_src{ServiceTlsTrustOptions};
     }
     if (force) {
         rv.ssl_verify_cert = True;
