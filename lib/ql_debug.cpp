@@ -31759,8 +31759,9 @@ static char** dbg_environ() {
 #endif
 }
 
-//! the directory of the listings of dbg_event_notifier_inherit_check(); set only while it runs
-static std::string dbg_notifier_inherit_dir;
+//! the directory of the listings of dbg_event_notifier_inherit_check(); set only while it runs; never destroyed
+static QoreNeverDestroyed<std::string> dbg_notifier_inherit_dir_storage;
+static std::string& dbg_notifier_inherit_dir = dbg_notifier_inherit_dir_storage.value;
 
 //! Starts a shell that lists its descriptors in \a path with posix_spawn(), which gives it every descriptor of the
 //! process that is not close-on-exec, and waits for it; returns 0 or an errno value

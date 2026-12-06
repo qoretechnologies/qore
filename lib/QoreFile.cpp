@@ -1851,7 +1851,9 @@ public:
     }
 };
 
-QoreCloexecWindowForkHandler qore_cloexec_window_fork_handler;
+// never destroyed: it stays registered while the static objects of the process are destroyed, as the other fork
+// handlers of the library do, and the window it holds is a statically initialized lock that is never destroyed either
+QoreNeverDestroyed<QoreCloexecWindowForkHandler> qore_cloexec_window_fork_handler;
 }
 
 QoreCloexecWindowSpawnHelper::QoreCloexecWindowSpawnHelper() noexcept {
