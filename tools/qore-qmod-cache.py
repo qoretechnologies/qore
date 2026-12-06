@@ -201,6 +201,51 @@ def file_record(path):
     return sha256_file(path)
 
 
+# the depth of the links and directories that content_record() follows at most
+CONTENT_RECORD_MAX_DEPTH = 100
+
+
+def canonical_entry(path):
+    """The path of a directory entry with the directories that contain it resolved, but not the entry itself: the
+    location of a link (os.path.abspath() would take '..' after a linked directory lexically)"""
+    return os.path.join(os.path.realpath(os.path.dirname(path) or "."), os.path.basename(path))
+
+
+def content_record(path, seen=frozenset(), depth=0):
+    """The content of a file that the build reads, for a key: as file_record(), but a symbolic link is followed
+    (qore#8654)
+
+    A link is recorded by its target and by the content behind it, and a directory by the name and content of each of
+    its entries, links followed; a link to a directory that contains it, or to a link that leads back to it, is
+    recorded as CYCLE, and a file that is neither a regular file nor a directory (a FIFO or a device, which could block
+    or never end) by its type only.  For the dependencies of the compile hook (QORE_QMOD_COMPILE_DEPENDS), such as a
+    versioned jar behind a link (foo.jar -> foo-1.2.jar), which make and ninja follow too.  @p seen are the real paths
+    of the directories that contain @p path and the locations of the links that lead to it; a CacheError (the module
+    is compiled without the cache) beyond CONTENT_RECORD_MAX_DEPTH links and directories.
+    """
+    if depth > CONTENT_RECORD_MAX_DEPTH:
+        raise CacheError("'%s' is nested more than %d links and directories deep" % (path, CONTENT_RECORD_MAX_DEPTH))
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return "MISSING"
+    if stat.S_ISLNK(st.st_mode):
+        target = os.readlink(path)
+        resolved = os.path.join(os.path.dirname(path), target)
+        if canonical_entry(resolved) in seen or os.path.realpath(resolved) in seen:
+            return ["LINK", target, "CYCLE"]
+        return ["LINK", target, content_record(resolved, seen | {canonical_entry(path)}, depth + 1)]
+    if stat.S_ISDIR(st.st_mode):
+        seen = seen | {os.path.realpath(path)}
+        entries = []
+        for name in sorted(os.listdir(path)):
+            entries.append([name, content_record(os.path.join(path, name), seen, depth + 1)])
+        return ["DIR", digest_items(entries)]
+    if not stat.S_ISREG(st.st_mode):
+        return "SPECIAL:%o" % stat.S_IFMT(st.st_mode)
+    return sha256_file(path)
+
+
 def tree_digest(root, exclude=None):
     """Returns the digest of a directory tree: the relative path and content of every file in it, in sorted order
 
@@ -682,6 +727,12 @@ def key_environment(env, key_names=()):
             if not name.startswith(ENV_INCLUDED_PREFIXES) and name not in ENV_INCLUDED_NAMES:
                 continue
         rv.append([name, env[name]])
+    # a name that the compile does not get (--unset=NAME, or not in the build's environment): unsetting a variable
+    # changes the key as a change of its value does
+    for name in key_names:
+        if name not in env and not name.startswith("QORE_QMOD_CACHE_"):
+            rv.append([name, None])
+    rv.sort(key=lambda item: item[0])
     return rv
 
 
@@ -689,18 +740,23 @@ def is_module_artifact(path):
     return path.endswith(".qmod")
 
 
-def own_sources_digest(source_root, extra_sources):
+def own_sources_digest(source_root, extra_sources, content_sources=()):
     """The content of a module's own sources: a module directory as a whole (but not the qmods linked into it), or a
-    single-file module, and the sources the build lists for it"""
+    single-file module, the sources the build lists for it, and the files of the compile hook (@p content_sources,
+    with links followed: content_record())"""
     if os.path.isdir(source_root):
         own = tree_digest(source_root, lambda rel: is_module_artifact(rel) or ".qmod." in os.path.basename(rel))
     else:
         own = file_record(source_root)
     extra = [[p, file_record(p)] for p in sorted(set(extra_sources))]
-    return digest_items([["root", source_root, own], ["sources", extra]])
+    items = [["root", source_root, own], ["sources", extra]]
+    # (only with the hook, so that the keys of modules without it stay as they were)
+    if content_sources:
+        items.append(["content", [[p, content_record(p)] for p in sorted(set(content_sources))]])
+    return digest_items(items)
 
 
-def base_key(context_digest, argv, cwd, env, source_root, extra_sources, key_names=()):
+def base_key(context_digest, argv, cwd, env, source_root, extra_sources, key_names=(), content_sources=()):
     """The key of the inputs known before a module is compiled"""
     return digest_items([
         ["schema", SCHEMA],
@@ -708,7 +764,7 @@ def base_key(context_digest, argv, cwd, env, source_root, extra_sources, key_nam
         ["argv", list(argv)],
         ["cwd", cwd],
         ["env", key_environment(env, key_names)],
-        ["own", own_sources_digest(source_root, extra_sources)],
+        ["own", own_sources_digest(source_root, extra_sources, content_sources)],
     ])
 
 
@@ -1677,6 +1733,7 @@ class Module:
         self.source_root = os.path.abspath(args.source_root)
         self.build_dir = os.path.abspath(args.build_dir)
         self.extra = [os.path.abspath(p) for p in args.source]
+        self.content = [os.path.abspath(p) for p in args.source_content]
         self.key_names = frozenset(args.key_env)
         self.out, self.depfile = parse_qcc_argv(self.argv)
         if os.path.basename(self.out) != self.name + ".qmod":
@@ -1698,7 +1755,7 @@ class Module:
         if self.signer and not self.sign_after_build:
             self.readonly = True
         self.base = base_key(self.context["digest"], self.argv, self.cwd, env, self.source_root, self.extra,
-                             self.key_names)
+                             self.key_names, self.content)
 
     def files(self):
         return {"": self.out, ".d": self.out + ".d", ".d.fingerprints": self.out + ".d.fingerprints",
@@ -2567,6 +2624,8 @@ def main(argv=None):
     e.add_argument("--name", required=True)
     e.add_argument("--source-root", required=True)
     e.add_argument("--source", action="append", default=[])
+    e.add_argument("--source-content", action="append", default=[], metavar="PATH",
+                   help="a file that the compile reads, keyed by its content with symbolic links followed")
     e.add_argument("--key-env", action="append", default=[], metavar="NAME",
                    help="an environment variable that is part of the module's key whatever its name")
     e.add_argument("--read-cache-dir", action="append", default=[],

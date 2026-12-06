@@ -251,6 +251,9 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
                 # a backslash at the end of a value escapes the ';' after it, which joins the next entry to it
                 ('set(QORE_QMOD_COMPILE_ENV "QMOD_ENV_TEST_ONE=a\\\\" "QMOD_ENV_TEST_TWO=b")',
                  "QORE_QMOD_COMPILE_ENV", "QMOD_ENV_TEST_ONE=a;QMOD_ENV_TEST_TWO=b"),
+                # and the last entry cannot end with a backslash either
+                ('set(QORE_QMOD_COMPILE_ENV "QMOD_ENV_TEST_ONE=a\\\\")', "QORE_QMOD_COMPILE_ENV",
+                 "QMOD_ENV_TEST_ONE=a\\"),
                 ('set(QORE_QMOD_COMPILE_ENV "QMOD_ENV_TEST_ONE=a\nb")', "QORE_QMOD_COMPILE_ENV",
                  "QMOD_ENV_TEST_ONE=a\nb")):
             with self.subTest(setting=setting):

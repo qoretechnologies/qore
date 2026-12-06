@@ -1485,7 +1485,7 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     |!Variable|!Description
     |\c QORE_QMOD_COMPILE_ENV|<tt>NAME=value</tt> assignments (or <tt>--unset=NAME</tt>) added to the environment of the compile of every module
     |<tt>QORE_QMOD_COMPILE_ENV_</tt><em>name</em>|the same for the module \a name only, applied after \c QORE_QMOD_COMPILE_ENV, so that its assignments win
-    |\c QORE_QMOD_COMPILE_DEPENDS|files (absolute paths) that the compile of every module reads without \c qcc recording them as dependencies of the module, and targets (any other entry)
+    |\c QORE_QMOD_COMPILE_DEPENDS|files (absolute paths) that the compile of every module reads without \c qcc recording them as dependencies of the module, and targets (any other entry; a relative entry that is not a target is, as for CMake, the file in the current source directory, or else the one in the current binary directory)
     |<tt>QORE_QMOD_COMPILE_DEPENDS_</tt><em>name</em>|the same for the module \a name only
 
     The assignments come after the module and library paths that the macros give every compile, which also checks
@@ -1496,8 +1496,11 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     that it applies to, so only their AOT modules are compiled again, as when one of the listed files changes.  A
     target in the dependencies only makes the build run it before the compile: name the files that it writes too, so
     that a change to them compiles the module again.  With the qmod build cache, the listed files and the variables
-    that the assignments set are part of the key of the module.  \c QORE_HAVE_QMOD_COMPILE_ENV is \c TRUE with macros
-    that have these variables, so that a project can keep another way of building with an older %Qore.
+    that the assignments set or unset are part of the key of the module, the files by their content, symbolic links
+    followed (a jar behind a versioned link, for example); a listed directory is read whole at every compile of the
+    module, so list the files that the compile reads rather than a large directory.  \c QORE_HAVE_QMOD_COMPILE_ENV is
+    \c TRUE with macros that have these variables, so that a project can keep another way of building with an older
+    %Qore.
 
     For example, a module that imports Java classes of a jar that the target \c my-provider-jar generates can find
     them in the build directory, instead of a copy of the jar next to its source:

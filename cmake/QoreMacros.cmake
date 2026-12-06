@@ -3011,7 +3011,10 @@ FUNCTION (_QORE_QMOD_COMPILE_ENV_NAMES _var _names_out)
         endif()
         # (the references in a condition are expanded before it is evaluated, so the groups are tested after it)
         set(_valid FALSE)
-        if ("${_entry}" MATCHES "^(--unset=)?([A-Za-z_][A-Za-z0-9_]*)(=[^\n;]*)?$")
+        # (a backslash at the end of the last entry, which escapes no ';', is tested first, as the test of the entry
+        # sets the groups)
+        if ("${_entry}" MATCHES "\\\\$")
+        elseif ("${_entry}" MATCHES "^(--unset=)?([A-Za-z_][A-Za-z0-9_]*)(=[^\n;]*)?$")
             if ("${CMAKE_MATCH_1}" STREQUAL "")
                 if (NOT "${CMAKE_MATCH_3}" STREQUAL "")
                     set(_valid TRUE)
@@ -3461,10 +3464,31 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
             list(APPEND _qmod_cache_launcher --source=${_qmod_cache_source})
         endforeach()
         # the files of QORE_QMOD_COMPILE_DEPENDS[_<name>] and the variables of QORE_QMOD_COMPILE_ENV[_<name>], which
-        # the compile reads without qcc recording them (qore#8654); a relative entry is a target
+        # the compile reads without qcc recording them (qore#8654); the files are keyed by their content, symbolic
+        # links followed, as make and ninja follow them.  A relative entry is a target, or else the file that CMake
+        # takes for it: the one in the current source directory if it exists there, otherwise the one in the current
+        # binary directory (the output of a command, for example); a name that can be a target is known to be one only
+        # when the build system is generated, as the target can be defined after the module.  An entry that is a
+        # generator expression is keyed by the file that it gives.
         foreach(_qmod_cache_source IN LISTS _qmod_compile_depends)
-            if (IS_ABSOLUTE "${_qmod_cache_source}")
-                list(APPEND _qmod_cache_launcher --source=${_qmod_cache_source})
+            if (IS_ABSOLUTE "${_qmod_cache_source}" OR "${_qmod_cache_source}" MATCHES "^\\$<")
+                list(APPEND _qmod_cache_launcher --source-content=${_qmod_cache_source})
+                continue()
+            endif()
+            if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_qmod_cache_source}")
+                set(_qmod_cache_file "${CMAKE_CURRENT_SOURCE_DIR}/${_qmod_cache_source}")
+            else()
+                set(_qmod_cache_file "${CMAKE_CURRENT_BINARY_DIR}/${_qmod_cache_source}")
+            endif()
+            if ("${_qmod_cache_source}" MATCHES "^[A-Za-z0-9_.+-]+$")
+                # (the characters that end a generator expression or separate its arguments are escaped)
+                string(REPLACE ">" "$<ANGLE-R>" _qmod_cache_file "${_qmod_cache_file}")
+                string(REPLACE "," "$<COMMA>" _qmod_cache_file "${_qmod_cache_file}")
+                string(REPLACE ";" "$<SEMICOLON>" _qmod_cache_file "${_qmod_cache_file}")
+                list(APPEND _qmod_cache_launcher
+                    "$<$<NOT:$<TARGET_EXISTS:${_qmod_cache_source}>>:--source-content=${_qmod_cache_file}>")
+            else()
+                list(APPEND _qmod_cache_launcher --source-content=${_qmod_cache_file})
             endif()
         endforeach()
         foreach(_qmod_cache_name IN LISTS _qmod_compile_env_names)

@@ -25,6 +25,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -881,9 +882,11 @@ class KeyTest(unittest.TestCase):
         env = {"QORE_MODULE_DIR": "/m", "CLASSPATH": "/a.jar", "QORE_TEST_OPTS": "-x", "HOME": "/h",
                "QORE_QMOD_CACHE_AUDIT": "1"}
         self.assertEqual([["QORE_MODULE_DIR", "/m"]], qc.key_environment(env))
-        self.assertEqual([["CLASSPATH", "/a.jar"], ["QORE_MODULE_DIR", "/m"], ["QORE_TEST_OPTS", "-x"]],
+        # a name that the compile does not get (--unset=NAME) is in the key as unset
+        self.assertEqual([["CLASSPATH", "/a.jar"], ["QORE_MODULE_DIR", "/m"], ["QORE_TEST_OPTS", "-x"],
+                          ["UNSET", None]],
                          qc.key_environment(env, frozenset(("CLASSPATH", "QORE_TEST_OPTS", "QORE_QMOD_CACHE_AUDIT",
-                                                            "UNSET"))))
+                                                            "UNSET", "QORE_QMOD_CACHE_UNSET"))))
         names = frozenset(("CLASSPATH",))
         k = qc.base_key("c" * 64, ["qcc"], "/b", env, str(self.single), [], names)
         self.assertEqual(k, qc.base_key("c" * 64, ["qcc"], "/b", dict(env, HOME="/x"), str(self.single), [], names))
@@ -894,6 +897,78 @@ class KeyTest(unittest.TestCase):
         # without the name, the variable is not an input
         k = qc.base_key("c" * 64, ["qcc"], "/b", env, str(self.single), [])
         self.assertEqual(k, qc.base_key("c" * 64, ["qcc"], "/b", dict(env, CLASSPATH="/b.jar"), str(self.single), []))
+        # a variable that the compile hook unsets: unsetting a variable of the build's environment, and unsetting
+        # another one, change the key, though the compile's environment has neither name
+        k = qc.base_key("c" * 64, ["qcc"], "/b", env, str(self.single), [])
+        unset_a = qc.base_key("c" * 64, ["qcc"], "/b", env, str(self.single), [], frozenset(("PX_A",)))
+        unset_b = qc.base_key("c" * 64, ["qcc"], "/b", env, str(self.single), [], frozenset(("PX_B",)))
+        self.assertNotEqual(k, unset_a)
+        self.assertNotEqual(unset_a, unset_b)
+        self.assertNotEqual(unset_a, qc.base_key("c" * 64, ["qcc"], "/b", dict(env, PX_A=""), str(self.single), [],
+                                                 frozenset(("PX_A",))))
+
+    def test_compile_dependency_content(self):
+        """A file of QORE_QMOD_COMPILE_DEPENDS (exec --source-content, qore#8654) is keyed by what the build reads:
+        a symbolic link by its target and the content behind it, a directory by the content of its files, links
+        followed"""
+        jar1 = self.dir / "p-1.jar"
+        jar1.write_text("1")
+        jar2 = self.dir / "p-2.jar"
+        jar2.write_text("1")
+        link = self.dir / "p.jar"
+        link.symlink_to(jar1.name)
+        k = self.key()
+        self.assertEqual(k, qc.base_key("c" * 64, ["qcc", "-m", str(self.single), "-o", "/b/Single.qmod"], "/b",
+                                        {"QORE_MODULE_DIR": "/m"}, str(self.single), [str(self.extra)], (), ()))
+
+        def key():
+            return qc.base_key("c" * 64, ["qcc", "-m", str(self.single), "-o", "/b/Single.qmod"], "/b",
+                               {"QORE_MODULE_DIR": "/m"}, str(self.single), [str(self.extra)], (), [str(link)])
+        with_link = key()
+        self.assertNotEqual(k, with_link)
+        self.assertEqual(with_link, key())
+        # the content behind the link
+        jar1.write_text("2")
+        changed = key()
+        self.assertNotEqual(with_link, changed)
+        # another target with the same content
+        link.unlink()
+        link.symlink_to(jar2.name)
+        jar2.write_text("2")
+        self.assertNotEqual(changed, key())
+        # a chain of links, and a link whose target is missing
+        chain = self.dir / "chain.jar"
+        chain.symlink_to(link.name)
+        self.assertEqual(["LINK", "p.jar", ["LINK", "p-2.jar", qc.sha256_file(str(jar2))]],
+                         qc.content_record(str(chain)))
+        jar2.unlink()
+        self.assertEqual(["LINK", "p.jar", ["LINK", "p-2.jar", "MISSING"]], qc.content_record(str(chain)))
+        # a directory: the files behind its links too; a link back to a directory above it is recorded, not followed
+        d = self.dir / "jars"
+        d.mkdir()
+        (d / "lib.jar").symlink_to(jar1)
+        (d / "up").symlink_to(d)
+        rec = qc.content_record(str(d))
+        self.assertEqual(rec, qc.content_record(str(d)))
+        jar1.write_text("3")
+        self.assertNotEqual(rec, qc.content_record(str(d)))
+        self.assertEqual("MISSING", qc.content_record(str(self.dir / "none.jar")))
+        # a FIFO is recorded by its type, without being read
+        fifo = self.dir / "pipe"
+        os.mkfifo(str(fifo))
+        self.assertEqual("SPECIAL:%o" % stat.S_IFIFO, qc.content_record(str(fifo)))
+        # a dependency nested too deep is not keyed: the module is compiled without the cache
+        deep = self.dir / "deep"
+        p = deep
+        for _ in range(qc.CONTENT_RECORD_MAX_DEPTH + 1):
+            p = p / "d"
+        p.mkdir(parents=True)
+        with self.assertRaises(qc.CacheError):
+            qc.content_record(str(deep))
+        # links that lead to each other
+        (self.dir / "loop-a").symlink_to("loop-b")
+        (self.dir / "loop-b").symlink_to("loop-a")
+        self.assertEqual(["LINK", "loop-b", ["LINK", "loop-a", "CYCLE"]], qc.content_record(str(self.dir / "loop-a")))
 
     def test_split_module_sources(self):
         k = self.key(root=self.split)
@@ -1262,6 +1337,7 @@ qore_user_module("qlib/Base.qm")
 qore_user_module("qlib/Mid.qm")
 qore_user_module("qlib/Top")
 qore_user_module("qlib/Other.qm")
+include("${{CMAKE_SOURCE_DIR}}/hook-after.cmake" OPTIONAL)
 QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
 '''.format(root=ROOT.as_posix(), qcc=qcc.as_posix(), tool=TOOL.as_posix(), extra=self.extra_dir.as_posix()))
 
@@ -1410,6 +1486,102 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         self.assertEqual([], self.build_all(env={"QMOD_HOOK_TEST_CLASSPATH": "three"}))
         res = self.verify()
         self.assertEqual(0, res.returncode, res.stderr)
+
+    def test_compile_hook_unset_is_keyed(self):
+        """A variable that QORE_QMOD_COMPILE_ENV_<name> unsets is part of the module's key (qore#8654): unsetting a
+        variable of the build's environment, or unsetting another one, compiles the module again"""
+        env = {"PX_C": "outer", "PX_D": "d", "PX_E": "e"}
+        self.assertEqual(["Base", "Mid", "Other", "Top"], self.build_all(env=env))
+        (self.source / "hook.cmake").write_text('set(QORE_QMOD_COMPILE_ENV_Other "--unset=PX_C")\n')
+        self.assertEqual(["Other"], self.build_all(env=env))
+        self.assertEqual("miss", self.origins()["Other"])
+        (self.source / "hook.cmake").write_text('set(QORE_QMOD_COMPILE_ENV_Other "--unset=PX_D")\n')
+        self.assertEqual(["Other"], self.build_all(env=env))
+        (self.source / "hook.cmake").write_text('set(QORE_QMOD_COMPILE_ENV_Other "--unset=PX_E")\n')
+        self.assertEqual(["Other"], self.build_all(env=env))
+        self.assertEqual("miss", self.origins()["Other"])
+        # the same unset again: the entry stored for it
+        (self.source / "hook.cmake").write_text('set(QORE_QMOD_COMPILE_ENV_Other "--unset=PX_D")\n')
+        self.assertEqual([], self.build_all(env=env))
+        self.assertEqual("hit", self.origins()["Other"])
+
+    def test_compile_hook_dependency_link_is_keyed(self):
+        """A file of QORE_QMOD_COMPILE_DEPENDS_<name> that is a symbolic link (a versioned jar) is keyed by the
+        content behind it (qore#8654), as is the file behind a link in a directory of the dependencies"""
+        jar = self.root / "p-1.jar"
+        jar.write_text("jar 1\n")
+        link = self.root / "p.jar"
+        link.symlink_to(jar.name)
+        jars = self.root / "jars"
+        jars.mkdir()
+        lib = self.root / "lib-1.jar"
+        lib.write_text("lib 1\n")
+        (jars / "lib.jar").symlink_to(lib)
+        (self.source / "hook.cmake").write_text('set(QORE_QMOD_COMPILE_DEPENDS_Other "%s" "%s")\n'
+                                                % (link.as_posix(), jars.as_posix()))
+        self.assertEqual(["Base", "Mid", "Other", "Top"], self.build_all())
+        self.assertEqual([], self.build_all())
+        self.assertEqual("hit", self.origins()["Other"])
+        # the jar behind the link changes
+        jar.write_text("jar 2\n")
+        self.assertEqual(["Other"], self.build_all())
+        self.assertEqual("miss", self.origins()["Other"])
+        jar.write_text("jar 3\n")
+        self.assertEqual(["Other"], self.build_all(fresh=False))
+        self.assertEqual("miss", self.origins()["Other"])
+        # the jar behind a link in the directory changes
+        lib.write_text("lib 2\n")
+        self.assertEqual(["Other"], self.build_all())
+        self.assertEqual("miss", self.origins()["Other"])
+        res = self.verify()
+        self.assertEqual(0, res.returncode, res.stderr)
+
+    def test_compile_hook_relative_dependency_is_keyed(self):
+        """A relative entry of QORE_QMOD_COMPILE_DEPENDS_<name> that is not a target is the file of that name in the
+        current source directory, as CMake takes it, and is keyed (qore#8654); a target defined after the module is
+        not"""
+        rel = self.source / "rel.jar"
+        rel.write_text("rel 1\n")
+        (self.source / "hook.cmake").write_text('set(QORE_QMOD_COMPILE_DEPENDS_Other rel.jar later-target)\n')
+        (self.source / "hook-after.cmake").write_text('add_custom_target(later-target)\n')
+        self.assertEqual(["Base", "Mid", "Other", "Top"], self.build_all())
+        self.assertEqual([], self.build_all())
+        self.assertEqual("hit", self.origins()["Other"])
+        rel.write_text("rel 2\n")
+        self.assertEqual(["Other"], self.build_all())
+        self.assertEqual("miss", self.origins()["Other"])
+        rel.write_text("rel 3\n")
+        self.assertEqual(["Other"], self.build_all(fresh=False))
+        self.assertEqual("miss", self.origins()["Other"])
+        # a file that a command generates in the binary directory, and a generator expression
+        gen_src = self.root / "gen-src.jar"
+        gen_src.write_text("gen 1\n")
+        expr = self.root / "expr.jar"
+        expr.write_text("expr 1\n")
+        (self.source / "hook.cmake").write_text(
+            'add_custom_command(OUTPUT gen.jar COMMAND ${CMAKE_COMMAND} -E copy "%s" gen.jar DEPENDS "%s")\n'
+            'set(QORE_QMOD_COMPILE_DEPENDS_Other rel.jar later-target gen.jar "$<1:%s>")\n'
+            % (gen_src.as_posix(), gen_src.as_posix(), expr.as_posix()))
+        self.assertEqual(["Other"], self.build_all())
+        self.assertEqual([], self.build_all())
+        self.assertEqual("hit", self.origins()["Other"])
+        gen_src.write_text("gen 2\n")
+        self.assertEqual(["Other"], self.build_all())
+        self.assertEqual("miss", self.origins()["Other"])
+        gen_src.write_text("gen 3\n")
+        self.assertEqual(["Other"], self.build_all(fresh=False))
+        self.assertEqual("miss", self.origins()["Other"])
+        expr.write_text("expr 2\n")
+        self.assertEqual(["Other"], self.build_all())
+        self.assertEqual("miss", self.origins()["Other"])
+        # the target is not a file of the key
+        commands = (self.build / "CMakeFiles").rglob("build.make")
+        launcher = [line for f in commands for line in f.read_text().splitlines() if "--source-content=" in line]
+        self.assertTrue(launcher)
+        self.assertTrue(all("later-target" not in line for line in launcher), launcher)
+        self.assertTrue(all(("--source-content=%s" % rel.as_posix()) in line for line in launcher), launcher)
+        self.assertTrue(all(("--source-content=%s" % (self.build / "gen.jar").as_posix()) in line
+                            for line in launcher), launcher)
 
     def test_damaged_entry_is_a_miss(self):
         self.build_all()
