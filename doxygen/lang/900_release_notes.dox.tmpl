@@ -173,6 +173,12 @@
     @ref HttpServer::AbstractHttpRequestHandler::notifyClosed() "AbstractHttpRequestHandler::notifyClosed()");
     before, it was removed without the call (<a href="https://github.com/qoretechnologies/qore/issues/7011">issue 7011</a>).
 
+    @par HttpServer Answers Unsupported Request Content-Encoding With HTTP 415
+    @ref HttpServer::HttpServer "HttpServer" and @ref RestHandler::RestHandler "RestHandler" now answer an unsupported
+    request \c Content-Encoding with HTTP 415 and an \c Accept-Encoding header listing the supported codings instead of
+    HTTP 500 (see @ref HttpServer::AbstractHttpRequestHandler::decodeRequestBody() "decodeRequestBody()";
+    <a href="https://github.com/qoretechnologies/qore/issues/8745">issue 8745</a>).
+
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended
     128 + the number of the signal, as a shell reports it, also on systems whose \c /bin/sh runs the last command in its

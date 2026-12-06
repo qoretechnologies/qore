@@ -6185,6 +6185,14 @@ public class AbstractHttpRequestHandler {
         /** @deprecated no longer used: see @ref staticPersistenceCleanup()
         */
         const string PersistenceHandlerKey = "_AHRH_ph";
+
+        #! \c Accept-Encoding response header value listing the request content codings accepted by decodeBody()
+        /** Sent with HTTP 415 (Unsupported Media Type) responses when a request carries an unsupported
+            \c Content-Encoding (RFC 9110 section 15.5.16, section 12.5.3).
+
+            @since HttpServerUtil 1.6
+        */
+        const string SupportedRequestContentEncodings = "zstd, br, gzip, deflate, bzip2, identity";
     }
 
     private {
@@ -8081,7 +8089,9 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
         @return the decoded body
 
-        @throw UNSUPPORTED-CONTENT-ENCODING the content encoding is not supported
+        @throw UNSUPPORTED-CONTENT-ENCODING the content encoding is not supported; the server answers this error
+        with HTTP 415 (Unsupported Media Type) and an \c Accept-Encoding header listing
+        @ref SupportedRequestContentEncodings
         @throw HTTP-BODY-TOO-LARGE the decoded body exceeds \a max_size; the server answers this error with HTTP 413
         (Content Too Large)
 
@@ -8220,6 +8230,9 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
         @return the request body
 
+        @throw UNSUPPORTED-CONTENT-ENCODING the content encoding is not supported; the server answers this error
+        with HTTP 415 (Unsupported Media Type) and an \c Accept-Encoding header listing
+        @ref SupportedRequestContentEncodings
         @throw HTTP-BODY-TOO-LARGE the decompressed body exceeds the maximum size
         @throw HTTP-BODY-ENCODING-ERROR the body is text that is not valid in its encoding (a binary body is never
         refused); the server answers this error with HTTP 400 (Bad Request)
