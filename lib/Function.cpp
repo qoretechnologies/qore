@@ -8668,6 +8668,11 @@ QoreParseOptions qore_relieve_module_declared_domains(const QoreParseOptions& po
     return trusted ? po & ~QoreParseOptions(trusted) : po;
 }
 
+QoreParseOptions qore_relieve_running_module_code_declared_domains(const QoreParseOptions& po,
+        const ThreadData* td, const QoreProgram* pgm) {
+    return pgm && runtime_get_module_call_program(td) == pgm ? qore_relieve_module_declared_domains(po, pgm) : po;
+}
+
 bool qore_program_is_module(const QoreProgram* pgm) {
     return qore_program_is_module_inline(pgm);
 }

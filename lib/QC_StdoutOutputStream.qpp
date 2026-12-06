@@ -52,7 +52,8 @@
 
     @since %Qore 0.8.13
  */
-qclass StdoutOutputStream [dom=TERMINAL_IO; arg=StdoutOutputStream* os; ns=Qore; vparent=OutputStream; flags=final];
+qclass StdoutOutputStream [dom=TERMINAL_IO; arg=StdoutOutputStream* os; ns=Qore; vparent=OutputStream;
+    flags=final,noQoreValues];
 
 //! Creates the StdoutOutputStream.
 /**

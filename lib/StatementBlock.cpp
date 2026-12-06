@@ -1641,6 +1641,10 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                         // cross-function access.  Marking a top-level local as IR-only would cause
                         // StoreLocal to only update the IR cache without syncing to the thread-local
                         // stack, making the variable invisible to called functions.
+                        // A read of a string or a binary that the statement then changes in place (splice s,
+                        // s.size() - 2) is released after its last use, so that the change does not copy it, as in
+                        // the code of a function (qore#8695)
+                        func->releasePlainLocalReadsBeforeWrites(true);
                         // the interpreter makes the check of a call's target in the load of the target, as for the code
                         // of a function (UserVariantBase::lowerIRFunction(); issues #5784, #5824)
                         qore_ir_fuse_call_target_checks(*func);

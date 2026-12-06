@@ -184,7 +184,7 @@ ReferenceHolder<QoreListNode> qore_qd_private::list(ExceptionSink *xsink, int st
     // avoid memory leaks...
     ReferenceHolder<QoreListNode> lst(new QoreListNode(value_type), xsink);
 
-    DIR *dptr = opendir(dirname.c_str());
+    DIR *dptr = qore_opendir_internal(dirname.c_str());
     if (!dptr) {
         xsink->raiseErrnoException("DIR-READ-FAILURE", errno, "error opening directory '%s' for reading",
             qore_msg_path(dirname.c_str()).c_str());
@@ -392,7 +392,7 @@ hashdecl DirStatInfo inherits StatInfo {
 
     @note This class is not available with the @ref PO_NO_FILESYSTEM parse option
  */
-qclass Dir [arg=Dir* d; dom=FILESYSTEM];
+qclass Dir [arg=Dir* d; dom=FILESYSTEM; flags=noQoreValues];
 
 //! Creates the Directory object
 /** The object will point to the currect directory of the process

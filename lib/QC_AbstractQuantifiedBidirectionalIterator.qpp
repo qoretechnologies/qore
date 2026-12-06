@@ -34,4 +34,4 @@
 /** This class does not define any new methods but rather just combines two abstract interfaces into one.
  */
 qclass AbstractQuantifiedBidirectionalIterator<T> [arg=AbstractQuantifiedBidirectionalIterator* i; ns=Qore;
-    vparent=AbstractBidirectionalIterator<T>,AbstractQuantifiedIterator<T>; legacy_raw];
+    vparent=AbstractBidirectionalIterator<T>,AbstractQuantifiedIterator<T>; legacy_raw; flags=noQoreValues];

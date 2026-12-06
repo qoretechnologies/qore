@@ -6035,7 +6035,7 @@ public:
                     return;
                 }
             } else {
-                fp = fopen(open_path ? open_path : filename, "r");
+                fp = qore_fopen_internal(open_path ? open_path : filename, "r");
             }
         }
         if (!fp) {

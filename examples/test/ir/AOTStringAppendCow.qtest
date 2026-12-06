@@ -197,8 +197,11 @@ foreach string mode in (("ast", "ir", "tiered", "jit")) {
 
 string ir_dump = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=ir --ir-dump %s",
     libqore_dir, qore_bin, script_path));
-if (ir_dump !~ /string\.append\.cow/) {
-    printf("copy-on-write string append opcode missing from IR dump:\n%s", ir_dump);
+# --ir-dump prints the top-level code, whose string appends take the lvalue path, which changes the string in place:
+# the copy-on-write append, which only the optimization passes of a function make in place, copied the string for
+# every append there (qore#8695); the functions' appends are checked by the optimization statistics below
+if (ir_dump =~ /string\.append\.cow/ || ir_dump !~ /lvalue\.path\.compound/) {
+    printf("top-level string append does not take the lvalue path:\n%s", ir_dump);
     test_exit(2);
 }
 
