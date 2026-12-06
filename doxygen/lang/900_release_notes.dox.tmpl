@@ -3670,10 +3670,10 @@
     - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
       path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
 
-    - @ref Qore::backquote() "backquote()" and the @ref backquote_operator "backquote operator" no longer hang when
-      another thread starts a process while the command runs: the pipe of the output and the other descriptors that
-      the library creates for its work are close-on-exec
-      (<a href="https://github.com/qoretechnologies/qore/issues/8641">issue 8641</a>)
+    - @ref Qore::backquote() "backquote()" and the @ref backquote_operator "backquote operator" no longer wait for
+      programs that other threads start while the command runs: the descriptors that the library creates are not
+      inherited (<a href="https://github.com/qoretechnologies/qore/issues/8567">issue 8567</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8641">issue 8641</a>)
 
     - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
       @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an
