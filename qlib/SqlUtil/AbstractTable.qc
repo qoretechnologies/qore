@@ -13755,7 +13755,7 @@ list<auto> l = table.getAlignSql(table2);
                     # add trigger to table
                     l += AbstractDatabase::doCallback(opt, trig.getCreateSql(getSqlName(), opt), AbstractDatabase::AC_Add,
                         "trigger", trig.name, name);
-                } else if (!trig.equal(triggers{trig.name})) {
+                } else if (!triggersEqualImpl(trig, triggers{trig.name})) {
                     # drop current trigger
                     l += AbstractDatabase::doCallback(opt, triggers{trig.name}.getDropSql(getSqlName()),
                         AbstractDatabase::AC_Drop, "trigger", trig.name, name);
@@ -15923,6 +15923,11 @@ on_exit printf("SQL> %s\n", sql);
     #! returns @ref True if a trigger inherited/cloned from a partitioned parent satisfies the template trigger \a trig
     private bool hasClonedTriggerImpl(AbstractTrigger trig) {
         return False;
+    }
+
+    #! compares a template trigger \a template_trig against an existing database trigger \a db_trig
+    private bool triggersEqualImpl(AbstractTrigger template_trig, AbstractTrigger db_trig) {
+        return template_trig.equal(db_trig);
     }
 
     #! returns the leading clause of a \c CREATE TABLE statement (i.e. \c "create table <name>")

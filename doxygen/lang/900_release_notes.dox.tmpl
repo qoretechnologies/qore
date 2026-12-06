@@ -3674,6 +3674,11 @@
       <tt>DROP TRIGGER</tt> statements (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19")
       (<a href="https://github.com/qoretechnologies/qore/issues/8788">issue 8788</a>)
 
+    - describing PostgreSQL triggers dropped <tt>WHEN</tt> conditions, <tt>REFERENCING</tt> transition tables, and
+      <tt>CONSTRAINT</tt> / deferral attributes, and aligning ordinary-SQL <tt>WHEN</tt> templates re-created triggers
+      on every run (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8824">issue 8824</a>)
+
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
       rejected (<a href="https://github.com/qoretechnologies/qore/issues/8610">issue 8610</a>)

@@ -236,6 +236,25 @@ $function$
     to use functionality like
     @ref SqlUtil::AbstractDatabase::getAlignFunctionSql() "AbstractDatabase::getAlignFunctionSql()" for example.
 
+    @subsection pgsql_triggers Trigger Handling
+
+    Trigger descriptions preserve PostgreSQL <tt>UPDATE OF</tt> column lists (quoted as needed), <tt>TRUNCATE</tt>
+    events, <tt>REFERENCING</tt> transition tables (PostgreSQL 10+), <tt>WHEN (...)</tt> conditions, and
+    <tt>CONSTRAINT</tt> triggers with their deferral attributes (<tt>DEFERRABLE</tt> / <tt>NOT DEFERRABLE</tt>,
+    <tt>INITIALLY DEFERRED</tt> / <tt>INITIALLY IMMEDIATE</tt>).
+
+    To declare a constraint trigger in a schema template, prefix the trigger source string with \c "constraint "
+    (for example, <tt>"constraint after insert on my_table deferrable initially deferred for each row execute
+    function my_tf()"</tt>); @ref PgsqlSqlUtilBase::PgsqlTrigger::getCreateSql() "PgsqlTrigger::getCreateSql()" emits
+    <tt>CREATE CONSTRAINT TRIGGER</tt> for such entries.
+
+    During schema alignment, when both the template trigger and the existing database trigger have a <tt>WHEN</tt>
+    clause that does not match textually, %PgsqlSqlUtilBase deparses the template's <tt>WHEN</tt> expression on the
+    PostgreSQL server inside a rolled-back savepoint (using a temporary table with the target table's row type) so
+    ordinary-SQL expressions (such as <tt>!=</tt>, untyped string literals, <tt>IN (...)</tt> lists, or
+    unparenthesized boolean combinations) compare equal to PostgreSQL's canonical deparsed form without re-creating
+    unchanged triggers.
+
     See @subpage pgsql_relnotes "Release Notes" for the changes in each version.
 */
 /** @page pgsql_relnotes Release Notes
@@ -258,9 +277,13 @@ $function$
       row triggers (<tt>pg_trigger.tgparentid &lt;&gt; 0</tt>), causing standalone partition alignment to generate
       <tt>DROP TRIGGER</tt> statements that PostgreSQL refuses
       (<a href="https://github.com/qoretechnologies/qore/issues/8788">issue 8788</a>)
-    - fixed describing and normalizing PostgreSQL triggers with <tt>WHEN</tt> conditions and <tt>REFERENCING</tt>
-      transition table clauses, which were previously omitted from trigger descriptions and ignored during schema
-      alignment (<a href="https://github.com/qoretechnologies/qore/issues/8824">issue 8824</a>)
+    - fixed describing and normalizing PostgreSQL triggers with <tt>WHEN</tt> conditions, <tt>REFERENCING</tt>
+      transition table clauses, and <tt>CONSTRAINT</tt> / deferral attributes (<tt>DEFERRABLE</tt>,
+      <tt>NOT DEFERRABLE</tt>, <tt>INITIALLY DEFERRED</tt>, <tt>INITIALLY IMMEDIATE</tt>), which were previously
+      omitted from trigger descriptions and ignored during schema alignment; <tt>WHEN</tt> template expressions are
+      compared in PostgreSQL's own deparsed form via a rolled-back server-side savepoint so ordinary-SQL templates do
+      not trigger spurious re-creation on subsequent alignments
+      (<a href="https://github.com/qoretechnologies/qore/issues/8824">issue 8824</a>)
     - fixed multi-byte UTF-8 character offset handling when parsing PostgreSQL trigger sources
       (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - implemented the \c "nowait" and \c "skip_locked" modes of the SqlUtil
@@ -1080,6 +1103,8 @@ string sub pgsql_normalize_trigger_clauses(string src) {
             break;
         }
     }
+    string before_ref = ref_pos >= 0 ? prefix.substr(0, ref_pos) : prefix;
+    string ref_part = "";
     if (ref_pos >= 0) {
         string rem = trim(prefix.substr(ref_pos + 13));
         *string old_ref;
@@ -1106,9 +1131,32 @@ string sub pgsql_normalize_trigger_clauses(string src) {
             if (new_ref) {
                 canon_refs += "new table as " + new_ref;
             }
-            prefix = prefix.substr(0, ref_pos) + " referencing " + canon_refs.join(" ");
+            ref_part = " referencing " + canon_refs.join(" ");
+        } else {
+            ref_part = prefix.substr(ref_pos);
         }
     }
+
+    # for constraint triggers, canonicalize deferral attributes to explicit form:
+    # "deferrable initially deferred" | "deferrable initially immediate" | "not deferrable initially immediate"
+    if (before_ref =~ /^constraint /) {
+        if (before_ref =~ / deferrable initially deferred$/) {
+            # already canonical
+        } else if (before_ref =~ / deferrable initially immediate$/) {
+            # already canonical
+        } else if (before_ref =~ / not deferrable initially immediate$/) {
+            # already canonical
+        } else if (before_ref =~ / not deferrable$/) {
+            before_ref += " initially immediate";
+        } else if (before_ref =~ / deferrable$/) {
+            before_ref += " initially immediate";
+        } else if (before_ref =~ / initially immediate$/) {
+            before_ref =~ s/ initially immediate$/ not deferrable initially immediate/;
+        } else {
+            before_ref += " not deferrable initially immediate";
+        }
+    }
+    prefix = before_ref + ref_part;
 
     # canonicalize optional WHEN (...) clause and normalize EXECUTE FUNCTION -> EXECUTE PROCEDURE in the tail only
     if (tail =~ /^when\s*\(/) {
@@ -1130,6 +1178,92 @@ string sub pgsql_normalize_trigger_clauses(string src) {
     }
 
     return prefix + for_clause + tail;
+}
+
+# parses the WHEN (...) clause location, timing/event header, and orientation from a trigger source for server-side
+# WHEN expression deparsing; returns NOTHING if the trigger source has no WHEN clause (qore#8824)
+*hash<auto> sub pgsql_parse_trigger_when_parts(string src) {
+    string nsrc = src;
+    nsrc =~ s/--.*//gm;
+    nsrc =~ s/\/\*.*\*\///g;
+    nsrc =~ s/\s+/ /g;
+    nsrc = trim(nsrc);
+    string lsrc = pgsql_lower_unquoted(nsrc);
+    int len = lsrc.length();
+    int for_pos = -1;
+    int tail_pos = -1;
+    string orientation;
+    for (int i = 0; i < len; ++i) {
+        string c = lsrc[i];
+        if (c == "'" || c == "\"") {
+            i = pgsql_skip_sql_quoted(lsrc, i, len);
+            continue;
+        }
+        if (c == " ") {
+            if (lsrc.substr(i, 14) == " for each row ") {
+                for_pos = i;
+                tail_pos = i + 14;
+                orientation = "row";
+                break;
+            }
+            if (lsrc.substr(i, 20) == " for each statement ") {
+                for_pos = i;
+                tail_pos = i + 20;
+                orientation = "statement";
+                break;
+            }
+            if (lsrc.substr(i, 9) == " for row ") {
+                for_pos = i;
+                tail_pos = i + 9;
+                orientation = "row";
+                break;
+            }
+            if (lsrc.substr(i, 15) == " for statement ") {
+                for_pos = i;
+                tail_pos = i + 15;
+                orientation = "statement";
+                break;
+            }
+        }
+    }
+    if (for_pos < 0) {
+        return;
+    }
+    string ltail = lsrc.substr(tail_pos);
+    if (ltail !~ /^when\s*\(/) {
+        return;
+    }
+    int rel_open = ltail.find("(");
+    int close_paren = pgsql_find_matching_paren(nsrc, tail_pos + rel_open);
+    if (close_paren < 0) {
+        return;
+    }
+    # find " on " outside quotes in prefix to extract timing + events
+    int on_pos = -1;
+    for (int i = 0; i < for_pos; ++i) {
+        string c = lsrc[i];
+        if (c == "'" || c == "\"") {
+            i = pgsql_skip_sql_quoted(lsrc, i, for_pos);
+            continue;
+        }
+        if (c == " " && lsrc.substr(i, 4) == " on ") {
+            on_pos = i;
+            break;
+        }
+    }
+    if (on_pos < 0) {
+        return;
+    }
+    string header = nsrc.substr(0, on_pos);
+    header =~ s/^constraint\s+//i;
+    return {
+        "nsrc": nsrc,
+        "header_before_on": header,
+        "orientation": orientation,
+        "when_start": tail_pos,
+        "when_end": close_paren + 1,
+        "when_clause": nsrc.substr(tail_pos, close_paren + 1 - tail_pos),
+    };
 }
 
 #! PostgreSQL savepoint helper
@@ -2511,7 +2645,13 @@ public class PgsqlTrigger inherits SqlUtil::AbstractTrigger {
     }
 
     #! returns a string that can be used to create the trigger in the database
+    /** If \c src begins with \c "constraint " (case-insensitive), emits \c "create constraint trigger ...";
+        otherwise emits \c "create trigger ...".
+    */
     softlist<string> getCreateSql(string table_name, *hash opt) {
+        if (*list<*string> m = (src =~ x/^\s*constraint\s+(.+)$/si)) {
+            return sprintf("create constraint trigger %s %s", pgsql_get_sql_identifier(name), m[0]);
+        }
         return sprintf("create trigger %s %s", pgsql_get_sql_identifier(name), src);
     }
 
@@ -2544,8 +2684,8 @@ public class PgsqlTrigger inherits SqlUtil::AbstractTrigger {
         src = pgsql_lower_unquoted(src);
         # PostgreSQL stores trigger events as a bitmask (tgtype), not in declaration order; canonicalize
         # OR-separated events between timing and ON so equivalent event orders compare equal (qore#8790)
-        if (*list<*string> m = (src =~ x/^(before|after|instead of) (.+?) (on .+)$/)) {
-            list<string> parts = m[1].split(" or ");
+        if (*list<*string> m = (src =~ x/^(constraint )?(before|after|instead of) (.+?) (on .+)$/)) {
+            list<string> parts = m[2].split(" or ");
             if (parts.size() > 1) {
                 bool all_events = True;
                 foreach string p in (parts) {
@@ -2555,7 +2695,7 @@ public class PgsqlTrigger inherits SqlUtil::AbstractTrigger {
                     }
                 }
                 if (all_events) {
-                    src = sprintf("%s %s %s", m[0], sort(parts).join(" or "), m[2]);
+                    src = sprintf("%s%s %s %s", m[0] ?? "", m[1], sort(parts).join(" or "), m[3]);
                 }
             }
         }
@@ -6407,6 +6547,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             + (filter_clones ? "tg.tgparentid::bigint as tgparentid, " : "0::bigint as tgparentid, ")
             + (has_transition_tables ? "tg.tgoldtable::text as tgoldtable, tg.tgnewtable::text as tgnewtable, "
                 : "null::text as tgoldtable, null::text as tgnewtable, ")
+            + "(tg.tgconstraint <> 0) as is_constraint, tg.tgdeferrable as tgdeferrable, "
+            + "tg.tginitdeferred as tginitdeferred, "
             + "(tg.tgqual is not null) as has_when, "
             + "pg_catalog.pg_get_triggerdef(tg.oid) as triggerdef "
             "from pg_catalog.pg_trigger tg "
@@ -6475,7 +6617,20 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 referencing_clause = "REFERENCING " + refs.join(" ");
             }
 
+            *string constraint_prefix;
+            *string deferral_clause;
+            if (row.is_constraint) {
+                constraint_prefix = "CONSTRAINT ";
+                deferral_clause = row.tgdeferrable
+                    ? ("DEFERRABLE INITIALLY " + (row.tginitdeferred ? "DEFERRED" : "IMMEDIATE"))
+                    : "NOT DEFERRABLE INITIALLY IMMEDIATE";
+            }
+
             if (!native_case) {
+                if (constraint_prefix) {
+                    constraint_prefix = constraint_prefix.lwr();
+                    deferral_clause = deferral_clause.lwr();
+                }
                 action_timing = action_timing.lwr();
                 action_orientation = action_orientation.lwr();
                 # preserve quoted column identifiers in UPDATE OF while lowercasing keywords
@@ -6491,8 +6646,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 action_statement = pgsql_lower_unquoted(action_statement);
             }
 
-            string src = sprintf("%s %s on %s%s for each %s%s %s", action_timing, events.join(" or "),
+            string src = sprintf("%s%s %s on %s%s%s for each %s%s %s",
+                constraint_prefix ?? "",
+                action_timing, events.join(" or "),
                 getSqlTableName(),
+                deferral_clause ? " " + deferral_clause : "",
                 referencing_clause ? " " + referencing_clause : "",
                 action_orientation,
                 when_clause ? " " + when_clause : "",
@@ -6563,7 +6721,71 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     #! returns @ref True if a cloned trigger on this partition satisfies the template trigger \a trig (qore#8788)
     private bool hasClonedTriggerImpl(AbstractTrigger trig) {
-        return clonedTriggers.hasKey(trig.name) && trig.equal(clonedTriggers{trig.name});
+        return clonedTriggers.hasKey(trig.name) && triggersEqualImpl(trig, clonedTriggers{trig.name});
+    }
+
+    #! compares a template trigger \a template_trig against an existing database trigger \a db_trig
+    /** When both triggers carry a \c WHEN clause and direct normalized comparison fails, deparses the template's
+        \c WHEN expression on the PostgreSQL server inside a rolled-back savepoint (on a temporary table matching this
+        table's row type) so ordinary-SQL expressions (such as \c !=, untyped string literals, \c IN lists, or
+        unparenthesized \c AND/\c OR) compare equal to PostgreSQL's canonical deparsed form (qore#8824).
+    */
+    private bool triggersEqualImpl(AbstractTrigger template_trig, AbstractTrigger db_trig) {
+        if (template_trig.equal(db_trig)) {
+            return True;
+        }
+        *hash<auto> tparts = pgsql_parse_trigger_when_parts(template_trig.src);
+        if (!tparts || !pgsql_parse_trigger_when_parts(db_trig.src)) {
+            return False;
+        }
+        *string canonical = canonicalizeTriggerWhenOnServer(tparts);
+        if (canonical) {
+            return (new PgsqlTrigger(template_trig.name, canonical)).equal(db_trig);
+        }
+        return False;
+    }
+
+    #! deparses a template trigger's WHEN clause on the PostgreSQL server inside a rolled-back savepoint/transaction
+    private *string canonicalizeTriggerWhenOnServer(hash<auto> tparts) {
+        bool in_tx = ds.inTransaction();
+        string sp = "__qore_sqlutil_when_norm";
+        try {
+            if (in_tx) {
+                ds.execRaw("savepoint " + sp);
+            }
+            on_exit {
+                try {
+                    if (in_tx) {
+                        ds.execRaw("rollback to savepoint " + sp);
+                        ds.execRaw("release savepoint " + sp);
+                    } else {
+                        ds.rollback();
+                    }
+                } catch () {
+                    # ignore cleanup errors
+                }
+            }
+            ds.execRaw(sprintf("create temp table __qore_when_norm_t (like %s)", getSqlName()));
+            ds.execRaw("create function pg_temp.__qore_when_norm_f() returns trigger language plpgsql as "
+                "$$ begin return new; end $$");
+            ds.execRaw(sprintf("create trigger __qore_when_norm_tr %s on pg_temp.__qore_when_norm_t "
+                "for each %s %s execute function pg_temp.__qore_when_norm_f()",
+                tparts.header_before_on, tparts.orientation, tparts.when_clause));
+            *hash<auto> row = ds.selectRow("select pg_catalog.pg_get_triggerdef(oid) as triggerdef "
+                "from pg_catalog.pg_trigger "
+                "where tgrelid = 'pg_temp.__qore_when_norm_t'::regclass and tgname = '__qore_when_norm_tr'");
+            if (!row.triggerdef) {
+                return;
+            }
+            *string deparsed_when = pgsql_extract_trigger_tail(row.triggerdef, True).when_clause;
+            if (!deparsed_when) {
+                return;
+            }
+            return tparts.nsrc.substr(0, tparts.when_start) + deparsed_when + tparts.nsrc.substr(tparts.when_end);
+        } catch () {
+            # fall back to direct text comparison if the server cannot create a temp trigger (e.g. read-only)
+            return;
+        }
     }
 
     #! returns a string that can be used to create the table in the database

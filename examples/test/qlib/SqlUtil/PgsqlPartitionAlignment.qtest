@@ -62,6 +62,10 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             "(qore#8824)", \whenConditionTriggers());
         addTestCase("triggers with REFERENCING transition tables preserve REFERENCING across describe, round-trip, "
             "and alignment (qore#8824)", \referencingTransitionTables());
+        addTestCase("constraint triggers preserve CONSTRAINT and deferral attributes across describe, round-trip, "
+            "and alignment (qore#8824)", \constraintTriggers());
+        addTestCase("ordinary SQL WHEN templates align cleanly without re-creating on second alignment (qore#8824)",
+            \whenServerNormalization());
         set_return_value(main());
     }
 
@@ -860,5 +864,124 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         assertEq("after insert on pa_ref for each statement execute function pa_tf()",
             (new PgsqlTable(ds, "pa_ref")).getTriggers().t_ref_new.src, "REFERENCING removed");
         assertEq((), preview(ds, "pa_ref", desc_removed), "removed REFERENCING aligns cleanly after apply");
+    }
+
+    #! Constraint triggers preserve CONSTRAINT and DEFERRABLE / INITIALLY attributes across describe, round-trip, and
+    #! alignment (qore#8824)
+    constraintTriggers() {
+        Datasource ds = datasource(110000);
+        on_exit ds.rollback();
+        ds.execRaw("create function pa_tf() " + TriggerFunctionSource);
+        ds.execRaw("create table pa_ct (id integer not null, a integer)");
+        ds.execRaw("create constraint trigger t_ct_def_def after insert or update on pa_ct "
+            "deferrable initially deferred for each row execute function pa_tf()");
+        ds.execRaw("create constraint trigger t_ct_def_imm after delete on pa_ct "
+            "deferrable initially immediate for each row execute function pa_tf()");
+        ds.execRaw("create constraint trigger t_ct_not_def after insert on pa_ct "
+            "not deferrable initially immediate for each row execute function pa_tf()");
+
+        Triggers trgs = (new PgsqlTable(ds, "pa_ct")).getTriggers();
+        assertEq("constraint after insert or update on pa_ct deferrable initially deferred for each row "
+            "execute function pa_tf()", trgs.t_ct_def_def.src, "DEFERRABLE INITIALLY DEFERRED described");
+        assertEq("constraint after delete on pa_ct deferrable initially immediate for each row "
+            "execute function pa_tf()", trgs.t_ct_def_imm.src, "DEFERRABLE INITIALLY IMMEDIATE described");
+        assertEq("constraint after insert on pa_ct not deferrable initially immediate for each row "
+            "execute function pa_tf()", trgs.t_ct_not_def.src, "NOT DEFERRABLE INITIALLY IMMEDIATE described");
+
+        # round-trip via PgsqlTrigger::getCreateSql(): must remain constraint triggers in pg_trigger
+        foreach string tname in (("t_ct_def_def", "t_ct_def_imm", "t_ct_not_def")) {
+            string described = trgs{tname}.src;
+            list<string> create_sql = trgs{tname}.getCreateSql("pa_ct");
+            assertRegex("^create constraint trigger ", create_sql[0], sprintf("%s uses CREATE CONSTRAINT TRIGGER", tname));
+            ds.execRaw(sprintf("drop trigger %s on pa_ct", tname));
+            run(ds, create_sql);
+            assertEq(described, (new PgsqlTable(ds, "pa_ct")).getTriggers(){tname}.src,
+                sprintf("round-trip %s", tname));
+        }
+
+        # confirm catalog flags after round-trip
+        hash<auto> cat = map {$1.tgname: $1}, ds.select("select tgname, (tgconstraint <> 0) as is_c, "
+            "tgdeferrable, tginitdeferred from pg_catalog.pg_trigger where tgrelid = 'pa_ct'::regclass "
+            "and not tgisinternal").contextIterator();
+        assertTrue(cat.t_ct_def_def.is_c && cat.t_ct_def_def.tgdeferrable && cat.t_ct_def_def.tginitdeferred);
+        assertTrue(cat.t_ct_def_imm.is_c && cat.t_ct_def_imm.tgdeferrable && !cat.t_ct_def_imm.tginitdeferred);
+        assertTrue(cat.t_ct_not_def.is_c && !cat.t_ct_not_def.tgdeferrable && !cat.t_ct_not_def.tginitdeferred);
+
+        # aligning against shorthand deferral forms produces no SQL
+        hash<auto> base_cols = {
+            "id": {"native_type": "integer", "notnull": True},
+            "a": {"native_type": "integer"},
+        };
+        hash<auto> desc_shorthand = {
+            "columns": base_cols,
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "t_ct_def_def": "constraint after update or insert on pa_ct deferrable initially deferred "
+                    "for each row execute procedure pa_tf()",
+                "t_ct_def_imm": "constraint after delete on pa_ct deferrable for each row execute procedure pa_tf()",
+                "t_ct_not_def": "constraint after insert on pa_ct for each row execute procedure pa_tf()",
+            },
+        };
+        assertEq((), preview(ds, "pa_ct", desc_shorthand), "shorthand constraint trigger templates align with no SQL");
+
+        # changing deferral attributes aligns cleanly and second alignment produces no SQL
+        hash<auto> desc_changed = desc_shorthand;
+        desc_changed.triggers.t_ct_not_def = "constraint after insert on pa_ct deferrable initially deferred "
+            "for each row execute function pa_tf()";
+        list<auto> chg_sql = preview(ds, "pa_ct", desc_changed);
+        assertTrue(chg_sql.size() >= 2, sprintf("changed deferral produces drop+create: %y", chg_sql));
+        run(ds, chg_sql);
+        assertEq((), preview(ds, "pa_ct", desc_changed), "second alignment after deferral change produces no SQL");
+
+        # changing constraint trigger to ordinary trigger aligns cleanly and second alignment produces no SQL
+        hash<auto> desc_plain = desc_changed;
+        desc_plain.triggers.t_ct_not_def = "after insert on pa_ct for each row execute function pa_tf()";
+        list<auto> plain_sql = preview(ds, "pa_ct", desc_plain);
+        assertTrue(plain_sql.size() >= 2, sprintf("constraint->plain produces drop+create: %y", plain_sql));
+        run(ds, plain_sql);
+        assertEq((), preview(ds, "pa_ct", desc_plain), "second alignment after constraint->plain produces no SQL");
+    }
+
+    #! Ordinary SQL WHEN templates (rewritten by PG deparse) align cleanly with no SQL on second alignment (qore#8824)
+    whenServerNormalization() {
+        Datasource ds = datasource(110000);
+        on_exit ds.rollback();
+        ds.execRaw("create table pa_wn (id integer not null, a integer, b integer, msg text, \"MyCol\" integer)");
+
+        hash<auto> desc = {
+            "columns": {
+                "id": {"native_type": "integer", "notnull": True},
+                "a": {"native_type": "integer"},
+                "b": {"native_type": "integer"},
+                "msg": {"native_type": "text"},
+                "MyCol": {"native_type": "integer"},
+            },
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "t_neq": "before update on pa_wn for each row when (old.a != new.a) execute function pa_tf()",
+                "t_txt": "before insert on pa_wn for each row when (new.msg = 'x') execute function pa_tf()",
+                "t_in": "before insert on pa_wn for each row when (new.a in (1, 2)) execute function pa_tf()",
+                "t_bool": "before update on pa_wn for each row "
+                    "when (old.a is distinct from new.a and new.b > 0 or new.b is null) execute function pa_tf()",
+                "t_qcol": "before insert on pa_wn for each row "
+                    "when (new.\"MyCol\" > 0 and new.msg <> 'hello') execute function pa_tf()",
+            },
+        };
+
+        # first alignment creates function + all 5 triggers
+        list<auto> align1 = preview(ds, "pa_wn", desc);
+        assertEq(6, align1.size(), sprintf("first alignment creates function + 5 triggers: %y", align1));
+        run(ds, align1);
+
+        # second alignment against the exact same ordinary-SQL template must produce NO SQL
+        assertEq((), preview(ds, "pa_wn", desc), "second alignment of ordinary-SQL WHEN triggers produces no SQL");
+
+        # changing a WHEN expression is still detected, applied, and subsequent alignment produces no SQL
+        hash<auto> desc2 = desc;
+        desc2.triggers.t_in = "before insert on pa_wn for each row when (new.a in (1, 2, 3)) execute function pa_tf()";
+        list<auto> align_chg = preview(ds, "pa_wn", desc2);
+        assertEq(2, align_chg.size(), sprintf("changed IN list produces drop+create: %y", align_chg));
+        run(ds, align_chg);
+        assertEq((), preview(ds, "pa_wn", desc2), "alignment after IN-list change produces no SQL");
     }
 }
