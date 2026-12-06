@@ -43,8 +43,8 @@ class JITCleanupFrameExitSlotsTest inherits QUnit::Test {
         #! the environment of every JIT run: big() is compiled to native code whatever its size
         const JitEnv = "QORE_JIT_SPLIT_MIN_INSTS=0 QORE_JIT_MAX_IR_INSTRUCTIONS=0 QORE_JIT_MAX_LLVM_INSTRUCTIONS=0 ";
 
-        #! the environment that makes the exits of big() release all of its temporaries and locals inline, without
-        #! tables, so that it has no cleanup frame of its own
+        #! the environment that makes the exits of big() release all of its temporaries and locals inline, so that it
+        #! has no cleanup frame of its own
         /** Every limit of the inline releases is lifted: their count (the caps), their code and the PHI operands of
             the cleanup values (\c QORE_JIT_CLEANUP_PHI_BUDGET) and of the temporaries released inline at the exits
             (\c QORE_JIT_EXIT_CLEANUP_PHI_INPUTS, qore#8143), whose budget otherwise leaves most of the temporaries of
