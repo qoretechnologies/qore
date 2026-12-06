@@ -446,10 +446,10 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
     }
 
     #! fails each creation of a hash member of the HTTP/1 SSL upgrade in turn, until the upgrade succeeds (qore#8743)
-    /** Each count either succeeds or raises MEMORY-ALLOCATION-ERROR, and a failure leaves the socket secure only when
-        the TLS handshake was completed; the counts include the creation of a member of a hashdecl hash
-        (hash<SocketPollOperationInfo> in Socket::poll()), whose failure freed a hash that still had members
-        (qore#8743)
+    /** Each count either succeeds or fails with MEMORY-ALLOCATION-ERROR (raised, or recorded in the operation), and a
+        failure leaves the socket secure only when the TLS handshake was completed; the counts include the creation of
+        a member of a hashdecl hash (hash<SocketPollOperationInfo> in Socket::poll()), whose failure freed a hash that
+        still had members (qore#8743)
     */
     allocFailureHttp1SweepTest() {
 %ifdef QoreDebug
@@ -472,7 +472,7 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
 
 %ifdef QoreDebug
     #! runs the HTTP/1 SSL upgrade with the \a n th creation of a hash member failing
-    /** @return True if the upgrade succeeded, False if it failed with MEMORY-ALLOCATION-ERROR
+    /** @return True if the upgrade succeeded, False if it failed with MEMORY-ALLOCATION-ERROR (raised or recorded)
     */
     private bool allocFailureHttp1Upgrade(int n) {
         Socket listener();
@@ -512,6 +512,9 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
             listener.close();
             done.waitForZero(5s);
         }
+        # the server's self-signed certificate is not verified: the test is about allocation failures, not peer
+        # verification (qore#8721)
+        sock.setSslVerifyMode(SSL_VERIFY_NONE);
         DummyHttpPollConnection conn();
         Queue eq();
         sock.setEventQueue(eq);
@@ -532,6 +535,14 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
             err = ex;
         }
         dbg_fail_allocation(0, -1);
+        # an error in the upgrade ends the operation with the error recorded, not raised: it is checked as a raised one
+        if (!err && !op.isReady()) {
+            *hash<auto> recorded = op.getError();
+            assertTrue(exists recorded, sprintf("count %d: the operation ended without an error and is not ready", n));
+            if (recorded) {
+                err = <ExceptionInfo>{"err": recorded.err, "desc": recorded.desc};
+            }
+        }
         if (!err) {
             assertTrue(op.isReady(), sprintf("count %d: the upgrade is ready", n));
             assertTrue(sock.isSecure(), sprintf("count %d: the socket is secure", n));
