@@ -270,6 +270,18 @@ struct qore_encoding_private {
     DLLLOCAL const QoreEncoding* getBomEncoding(const QoreEncoding* enc, const char* p, size_t len,
             size_t& bom_len) const;
 
+    //! returns the encoding of text in the given encoding that is not at the start of a text
+    /** A byte order mark is resolved only at the start of a text: text read after it, such as a line or a chunk
+        after the first of a stream, is in the byte order already known, and U+FEFF at its start is a character.
+        For a generic Unicode encoding (ex: \c "UTF-16", \c "UTF-32"), whose text is big-endian without a byte order
+        mark, this is the explicit big-endian encoding (ex: \c "UTF-16BE", \c "UTF-32BE"), so that a conversion of
+        such text does not take a U+FEFF or U+FFFE at its start for a byte order mark; any other encoding is
+        returned as it is
+
+        @param enc the encoding; this object must be its private implementation
+    */
+    DLLLOCAL const QoreEncoding* getFragmentEncoding(const QoreEncoding* enc) const;
+
     //! sets the character functions and widths of the encoding
     DLLLOCAL void setCharFunctions(const form_functions& f);
 

@@ -1980,13 +1980,30 @@ const QoreEncoding* qore_encoding_private::getBomEncoding(const QoreEncoding* en
     assert(get(*enc) == this);
     if (!bom.empty() && len >= bom.size() && !memcmp(p, bom.data(), bom.size())) {
         bom_len = bom.size();
-        return iconv_target_code.empty() ? enc : QoreEncodingManager::findCreate(iconv_target_code.c_str());
+        if (iconv_target_code.empty()) {
+            return enc;
+        }
+        // the built-in encodings need no lookup
+        return enc == QCS_UTF16 ? QCS_UTF16BE : QoreEncodingManager::findCreate(iconv_target_code.c_str());
     }
     if (!swapped_bom.empty() && len >= swapped_bom.size() && !memcmp(p, swapped_bom.data(), swapped_bom.size())) {
         bom_len = swapped_bom.size();
-        return QoreEncodingManager::findCreate(swapped_code.c_str());
+        // the built-in encodings need no lookup
+        return enc == QCS_UTF16 ? QCS_UTF16LE : QoreEncodingManager::findCreate(swapped_code.c_str());
     }
     return nullptr;
+}
+
+const QoreEncoding* qore_encoding_private::getFragmentEncoding(const QoreEncoding* enc) const {
+    assert(get(*enc) == this);
+    if (iconv_source_code.empty()) {
+        return enc;
+    }
+    // the built-in encodings need no lookup
+    if (enc == QCS_UTF16) {
+        return QCS_UTF16BE;
+    }
+    return QoreEncodingManager::findCreate(iconv_target_code.c_str());
 }
 
 void qore_encoding_private::setCharFunctions(const form_functions& f) {

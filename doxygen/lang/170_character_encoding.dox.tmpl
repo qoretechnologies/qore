@@ -286,7 +286,11 @@ while (i.next()) {
     When UTF-16 data is read from an external source, a leading BOM is removed from the string, and, if the
     encoding requested was the byte-order-neutral \c "UTF-16", the string is tagged with the byte order given by
     the BOM (\c "UTF-16BE" or \c "UTF-16LE") instead.  This is performed by @ref Qore::binary_to_string() and by
-    the classes listed below.
+    the classes listed below.  A BOM is resolved only at the start of the text: text read after it from a stream
+    or a file in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding (ex: the second line read with
+    @ref Qore::StreamReader::readLine() "StreamReader::readLine()" or @ref Qore::ReadOnlyFile::readLine()
+    "ReadOnlyFile::readLine()") is tagged with the encoding of the byte order of the text (\c "UTF-16BE" when the
+    text has no BOM), so that a U+FEFF or U+FFFE at its start is a character and not a BOM.
 
     A string tagged with the byte-order-neutral \c "UTF-16" encoding that starts with a BOM all the same (ex: one
     made with @ref Qore::force_encoding() "force_encoding()" from bytes read without an encoding) is converted in the

@@ -262,6 +262,9 @@ struct qore_qf_private {
     //! if data should be included in file events
     bool event_data = false;
     bool in_non_block = false;
+    //! true once data has been read from the descriptor opened: the start of the text of a file that is not a
+    //! regular file is behind (see getTextEncoding()); set with the lock held
+    mutable bool data_read = false;
     //! true once a read of the descriptor, a named pipe on Darwin, has returned the end of the pipe
     /** select(2), the wait that reports the end of a named pipe on Darwin (see QorePollCompat.h), reports it only
         until a read has returned it, while read(2) returns the end again as long as the pipe has no writer; while
@@ -344,6 +347,45 @@ struct qore_qf_private {
         struct stat sbuf;
         return fd >= 0 && !fstat(fd, &sbuf) && S_ISREG(sbuf.st_mode);
     }
+
+    //! returns the encoding of text read at the current position of the file; the lock must be held
+    /** A byte order mark is resolved only at the start of a text: text in a generic Unicode encoding (ex:
+        \c "UTF-16") read after the start of the file is in the explicit big-endian encoding (ex: \c "UTF-16BE"), so
+        that U+FEFF or U+FFFE at its start is a character and not a byte order mark (qore#8686).  The start is the
+        offset 0 of a regular file, and for any other file (ex: a pipe), the point before its first byte was read.
+    */
+    DLLLOCAL const QoreEncoding* getTextEncoding() const {
+        const qore_encoding_private* ep = qore_encoding_private::get(*charset);
+        const QoreEncoding* frag = ep->getFragmentEncoding(charset);
+        if (frag == charset) {
+            return charset;
+        }
+        if (isRegularFile() ? !lseek(fd, 0, SEEK_CUR) : !data_read) {
+            return charset;
+        }
+        return frag;
+    }
+
+    //! tags text read in its scope with the encoding of text at the position where the read started; the lock must
+    //! be held (see getTextEncoding())
+    class TextEncodingTag {
+    public:
+        DLLLOCAL TextEncodingTag(const qore_qf_private& file, QoreString& str) : str(str), charset(file.charset),
+                text_enc(file.getTextEncoding()) {
+        }
+
+        DLLLOCAL ~TextEncodingTag() {
+            // text tagged otherwise (ex: ISO-8859-1 for text that is not valid with encoding_errors "latin1") is left
+            if (text_enc != charset && str.getEncoding() == charset) {
+                str.setEncoding(text_enc);
+            }
+        }
+
+    private:
+        QoreString& str;
+        const QoreEncoding* charset;
+        const QoreEncoding* text_enc;
+    };
 
     //! sets what text read that is not valid in the encoding of the file gives (the encoding_errors option)
     DLLLOCAL void setEncodingErrors(qore_encoding_errors_t mode) {
@@ -634,6 +676,7 @@ struct qore_qf_private {
         if (cs)
             charset = cs;
         is_open = true;
+        data_read = false;
         decoder.reset();
         // takes a new, unique sequence number for the descriptor (fifo_since; see qore_fifo_seq_set()): this File
         // takes only an end of a named pipe whose read in another File returned after this point, or returned just
@@ -1165,8 +1208,11 @@ struct qore_qf_private {
         }
         noteReadResult(rc, bs, seq);
 
-        if (rc > 0)
+        if (rc > 0) {
+            // the start of the text of a file that is not a regular file is behind (see getTextEncoding())
+            data_read = true;
             do_read_event_unlocked(rc, rc, bs);
+        }
 
         return rc;
     }
@@ -1634,6 +1680,7 @@ struct qore_qf_private {
         const QoreEncoding* enc;
         qore_encoding_errors_t mode;
         bool regular;
+        bool at_start;
         {
             AutoLocker al(m);
             // characters of text in a stateful encoding are read in the shift state left by the text read before
@@ -1642,14 +1689,17 @@ struct qore_qf_private {
                 return decoder.readChars(charset, size, my_read, encoding_errors,
                     {"ReadOnlyFile", mname, "text read", 0}, xsink);
             }
-            enc = charset;
+            // text read after the start of the file is not the start of a text, which can start with a byte order
+            // mark (qore#8686)
+            enc = getTextEncoding();
+            at_start = (enc == charset);
             mode = encoding_errors;
             regular = isRegularFile();
         }
         // in a regular file, the bytes read after the characters returned are given back with lseek(); otherwise
         // they stay with the text returned
         std::string leftover;
-        QoreStringNode* rv = q_read_string(xsink, size, enc, my_read, mode, "ReadOnlyFile", mname, nullptr, true,
+        QoreStringNode* rv = q_read_string(xsink, size, enc, my_read, mode, "ReadOnlyFile", mname, nullptr, at_start,
             regular ? &leftover : nullptr);
         if (!leftover.empty()) {
             // the lock is held, so that a concurrent close() cannot make it seek a descriptor reused by then
@@ -1895,6 +1945,7 @@ struct qore_qf_private {
                 xsink->raiseException("FILE-READLINE-ERROR", "file has not been opened");
                 return nullptr;
             }
+            TextEncodingTag tag(*this, **str);
             if (useDecoder(false)) {
                 TempEncodingHelper eol_utf8(eol, QCS_UTF8, xsink);
                 if (!eol_utf8) {
@@ -1926,6 +1977,7 @@ struct qore_qf_private {
         if (!is_open)
             return -2;
 
+        TextEncodingTag tag(*this, str);
         int rc = readLineIntern(str, incl_eol, xsink);
         if (xsink && !rc && !*xsink && !useDecoder(false)
             && q_check_read_text(str, encoding_errors, "ReadOnlyFile", "readLine", "line read", xsink)) {
@@ -2015,6 +2067,7 @@ struct qore_qf_private {
         if (!is_open)
             return -2;
 
+        TextEncodingTag tag(*this, str);
         int ch, rc = -1;
         int char_count = 0;
         const int check_interval = 100;  // Check cancel/interrupt every 100 characters
@@ -2075,6 +2128,7 @@ struct qore_qf_private {
         if (!is_open)
             return -2;
 
+        TextEncodingTag tag(*this, str);
         // offset in bytes
         unsigned pos = 0;
 

@@ -69,6 +69,8 @@ class GenericUnicodeBomTest inherits QUnit::Test {
         addTestCase("invalid text after a byte order mark", \testInvalidAfterBom());
         addTestCase("file reads", \testFileReads());
         addTestCase("stream reads", \testStreamReads());
+        addTestCase("later stream text", \testLaterStreamText());
+        addTestCase("later file text", \testLaterFileText());
         addTestCase("writes", \testWrites());
         addTestCase("parse_xml", \testParseXml());
         set_return_value(main());
@@ -263,6 +265,115 @@ class GenericUnicodeBomTest inherits QUnit::Test {
                     out += b;
                 }
                 assertEq(binary(Text), out, i.label + " EncodingConversionInputStream");
+            }
+        }
+    }
+
+    #! returns U+FEFF (@p fffe False) or U+FFFE (@p fffe True) in the given explicit encoding
+    private static binary getMark(hash<GenericUnicodeForm> f, string order, bool fffe) {
+        binary be = fffe ? (f.enc =~ /16/ ? <fffe> : <0000fffe>) : f.bom_be;
+        if (order == f.be) {
+            return be;
+        }
+        # the bytes of the code unit in the other byte order
+        binary le = binary();
+        for (int i = be.size() - 1; i >= 0; --i) {
+            le += be.substr(i, 1);
+        }
+        return le;
+    }
+
+    #! returns the bytes of a stream of two lines whose second line starts with U+FEFF or U+FFFE
+    /** @param lead the byte order mark at the start of the stream: \c "LE", \c "BE", or \c "" for none
+    */
+    private static hash<auto> getLaterInput(hash<GenericUnicodeForm> f, string lead, bool fffe) {
+        string order = lead == "LE" ? f.le : f.be;
+        binary bom = lead == "LE" ? f.bom_le : (lead == "BE" ? f.bom_be : binary());
+        binary bytes = bom + binary(convert_encoding("a\n", order)) + getMark(f, order, fffe)
+            + binary(convert_encoding("b\n", order));
+        return {
+            "bytes": bytes,
+            # the second line in UTF-8, without its line end
+            "line2": (fffe ? <efbfbe> : <efbbbf>) + <62>,
+            "label": sprintf("%s %s lead, U+%s in line 2", f.enc, lead ?: "no", fffe ? "FFFE" : "FEFF"),
+        };
+    }
+
+    #! a line or a chunk of a stream after the first that starts with U+FEFF or U+FFFE keeps it as a character
+    /** A byte order mark is resolved only at the start of the text (qore#8686 fix-up 1)
+    */
+    testLaterStreamText() {
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            foreach string lead in ("", "LE", "BE") {
+                foreach bool fffe in (False, True) {
+                    hash<auto> inp = getLaterInput(f, lead, fffe);
+                    # lines
+                    StreamReader sr(new BinaryInputStream(inp.bytes), f.enc);
+                    assertEq(<61>, binary(convert_encoding(sr.readLine(), "UTF-8")), inp.label + " readLine() 1");
+                    string l2 = sr.readLine();
+                    assertEq(inp.line2, binary(convert_encoding(l2, "UTF-8")), inp.label + " readLine() 2");
+                    # chunks: the first two characters, then the rest
+                    sr = new StreamReader(new BinaryInputStream(inp.bytes), f.enc);
+                    assertEq(<610a>, binary(convert_encoding(sr.readString(2), "UTF-8")),
+                        inp.label + " readString(2)");
+                    assertEq(inp.line2 + <0a>, binary(convert_encoding(sr.readString(-1), "UTF-8")),
+                        inp.label + " readString(-1)");
+                    # a line iterator over the stream
+                    InputStreamLineIterator it(new BinaryInputStream(inp.bytes), f.enc);
+                    list<binary> lines = map binary(convert_encoding($1, "UTF-8")), it;
+                    assertEq((<61>, inp.line2), lines, inp.label + " InputStreamLineIterator");
+                    # a buffered reader
+                    BufferedStreamReader bsr(new BinaryInputStream(inp.bytes), f.enc);
+                    assertEq(<61>, binary(convert_encoding(bsr.readLine(), "UTF-8")), inp.label + " buffered 1");
+                    assertEq(inp.line2, binary(convert_encoding(bsr.readLine(), "UTF-8")), inp.label + " buffered 2");
+                }
+            }
+        }
+    }
+
+    #! text read from a file after its start that starts with U+FEFF or U+FFFE keeps it as a character
+    /** File::readLine() does not resolve a byte order mark at the start of the file (qore#8689), so files without
+        one and with a big-endian one, the byte order of the generic encoding, are read
+    */
+    testLaterFileText() {
+        TmpDir tmp("qore-generic-unicode-bom-");
+        string path = tmp.path + DirSep + "later";
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            foreach string lead in ("", "BE") {
+                foreach bool fffe in (False, True) {
+                    hash<auto> inp = getLaterInput(f, lead, fffe);
+                    {
+                        File out();
+                        out.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+                        out.write(inp.bytes);
+                        out.close();
+                    }
+                    File file();
+                    file.open2(path, O_RDONLY, 0, f.enc);
+                    string l1 = file.readLine(False);
+                    assertEq(<61>, binary(convert_encoding(l1, "UTF-8")), inp.label + " File::readLine() 1");
+                    assertEq(inp.line2, binary(convert_encoding(file.readLine(False), "UTF-8")),
+                        inp.label + " File::readLine() 2");
+                    file.close();
+
+                    file.open2(path, O_RDONLY, 0, f.enc);
+                    assertEq(<610a>, binary(convert_encoding(file.read(2), "UTF-8")), inp.label + " File::read(2)");
+                    assertEq(inp.line2 + <0a>, binary(convert_encoding(file.read(-1), "UTF-8")),
+                        inp.label + " File::read(-1)");
+                    file.close();
+
+                    file.open2(path, O_RDONLY, 0, f.enc);
+                    # the byte order mark at the start of the file, if any, then "a" and the line feed
+                    if (lead) {
+                        *string bom = file.getchar();
+                        assertEq(f.bom_be, binary(bom), inp.label + " getchar() BOM");
+                    }
+                    assertEq(<61>, binary(convert_encoding(file.getchar(), "UTF-8")), inp.label + " getchar() a");
+                    assertEq(<0a>, binary(convert_encoding(file.getchar(), "UTF-8")), inp.label + " getchar() LF");
+                    assertEq(inp.line2.substr(0, 3), binary(convert_encoding(file.getchar(), "UTF-8")),
+                        inp.label + " getchar() mark");
+                    file.close();
+                }
             }
         }
     }

@@ -2218,7 +2218,9 @@ QoreStringNode* QoreFile::getchar(ExceptionSink* xsink) {
         return priv->readDecoderChar(xsink);
     }
 
-    const QoreEncoding* enc = priv->charset;
+    // a character read after the start of the file is not the start of a text, which can start with a byte order
+    // mark (qore#8686)
+    const QoreEncoding* enc = priv->getTextEncoding();
     SimpleRefHolder<QoreStringNode> str(new QoreStringNode(enc));
 
     int c = priv->readChar(xsink);
