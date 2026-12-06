@@ -31,12 +31,13 @@ class DataFrameStdDescriptorTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    private hash<string, string> runChild(string run_case, string mode) {
+    private hash<string, string> runChild(string run_case, string mode, *string env_prefix) {
         TestSocketDir dir();
         string out = dir.path + "/result.txt";
         string args = sprintf("'%s/dataframe-std-descriptor-child.q' '%s' %s '%s'",
             get_script_dir(), out, run_case, dir.path);
-        string cmd = sprintf("'%s' -b --exec-mode=%s %s </dev/null >/dev/null 2>&1",
+        string cmd = sprintf("%s'%s' -b --exec-mode=%s %s </dev/null >/dev/null 2>&1",
+            env_prefix.val() ? env_prefix + " " : "",
             TestInterpreter::qore_interpreter(), mode, args);
         string label = sprintf("%s/%s", run_case, mode);
         assertEq(0, system(cmd), label + ": child exited cleanly");
@@ -61,7 +62,8 @@ class DataFrameStdDescriptorTest inherits QUnit::Test {
         foreach string mode in (Modes) {
             hash<string, string> r1 = runChild("read-no-sandbox", mode);
             assertEq("4000", r1.rows, "read-no-sandbox/" + mode + ": read 4000 rows from FIFO");
-            assertEq("closed", r1.fd1_during, "read-no-sandbox/" + mode + ": fd 1 stays closed while readCSV holds FIFO open");
+            assertTrue(r1.fd1_during == "closed" || r1.fd1_during == "transient",
+                "read-no-sandbox/" + mode + ": fd 1 does not hold FIFO while readCSV is open (got " + r1.fd1_during + ")");
             assertEq("closed", r1.stdout_after, "read-no-sandbox/" + mode + ": fd 1 stays closed");
             if (Option::HAVE_LIBRARY_DEBUGGING) {
                 assertGe(1, r1.moves_delta.toInt(), "read-no-sandbox/" + mode + ": moved off fd 1");
@@ -80,7 +82,8 @@ class DataFrameStdDescriptorTest inherits QUnit::Test {
         foreach string mode in (Modes) {
             hash<string, string> r1 = runChild("write-no-sandbox", mode);
             assertEq("1", r1.written_ok, "write-no-sandbox/" + mode + ": CSV written to FIFO");
-            assertEq("closed", r1.fd1_during, "write-no-sandbox/" + mode + ": fd 1 stays closed while writeCSV holds FIFO open");
+            assertTrue(r1.fd1_during == "closed" || r1.fd1_during == "transient",
+                "write-no-sandbox/" + mode + ": fd 1 does not hold FIFO while writeCSV is open (got " + r1.fd1_during + ")");
             assertEq("closed", r1.stdout_after, "write-no-sandbox/" + mode + ": fd 1 stays closed");
             if (Option::HAVE_LIBRARY_DEBUGGING) {
                 assertGe(1, r1.moves_delta.toInt(), "write-no-sandbox/" + mode + ": moved off fd 1");
@@ -113,6 +116,10 @@ class DataFrameStdDescriptorTest inherits QUnit::Test {
         }
     }
 
+    # Note: readCSV() and writeCSV() open and close their descriptors before returning, so stdout_after is "closed"
+    # even without the move guard. In Debug builds, moves_delta >= 2 verifies the moves; in Release builds, this case
+    # is a round-trip smoke check and Release-observable fd-1 protection is verified by the FIFO cases in readCsvTest()
+    # and writeCsvTest() (which probe fd1_during while the descriptor is held open).
     stdoutTargetTest() {
         foreach string mode in (Modes) {
             hash<string, string> r = runChild("stdout-target", mode);
@@ -134,5 +141,30 @@ class DataFrameStdDescriptorTest inherits QUnit::Test {
         }
         assertEq("DATAFRAME-IO-ERROR", r.fifo_err, "writeCSV to closed-reader FIFO raises DATAFRAME-IO-ERROR");
         assertEq("1", r.fifo_still_exists, "writeCSV error on FIFO does not remove the FIFO");
+        if (is_dev("/dev/full")) {
+            assertEq("DATAFRAME-IO-ERROR", r.sym_devfull_err,
+                "writeCSV through symlink to /dev/full raises DATAFRAME-IO-ERROR");
+            assertEq("1", r.sym_devfull_is_symlink,
+                "writeCSV error on symlink to /dev/full preserves the symlink");
+        }
+        assertEq("DATAFRAME-IO-ERROR", r.sym_fifo_err,
+            "writeCSV through symlink to closed-reader FIFO raises DATAFRAME-IO-ERROR");
+        assertEq("1", r.sym_fifo_is_symlink,
+            "writeCSV error on symlink to FIFO preserves the symlink");
+        assertEq("1", r.sym_fifo_target_exists,
+            "writeCSV error on symlink to FIFO preserves the target FIFO");
+
+        # Symlink to a regular file on encoding error: pins lstat() vs stat() in writeCSV() cleanup
+        hash<string, string> r_sym = runChild("error-paths-symlink-reg", "ir", "QORE_CHARSET=ISO-8859-1");
+        assertEq("DATAFRAME-ENCODING-ERROR", r_sym.sym_reg_err,
+            "writeCSV encoding error through symlink to regular file raises DATAFRAME-ENCODING-ERROR");
+        assertEq("1", r_sym.sym_reg_is_symlink,
+            "writeCSV encoding error through symlink to regular file preserves the symlink");
+        assertEq("1", r_sym.sym_reg_target_exists,
+            "writeCSV encoding error through symlink to regular file preserves the target file");
+        assertEq("DATAFRAME-ENCODING-ERROR", r_sym.direct_reg_err,
+            "writeCSV encoding error on direct regular file raises DATAFRAME-ENCODING-ERROR");
+        assertEq("1", r_sym.direct_reg_removed,
+            "writeCSV encoding error on direct regular file removes the partial file");
     }
 }

@@ -33,6 +33,21 @@ string sub fd_is(int fd) {
     return (h && h.dev == null_info.dev && h.inode == null_info.inode) ? "null" : "other";
 }
 
+# Like fd_is(), but distinguishes whether fd currently refers to `path` ("target") vs a transient unrelated fd
+# opened briefly by another thread (such as glibc malloc reading /proc/sys/vm/overcommit_memory).
+string sub fd_is_path(int fd, string path) {
+    *hash<auto> h = cpp_api_fd_stat(fd);
+    if (!h) {
+        return "closed";
+    }
+    hash<StatInfo> target = hstat(path);
+    if (h.dev == target.dev && h.inode == target.inode) {
+        return "target";
+    }
+    hash<StatInfo> null_info = hstat("/dev/null");
+    return (h.dev == null_info.dev && h.inode == null_info.inode) ? "null" : "transient";
+}
+
 try {
     string src_path = dir + "/sample.q";
     string tree_path = dir + "/tree.txt";
@@ -78,13 +93,18 @@ try {
                 push lines, sprintf("moves_delta %d", after - before);
             }
         } else {
-            # Release-observable check: open the FIFO O_RDWR BEFORE closing fd 1 so our harness fd is >= 3.
+            # Release-observable check: open the FIFO with separate O_RDONLY|O_NONBLOCK (keep_rd) and O_WRONLY (wf)
+            # descriptors BEFORE closing fd 1 so our harness fds are >= 3. If parseFile() fails or exits early,
+            # on_exit closes keep_rd so the FIFO reader count drops to 0 and main's wf.write() fails immediately
+            # with EPIPE instead of hanging.
             string fifo = dir + "/parse.fifo";
             if (mkfifo(fifo, 0600)) {
                 throw "MKFIFO-ERROR", strerror();
             }
+            File keep_rd();
+            keep_rd.open2(fifo, O_RDONLY | O_NONBLOCK);
             File wf();
-            wf.open2(fifo, O_RDWR);
+            wf.open2(fifo, O_WRONLY);
             close_stdout();
             *int before = Option::HAVE_LIBRARY_DEBUGGING
                 ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
@@ -92,23 +112,36 @@ try {
             *AstTree t;
             string bg_err = "";
             background sub () {
-                on_exit done.dec();
+                on_exit {
+                    keep_rd.close();
+                    done.dec();
+                }
                 try {
                     t = p.parseFile(fifo);
                 } catch (hash<ExceptionInfo> ex) {
                     bg_err = ex.err + ": " + ex.desc;
                 }
             }();
-            wf.write("int sub add(int a, int b) { return a + b; }\n");
-            string comment_chunk = strmul("# 0123456789abcdef0123456789abcdef0123456789abcdef\n", 100);
-            for (int i = 0; i < 35; ++i) {
-                wf.write(comment_chunk);
+            string write_err = "";
+            string fd1_during = "";
+            try {
+                wf.write("int sub add(int a, int b) { return a + b; }\n");
+                string comment_chunk = strmul("# 0123456789abcdef0123456789abcdef0123456789abcdef\n", 100);
+                for (int i = 0; i < 35; ++i) {
+                    wf.write(comment_chunk);
+                }
+                fd1_during = fd_is_path(1, fifo);
+            } catch (hash<ExceptionInfo> ex) {
+                write_err = ex.err + ": " + ex.desc;
             }
-            string fd1_during = fd_is(1);
             wf.close();
             done.waitForZero();
+            keep_rd.close();
             if (bg_err.val()) {
                 throw "PARSE-FILE-ERROR", bg_err;
+            }
+            if (write_err.val()) {
+                throw "WRITE-FIFO-ERROR", write_err;
             }
             *int after = Option::HAVE_LIBRARY_DEBUGGING
                 ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
@@ -159,16 +192,24 @@ try {
             if (mkfifo(fifo, 0600)) {
                 throw "MKFIFO-ERROR", strerror();
             }
-            # Open the FIFO O_RDWR BEFORE closing fd 1 so our harness fd is >= 3.
+            # Open keep_wr (O_RDWR) and rf (O_RDONLY) BEFORE closing fd 1 so our harness fds are >= 3.
+            # keep_wr keeps a writer open so rf.readBinary() does not see premature EOF before printTree() opens the
+            # FIFO; on_exit closes keep_wr so that if printTree() fails or exits early, the writer count drops to 0
+            # and rf.readBinary() returns EOF immediately instead of hanging.
+            File keep_wr();
+            keep_wr.open2(fifo, O_RDWR);
             File rf();
-            rf.open2(fifo, O_RDWR);
+            rf.open2(fifo, O_RDONLY);
             close_stdout();
             *int before = Option::HAVE_LIBRARY_DEBUGGING
                 ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
             Counter done(1);
             string bg_err = "";
             background sub () {
-                on_exit done.dec();
+                on_exit {
+                    keep_wr.close();
+                    done.dec();
+                }
                 try {
                     t.printTree(fifo);
                 } catch (hash<ExceptionInfo> ex) {
@@ -176,21 +217,24 @@ try {
                 }
             }();
             *binary first = rf.readBinary(1);
-            string fd1_during = fd_is(1);
+            string fd1_during = fd_is_path(1, fifo);
             int total = first.size();
-            while (total < expected_size) {
-                int want = expected_size - total;
-                if (want > 16384) {
-                    want = 16384;
+            if (total > 0) {
+                while (total < expected_size) {
+                    int want = expected_size - total;
+                    if (want > 16384) {
+                        want = 16384;
+                    }
+                    *binary b = rf.readBinary(want);
+                    if (!b.size()) {
+                        break;
+                    }
+                    total += b.size();
                 }
-                *binary b = rf.readBinary(want);
-                if (!b.size()) {
-                    break;
-                }
-                total += b.size();
             }
             done.waitForZero();
             rf.close();
+            keep_wr.close();
             if (bg_err.val()) {
                 throw "PRINT-TREE-ERROR", bg_err;
             }

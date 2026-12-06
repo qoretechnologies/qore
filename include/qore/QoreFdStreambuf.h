@@ -114,7 +114,13 @@ private:
     Priv* priv;
 };
 
-//! Internal base-from-member holder so QoreFdIStream/QoreFdOStream construct std::istream/std::ostream once
+//! Exported base-from-member helper holding the QoreFdStreambuf for QoreFdIStream and QoreFdOStream
+/** Exported (`DLLEXPORT`) because QoreFdIStream and QoreFdOStream inherit from it privately and their
+    constructors/destructors require its symbols to be visible across the libqore ABI boundary.
+    Not intended for direct instantiation by external callers.
+
+    @since %Qore 3.0 (additive in module API 2.4)
+*/
 struct DLLEXPORT QoreFdStreamBase {
     QoreFdStreambuf buf;
 
