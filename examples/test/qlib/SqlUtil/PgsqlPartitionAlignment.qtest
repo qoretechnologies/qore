@@ -52,6 +52,10 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             "search_path (qore#8775)", \crossSchemaSameNamedTriggers());
         addTestCase("multi-event UPDATE OF triggers attach columns only to UPDATE and align unchanged (qore#8790)",
             \multiEventUpdateOfTriggers());
+        addTestCase("UPDATE OF triggers quote mixed-case and space-containing column names and round-trip (qore#8790)",
+            \quotedUpdateOfColumns());
+        addTestCase("TRUNCATE and INSERT OR TRUNCATE triggers are decoded from pg_trigger.tgtype (qore#8790)",
+            \truncateTriggers());
         addTestCase("describing and aligning a partition omits cloned parent row triggers and keeps its own "
             "(qore#8788)", \partitionClonedTriggers());
         set_return_value(main());
@@ -501,6 +505,88 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         assertEq("before insert or update of b on pa_me for each row execute function pa_tf()",
             (new PgsqlTable(ds, "pa_me")).getTriggers().t_ins_upd.src);
         assertEq((), preview(ds, "pa_me", desc_changed));
+    }
+
+    #! Quoted UPDATE OF column names (mixed-case and spaces) round-trip and align with no difference (qore#8790)
+    quotedUpdateOfColumns() {
+        Datasource ds = datasource(110000);
+        on_exit ds.rollback();
+        ds.execRaw("create function pa_tf() " + TriggerFunctionSource);
+        ds.execRaw("create table pa_qc (id integer not null, \"MyCol\" integer, \"x y\" integer, a integer)");
+        ds.execRaw("create trigger t_mc before insert or update of \"MyCol\" on pa_qc "
+            "for each row execute function pa_tf()");
+        ds.execRaw("create trigger t_sp before update of \"x y\", a or delete on pa_qc "
+            "for each row execute function pa_tf()");
+
+        Triggers trgs = (new PgsqlTable(ds, "pa_qc")).getTriggers();
+        assertEq("before insert or update of \"MyCol\" on pa_qc for each row execute function pa_tf()",
+            trgs.t_mc.src, "mixed-case column quoted");
+        assertEq("before update of \"x y\", a or delete on pa_qc for each row execute function pa_tf()",
+            trgs.t_sp.src, "space-containing column quoted");
+
+        # round-trip: drop + recreate from the described DDL, then re-describe and align
+        foreach string tname in (("t_mc", "t_sp")) {
+            string described = trgs{tname}.src;
+            ds.execRaw(sprintf("drop trigger %s on pa_qc", tname));
+            ds.execRaw(sprintf("create trigger %s %s", tname, described));
+            assertEq(described, (new PgsqlTable(ds, "pa_qc")).getTriggers(){tname}.src,
+                sprintf("round-trip %s", tname));
+        }
+
+        hash<auto> desc = {
+            "columns": {
+                "id": {"native_type": "integer", "notnull": True},
+                "MyCol": {"native_type": "integer"},
+                "x y": {"native_type": "integer"},
+                "a": {"native_type": "integer"},
+            },
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "t_mc": "before insert or update of \"MyCol\" on pa_qc for each row execute function pa_tf()",
+                "t_sp": "before update of \"x y\", a or delete on pa_qc for each row execute function pa_tf()",
+            },
+        };
+        assertEq((), preview(ds, "pa_qc", desc), "quoted UPDATE OF columns align with no difference");
+    }
+
+    #! TRUNCATE-only and INSERT OR TRUNCATE statement-level triggers are decoded from pg_trigger.tgtype (qore#8790)
+    truncateTriggers() {
+        Datasource ds = datasource(110000);
+        on_exit ds.rollback();
+        ds.execRaw("create function pa_tf() " + TriggerFunctionSource);
+        ds.execRaw("create table pa_tr (id integer not null, a integer)");
+        ds.execRaw("create trigger t_ins_trunc after insert or truncate on pa_tr "
+            "for each statement execute function pa_tf()");
+        ds.execRaw("create trigger t_trunc_only before truncate on pa_tr "
+            "for each statement execute function pa_tf()");
+
+        Triggers trgs = (new PgsqlTable(ds, "pa_tr")).getTriggers();
+        assertEq("after insert or truncate on pa_tr for each statement execute function pa_tf()",
+            trgs.t_ins_trunc.src, "insert or truncate");
+        assertEq("before truncate on pa_tr for each statement execute function pa_tf()",
+            trgs.t_trunc_only.src, "truncate only");
+
+        # round-trip: drop + recreate from description
+        foreach string tname in (("t_ins_trunc", "t_trunc_only")) {
+            string described = trgs{tname}.src;
+            ds.execRaw(sprintf("drop trigger %s on pa_tr", tname));
+            ds.execRaw(sprintf("create trigger %s %s", tname, described));
+            assertEq(described, (new PgsqlTable(ds, "pa_tr")).getTriggers(){tname}.src,
+                sprintf("round-trip %s", tname));
+        }
+
+        hash<auto> desc = {
+            "columns": {
+                "id": {"native_type": "integer", "notnull": True},
+                "a": {"native_type": "integer"},
+            },
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "t_ins_trunc": "after insert or truncate on pa_tr for each statement execute function pa_tf()",
+                "t_trunc_only": "before truncate on pa_tr for each statement execute function pa_tf()",
+            },
+        };
+        assertEq((), preview(ds, "pa_tr", desc), "TRUNCATE triggers align with no difference");
     }
 
     #! Describing and aligning a partition on PG 13+ omits cloned parent row triggers and keeps triggers declared on

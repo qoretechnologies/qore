@@ -6165,21 +6165,20 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     private Triggers getTriggersImpl() {
         hash<string, PgsqlTrigger> rv;
-        hash<string, hash<auto>> trigger_info;
 
         # on PostgreSQL 13+, a row trigger declared on a partitioned table is cloned to each partition with
         # tgisinternal = false and tgparentid <> 0; leave out cloned triggers so describing or aligning a partition
         # on its own reports only triggers declared on it (qore#8788)
         bool filter_clones = pgsql_get_server_version_num(ds) >= 130000;
 
-        # get trigger description
-        *hash<auto> qh = filter_clones
-            ? ds.select("select it.* from information_schema.triggers it "
-                "join pg_catalog.pg_trigger tg on tg.tgrelid = %v::regclass and tg.tgname = it.trigger_name "
-                "where it.event_object_schema = %v and it.event_object_table = %v and tg.tgparentid = 0",
-                getSqlName(), schema, getRelationName())
-            : ds.select("select * from information_schema.triggers where event_object_schema = %v and "
-                "event_object_table = %v", schema, getRelationName());
+        # read triggers directly from pg_catalog.pg_trigger so TRUNCATE (bit 32) is preserved alongside INSERT (4),
+        # DELETE (8), and UPDATE (16) (information_schema.triggers omits TRUNCATE; qore#8790)
+        *hash<auto> qh = ds.select("select tg.tgname as trigger_name, tg.tgtype::integer as tgtype, "
+            "pg_catalog.pg_get_triggerdef(tg.oid) as triggerdef "
+            "from pg_catalog.pg_trigger tg "
+            "where tg.tgrelid = %v::regclass and not tg.tgisinternal"
+            + (filter_clones ? " and tg.tgparentid = 0" : "")
+            + " order by tg.tgname", getSqlName());
 
         # map trigger name -> the function it executes, as the trigger names it: PostgreSQL names the function
         # without its schema when the search_path resolves the name to it, otherwise with its schema, and quotes
@@ -6187,64 +6186,60 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         # arguments are string literals, which can have any character
         hash<string, string> tfh;
         foreach hash<auto> row in (qh.contextIterator()) {
-            *string f = regex_extract(row.action_statement, PgsqlTriggerExecuteRegex)[0];
+            *string action_statement = regex_extract(row.triggerdef,
+                "FOR EACH (?:ROW|STATEMENT) (?:WHEN \\(.*\\) )?(EXECUTE (?:FUNCTION|PROCEDURE) .+)$")[0];
+            if (!action_statement) {
+                throw "PGSQL-TRIGGER-ERROR", sprintf("cannot extract action statement from trigger definition: %s",
+                    row.triggerdef);
+            }
+            *string f = regex_extract(action_statement, PgsqlTriggerExecuteRegex)[0];
             if (f) {
                 tfh{row.trigger_name} = f;
             }
 
-            if (!native_case) {
-                map row.$1 = row.$1.lwr(), ("event_manipulation", "action_timing", "action_orientation");
-                # quoted identifiers and string literals keep their case, as they mean another object or value
-                # in another case
-                row.action_statement = pgsql_lower_unquoted(row.action_statement);
-            }
+            int tgtype = row.tgtype;
+            string action_timing = (tgtype & 2) ? "BEFORE" : ((tgtype & 64) ? "INSTEAD OF" : "AFTER");
+            string action_orientation = (tgtype & 1) ? "ROW" : "STATEMENT";
 
-            string event = row.event_manipulation;
-            string event_key = event.lwr();
-            if (event_key == "update") {
+            list<string> events = ();
+            if (tgtype & 4) {
+                events += "INSERT";
+            }
+            if (tgtype & 16) {
+                string ev = "UPDATE";
                 # issue #3466: get any column restrictions, in the order of the trigger's column list; a trigger name
-                # is unique only on its table, so the trigger is read from this table: reading it by its schema and
-                # name merged the columns of the triggers of that name on every table of the schema, such as the
-                # triggers that a partitioned table's trigger is cloned to on its partitions (qore#8775); only UPDATE
-                # takes a column list (qore#8790)
+                # is unique only on its table, so the trigger is read from this table (qore#8775); only UPDATE takes a
+                # column list and each column identifier is quoted as needed (qore#8790)
                 *hash<auto> cols = ds.select("select a.attname from (select t.tgrelid, t.tgattr, "
                     "pg_catalog.generate_subscripts(t.tgattr, 1) as pos from pg_catalog.pg_trigger t "
                     "where t.tgrelid = %v::regclass and t.tgname = %v) ta "
                     "join pg_catalog.pg_attribute a on a.attrelid = ta.tgrelid and a.attnum = ta.tgattr[ta.pos] "
                     "order by ta.pos", getSqlName(), row.trigger_name);
                 if (cols.attname) {
-                    event += " of " + (foldl $1 + ", " + $2, cols.attname);
+                    ev += " of " + (foldl $1 + ", " + $2, (map pgsql_quote_identifier($1), cols.attname));
                 }
+                events += ev;
+            }
+            if (tgtype & 8) {
+                events += "DELETE";
+            }
+            if (tgtype & 32) {
+                events += "TRUNCATE";
             }
 
-            if (!trigger_info{row.trigger_name}) {
-                trigger_info{row.trigger_name} = {
-                    "action_timing": row.action_timing,
-                    "action_orientation": row.action_orientation,
-                    "action_statement": row.action_statement,
-                    "events": {},
-                };
+            if (!native_case) {
+                action_timing = action_timing.lwr();
+                action_orientation = action_orientation.lwr();
+                # preserve quoted column identifiers in UPDATE OF while lowercasing keywords
+                events = map pgsql_lower_unquoted($1), events;
+                # quoted identifiers and string literals keep their case, as they mean another object or value
+                # in another case
+                action_statement = pgsql_lower_unquoted(action_statement);
             }
-            trigger_info{row.trigger_name}.events{event_key} = event;
-        }
 
-        foreach hash<auto> i in (trigger_info.pairIterator()) {
-            # emit events in deterministic SQL order (INSERT, UPDATE, DELETE, TRUNCATE)
-            list<string> ordered_events = ();
-            foreach string ev in (("insert", "update", "delete", "truncate")) {
-                if (exists i.value.events{ev}) {
-                    ordered_events += i.value.events{ev};
-                }
-            }
-            foreach hash<auto> ev in (i.value.events.pairIterator()) {
-                if (ev.key != "insert" && ev.key != "update" && ev.key != "delete" && ev.key != "truncate") {
-                    ordered_events += ev.value;
-                }
-            }
-            string src = sprintf("%s %s on %s for each %s %s", i.value.action_timing,
-                ordered_events.join(" or "), getSqlTableName(), i.value.action_orientation,
-                i.value.action_statement);
-            rv{i.key} = new PgsqlTrigger(i.key, src);
+            string src = sprintf("%s %s on %s for each %s %s", action_timing, events.join(" or "),
+                getSqlTableName(), action_orientation, action_statement);
+            rv{row.trigger_name} = new PgsqlTrigger(row.trigger_name, src);
         }
 
         if (tfh) {
