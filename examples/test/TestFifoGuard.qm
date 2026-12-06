@@ -36,6 +36,11 @@ public namespace TestFifoGuard {
 #! Coordinates a blocking FIFO open with a peer thread or child process so the local side never hangs if the peer
 #! fails or exits before opening its end of the FIFO (qore#8760).
 public class FifoGuard {
+    public {
+        #! Maximum time @ref peerExited() holds the unblock descriptor waiting for a local open to return
+        const UnblockWaitTimeout = 5s;
+    }
+
     private {
         string path;
         Mutex m();
@@ -47,6 +52,8 @@ public class FifoGuard {
         bool local_opened = False;
         bool local_is_writer = False;
         *Counter on_enter;
+        *Counter on_unblock_open;
+        *code<nothing()> before_open_hook;
         *code<nothing()> after_open_hook;
     }
 
@@ -64,6 +71,18 @@ public class FifoGuard {
     setOnEnter(*Counter c) {
         AutoLock al(m);
         on_enter = c;
+    }
+
+    #! Registers a Counter decremented right after @ref peerExited() opens its unblock descriptor (for hold-point tests)
+    setOnUnblockOpen(*Counter c) {
+        AutoLock al(m);
+        on_unblock_open = c;
+    }
+
+    #! Registers a hook invoked after @c local_entered is set and before kernel @c open() (for hold-point tests)
+    setBeforeOpenHook(*code<nothing()> cb) {
+        AutoLock al(m);
+        before_open_hook = cb;
     }
 
     #! Registers a hook invoked after @c open() returns and before @c local_opened is set (for hold-point tests)
@@ -86,13 +105,15 @@ public class FifoGuard {
         @ref peerOpened() after opening: if @ref peerOpened() was called or the local side has already returned from
         its @c open(), this is a no-op. If the local side has not entered @c open() yet, the error is recorded so the
         upcoming open throws @c FIFO-PEER-ERROR immediately. If the local side is currently entering or blocked in
-        @c open(), this opens the FIFO with @c O_RDWR (non-blocking on POSIX FIFOs) and holds it until the local
-        open returns or throws, so the blocked @c open() always unblocks and throws @c FIFO-PEER-ERROR with @p err,
-        and a failed local open never leaves @ref peerExited() blocked.
+        @c open(), this opens the FIFO with @c O_RDWR (non-blocking on Linux, macOS, and FreeBSD; POSIX leaves
+        @c O_RDWR on a FIFO unspecified) and blocks (bounded by @ref UnblockWaitTimeout) holding the descriptor open
+        until the local open returns or throws, so the blocked @c open() unblocks and throws @c FIFO-PEER-ERROR with
+        @p err, and a failed local open or missed broadcast never leaves @ref peerExited() blocked indefinitely.
     */
     peerExited(*string err) {
         bool need_unblock = False;
         bool cancelled = False;
+        *Counter unblock_counter;
         try {
             AutoLock al(m);
             if (local_opened || peer_succeeded) {
@@ -103,15 +124,17 @@ public class FifoGuard {
                 peer_error = err;
             }
             need_unblock = local_entered;
+            unblock_counter = on_unblock_open;
         } catch (hash<ExceptionInfo> ex) {
-            # If this thread was cancelled while acquiring the lock, do not touch shared state without the lock;
-            # attempt a non-blocking open below to wake a waiter if one is already blocked in open().
+            # If this thread was cancelled while acquiring the lock, we cannot touch shared state (peer_failed /
+            # local_entered) without holding the lock, nor wait on cond (which also raises THREAD-CANCELLED);
+            # attempt an O_RDWR open below to wake a waiter already blocked in open().
             cancelled = True;
         }
         if (cancelled) {
             try {
                 File f();
-                f.open2(path, (local_is_writer ? O_RDONLY : O_WRONLY) | O_NONBLOCK);
+                f.open2(path, O_RDWR);
                 f.close();
             } catch () {
             }
@@ -122,9 +145,16 @@ public class FifoGuard {
                 File f();
                 f.open2(path, O_RDWR);
                 on_exit f.close();
+                if (unblock_counter) {
+                    unblock_counter.dec();
+                }
                 AutoLock al(m);
+                date deadline = now_us() + UnblockWaitTimeout;
                 while (local_entered) {
-                    cond.wait(m);
+                    date remaining = deadline - now_us();
+                    if (remaining <= 0ms || cond.wait(m, remaining) != 0) {
+                        break;
+                    }
                 }
             } catch () {
             }
@@ -146,14 +176,16 @@ public class FifoGuard {
     #! Opens the FIFO for reading; throws @c FIFO-PEER-ERROR immediately if the writer failed before opening.
     ReadOnlyFile openForRead() {
         @assert(!local_is_writer);
-        *code<nothing()> hook;
+        *code<nothing()> before_hook;
+        *code<nothing()> after_hook;
         {
             AutoLock al(m);
             if (peer_failed) {
                 throw "FIFO-PEER-ERROR", peer_error ?? sprintf("writer failed before opening FIFO %y", path);
             }
             local_entered = True;
-            hook = after_open_hook;
+            before_hook = before_open_hook;
+            after_hook = after_open_hook;
             if (on_enter) {
                 on_enter.dec();
             }
@@ -163,9 +195,12 @@ public class FifoGuard {
             local_entered = False;
             cond.broadcast();
         }
+        if (before_hook) {
+            before_hook();
+        }
         ReadOnlyFile f(path);
-        if (hook) {
-            hook();
+        if (after_hook) {
+            after_hook();
         }
         {
             AutoLock al(m);
@@ -182,14 +217,16 @@ public class FifoGuard {
     #! before opening.
     FileInputStream openFileInputStream() {
         @assert(!local_is_writer);
-        *code<nothing()> hook;
+        *code<nothing()> before_hook;
+        *code<nothing()> after_hook;
         {
             AutoLock al(m);
             if (peer_failed) {
                 throw "FIFO-PEER-ERROR", peer_error ?? sprintf("writer failed before opening FIFO %y", path);
             }
             local_entered = True;
-            hook = after_open_hook;
+            before_hook = before_open_hook;
+            after_hook = after_open_hook;
             if (on_enter) {
                 on_enter.dec();
             }
@@ -199,9 +236,12 @@ public class FifoGuard {
             local_entered = False;
             cond.broadcast();
         }
+        if (before_hook) {
+            before_hook();
+        }
         FileInputStream fis(path);
-        if (hook) {
-            hook();
+        if (after_hook) {
+            after_hook();
         }
         {
             AutoLock al(m);
@@ -216,14 +256,16 @@ public class FifoGuard {
     #! Opens the FIFO for writing; throws @c FIFO-PEER-ERROR immediately if the reader failed before opening.
     File openForWrite() {
         @assert(local_is_writer);
-        *code<nothing()> hook;
+        *code<nothing()> before_hook;
+        *code<nothing()> after_hook;
         {
             AutoLock al(m);
             if (peer_failed) {
                 throw "FIFO-PEER-ERROR", peer_error ?? sprintf("reader failed before opening FIFO %y", path);
             }
             local_entered = True;
-            hook = after_open_hook;
+            before_hook = before_open_hook;
+            after_hook = after_open_hook;
             if (on_enter) {
                 on_enter.dec();
             }
@@ -233,10 +275,13 @@ public class FifoGuard {
             local_entered = False;
             cond.broadcast();
         }
+        if (before_hook) {
+            before_hook();
+        }
         File f();
         f.open2(path, O_WRONLY);
-        if (hook) {
-            hook();
+        if (after_hook) {
+            after_hook();
         }
         {
             AutoLock al(m);
