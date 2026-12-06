@@ -172,6 +172,9 @@ printf("%Y\n", ans.body);
     - the connection schemes of these modules have the \c ssl_verify_cert option with the default
       @ref True "True" (@ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"); a connection
       that sets it to @ref False "False" opts out
+    - the connection schemes have no trust options: a connection verifies its server with the system's default CA
+      certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment variables; a server with a
+      certificate of a private CA is reached with a client created with the trust options
     - token exchanges (GCP service-account and user credentials, Microsoft Entra client credentials, AWS STS
       \c AssumeRole) take only the trust options of the client and are always verified
     - a client that uses a caller's shared
