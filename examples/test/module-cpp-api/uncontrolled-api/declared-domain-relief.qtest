@@ -34,6 +34,11 @@
     the default execution mode and in every execution mode, with and without a SandboxManager, and expects the same
     output.  Before qore#8523 the sandboxed caller's case failed; the restricted caller's case passed already and
     guards it.
+
+    The relief is for the module's own code only (qore#8634): the cases of a tenant's class that the host imports into
+    the module's container and of module code that uses the builtin code of the domain of another module's class guard
+    that the module's own code keeps the relief and that the tenant's code does not get it; the states of foreign code
+    in the module's Program are tested in \c ut_module_trust_relieves_own_code_only() (\c run_unit_tests()).
 */
 class DeclaredDomainReliefTest inherits QUnit::Test {
     private {
@@ -46,8 +51,12 @@ class DeclaredDomainReliefTest inherits QUnit::Test {
 
         #! the directory with the source module
         string src_dir;
+        #! the directory with the module whose container the host gives a tenant's class (qore#8634)
+        string inj_dir;
         #! the directories with the AOT modules, by optimization level
         hash<string, string> qmod_dirs;
+        #! the directory with the source modules of the case of module code that calls another module (qore#8634)
+        string peer_dir;
 
         #! the output of the cases: the same with and without a sandbox
         const ExpectedOutput = "fn_cf: int
@@ -66,6 +75,20 @@ fn_ref: int
 member_read: 1
 member_write: 5
 own_cf: INVALID-FUNCTION-ACCESS
+";
+
+        #! the output of the case of the code of a restricted tenant's class that the host imported into the
+        #! container of a library module that declares the domain (qore#8634): the module's own code uses the domain;
+        #! the tenant's code that the module's code calls is not relieved by the module's declaration
+        const ExpectedInjectedOutput = "module own: int
+tenant code called by the module: INVALID-FUNCTION-ACCESS
+";
+
+        #! the output of the case of module code that uses the builtin code of the domain of a class that another
+        #! module owns, for a restricted caller (qore#8634): the calls enter the other module's Program and set its
+        #! override before the options of the calling module's code are checked, which its declaration relieves
+        const ExpectedPeerOutput = "peer_member: 1
+peer_new: 1
 ";
 
         #! the output of the cases for a caller without the restriction
@@ -91,12 +114,23 @@ caller_member: 1
         }
         writeFile(src_dir + "/InfoRelief.qm", moduleCode());
         writeFile(tmp.path + "/cases.q", casesCode());
+        inj_dir = tmp.path + "/inj";
+        mkdir(inj_dir);
+        writeFile(inj_dir + "/InfoInject.qm", injectedModuleCode());
+        peer_dir = tmp.path + "/peer";
+        mkdir(peer_dir);
+        writeFile(peer_dir + "/InfoPeer.qm", peerModuleCode());
+        writeFile(peer_dir + "/InfoCaller.qm", peerCallerModuleCode());
 
         addTestCase("a restricted caller", \restrictedTest());
         addTestCase("a sandboxed restricted caller", \sandboxedTest());
         addTestCase("a caller without the restriction", \unrestrictedTest());
         addTestCase("module code that a restricted tenant's code running in another Program calls",
             \foreignCallerTest());
+        addTestCase("a restricted tenant's code imported into the container of a module that declares the domain",
+            \injectedTenantTest());
+        addTestCase("module code that uses the builtin code of the domain of another module's class, for a restricted "
+            "caller", \peerCallTest());
         set_return_value(main());
     }
 
@@ -118,6 +152,48 @@ caller_member: 1
         string script = writeFile(tmp.path + "/foreign.q", foreignDriverScript());
         foreach string sb in (("nosb", "sb")) {
             checkAllModes(script, ExpectedForeignOutput, sb);
+        }
+    }
+
+    injectedTenantTest() {
+        # the module needs the injected class to be parsed, so it is not AOT-compiled; the source module runs in every
+        # execution mode
+        string script = writeFile(tmp.path + "/injected.q", injectedDriverScript());
+        foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(inj_dir, script, mode));
+            assertEq(ExpectedInjectedOutput, r.out, sprintf("injected: %s (stderr: %s)", mode, r.stderr));
+            assertEq("", r.stderr, sprintf("injected: %s: stderr", mode));
+        }
+    }
+
+    peerCallTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        # the calling module is compiled with each optimization level; the other module is a source module beside it
+        hash<string, string> dirs = {"source": peer_dir};
+        foreach string opt in (("O0", "O3")) {
+            string dir = sprintf("%s/peer-qmod-%s", tmp.path, opt);
+            mkdir(dir);
+            writeFile(dir + "/InfoPeer.qm", peerModuleCode());
+            string qmod = dir + "/InfoCaller.qmod";
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s --module -%s --output %s %s",
+                libqore_dir, libqore_dir, libqore_dir, modulePath(peer_dir), qcc_bin, opt, qmod,
+                peer_dir + "/InfoCaller.qm"));
+            assertTrue(is_file(qmod), sprintf("compiled InfoCaller.qmod -%s: %s%s", opt, r.out, r.stderr));
+            dirs{"AOT -" + opt} = dir;
+        }
+        string script = writeFile(tmp.path + "/peer.q", peerDriverScript());
+        # without and with a sandbox: for a sandboxed caller, the calling module's code runs with the caller's
+        # restrictions, from which its declaration lifts the domain
+        foreach string sb in (("nosb", "sb")) {
+            foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+                foreach hash<auto> i in (dirs.pairIterator()) {
+                    hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(i.value, script, mode, sb));
+                    assertEq(ExpectedPeerOutput, r.out, sprintf("peer: %s module, %s, %s (stderr: %s)", i.key, mode,
+                        sb, r.stderr));
+                    assertEq("", r.stderr, sprintf("peer: %s module, %s, %s: stderr", i.key, mode, sb));
+                }
+            }
         }
     }
 
@@ -291,6 +367,174 @@ foreach string f in ((\"fn_cf\", \"fn_ref\", \"member_read\", \"member_write\"))
     printf(\"%s: %s\\n\", f, o.run(f));
 }
 printf(\"own_cf: %s\\n\", o.runOwn());
+";
+    }
+
+    #! a library module that declares the external-information domain and runs the code of the class that the host
+    #! imports into its container (qore#8634)
+    private string injectedModuleCode() {
+        return "%modern
+
+module InfoInject {
+    version = \"1.0\";
+    desc = \"a module for declared-domain-relief.qtest\";
+    author = \"Qore Technologies, s.r.o.\";
+    license = \"MIT\";
+    domains = \"EXTERNAL_INFO\";
+}
+
+public namespace InfoInject {
+# runs the code of the class that the host imported into the module's container: a restricted tenant's class
+public auto sub runTenant() {
+    TenantClass t();
+    return t.runOwn();
+}
+
+# the module's own call of a builtin function of the declared domain resolved at run time (qore#8523)
+public auto sub own() {
+    try {
+        return call_function(\"Qore::getuid\").typeCode() == NT_INT ? \"int\" : \"not int\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+}
+";
+    }
+
+    #! the driver of the injected case: a restricted tenant's class is imported into the container of the module,
+    #! whose code calls it; the class runs in its source Program (qore#8634); the first argument is the execution mode
+    private string injectedDriverScript() {
+        return "%modern
+%no-child-restrictions
+%allow-injection
+
+hash<string, ExecMode> modes = {\"ast\": EM_AST, \"ir\": EM_IR, \"jit\": EM_JIT, \"tiered\": EM_TIERED};
+*string mode = ARGV[0];
+
+const TenantCode = \"%modern
+public class TenantClass {
+    auto runOwn() {
+        try {
+            return call_function(\\\"Qore::getuid\\\").typeCode() == NT_INT ? \\\"int\\\" : \\\"not int\\\";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+sub export_to(Program target) {
+    target.importClass(\\\"TenantClass\\\");
+}
+\";
+
+Program tenant(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+if (mode && modes{mode}) {
+    tenant.setExecMode(modes{mode});
+}
+tenant.parse(TenantCode, \"tenant\");
+# the container of the library module, with the tenant's class as its API
+Program container(PO_NEW_STYLE | PO_ALLOW_INJECTION);
+if (mode && modes{mode}) {
+    container.setExecMode(modes{mode});
+}
+tenant.callFunction(\"export_to\", container);
+container.loadApplyToUserModule(\"InfoInject\");
+load_module(\"InfoInject\");
+printf(\"module own: %s\\n\", call_function(\"InfoInject::own\"));
+printf(\"tenant code called by the module: %s\\n\", call_function(\"InfoInject::runTenant\"));
+";
+    }
+
+    #! a library module that declares the external-information domain and owns a class of the domain
+    private string peerModuleCode() {
+        return "%modern
+%requires uncontrolledprobe
+
+module InfoPeer {
+    version = \"1.0\";
+    desc = \"a module for declared-domain-relief.qtest\";
+    author = \"Qore Technologies, s.r.o.\";
+    license = \"MIT\";
+    domains = \"EXTERNAL_INFO\";
+}
+
+public namespace InfoPeer {
+# a class of the module whose builtin parent's constructor and member are of the declared domain
+public class PeerProbe inherits UncontrolledProbe::InfoFieldProbe {
+}
+
+public object sub make() {
+    return new PeerProbe();
+}
+}
+";
+    }
+
+    #! a library module that declares the external-information domain and uses the class of the other module
+    private string peerCallerModuleCode() {
+        return "%modern
+%requires InfoPeer
+
+module InfoCaller {
+    version = \"1.0\";
+    desc = \"a module for declared-domain-relief.qtest\";
+    author = \"Qore Technologies, s.r.o.\";
+    license = \"MIT\";
+    domains = \"EXTERNAL_INFO\";
+}
+
+public namespace InfoCaller {
+# reads the member of an object of the other module's class in an untyped value: the access enters that module's
+# Program
+public auto sub peer_member() {
+    try {
+        auto o = InfoPeer::make();
+        return o.field;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# creates an object of the other module's class, whose builtin parent's constructor is of the domain
+public auto sub peer_new() {
+    try {
+        object o = new InfoPeer::PeerProbe();
+        return o.field;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+}
+";
+    }
+
+    #! the driver of the case of module code that uses another module's class: the first argument is the execution
+    #! mode, the second \c "sb" for a sandboxed caller
+    private string peerDriverScript() {
+        return "%modern
+
+hash<string, ExecMode> modes = {\"ast\": EM_AST, \"ir\": EM_IR, \"jit\": EM_JIT, \"tiered\": EM_TIERED};
+*string mode = ARGV[0];
+bool sandbox = ARGV[1] == \"sb\";
+
+const Cases = \"%requires InfoCaller
+auto sub peer_member() { return InfoCaller::peer_member(); }
+auto sub peer_new() { return InfoCaller::peer_new(); }
+\";
+
+Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+SandboxManager mgr();
+if (sandbox) {
+    p.setSandboxManager(mgr);
+}
+if (mode && modes{mode}) {
+    p.setExecMode(modes{mode});
+}
+p.parse(Cases, \"cases\");
+foreach string f in ((\"peer_member\", \"peer_new\")) {
+    printf(\"%s: %s\\n\", f, p.callFunction(f));
+}
 ";
     }
 

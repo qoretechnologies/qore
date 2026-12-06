@@ -860,6 +860,10 @@ DLLLOCAL QoreParseOptions runtime_get_effective_program_parse_options();
 */
 DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options();
 //! as runtime_take_call_caller_parse_options(), and returns the Program of the code making the call in \a code_pgm
+/** \a code_pgm is nullptr for code that runs in the Program of a library module that declares functional domains but
+    is not that module's own code (runtime_runs_library_own_code(), qore#8634): the domains that the module declares
+    relieve nothing for it (qore_relieve_module_declared_domains())
+*/
 DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(const QoreProgram*& code_pgm);
 DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, const QoreProgram*& code_pgm);
 //! returns the options and the Program (\a code_pgm) that runtime_take_call_caller_parse_options() would return,
@@ -2743,6 +2747,20 @@ struct QoreCallParseOptionsOverride {
 //! Returns the Program that compiled the nearest code on the stack that is not a module's, when that code runs in
 //! another Program, or nullptr (QoreRuntimePoState::code_pgm; qore#7202)
 DLLLOCAL const QoreProgram* runtime_get_foreign_code_program(ThreadData* td);
+
+//! Returns true if the code running now is the own code of the library module Program \a lib_pgm (qore#8634)
+/** Decided as the library relief of uncontrolled APIs decides it (qore#7832), failing closed: the options in effect
+    must be those of a call of the module's code (an override set for \a lib_pgm) or, without an override, those of
+    \a lib_pgm running its code; and code compiled in another Program that runs in it (the foreign-code marker,
+    QoreRuntimePoState::code_pgm, qore#7202) is not the module's, unless the call is of the module's own code, which
+    keeps the marker of its foreign caller with the override that it sets for the module's Program
+    (QoreRuntimePoState::override_pgm).  False without thread data.  Decided with the thread's state as it is when
+    the options of the code making a call are taken (runtime_take_call_caller_parse_options()), not after the call has
+    entered another Program or set its override
+*/
+DLLLOCAL bool runtime_runs_library_own_code(const QoreProgram* lib_pgm);
+//! as runtime_runs_library_own_code(const QoreProgram*), with the data of the current thread
+DLLLOCAL bool runtime_runs_library_own_code(const ThreadData* td, const QoreProgram* lib_pgm);
 
 //! Returns the Program that compiled the nearest code on the stack that is not a module's when that code runs in
 //! another Program and counts as the calling code (no module initialization barrier hides it), or nullptr (qore#7202)

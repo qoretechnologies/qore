@@ -1322,7 +1322,8 @@ protected:
     //! the effective runtime parse options of the caller
     QoreParseOptions caller_runtime_po;
     //! the Program of the code making the call: the domains that its module declares are allowed in the check of
-    //! the functional domains declared on the called user variant (see qore_relieve_module_declared_domains())
+    //! the functional domains declared on the called user variant (see qore_relieve_module_declared_domains()); nullptr
+    //! for code that is not the module's own running in the Program of a module that declares domains (qore#8634)
     const QoreProgram* caller_code_pgm = nullptr;
     //! the creator's parse options if the call is made through a call reference (see QoreCallReferenceCallHelper)
     const QoreParseOptions* call_ref_po = nullptr;
@@ -1763,7 +1764,10 @@ DLLLOCAL bool qore_program_is_module(const QoreProgram* pgm);
 /** Module code that declares a domain may use the functionality of that domain for any caller: at parse time, its
     Program does not have the restriction, and at run time, the restrictions of a sandboxed caller that its code runs
     with do not apply to the domains declared on the user code that it calls (directly, through a call resolved at
-    run time, or through a call reference that it creates)
+    run time, or through a call reference that it creates).  \a code_pgm must be the Program of the module's own
+    code: callers pass the Program that runtime_take_call_caller_parse_options() or
+    runtime_get_call_caller_parse_options() return, which is nullptr for code that is not the module's own, as decided
+    before the call changes the thread's state (qore#8634)
 */
 DLLLOCAL QoreParseOptions qore_relieve_module_declared_domains(const QoreParseOptions& po, const QoreProgram* code_pgm);
 

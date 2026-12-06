@@ -8475,6 +8475,16 @@ public:
         return pgm.priv->module_trusted_dom.load(std::memory_order_acquire);
     }
 
+    //! Returns the domains of getModuleTrustedDomains() with a relaxed load, for a decision taken on the value alone
+    /** For the capture of the code making a call (qore_caller_code_program(), qore#8634): it reads no data that the
+        store of the domains publishes, so the acquire of getModuleTrustedDomains() would order nothing, while it keeps
+        the compiler from reusing the Program's private data that the options of the call load next; a relaxed load
+        of the one atomic variable observes the same values
+    */
+    DLLLOCAL static QORE_INTERN_ALWAYS_INLINE int64 getModuleTrustedDomainsForDecision(const QoreProgram& pgm) {
+        return pgm.priv->module_trusted_dom.load(std::memory_order_relaxed);
+    }
+
     //! Returns the lock that serializes the changes to the parse options of the Program (issue #6078)
     /** Hold it across a read of the options and the change computed from them, so that no other change is lost
         between them; it is recursive, and the changes take it again.
