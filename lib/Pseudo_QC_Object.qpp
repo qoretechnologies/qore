@@ -383,7 +383,11 @@ string <object>::uniqueHash() [const;flags=CONSTANT] {
     - if not found, then a function lookup is made
     - if not found, an \c CALL-REFERENCE-ERROR exception is thrown
 
-    @throw CALL-REFERENCE-ERROR cannot resolve call reference; method not accessible in the calling context, or the identifier contains a NUL character (since %Qore 3.0); a non-static method of the object in a call of a %Program for code restricted from external information, which the reference cannot carry (see @ref sandbox_lent_program_callables; since %Qore 3.0)
+    @throw CALL-REFERENCE-ERROR cannot resolve call reference; method not accessible in the calling context, or the
+    identifier contains a NUL character (since %Qore 3.0); a method of the object (also a static method that the
+    identifier resolves to through the object) whose class hierarchy has a class of a %Program that answers for the
+    host, in a call of a %Program for code restricted from external information, which the reference cannot carry (see
+    @ref sandbox_lent_program_callables; since %Qore 3.0)
     @throw ILLEGAL-CALL-REFERENCE the identifier names the \c constructor(), \c destructor() or \c copy() method of the object's class or of one of its parent classes, which run only when an object is created, deleted or copied (since %Qore 3.0)
 
     @note

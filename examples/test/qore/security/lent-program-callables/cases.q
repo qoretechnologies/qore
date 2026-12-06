@@ -26,10 +26,24 @@ class H {
     string uid() { return ::uid_now(); }
     # a call reference to a method of this object, made by name
     code mref() { return self.getCallReference(\"uid\"); }
+    # a call reference to the static method that the name resolves to through this object, made by name
+    code smref() { return self.getCallReference(\"uid_now\"); }
 }
 # a call reference to a method of an object made by name: refused in a lent call, as it cannot carry the record
 our *H keep_h;
 code sub obj_ref() { if (!keep_h) { keep_h = new H(); } return keep_h.mref(); }
+code sub obj_static_ref() { if (!keep_h) { keep_h = new H(); } return keep_h.smref(); }
+# a call reference to a method of an object of a builtin class or of the borrower's class, made by name in a lent
+# call: library code or the borrower's own code, which acts for its caller: made, without the record
+our *Queue keep_q;
+code sub builtin_obj_ref() {
+    if (!keep_q) {
+        keep_q = new Queue();
+        keep_q.push(1);
+    }
+    return keep_q.getCallReference(\"size\");
+}
+code sub caller_obj_ref(object o) { return o.getCallReference(\"who\"); }
 # a call reference that hp's own code makes by name in a lent call: it carries the record of the call
 code sub own_ref() { return get_call_reference(\"uid_now\"); }
 # an object that hp's own code makes by name in a lent call: refused, as it cannot carry the record
@@ -68,6 +82,10 @@ sub add_timer(code f) { AsyncIoController::addTimer(now_us(), f); }
 ";
 
 const CallerCode = "
+class CO {
+    string who() { return \"the caller's method\"; }
+}
+
 # runs a callable on another thread and returns its result or error
 auto sub on_thread(code c) {
     Queue q();
@@ -118,6 +136,16 @@ hash<auto> sub run(Program hp, Program hp2, code handout, binary ser_data) {
     rv.\"nested lent call ref\" = try_call(rn);
     rv.\"reference made by name by hp's code in a lent call\" = try_call(hp.callFunction(\"own_ref\"));
     rv.\"by-name ref to a method of an object\" = try_call(auto sub () { return hp.callFunction(\"obj_ref\")(); });
+    rv.\"by-name ref to a static method through an object\" = try_call(auto sub () {
+        return hp.callFunction(\"obj_static_ref\")();
+    });
+    rv.\"by-name ref to a method of an object of a builtin class\" = try_call(auto sub () {
+        return hp.callFunction(\"builtin_obj_ref\")();
+    });
+    rv.\"by-name ref to a method of an object of the caller's class\" = try_call(auto sub () {
+        CO co();
+        return hp.callFunction(\"caller_obj_ref\", co)();
+    });
     # a call reference that the Program object gives, called by the caller
     rv.\"Program::getCallReference() ref\" = try_call(hp.getCallReference(\"uid_now\"));
     # objects of hp's class made by name: refused, as they cannot carry the record
@@ -172,7 +200,9 @@ hash<auto> sub run(Program hp, Program hp2, code handout, binary ser_data) {
     # hp's own hand-outs run as hp's code (by design)
     rv.\"closure made by hp in a lent call\" = try_call(hp.callFunction(\"mk_closure\"));
     rv.\"\\\\ reference made by hp in a lent call\" = try_call(hp.callFunction(\"mk_ref\"));
-    rv.\"object made with new by hp in a lent call\" = try_call(auto sub () { return hp.callFunction(\"new_object\").uid(); });
+    rv.\"object made with new by hp in a lent call\" = try_call(auto sub () {
+        return hp.callFunction(\"new_object\").uid();
+    });
     rv.\"hand-out closure\" = try_call(handout);
     # the caller's own builtin call in a callback from hp's code takes no record of hp: its timer runs the hand-out
     # as hp's code

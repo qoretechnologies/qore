@@ -38,7 +38,8 @@ borrower's own Program.  A helper that cannot push refuses the call (`outOfMemor
 - Work that the code starts in a lent call runs as part of it: a thread, a `ThreadPool` task, an operation or task
   of the `AsyncIoController`, a one-shot timer.  The captures (`QoreThreadRuntimeParseOptions::captureWithLentCall()`,
   `captureForThreadWithLentCall()`, the sandbox context of `QoreSandboxContext`) take the record of
-  `qore_lent_program_record()`.  The work pushes it when it runs (`QoreThreadRuntimeParseOptionsHelper`, `QoreSandboxCaptureHelper`).
+  `qore_lent_program_record()`.  The work pushes it when it runs (`QoreThreadRuntimeParseOptionsHelper`,
+  `QoreSandboxCaptureHelper`).
 - Code registered for later events (a signal handler, thread initialization code, thread entry handlers, an exit hook,
   a repeating timer callback, a frame callback, a warning callback, a mutation observer, a lazy builder) is not part
   of the call: the captures use `capture()` / `captureForThread()`.  A call reference that is registered carries its

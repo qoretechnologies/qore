@@ -3517,6 +3517,9 @@ auto val = pgm.deserialize(bin);
 
     @return the value represented by the data
 
+    @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
+    a call of it for code restricted from external information, which cannot be made in the call (see
+    @ref sandbox_lent_program_callables; since %Qore 3.0)
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl
     @throw SANDBOX-ACCESS-ERROR the calling code is sandboxed or acts for sandboxed code (see
@@ -3575,6 +3578,9 @@ auto val = pgm.deserialize(str);
 
     @return the value represented by the data
 
+    @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
+    a call of it for code restricted from external information, which cannot be made in the call (see
+    @ref sandbox_lent_program_callables; since %Qore 3.0)
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl
     @throw SANDBOX-ACCESS-ERROR the calling code is sandboxed or acts for sandboxed code (see
@@ -3633,6 +3639,9 @@ auto val = pgm.deserialize(h);
 
     @return the value represented by the data
 
+    @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
+    a call of it for code restricted from external information, which cannot be made in the call (see
+    @ref sandbox_lent_program_callables; since %Qore 3.0)
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl
     @throw SANDBOX-ACCESS-ERROR the calling code is sandboxed or acts for sandboxed code (see

@@ -1692,6 +1692,16 @@ public:
         return set;
     }
 
+    //! returns the host Program called, or nullptr for a record that could not be pushed (fails closed)
+    DLLLOCAL const QoreProgram* getTarget() const {
+        return target;
+    }
+
+    //! returns the borrower's Program, or nullptr if none is known
+    DLLLOCAL const QoreProgram* getBorrower() const {
+        return borrower;
+    }
+
     //! returns true if the record is one of a lent Program call for the borrower \a pgm
     DLLLOCAL bool isForBorrower(const QoreProgram* pgm) const {
         return set && target && borrower == pgm;
@@ -1732,6 +1742,12 @@ private:
 //! returns true if the record of the lent Program call that \a ref carries is applied on the thread by the runtime's
 //! fast call through it (QoreCarriedLentCallHelper with \a ref; qore#8690)
 DLLLOCAL bool qore_carried_lent_call_applied(ThreadData* td, const void* ref);
+
+//! returns the first class of the hierarchy of \a cls whose methods answer for the host in the lent Program call of
+//! the record \a rec, nullptr if none does (a builtin or a module's class, or one of the borrower's own; qore#8690)
+/** A record that could not be made answers as for a borrower that is not known (fails closed): \a cls is returned
+*/
+DLLLOCAL const QoreClass* qore_lent_call_host_class(const QoreClass& cls, const QoreCarriedLentCall& rec);
 
 //! Makes a call of a call reference as part of the lent Program call whose record it carries (qore#8690)
 /** Pushes the record for the duration of the call; a record that cannot be pushed (out of memory) is counted as one

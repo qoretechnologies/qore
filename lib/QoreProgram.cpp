@@ -7163,13 +7163,12 @@ static FetchedObject qore_fetched_object_kind(const QoreObject* obj, const QoreP
     return rv;
 }
 
-int qore_lent_call_check_object_by_name(const QoreClass& cls, ExceptionSink* xsink) {
-    const QoreProgram* borrower = nullptr;
-    if (!qore_lent_program_call_borrower(borrower)) {
-        return 0;
-    }
-    // every class of the hierarchy: the methods of a parent class run as code of its Program (see
-    // qore_fetched_object_kind()); a module's or a builtin class is library code, which acts for its caller
+//! returns the first class of the hierarchy of \a cls whose methods answer for the host in a lent Program call of the
+//! borrower \a borrower (nullptr if none is known), nullptr if none does
+/** Every class of the hierarchy: the methods of a parent class run as code of its Program (see
+    qore_fetched_object_kind()); a module's or a builtin class is library code, which acts for its caller
+*/
+static const QoreClass* qore_lent_call_host_class_for(const QoreClass& cls, const QoreProgram* borrower) {
     std::vector<const QoreClass*> todo = {&cls};
     std::set<const QoreClass*> seen;
     while (!todo.empty()) {
@@ -7182,17 +7181,37 @@ int qore_lent_call_check_object_by_name(const QoreClass& cls, ExceptionSink* xsi
             const QoreProgram* cpgm = c->getProgram();
             if (cpgm && !qore_program_is_module_inline(cpgm)
                     && qore_fetched_code_program_answers_for_host(cpgm, borrower)) {
-                xsink->raiseException("CREATE-OBJECT-ERROR", "an object of class '%s' cannot be created by name, "
-                    "from data or by C++ code (such as the reflection API) in a call of a Program for code restricted "
-                    "from external information (see Program::callFunction()): the methods of class '%s' would run as "
-                    "the code of that Program outside of the call", cls.getName(), c->getName());
-                return -1;
+                return c;
             }
         }
         QoreParentClassIterator i(*c);
         while (i.next()) {
             todo.push_back(&i.getParentClass());
         }
+    }
+    return nullptr;
+}
+
+const QoreClass* qore_lent_call_host_class(const QoreClass& cls, const QoreCarriedLentCall& rec) {
+    // a record that could not be made answers as for a borrower that is not known (fails closed): every class
+    if (!rec.getTarget()) {
+        return &cls;
+    }
+    return qore_lent_call_host_class_for(cls, rec.getBorrower());
+}
+
+int qore_lent_call_check_object_by_name(const QoreClass& cls, ExceptionSink* xsink) {
+    const QoreProgram* borrower = nullptr;
+    if (!qore_lent_program_call_borrower(borrower)) {
+        return 0;
+    }
+    const QoreClass* c = qore_lent_call_host_class_for(cls, borrower);
+    if (c) {
+        xsink->raiseException("CREATE-OBJECT-ERROR", "an object of class '%s' cannot be created by name, "
+            "from data or by C++ code (such as the reflection API) in a call of a Program for code restricted "
+            "from external information (see Program::callFunction()): the methods of class '%s' would run as "
+            "the code of that Program outside of the call", cls.getName(), c->getName());
+        return -1;
     }
     return 0;
 }

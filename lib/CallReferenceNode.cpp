@@ -3776,7 +3776,18 @@ int qore_call_reference_carry_lent_call(QoreValue v, const QoreCarriedLentCall& 
         static_cast<StaticMethodCallReferenceNode*>(n)->carryLentCall(rec);
         return 0;
     }
-    // a reference to a method of an object, which cannot carry the record (fails closed)
+    // a reference to a method of an object whose class hierarchy has no class of a Program that answers for the host
+    // in the call (a builtin or a module's class, or one of the borrower's own) needs no record: the methods are
+    // library code or the borrower's own code, which act for their caller, as an object of the class made in the call
+    // does (qore_lent_call_check_object_by_name())
+    if (typeid(*n) == typeid(RunTimeResolvedMethodReferenceNode)) {
+        const QoreObject* obj = static_cast<RunTimeResolvedMethodReferenceNode*>(n)->getObject();
+        if (obj && !qore_lent_call_host_class(*obj->getClass(), rec)) {
+            return 0;
+        }
+    }
+    // any other reference to a method of an object (also a static method that the reference was made with through an
+    // object) cannot carry the record (fails closed)
     xsink->raiseException("CALL-REFERENCE-ERROR", "a call reference to a method of an object cannot be made by name "
         "in a call of a Program for code restricted from external information (see Program::callFunction())");
     return -1;
