@@ -2423,7 +2423,9 @@ struct qore_qf_private {
     }
 
     DLLLOCAL QoreHashNode* getEvent(int event, int source = QORE_SOURCE_FILE) const {
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        // held until it is returned: memory that cannot be allocated for a member (std::bad_alloc) frees it
+        // (qore#8743)
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
         if (event_arg) {
             h->setKeyValue("arg", event_arg.refSelf(), nullptr);
         }
@@ -2432,7 +2434,7 @@ struct qore_qf_private {
         h->setKeyValue("source", source, nullptr);
         h->setKeyValue("id", (int64)this, nullptr);
 
-        return h;
+        return h.release();
     }
 
     //! Sets the event queue and its argument (\a q and \a arg referenced, taken over)
@@ -2494,25 +2496,25 @@ struct qore_qf_private {
 
     DLLLOCAL void do_open_event_unlocked(const char* fn, int flags, int mode, const QoreEncoding* enc) const {
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_OPEN_FILE);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_OPEN_FILE), nullptr);
             h->setKeyValue("filename", new QoreStringNode(fn), nullptr);
             h->setKeyValue("flags", flags, nullptr);
             h->setKeyValue("mode", mode, nullptr);
             h->setKeyValue("encoding", new QoreStringNode(enc->getCode()), nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
     DLLLOCAL void do_opened_event_unlocked(const char* fn, int flags, int mode, const QoreEncoding* enc) const {
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_FILE_OPENED);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_FILE_OPENED), nullptr);
             h->setKeyValue("source", QORE_SOURCE_FILE, nullptr);
             h->setKeyValue("id", (int64)this, nullptr);
             h->setKeyValue("filename", new QoreStringNode(fn), nullptr);
             h->setKeyValue("flags", flags, nullptr);
             h->setKeyValue("mode", mode, nullptr);
             h->setKeyValue("encoding", new QoreStringNode(enc->getCode()), nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
@@ -2525,22 +2527,22 @@ struct qore_qf_private {
     DLLLOCAL void do_read_event_unlocked(int64 bytes_read, int64 total_read, int64 bufsize) const {
         // post bytes read on event queue, if any
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_DATA_READ);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_DATA_READ), nullptr);
             h->setKeyValue("read", bytes_read, nullptr);
             h->setKeyValue("total_read", total_read, nullptr);
             h->setKeyValue("total_to_read", bufsize, nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
     DLLLOCAL void do_write_event_unlocked(int64 bytes_written, int64 total_written, int64 bufsize) const {
         // post bytes sent on event queue, if any
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_DATA_WRITTEN);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_DATA_WRITTEN), nullptr);
             h->setKeyValue("written", bytes_written, nullptr);
             h->setKeyValue("total_written", total_written, nullptr);
             h->setKeyValue("total_to_write", bufsize, nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 

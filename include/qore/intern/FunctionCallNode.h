@@ -1155,6 +1155,19 @@ public:
               is_copy(old.is_copy), is_abstract(old.is_abstract), sandbox_super_variant(old.sandbox_super_variant) {
     }
 
+    //! Evaluates the call with the evaluated arguments @a call_args, as a copy of this node with them does
+    /** For the calls that the IR interpreter makes with arguments it evaluated: an unqualified call of a method
+        found from the class of the object, with positional arguments; the arguments are not taken (the caller
+        releases them).  No copy of the node is made: its copy is several hundred bytes, which a recursion of such
+        calls had on the stack at every level.
+
+        @return true if the call was made (with \a rv its result or an exception in \a xsink), false if it is one
+        that only a copy of the node makes (a copy() call, a qualified or named call, one of a method not found, or
+        one that needs a cross-Program dispatch entry); the steps follow evalCommon(), execImpl() and
+        execByNameImpl(), which a change of those must follow (#5578)
+    */
+    DLLLOCAL bool tryEvalTmpArgs(QoreListNode* call_args, QoreValue& rv, ExceptionSink* xsink) const;
+
     DLLLOCAL int parseInitCall(QoreValue& val, QoreParseContext& parse_context);
 
     DLLLOCAL virtual ~SelfFunctionCallNode() {

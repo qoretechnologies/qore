@@ -1,0 +1,225 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires Logger
+%requires RestClient
+%requires DataStreamUtil
+%requires DataStreamClientIo
+
+%exec-class DataStreamClientIoUrlPathMaskTest
+
+# DataStreamClientIo sends its requests and streams through the connection manager directly, not through the request
+# paths of RestClientIo: every exception that its request and stream methods raise is masked with the URL path mask of
+# the client (qore#8630)
+
+class LoopHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path =~ /^\// ? hdr.path : "/" + hdr.path;
+        if (path =~ /\/redir-loop(\?|$)/) {
+            return makeResponse(302, "", {"Location": path});
+        }
+        if (path =~ /\/fail(\?|$)/) {
+            return makeResponse(404, sprintf("{\"error\": \"not found\", \"path\": \"%s\"}", path),
+                {"Content-Type": "application/json"});
+        }
+        return makeResponse(200, '{"ok": true}', {"Content-Type": "application/json"});
+    }
+}
+
+#! a client whose default headers raise an exception with its URL once armed: an error in the preparation of a request
+#! (the constructor reads the headers too, so it is armed only after it)
+class ArmedDataStreamClientIo inherits DataStreamClientIo {
+    public {
+        bool armed;
+    }
+
+    constructor(hash<auto> opts) : DataStreamClientIo(opts) {
+    }
+
+    hash<auto> getDefaultHeaders() {
+        if (armed) {
+            throw "TEST-ARMED", sprintf("the headers of %s", getUrl());
+        }
+        return DataStreamClientIo::getDefaultHeaders();
+    }
+}
+
+#! sends no data
+class EmptySendMessage inherits DataStreamSendMessage {
+    private auto sendDataImpl() {
+    }
+}
+
+public class DataStreamClientIoUrlPathMaskTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        int port;
+        string sec;
+        string url;
+
+        const Masks = ("text", "path-anchored");
+    }
+
+    constructor() : Test("DataStreamClientIoUrlPathMaskTest", "1.0") {
+        addTestCase("no mask: the exceptions have the secret", \noMaskTest());
+        addTestCase("request and stream methods", \requestTest());
+        addTestCase("errors in the preparation of a request and in callbacks", \preparationTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("srv", LoggerLevel::getLevelError())});
+        server.setDefaultHandler("loop", new LoopHandler());
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        sec = "dsmask-secret-" + get_random_string(12);
+        url = sprintf("http://127.0.0.1:%d/links/%s/api/v1", port, sec);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    code<string(string)> getMask(string kind) {
+        string s = sec;
+        if (kind == "text") {
+            return string sub (string t) {
+                return replace(t, s, "<masked>");
+            };
+        }
+        return string sub (string p) {
+            return regex_subst(p, "^/links/" + s, "/links/<masked>");
+        };
+    }
+
+    #! returns the entry points that raise an exception with the secret: the error that each raises, and the call
+    hash<string, list<auto>> getCalls(DataStreamClientIo rc) {
+        code rcb = sub (auto d) {};
+        code eod = sub (*string e) {};
+        code scb = sub () { return NOTHING; };
+        return {
+            # a redirect loop: the error names the URL that redirected
+            "restGet": ("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", sub () { rc.restGet("redir-loop"); }),
+            # an error response, whose body (in the argument of the exception) echoes the path
+            "restDoRequest": ("DATASTREAM-CLIENT-RECEIVE-ERROR", sub () { rc.restDoRequest("GET", "fail", NOTHING); }),
+            "restDoRequestTarget": ("DATASTREAM-CLIENT-RECEIVE-ERROR",
+                sub () { rc.restDoRequestTarget("GET", <RestRequestTarget>{"path": "fail"}, NOTHING); }),
+            "recvDataStream (DataStream)": ("DATASTREAM-CLIENT-RECEIVE-ERROR",
+                sub () { rc.recvDataStream(rcb, eod, "GET", "fail", NOTHING); }),
+            "recvDataStream (Connect)": ("CONNECT-HTTP-ERROR",
+                sub () { rc.recvDataStream(rcb, eod, "POST", "fail", {"a": 1}); }),
+            "sendDataStream": ("CONNECT-HTTP-ERROR", sub () { rc.sendDataStream(scb, "POST", "fail"); }),
+            "sendRecvDataStream": ("CONNECT-HTTP-ERROR",
+                sub () { rc.sendRecvDataStream(scb, rcb, eod, "POST", "fail"); }),
+        };
+    }
+
+    #! returns True if the value has the secret, at any depth
+    bool hasSecret(auto v) {
+        switch (v.typeCode()) {
+            case NT_STRING:
+                return v.find(sec) >= 0;
+            case NT_BINARY:
+                return binary_to_string(v, "ISO-8859-1").find(sec) >= 0;
+            case NT_LIST:
+                foreach auto e in (v) {
+                    if (hasSecret(e)) {
+                        return True;
+                    }
+                }
+                return False;
+            case NT_HASH:
+                foreach auto e in (v.values()) {
+                    if (hasSecret(e)) {
+                        return True;
+                    }
+                }
+                return False;
+        }
+        return False;
+    }
+
+    hash<ExceptionInfo> getException(string label, code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "TEST-EXCEPTION") {
+                rethrow;
+            }
+            return ex;
+        }
+        fail(label + ": no exception");
+    }
+
+    checkMasked(string label, string err, code c) {
+        hash<ExceptionInfo> ex = getException(label, c);
+        string text = sprintf("%y", ex{"err", "desc", "arg"});
+        assertEq(err, ex.err, label + ": premise: the error of the request: " + text);
+        assertFalse(hasSecret(ex{"err", "desc", "arg", "next"}), label + ": the exception has no secret: " + text);
+        assertNeq(-1, text.find("<masked>"), label + ": the exception has the masked path: " + text);
+    }
+
+    #! the premise of the other cases: without a mask, each entry point raises an exception with the secret
+    noMaskTest() {
+        DataStreamClientIo rc({"url": url});
+        foreach hash<auto> i in (getCalls(rc).pairIterator()) {
+            hash<ExceptionInfo> ex = getException(i.key, i.value[1]);
+            assertEq(i.value[0], ex.err, i.key + ": the error of the request");
+            assertTrue(hasSecret(ex{"err", "desc", "arg"}), i.key + ": the exception has the secret");
+        }
+        ArmedDataStreamClientIo armed({"url": url});
+        armed.armed = True;
+        hash<ExceptionInfo> ex = getException("armed", sub () { armed.openConnectInteractiveStream("POST", "x"); });
+        assertEq("TEST-ARMED", ex.err);
+        assertTrue(hasSecret(ex.desc), "armed: the exception has the secret");
+    }
+
+    requestTest() {
+        foreach string kind in (Masks) {
+            DataStreamClientIo rc({"url": url});
+            rc.setUrlPathMask(getMask(kind));
+            foreach hash<auto> i in (getCalls(rc).pairIterator()) {
+                checkMasked(kind + ": " + i.key, i.value[0], i.value[1]);
+            }
+            # the overloads that take a message object call the same methods
+            checkMasked(kind + ": sendDataStream (DataStreamSendMessage)", "CONNECT-HTTP-ERROR",
+                sub () { rc.sendDataStream(new EmptySendMessage(), "POST", "fail"); });
+        }
+    }
+
+    #! the request and stream methods that do not raise for an error response: an exception that leaves them while
+    #! a request is prepared, or from a callback of the caller, is masked too
+    preparationTest() {
+        foreach string kind in (Masks) {
+            ArmedDataStreamClientIo rc({"url": url});
+            rc.setUrlPathMask(getMask(kind));
+            rc.armed = True;
+            string k = kind + ": ";
+            checkMasked(k + "sendRawStream", "TEST-ARMED", sub () { rc.sendRawStream(sub () {}, "POST", "x"); });
+            checkMasked(k + "getRawStream", "TEST-ARMED",
+                sub () { rc.getRawStream(sub (hash<auto> h) {}, "GET", "x", NOTHING); });
+            checkMasked(k + "openConnectInteractiveStream", "TEST-ARMED",
+                sub () { rc.openConnectInteractiveStream("POST", "x"); });
+            rc.armed = False;
+            # a callback that raises an exception with the response that it got (which echoes the path)
+            code raw_cb = sub (hash<auto> h) {
+                if (h.data) {
+                    throw "TEST-CALLBACK", sprintf("unexpected response: %s",
+                        h.data.typeCode() == NT_BINARY ? binary_to_string(h.data) : h.data);
+                }
+            };
+            checkMasked(k + "getRawStream callback", "TEST-CALLBACK",
+                sub () { rc.getRawStream(raw_cb, "GET", "fail", NOTHING); });
+        }
+    }
+}

@@ -1682,6 +1682,11 @@
     @ref False "False" opts out (see @ref restclient_service_tls).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Pinned Paths for Binary Modules
+    Binary modules can pin a path checked with the sandbox filesystem policy and create, write, rename and remove files
+    through it, so that a link swapped into the path after the check is not followed (see
+    @ref interruptible_io_pinned_paths; <a href="https://github.com/qoretechnologies/qore/issues/8548">issue 8548</a>).
+
     @par Data Provider Request Observation
     @ref DataProvider::AbstractDataProvider::doRequestObserved() "Data providers" can report the effective request
     and outcome of a single call, with sensitive fields redacted.
@@ -1746,6 +1751,12 @@
     \c HASH-KEY-ERROR for a missing element instead of returning @ref nothing, and @ref <list>::get() "<list>::get()"
     and @ref <hash>::get() "<hash>::get()" return a default value instead (see @ref hash_key_presence;
     <a href="https://github.com/qoretechnologies/qore/issues/2703">issue 2703</a>).
+
+    @par Fail-Closed Attestation of the Host Context
+    Host services check with @ref Qore::HostAttestation "HostAttestation" that their caller runs for the host, and with
+    @ref Qore::SandboxManager::isCallChainFreeOfRestrictedCode() "SandboxManager::isCallChainFreeOfRestrictedCode()"
+    that no restricted code is on its call chain; for C++: \c qore_check_host_attestation(), \c qore/QoreEmbedding.h and
+    \c QoreForeignRuntimeFrameHelper (<a href="https://github.com/qoretechnologies/qore/issues/8257">issue 8257</a>).
 
     @par Integer Bit Length and Bit Count
     @ref <int>::bitLength() "<int>::bitLength()" and @ref <int>::bitCount() "<int>::bitCount()" return the minimal
@@ -2658,6 +2669,11 @@
     libraries bind to their own dependencies and not to another version of a library that another module loaded, and
     \c qore_module_dependencies_isolated() tells it whether it was (\c _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES;
     <a href="https://github.com/qoretechnologies/qore/issues/8402">issue 8402</a>).
+
+    @par Environment of the AOT Compile of a User Module
+    Projects that build user modules with the %Qore CMake macros can give the \c qcc compile of each module an
+    environment and dependencies of its own (@ref aot_module_compile_env;
+    <a href="https://github.com/qoretechnologies/qore/issues/8654">issue 8654</a>).
 
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
@@ -3638,6 +3654,11 @@
       encoding that starts with a byte order mark to its own encoding returned it unchanged, with the byte order
       mark and in its byte order (see @ref utf16_byte_order)
       (<a href="https://github.com/qoretechnologies/qore/issues/8709">issue 8709</a>)
+
+    - Server-Sent Events streams are always sent in UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the
+      \c Accept-Charset of the request; an HTTP/1.x stream whose event could not be converted to the socket's encoding
+      ended without an error (see @ref httpserverasyncio_sse_encoding)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8793">issue 8793</a>)
 
     - a PostgreSQL foreign constraint that references a partitioned table was described with the rows that PostgreSQL
       adds for the referenced partitions as foreign constraints of their own, so that aligning an unchanged table
