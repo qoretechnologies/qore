@@ -188,7 +188,8 @@ public class MemcachedClient {
 
     #! Returns a safe URL for display (no credentials)
     string getSafeURL() {
-        return sprintf("%s://%s:%d", ssl ? "memcacheds" : "memcached", host, port);
+        # an IPv6 address literal is given in brackets (qore#8645)
+        return sprintf("%s://%s:%d", ssl ? "memcacheds" : "memcached", format_url_host(host), port);
     }
 
     #! Connects to the memcached server

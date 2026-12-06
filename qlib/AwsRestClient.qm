@@ -791,8 +791,9 @@ public class AwsRestClientBase {
                 "credentials are unavailable in this environment";
         }
         hash<UrlInfo> url_info = parse_url(url);
+        # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
         string base = sprintf("%s://%s", url_info.protocol ?? "http",
-            url_info.host + (url_info.port ? ":" + url_info.port : ""));
+            format_url_host(url_info.host) + (url_info.port ? ":" + url_info.port : ""));
         string path = url_info.path ?? "/";
         RestClientIo::RestClientIo client({"url": base, "data": "text"});
         hash<auto> resp;
@@ -1624,7 +1625,8 @@ public class AwsRestClientIo inherits RestClientIo::RestClientIo, AwsRestClientB
                 get_safe_url(opts.url));
         }
 
-        aws_host = url_info.host;
+        # the Host header that is sent and signed: an IPv6 address literal in brackets (qore#8645)
+        aws_host = format_url_host(url_info.host);
         if (url_info.port && url_info.port != 443 && url_info.port != 80) {
             aws_host += ":" + string(url_info.port);
         }

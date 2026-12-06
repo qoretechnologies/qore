@@ -3643,6 +3643,8 @@ static void ut_fork_nested_lock_ranks(UnitTestCounters& c) {
             "the types of a pending class"},
         {"program_registry", "jit_bg_queue", "qore_program_private::runWithRegisteredPrograms() -> a background compile "
             "queued"},
+        {"class_data_registry", "class_member_add", "qore_class_private::markReachable()"},
+        {"class_data_registry", "class_data_locks", "the completion of the data of a class (qore#7702)"},
         {nullptr, nullptr, nullptr},
     };
     for (size_t i = 0; nested[i][0]; ++i) {
@@ -3725,7 +3727,7 @@ static void ut_fork_waits_for_lock_holders(UnitTestCounters& c) {
         "dbg_start_hold", "dbg_finish_hold", "dbg_fast_release_hold", "type_wait_entry", "type_epoch_holds",
         "type_tombstones", "generic_cache_registry", "type_owner_registry", "type_info_registry", "cache_stripes",
         "function_call_names", "ir_inline_sites", "native_call_names", "class_member_add",
-        "fast_program_entries", "pending_classes",
+        "fast_program_entries", "pending_classes", "class_data_registry",
         nullptr,
     };
     for (const char** name = names; *name; ++name) {
@@ -28158,8 +28160,70 @@ static void ut_manager_h3_dispatch(UnitTestCounters& c) {
     xsink.clear();
 }
 
+//! gives the proxy host and port that the manager parsed from its proxy URL
+class UtProxyInfoManager : public HttpClientConnectionManagerBase {
+public:
+    DLLLOCAL UtProxyInfoManager(const HttpClientConnectionManagerBase::Options& opts, ExceptionSink* xsink)
+        : HttpClientConnectionManagerBase(opts, xsink) {
+    }
+
+    DLLLOCAL bool hasProxy() const {
+        return (bool)proxy_info_;
+    }
+
+    DLLLOCAL const std::string& proxyHost() const {
+        return proxy_info_->host;
+    }
+
+    DLLLOCAL int proxyPort() const {
+        return proxy_info_->port;
+    }
+};
+
 static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
     ExceptionSink xsink;
+
+    // an IPv6 proxy host is given in brackets, with or without a port; the host is kept without them (qore#8645)
+    {
+        struct {
+            const char* url;
+            const char* host;
+            int port;
+        } ok_cases[] = {
+            {"http://[::1]:3128", "::1", 3128},
+            {"http://[::1]", "::1", 80},
+            {"https://[2001:db8::1]", "2001:db8::1", 443},
+            {"http://[2001:db8::1]:8080/path", "2001:db8::1", 8080},
+        };
+        for (auto& tc : ok_cases) {
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = tc.url;
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, !xsink, "an IPv6 proxy URL parses");
+            UT_ASSERT(c, mgr->hasProxy(), "an IPv6 proxy URL gives a proxy");
+            if (!xsink && mgr->hasProxy()) {
+                UT_ASSERT(c, mgr->proxyHost() == tc.host, "the IPv6 proxy host is kept without its brackets");
+                UT_ASSERT(c, mgr->proxyPort() == tc.port, "the IPv6 proxy port is the given or the default port");
+            }
+            xsink.clear();
+        }
+    }
+
+    // a malformed IPv6 address literal, an empty one, or an empty port is refused
+    for (const char* url : {"http://[::1", "http://[::1]x", "http://[::1]3128", "http://[]:3128", "http://[]",
+            "http://[::1]:"}) {
+        HttpClientConnectionManagerBase::Options opts;
+        opts.proxy_url = url;
+        ReferenceHolder<HttpClientConnectionManagerBase> mgr(
+            new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
+        UT_ASSERT(c, xsink.isException(), "a malformed IPv6 proxy URL is refused");
+        if (xsink) {
+            QoreStringValueHelper err(xsink.getExceptionErr());
+            UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                "a malformed IPv6 proxy URL raises HTTPCLIENT-OPTION-ERROR");
+        }
+        xsink.clear();
+    }
 
     // Valid http proxy URL with explicit port
     {

@@ -812,9 +812,11 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
 
         string file_path = AbstractConnection::getConfinedFileLocationPath(name, urlh.path ?? "/", path);
 
+        # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+        string host = format_url_host(urlh.host);
         string authority = urlh.username.val() && urlh.password.val()
-            ? sprintf("%s:%s@%s", urlh.username, urlh.password, urlh.host)
-            : urlh.host;
+            ? sprintf("%s:%s@%s", urlh.username, urlh.password, host)
+            : host;
         if (urlh.port) {
             authority += sprintf(":%d", urlh.port);
         }

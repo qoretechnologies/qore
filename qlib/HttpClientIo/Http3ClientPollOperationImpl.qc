@@ -327,9 +327,10 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
             }
         }
         if (!req_headers.host) {
+            # an IPv6 address literal is given in brackets (RFC 9114 section 4.3.1; qore#8645)
             req_headers.host = h3_url_info.port == 443
-                ? h3_url_info.host
-                : sprintf("%s:%d", h3_url_info.host, h3_url_info.port);
+                ? format_url_host(h3_url_info.host)
+                : sprintf("%s:%d", format_url_host(h3_url_info.host), h3_url_info.port);
         }
 
         # Phase 1: advisory capacity check (C++ acquires stream_lock internally)
@@ -408,9 +409,10 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
             }
         }
         if (!req_headers.host) {
+            # an IPv6 address literal is given in brackets (RFC 9114 section 4.3.1; qore#8645)
             req_headers.host = h3_url_info.port == 443
-                ? h3_url_info.host
-                : sprintf("%s:%d", h3_url_info.host, h3_url_info.port);
+                ? format_url_host(h3_url_info.host)
+                : sprintf("%s:%d", format_url_host(h3_url_info.host), h3_url_info.port);
         }
 
         self.checkCapacity(max_streams);
@@ -475,9 +477,10 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
             }
         }
         if (!req_headers.host) {
+            # an IPv6 address literal is given in brackets (RFC 9114 section 4.3.1; qore#8645)
             req_headers.host = h3_url_info.port == 443
-                ? h3_url_info.host
-                : sprintf("%s:%d", h3_url_info.host, h3_url_info.port);
+                ? format_url_host(h3_url_info.host)
+                : sprintf("%s:%d", format_url_host(h3_url_info.host), h3_url_info.port);
         }
 
         # Pass :protocol through for RFC 9220 extended CONNECT
@@ -549,9 +552,10 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
             }
         }
         if (!req_headers.host) {
+            # an IPv6 address literal is given in brackets (RFC 9114 section 4.3.1; qore#8645)
             req_headers.host = h3_url_info.port == 443
-                ? h3_url_info.host
-                : sprintf("%s:%d", h3_url_info.host, h3_url_info.port);
+                ? format_url_host(h3_url_info.host)
+                : sprintf("%s:%d", format_url_host(h3_url_info.host), h3_url_info.port);
         }
 
         # Pass :protocol through for RFC 9220 extended CONNECT

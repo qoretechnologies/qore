@@ -1477,6 +1477,31 @@ AbstractMethod::~AbstractMethod() {
         i.second->deref();
 }
 
+void AbstractMethod::copyFullFrom(const AbstractMethod& old) {
+    assert(vlist.empty() && pending_save.empty());
+    check_parse = old.check_parse;
+    // each reference is taken once the variant is in its list, so that the destructor releases exactly those taken
+    for (auto& i : old.vlist) {
+        vlist.insert(vmap_t::value_type(i.first, i.second));
+        i.second->ref();
+    }
+    for (auto& i : old.pending_save) {
+        pending_save.insert(vmap_t::value_type(i.first, i.second));
+        i.second->ref();
+    }
+}
+
+void AbstractMethodMap::copyFullFrom(const AbstractMethodMap& old) {
+    assert(empty());
+    relaxed_match = old.relaxed_match;
+    for (auto& i : old) {
+        std::unique_ptr<AbstractMethod> m(new AbstractMethod(i.second->relaxed_match));
+        m->copyFullFrom(*i.second);
+        insert(amap_t::value_type(i.first, m.get()));
+        m.release();
+    }
+}
+
 static bool method_contract_satisfied(const MethodVariantBase* required, const MethodVariantBase* candidate) {
     // With %broken-varargs an abstract user method without an ellipsis is marked as accepting extra
     // arguments implicitly. Preserve that mode's exact match on the declared ellipsis.
@@ -1504,7 +1529,7 @@ int AbstractMethod::parseCommit() {
     declarations, or not: a class's own variant implements the abstract variants of every parent class, also when
     another parent class declares an overload that the class's own method does not implement (qore#7330).
 */
-void AbstractMethod::parseMergeBase(AbstractMethod& m, MethodFunctionBase* f, bool committed) {
+void AbstractMethod::parseMergeBase(const AbstractMethod& m, MethodFunctionBase* f, bool committed) {
     //printd(5, "AbstractMethod::parseMergeBase(m: %p, f: %p %s::%s) this: %p m.pending_save: %d m.vlist: %d\n", &m,
     //    f, f ? f->getClassName() : "n/a", f ? f->getName() : "n/a", this, !m.pending_save.empty(),
     //    !m.vlist.empty());
@@ -1568,8 +1593,10 @@ void AbstractMethod::parseMergeBase(AbstractMethod& m, MethodFunctionBase* f, bo
         }
         //printd(5, "AbstractMethod::parseMergeBase(m: %p, f: %p %s::%s) this: %p adding to vlist from parent: "
         //    '%s'\n", &m, f, f ? f->getClassName() : "n/a", f ? f->getName() : "n/a", this, sig);
-        i.second->ref();
+        // the reference is taken once the variant is inserted: an insertion that fails (std::bad_alloc) leaves the
+        // reference count unchanged
         vlist.insert(vmap_t::value_type(sig, i.second));
+        i.second->ref();
     }
 }
 
@@ -1975,7 +2002,10 @@ static bool parent_has_pending_abstract_variant(const BCList& scl, const std::st
         if (!n->sclass) {
             continue;
         }
-        const AbstractMethodMap& pahm = qore_class_private::get(*n->sclass)->ahm;
+        const qore_class_private& p = *qore_class_private::get(*n->sclass);
+        // the map of a parent class whose data are not final can be completed by another thread (qore#7702)
+        qore_class_private::AbstractReadGuard g(p);
+        const AbstractMethodMap& pahm = p.ahm;
         amap_t::const_iterator i = pahm.find(name);
         if (i != pahm.end() && i->second->vlist.find(sig) != i->second->vlist.end()) {
             return true;
@@ -2129,6 +2159,9 @@ static QoreMethod* new_resolution_method(qore_class_private& qc, const char* nam
 unsigned AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
     //printd(5, "AbstractMethodMap::runtimeInit() this: %p cname: %s scl: %p ae: %d\n", this, qc.name.c_str(), scl,
     //    empty());
+    // the methods of a published class and their inheritance lists are read without a lock: it is resolved in a copy of
+    // its map of abstract methods (qore_class_private::stagedResolveAbstract(), qore#7702)
+    assert(!qc.isReachable());
     // the methods that the parent classes created by resolving abstract methods are in the inheritance lists of the
     // class's methods (qore#7307); setting abstract_method_created changes the resolutions of the subclasses, which
     // check it in all their ancestors (qore#7993)
@@ -2477,7 +2510,6 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         name(new_name ? new_name : old.name.c_str()),
         path(old.path),
         decl_ns(ns),
-        ahm(old.ahm),
         constlist(old.constlist, 0, this),    // committed constants
         member_write_gate(old.member_write_gate),
         member_write_gate_classid(old.member_write_gate_classid),
@@ -2830,6 +2862,14 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
     // the completion of the class publishes its new members before it marks its data final, so a class seen final
     // here has its complete members
     bool old_data_partial = !old.dataFinal();
+    // the abstract methods of a class whose data are final are complete, and are not written any more; those of a
+    // class whose data are not final are taken by relinkCopiedData(), under the lock under which they are completed,
+    // with the parent classes whose abstract methods the class has not merged yet (qore#7702)
+    ahm.relaxed_match = old.ahm.relaxed_match;
+    if (!old_data_partial) {
+        AbstractMethodMap tmp(old.ahm);
+        ahm.swap(tmp);
+    }
     // and the flag of members with accessors, which the completion sets before it publishes the members: read again
     // after the data of the class were seen final, as the one copied in the initializer list can be older
     // (the flag copied in the initializer list is marked in member_accessor_check here too)
@@ -3971,6 +4011,15 @@ void qore_class_private::mergeAbstract() {
     for (auto& i : *scl) {
         if ((*i).sclass) {
             qore_class_private* cls = (*i).sclass->priv;
+            // a builtin class merges the abstract methods of a builtin parent class whose data are not final (it is
+            // still getting base classes or methods) once they are (completeBuiltinData()): the parent class is not
+            // initialized early, and what it has now is neither complete nor resolved (qore#7702)
+            if (sys && cls->sys && !cls->dataFinal()) {
+                if (std::find(abstract_deferred.begin(), abstract_deferred.end(), cls) == abstract_deferred.end()) {
+                    abstract_deferred.push_back(cls);
+                }
+                continue;
+            }
             if (!cls->initialized) {
                 if (cls->sys) {
                     cls->initializeBuiltin();
@@ -3979,36 +4028,51 @@ void qore_class_private::mergeAbstract() {
                 }
             }
             assert(cls->initialized);
+            // the map of a builtin parent class whose data are not final can be completed by another thread while a
+            // class that is not builtin merges it (qore#7702)
+            AbstractMethodMap copy;
+            mergeAbstractFrom(abstractMergeSource(*cls, copy), ahm);
+        }
+    }
+}
 
-            // called during class initialization to copy committed abstract variants to our variant lists
-            AbstractMethodMap& mm = cls->ahm;
-            //printd(5, "qore_class_private::initializeIntern() this: %p '%s' parent: %p '%s' mm empty: %d\n", this, name.c_str(), (*i).sclass, (*i).sclass->getName(), (int)mm.empty());
-            for (auto& j : mm) {
-                // skip if vlists are empty
-                if (j.second->vlist.empty()) {
-                    //printd(5, "qore_class_private::initializeIntern() this: %p '%s' skipping %s::%s(): vlist empty\n", this, name.c_str(), (*i).sclass->getName(), j.first.c_str());
-                    continue;
-                }
-                // see if there are pending normal variants...
-                hm_method_t::iterator mi = hm.find(j.first);
-                MethodFunctionBase* f = mi == hm.end() ? nullptr : qore_method_private::get(*mi->second)->getFunction();
-                amap_t::iterator vi = ahm.find(j.first);
-                if (vi != ahm.end()) {
-                    // the class's own variants implement the variants of every parent class (qore#7330)
-                    vi->second->parseMergeBase(*(j.second), f, true);
-                    continue;
-                }
-                // now we import the abstract method to our class
-                std::unique_ptr<AbstractMethod> m(new AbstractMethod(ahm.relaxed_match));
+const AbstractMethodMap& qore_class_private::abstractMergeSource(const qore_class_private& p,
+        AbstractMethodMap& copy) {
+    if (p.dataFinal()) {
+        return p.ahm;
+    }
+    AbstractReadGuard g(p);
+    copy.copyFullFrom(p.ahm);
+    return copy;
+}
 
-                // merge committed parent abstract variants with any pending local variants
-                m->parseMergeBase((*j.second), f, true);
-                if (!m->empty()) {
-                    ahm.insert(amap_t::value_type(j.first, m.release()));
-                    //printd(5, "qore_class_private::initializeIntern() this: %p '%s' insert abstract method variant "
-                    //    "%s::%s()\n", this, name.c_str(), (*i).sclass->getName(), j.first.c_str());
-                }
-            }
+void qore_class_private::mergeAbstractFrom(const AbstractMethodMap& mm, AbstractMethodMap& target) const {
+    // called during class initialization to copy committed abstract variants to our variant lists, and by the
+    // completion of the abstract methods of a builtin class (qore#7702), which merges into a map of its own
+    //printd(5, "qore_class_private::mergeAbstractFrom() this: %p '%s' mm empty: %d\n", this, name.c_str(),
+    //    (int)mm.empty());
+    for (auto& j : mm) {
+        // skip if vlists are empty
+        if (j.second->vlist.empty()) {
+            continue;
+        }
+        // see if there are pending normal variants...
+        hm_method_t::const_iterator mi = hm.find(j.first);
+        MethodFunctionBase* f = mi == hm.end() ? nullptr : qore_method_private::get(*mi->second)->getFunction();
+        amap_t::iterator vi = target.find(j.first);
+        if (vi != target.end()) {
+            // the class's own variants implement the variants of every parent class (qore#7330)
+            vi->second->parseMergeBase(*(j.second), f, true);
+            continue;
+        }
+        // now we import the abstract method to our class
+        std::unique_ptr<AbstractMethod> m(new AbstractMethod(target.relaxed_match));
+
+        // merge committed parent abstract variants with any pending local variants
+        m->parseMergeBase((*j.second), f, true);
+        if (!m->empty()) {
+            target.insert(amap_t::value_type(j.first, m.get()));
+            m.release();
         }
     }
 }
@@ -4020,9 +4084,11 @@ void qore_class_private::finalizeBuiltin(const char* nspath) {
         return;
     }
     builtin_finalized = true;
+    // initialized before it is closed: a builtin parent class is initialized by a subclass only once it is closed
+    // (BCNode::initializeBuiltin(), qore#7702)
+    initializeBuiltin();
     // all of the class's base classes have been added: the class is published by the caller (qore#7614)
     closeBuiltinAncestry();
-    initializeBuiltin();
     initializeMembers();
     // issue #5554: make the member initialization list, as parseCommit() does for a parsed class and the copy
     // constructor for a copied builtin class; a class created at runtime by a module and registered here is not
@@ -4053,9 +4119,29 @@ void qore_class_private::finalizeBuiltin(const char* nspath) {
     // the class is published by the caller: its members are read without a lock from now on (#6272); members that can
     // be built again with those of later ancestors have internal entries from the start (qore#7701)
     members.freeze(data_partial);
-    // the members that the class did not get from parent classes that are not complete yet are added when they are;
-    // the members of its registered subclasses are completed if this class completes them (qore#7701)
+    // a class that QoreClass::runtimeResolveAbstractMethods() resolved before it or its ancestors changed (a method
+    // added, its relaxed matching set) is resolved again now, before its registered subclasses are completed with its
+    // map of abstract methods below, and while the registry still links it to them: a class that a published subclass
+    // reaches (also through a class that it was added to after the subclass was published: subclass_shared, see
+    // markBaseClassShared()) is resolved in a copy of its map, without a change to its methods; any other class is
+    // resolved completely, as it is not published yet (qore#7702).  A class that still merges the abstract methods of
+    // parent classes (abstract_deferred) is resolved by its completion instead, which is made before its subclasses
+    // are completed, now or when those parent classes are complete (completeBuiltinData())
+    if (abstract_deferred.empty() && runtimeAbstractResolved()
+            && abstract_resolved_gen.load(std::memory_order_acquire) != abstractGenerationSum()) {
+        cls->runtimeResolveAbstractMethods();
+    }
+    // the members and abstract methods that the class did not get from parent classes that are not complete yet are
+    // added when they are; the data of its registered subclasses are completed if this class completes them
+    // (qore#7701, qore#7702)
     finalizeBuiltinData();
+    // a completion of the class itself above (its parent classes were complete) incremented its generation: it is
+    // resolved again as above, so that it is recorded with its final generation; a class that a published subclass
+    // reaches is still resolved in a copy of its map (subclass_shared)
+    if (runtimeAbstractResolved()
+            && abstract_resolved_gen.load(std::memory_order_acquire) != abstractGenerationSum()) {
+        cls->runtimeResolveAbstractMethods();
+    }
 }
 
 void qore_class_private::initializeBuiltin() {
@@ -4080,7 +4166,9 @@ void qore_class_private::generateBuiltinSignature(const char* nspath) {
     if (scl) {
         for (auto& i : *scl) {
             assert((*i).sclass);
-            assert((*i).sclass->priv->initialized);
+            // a builtin parent class that is still getting base classes is initialized when it is closed (qore#7702)
+            assert((*i).sclass->priv->initialized
+                || !(*i).sclass->priv->ancestry_closed.load(std::memory_order_relaxed));
             do_sig(csig, *i);
         }
     }
@@ -4680,7 +4768,10 @@ QORE_INTERN_ALWAYS_INLINE QoreObject* qore_class_private::execConstructorImpl(Le
     }
 
 #ifdef DEBUG
-    if (!allow_abstract) {
+    // the abstract methods of a published builtin class whose data are not final can change under the lock of the
+    // registry of the data until they are (qore#7702): they are checked once they are final, which is when they
+    // cannot change, so this check reads them without the lock
+    if (!allow_abstract && dataFinal()) {
         // instantiation checks have to be made at parse time
         for (auto& i : ahm) {
             printd(0, "qore_class_private::execConstructor() %s::constructor() abstract error '%s':\n",
@@ -5294,6 +5385,55 @@ int BCANode::parseInit(BCList* bcl, const char* classname) {
     return err;
 }
 
+BCNode::BCNode(const BCNode &old) : loc(old.loc), type_info(old.type_info), sclass(old.sclass),
+        access(old.access), is_virtual(old.is_virtual),
+        parameterized_parent_registered(old.parameterized_parent_registered), parent_only(old.parent_only) {
+    assert(!old.cname);
+    assert(!old.cstr);
+    assert(!old.parsed_type);
+    assert(old.sclass);
+    if (old.held_ref.load(std::memory_order_acquire)) {
+        qore_class_private::refClass(*sclass);
+        held_ref.store(true, std::memory_order_relaxed);
+    }
+}
+
+BCNode::~BCNode() {
+    delete cname;
+    if (cstr) {
+        free(cstr);
+    }
+    delete parsed_type;
+    if (held_ref.load(std::memory_order_acquire)) {
+        assert(sclass);
+        qore_release_base_class(sclass);
+    }
+}
+
+void BCNode::holdUnreferencedClass(const QoreClass* cls) {
+    if (held_ref.load(std::memory_order_acquire) || !sclass
+            || qore_class_private::get(*cls)->referencesAncestor(*sclass->priv)) {
+        return;
+    }
+    // the thread that initializes the class and the thread that completes a parent class can both get here for the
+    // node: one reference is taken
+    bool expected = false;
+    if (held_ref.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+        qore_class_private::refClass(*sclass);
+    }
+}
+
+void BCNode::resolveCopy(std::vector<QoreClass*>& released) {
+    QoreClass* old = sclass;
+    assert(old->priv->new_copy);
+    sclass = old->priv->new_copy;
+    if (held_ref.load(std::memory_order_acquire)) {
+        // the caller made room in the vector
+        qore_class_private::refClass(*sclass);
+        released.push_back(old);
+    }
+}
+
 void BCNode::setClassPointer(QoreClass* qc) {
     // normalize to the canonical (primary) class pointer; see the declaration for details
     sclass = qc ? qore_class_private::get(*qc)->cls : nullptr;
@@ -5554,6 +5694,8 @@ int BCNode::initialize(QoreClass* cls) {
     inherit_builtin_member_gates(*cls->priv, *sclass->priv);
     // include all base class domains in this class's domain
     if (!sclass->priv->addBaseClassesToSubclass(cls, is_virtual)) {
+        // the list of ancestors of the class can have another class with the ID of the base class (qore#8504)
+        holdUnreferencedClass(cls);
         cls->priv->domain |= sclass->priv->domain;
         // import all base class member definitions into this class
         //cls->priv->parseImportMembers(*sclass->priv, access);
@@ -5867,7 +6009,10 @@ void BCNode::execConstructors(LexicalSemanticPolicy policy, QoreObject* o, BCEAL
 
 void BCNode::initializeBuiltin() {
     assert(sclass);
-    if (sclass->priv->sys) {
+    // a builtin parent class that is still getting base classes is initialized when it is closed: initializing it now
+    // would merge the abstract methods of the parent classes that it has now only, and its later initialization would
+    // do nothing (qore#7702)
+    if (sclass->priv->sys && sclass->priv->ancestry_closed.load(std::memory_order_acquire)) {
         sclass->priv->initializeBuiltin();
     }
 }
@@ -5875,7 +6020,10 @@ void BCNode::initializeBuiltin() {
 bool BCList::parseResolveAbstract() {
     bool changed = false;
     for (auto& i : *this) {
-        if (i->sclass && i->sclass->priv->parseResolveAbstract()) {
+        // a builtin parent class whose data are not final resolves its abstract methods when it is registered: they
+        // are not complete yet (qore#7702)
+        if (i->sclass && !(i->sclass->priv->sys && !i->sclass->priv->dataFinal())
+                && i->sclass->priv->parseResolveAbstract()) {
             changed = true;
         }
     }
@@ -7227,12 +7375,16 @@ void BCList::parseAddStaticAncestors(QoreMethod* m, AncestorAccessCache* cache) 
 }
 
 void BCList::resolveCopy(std::vector<QoreClass*>& released) {
-    for (auto& i : *this) {
-        assert((*i).sclass->priv->new_copy);
-        (*i).sclass = (*i).sclass->priv->new_copy;
-    }
-
+    // room is made first for the classes released by the list of ancestors and by the nodes that reference their
+    // classes (qore#8504), so that the nodes are repointed without an allocation once the list is
+    size_t held = std::count_if(begin(), end(), [](const BCNode* n) {
+        return n->held_ref.load(std::memory_order_acquire);
+    });
+    released.reserve(released.size() + sml.size() + held);
     sml.resolveCopy(released);
+    for (BCNode* n : *this) {
+        n->resolveCopy(released);
+    }
 }
 
 const QoreClass* BCList::findInSml(const qore_class_private& qc) const {
@@ -8027,6 +8179,7 @@ int QoreClass::numStaticUserMethods() const {
 }
 
 void QoreClass::addBuiltinBaseClass(QoreClass* qc) {
+    qore_class_private::BaseClassSharedMark mark(*priv, *qc->priv);
     priv->linkBaseClass(qc, false, qore_class_private::AncestryLinkMode::ParentOnly, new BCNode(&loc_builtin, qc));
 }
 
@@ -8438,7 +8591,8 @@ public:
 #ifdef DEBUG
 //! a test hook called by AncestryRegistry::complete() after the list of ancestors of a subclass is published, with
 //! the lock of the registry held, and by QoreClass::rescanParents() after the parent classes are rescanned (with the
-//! lock held if the class is registered) (qore#7614); see qore_dbg_set_ancestry_publish_hook()
+//! lock held if any class is registered with a parent class whose ancestry is not final) (qore#7614); see
+//! qore_dbg_set_ancestry_publish_hook()
 std::atomic<void (*)(const QoreClass*)> ancestry_publish_hook{nullptr};
 #endif
 }
@@ -8447,7 +8601,13 @@ std::atomic<void (*)(const QoreClass*)> ancestry_publish_hook{nullptr};
 //! sets the test hook called after the list of ancestors of a subclass is published by the completion of the ancestry
 //! of a parent class (qore#7614); debug builds only, looked up by test modules with dlsym()
 /** The hook can be called with the lock of the registry of ancestries held: it must not add base classes, close
-    classes nor destroy classes, but it can wait for other threads that read lists of ancestors
+    classes nor destroy classes, but it can wait for other threads that read lists of ancestors, as long as they do
+    nothing that takes this lock: publishing a class (when the publication reaches a class whose ancestry is not
+    final, qore_class_private::markAncestorsShared()), adding a base class to a class (linkBaseClass()), closing,
+    rescanning or destroying a class, copying an imported class into another Program
+    (qore_class_private::relinkCopiedAncestry()), or any other function of the registry; a hook that waits for such a
+    thread deadlocks.  qore_dbg_ancestry_registry_locked() only tries the lock and never waits for it, so the hook can
+    call it
 */
 extern "C" DLLEXPORT void qore_dbg_set_ancestry_publish_hook(void (*hook)(const QoreClass*)) {
     ancestry_publish_hook.store(hook, std::memory_order_release);
@@ -8516,21 +8676,49 @@ struct AncestryRegistry {
     //! without it by QoreClass::rescanParents() (see qore_class_private::rescanNeedsAncestryLock())
     std::atomic<size_t> link_count{0};
 
-    //! registers \a child as a subclass of \a parent; the lock is held
-    void link(qore_class_private* parent, qore_class_private* child, bool is_virtual) {
+    //! registers \a child as a subclass of \a parent; returns true if it was not registered with it; the lock is held;
+    //! strong exception guarantee
+    bool link(qore_class_private* parent, qore_class_private* child, bool is_virtual) {
         assert(parent != child);
         std::vector<qore_class_private*>& pl = parents[child];
         if (std::find(pl.begin(), pl.end(), parent) != pl.end()) {
-            return;
+            return false;
         }
-        std::vector<AncestryLink>& cl = children[parent];
-        cl.reserve(cl.size() + 1);
-        pl.push_back(parent);
-        cl.push_back({child, is_virtual});
+        // the room is made first, so that the links are added on both sides or not at all; an entry left empty is
+        // removed, so that a class has an entry only if it has links (qore#8487: a class that is dropped has no
+        // registered subclass)
+        try {
+            pl.reserve(pl.size() + 1);
+            std::vector<AncestryLink>& cl = children[parent];
+            cl.reserve(cl.size() + 1);
+            pl.push_back(parent);
+            cl.push_back({child, is_virtual});
+        } catch (...) {
+            if (pl.empty()) {
+                parents.erase(child);
+            }
+            auto ci = children.find(parent);
+            if (ci != children.end() && ci->second.empty()) {
+                children.erase(ci);
+            }
+            throw;
+        }
         link_count.fetch_add(1, std::memory_order_release);
         parent->ancestry_parent.store(true, std::memory_order_release);
         child->ancestry_linked.store(true, std::memory_order_release);
         child->ancestry_final.store(false, std::memory_order_release);
+        return true;
+    }
+
+    //! removes the registration of \a child with \a parent that link() has just added; \a child_final is the
+    //! state of the ancestry of \a child before, which it gets back if it has no other parent class in the
+    //! registry; the lock is held; does not throw
+    void unlink(qore_class_private* parent, qore_class_private* child, bool child_final) noexcept {
+        unlinkParent(child, parent);
+        unlinkChild(parent, child);
+        if (!child->ancestry_linked.load(std::memory_order_relaxed)) {
+            child->ancestry_final.store(child_final, std::memory_order_release);
+        }
     }
 
     //! removes \a parent from the parent classes of \a child; returns true if \a child has none left; the lock is held
@@ -8622,6 +8810,9 @@ struct AncestryRegistry {
                     }
                     l.cls->spans_programs_cache.store(0, std::memory_order_relaxed);
 #ifdef DEBUG
+                    // called with the lock of the registry of ancestries held: a hook that waits for another
+                    // thread deadlocks if that thread takes this lock, for example if it publishes, links, closes or
+                    // destroys a class (see qore_dbg_set_ancestry_publish_hook() for the full list)
                     if (void (*hook)(const QoreClass*) = ancestry_publish_hook.load(std::memory_order_acquire)) {
                         hook(l.cls->cls);
                     }
@@ -9217,6 +9408,14 @@ int qore_class_private::rebuildAncestors(std::vector<QoreClass*>& released) {
             }
         }
         scl->sml.replace(tmp, released);
+        // the new list can keep another class for the ID of the class of a node than the replaced one, whose
+        // references are released by the caller afterwards (qore#8504); does not throw
+        for (BCNode* n : *scl) {
+            n->holdUnreferencedClass(cls);
+            // the node of a builtin class names a class of its list (linkBaseClass()): the rebuild adds the classes
+            // in the order of the nodes, and so keeps the class of each ID that the replaced list kept
+            assert(!sys || !n->sclass || referencesAncestor(*n->sclass->priv));
+        }
     } catch (...) {
         try {
             discard();
@@ -9267,40 +9466,105 @@ int qore_class_private::linkBaseClass(QoreClass* qc, bool virt, AncestryLinkMode
         if (!scl) {
             scl = new BCList;
         }
+        // the node is added once the base class is, without an allocation that could fail then
+        scl->reserve(scl->size() + 1);
+    }
+    assert(scl);
+
+    // the class is registered with the parent class before the base class is added, so that the registration cannot
+    // fail after the base class is added; the registration is removed again if the class does not reference the parent
+    // class afterwards (qore#8504): the subclass is dropped from the registry when it is released (qore#8487), and only
+    // its reference keeps the parent class until then
+    AncestryRegistry* r = nullptr;
+    bool was_final = ancestry_final.load(std::memory_order_relaxed);
+    if (reg && ancestry_registry().link(parent, this, virt)) {
+        r = &ancestry_registry();
+    }
+    int rc = 0;
+    try {
+        switch (mode) {
+            case AncestryLinkMode::Builtin:
+                // a base class that has this class among its ancestors (a circular hierarchy) is refused with a
+                // parse error, as it is for a user class (BCNode::initializeHierarchy()) (qore#8504)
+                if (parent->scl && parent->scl->valid
+                        && parent->scl->addBaseClassesToSubclassIntern(qc, cls, virt, nullptr, capp)) {
+                    rc = -1;
+                } else {
+                    rc = scl->sml.add(cls, qc, virt, capp);
+                }
+                break;
+
+            case AncestryLinkMode::ParentOnly:
+                rc = scl->sml.add(cls, qc, false, capp);
+                break;
+
+            case AncestryLinkMode::Parse:
+                if (parent->scl && parent->scl->addBaseClassesToSubclassIntern(qc, cls, virt, nullptr, capp)) {
+                    rc = -1;
+                } else {
+                    rc = scl->sml.add(cls, qc, virt, capp);
+                }
+                break;
+        }
+    } catch (...) {
+        if (r) {
+            r->unlink(parent, this, was_final);
+        }
+        throw;
+    }
+    // the list keeps one class for each class ID: an import copy and the class that it is a copy of have one ID, and
+    // the list has the parent class only if it has no class with the ID yet
+    bool refs = !rc && (r || node) && referencesAncestor(*parent);
+    if (r && !refs) {
+        r->unlink(parent, this, was_final);
+    }
+    // the node of a base class that is refused is not added; the node of a base class that the list does not have
+    // (deduplicated by its class ID) does not reference its class, which the list does not keep:
+    // - the node of a builtin class names the class that the list has with the ID instead: the members, the abstract
+    //   methods and the registry of data of a builtin class are taken from the classes of its nodes
+    //   (BCNode::initializeMembers(), mergeAbstract(), finalizeBuiltinData()), which must be those of its list
+    // - the node of a user class (the AOT loader adds the base classes of user classes here) keeps naming its class
+    //   and references it, as the node of a parsed class does (BCNode::holdUnreferencedClass()): the signature of a
+    //   class is made from the names of the classes of its nodes (do_sig()), and the AOT loader has it made again for
+    //   each class with base classes (has_sig_changes), so a node repointed to the copy (or to the class) of another
+    //   name would give the loaded class another signature than the same class has when parsed, and the classes would
+    //   not be compatible across Programs; the batch order of the AOT loader (getBatchClassOrder()) and
+    //   rebuildBaseClassSmlOf() read the classes of the nodes too
+    // does not throw
+    if (node && !rc) {
+        if (!refs && sys) {
+            const QoreClass* held = scl->sml.getClass(parent->classID);
+            assert(held);
+            node->setClassPointer(const_cast<QoreClass*>(held));
+        }
         scl->push_back(node);
         node_holder.release();
-    }
-    if (reg) {
-        ancestry_registry().link(parent, this, virt);
-    }
-
-    assert(scl);
-    int rc = 0;
-    switch (mode) {
-        case AncestryLinkMode::Builtin:
-            if (parent->scl && parent->scl->valid) {
-                parent->scl->addBaseClassesToSubclassIntern(qc, cls, virt, nullptr, capp);
-            }
-            scl->sml.add(cls, qc, virt, capp);
-            break;
-
-        case AncestryLinkMode::ParentOnly:
-            scl->sml.add(cls, qc, false, capp);
-            break;
-
-        case AncestryLinkMode::Parse:
-            if (parent->scl && parent->scl->addBaseClassesToSubclassIntern(qc, cls, virt, nullptr, capp)) {
-                rc = -1;
-            } else {
-                rc = scl->sml.add(cls, qc, virt, capp);
-            }
-            break;
+        if (!refs && !sys) {
+            node->holdUnreferencedClass(cls);
+        }
     }
     if (al.owns_lock()) {
         al.unlock();
         cap.report();
     }
     return rc;
+}
+
+bool qore_class_private::referencesAncestor(const qore_class_private& p) const {
+    if (!scl) {
+        return false;
+    }
+    // the list has one entry for each class ID; it is searched from its end, where a base class is, after its own
+    // ancestors, so that the check of a class of a deep hierarchy does not take time that grows with its depth
+    // (issue #6106); it is scanned, not looked up in the index of the list by ID (BCSMList::useIndex()), which is not
+    // safe for the readers that hold no lock (BCNode::initialize()); the scan finds the only entry of the ID
+    BCSMList::View v = scl->sml.view();
+    for (auto i = v.rbegin(), e = v.rend(); i != e; ++i) {
+        if (i->first->getID() == p.classID) {
+            return i->first->priv == &p;
+        }
+    }
+    return false;
 }
 
 void qore_class_private::closeBuiltinAncestry() {
@@ -9331,12 +9595,15 @@ void qore_class_private::dropAncestryLinks() {
     }
     AncestryRegistry& r = ancestry_registry();
     std::lock_guard<std::mutex> al(r.lck);
-    // the subclasses keep the ancestors that they have; no subclass is completed here: a registered subclass holds a
-    // reference to the private data of this class in its list of ancestors, so the private data is destroyed only
-    // after the subclasses, and the class object is only deleted with the private data still referenced if it is
-    // deleted directly (not released), when the subclasses keep the ancestors that they have, as when the class is
-    // never closed: a subclass stays registered with its other parent classes or, if this was the last one, is left
-    // not final (see QoreClass::initializeBuiltin())
+    // the class has no registered subclass (qore#8487): a registered subclass references every ancestor through its
+    // list of ancestors (BCSMList::append()), so the private data of a parent class is never released while one is
+    // registered (the class is dropped when it is released for the last time, or retired, or when its class object is
+    // deleted), and a builtin class must never be deleted directly while it is referenced: its subclasses would keep
+    // pointers to the deleted class object.  A subclass left registered with a parent class that is never complete
+    // keeps the ancestors that it has (see QoreClass::initializeBuiltin()).  The subclasses are only unlinked here,
+    // in case the rule is broken in a release build, without being completed (they cannot be: their hierarchy leads
+    // through the class)
+    assert(r.children.find(this) == r.children.end());
     auto i = r.children.find(this);
     if (i != r.children.end()) {
         std::vector<AncestryLink> cl = std::move(i->second);
@@ -9375,7 +9642,9 @@ void qore_class_private::relinkCopiedAncestry(const qore_class_private& old) {
                         continue;
                     }
                     qore_class_private* p = n->sclass->priv;
-                    if (p != this && !p->ancestry_final.load(std::memory_order_relaxed)) {
+                    // only a parent class that the copy references (qore#8504): the node of a user class can name a
+                    // class whose ID the list has with another class
+                    if (p != this && !p->ancestry_final.load(std::memory_order_relaxed) && referencesAncestor(*p)) {
                         r.link(p, this, n->is_virtual);
                         linked = true;
                         QORE_CLASS_COPY_FAULT_POINT();
@@ -9523,6 +9792,16 @@ struct DataRegistry {
             if (i == children.end()) {
                 continue;
             }
+            // the links to the subclasses are dropped below: whether a published subclass reaches the methods of the
+            // class and of its ancestors (also those that the class got after the subclass was published) is kept,
+            // for their later resolutions (qore_class_private::methodsShared()); the walk can fail (std::bad_alloc)
+            // before the flags are set, which leaves the subclasses registered.  It is made once for each class with
+            // registered subclasses, when its data are complete: a chain of n open classes costs O(n^2) once (the
+            // marking of the ancestors stops at the classes marked already)
+            if (x->methodsShared()) {
+                x->setSubclassShared();
+                x->markAncestorsShared();
+            }
             std::vector<qore_class_private*>& cl = i->second;
             while (!cl.empty()) {
                 qore_class_private* c = cl.back();
@@ -9550,6 +9829,49 @@ DataRegistry& data_registry() {
     return *r;
 }
 
+//! a child of fork() gets the lock of the registry free: it is taken when a class is published or completed, and
+//! its holders take the lock of the member additions (QFLR_CLASS_MEMBER_ADD) and leaf locks (qore#7702); never
+//! destroyed, like the registry whose lock it handles (qore#8450)
+static QoreNeverDestroyed<QoreForkStdMutex> data_registry_fork_handler(data_registry().lck,
+    QFLR_CLASS_DATA_REGISTRY, "class_data_registry");
+
+//! the number of the locks of the registry of the data that the thread holds (0 or 1; qore#7702): a reader of the
+//! abstract methods of a class whose data are not final (qore_class_private::AbstractReadGuard) does not take the
+//! lock again in a thread that holds it (a completion, a resolution)
+thread_local unsigned data_registry_held = 0;
+
+//! records that the thread holds the lock of the registry of the data while it exists; made once the lock is taken
+class DataRegistryHeldMark {
+public:
+    DataRegistryHeldMark() {
+        assert(!data_registry_held);
+        ++data_registry_held;
+    }
+
+    ~DataRegistryHeldMark() {
+        assert(data_registry_held == 1);
+        --data_registry_held;
+    }
+
+    DataRegistryHeldMark(const DataRegistryHeldMark&) = delete;
+    DataRegistryHeldMark& operator=(const DataRegistryHeldMark&) = delete;
+};
+
+//! holds the lock of the registry of the data while it exists, and records it for the thread
+class DataRegistryLock {
+public:
+    explicit DataRegistryLock(DataRegistry& r) : l(r.lck) {
+    }
+
+    DataRegistryLock(const DataRegistryLock&) = delete;
+    DataRegistryLock& operator=(const DataRegistryLock&) = delete;
+
+private:
+    std::lock_guard<std::mutex> l;
+    //! made after the lock is taken, destroyed before it is released
+    DataRegistryHeldMark held;
+};
+
 #ifdef DEBUG
 //! true while the thread completes the data of classes, with the lock of the registry of the data held: no class may
 //! be destroyed then, as its destruction takes that lock
@@ -9558,6 +9880,28 @@ thread_local bool data_completion_active = false;
 //! a test hook called by qore_class_private::completeBuiltinData() after the members of a class are published, with
 //! the lock of the registry of the data held (qore#7701); see qore_dbg_set_member_publish_hook()
 std::atomic<void (*)(const QoreClass*)> member_publish_hook{nullptr};
+
+//! a test hook of the completion of the abstract methods of a published class (qore#7702), called with the class and a
+//! phase: 0 when the copy of its map is complete and 1 when it has replaced the map (both with the lock of the
+//! registry of the data held, before the data of the class are final), 2 when a reader of the map of a class whose
+//! data are not final is about to take the lock (with no lock of the registry held), 3 when a thread that marks the
+//! class reachable is about to wait for the lock (qore_class_private::markReachable(), with no lock of the registry
+//! held); see qore_dbg_set_abstract_complete_hook()
+std::atomic<void (*)(const QoreClass*, int)> abstract_complete_hook{nullptr};
+
+//! the number of the abstract variants that a staged resolution found implemented by a parent class but not reached
+//! by a call of the class (qore#7702, case 4)
+std::atomic<int64> abstract_staged_unreached{0};
+
+//! the number of the staged resolutions of a published class whose data are final that resolved variants and left
+//! its map unchanged (qore#7702)
+std::atomic<int64> abstract_staged_refused{0};
+
+void qore_class_abstract_complete_test_hook(const QoreClass* qc, int phase) {
+    if (void (*hook)(const QoreClass*, int) = abstract_complete_hook.load(std::memory_order_acquire)) {
+        hook(qc, phase);
+    }
+}
 
 //! a test hook called by qore_class_private::runtimeGetContextStorageMembers() after the list is built and before it
 //! is cached (qore#7701); see qore_dbg_set_context_storage_hook()
@@ -9604,6 +9948,35 @@ void add_owned_member(QoreMemberMap& map, const char* name, QoreMemberInfo* info
 */
 extern "C" DLLEXPORT void qore_dbg_set_member_publish_hook(void (*hook)(const QoreClass*)) {
     member_publish_hook.store(hook, std::memory_order_release);
+}
+
+//! sets the test hook of the completion of the abstract methods of a published class (qore#7702); debug builds only,
+//! looked up by test modules with dlsym()
+/** In phases 0 and 1 the hook is called with the lock of the registry of the data held: it must not register,
+    complete, copy nor destroy classes, nor resolve abstract methods, nor read the abstract methods of a class whose
+    data are not final, but it can wait for other threads that read them (which call it in phase 2, with no lock of
+    the registry held, before they wait for the lock) or that mark a class reachable (phase 3, likewise)
+*/
+extern "C" DLLEXPORT void qore_dbg_set_abstract_complete_hook(void (*hook)(const QoreClass*, int)) {
+    abstract_complete_hook.store(hook, std::memory_order_release);
+}
+
+//! returns the counters of the staged resolutions of the abstract methods of published classes (qore#7702): the number
+//! of the variants implemented by a parent class that a call of the class does not reach, and the number of the
+//! resolutions of a class whose data are final that left its map unchanged; debug builds only, for tests (see dlsym())
+extern "C" DLLEXPORT void qore_dbg_abstract_staged_counters(int64* unreached, int64* refused) {
+    *unreached = abstract_staged_unreached.load(std::memory_order_relaxed);
+    *refused = abstract_staged_refused.load(std::memory_order_relaxed);
+}
+
+//! returns the number of the entries of the inheritance list of the method \a mname of \a qc (the method itself
+//! included), or -1 if the class has no such method (qore#7702); debug builds only, for tests (see dlsym())
+extern "C" DLLEXPORT int64 qore_dbg_method_ancestor_count(const QoreClass* qc, const char* mname) {
+    const QoreMethod* m = qore_class_private::get(*qc)->findLocalCommittedMethod(mname);
+    if (!m) {
+        return -1;
+    }
+    return static_cast<int64>(qore_method_private::get(*m)->getFunction()->ancestorCount());
 }
 
 //! sets the test hook called by the lookup of the members that a class context has a storage of in an object of a
@@ -9947,13 +10320,26 @@ extern "C" DLLEXPORT bool qore_dbg_class_data_final(const QoreClass* qc) {
     return qore_class_private::get(*qc)->dataFinal();
 }
 
+//! returns the number of the references to the private data of the class (qore#8487): a parent class released by its
+//! owner keeps those of its subclasses; debug builds only, for tests (see dlsym())
+extern "C" DLLEXPORT int64 qore_dbg_class_ref_count(const QoreClass* qc) {
+    return static_cast<int64>(qore_class_private::get(*qc)->refs.reference_count());
+}
+
+//! returns true if the class has registered subclasses in the registries of ancestries and of data (qore#8487); debug
+//! builds only, for tests (see dlsym())
+extern "C" DLLEXPORT bool qore_dbg_class_has_registered_subclass(const QoreClass* qc) {
+    const qore_class_private* p = qore_class_private::get(*qc);
+    return p->ancestry_parent.load(std::memory_order_acquire) || p->data_parent.load(std::memory_order_acquire);
+}
+
 size_t qore_class_private::dataLinkCount() {
     return data_registry().link_count.load(std::memory_order_acquire);
 }
 
 void qore_class_private::assertNoDataLinks() {
     DataRegistry& r = data_registry();
-    std::lock_guard<std::mutex> al(r.lck);
+    DataRegistryLock al(r);
     for (auto& i : r.children) {
         printd(0, "qore_class_private::assertNoDataLinks() '%s' has %d registered subclass(es)\n",
             i.first->name.c_str(), (int)i.second.size());
@@ -9966,7 +10352,8 @@ void qore_class_private::assertNoDataLinks() {
 void qore_class_private::finalizeBuiltinData() {
     // the class does not depend on a class whose data are not final (a class that is not a QoreBuiltinClass and whose
     // parent classes are complete): nothing is registered, and no subclass is registered with it (it is final)
-    if (data_final.load(std::memory_order_acquire) && !data_parent.load(std::memory_order_acquire) && !data_partial) {
+    if (data_final.load(std::memory_order_acquire) && !data_parent.load(std::memory_order_acquire) && !data_partial
+            && abstract_deferred.empty()) {
         bool parents_final = true;
         if (scl) {
             for (BCNode* n : *scl) {
@@ -9981,7 +10368,7 @@ void qore_class_private::finalizeBuiltinData() {
         }
     }
     DataRegistry& r = data_registry();
-    std::lock_guard<std::mutex> al(r.lck);
+    DataRegistryLock al(r);
     bool linked = false;
     if (scl) {
         // the registration is undone if it fails part of the way: the class then keeps the data that it has
@@ -9991,7 +10378,8 @@ void qore_class_private::finalizeBuiltinData() {
                     continue;
                 }
                 qore_class_private* p = n->sclass->priv;
-                if (p != this && !p->data_final.load(std::memory_order_relaxed)) {
+                // only a parent class that the class references, as in the registry of ancestries (qore#8504)
+                if (p != this && !p->data_final.load(std::memory_order_relaxed) && referencesAncestor(*p)) {
                     r.link(p, this);
                     linked = true;
                 }
@@ -10004,9 +10392,12 @@ void qore_class_private::finalizeBuiltinData() {
     if (linked) {
         return;
     }
-    // the parent classes are complete: if one of them was not when the class took its members, the class is completed
-    // now
-    if (data_partial) {
+    // the parent classes are complete: if one of them was not when the class took its data, the class is completed now,
+    // with its data not final until r.complete() makes them final; a QoreBuiltinClass is not final since it was
+    // opened, but a plain QoreClass made a system class here is never opened, and its parent class can be completed
+    // by another thread between the import of its data (initializeBuiltin()) and this point (qore#7701, qore#7702)
+    if (data_partial || !abstract_deferred.empty()) {
+        setDataFinal(false);
         completeBuiltinData();
     }
     r.complete(this);
@@ -10025,11 +10416,60 @@ void qore_class_private::completeBuiltinData() {
         ActiveHelper& operator=(const ActiveHelper&) = delete;
     } active;
 #endif
+    // the data of the class are not final while they are completed, and its accessor check says so (setDataFinal()),
+    // so that a reader of its members takes the accessor path until they are final (qore#7701, qore#7702)
+    assert(!dataFinal() && (member_accessor_check.load(std::memory_order_acquire) & MAC_NOT_FINAL));
     // the members imported from a parent class whose data were not final are not complete: the members of the class
     // are built again from its own members and those of its parent classes, as a build from scratch builds them
     if (data_partial) {
         rebuildBuiltinMembers();
         data_partial = false;
+    }
+    if (!abstract_deferred.empty()) {
+        // the class has merged nothing from these parent classes yet: their complete abstract methods, with those
+        // that they have resolved, are merged now; merging those of a parent class again could make abstract again a
+        // variant that the class has resolved (qore#7702)
+        // read first: it can fail (std::bad_alloc) with nothing changed
+        bool shared = methodsShared();
+        std::vector<qore_class_private*> deferred;
+        deferred.swap(abstract_deferred);
+        if (shared) {
+            // a published class (qore#6422), or one that a published subclass reaches: code in other threads looks up
+            // and calls its methods without a lock, so only its map of abstract methods is changed, as a whole:
+            // completed in a copy that replaces it
+            try {
+                completeAbstractStaged(deferred);
+            } catch (...) {
+                // nothing was changed: the merges are made by a later completion
+                abstract_deferred.swap(deferred);
+                throw;
+            }
+        } else {
+            try {
+                for (qore_class_private* p : deferred) {
+                    assert(p->dataFinal());
+                    assert(p->initialized);
+                    mergeAbstractFrom(p->ahm, ahm);
+                }
+            } catch (...) {
+                // the merges are made again by a later completion
+                abstract_deferred.swap(deferred);
+                throw;
+            }
+            // resolved again as the class resolved them: with QoreClass::runtimeResolveAbstractMethods() (the jni
+            // module: a recorded resolution generation), or as finalizeBuiltin() does
+            if (scl) {
+                if (runtimeAbstractResolved()) {
+                    ahm.runtimeInit(*this, scl);
+                } else {
+                    resolveAbstractIntern();
+                }
+            }
+        }
+        // the abstract variants merged are an input of the resolution of the class (qore#7993): its generation is
+        // incremented, so that the sum that a resolution by QoreClass::runtimeResolveAbstractMethods() recorded
+        // before no longer matches, for the class and its subclasses
+        bumpAbstractGeneration();
     }
 #ifdef DEBUG
     if (void (*hook)(const QoreClass*) = member_publish_hook.load(std::memory_order_acquire)) {
@@ -10037,6 +10477,239 @@ void qore_class_private::completeBuiltinData() {
     }
 #endif
 }
+
+bool qore_class_private::methodsShared() const {
+    assert(data_registry_held);
+    if (isReachable() || subclass_shared.load(std::memory_order_relaxed)) {
+        return true;
+    }
+    DataRegistry& r = data_registry();
+    if (r.children.empty()) {
+        return false;
+    }
+    // the registered subclasses, transitively: each is searched once, also in a hierarchy with a diamond
+    std::vector<qore_class_private*> work;
+    std::unordered_set<const qore_class_private*> seen;
+    work.push_back(const_cast<qore_class_private*>(this));
+    while (!work.empty()) {
+        qore_class_private* x = work.back();
+        work.pop_back();
+        auto i = r.children.find(x);
+        if (i == r.children.end()) {
+            continue;
+        }
+        for (qore_class_private* c : i->second) {
+            if (!seen.insert(c).second) {
+                continue;
+            }
+            if (c->isReachable() || c->subclass_shared.load(std::memory_order_relaxed)) {
+                return true;
+            }
+            work.push_back(c);
+        }
+    }
+    return false;
+}
+
+void qore_class_private::completeAbstractStaged(const std::vector<qore_class_private*>& deferred) {
+    assert(data_registry_held);
+    assert(!dataFinal());
+    // the copy of the map, merged and resolved without a change to the class
+    AbstractMethodMap staging;
+    staging.copyFullFrom(ahm);
+    for (qore_class_private* p : deferred) {
+        assert(p->dataFinal());
+        assert(p->initialized);
+        mergeAbstractFrom(p->ahm, staging);
+    }
+    if (scl) {
+        StagedResolution sr = stagedResolveAbstract(staging);
+        if (sr.unreached) {
+            printd(1, "qore_class_private::completeAbstractStaged() '%s': %u abstract variant(s) implemented by a "
+                "parent class that a call of the class does not reach stay pending (qore#7702)\n", name.c_str(),
+                sr.unreached);
+        }
+    }
+#ifdef DEBUG
+    qore_class_abstract_complete_test_hook(cls, 0);
+#endif
+    // no allocation from here on: the readers of the map hold the lock, as the data of the class are not final; the
+    // replaced map is freed with the lock held, when the copy is destroyed
+    ahm.swap(staging);
+#ifdef DEBUG
+    qore_class_abstract_complete_test_hook(cls, 1);
+#endif
+}
+
+void qore_class_private::resolveAbstractStaged() {
+    assert(data_registry_held);
+    if (!scl) {
+        return;
+    }
+    AbstractMethodMap staging;
+    staging.copyFullFrom(ahm);
+#ifdef DEBUG
+    // inside the resolution, with the lock held (see qore_dbg_set_abstract_resolve_hook())
+    qore_class_abstract_resolve_test_hook(cls, 1);
+#endif
+    StagedResolution sr = stagedResolveAbstract(staging);
+    if (!sr.resolved) {
+        // nothing changed: the map is not written
+        return;
+    }
+    if (dataFinal()) {
+        // the map of a class whose data are final is read without the lock (AbstractReadGuard): it is not replaced;
+        // only a change of an ancestor made after the class was published (a method added to a published class)
+        // leads here
+        printd(1, "qore_class_private::resolveAbstractStaged() '%s': %u abstract variant(s) implemented after the "
+            "class was published stay pending (qore#7702)\n", name.c_str(), sr.resolved);
+#ifdef DEBUG
+        abstract_staged_refused.fetch_add(1, std::memory_order_relaxed);
+#endif
+        return;
+    }
+    // the generation of the class is not incremented: no method was created, and the registered subclasses merge the
+    // map replaced here when they are completed (see stagedResolveAbstract())
+    ahm.swap(staging);
+#ifdef DEBUG
+    qore_class_abstract_resolve_write();
+#endif
+}
+
+qore_class_private::StagedResolution qore_class_private::stagedResolveAbstract(AbstractMethodMap& staging) const {
+    StagedResolution rv;
+    for (amap_t::iterator i = staging.begin(), e = staging.end(); i != e;) {
+        AbstractMethod& am = *i->second;
+        const QoreMethod* own = findLocalCommittedMethod(i->first.c_str());
+        const MethodFunctionBase* of = own ? qore_method_private::get(*own)->getFunction() : nullptr;
+        for (vmap_t::iterator vi = am.vlist.begin(), ve = am.vlist.end(); vi != ve;) {
+            MethodVariantBase* av = vi->second;
+            bool resolved = false;
+            // a concrete variant of the class's own method implements it (case 1)
+            if (of) {
+                MethodVariantBase* ov = of->runtimeHasVariantWithSignature(av, staging.relaxed_match);
+                resolved = ov && !ov->isAbstract();
+            }
+            if (!resolved && scl) {
+                // a concrete variant of a parent class implements it, and a call of the class reaches it (case 3);
+                // a call that reaches another method first would need a method of the class created for it, which
+                // is not done for a published class (case 4)
+                ClassAccess va = Public;
+                MethodVariantBase* v = scl->runtimeMatchNonAbstractVariant(i->first, av, staging.relaxed_match, va);
+                if (v) {
+                    // the access that AbstractMethodMap::runtimeInit() gives the variant in the method that it creates
+                    // (qore#7277); a call that reaches the variant through the parent class has the access of the
+                    // variant there and of the path to it: if they differ, only that method would give the variant
+                    // its access, as in case 4
+                    ClassAccess ra = va;
+                    abstract_variant_restrict_access(ra, v, av, *this, i->first.c_str());
+                    ClassAccess path_access = Public;
+                    if (runtimeDispatchReaches(i->first.c_str(), v, path_access)
+                            && ra == (path_access > va ? path_access : va)) {
+                        resolved = true;
+                    } else {
+                        ++rv.unreached;
+#ifdef DEBUG
+                        abstract_staged_unreached.fetch_add(1, std::memory_order_relaxed);
+#endif
+                    }
+                }
+            }
+            if (!resolved) {
+                ++vi;
+                continue;
+            }
+            // the reference of the pending list moves to the saved list, or is released if the saved list has a
+            // variant of the signature already; the insertion is made first, so that a failure leaves it pending
+            if (!am.pending_save.insert(vmap_t::value_type(av->getAbstractSignature(), av)).second) {
+                av->deref();
+            }
+            vi = am.vlist.erase(vi);
+            ++rv.resolved;
+        }
+        // as in AbstractMethodMap::runtimeInit() (issue #2741)
+        if (am.vlist.empty()) {
+            delete i->second;
+            i = staging.erase(i);
+        } else {
+            ++i;
+        }
+    }
+    return rv;
+}
+
+bool qore_class_private::runtimeDispatchReaches(const char* mname, const MethodVariantBase* v,
+        ClassAccess& path_access) const {
+    path_access = Public;
+    const QoreMethod* vm = v->method();
+    if (!vm) {
+        return false;
+    }
+    const QoreFunction* target = qore_method_private::get(*vm)->getFunction();
+    // the method that a call of the name on an object of the class calls: its own, or the first one that the lookup
+    // finds in the parent classes
+    const QoreMethod* m = findLocalCommittedMethod(mname);
+    if (!m && scl) {
+        m = scl->runtimeFindCommittedMethod(mname, path_access, nullptr, false);
+    }
+    if (!m) {
+        return false;
+    }
+    // its variants and those of its inheritance list are those that the call can select; a call from outside the class
+    // skips an entry that is not public (IList::getFunction()): the access of the entry is that of the path as well
+    const MethodFunctionBase* f = qore_method_private::get(*m)->getFunction();
+    if (f == target) {
+        return true;
+    }
+    ClassAccess entry_access = Public;
+    if (!f->findAncestor(target, entry_access)) {
+        return false;
+    }
+    if (entry_access > path_access) {
+        path_access = entry_access;
+    }
+    return true;
+}
+
+int qore_class_private::runtimeCheckInstantiateClassNotFinal(ExceptionSink* xsink) const {
+    // the description is made under the lock, and the exception raised without it
+    QoreStringNode* desc;
+    {
+        AbstractReadGuard g(*this);
+        desc = ahm.checkAbstract(name.c_str());
+    }
+    if (desc) {
+        xsink->raiseException("ABSTRACT-CLASS-ERROR", desc);
+        return -1;
+    }
+    return 0;
+}
+
+bool qore_class_private::AbstractReadGuard::lockRegistry(const qore_class_private& qc) {
+    // a thread that holds the lock (a completion, a resolution) reads the map that it writes itself
+    if (data_registry_held) {
+        return false;
+    }
+#ifdef DEBUG
+    // before a reader takes the lock: no lock of the registry is held (qore_dbg_set_abstract_complete_hook())
+    qore_class_abstract_complete_test_hook(qc.cls, 2);
+#endif
+    data_registry().lck.lock();
+    ++data_registry_held;
+    return true;
+}
+
+void qore_class_private::AbstractReadGuard::unlockRegistry() {
+    assert(data_registry_held == 1);
+    --data_registry_held;
+    data_registry().lck.unlock();
+}
+
+#ifdef DEBUG
+bool qore_data_registry_lock_held() {
+    return data_registry_held != 0;
+}
+#endif
 void qore_class_private::rebuildBuiltinMembers() {
     // the members are built in a map of their own, which readers do not see, and published as a whole
     QoreMemberMap staging;
@@ -10088,14 +10761,21 @@ void qore_class_private::dropDataLinks() {
     // a class is never released while the data of classes are completed (see DataRegistry)
     assert(!data_completion_active);
     DataRegistry& r = data_registry();
-    std::lock_guard<std::mutex> al(r.lck);
-    // the subclasses keep the data that they have, as for the ancestry (see dropAncestryLinks())
+    DataRegistryLock al(r);
+    // the class has no registered subclass, as for the ancestry (see dropAncestryLinks(); qore#8487); if the rule is
+    // broken in a release build, the subclasses keep the data that they have, and neither wait for the class nor merge
+    // its abstract methods later
+    assert(r.children.find(this) == r.children.end());
     auto i = r.children.find(this);
     if (i != r.children.end()) {
         std::vector<qore_class_private*> cl = std::move(i->second);
         r.children.erase(i);
         for (qore_class_private* c : cl) {
             r.unlinkParent(c, this);
+            // nor do they merge its abstract methods later: the list of the parent classes that they have not merged
+            // must not refer to the class (qore#7702)
+            std::vector<qore_class_private*>& d = c->abstract_deferred;
+            d.erase(std::remove(d.begin(), d.end(), this), d.end());
         }
     }
     data_parent.store(false, std::memory_order_release);
@@ -10104,7 +10784,16 @@ void qore_class_private::dropDataLinks() {
 
 void qore_class_private::relinkCopiedData(const qore_class_private& old) {
     DataRegistry& r = data_registry();
-    std::lock_guard<std::mutex> al(r.lck);
+    DataRegistryLock al(r);
+    // the abstract methods of the class and the parent classes whose abstract methods it has not merged yet are taken
+    // together, under the lock under which the class is completed (qore#7702): the copy constructor did not copy the
+    // map of a class whose data were not final, which another thread can complete meanwhile
+    {
+        AbstractMethodMap tmp(old.ahm);
+        std::vector<qore_class_private*> deferred = old.abstract_deferred;
+        ahm.swap(tmp);
+        abstract_deferred.swap(deferred);
+    }
     // the copy took the members of the class when its data were not final (the caller checked it before it copied
     // them); the members are completed as the class's are, also if the class was completed meanwhile: its parent
     // classes are those of the copy (those of the source Program)
@@ -10112,6 +10801,9 @@ void qore_class_private::relinkCopiedData(const qore_class_private& old) {
         return;
     }
     data_partial = true;
+    if (old.runtimeAbstractResolved()) {
+        abstract_resolved_gen.store(CopiedResolvedGeneration, std::memory_order_release);
+    }
     bool linked = false;
     try {
         for (BCNode* n : *scl) {
@@ -10119,7 +10811,8 @@ void qore_class_private::relinkCopiedData(const qore_class_private& old) {
                 continue;
             }
             qore_class_private* p = n->sclass->priv;
-            if (p != this && !p->data_final.load(std::memory_order_relaxed)) {
+            // only a parent class that the copy references, as in the registry of ancestries (qore#8504)
+            if (p != this && !p->data_final.load(std::memory_order_relaxed) && referencesAncestor(*p)) {
                 r.link(p, this);
                 linked = true;
                 QORE_CLASS_COPY_FAULT_POINT();
@@ -10127,8 +10820,12 @@ void qore_class_private::relinkCopiedData(const qore_class_private& old) {
         }
         if (!linked) {
             // the parent classes are complete (the class was completed while it was copied, or was not registered yet):
-            // the copy is completed now
+            // the copy is completed now, as finalizeBuiltinData() completes a class, and its data are final then
+            // (qore#7702: its data are not final while its abstract methods are completed); with setDataFinal(), so
+            // that the accessor check of the copy says that its data are not final as well (qore#7701)
+            setDataFinal(false);
             completeBuiltinData();
+            r.complete(this);
         }
     } catch (...) {
         r.unlinkFromParents(this);
@@ -10184,6 +10881,7 @@ void qore_class_private::addBaseClass(QoreClass* qc, bool virt) {
     assert(qc);
     //printd(5, "adding %s as base class to %s (virt: %d)\n", qc->priv->name.c_str(), priv->name.c_str(), virt);
     // add the base class, the parent classes of the new base class, and the new base class to the list of ancestors
+    BaseClassSharedMark mark(*this, *qc->priv);
     linkBaseClass(qc, virt, AncestryLinkMode::Builtin, new BCNode(&loc_builtin, qc, virt));
 }
 
@@ -10191,7 +10889,47 @@ void qore_class_private::addBaseClass(QoreClass* qc, ClassAccess access, bool vi
     assert(qc);
     //printd(5, "adding %s as base class to %s (virt: %d access: %d)\n", qc->priv->name.c_str(), name.c_str(), virt, access);
     // add the base class, the parent classes of the new base class, and the new base class to the list of ancestors
+    BaseClassSharedMark mark(*this, *qc->priv);
     linkBaseClass(qc, virt, AncestryLinkMode::Builtin, new BCNode(&loc_builtin, qc, access, virt));
+}
+
+void qore_class_private::markBaseClassShared(qore_class_private& base) noexcept {
+    // the conditions of methodsShared(), read without the lock first, so that most classes (all those created while
+    // the library and the modules are initialized) take no lock here: a class whose base classes are being added is
+    // used by the thread that builds it only (qore#7703), and another thread that publishes or finalizes a subclass of
+    // it meanwhile, which sets these flags, uses it as well.  A subclass published after this check marks the base
+    // class itself, as it walks the lists of base classes (markAncestorsShared())
+    if (&base == this || (!isReachable() && !data_parent.load(std::memory_order_acquire)
+            && !subclass_shared.load(std::memory_order_relaxed))) {
+        return;
+    }
+    DataRegistry& r = data_registry();
+    DataRegistryLock rl(r);
+    bool shared;
+    try {
+        shared = methodsShared();
+    } catch (const std::bad_alloc&) {
+        // the walk of the registered subclasses failed: the base class is already added, so the flags are set as if
+        // a published subclass reached it, which only makes its later resolutions staged (no method is created)
+        shared = true;
+    }
+    // a class that is marked has its ancestors marked (see markAncestorsShared())
+    if (!shared || base.subclass_shared.load(std::memory_order_relaxed)) {
+        return;
+    }
+    base.subclass_shared.store(true, std::memory_order_relaxed);
+    base.markAncestorsShared();
+}
+
+void qore_class_private::setSubclassShared() noexcept {
+    assert(data_registry_held);
+    // a class is published or completed far more often than the flag changes: it is written only if it is not set,
+    // so that the cache line that it shares with the flags that method lookups read without a lock is not written
+    // again; a relaxed load is enough, as the flag is only written with the lock of the registry held, and read with
+    // it but for the check of markBaseClassShared() before it takes the lock
+    if (!subclass_shared.load(std::memory_order_relaxed)) {
+        subclass_shared.store(true, std::memory_order_relaxed);
+    }
 }
 
 void qore_class_private::parseCheckAbstractNew(const QoreProgramLocation* loc) const {
@@ -10201,7 +10939,16 @@ void qore_class_private::parseCheckAbstractNew(const QoreProgramLocation* loc) c
 
 void qore_class_private::parseDoCheckAbstractNew(const QoreProgramLocation* loc) const {
     assert(initialized);
-    ahm.parseCheckAbstractNew(loc, name.c_str());
+    // the map of a builtin class whose data are not final is read under the lock of the registry of the data, and the
+    // exception raised without it (qore#7702)
+    QoreStringNode* desc;
+    {
+        AbstractReadGuard g(*this);
+        desc = ahm.checkAbstract(name.c_str());
+    }
+    if (desc) {
+        parseException(*loc, "ABSTRACT-CLASS-ERROR", desc);
+    }
 }
 
 const QoreMethod* qore_class_private::parseFindNormalMethod(const char* nme, const qore_class_private* class_ctx) {
@@ -11019,8 +11766,106 @@ void QoreModuleInitClassesHelper::commit() {
 }
 
 void qore_class_private::markReachable() {
-    std::lock_guard<std::mutex> l(qore_class_member_add_lock);
-    reachable.store(true, std::memory_order_release);
+    // under the lock of the registry of the data, which a completion of the class holds from the time it finds the
+    // class not reachable to the time it has changed its methods (completeBuiltinData(), qore#7702); the lock order is
+    // that of the registry of the data, then the lock of the member additions
+    DataRegistry& r = data_registry();
+#ifdef DEBUG
+    std::unique_lock<std::mutex> rl(r.lck, std::try_to_lock);
+    if (!rl.owns_lock()) {
+        // a test can wait for this thread to wait for the lock
+        qore_class_abstract_complete_test_hook(cls, 3);
+        rl.lock();
+    }
+    DataRegistryHeldMark held;
+#else
+    DataRegistryLock rl(r);
+#endif
+    {
+        std::lock_guard<std::mutex> l(qore_class_member_add_lock);
+        reachable.store(true, std::memory_order_release);
+    }
+    // the lookups of the class read the methods of its ancestors from now on (qore#7702)
+    markAncestorsShared();
+}
+
+void qore_class_private::markAncestorsShared() noexcept {
+    assert(data_registry_held);
+    if (!scl) {
+        return;
+    }
+    // the lists of base classes are walked, not the list of ancestors, which does not have the base classes added to
+    // a parent class whose ancestry is not final yet, nor the ancestors of a parent class added with
+    // QoreClass::addBuiltinBaseClass().  The list of a class whose ancestry is not final can be changed meanwhile with
+    // the lock of the registry of ancestries held: the lock is taken (after the lock of the registry of the data) when
+    // the walk reaches such a class.  A class that was never opened for later base classes (a QoreClass that is not
+    // a QoreBuiltinClass) gets its base classes without the lock before it is finalized: it is not used by other
+    // threads before (qore#7703)
+    std::unique_lock<std::mutex> al;
+    // a worklist, not a recursion: a chain of base classes can be long; a class is added to it before it is marked,
+    // so that a class that is marked has its list walked
+    std::vector<qore_class_private*> work;
+    qore_class_private* x = this;
+    try {
+        while (true) {
+            if (!al.owns_lock() && !x->ancestry_final.load(std::memory_order_acquire)) {
+                al = lockAncestry();
+            }
+            if (x->scl) {
+                for (BCNode* n : *x->scl) {
+                    if (!n->sclass) {
+                        continue;
+                    }
+                    qore_class_private* c = n->sclass->priv;
+                    // the ancestors of a class that is marked are marked with it, and those that it gets later when
+                    // they are added (markBaseClassShared()): the walk stops there, also in a hierarchy with a diamond
+                    // or a circular one (which raised a parse error when it was made)
+                    if (c == this || c->subclass_shared.load(std::memory_order_relaxed)) {
+                        continue;
+                    }
+                    work.push_back(c);
+                    c->subclass_shared.store(true, std::memory_order_relaxed);
+                }
+            }
+            if (work.empty()) {
+                break;
+            }
+            x = work.back();
+            work.pop_back();
+        }
+    } catch (const std::bad_alloc&) {
+        // the worklist cannot grow: the walk is finished with a recursion from the class being walked and from the
+        // classes marked whose lists are not walked yet (the classes marked by the loop above before it failed are
+        // walked again, and stop it at once)
+        x->markBaseClassesShared(*this, al);
+        for (qore_class_private* w : work) {
+            w->markBaseClassesShared(*this, al);
+        }
+    }
+}
+
+void qore_class_private::markBaseClassesShared(const qore_class_private& root, std::unique_lock<std::mutex>& al)
+        noexcept {
+    if (!al.owns_lock() && !ancestry_final.load(std::memory_order_acquire)) {
+        al = lockAncestry();
+    }
+    if (!scl) {
+        return;
+    }
+    for (BCNode* n : *scl) {
+        if (!n->sclass) {
+            continue;
+        }
+        qore_class_private* c = n->sclass->priv;
+        if (c == &root) {
+            continue;
+        }
+        // a class that is marked but whose list is not walked yet is walked by the caller
+        if (!c->subclass_shared.load(std::memory_order_relaxed)) {
+            c->subclass_shared.store(true, std::memory_order_relaxed);
+            c->markBaseClassesShared(root, al);
+        }
+    }
 }
 
 void qore_class_private::systemClassCommitted() {
@@ -11510,6 +12355,11 @@ QoreClass::~QoreClass() {
         // the registry of ancestries uses the class object of the private data: it must not refer to the class any
         // more when the class object is deleted (qore#7614)
         if (priv->cls == this) {
+            // a builtin class must never be deleted directly while it is referenced; it is released (QoreClassHolder,
+            // QoreNamespace): a registered subclass references every ancestor through its list of ancestors, and keeps
+            // pointers to the class object of each, which deleting it would leave dangling (qore#8487)
+            assert(!priv->ancestry_parent.load(std::memory_order_acquire));
+            assert(!priv->data_parent.load(std::memory_order_acquire));
             priv->dropAncestryLinks();
             priv->dropDataLinks();
         }
@@ -13916,18 +14766,21 @@ int BCList::addBaseClassesToSubclassIntern(QoreClass* thisparent, QoreClass* chi
     // of thisparent, so the subclass is checked once against the hierarchy of thisparent, not against the hierarchy
     // of each class added, which made the walk quadratic in the depth of the hierarchy, and the initialization of
     // a deep hierarchy whose classes have no complete sml (as when the initialization of a base class failed)
-    // cubic (qore#7964); a hierarchy with a cycle is refused before (BCNode::initializeHierarchy()), so this does
-    // not happen
+    // cubic (qore#7964); a user class whose hierarchy has a cycle is refused before (BCNode::initializeHierarchy()),
+    // so the cycle found here is that of a builtin class that gets a base class that it is an ancestor of, which
+    // qore_class_private::linkBaseClass() refuses (qore#8504)
     if (!smlComplete() && findInHierarchy(*child->priv)) {
         // the location of the first base class of thisparent, as the check of each base class gave: a builtin class
         // has no location of its own
         const QoreProgramLocation* eloc = !empty() && (*this)[0]->loc ? (*this)[0]->loc : thisparent->priv->loc;
         if (cap) {
-            cap->set(nullptr, eloc, std::string("OOPS ") + child->getName());
+            cap->set(nullptr, eloc, std::string("circular reference in class hierarchy, '") + child->getName()
+                + "' is an ancestor of itself");
             return -1;
         }
         if (eloc) {
-            parse_error(*eloc, "OOPS %s", child->getName());
+            parse_error(*eloc, "circular reference in class hierarchy, '%s' is an ancestor of itself",
+                child->getName());
         }
         return -1;
     }
@@ -14416,11 +15269,13 @@ int qore_class_private::parseInitPartialIntern() {
                 // resolved types are keyed again (qore#7331)
                 ahm.parseResolveSignatures(*this);
 
-                // get parent's abstract method map
-                AbstractMethodMap& mm = (*i)->sclass->priv->ahm;
+                // get parent's abstract method map; that of a builtin parent class whose data are not final can be
+                // completed by another thread: a copy is merged (qore#7702)
+                AbstractMethodMap copy;
+                const AbstractMethodMap& mm = abstractMergeSource(*(*i)->sclass->priv, copy);
 
                 // iterate parent's method map and merge parent changes to our method map
-                for (amap_t::iterator ai = mm.begin(), ae = mm.end(); ai != ae; ++ai) {
+                for (amap_t::const_iterator ai = mm.begin(), ae = mm.end(); ai != ae; ++ai) {
                     amap_t::iterator vi = ahm.find(ai->first);
                     printd(5, "qore_class_private::parseInitPartialIntern() this: %p '%s' checking '%s::%s()' "
                         "found: %d\n", this, name.c_str(), (*i)->sclass->getName(), ai->first.c_str(), vi != ahm.end());
@@ -15528,6 +16383,26 @@ const QoreTypeInfo* qore_class_private::parseAbstractMethodPendingReturnType(con
     return rv;
 }
 
+void qore_class_private::resolveAbstractIntern() {
+    assert(scl);
+    // the methods that the parent classes have created by resolving abstract methods are in the inheritance lists
+    // of the class's methods (qore#7307)
+    parseUpdateAbstractAncestors(false);
+
+    // the variants that the class was given by a parent class that made their keys from their resolved types
+    // only after the class was initialized (a subclass initialized while its parent class is initialized: by a
+    // default argument of a method of the parent class) are keyed again; the parent classes are initialized now
+    // (qore#7331)
+    ahm.parseResolveSignatures(*this);
+
+    // the abstract variants that the parent classes have implemented since they were merged are not pending here
+    // (qore#7206)
+    ahm.parseDropResolvedInParents(*this, *scl);
+
+    // search for new concrete variants of abstract variants last
+    abstract_dispatch_changed = ahm.parseInit(*this, scl);
+}
+
 bool qore_class_private::parseResolveAbstract() {
     // nothing is resolved again for a committed user class (see parseInitPartial())
     if (!parse_resolve_abstract && !(committed && !sys)) {
@@ -15543,22 +16418,8 @@ bool qore_class_private::parseResolveAbstract() {
         }
         bool parents_changed = scl->parseResolveAbstract();
 
-        // the methods that the parent classes have created by resolving abstract methods are in the inheritance lists
-        // of the class's methods (qore#7307)
-        parseUpdateAbstractAncestors(false);
-
-        // the variants that the class was given by a parent class that made their keys from their resolved types
-        // only after the class was initialized (a subclass initialized while its parent class is initialized: by a
-        // default argument of a method of the parent class) are keyed again; the parent classes are initialized now
-        // (qore#7331)
-        ahm.parseResolveSignatures(*this);
-
-        // the abstract variants that the parent classes have implemented since they were merged are not pending here
-        // (qore#7206)
-        ahm.parseDropResolvedInParents(*this, *scl);
-
-        // search for new concrete variants of abstract variants last
-        abstract_dispatch_changed = ahm.parseInit(*this, scl) || parents_changed;
+        resolveAbstractIntern();
+        abstract_dispatch_changed = abstract_dispatch_changed || parents_changed;
         // A concrete variant installed on a method precedes the inherited variants checked during parseInit().
         // Recheck the effective order here and in descendants that can inherit the changed method (qore#7425).
         if (abstract_dispatch_changed && !sys && !qore_program_ops(getProgram()).parseExceptionRaised()) {
@@ -15632,6 +16493,8 @@ void qore_class_private::runtimeUpdateAbstractAncestors() {
     if (!scl || !ancestor_created_abstract_method(*scl)) {
         return;
     }
+    // the inheritance lists of a published class are read without a lock (qore#7702)
+    assert(!isReachable());
     // as in parseUpdateAbstractAncestors()
     abstract_method_created = true;
     AncestorAccessCache ancestor_access;
@@ -15685,11 +16548,12 @@ int qore_class_private::checkResolveCopy(ExceptionSink* xsink) const {
                 qc->name.c_str());
             return -1;
         }
-        // the members of the later ancestors likewise (qore#7701)
+        // the members and abstract methods of the later ancestors likewise (qore#7701, qore#7702)
         if (!qc->dataFinal()) {
             xsink->raiseException("CLASS-COPY-ERROR", "cannot resolve the copy of class '%s': it was copied while a "
-                "parent class in its hierarchy was not complete, so the copy would not get the members that the class "
-                "gets afterwards; copy it again once the parent class is complete", qc->name.c_str());
+                "parent class in its hierarchy was not complete, so the copy would not get the members and abstract "
+                "methods that the class gets afterwards; copy it again once the parent class is complete",
+                qc->name.c_str());
             return -1;
         }
         if (!qc->scl) {
@@ -16202,6 +17066,9 @@ void QoreClass::rescanParents() {
         SharedSmlAppendHelper shared_append;
         priv->scl->rescanParents(this);
 #ifdef DEBUG
+        // called with the lock of the registry of ancestries held if any class is registered with a parent class
+        // whose ancestry is not final (rescanNeedsAncestryLock()): a hook that waits for another thread deadlocks if
+        // that thread takes this lock (see qore_dbg_set_ancestry_publish_hook())
         if (void (*hook)(const QoreClass*) = ancestry_publish_hook.load(std::memory_order_acquire)) {
             hook(this);
         }
@@ -16266,8 +17133,9 @@ void QoreClass::runtimeResolveAbstractMethods() {
         qore_class_abstract_resolve_test_hook(priv->cls, 2);
         al.lock();
     }
+    DataRegistryHeldMark held;
 #else
-    std::lock_guard<std::mutex> al(r.lck);
+    DataRegistryLock al(r);
 #endif
     // the generations that the class is resolved with, taken before it is resolved: a change made meanwhile (a method
     // added in another thread) makes the next call resolve again; checked again: another thread can have resolved the
@@ -16279,6 +17147,20 @@ void QoreClass::runtimeResolveAbstractMethods() {
 #ifdef DEBUG
     AbstractResolveInsideHelper inside;
 #endif
+    // a published class (qore#6422), or a finalized one that a published subclass reaches, is resolved in a copy of
+    // its map of abstract methods, without a change to its methods and their inheritance lists, which lookups and
+    // calls read without a lock (qore#7702); before it is published, it is resolved completely, below, also while it
+    // is still built (not finalized: it still gets parent classes and methods, which a subclass published meanwhile
+    // reads, qore#7703)
+    if (priv->isReachable() || (priv->builtin_finalized && priv->methodsShared())) {
+        priv->resolveAbstractStaged();
+        // written only if not set yet: the flag of a published class is read by the parse of the Programs that use it
+        if (!priv->parse_resolve_abstract) {
+            priv->parse_resolve_abstract = true;
+        }
+        priv->abstract_resolved_gen.store(gen, std::memory_order_release);
+        return;
+    }
     // a resolution that fails (std::bad_alloc) leaves the recorded generations as they were: the next call resolves
     // again; AbstractMethodMap::runtimeInit() keeps an abstract variant pending until it is replaced, adds a method
     // that it creates only once it is complete, and leaves the references balanced, but a failure inside

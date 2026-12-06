@@ -379,8 +379,9 @@ public class WooCommerceRestConnection inherits RestClient::RestConnection {
             hash<auto> url_info = parse_url(store_url);
             # Use woocommerces:// for HTTPS, woocommerce:// for HTTP so that
             # conn.real_url preserves the correct scheme from store_url
+            # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
             string conn_url = (url_info.protocol == "https" ? "woocommerces" : "woocommerce")
-                + "://" + url_info.host;
+                + "://" + format_url_host(url_info.host);
             if (url_info.port) {
                 conn_url += sprintf(":%d", url_info.port);
             }
