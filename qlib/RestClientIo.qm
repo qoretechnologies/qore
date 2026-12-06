@@ -665,8 +665,9 @@ hash<RestResponseInfo> resp = f.get(30s);
           instead of the default CA certificates of the system
         - \c accept_all_certs: if \c True, accept all certificates including self-signed
         - \c ssl_pinned_cert: the certificate pinned for the server, as an @ref Qore::SSLCertificate "SSLCertificate"
-          object or in PEM format: the server is accepted if and only if its certificate is this certificate, without
-          verifying the certificate chain and the host name; it takes precedence over the other TLS options; see
+          object, in PEM format or in DER format as a binary value: the server is accepted if and only if its
+          certificate is this certificate, without verifying the certificate chain and the host name; it takes
+          precedence over the other TLS options; see
           @ref HttpClientIo::HttpClientConnectionManagerOptions::ssl_pinned_cert "HttpClientConnectionManagerOptions::ssl_pinned_cert";
           the client of a non-blocking OAuth2 token request (startOAuth2PollRefreshToken()) is given the pin if the
           token endpoint has the origin (scheme, host and port) of the client's URL, whether it is given by a path or
@@ -3962,14 +3963,26 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # the process-wide TLS verification mode applies (qore#8721); a shared manager has its own settings
             hash<auto!> token_opts = {"url": base_url_str};
             if (!token_mgr) {
-                token_opts += map {$1: saved_opts{$1}}, ("ssl_verify_cert", "ssl_verify_mode", "accept_all_certs",
-                    "ssl_ca_file", "ssl_ca_path", "ssl_trust_store"), exists saved_opts{$1};
                 # the pinned certificate is that of the client's server: it applies to a token endpoint on the same
                 # origin (scheme, host and port), given by its path or by an absolute URL, and not to one on another
                 # origin (qore#8723)
-                if (exists saved_opts.ssl_pinned_cert && HttpRedirectFollower::isSameOrigin(base_url_str, url)) {
-                    token_opts.ssl_pinned_cert = saved_opts.ssl_pinned_cert;
+                bool pinned_other_origin;
+                if (exists saved_opts.ssl_pinned_cert) {
+                    if (HttpRedirectFollower::isSameOrigin(base_url_str, url)) {
+                        token_opts.ssl_pinned_cert = saved_opts.ssl_pinned_cert;
+                    } else {
+                        pinned_other_origin = True;
+                    }
                 }
+                # a pinned client's verification opt-outs (ssl_verify_cert False, SSL_VERIFY_NONE, accept_all_certs)
+                # rely on the pin; a token endpoint on another origin, which the pin does not cover, is therefore
+                # reached with the trust options only, and the process-wide TLS verification mode applies to it
+                # (qore#8723)
+                list<string> copy_keys = pinned_other_origin
+                    ? ("ssl_ca_file", "ssl_ca_path", "ssl_trust_store")
+                    : ("ssl_verify_cert", "ssl_verify_mode", "accept_all_certs", "ssl_ca_file", "ssl_ca_path",
+                        "ssl_trust_store");
+                token_opts += map {$1: saved_opts{$1}}, copy_keys, exists saved_opts{$1};
             }
             RestClientIo token_client(token_opts, token_mgr);
             if (token_mgr) {

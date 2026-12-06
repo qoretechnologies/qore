@@ -4370,8 +4370,8 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         priv->socket->setSslVerifyMode(n.getAsBool() ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
     }
 
-    // ssl_pinned_cert: the certificate pinned for the server, as an SSLCertificate object or in PEM format; it takes
-    // precedence over the verification settings (qore#8723)
+    // ssl_pinned_cert: the certificate pinned for the server, as an SSLCertificate object, in PEM format or as DER
+    // binary; it takes precedence over the verification settings (qore#8723)
     n = opts->getKeyValue("ssl_pinned_cert");
     if (!n.isNothing()) {
         std::string der;

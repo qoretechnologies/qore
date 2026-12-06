@@ -600,9 +600,15 @@ class SslPinnedCertHttpTest inherits QUnit::Test {
         assertRegex("pinned certificate", oauth2TokenClient(ep.trusted.url() + "/api", ep.trusted.url() + "/token",
             {"ssl_pinned_cert": pki.other_cert}) ?? "", "Tolerant, another one pinned, absolute token URL");
         # the pin is that of the client's server: a token endpoint of another origin (here another host name for the
-        # same server) is reached with the other TLS options only
-        assertNothing(oauth2TokenClient(ep.trusted.url() + "/api", ep.trusted.url("127.0.0.1") + "/token", opts),
-            "another origin: no pin");
+        # same server) is reached without the pin and without the client's verification opt-outs, which rely on the
+        # pin, so the process-wide mode applies: under Strict, the test server's certificate (whose CA is not
+        # trusted by the system) is refused although the client sets ssl_verify_cert False
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        assertRegex("verify|certificate", oauth2TokenClient(ep.trusted.url() + "/api",
+            ep.trusted.url("127.0.0.1") + "/token", opts) ?? "", "another origin: no pin and no inherited opt-out");
+        # with trust options for the other origin, it is verified with them
+        assertNothing(oauth2TokenClient(ep.trusted.url() + "/api", ep.trusted.url("127.0.0.1") + "/token",
+            opts + {"ssl_ca_file": pki.ca_file}), "another origin: verified with the client's trust options");
         ep.trusted.takeProtocols();
         ep.other.takeProtocols();
     }
