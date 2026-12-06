@@ -1390,9 +1390,13 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
             "request_timeout": PushNotificationTimeoutMs,
             "enable_cookies": False,
         };
-        # the webhook server is verified unless the options opt out
+        # the webhook server is verified unless the options opt out, whatever the process-wide TLS verification
+        # mode: the webhook URLs come from the agent's clients (qore#8721)
         rv += HttpClientIo::http_client_tls_manager_options(
             RestClient::rest_service_tls_options(tls_opts{RestClient::ServiceTlsOptions} ?? {}));
+        if (!exists rv.ssl_verify_mode && !rv.accept_all_certs) {
+            rv.ssl_verify_mode = SSL_VERIFY_PEER;
+        }
         return rv;
     }
 

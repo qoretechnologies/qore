@@ -186,7 +186,11 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
     private pingImpl() {
         # for restricted code that was lent the connection, the client is created from a private copy with its
         # creator's target (qore#7327)
-        HTTPClient client({"url": cast<ConnectConnection>(getLentTargetSource()).getHttpUrl(), "timeout": 5s});
+        ConnectConnection src = cast<ConnectConnection>(getLentTargetSource());
+        # the ping verifies the server as the connection's client does: accept_all_certs (default True) turns
+        # verification off (qore#8721)
+        HTTPClient client({"url": src.getHttpUrl(), "timeout": 5s,
+            "ssl_verify_cert": !(src.opts.accept_all_certs ?? True)});
         client.connect();
     }
 
