@@ -3784,9 +3784,19 @@ int QoreSandboxComposition::dbgHeldRuleRead(QoreSandboxManager& sm, const std::f
     info.pending = after.pending;
     info.held_paths_after = fs->denied_paths.size();
     info.held_ranges_after = net->denied_ranges.size();
-    // CIDRRange is trivially copyable, so the copies have the bytes of the held ranges
-    info.held_intact = fs->denied_paths == paths && net->denied_ranges.size() == ranges.size()
-        && (ranges.empty() || !memcmp(net->denied_ranges.data(), ranges.data(), ranges.size() * sizeof(CIDRRange)));
+    // the ranges are compared by their members: the bytes of the union that a range does not use are not set
+    auto same_range = [](const CIDRRange& a, const CIDRRange& b) -> bool {
+        if (a.is_ipv6 != b.is_ipv6) {
+            return false;
+        }
+        if (a.is_ipv6) {
+            return !memcmp(a.v6.network, b.v6.network, sizeof a.v6.network)
+                && !memcmp(a.v6.mask, b.v6.mask, sizeof a.v6.mask);
+        }
+        return a.v4.network == b.v4.network && a.v4.mask == b.v4.mask;
+    };
+    info.held_intact = fs->denied_paths == paths
+        && std::equal(net->denied_ranges.begin(), net->denied_ranges.end(), ranges.begin(), ranges.end(), same_range);
     info.new_paths = sm.fs_mgr.priv->read()->denied_paths.size();
     info.new_ranges = sm.net_mgr.priv->read()->denied_ranges.size();
     return 0;
