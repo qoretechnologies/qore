@@ -582,11 +582,7 @@ string sub get_lazy(LazySharedValue v) {
 
     #! returns True in a debug build, which has the debug hooks
     private static bool debugBuild() {
-%ifdef QoreDebug
-        return True;
-%else
-        return False;
-%endif
+        return Option::HAVE_LIBRARY_DEBUGGING;
     }
 
     #! returns the error code and description of a call, or "OK"

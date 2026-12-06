@@ -367,11 +367,7 @@ code sub make_builder() {
 
     #! returns True in a debug build, which has the debug hooks
     private static bool debugBuild() {
-%ifdef QoreDebug
-        return True;
-%else
-        return False;
-%endif
+        return Option::HAVE_LIBRARY_DEBUGGING;
     }
 
     #! the marks of the objects: registered, shared and, in a debug build, registered with its contents pending
@@ -404,7 +400,10 @@ code sub make_builder() {
         foreach hash<auto> h in (marks(objs)) {
             assertFalse(h.registered, label + ": registered: " + $#);
             assertFalse(h.shared, label + ": shared: " + $#);
-            assertFalse(h.pending, label + ": pending: " + $#);
+            # the pending mark can be read only in a debug build
+            if (debugBuild()) {
+                assertFalse(h.pending, label + ": pending: " + $#);
+            }
         }
     }
 

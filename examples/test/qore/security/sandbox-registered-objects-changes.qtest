@@ -965,9 +965,9 @@ public namespace %s {
     }
 
     markRaceTest() {
-%ifndef QoreDebug
-        testSkip("the registration hook is only available in debug builds");
-%endif
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the registration hook is only available in debug builds");
+        }
         Program p = tenant();
         string k = key("mark-race");
         # the tenant attaches its own object after the walk read the value and before the mark: the second walk sees
@@ -1002,9 +1002,9 @@ public namespace %s {
     }
 
     lateAttachTest() {
-%ifndef QoreDebug
-        testSkip("the registration hooks are only available in debug builds");
-%endif
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the registration hooks are only available in debug builds");
+        }
         Program p = tenant();
         string k = key("late-attach");
         # an object that the tenant attaches after the first walk read the value, and that it changes after the second
@@ -1028,9 +1028,9 @@ public namespace %s {
     }
 
     replacedValueTest() {
-%ifndef QoreDebug
-        testSkip("the registration hooks are only available in debug builds");
-%endif
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the registration hooks are only available in debug builds");
+        }
         Program p = tenant();
         # the check keeps its copy of each value that it read until it ends: the value that the tenant replaced is not
         # released (destroyed) while the check runs, so no address that the check visited can be reused for a value
@@ -1061,9 +1061,9 @@ public namespace %s {
     }
 
     linearCheckTest() {
-%ifndef QoreDebug
-        testSkip("the thread CPU clock is read with a debug hook, only available in debug builds");
-%endif
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the thread CPU clock is read with a debug hook, only available in debug builds");
+        }
         if (call_function("dbg_thread_cpu_time_ns") < 0) {
             testSkip("this platform has no thread CPU clock");
         }
@@ -1095,9 +1095,9 @@ public namespace %s {
     }
 
     mergeLimitTest() {
-%ifndef QoreDebug
-        testSkip("the check hooks are only available in debug builds");
-%endif
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check hooks are only available in debug builds");
+        }
         Program p = tenant();
         string k = key("merge-limit");
         registerIn(p, k, "host_dyn");
@@ -1136,9 +1136,9 @@ public namespace %s {
     }
 
     mergeDropStopTest() {
-%ifndef QoreDebug
-        testSkip("the check hooks are only available in debug builds");
-%endif
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check hooks are only available in debug builds");
+        }
         Program p = tenant();
         string k = key("merge-drop-stop");
         registerIn(p, k, "host_holder");
@@ -1337,9 +1337,9 @@ string sub weak_swap(string key) {
     }
 
     keepsChangingTest() {
-%ifndef QoreDebug
-        testSkip("the registration hooks are only available in debug builds");
-%endif
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the registration hooks are only available in debug builds");
+        }
         Program p = tenant();
         string k = key("keeps-changing");
         # each walk finds an object that the one before did not: after 8 more walks the registration is refused
@@ -1581,9 +1581,9 @@ string sub weak_swap(string key) {
     }
 
     changeMadeTest() {
-%ifndef QoreDebug
-        testSkip("the contents hook is only available in debug builds");
-%endif
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the contents hook is only available in debug builds");
+        }
         Program p = tenant();
         string k = key("change-made");
         registerIn(p, k, "host_holder");
@@ -1699,9 +1699,9 @@ string sub weak_swap(string key) {
     }
 
     governedMergeRaceTest() {
-%ifndef QoreDebug
-        testSkip("the registration hook is only available in debug builds");
-%endif
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the registration hook is only available in debug builds");
+        }
         Program p = tenant();
         string k = key("governed-merge-race");
         registerIn(p, k, "host_holder");
@@ -1727,9 +1727,9 @@ string sub weak_swap(string key) {
     }
 
     mergeRegisteredMeanwhileTest() {
-%ifndef QoreDebug
-        testSkip("the registration hook is only available in debug builds");
-%endif
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the registration hook is only available in debug builds");
+        }
         HostHolder o();
         string k = key("merge-meanwhile");
         HostHolder child();
