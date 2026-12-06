@@ -2622,7 +2622,8 @@ pgm.setTempDir(tmp);
     An object of a builtin class, of a module's class or of a class of the borrower's own %Program is made, as its
     methods act for their caller; of the references to a method of an object, only one to a method written in %Qore
     whose class and parent classes are all defined by the borrower's own %Program, on an object without a class of
-    the host, is made, as it runs as the borrower's code (a builtin method or variant would run as the host's code).
+    the host, is made, as it runs as the borrower's code (a builtin method would run as the host's code, a builtin
+    variant in the %Program of the object, and the methods of a class of another %Program as its code).
     The borrower of a carried record is the one of the call in which the reference was made: a reference that another
     borrower fetches is refused (see below).  What the %Program's own code makes without a name is a hand-out: a
     closure, a call reference made with the <tt>\\</tt> operator or an object made with the @ref new "new" operator

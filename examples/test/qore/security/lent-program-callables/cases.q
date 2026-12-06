@@ -105,6 +105,11 @@ class CO {
 class CQ inherits Queue {
     int size(int n) { return n; }
 }
+# a class of the caller's own with a parent class imported from this (trusted) Program, whose methods run as this
+# Program's code
+class TIC inherits TI {
+    string own() { return \"own\"; }
+}
 
 # runs a callable on another thread and returns its result or error
 auto sub on_thread(code c) {
@@ -170,13 +175,22 @@ hash<auto> sub run(Program hp, Program hp2, code handout, binary ser_data) {
         CO co();
         return hp.callFunction(\"caller_obj_ref\", co, \"swho\")();
     });
-    rv.\"by-name ref to a method of the caller's class, called on another thread\" = on_thread(auto sub () {
+    rv.\"by-name ref to a method of the caller's class, called on another thread\" = try_call(auto sub () {
         CO co();
-        return hp.callFunction(\"caller_obj_ref\", co)();
+        return on_thread(hp.callFunction(\"caller_obj_ref\", co));
     });
     rv.\"by-name ref to a method of the caller's class with a builtin parent class\" = try_call(auto sub () {
         CQ cq();
         return hp.callFunction(\"caller_obj_ref\", cq, \"size\")();
+    });
+    # the methods of a class that this Program imported from a trusted Program run as that Program's code
+    rv.\"by-name ref to a method of an imported class\" = try_call(auto sub () {
+        TI ti();
+        return hp.callFunction(\"caller_obj_ref\", ti, \"m\")();
+    });
+    rv.\"by-name ref to a method of the caller's class with an imported parent class\" = try_call(auto sub () {
+        TIC tic();
+        return hp.callFunction(\"caller_obj_ref\", tic, \"own\")();
     });
     rv.\"by-name ref to a host static method through an object of a builtin class\" = try_call(auto sub () {
         return hp.callFunction(\"builtin_obj_static_ref\")();
@@ -256,6 +270,13 @@ hash<auto> sub run(Program hp, Program hp2, code handout, binary ser_data) {
 string kind = shift ARGV;
 string mode = shift ARGV;
 
+# a class of this trusted Program that the restricted callers import: its methods run as this Program's code
+class TI {
+    string m() {
+        return sprintf("uid %s", getuid().type());
+    }
+}
+
 Program hp(PO_NEW_STYLE);
 hp.parse(HostCode, "hp");
 Program hp2(PO_NEW_STYLE);
@@ -271,6 +292,7 @@ if (kind == "sandboxed") {
 if (Modes{mode}) {
     p.setExecMode(Modes{mode});
 }
+p.importClass("TI");
 p.parse(CallerCode, "caller");
 # serialized data of an object of hp's class, made outside of a lent call
 binary ser_data = hp.callFunction("ser");
@@ -289,6 +311,7 @@ if (kind == "sandboxed") {
 if (Modes{mode}) {
     p2.setExecMode(Modes{mode});
 }
+p2.importClass("TI");
 p2.parse(CallerCode, "caller2");
 printf("kept ref, fetched by another borrower: %s\n", p2.callFunction("fetch_ref", hp, "kept_ref"));
 # references that the restricted caller got, called later by trusted code on this thread and on another
