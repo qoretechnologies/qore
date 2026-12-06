@@ -1402,6 +1402,8 @@ void qore_ns_private::addNamespace(qore_ns_private* nns) {
     assert(nns != this);
     // set parent namespace unconditionally
     nns->parent = this;
+    // the namespace is at the location of its parent now, also if it was created with a short path (qore#8785)
+    nns->updatePathRecursive();
 
     QoreModuleContext* qmc = get_module_context();
     if (qmc) {
@@ -1422,6 +1424,27 @@ void qore_ns_private::updateDepthRecursive(unsigned ndepth) {
 
         for (nsmap_t::iterator i = nsl.nsmap.begin(), e = nsl.nsmap.end(); i != e; ++i)
             i->second->priv->updateDepthRecursive(ndepth + 1);
+    }
+}
+
+void qore_ns_private::updatePathRecursive() {
+    assert(parent);
+    assert(!root);
+    std::string npath = parent->path;
+    // the root namespace's path is "::"
+    if (!parent->root) {
+        npath.append("::");
+    }
+    npath.append(name);
+    if (npath != path) {
+        path = std::move(npath);
+    }
+    assert(path.rfind("::", 0) == 0);
+    assert(path.rfind("::::", 0) == std::string::npos);
+
+    for (auto& i : nsl.nsmap) {
+        assert(i.second->priv->parent == this);
+        i.second->priv->updatePathRecursive();
     }
 }
 
@@ -1573,6 +1596,9 @@ void QoreNamespaceList::parseAssimilate(QoreNamespaceList& n, qore_ns_private* p
             i.second->priv->parent = parent;
             assert(parent || i.second->priv->root);
             i.second->priv->updateDepthRecursive((parent ? parent->depth : 0) + 1);
+            if (parent) {
+                i.second->priv->updatePathRecursive();
+            }
             // track the new namespace name for rollback support
             if (pending_names) {
                 pending_names->push_back(i.first);
@@ -1609,6 +1635,9 @@ void QoreNamespaceList::runtimeAssimilate(QoreNamespaceList& n, qore_ns_private*
             i.second->priv->parent = parent;
             assert(parent || i.second->priv->root);
             i.second->priv->updateDepthRecursive((parent ? parent->depth : 0) + 1);
+            if (parent) {
+                i.second->priv->updatePathRecursive();
+            }
         }
     }
     n.nsmap.clear();
@@ -1642,6 +1671,7 @@ qore_ns_private* QoreNamespaceList::parseAdd(QoreNamespace* ns, qore_ns_private*
     ns->priv->parent = parent;
     assert(!ns->priv->root || !parent);
     ns->priv->updateDepthRecursive(parent->depth + 1);
+    ns->priv->updatePathRecursive();
     return ns->priv;
 }
 
@@ -1661,6 +1691,7 @@ qore_ns_private* QoreNamespaceList::runtimeAdd(QoreNamespace* ns, qore_ns_privat
     ns->priv->parent = parent;
     assert(!ns->priv->root || !parent);
     ns->priv->updateDepthRecursive(parent->depth + 1);
+    ns->priv->updatePathRecursive();
     return ns->priv;
 }
 
