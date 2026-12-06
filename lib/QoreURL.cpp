@@ -282,7 +282,9 @@ private:
         // else no username, keep processing sbuf
 
         // see if the "hostname" is enclosed in square brackets, denoting an ipv6 address
+        bool ip_literal = false;
         if (!sbuf.empty() && sbuf[0] == '[') {
+            ip_literal = true;
             size_t right_bracket = sbuf.find(']');
             if (right_bracket == std::string::npos) {
                 if (xsink) {
@@ -307,8 +309,9 @@ private:
         }
 
         bool has_port = false;
-        // see if there's a port
-        size_t port_start = sbuf.rfind(':');
+        // see if there's a port; after an IPv6 address in brackets, all that follows the ":" after the "]" is the
+        // port, so that anything else there is refused as a non-numeric port and not dropped (qore#8673)
+        size_t port_start = ip_literal ? (sbuf.empty() ? std::string::npos : 0) : sbuf.rfind(':');
         if (port_start != std::string::npos) {
             // see if it's IPv6 localhost (::)
             if (port_start != 1 || sbuf[0] != ':') {
