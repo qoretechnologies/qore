@@ -376,6 +376,15 @@ DLLLOCAL bool qore_dbg_h3_client_error_hidden();
 //! (qore#8179)
 DLLLOCAL bool qore_dbg_h3_client_take_bodiless_items();
 
+//! Returns True once after dbg_http3_client_inject_error_before_end() armed it: the HTTP/3 client poll operation that
+//! calls it gives the next body data of a streamed response that does not end it a stream reset without the end of
+//! the stream (qore#8527)
+DLLLOCAL bool qore_dbg_h3_client_take_error_before_end();
+
+//! Called by the HTTP/3 client poll operation once it handled the output that took the injection of
+//! dbg_http3_client_inject_error_before_end(): decrements its Counter, if any (qore#8527)
+DLLLOCAL void qore_dbg_h3_client_error_before_end_handled();
+
 //! Counts a call of Socket::isHttp2() made off the I/O thread that queried the TLS state with a poll operation, as no
 //! negotiation result was recorded (qore#7223); read with dbg_is_http2_poll_count()
 DLLLOCAL void qore_dbg_note_is_http2_poll();
@@ -682,6 +691,10 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! response (the response header or a part of its body) and released its lock, before it delivers it; armed for
     //! the operation's object (qore#8552)
     Http2IoDispatch,
+    //! an HTTP/3 client poll operation read the end of a stream whose request has ended already (with an error or a
+    //! cancellation), so that no action takes it, and released the stream (the I/O thread; armed with a release
+    //! Counter of 0, the point only reports it; qore#8527)
+    Http3EndUnclaimed,
     //! the number of hold points
     Count,
 };

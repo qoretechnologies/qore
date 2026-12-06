@@ -12844,6 +12844,9 @@ QoreHashNode* parseSseEvent(ExceptionSink* xsink, const QoreString& buf) {
 
 void SseAction::execute(QoreValue output, ExceptionSink* xsink) {
     AsyncActionLocker lg(mtx);
+    // nothing is delivered after the end of the stream to an action whose stream has a single dispatch owner: its
+    // consumer has read the end, so it would never read the events (qore#8527)
+    assert(!dbg_stream_ended || !dbg_nothing_after_end);
 
     // the stream is discarded after an event exceeded the maximum size; its data counts as consumed
     if (too_large) {
