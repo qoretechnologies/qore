@@ -80,11 +80,22 @@ object belongs to, by the same rule the parser applies to a builtin named in sou
     (`caller_domain_restrictions`), as `RuntimeParseOptionsOverrideHelper::set()` takes caller restrictions only with
     a module Program.  A reflection call of the calling module's own Program keeps the module call override
     (qore#8656);
-  - a reflection call of a sandboxed caller with an application marks the state
-    (`QoreRuntimePoState::reflection_app`), so that the module code that it runs directly (a function, a static
-    method, a constructor) and the callbacks that the builtin code it runs directly registers (a timer, captured with
-    the state) run for the caller's application as in a call with a call method of the Program object, whose override
-    keeps the module Program (qore#8682); module code that it enters sets an override of its own.
+  - a reflection call of a sandboxed caller whose call state records an application (including `0` on a thread started
+    by module code, `QoreThreadRuntimeParseOptions::captureForThread()`) marks the state
+    (`QoreRuntimePoState::reflection_app`), so that the module code and builtins on module Programs that it runs
+    directly (a function, a static method, a constructor, a module-Program builtin) and the callbacks that the builtin
+    code it runs directly registers (a timer, captured with the state) run for the caller's recorded application as in
+    a call with a call method of the Program object, whose override keeps the module Program (qore#8682); explicit
+    system-policy elevation (`qore_sandbox_policy_elevated()`, qore#7148) and `SandboxManager::callGoverned*()` calls
+    by a trusted host still act for the host or governed Program (and a module's own `callWithSystemPolicy()` below an
+    un-elevated host or helper Program keeps the sandboxed caller's application); module code that the call enters sets
+    an override of its own;
+  - that override records the caller's application (including `0` on a module-started thread) whatever restrictions
+    the caller has: with restrictions that the module does not have, in the module Program of the state (`module_pgm`),
+    and with a sandbox alone, which sets no module Program, with the module whose code runs (`override_pgm`); either is
+    an application recorded for the module code that a call method or variant reflection call enters in another Program
+    (`runtime_module_call_records_app()`, `runtime_get_module_call_app_id()`, `runtime_get_sandboxed_call_app_id()`,
+    qore#8704).
 
 This is stricter than a pure "caller only" rule (it also enforces the target Program's restrictions), which was
 chosen (D1, David 2026-10-21) so that a call through reflection can never exceed either Program's restrictions while

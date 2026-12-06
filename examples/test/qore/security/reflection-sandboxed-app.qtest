@@ -27,11 +27,21 @@
     code that it runs directly (a function, a static method, the callback of a timer that it adds) ran for the
     sandboxed helper Program's application instead, as the application was passed on only with that state.
 
-    Each case runs with the source modules and the modules AOT-compiled with -O0 and -O3, in the default and in every
-    execution mode, and the output must be reflection-sandboxed-app/expected.txt.  The application is read with a
-    hook of the debug library, so the test is skipped with a release library.
+    The caller is either restricted (a sandbox and restrictive parse options, whose module calls set the module
+    Program of the module call state) or sandboxed only (whose module calls set no module Program), and the output is
+    the same for both: with a sandboxed-only caller, module code that a call method of the Program object runs in a
+    sandboxed helper ran for the helper's application instead (qore#8704).
+
+    Each case runs with the source modules and the modules AOT-compiled with -O0 and -O3, for both kinds of caller, in
+    the default and in every execution mode, and the output must be reflection-sandboxed-app/expected.txt.  The
+    application is read with a hook of the debug library, so the test is skipped with a release library.
 */
 class ReflectionSandboxedAppTest inherits QUnit::Test {
+    public {
+        #! the kinds of caller that cases.q creates: with restrictive parse options, and with a sandbox only
+        const CallerKinds = ("restricted", "sandboxed");
+    }
+
     private {
         string qore_bin;
         string libqore_dir;
@@ -73,13 +83,15 @@ class ReflectionSandboxedAppTest inherits QUnit::Test {
             compileModules(build);
             dir = qmod_dirs{build};
         }
-        foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
-            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(dir, mode));
-            string desc = sprintf("%s modules, %s", build, mode);
-            assertEq(expected, r.stdout, sprintf("%s (stderr: %s)", desc, r.stderr));
-            assertEq("", r.stderr, desc + ": stderr");
-            assertEq((), r.loader_warnings, desc + ": loader warnings");
-            assertEq(0, r.rc, desc + ": exit code");
+        foreach string kind in (CallerKinds) {
+            foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(dir, kind, mode));
+                string desc = sprintf("%s modules, %s caller, %s", build, kind, mode);
+                assertEq(expected, r.stdout, sprintf("%s (stderr: %s)", desc, r.stderr));
+                assertEq("", r.stderr, desc + ": stderr");
+                assertEq((), r.loader_warnings, desc + ": loader warnings");
+                assertEq(0, r.rc, desc + ": exit code");
+            }
         }
     }
 
@@ -106,11 +118,11 @@ class ReflectionSandboxedAppTest inherits QUnit::Test {
         }
     }
 
-    #! the command that runs the script in \a mode (the default execution mode if \c "default") with the modules in
-    #! \a dir
-    private string command(string dir, string mode) {
+    #! the command that runs the script with a caller of \a kind in \a mode (the default execution mode if
+    #! \c "default") with the modules in \a dir
+    private string command(string dir, string kind, string mode) {
         return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s -b --enable-debug "
-            "%s %s %s", libqore_dir, libqore_dir, libqore_dir, modulePath(dir), qore_bin,
-            mode == "default" ? "" : "--exec-mode=" + mode, src_dir + "/cases.q", mode);
+            "%s %s %s %s", libqore_dir, libqore_dir, libqore_dir, modulePath(dir), qore_bin,
+            mode == "default" ? "" : "--exec-mode=" + mode, src_dir + "/cases.q", kind, mode);
     }
 }

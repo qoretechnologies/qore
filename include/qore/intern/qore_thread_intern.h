@@ -1067,9 +1067,10 @@ DLLLOCAL bool runtime_module_call_inherits_caller_restrictions(ThreadData* td, c
 DLLLOCAL QoreParseOptions runtime_get_effective_parse_options_for(ThreadData* td, const QoreProgram* pgm);
 
 //! returns the ID of the application Program that module code calling from \a caller_pgm runs for
-/** If module code already runs for an application with that application's restrictions, or the code runs directly in
-    a reflection call of a sandboxed caller with a recorded application (including 0 on a module-started thread;
-    QoreRuntimePoState::reflection_app, qore#8682), it is that application; otherwise it is \a caller_pgm, or 0 if
+/** If module code already runs for the recorded application (including 0 on a module-started thread) of a sandboxed
+    caller, with the caller's restrictions or with its sandbox alone (qore#8704), or the code runs directly in a
+    reflection call of a sandboxed caller with a recorded application (QoreRuntimePoState::reflection_app, qore#8682),
+    it is that application; otherwise it is \a caller_pgm, or 0 if
     there is none
 */
 DLLLOCAL qore_program_id_t runtime_get_module_call_app_id(const QoreProgram* caller_pgm);

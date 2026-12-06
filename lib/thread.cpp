@@ -22226,12 +22226,24 @@ static bool qore_is_elevated_sandboxed_target_entry(ThreadData* td, const QorePr
         && qore_caller_is_elevated_or_governed_host(td, old_pgm);
 }
 
+//! returns true if the module call state in effect records the application of the sandboxed caller that the module
+//! code runs for (including 0 on a thread that module code started: QoreThreadRuntimeParseOptions::captureForThread())
+/** With caller restrictions, the state has the module Program (QoreRuntimePoState::module_pgm); a caller with a sandbox
+    and no restrictions that the module does not have sets no module Program, but its call of module code records the
+    application with the module (QoreRuntimePoState::override_pgm) all the same (qore#8704).  A thread that the module
+    code starts clears app_pgm_id to 0 while keeping the module override, so returning true here keeps app 0 instead of
+    falling back to caller_pgm->getProgramId()
+*/
+static bool runtime_module_call_records_app(const QoreRuntimePoState& st) {
+    return st.module_pgm || (st.sandboxed && st.override_pgm);
+}
+
 qore_program_id_t runtime_get_module_call_app_id(const QoreProgram* caller_pgm) {
     ThreadData* td = thread_data.get();
-    // module code that runs for a sandboxed caller, also directly in a reflection call, which keeps the caller's
-    // application without the module call state (qore#8682)
+    // module code that runs for a sandboxed caller, whatever restrictions the caller has (qore#8704), also directly in
+    // a reflection call, which keeps the caller's application without the module call state (qore#8682)
     if (!qore_is_elevated_sandboxed_target_entry(td, caller_pgm)
-            && (td->runtime_po_state.module_pgm || td->runtime_po_state.reflection_app)) {
+            && (runtime_module_call_records_app(td->runtime_po_state) || td->runtime_po_state.reflection_app)) {
         return td->runtime_po_state.app_pgm_id;
     }
     // the work of a SandboxManager::callGoverned() call belongs to the application of the governed Program
@@ -22483,7 +22495,7 @@ qore_program_id_t runtime_get_sandboxed_call_app_id(ThreadData* td, const QorePr
     // a module is no application: module code that calls module code for no recorded application (the callback of an
     // operation that a worker thread runs, for example) gives none, and the application is then that of the callback
     // or of the calling code (see AsyncIoControllerPriv::callerAppId())
-    if (caller_pgm && qore_program_is_module(caller_pgm) && !td->runtime_po_state.module_pgm) {
+    if (caller_pgm && qore_program_is_module(caller_pgm) && !runtime_module_call_records_app(td->runtime_po_state)) {
         return 0;
     }
     // the host's code acts for the sandboxed code that it runs for, and so does the module code that it calls
@@ -22536,7 +22548,7 @@ qore_program_id_t runtime_get_sandboxed_module_call_app_id() {
     if (qore_module_call_host_override_app_id(td, host_app_id)) {
         return host_app_id;
     }
-    if (td->runtime_po_state.override_pgm && td->runtime_po_state.override_pgm == td->current_pgm) {
+    if (runtime_module_call_records_app(td->runtime_po_state)) {
         return td->runtime_po_state.app_pgm_id;
     }
     // a builtin called directly through reflection on a module Program keeps the sandboxed caller's application
@@ -22843,9 +22855,8 @@ void RuntimeParseOptionsOverrideHelper::setReflectionCall(const QoreParseOptions
     const bool host_override = qore_caller_is_elevated_or_governed_host(td, caller_pgm);
     // the module code that the call runs runs for the sandboxed caller's recorded application (including 0 on a thread
     // that module code started), as in a call with a call method of the Program object, which passes it on with the
-    // module call state cleared here (qore#8682)
-    const bool records_app = !host_override
-        && (state->module_pgm || (state->sandboxed && state->app_pgm_id) || state->reflection_app);
+    // module call state cleared here (qore#8682, qore#8704)
+    const bool records_app = !host_override && (runtime_module_call_records_app(*state) || state->reflection_app);
     // the code called is not the module's own: the module call state, which lifts the module's own options and its
     // declared domains, is cleared; the state of a sandboxed caller (sandboxed, app_pgm_id, caller_restrictions and
     // their generation, code_pgm) is kept, so that the module code that the called code calls in turn inherits the

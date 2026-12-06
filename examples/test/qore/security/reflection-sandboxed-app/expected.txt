@@ -1,18 +1,28 @@
 sandboxed-helper b-function: direct: caller; reflection: caller
 sandboxed-helper b-function-args: direct: caller; reflection: caller
 sandboxed-helper b-static: direct: caller; reflection: caller
+sandboxed-helper b-static-variant: direct: caller; reflection: caller
 sandboxed-helper b-new-object: direct: helper; reflection: caller
 sandboxed-helper b-ref: direct: caller; reflection: caller
+sandboxed-helper b-thread: direct: none; reflection: none
 sandboxed-helper helper-code: direct: helper; reflection: helper
 sandboxed-helper helper-ref: direct: caller; reflection: caller
 sandboxed-helper helper-thread: direct: helper; reflection: helper
 sandboxed-helper timer: direct: caller; reflection: caller
+sandboxed-helper module-thread: direct: none; static: none; refl-func: none; refl-static: none; refl-new: none
 helper b-function: direct: caller; reflection: caller
 helper b-function-args: direct: caller; reflection: caller
 helper b-static: direct: caller; reflection: caller
+helper b-static-variant: direct: caller; reflection: caller
 helper b-new-object: direct: caller; reflection: caller
 helper b-ref: direct: caller; reflection: caller
+helper b-thread: direct: none; reflection: none
 helper helper-code: direct: caller; reflection: caller
 helper helper-ref: direct: caller; reflection: caller
 helper helper-thread: direct: caller; reflection: caller
 helper timer: direct: caller; reflection: caller
+helper module-thread: direct: none; static: none; refl-func: none; refl-static: none; refl-new: none
+module-thread-direct: none
+module-builtin-refl: own: caller; own-thread: none
+sys-policy: builtin: host; module: host; refl-builtin: host; builtin-thread: host; module-thread: host; refl-builtin-thread: host
+call-context: app: caller; builtin: host; module: host; refl-app: caller; refl-builtin: host; refl-module: host
