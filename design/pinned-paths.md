@@ -50,8 +50,9 @@ module authors in `doxygen/lang/228_interruptible_io_module_guide.dox.tmpl` (`in
   other work (another thread, a pooled thread running a task of other code, or a thread with generation 0, which
   Qore does not know) such a check is denied.  A path used by its name (Windows) checks another file by its name (the
   directory part of the path as given, split at the separators of the platform or after the drive of a
-  drive-relative path such as `C:x.csv`, and the name), which the policy resolves as the operation does.  The DBI form keeps its own rules: a suffix of the name of the file is covered by the
-  check of the file, and its open for reading needs no read access.
+  drive-relative path such as `C:x.csv`, and the name), which the policy resolves as the operation does.  The DBI
+  form keeps its own rules: a suffix of the name of the file is covered by the check of the file, and its open for
+  reading needs no read access.
 - The flags of an open are an allow-list (`O_PATH`, `O_DIRECTORY`, `O_TMPFILE` and unknown flags fail with
   `EINVAL`); `O_NOFOLLOW` (not for a path used by its name, which keeps the caller's), `O_CLOEXEC` and `O_NOCTTY`
   are added.  A link met by an

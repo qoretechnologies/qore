@@ -1461,8 +1461,7 @@ public:
     CsvOutputFile& operator=(const CsvOutputFile&) = delete;
 
     //! Opens the output file for the target path; the sandbox of the calling program has allowed writing the path
-    /** @param sm the sandbox manager of the calling program, if any
-        @return 0 for success, -1 if an exception was raised
+    /** @return 0 for success, -1 if an exception was raised
     */
     DLLLOCAL int open(const std::string& path, ExceptionSink* xsink) {
         return file.open(path, xsink);
