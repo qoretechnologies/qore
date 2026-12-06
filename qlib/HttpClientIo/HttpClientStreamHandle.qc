@@ -1680,7 +1680,8 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         @since HttpClientIo 1.0
     */
     static *string getContentCoding(auto content_encoding) {
-        # a header sent more than once arrives as a list; the first value gives the first coding
+        # a header sent more than once arrives as a list; the first value gives the first coding, as the first element
+        # of one line does; only that coding is decoded, also when the value lists more than one (issue #8787)
         if (content_encoding.typeCode() == NT_LIST) {
             content_encoding = content_encoding[0];
         }
