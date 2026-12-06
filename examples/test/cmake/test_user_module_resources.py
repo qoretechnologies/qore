@@ -16,6 +16,11 @@ import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
+if __package__:
+    from .build_tools import build_tool
+else:
+    from build_tools import build_tool
+
 ROOT = Path(__file__).resolve().parents[3]
 CMAKE = os.environ.get("CMAKE_EXECUTABLE", "cmake")
 QORE_EXE = "qore.exe" if os.name == "nt" else "qore"
@@ -23,10 +28,10 @@ QORE_EXE = "qore.exe" if os.name == "nt" else "qore"
 
 class UserModuleResourcesTest(unittest.TestCase):
     def test_docs_fast_from_out_of_tree_build(self):
-        build_dir = Path(os.environ.get("QORE_TEST_BUILD_DIR") or ROOT / "build").resolve()
-        qore = build_dir / QORE_EXE
-        if not qore.is_file() or not os.access(qore, os.X_OK):
-            self.skipTest(f"No executable Qore in {build_dir}; build qore or set QORE_TEST_BUILD_DIR")
+        # The render loads binary modules from the qore's own build tree, so only a build directory can select it:
+        # QORE_BINARY alone may name an installed qore whose modules belong to another libqore (qore#8698)
+        qore = build_tool(ROOT, "qore")
+        build_dir = qore.parent
         doxygen = shutil.which("doxygen")
         if not doxygen:
             self.skipTest("Rendering a module requires Doxygen")
@@ -89,9 +94,9 @@ qore_user_module("qlib/DocFixture" "extra file.txt")
             root = Path(directory)
             installed = root / QORE_EXE
             installed.touch(mode=0o755)
-            build = root / "empty build"
-            build.mkdir()
-            with patch.dict(os.environ, PATH=str(root), QORE_TEST_BUILD_DIR=str(build), QORE_BINARY=str(installed)):
+            build = root / "build"
+            with patch.dict(os.environ, PATH=str(root), QORE_BINARY=str(installed)), patch(__name__ + ".ROOT", root):
+                os.environ.pop("QORE_TEST_BUILD_DIR", None)
                 self.assertIsNotNone(shutil.which("qore"))
                 with self.assertRaises(unittest.SkipTest) as skipped:
                     self.test_docs_fast_from_out_of_tree_build()
