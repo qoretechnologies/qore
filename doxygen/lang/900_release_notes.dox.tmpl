@@ -349,11 +349,9 @@
     process-wide module path if the source needs a denied @ref function_domains "functional domain".
 
     @par SqlUtil Requires a Zone When Aligning Populated Date and Time Columns Across Zone Semantics
-    When a conversion adds or removes time-zone information, SqlUtil raises @c TIMESTAMP-ZONE-ALIGNMENT-ERROR
-    with the table, column and non-NULL count. This includes conversions from DATE to a zoned timestamp and back.
-    Supply @c timestamp_source_zones keyed by destination table and column, for example
-    <tt>{"timestamp_source_zones":{"orders":{"placed_at":"+05:00"}}}</tt>. A driver that cannot apply that zone
-    raises @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED. See @ref sqlutil_timestamp_alignment and
+    Aligning a populated date or time column to or from a zone-aware type now raises
+    @c TIMESTAMP-ZONE-ALIGNMENT-ERROR unless the @c timestamp_source_zones option gives the zone to convert with;
+    see @ref sqlutil_timestamp_alignment and
     <a href="https://github.com/qoretechnologies/qore/issues/8684">issue 8684</a>.
 
     @par Serialized SqlUtil Objects Keep No Datasource Credentials
