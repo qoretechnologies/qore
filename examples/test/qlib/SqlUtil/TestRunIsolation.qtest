@@ -322,8 +322,9 @@ class TestRunIsolationTest inherits QUnit::Test {
         }
         # The module reads its own environment. Start the interpreter without an admin DSN so its
         # parse failure is for the ordinary connection, even when CI supplies a working admin DSN.
-        string out = trim(backquote(sprintf("env -u QORE_DB_CONNSTR_ORACLE_SYS %s %s 'oracle:u/%s@db%%host:12x' 2>&1",
-            TestRunIsolationTest::shellQuote(TestInterpreter::qore_interpreter()),
+        string out = trim(backquote(sprintf("env -u QORE_DB_CONNSTR_ORACLE_SYS QORE_MODULE_DIR_ONLY=1 "
+            "QORE_MODULE_DIR=%s %s %s 'oracle:u/%s@db%%host:12x' 2>&1",
+            TestRunIsolationTest::shellQuote(farm), TestRunIsolationTest::shellQuote(TestInterpreter::qore_interpreter()),
             TestRunIsolationTest::shellQuote(script), pw)));
         assertRegex("^DATASOURCE-PARSE-ERROR: .*port", out);
         assertEq(-1, out.find(pw), "ordinary connection password is masked");

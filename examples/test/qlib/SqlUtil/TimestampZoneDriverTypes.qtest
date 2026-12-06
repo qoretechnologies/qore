@@ -17,11 +17,21 @@ class TimestampZoneDriverTypes inherits QUnit::Test {
         addTestCase("Firebird classifies dates, times and timestamps by zone semantics", \firebird());
         addTestCase("Firebird and SQL Server columns refuse a populated transition before driver DDL", \populated());
         addTestCase("Firebird catalog time with time zone requires an explicit migration", \catalogTime());
+        addTestCase("SQL Server time to datetimeoffset changes zone", \sqlServerTime(), (True,));
+        addTestCase("SQL Server datetimeoffset to time changes zone", \sqlServerTime(), (False,));
         set_return_value(main());
     }
 
     private MssqlColumn ms(string native) {
         return new MssqlColumn("stamp", native, NOTHING, 0, True);
+    }
+
+    private sqlServerTime(bool to_offset) {
+        MssqlColumn aware = ms("datetimeoffset(7)");
+        foreach string native in (("time", " TIME (7) ")) {
+            MssqlColumn wall = ms(native);
+            assertTrue(to_offset ? wall.changesTimestampZone(aware) : aware.changesTimestampZone(wall), native);
+        }
     }
 
     private sqlServer() {

@@ -17,6 +17,8 @@ class MysqlTimestampZoneAlignment inherits QUnit::Test {
     constructor() : Test("MysqlTimestampZoneAlignment", "1.0", \ARGV) {
         addTestCase("DATETIME and TIMESTAMP alignment accounts for the session zone", \conversion());
         addTestCase("DATE and TIMESTAMP alignment uses midnight in the supplied zone", \dateConversion());
+        addTestCase("TIME to TIMESTAMP requires an explicit zone", \timeConversion(), (True,));
+        addTestCase("TIMESTAMP to TIME requires an explicit zone", \timeConversion(), (False,));
         set_return_value(main());
     }
 
@@ -60,6 +62,43 @@ class MysqlTimestampZoneAlignment inherits QUnit::Test {
             assertEq(1, ds.selectRow(sprintf("select count(*) as n from %s where %s is null", name, change.col)).n);
             assertEq("+00:00", ds.selectRow("select @@session.time_zone as tz").tz);
         }
+%endif
+    }
+
+    private timeConversion(bool to_timestamp) {
+%ifdef NoMysql
+        testSkip("mysql module unavailable");
+%else
+        if (!ENV.QORE_DB_CONNSTR_MYSQL) {
+            testSkip("QORE_DB_CONNSTR_MYSQL is unset");
+        }
+        Datasource ds(MysqlRunDatabase::getConnectionString(ENV.QORE_DB_CONNSTR_MYSQL, "MysqlTimestampZoneAlignment"));
+        string name = sprintf("tz_time_%d", getpid());
+        ds.execRaw("set time_zone='+00:00'");
+        string source_type = to_timestamp ? "time" : "timestamp";
+        ds.execRaw(sprintf("create table %s (stamp %s(6) null)", name, source_type));
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name);
+            ds.commit();
+        }
+        ds.exec("insert into " + name + " values (%v), (null)",
+            to_timestamp ? "12:00:00.123456" : "2026-07-14 12:00:00.123456");
+        MysqlTable live(ds, name);
+        hash<auto> field = {"native_type": to_timestamp ? "timestamp" : "time", "size": 6};
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.*stamp.*1 non-NULL", name),
+            \live.getModifyColumnSql(), ("stamp", field));
+        hash<auto> options = {"timestamp_source_zones": {name: {"stamp": "+05:00"}}};
+        if (ds.selectRow("select version() as v").v !~ /MariaDB/i) {
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", \live.getModifyColumnSql(),
+                ("stamp", field, True, options));
+            return;
+        }
+        map ds.execRaw($1), live.getModifyColumnSql("stamp", field, True, options);
+        assertEq(to_timestamp ? "07:00:00.123456" : "17:00:00.123456",
+            ds.selectRow("select time_format(max(stamp), '%H:%i:%s.%f') as v from " + name).v);
+        assertEq(1, ds.selectRow("select count(*) as n from " + name + " where stamp is null").n);
+        assertEq("+00:00", ds.selectRow("select @@session.time_zone as tz").tz);
 %endif
     }
 
