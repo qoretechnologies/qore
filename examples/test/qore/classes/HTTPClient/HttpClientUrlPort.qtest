@@ -78,6 +78,18 @@ class HttpClientUrlPortTest inherits QUnit::Test {
     }
 
     setProxyUrlBadTest() {
+        # a proxy URL refused for another reason does not change the proxy URL either
+        foreach list<string> c in ((("http://user@proxy2.example:1", "HTTP-CLIENT-URL-ERROR"),
+                ("ftp://proxy2.example:1", "HTTP-CLIENT-PROXY-PROTOCOL-ERROR"))) {
+            HTTPClient hc({"url": "http://host.example:8080/a", "proxy": "http://proxy.example:3128"});
+            try {
+                hc.setProxyURL(c[0]);
+                assertTrue(False, "accepted " + c[0]);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(c[1], ex.err, c[0]);
+            }
+            assertEq("http://proxy.example:3128", hc.getProxyURL(), c[0]);
+        }
         foreach string url in (BadUrls) {
             HTTPClient hc({"url": "http://host.example:8080/a", "proxy": "http://proxy.example:3128"});
             checkError(sub () { hc.setProxyURL(url); }, url);

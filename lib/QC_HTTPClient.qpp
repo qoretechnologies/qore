@@ -215,7 +215,8 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     \c " 80"), is refused with \c HTTP-CLIENT-URL-ERROR by the constructor, HTTPClient::setURL() and
     HTTPClient::setProxyURL(); before %Qore 3.0, such a port was accepted, cut to an integer or read as no port, and
     the error came only with a request (issue #8710).  A URL that is refused does not change the URL or the proxy URL
-    of the client.
+    of the client.  The \c Location of a redirect response with such a port fails the request with
+    \c HTTP-CLIENT-URL-ERROR, and such a credential origin is refused with \c HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR.
 
     @anchor httpclient_proxy_connect
     An HTTPS server is reached through a proxy with a \c CONNECT tunnel, which is made when the final response of the
@@ -803,7 +804,8 @@ HTTPClient::constructor(hash<auto> options, *SSLCertificate[QoreSSLCertificate] 
     @param private_key client key omitted from configuration exports
     @param additional_origins absolute HTTP(S) URLs fixed by the credential owner at construction.
     The scheme, host and effective port identify each permitted origin.
-    @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR an origin is invalid or a request selects an unconfigured origin
+    @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR an origin is invalid, including an origin with a port that is not
+    from 1 to 65535 (see @ref httpclient_url_port), or a request selects an unconfigured origin
     @since %Qore 3.0
 */
 HTTPClient::constructor(hash<auto> options, *SSLCertificate[QoreSSLCertificate] certificate,

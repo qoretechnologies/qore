@@ -3934,7 +3934,19 @@ void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client, QoreSSL
         }
         con_info origin;
         bool has_port = false;
-        if (origin.set_url(url, has_port, xsink)) {
+        // an origin that set_url() refuses (ex: a port that is not from 1 to 65535; qore#8710) is an invalid
+        // credential origin; set_url() does not give the URL in its message
+        ExceptionSink url_xsink;
+        if (origin.set_url(url, has_port, &url_xsink)) {
+            // copied before the exception is cleared: the helper can refer to the exception's own string
+            std::string desc;
+            {
+                QoreStringValueHelper str(url_xsink.getExceptionDesc());
+                desc = str->c_str();
+            }
+            url_xsink.clear();
+            xsink->raiseException("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", "invalid credential origin: %s",
+                desc.c_str());
             return;
         }
         if (origin.host != url.getHost()->c_str()) {

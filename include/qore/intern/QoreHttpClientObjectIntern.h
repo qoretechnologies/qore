@@ -111,6 +111,9 @@ struct con_info {
     }
 
     //! returns true if the host reads as a decimal number: digits with an optional sign and spaces around them
+    /** strtol() read a host with spaces before the number and a sign as a port; a host with spaces after the number
+        was a host name, which can never be resolved, and is refused as well
+    */
     DLLLOCAL static bool host_is_number(const std::string& h) {
         size_t start = 0;
         size_t end = h.size();
@@ -158,8 +161,8 @@ struct con_info {
         }
 
         // a host that is only a number is a port on the default host (a URL string like "8080"); a host that reads as
-        // a number with a sign or spaces, as strtol() read it before, or with a value out of range is refused: before,
-        // it was taken as a port without a range check and cut to an int (qore#8710)
+        // a number with a sign or spaces, or with a value out of range, is refused: before, strtol() took it as a port
+        // without a range check and cut it to an int (qore#8710)
         if (!url.getPort() && host_is_number(host)) {
             int val = qore_parse_url_port(host.data(), host.size());
             if (val <= 0) {
