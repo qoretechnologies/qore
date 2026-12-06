@@ -155,7 +155,12 @@ Sites that create a **host-chosen** target for sandboxed code:
   the proof creator's record as its chooser source.  The proof is a **capability**: whoever holds it can create a
   datasource for any target under its creator's record, so hosts keep it private and never lend it (lending a datasource,
   a pool or a snapshot is safe).  A proof constructed by sandboxed code captures the sandboxed record and is refused at
-  open (tested).
+  open (tested).  The host passes the proof only a target that it chose: one that it resolved, or one that sandboxed
+  code proposed and the host approved and holds in its own state, as a validated registration of a tenant's datasource
+  (qore#8667, decided by David for Qorus #1688): the host creates the snapshot from its own registration only (it
+  refuses unregistered and stale configurations and ones given in a request or message) and constructs the pool in the
+  tenant's sandbox context, so that the tenant's destination policy governs every open.  Never a target that untrusted
+  code chose at run time.
 - The `Datasource` and `DatasourcePool` constructors that take a `DatasourceCreatorSnapshot` (qore#8539): a host's own
   subclass (Qorus's `QorusDatasourcePool`, with an event queue) cannot be made by `newPool()`, which creates only the
   base class; its constructor passes a snapshot of the host's proof to the base constructor, which creates the object
