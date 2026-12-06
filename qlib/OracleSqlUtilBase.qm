@@ -4737,8 +4737,9 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     #! Runs the SQL of a change in the database
     /** A failed online timestamp redefinition reports a materialized view log that it created and could not drop
         with \c ORA-20014: Oracle keeps the table locked until the call that started the redefinition ends. The drop
-        is run here as a separate call, only if the table's log is still the object that the redefinition created,
-        and the original error is then raised again with a note; if the drop fails too, both errors are reported.
+        is run here as a separate call, only if the table's log is still the object that the redefinition created
+        when it is checked just before the drop, and the original error is then raised again with a note; if the
+        drop fails too, both errors are reported.
         See @ref oracle_timestamp_migration.
 
         @since OracleSqlUtilBase 1.7
@@ -4756,13 +4757,15 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     }
 
     #! Drops this table's materialized view log if it is still the object \a log_id; returns a note for the error
-    /** The table is locked in exclusive mode while the log is checked, so that no other session can replace the log
-        before the drop.
+    /** Oracle cannot drop a log by its object id, and commits (releasing any table lock) before the DDL starts, so
+        the check and the drop cannot be made atomic: another session that drops and recreates the log between them
+        is not detected.  The drop does not wait for locks on the table: with the default \c DDL_LOCK_TIMEOUT it
+        fails with \c ORA-00054 while a transaction of another session has changes on the table, and the note then
+        names the statement to run.
     */
     private string dropTimestampMvLog(int log_id) {
         string sql = "drop materialized view log on " + getSqlName();
         try {
-            ds.execRaw("lock table " + getSqlName() + " in exclusive mode");
             # a table has at most one materialized view log
             *hash<auto> row = ds.selectRow("select o.object_id as id from all_mview_logs l join all_objects o "
                 + "on o.owner=l.log_owner and o.object_name=l.log_table and o.object_type='TABLE' "
@@ -4775,7 +4778,6 @@ public class OracleTable inherits SqlUtil::AbstractTable {
                     : sprintf("the materialized view log that this operation created on %s no longer exists; no "
                         + "cleanup is left to do", getSqlName());
             }
-            # the DDL commits, releasing the lock
             ds.execRaw(sql);
             ds.commit();
         } catch (hash<ExceptionInfo> drop_ex) {
@@ -4861,7 +4863,12 @@ public class OracleTable inherits SqlUtil::AbstractTable {
                 need('SELECT ANY TABLE',null);
                 need('CREATE ANY INDEX',null);
                 need('CREATE ANY TRIGGER',null);
-                need('COMMENT ANY TABLE',null);
+                -- the interim gets the comments of the table and its columns
+                for r in (select 1 from dual where exists (select 1 from all_tab_comments where owner=own
+                          and table_name=src and comments is not null) or exists (select 1 from all_col_comments
+                          where owner=own and table_name=src and comments is not null)) loop
+                    need('COMMENT ANY TABLE',null);
+                end loop;
                 for r in (select 1 from dual where not exists
                           (select 1 from session_roles where role='SELECT_CATALOG_ROLE')) loop
                     missing := missing || case when missing is null then '' else ', ' end || 'SELECT_CATALOG_ROLE';
@@ -5134,8 +5141,13 @@ exception when others then
             end if;
         exception when others then
             if sqlcode = -20014 then raise; end if;
-            raise_application_error(-20005,substrb(failure || '; cleanup of ' || own || '.' || tmp ||
-                ' failed: ' || sqlerrm,1,1800),true);
+            -- A log recorded as this operation's may remain: the statement to drop it comes first, so that
+            -- truncation cannot cut it.
+            raise_application_error(-20005,substrb(case when log_id is not null then
+                'the materialized view log that this operation created may remain: check ALL_MVIEW_LOGS and drop it '
+                || 'with DROP MATERIALIZED VIEW LOG ON ' || sys.dbms_assert.enquote_name(own,false) || '.'
+                || sys.dbms_assert.enquote_name(src,false) || '; ' end || failure || '; cleanup of ' || own || '.'
+                || tmp || ' failed: ' || sqlerrm,1,1800),true);
         end;
     end if;
     raise;

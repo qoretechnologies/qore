@@ -74,8 +74,10 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
         addTestCase("a failure after the switch keeps the old copy for recovery", \failureAfterSwitch());
         addTestCase("a log another session creates after a failed START is kept by a raw plan",
             \foreignLogAfterFailure(), (False,));
-        addTestCase("a log another session creates after a failed START is kept through OracleTable",
+        addTestCase("a log another session creates after a failed START is kept, and OracleTable passes the error on",
             \foreignLogAfterFailure(), (True,));
+        addTestCase("the plan keeps a log that replaced the one it recorded", \planLogChecks(), ("swapped",));
+        addTestCase("a failed cleanup names the log the plan created", \planLogChecks(), ("cleanupfail",));
         addTestCase("the separate drop keeps a log that another session replaced", \runnerLogCheck(), ("replaced",));
         addTestCase("the separate drop reports a log that another session dropped", \runnerLogCheck(), ("removed",));
         addTestCase("a failed separate drop reports both errors", \runnerLogCheck(), ("dropfail",));
@@ -473,6 +475,9 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
         ds.execRaw("insert into " + name + " values (1, timestamp '2026-07-14 12:00:00')");
         ds.execRaw("create procedure " + name + "_mklog authid definer is pragma autonomous_transaction; begin "
             + "execute immediate 'create materialized view log on " + name + " with primary key'; end;");
+        ds.execRaw("create procedure " + name + "_swaplog authid definer is pragma autonomous_transaction; begin "
+            + "execute immediate 'drop materialized view log on " + name + "'; "
+            + "execute immediate 'create materialized view log on " + name + " with primary key'; end;");
         ds.commit();
         return name;
     }
@@ -480,6 +485,7 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
     private dropRaceTable(Datasource ds, string name) {
         ds.rollback();
         ds.execRaw("drop procedure " + name + "_mklog");
+        ds.execRaw("drop procedure " + name + "_swaplog");
         if (mvLogId(ds, name)) {
             ds.execRaw("drop materialized view log on " + name);
         }
@@ -522,6 +528,43 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
         }
         assertTrue(exists mvLogId(ds, name), "the log that another transaction created is kept");
         assertEq(0, ds.selectRow("select count(*) n from user_objects where object_name=%v", interim).n);
+        assertEq("TIMESTAMP(6)", ds.selectRow("select data_type from user_tab_columns where table_name=%v "
+            + "and column_name='STAMP'", name.upr()).data_type);
+    }
+
+    #! The plan's own handling of the log that START created
+    /** START is replaced by the creation of the log (as START creates it) and a failure. "swapped": another
+        transaction replaces the log after the handler recorded it, so it is not the operation's log any more and
+        is kept. "cleanupfail": the cleanup fails after the log was recorded, and ORA-20005 names it.
+    */
+    private planLogChecks(string mode) {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = raceTable(ds, "tz_planlog_");
+        on_exit dropRaceTable(ds, name);
+        string owner = ds.getUserName().upr();
+        OracleTable table(migration, owner + "." + name);
+        string plan = table.getModifyColumnSql("stamp", {"native_type": "timestamp(6) with time zone"}, True,
+            {"timestamp_source_zones": {name: {"stamp": "+05:00"}}})[0];
+        plan = replacePlan(plan, "sys.dbms_redefinition.start_redef_table(own,src,tmp,mapping,mode_);",
+            owner + "." + name.upr() + "_MKLOG; raise_application_error(-20123,'injected START failure');");
+        if (mode == "swapped") {
+            plan = replacePlan(plan, "-- Only the log recorded above is dropped",
+                owner + "." + name.upr() + "_SWAPLOG; -- Only the log recorded above is dropped");
+            assertThrows("DBI:ORACLE:OCI-ERROR", "^[^\n]*?ORA-20123: injected START failure", \migration.execRaw(),
+                (plan,));
+            assertTrue(exists mvLogId(ds, name), "the log that replaced the recorded one is kept");
+        } else {
+            plan = replacePlan(plan, "-- Only the log recorded above is dropped",
+                "raise_application_error(-20888,'injected cleanup failure'); "
+                + "-- Only the log recorded above is dropped");
+            assertThrows("DBI:ORACLE:OCI-ERROR", "^[^\n]*?ORA-20005: the materialized view log that this operation "
+                + "created may remain: check ALL_MVIEW_LOGS and drop it with DROP MATERIALIZED VIEW LOG ON \""
+                + owner + "\".\"" + name.upr() + "\"; ORA-20123: injected START failure.*ORA-20888",
+                \migration.execRaw(), (plan,));
+            assertTrue(exists mvLogId(ds, name), "the log remains as the error says");
+        }
         assertEq("TIMESTAMP(6)", ds.selectRow("select data_type from user_tab_columns where table_name=%v "
             + "and column_name='STAMP'", name.upr()).data_type);
     }
@@ -663,8 +706,8 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
 
     #! Ends the connection's transaction (catalog reads start one) and closes it
     private closeConnection(Datasource ds) {
+        on_exit ds.close();
         ds.rollback();
-        ds.close();
     }
 
     #! A new connection of \a user on the administrator's database
@@ -698,13 +741,12 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
             grants = ("create session", "create table");
             withheld = ("create materialized view", "create trigger");
         }
-        bool created;
-        on_exit if (created) {
+        # the user is dropped if it was created, also when createUser() fails after creating it
+        on_exit if (admin.selectRow("select count(*) n from all_users where username=%v", user).n) {
             admin.exec("drop user " + user + " cascade");
             admin.commit();
         }
         string pass = createUser(admin, user, grants + (other_schema ? () : ("create trigger",)));
-        created = True;
 
         # the table has an index, a trigger and comments, which are copied as dependents
         Datasource owner_ds = other_schema ? ds : userConnection(user, pass);
