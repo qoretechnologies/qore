@@ -1,0 +1,310 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads resolving copies of a class at once (mutex, acquire/release flags)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+# the "ancestryprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires ancestryprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class AbstractResolveOnceTest
+
+#! Tests that QoreClass::runtimeResolveAbstractMethods() resolves a class once and serializes the calls that resolve
+#! (qore#7993)
+/** The jni module resolves the abstract methods of a class before it registers it, and again for each copy of it that
+    it adds to a Program; a copy shares the private data of the class.  Before qore#7993 was fixed, each call resolved
+    the class again with no lock: it cleared and built again the inheritance lists of its methods
+    (qore_class_private::runtimeUpdateAbstractAncestors()) whenever a parent class had created a method by resolving
+    an abstract method, so threads that added the same class to their own Programs at the same time wrote the same
+    lists at once, and crashed.
+
+    The classes are those of the jni recipe: builtin I declares the abstract method m(), builtin C implements it, P
+    inherits C and I (its resolution creates P::m()), and X inherits P and has methods of its own.
+*/
+class AbstractResolveOnceTest inherits QUnit::Test {
+    #! the number of threads that copy a class at the same time
+    const Threads = 8;
+    #! the number of copies that each thread resolves in the test of a resolved class
+    const Calls = 10;
+    #! the number of rounds of the concurrent test
+    const Rounds = 20;
+
+    constructor() : QUnit::Test("abstract method resolution of copies", "1.0", \ARGV) {
+        addTestCase("a resolution waits for the one that another thread makes", \waitTest());
+        addTestCase("copies of a resolved class write nothing; a method added later is resolved once", \onceTest());
+        addTestCase("threads that resolve copies of a class at the same time", \concurrentTest());
+        addTestCase("a class resolved again once its parent class implements the abstract method",
+            \parentLaterTest());
+        addTestCase("subclasses resolved again once an ancestor created a method (three levels)",
+            sub () { chainTest("three", 2); });
+        addTestCase("subclasses resolved again once an ancestor created a method (four levels)",
+            sub () { chainTest("four", 3); });
+        addTestCase("subclasses resolved again once an ancestor created a method (diamond)",
+            sub () { chainTest("diamond", 3); });
+        addTestCase("published subclasses resolved again once an ancestor created a method",
+            \publishedChainTest());
+        addTestCase("a class resolved again once a base class is added to an ancestor", \baseLaterTest());
+        addTestCase("a class resolved again once its relaxed matching is set", \relaxedTest());
+        addTestCase("a resolution that fails, resolved again or destroyed", \faultTest());
+        addTestCase("a copy added to a Program while another copy is resolved", \addSystemWaitTest());
+        addTestCase("threads that add copies of a class to their Programs at the same time",
+            \addSystemConcurrentTest());
+        set_return_value(main());
+    }
+
+    #! the number of calls of a method of the class that each thread makes in the concurrent addSystemClass() test
+    const MethodCalls = 50;
+
+    #! returns new Programs, one for each thread
+    list<Program> makePrograms(int n) {
+        list<Program> rv = ();
+        for (int i = 0; i < n; ++i) {
+            rv += new Program(PO_NEW_STYLE);
+        }
+        return rv;
+    }
+
+    waitTest() {
+        Program p1(PO_NEW_STYLE);
+        Program p2(PO_NEW_STYLE);
+        *hash<auto> h = AncestryProbe::abstractResolveWait(p1, p2);
+        if (!h) {
+            testSkip("the libqore test hook is only available in debug builds");
+        }
+        assertFalse(h.failed);
+        assertTrue(h.first_paused);
+        # the second thread found the first one resolving the class and waited for it (phase 2), with one thread in a
+        # resolution: before qore#7993 was fixed, it resolved at the same time (phase 1), with two
+        assertEq(2, h.second_phase);
+        assertEq(1, h.inside_at_second);
+        # then it found the class resolved, and did not resolve it again
+        assertEq(0, h.second_phase1_calls);
+        assertEq(1, h.resolutions);
+        assertEq(0, h.inside_after);
+        assertFalse(h.x_abstract);
+    }
+
+    onceTest() {
+        *hash<auto> h = AncestryProbe::abstractResolveOnce(makePrograms(Threads), Calls);
+        if (!h) {
+            testSkip("the libqore counters of the resolutions are only available in debug builds");
+        }
+        # the first resolution of X builds its inheritance lists again (x1() and x2() get P::m()'s parents' methods)
+        assertEq(1, h.first_resolutions);
+        assertGt(0, h.first_writes);
+        # the copies of the resolved class, made and resolved by several threads at once, resolve and write nothing:
+        # before qore#7993 was fixed, each one built the inheritance lists again
+        assertEq(0, h.failures);
+        assertEq(0, h.copy_resolutions);
+        assertEq(0, h.copy_writes);
+        assertFalse(h.x_abstract);
+        # Y gets an abstract variant of m() after its first resolution: it is abstract until the next call resolves it
+        # with P::m(), and the call after that does nothing
+        assertTrue(h.y_abstract_before);
+        assertEq(1, h.late_resolutions);
+        assertFalse(h.y_abstract);
+        assertEq(0, h.late_again_resolutions);
+        assertEq(0, h.late_again_writes);
+        assertEq(0, h.inside_after);
+    }
+
+    concurrentTest() {
+        for (int i = 0; i < Rounds; ++i) {
+            string label = sprintf("round %d", i);
+            hash<auto> h = AncestryProbe::abstractResolveConcurrent(makePrograms(Threads));
+            assertEq(0, h.failures, label);
+            assertFalse(h.x_abstract, label);
+            assertTrue(h.x_has_late, label);
+            if (exists h.resolutions) {
+                # X got a method after its first resolution: it is resolved again when it is registered, before it
+                # is published (qore#7702), and the copies find it resolved
+                assertEq(0, h.resolutions, label);
+                assertEq(0, h.inside_after, label);
+            }
+        }
+    }
+
+    addSystemWaitTest() {
+        Program p1(PO_NEW_STYLE);
+        Program p2(PO_NEW_STYLE);
+        *hash<auto> h = AncestryProbe::abstractResolveAddSystemWait(p1, p2);
+        if (!h) {
+            testSkip("the libqore test hook is only available in debug builds");
+        }
+        assertFalse(h.failed);
+        assertTrue(h.first_paused);
+        # the second thread added its copy of the class to its Program (QoreNamespace::addSystemClass()) and called a
+        # method of the class while the first one was resolving its copy: it does not take the lock of the
+        # resolutions
+        assertTrue(h.done_while_paused);
+        assertEq(0, h.bad_m);
+        # the copies of the system class are added without a write of its flags: before the fix,
+        # QoreClass::setSystem() wrote them for each copy, in the memory location of the flags that the resolution
+        # and the lookup of methods use (qore#7993)
+        assertEq(0, h.system_writes);
+        assertFalse(h.x_abstract);
+    }
+
+    addSystemConcurrentTest() {
+        for (int i = 0; i < Rounds; ++i) {
+            string label = sprintf("round %d", i);
+            hash<auto> h = AncestryProbe::abstractResolveAddSystemConcurrent(makePrograms(Threads), MethodCalls);
+            assertEq(0, h.failures, label);
+            assertEq(0, h.bad_m, label);
+            assertFalse(h.x_abstract, label);
+            if (exists h.system_writes) {
+                assertEq(0, h.system_writes, label);
+                assertEq(1, h.resolutions, label);
+            }
+        }
+    }
+
+    parentLaterTest() {
+        Program p(PO_NEW_STYLE);
+        hash<auto> h = AncestryProbe::abstractResolveParentLater(p);
+        # X was resolved while P had no m(); P was not complete then, so X has not merged its abstract methods yet: it
+        # merges them when P is registered (qore#7702)
+        assertFalse(h.x_abstract_before);
+        assertFalse(h.p_abstract);
+        # the resolution of a copy of X resolved X again with P::m(): before the fix (qore#7993) it found X resolved,
+        # and X stayed abstract
+        assertFalse(h.x_abstract);
+        assertEq(42, h.x_m);
+        if (exists h.copy_resolutions) {
+            # the first copy resolved X, the second found it resolved
+            assertEq(1, h.copy_resolutions);
+        }
+    }
+
+    #! one copy of each subclass, the lowest class first, resolves each once (\a resolutions in all) before the
+    #! subclasses are published; the lowest class then reaches H::m(string) through the inheritance list of its m()
+    chainTest(string shape, int resolutions) {
+        Program p(PO_NEW_STYLE);
+        hash<auto> h = AncestryProbe::abstractResolveChain(p, shape, False);
+        assertFalse(h.g_abstract, shape);
+        assertFalse(h.low_abstract, shape);
+        # before the fix (qore#7993), the lowest class was resolved before the classes between it and G had the flag
+        # that G set, and was not resolved again: m("x") found no variant (RUNTIME-OVERLOAD-ERROR); since only
+        # H::m(string) accepts a string, the result does not depend on the parse options of the calling Program
+        assertEq(42, h.low_m_string, shape);
+        # its own m(int)
+        assertEq(-1, h.low_m_int, shape);
+        if (exists h.copy_resolutions) {
+            # one resolution for each class, whatever the order
+            assertEq(resolutions, h.copy_resolutions, shape);
+            # G was not complete when the subclasses inherited it: each subclass merges the abstract methods of its
+            # parent class when it is registered (qore#7702), which changes the input of its resolution, so it is
+            # resolved again then, once, before it is published
+            assertEq(resolutions, h.register_resolutions, shape);
+            # then none
+            assertEq(0, h.again_resolutions, shape);
+        }
+    }
+
+    #! the subclasses are published before G creates G::m(): their copies resolve them once each, without a change to
+    #! their methods, which other threads can look up and call (qore#7702): the inheritance list of the m() of the
+    #! lowest class does not get the methods of G and H (the limit of the inheritance lists of published classes,
+    #! qore#7703), so that m("x") finds no variant, but m(1) is its own, and the class is not abstract
+    publishedChainTest() {
+        foreach hash<auto> i in ({"shape": "three", "resolutions": 2}, {"shape": "four", "resolutions": 3},
+                {"shape": "diamond", "resolutions": 3}) {
+            Program p(PO_NEW_STYLE);
+            hash<auto> h = AncestryProbe::abstractResolveChain(p, i.shape, True);
+            assertFalse(h.g_abstract, i.shape);
+            assertFalse(h.low_abstract, i.shape);
+            assertEq("string", h.low_m_string.type(), i.shape);
+            assertRegex("^RUNTIME-OVERLOAD-ERROR", h.low_m_string, i.shape);
+            assertEq(-1, h.low_m_int, i.shape);
+            if (exists h.copy_resolutions) {
+                assertEq(i.resolutions, h.copy_resolutions, i.shape);
+                # published already: nothing is resolved at registration, nor again
+                assertEq(0, h.register_resolutions, i.shape);
+                assertEq(0, h.again_resolutions, i.shape);
+            }
+        }
+    }
+
+    baseLaterTest() {
+        Program p(PO_NEW_STYLE);
+        hash<auto> h = AncestryProbe::abstractResolveBaseLater(p);
+        # P was not complete when X was created (A was not): X merges its abstract methods once it is (qore#7702)
+        assertFalse(h.x_abstract_before);
+        assertFalse(h.x_abstract);
+        assertEq(42, h.x_m);
+        if (exists h.copy_resolutions) {
+            assertEq(1, h.copy_resolutions);
+        }
+    }
+
+    relaxedTest() {
+        Program p(PO_NEW_STYLE);
+        hash<auto> h = AncestryProbe::abstractResolveRelaxed(p);
+        assertTrue(h.x_abstract_before);
+        assertFalse(h.x_abstract);
+        assertEq(42, h.x_m);
+        if (exists h.copy_resolutions) {
+            # X is resolved again with the relaxed matching when it is registered, before it is published (qore#7702):
+            # the copies find it resolved
+            assertEq(0, h.copy_resolutions);
+        }
+    }
+
+    #! the fault point of faultTest() after which the method that the resolution creates is in the class
+    const FaultMethodAddedStep = 5;
+
+    faultTest() {
+        # the class's resolution creates P::m() (own: False) or replaces the abstract variant in P's own m(string)
+        # (own: True); each fault point in turn, until one is not reached
+        foreach bool own in ((False, True)) {
+            int steps = 0;
+            for (int step = 1; step < 20; ++step) {
+                string label = sprintf("own: %y step %d", own, step);
+                *hash<auto> h = AncestryProbe::abstractResolveFault(step, own, True);
+                if (!h) {
+                    testSkip("the libqore fault points are only available in debug builds");
+                }
+                if (!h.reached) {
+                    assertFalse(h.faulted, label);
+                    break;
+                }
+                ++steps;
+                assertTrue(h.faulted, label);
+                # the abstract variant is still pending after the failure
+                assertTrue(h.p_abstract_after_fault, label);
+                if (own) {
+                    # P's own m(string)
+                    assertTrue(h.p_local_m_after_fault, label);
+                    assertTrue(h.p_committed_m_after_fault, label);
+                } else {
+                    # no method half added: P::m() is added to the class only once it is complete (its inheritance
+                    # list built and the variant replaced); before the fix (qore#7993), it was added before its
+                    # inheritance list was built, and a failure left it in the class, without variants or with only
+                    # those of the parent classes
+                    bool added = step >= FaultMethodAddedStep;
+                    assertEq(added, h.p_local_m_after_fault, label);
+                    assertEq(added, h.p_committed_m_after_fault, label);
+                }
+                # resolved again: complete, as without the failure
+                assertFalse(h.p_abstract, label);
+                assertTrue(h.p_local_m, label);
+                assertTrue(h.p_committed_m, label);
+                assertEq(42, h.p_m, label);
+                # destroyed without another resolution: the references of the variant are balanced (a debug build
+                # asserts on a reference count that drops below zero; valgrind reports the double free)
+                h = AncestryProbe::abstractResolveFault(step, own, False);
+                assertTrue(h.faulted, label);
+            }
+            # the method created: after the variant is recorded, after the method, after its inheritance list, after
+            # the replacement, after it is added; with its own method: after the variant is recorded, after the
+            # replacement.  The last point of each models a state that no failure reaches, as nothing allocates
+            # after it: the method is in the class and the variant still pending, so the resolution made again finds
+            # the method and runs replaceAbstractVariant() in it again, and the references stay balanced
+            assertEq(own ? 2 : FaultMethodAddedStep, steps, sprintf("own: %y", own));
+        }
+    }
+}

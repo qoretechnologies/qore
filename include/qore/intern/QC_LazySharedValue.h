@@ -40,6 +40,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 class QoreSandboxContext;
 
@@ -132,10 +133,34 @@ protected:
         sandbox governed the creating code, or one with an isolation domain did (nothing is detached then)
     */
     QoreSandboxContext* detach_ctx = nullptr;
+    //! the sandboxes whose detached creations the process-shared commit freezes when code that a sandbox
+    //! governs is behind the value (deep_publish; qore#8574), referenced, or nullptr
+    /** The sandboxes that governed the creating code (detach_ctx) if such code created the value, otherwise those that
+        the builder's provenance records, otherwise those that govern the code of the sandboxed Program whose code the
+        builder runs; only the objects that they created detached are frozen, and those that another tenant's sandbox
+        created are only registered.  nullptr if none is known (no detached build, a Program that only its flag
+        sandboxes, or a failed allocation): then a commit whose value holds a detached object of a selected class is
+        refused (fails closed; see QoreSandboxCreatorMatcher)
+    */
+    QoreSandboxContext* publisher_ctx = nullptr;
     //! true if code that a sandbox governs created a process-shared value: the value is checked in depth when it is
     //! published (members, captured values, builtin private data), also when the build is not detached (qore#7745);
     //! also for a builder whose provenance records a sandbox or whose code is of a sandboxed Program (qore#7838)
     bool deep_publish = false;
+    //! the IDs of the classes whose objects the process-shared commit of the value freezes
+    //! (LazySharedValue::setPublicationClasses(); qore#6945); set with the lock held while no build runs, so a build
+    //! reads it without the lock
+    std::vector<qore_classid_t> publication_cids;
+    //! true once the publication classes are set: they are set only once (qore#6945)
+    bool publication_set = false;
+    //! true if code that no sandbox governs created a process-shared value: then only such code sets its publication
+    //! classes (qore#6945)
+    bool created_by_host = false;
+    //! true if code that a sandbox governs created a process-shared value: then only the code of the Program that
+    //! created it (creator_pgm_id) sets its publication classes (qore#6945)
+    bool created_by_sandboxed = false;
+    //! the ID of the Program whose code created a process-shared value, if created_by_sandboxed
+    qore_program_id_t creator_pgm_id = 0;
     //! the lock of the build state
     mutable QoreThreadLock l;
     //! signaled when a build ends
@@ -173,7 +198,15 @@ protected:
 class QoreLazySharedValue : public QoreLazySharedBase {
 public:
     DLLLOCAL QoreLazySharedValue(const ResolvedCallReferenceNode* builder, bool require_shared, ExceptionSink* xsink)
-            : QoreLazySharedBase(builder, require_shared, xsink), entry(std::make_shared<QoreLazySharedEntry>()) {
+            : QoreLazySharedBase(builder, require_shared, xsink) {
+        // allocated after the base constructor, whose references only cleanup() releases: a failed allocation is
+        // raised, and the caller releases the object with deref(), which runs cleanup() (a throw from here would run
+        // only the destructor, which releases none of them)
+        try {
+            entry = std::make_shared<QoreLazySharedEntry>();
+        } catch (std::bad_alloc&) {
+            xsink->outOfMemory();
+        }
     }
 
     //! Returns the value, building it the first time
@@ -189,6 +222,11 @@ public:
     DLLLOCAL bool isBuilt() const {
         return built.load(std::memory_order_acquire);
     }
+
+    //! Sets the classes whose objects the process-shared commit of the value freezes (qore#6945)
+    /** Raises LAZYSHAREDVALUE-PUBLICATION-ERROR if the value is built or being built; \a cids is moved
+    */
+    DLLLOCAL int setPublicationClasses(std::vector<qore_classid_t>& cids, ExceptionSink* xsink);
 
 protected:
     //! the entry of the value

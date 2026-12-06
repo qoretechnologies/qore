@@ -187,6 +187,22 @@ hash<ChatResponse> r = provider.chat(
 provider.deleteCachedContent(cache.name);
     @endcode
 
+    @section vertexairestclient_tls_verification TLS Verification
+
+    The clients of this module verify the TLS certificate chain and the host name of their server by default (see
+    @ref restclient_service_tls): with the system's CA certificates, or with a private CA given with the
+    \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store option of the client.  An explicit opt-out in the client's
+    own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
+    \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
+    of a connection, whose default for it is @ref True "True".  The connections have no trust options: they verify
+    their server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR
+    environment variables.
+
+    @ref VertexAiRestClient::VertexAiLlmProvider "VertexAiLlmProvider" and
+    @ref VertexAiRestClient::VertexAiEmbedder "VertexAiEmbedder" take the same TLS options from
+    \c provider_options and \c options; the token exchange of a service-account file verifies its token endpoint
+    with the trust options among them, without an opt-out (see @ref gcpauthintro "GcpAuth").
+
     @section vertexairestclientrelnotes Release Notes
 
     @subsection vertexairestclient_v1_0 VertexAiRestClient v1.0
@@ -345,7 +361,7 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                 "service-account JSON key file.",
             "cls": Class::forName("VertexAiRestConnection"),
             "schemes": {"vertex-ai": True},
-            "options": RestConnection::ConnectionScheme.options + {
+            "options": RestConnection::ConnectionScheme.options + RestClient::ServiceTlsConnectionOptions + {
                 "gcp_project_id": <ConnectionOptionInfo>{
                     "display_name": "GCP project ID",
                     "short_desc": "GCP project that owns the Vertex AI workload",
@@ -687,7 +703,9 @@ hash<ChatResponse> r = provider.chat(
 
     #! Returns the bearer token (ADC/service-account) plus optional quota-project header
     *hash<auto> getRequestHeaders(*hash<QoreLlmUtils::LlmRequestOptions> opts) {
-        string token = GcpAuth::getAccessToken(sa_json_path, scopes);
+        # the token endpoint is verified with the trust options of provider_options, if any
+        string token = GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING,
+            getConfig().provider_options{RestClient::ServiceTlsTrustOptions});
         return vertexAuthHeaders(token, quota_project_id);
     }
 
@@ -703,7 +721,9 @@ hash<ChatResponse> r = provider.chat(
         if (getConfig().timeout_ms) {
             opts.timeout = getConfig().timeout_ms;
         }
-        return new RestClientIo::RestClientIo(opts);
+        # the server's TLS certificate and host name are verified unless provider_options opts out
+        opts += getConfig().provider_options{RestClient::ServiceTlsOptions};
+        return new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));
     }
 }
 
@@ -828,7 +848,9 @@ public class VertexAiEmbedder inherits QoreRagUtils::AbstractEmbedder {
             push instances, {"content": t};
         }
         hash<auto> body = {"instances": instances};
-        string token = GcpAuth::getAccessToken(sa_json_path, scopes);
+        # the token endpoint is verified with the trust options of the embedder's options, if any
+        string token = GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING,
+            config.options{RestClient::ServiceTlsTrustOptions});
         string path = sprintf(
             "/v1/projects/%s/locations/%s/publishers/google/models/%s:predict",
             encode_url(project_id, True),
@@ -886,7 +908,9 @@ public class VertexAiEmbedder inherits QoreRagUtils::AbstractEmbedder {
                 opts.url = config.url
                     ?? vertexApiUrl(region);
                 opts.data = "json";
-                rest_client = new RestClientIo::RestClientIo(opts);
+                # the server's TLS certificate and host name are verified unless the options opt out
+                opts += config.options{RestClient::ServiceTlsOptions};
+                rest_client = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));
             }
         }
     }

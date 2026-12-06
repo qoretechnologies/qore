@@ -1,0 +1,139 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads reading the namespace of a class while another thread destroys its Program (mutex, atomics, Program thread counts)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+# the "ancestryprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires ancestryprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ClassNamespaceRaceTest
+
+#! Tests that the namespace that declared a class is not used by a reader in another thread once it is destroyed
+#! (qore#8155)
+/** The copies of a class share its private data, which holds the namespace that declared it: the namespace of the
+    Program that declared the class, or of a Program that a binary module added the class to at run time.  When that
+    Program is destroyed, its namespaces are destroyed with it while copies of the class in other Programs are still
+    in use.  Before qore#8155 was fixed, QoreClass::getProgram(), getNamespace() and getNamespacePath() read the
+    pointer without synchronization and used the namespace after it had been destroyed.
+*/
+class ClassNamespaceRaceTest inherits QUnit::Test {
+    #! the number of threads of the concurrent test
+    const Threads = 4;
+    #! the number of rounds of the concurrent test
+    const Rounds = 20;
+    #! the number of reads of each thread in a round of the concurrent test
+    const Reads = 200;
+
+    constructor() : QUnit::Test("class namespace race", "1.0", \ARGV) {
+        addTestCase("getProgram() of a copy while the declaring Program is destroyed", sub () { pausedTest(1); });
+        addTestCase("getNamespace() of a copy while the declaring Program is destroyed", sub () { pausedTest(2); });
+        addTestCase("getNamespacePath() of a copy while the declaring Program is destroyed",
+            sub () { pausedTest(3); });
+        addTestCase("the root namespace of the declaring Program waits for a reader of a copy", \enteredTest());
+        addTestCase("a method call of a copy refused once the declaring Program is destroyed", \methodCallTest());
+        addTestCase("a lookup of a copy from another Program waits for a writer of the declaring Program",
+            \writerWaitTest());
+        addTestCase("a retired class releases the Program that owned its namespace", \retiredClassTest());
+        addTestCase("copies added and read while the declaring Program is destroyed", \concurrentTest());
+        set_return_value(main());
+    }
+
+    pausedTest(int point) {
+        *hash<auto> h = AncestryProbe::classNamespaceRace(point);
+        if (!h) {
+            testSkip("the libqore test hook is only available in debug builds");
+        }
+        # before the declaring Program is destroyed, the copy reports its namespace and Program
+        assertTrue(h.program_before);
+        assertTrue(h.namespace_before);
+        assertEq("NsRace::NsRaceClass", h.path_before);
+        # the reader had read the namespace when the declaring Program destroyed it
+        assertTrue(h.paused);
+        # and then found that it is gone, without using it
+        assertTrue(h.result_null);
+        assertTrue(h.program_after_null);
+        assertTrue(h.namespace_after_null);
+        assertEq("", h.path_after);
+    }
+
+    enteredTest() {
+        *hash<auto> h = AncestryProbe::classNamespaceEntered();
+        if (!h) {
+            testSkip("the libqore test hooks are only available in debug builds");
+        }
+        # the reader took the read lock of the root namespace of the Program that owns the namespace of the class
+        assertTrue(h.paused);
+        # the root namespace waited for the reader before it was destroyed
+        assertTrue(h.teardown_waited);
+        # the reader used the namespace before the root namespace took the write lock and before the teardown ended
+        assertTrue(h.used_before_write_lock);
+        assertTrue(h.used_before_teardown_end);
+        # the static method was found under the lock
+        assertTrue(h.static_found);
+        assertEq("", h.path_after);
+    }
+
+    methodCallTest() {
+        *hash<auto> h = AncestryProbe::classNamespaceMethodCall();
+        if (!h) {
+            testSkip("the libqore test hook is only available in debug builds");
+        }
+        assertEq(1, h.result_before);
+        # the call had found the Program that owns the class alive when it was destroyed
+        assertTrue(h.paused);
+        # the call is refused, as a call made after the Program was destroyed is
+        assertEq("PROGRAM-ERROR", h.err_after);
+        assertEq(-1, h.result_after);
+    }
+
+    writerWaitTest() {
+        *hash<auto> h = AncestryProbe::classNamespaceWriterWait();
+        if (!h) {
+            testSkip("the libqore test hooks are only available in debug builds");
+        }
+        # the lookup waited for the writer of the runtime namespace of the declaring Program and then found the method
+        assertTrue(h.waited_for_writer);
+        assertTrue(h.found);
+    }
+
+    retiredClassTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_is_live_program() requires library debugging");
+        }
+        int id;
+        {
+            Program p(PO_NEW_STYLE);
+            id = p.getProgramId();
+            # a class named by a derived type, which is retired, not freed, when its Program is destroyed; the method
+            # call looks up the Program that owns its namespace
+            p.parse("class RetiredFoo { int m() { return 1; } } int sub f() { list<RetiredFoo> l = (new RetiredFoo(),); "
+                "return l[0].m(); }", "retired");
+            assertEq(1, p.callFunction("f"));
+            assertTrue(isLiveProgram(id));
+            delete p;
+        }
+        # this Program's private data is freed when it is deleted: the retired class does not keep it alive
+        assertFalse(isLiveProgram(id));
+    }
+
+    #! returns True if the private data of the Program with the given ID has not been freed (library debugging only)
+    private:internal static bool isLiveProgram(int id) {
+        return call_function("dbg_is_live_program", id);
+    }
+
+    concurrentTest() {
+        hash<auto> h = AncestryProbe::classNamespaceConcurrent(Threads, Rounds, Reads);
+        assertEq(0, h.failures);
+        # every copy finds no namespace once the declaring Program has been destroyed
+        assertTrue(h.all_null_after);
+        # a thread that Qore does not know reads the namespace under the class's lock, and finds none once the
+        # declaring Program has been destroyed
+        assertTrue(h.unregistered_null_after);
+    }
+}

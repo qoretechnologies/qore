@@ -84,6 +84,13 @@ QoreIRInterpreter::execute QoreEnvFlag::get
 # always inlined; these lines fail if it calls the variants of the other callers (eval(), tryEval()) out of line
 VarRefNode::evalRaw LocalVar::eval
 VarRefNode::evalRaw LocalVar::tryEval
+# the AST-visible body locals of the callee of a JIT fast call (execJITWithDeopt(), inlined into each fast-call
+# function): GCC stopped inlining it into the fast method call when the unit grew (qore#8033, jit fs row +3 Ir)
+qore_rt_call_method_fast_impl qore_rt_ast_visible_body_locals
+qore_rt_call_fast qore_rt_ast_visible_body_locals
+# the release of the argument list of a call matched at run time to the thread's spare lists (qore#7917: GCC stopped
+# inlining it when the loop's implicit-argument context gave it a third caller)
+thread_release_call_args qore_list_private::releaseForReuse
 # the test of the flags of a global variable on each write: finalized, and watched by a data breakpoint, in one load
 # (qore#5565: a write of a variable that is not watched runs the same instructions; one that is continues in the
 # out-of-line Var::getLValueFlagged(), which getLValueIntern() tail-calls)

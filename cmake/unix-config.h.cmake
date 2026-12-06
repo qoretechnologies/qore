@@ -92,6 +92,7 @@
 #cmakedefine HAVE_NANOSLEEP
 #cmakedefine HAVE_TCP_INFO_TCPI_SND_WND
 #cmakedefine HAVE_TCP_CONNECTION_INFO_TCPI_SND_WND
+#cmakedefine HAVE_PIPE2
 #cmakedefine HAVE_POLL
 #cmakedefine HAVE_PPOLL
 #cmakedefine HAVE_POSIX_SPAWN

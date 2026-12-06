@@ -580,6 +580,166 @@ sub fold_expr_raises() {
     }
 }
 
+#! the predicate is a ternary of the element and a new object, on the normal path: its value is released in the
+#! continue block, which native code lays out after the ternary's blocks (qore#8093)
+sub ternary_pred() {
+    list r = map $1.str(), new OIt("ra"), ($1.str() =~ /1$/ ? $1 : new Obj("pred-" + $1.str()));
+    Log += sprintf("value %y", r);
+}
+
+#! the same over a typed list of objects
+sub typed_list_ternary_pred() {
+    list<Obj> l = (new Obj("rb1"), new Obj("rb2"));
+    list r = map $1.str(), l, ($1.str() =~ /1$/ ? $1 : new Obj("pred-" + $1.str()));
+    Log += sprintf("value %y", r);
+    Log += "after";
+}
+
+#! a predicate that gives an object, in a try block that raises no exception: the calls of the predicate continue in
+#! blocks of their own (qore#8093)
+sub handler_pred() {
+    try {
+        list r = map $1.str(), new OIt("rc"), new Obj("pred-" + $1.str());
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+
+#! the map expression raises over a typed list of ints with the predicate's object live (qore#8093)
+sub int_list_map_raises() {
+    try {
+        list<int> l = (1, 2);
+        list r = map raise_on_2("rd" + $1), l, new Obj("pred-rd" + $1);
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+
+#! takes an object and a value, which are released when it returns
+sub take2(Obj a, auto b) {
+}
+
+#! the same in an argument of a call whose earlier argument is an object: the predicate's value is released before it
+#! (qore#8093)
+sub int_list_map_raises_arg() {
+    try {
+        list<int> l = (1, 2);
+        take2(new Obj("arg-re"), map raise_on_2("re" + $1), l, new Obj("pred-re" + $1));
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+
+#! the predicate is a plain read of a local object, which the operator does not release (qore#8093): over an
+#! iterator, over a typed list, a local bool, and the value expression raising with and without a handler
+sub plain_local_pred() {
+    Obj o("local-lba");
+    list r = map $1.str(), new OIt("lba"), o;
+    Log += sprintf("size %d", r.size());
+    Log += "after";
+}
+sub typed_list_plain_local_pred() {
+    Obj o("local-lbb");
+    list<Obj> l = (new Obj("lbb1"), new Obj("lbb2"));
+    list r = map $1.str(), l, o;
+    Log += sprintf("size %d", r.size());
+    Log += "after";
+}
+sub bool_local_pred() {
+    bool b = True;
+    list r = map $1.str(), new OIt("lbc"), b;
+    Log += sprintf("size %d", r.size());
+}
+sub plain_local_pred_raises() {
+    Obj o("local-lbd");
+    try {
+        list r = map raise_on_2($1.str()), new OIt("lbd"), o;
+        Log += sprintf("size %d", r.size());
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+    Log += "after";
+}
+sub plain_local_pred_raises_nh_intern() {
+    Obj o("local-lbe");
+    list r = map raise_on_2($1.str()), new OIt("lbe"), o;
+    Log += sprintf("size %d", r.size());
+}
+sub plain_local_pred_raises_nh() {
+    no_handler(\plain_local_pred_raises_nh_intern());
+}
+
+#! the predicate is a plain read of a local that the operator's expression and the statement after it write: the
+#! value of the local is released by the write, as the AST interpreter's predicate borrows it (the operator
+#! releases its read right after its conversion to a bool, qore#8093)
+sub plain_local_pred_written() {
+    *Obj o = new Obj("local-lbf");
+    list r = map ((o = NOTHING) ?? smark("w-" + $1.str())), new OIt("lbf"), o;
+    Log += sprintf("size %d", r.size());
+}
+sub plain_local_pred_written_after() {
+    *Obj o = new Obj("local-lbg");
+    int n = (map $1.str(), new OIt("lbg"), o).size() + ((o = NOTHING) ?? 1) + mark("after-write");
+    Log += sprintf("n %d", n);
+}
+
+#! clears the local that \a r refers to
+int sub clear_ref(reference<*Obj> r) {
+    r = NOTHING;
+    Log += "cleared";
+    return 1;
+}
+
+#! the predicate is a local that the operator's expression and the statement after it write through a reference
+#! (the function creates a reference, so its reads of the local are not plain reads), over an iterator and a typed list
+sub ref_local_pred_written() {
+    *Obj o = new Obj("local-lbh");
+    list r = map clear_ref(\o), new OIt("lbh"), o;
+    Log += "end";
+}
+sub typed_list_ref_local_pred_written() {
+    *Obj o = new Obj("local-lbi");
+    list<int> l = (1, 2);
+    list r = map clear_ref(\o), l, o;
+    Log += "end";
+}
+sub ref_local_pred_written_after() {
+    *Obj o = new Obj("local-lbj");
+    int n = (map $1.str(), new OIt("lbj"), o).size() + clear_ref(\o);
+    Log += sprintf("n %d", n);
+}
+
+#! the predicate is a plain read of a local that the operator's expression and the statement after it write, in a
+#! function that creates a reference to another variable: the release of the read is kept (qore#8093)
+sub plain_local_pred_written_ref_func() {
+    int x;
+    reference rx = \x;
+    *Obj o = new Obj("local-lbk");
+    list r = map ((o = NOTHING) ?? smark("w-" + $1.str())), new OIt("lbk"), o;
+    Log += sprintf("size %d", r.size());
+}
+sub plain_local_pred_written_after_ref_func() {
+    int x;
+    reference rx = \x;
+    *Obj o = new Obj("local-lbm");
+    int n = (map $1.str(), new OIt("lbm"), o).size() + ((o = NOTHING) ?? 1) + mark("after-write");
+    Log += sprintf("n %d", n);
+}
+
+#! logs a mark and returns 1
+int sub mark(string m) {
+    Log += "mark " + m;
+    return 1;
+}
+
+#! logs a mark and returns it
+string sub smark(string m) {
+    Log += "mark " + m;
+    return m;
+}
+
 const Cases = (
     "issue": \issue(),
     "pred_false": \pred_false(),
@@ -632,6 +792,23 @@ const Cases = (
     "fold_nested_phi_map_raises": \fold_nested_phi_map_raises(),
     "fold_phi_map_raises_nh": \fold_phi_map_raises_nh(),
     "fold_expr_raises": \fold_expr_raises(),
+    "ternary_pred": \ternary_pred(),
+    "typed_list_ternary_pred": \typed_list_ternary_pred(),
+    "handler_pred": \handler_pred(),
+    "int_list_map_raises": \int_list_map_raises(),
+    "int_list_map_raises_arg": \int_list_map_raises_arg(),
+    "plain_local_pred": \plain_local_pred(),
+    "typed_list_plain_local_pred": \typed_list_plain_local_pred(),
+    "bool_local_pred": \bool_local_pred(),
+    "plain_local_pred_raises": \plain_local_pred_raises(),
+    "plain_local_pred_raises_nh": \plain_local_pred_raises_nh(),
+    "plain_local_pred_written": \plain_local_pred_written(),
+    "plain_local_pred_written_after": \plain_local_pred_written_after(),
+    "ref_local_pred_written": \ref_local_pred_written(),
+    "typed_list_ref_local_pred_written": \typed_list_ref_local_pred_written(),
+    "ref_local_pred_written_after": \ref_local_pred_written_after(),
+    "plain_local_pred_written_ref_func": \plain_local_pred_written_ref_func(),
+    "plain_local_pred_written_after_ref_func": \plain_local_pred_written_after_ref_func(),
 );
 
 # more than once, so that tiered execution compiles the functions

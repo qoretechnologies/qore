@@ -86,6 +86,7 @@
 #include "qore/intern/QoreHttpManagerSysEnvOps.h"
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/qore_url_authority.h"
 
 #include <algorithm>
 #include <atomic>
@@ -673,14 +674,7 @@ static std::string get_origin_url(const con_info& c) {
         return rv;
     }
     // an IPv6 address literal must be enclosed in brackets (RFC 3986 section 3.2.2)
-    bool ipv6 = c.host.find(':') != std::string::npos;
-    if (ipv6) {
-        rv += '[';
-    }
-    rv += c.host;
-    if (ipv6) {
-        rv += ']';
-    }
+    qore_append_url_host(rv, c.host.c_str(), c.host.size());
     if (c.port && c.port != (c.ssl ? 443 : 80)) {
         rv += ':';
         rv += std::to_string(c.port);
@@ -1568,8 +1562,9 @@ struct qore_httpclient_priv {
             return std::string();
         }
 
+        // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645)
         std::string rv(proxy_connection.ssl ? "https://" : "http://");
-        rv += proxy_connection.host;
+        qore_append_url_host(rv, proxy_connection.host.c_str(), proxy_connection.host.size());
         rv += ':';
         rv += std::to_string(proxy_connection.port);
         return rv;
@@ -1844,7 +1839,7 @@ struct qore_httpclient_priv {
     std::string default_path;
     int timeout = HTTPCLIENT_DEFAULT_TIMEOUT;
     header_map_t default_headers;
-    static header_map_t static_default_headers;
+    static header_map_t& static_default_headers;
     int connect_timeout_ms = HTTPCLIENT_DEFAULT_CONNECT_TIMEOUT;
 
     method_map_t additional_methods_map;
@@ -1855,7 +1850,7 @@ struct qore_httpclient_priv {
 
     // characters subject to percent encoding by Qore
     typedef std::map<char, const char*> pct_encoding_map_t;
-    static pct_encoding_map_t pct_encoding_map;
+    static pct_encoding_map_t& pct_encoding_map;
 
     // any local map for this object for additional characters to encode
     typedef std::set<char> pct_encoding_set_t;
@@ -2997,19 +2992,16 @@ struct qore_httpclient_priv {
         //   decimal form) are appended to the authority component"
         // https://tools.ietf.org/html/rfc7230#section-5.5
         // therefore, we don't include the port number if it's the default port for the protocol
+        // an IPv6 address literal is given in brackets (RFC 9110 section 7.2, RFC 3986 section 3.2.2; qore#8645)
         if ((!connection.ssl && connection.port == 80) || (connection.ssl && connection.port == 443)) {
-            return new QoreStringNode(connection.host.c_str());
+            return new QoreStringNode(qore_url_host(connection.host).c_str());
         }
 
-        QoreStringNodeHolder str(new QoreStringNode);
         // issue #3474: Host: headers with UNIX domain sockets must be URL encoded
         if (connection.is_unix) {
-            str->concat(connection.unix_urlencoded_path);
-        } else {
-            str->concat(connection.host);
-            str->sprintf(":%d", connection.port);
+            return new QoreStringNode(connection.unix_urlencoded_path.c_str());
         }
-        return str.release();
+        return new QoreStringNode(qore_url_authority(connection.host, connection.port).c_str());
     }
 
     // called locked
@@ -3031,7 +3023,8 @@ struct qore_httpclient_priv {
                 pstr.concat('s');
             }
             pstr.concat("://");
-            pstr.concat(connection.host.c_str());
+            // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645)
+            pstr.concat(qore_url_host(connection.host).c_str());
             if (connection.port && connection.port != 80) {
                 pstr.sprintf(":%d", connection.port);
             }
@@ -3262,13 +3255,12 @@ struct qore_httpclient_priv {
         // use CONNECT if we need to make an HTTPS connection from the proxy
         if (!proxy_connection.ssl && connection.ssl) {
             use_proxy_connect = true;
-            SimpleRefHolder<QoreStringNode> hostport(new QoreStringNode(connection.host));
             // RFC 7231 section 4.3.6 (https://tools.ietf.org/html/rfc7231#section-4.3.6) states
             // that the hostname and port number should be included when establishing an HTTP tunnel
-            // with the CONNECT method
-            if (connection.port) {
-                hostport->sprintf(":%d", connection.port);
-            }
+            // with the CONNECT method; an IPv6 address literal is given in brackets (RFC 9110 section 9.3.6;
+            // qore#8645)
+            SimpleRefHolder<QoreStringNode> hostport(new QoreStringNode(
+                qore_url_authority(connection.host, connection.port).c_str()));
             proxy_path = hostport->c_str();
             proxy_headers = new QoreHashNode(autoTypeInfo);
             proxy_headers->setKeyValue("Host", hostport.release(), xsink);
@@ -3811,32 +3803,39 @@ struct qore_httpclient_priv {
 // Brotli, Zstd, and LZ4 are required since Qore 3.0
 #define QORE_HTTP_ACCEPT_ENCODING "br,zstd,deflate,gzip,bzip2"
 
-header_map_t qore_httpclient_priv::static_default_headers = {
-    {"Accept", "text/html"},
-    {"Content-Type", "text/html"},
-    {"Connection", "Keep-Alive"},
-    {"User-Agent", "Qore-HTTP-Client/" PACKAGE_VERSION},
-    {"Accept-Encoding", QORE_HTTP_ACCEPT_ENCODING},
-};
+// never destroyed: code run at exit can use them (qore#8518)
+static QoreNeverDestroyed<header_map_t> qore_httpclient_priv_static_default_headers_storage(
+    std::initializer_list<header_map_t::value_type>{
+        {"Accept", "text/html"},
+        {"Content-Type", "text/html"},
+        {"Connection", "Keep-Alive"},
+        {"User-Agent", "Qore-HTTP-Client/" PACKAGE_VERSION},
+        {"Accept-Encoding", QORE_HTTP_ACCEPT_ENCODING},
+    });
+header_map_t& qore_httpclient_priv::static_default_headers =
+    qore_httpclient_priv_static_default_headers_storage.value;
 
 // RFC-1738: encode space, <, >, ", #, %, {, }, |, \, ^, ~, [, ], `
-qore_httpclient_priv::pct_encoding_map_t qore_httpclient_priv::pct_encoding_map = {
-    {' ', "%20"},
-    {'<', "%3C"},
-    {'>', "%3E"},
-    {'"', "%22"},
-    {'#', "%23"},
-    {'%', "%25"},
-    {'{', "%7B"},
-    {'}', "%7D"},
-    {'|', "%7C"},
-    {'\\', "%5C"},
-    {'^', "%5E"},
-    {'~', "%7E"},
-    {'[', "%5B"},
-    {']', "%5D"},
-    {'`', "%60"},
-};
+static QoreNeverDestroyed<qore_httpclient_priv::pct_encoding_map_t> qore_httpclient_priv_pct_encoding_map_storage(
+    std::initializer_list<qore_httpclient_priv::pct_encoding_map_t::value_type>{
+        {' ', "%20"},
+        {'<', "%3C"},
+        {'>', "%3E"},
+        {'"', "%22"},
+        {'#', "%23"},
+        {'%', "%25"},
+        {'{', "%7B"},
+        {'}', "%7D"},
+        {'|', "%7C"},
+        {'\\', "%5C"},
+        {'^', "%5E"},
+        {'~', "%7E"},
+        {'[', "%5B"},
+        {']', "%5D"},
+        {'`', "%60"},
+    });
+qore_httpclient_priv::pct_encoding_map_t& qore_httpclient_priv::pct_encoding_map =
+    qore_httpclient_priv_pct_encoding_map_storage.value;
 
 // static initialization
 void qore_http_client_object_ops::static_init() {

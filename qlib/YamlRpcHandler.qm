@@ -325,7 +325,7 @@ public namespace YamlRpcHandler {
         # method called by HttpServer to handle a request
         # don't reimplement this method; fix/enhance it in the module
         final hash handleRequest(hash cx, hash<auto> hdr, *data body) {
-            @debug(log(cx, "handleRequest: method=%y path=%y body_size=%d", hdr.method, hdr.path,
+            @debug(log(cx, "handleRequest: method=%y path=%y body_size=%d", hdr.method, cx.masked_path,
                 body.size()));
 
             hash yamlrpc;

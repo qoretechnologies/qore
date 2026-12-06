@@ -7,6 +7,9 @@
     each failure, in a loop that took the workers of the process-wide callback dispatcher from every other operation
     (a stop of an unrelated server waited for them).  Such an accept is not submitted again: each of the listener's
     accept operations fails once, and no other result follows.
+
+    qore#8666: the listener's accepts are stopped then, and the listener is told once, so that its owner stops it
+    and does not keep it registered while it accepts nothing.
 */
 
 %modern
@@ -42,6 +45,30 @@ class NoTarget inherits HttpAsyncTarget {
     }
 }
 
+#! A listener that records what the controller tells it
+class RecordingListener inherits HttpServer::HttpListenerInterface {
+    public {
+        #! the reason of each call of controllerStoppedAccepting()
+        Queue stops();
+    }
+
+    log(string fmt, ...) {
+    }
+
+    logError(string fmt, ...) {
+    }
+
+    addUserThreadContext(hash<auto> uctx) {
+    }
+
+    auto removeUserThreadContext(*string k) {
+    }
+
+    controllerStoppedAccepting(string reason) {
+        stops.push(reason);
+    }
+}
+
 #! A controller that counts the results of its accept operations
 class CountingController inherits HttpServerAsyncIo::HttpAsyncSocketIoController {
     public {
@@ -52,6 +79,11 @@ class CountingController inherits HttpServerAsyncIo::HttpAsyncSocketIoController
     }
 
     constructor(AsyncSocketIoController ctrl) : HttpServerAsyncIo::HttpAsyncSocketIoController(ctrl, NOTHING, {}) {
+    }
+
+    #! returns True if the listener with the given hash accepts no new connections
+    bool stopped(string lhash) {
+        return stopsAccepting(lhash);
     }
 
     handleAcceptResult(hash<SocketPollResultInfo> result, Socket listener, HttpAsyncTarget target, bool ssl,
@@ -77,7 +109,8 @@ class HttpListenerClosedSocketAcceptTest inherits QUnit::Test {
         on_exit ctl.stop();
         # a socket that is not open, as a listener
         Socket ls();
-        ctl.addListener(ls, new NoTarget(), False, NOTHING, NOTHING, "auto", 0, True, False, 0, NOTHING);
+        RecordingListener rl();
+        ctl.addListener(ls, new NoTarget(), False, NOTHING, NOTHING, "auto", 0, True, False, 0, rl);
 
         # each of the listener's accept operations fails once
         for (int i = 0; i < HttpAsyncSocketIoController::DefaultAcceptOps; ++i) {
@@ -97,5 +130,10 @@ class HttpListenerClosedSocketAcceptTest inherits QUnit::Test {
         assertEq("flushed", flushed.get(HangGuard), "the callbacks are flushed");
         assertEq(HttpAsyncSocketIoController::DefaultAcceptOps, ctl.results.getCount(),
             "no accept is submitted again");
+        # the listener's accepts were stopped, and the listener was told once (qore#8666); the results are handled
+        # before the flush ends
+        assertTrue(ctl.stopped(ls.uniqueHash()), "the listener's accepts are stopped");
+        assertEq("its listening socket is not open", rl.stops.get(HangGuard), "the listener is told");
+        assertEq(0, rl.stops.size(), "the listener is told once");
     }
 }

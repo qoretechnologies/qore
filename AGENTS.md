@@ -174,8 +174,16 @@
   are not errors (each by its exact frames, with the standalone reproduction in the file), never a report of Qore's own
   code (`qore/misc/ValgrindSuppressions-*.qtest` checks it); add a library false positive there only with such a
   reproduction.
+- `run_tests.sh` and `examples/test/run-with-gate-env.sh` also pass `--fair-sched=yes` (`VALGRIND_OPTS`), and a manual
+  run needs it too: Valgrind runs one thread at a time, and a busy thread does release its big lock (the valgrind manual
+  says so) but often takes it straight back, so the background LLVM compile of `--exec-mode=jit` starved the threads a
+  test waits for, and waits of 5 s failed that a native run completes in a millisecond
+  (`qore/classes/Socket/close-while-resolving.qtest`, qore#8575, qore#8560, qore#8561); that cannot happen natively on
+  more than one core, so such a timeout without the option is not a Qore error until it is reproduced with it.  The fair
+  scheduler hands the CPU to the ready threads in turn, but it does not cure valgrind's 20-50x slowdown: a test with a
+  short wait may still lengthen or skip it under valgrind (`testSkip()`).
 - Disable signal handling with `-b` (`--disable-signals`), for example
-  `valgrind qore -b --exec-mode=ir --enable-debug <test>` (PCRE2 JIT is disabled automatically under any Valgrind tool;
+  `valgrind --fair-sched=yes qore -b --exec-mode=ir --enable-debug <test>` (PCRE2 JIT is disabled automatically under any Valgrind tool;
   set `QORE_PCRE2_NO_JIT=0` to force PCRE2 JIT on under Valgrind or `QORE_PCRE2_NO_JIT=1` to force the interpreter
   explicitly).  Qore wakes its signal handling thread
   with `SIGSYS`, and valgrind treats `SIGSYS` as a fault signal: a wake-up that arrives while the signal thread is
@@ -184,7 +192,7 @@
   with or without a Qore signal handler, at any wake-up including the one at exit; seen with valgrind 3.25.1 (musl)
   and 3.26.0 (glibc).
 - The same applies to an executable that `qcc` built from a script: give it `-b` before the program's own arguments
-  (`valgrind ./prog -b --enable-debug <args>`; the AOT runtime reads its `-b`, `-d` and `--enable-debug` flags before
+  (`valgrind --fair-sched=yes ./prog -b --enable-debug <args>`; the AOT runtime reads its `-b`, `-d` and `--enable-debug` flags before
   the first other argument, see `qore_aot_run_program()` in `lib/QoreAOTRuntime.cpp`).  An executable linked from
   `.qo` objects (or from several sources) has a generated `main()` that reads no flags and runs with signal handling.
   `qcc` itself always runs without signal handling.
@@ -197,7 +205,7 @@
   glibc uses `mprotect(PROT_NONE)` guard pages, which valgrind tracks:
   ```
   cc -O2 -o build/valgrind-noguard test/cpp/valgrind-noguard.c
-  build/valgrind-noguard valgrind qore -b --exec-mode=ir --enable-debug <test>
+  build/valgrind-noguard valgrind --fair-sched=yes qore -b --exec-mode=ir --enable-debug <test>
   ```
 - Run the tests and code that read or write Parquet or Arrow IPC data with the dataframe module with
   `ARROW_DEFAULT_MEMORY_POOL=system` under valgrind: the module allocates every Arrow buffer from Arrow's default
@@ -217,9 +225,9 @@
   once with `--leak-check=no` so that the children's memory errors still show (a forked child that does not exec
   stays under valgrind; only `--child-silent-after-fork=yes` hides its output):
   ```
-  valgrind --leak-check=full --child-silent-after-fork=yes qore -b --exec-mode=ir \
+  valgrind --fair-sched=yes --leak-check=full --child-silent-after-fork=yes qore -b --exec-mode=ir \
       --enable-debug <test>
-  valgrind --leak-check=no qore -b --exec-mode=ir --enable-debug <test>
+  valgrind --fair-sched=yes --leak-check=no qore -b --exec-mode=ir --enable-debug <test>
   ```
 
 ## Running Tests Under ThreadSanitizer

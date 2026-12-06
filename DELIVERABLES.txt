@@ -247,7 +247,7 @@ COMPILATION:
 
 TESTING:
   ./run_tests.sh -d ir                      # Run all IR tests
-  valgrind --leak-check=full ./build-debug/qore examples/test/irtests/ir.qtest
+  valgrind --fair-sched=yes --leak-check=full ./build-debug/qore examples/test/irtests/ir.qtest
 
 SUCCESS CRITERIA:
   ✓ All source files compile without errors

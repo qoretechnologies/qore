@@ -82,7 +82,7 @@ public class Http2ClientConnection inherits HttpClientConnection {
         setConnectionOwner(HttpClientCallerExemption::check(ssl_ca_file, ssl_ca_path));
         log(LoggerLevel::DEBUG, "creating connection to %s:%d (ssl=%y max_streams=%d proxy=%y mtls=%y)",
             url_info.host, url_info.port, url_info.protocol == "https", max_streams,
-            proxy_info ? sprintf("%s:%d", proxy_info.host, proxy_info.port) : NOTHING,
+            proxy_info ? sprintf("%s:%d", format_url_host(proxy_info.host), proxy_info.port) : NOTHING,
             client_cert ? True : False);
 
         HttpClientCallerExemption exemption();

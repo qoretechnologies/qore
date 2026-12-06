@@ -68,7 +68,7 @@
 
     @since ml 1.0
 */
-qclass DDM [arg=QoreDDM* ddm; ns=Qore::ML; flags=final];
+qclass DDM [arg=QoreDDM* ddm; ns=Qore::ML; flags=final,noQoreValues];
 
 //! Creates a DDM drift detector
 /** @param options optional hash with:

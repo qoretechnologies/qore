@@ -1,0 +1,249 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child interpreters started with command-line options of their own
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class CommandLineLongOptionsTest
+
+#! Tests the forms of a long option of the qore command line
+/** A long option that takes a value takes it after an assignment character in its own argument
+    (<tt>--opt=value</tt>, <tt>--opt:value</tt>) or from the next argument (<tt>--opt value</tt>), where one leading
+    assignment character is skipped (<tt>--opt =value</tt>, <tt>--opt :value</tt>); the last form freed a pointer into
+    \c argv and aborted the process (qore#8528).
+
+    A long option also follows short options and blanks in one argument, as a \c #! line gives the options after the
+    interpreter (<tt>"-b --exec-mode=ir"</tt>); it was never recognized there (qore#8557)
+*/
+class CommandLineLongOptionsTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("qore-command-line-long-options-");
+        string probe;
+    }
+
+    constructor() : QUnit::Test("CommandLineLongOptions", "1.0", \ARGV) {
+        probe = tmp.path + "/probe.q";
+        File f();
+        f.open2(probe, O_CREAT | O_WRONLY | O_TRUNC);
+        # prints the effective execution mode of the process and the probe's arguments
+        f.write("%modern\n"
+            "Program pgm(get_parse_options());\n"
+            "auto mode = pgm.getExecMode();\n"
+            "string name = mode == EM_AST ? \"ast\" : (mode == EM_IR ? \"ir\" : (mode == EM_JIT ? \"jit\" "
+                ": (mode == EM_TIERED ? \"tiered\" : \"other\")));\n"
+            "printf(\"mode: %s args: %s\\n\", name, ARGV.join(\"|\"));\n");
+        f.close();
+
+        addTestCase("a mandatory value in each form", \mandatoryValueTest());
+        addTestCase("a value of another mandatory option in each form", \execTest());
+        addTestCase("an optional value", \optionalValueTest());
+        addTestCase("an option without a value", \noValueTest());
+        addTestCase("a missing value", \missingValueTest());
+        addTestCase("an invalid long option", \invalidOptionTest());
+        addTestCase("long options in an argument of short options", \groupedTest());
+        addTestCase("errors in an argument of short options", \groupedErrorTest());
+        addTestCase("options of a #! line", \hashBangTest());
+        set_return_value(main());
+    }
+
+    mandatoryValueTest() {
+        # in the option's own argument
+        assertEq("mode: ir args: a\n", runOk("--exec-mode=ir", "a"));
+        assertEq("mode: ir args: a\n", runOk("--exec-mode:ir", "a"));
+        # in the next argument
+        assertEq("mode: ir args: a\n", runOk("--exec-mode ir", "a"));
+        assertEq("mode: jit args: a\n", runOk("--exec-mode jit", "a"));
+        # in the next argument after an assignment character (qore#8528)
+        assertEq("mode: ir args: a\n", runOk("--exec-mode =ir", "a"));
+        assertEq("mode: ir args: a\n", runOk("--exec-mode :ir", "a"));
+        assertEq("mode: ast args: a\n", runOk("--exec-mode =ast", "a"));
+        # in the next argument after an assignment character that ends the option's own argument
+        assertEq("mode: ir args: a\n", runOk("--exec-mode= ir", "a"));
+        # several options in these forms
+        assertEq("mode: ast args: a|b\n", runOk("--exec-mode =ir --exec-mode :ast", "a b"));
+        assertEq("mode: ir args: \n", runOk("--disable-signals --exec-mode =ir", ""));
+    }
+
+    execTest() {
+        string code = "'printf(\"%s\\n\", 1 + 2);'";
+        foreach string form in ("--exec=", "--exec:", "--exec ", "--exec =", "--exec :", "--exec= ") {
+            list<auto> r = run(form + code);
+            assertEq(0, r[1], form + ": " + r[0]);
+            assertEq("3\n", r[0], form);
+        }
+    }
+
+    optionalValueTest() {
+        string script = writeClassScript();
+        # the class named in the option's own argument
+        assertEq("Other\n", runScript("--exec-class=Other", script));
+        assertEq("Other\n", runScript("--exec-class:Other", script));
+        # no value: the class named after the script; the next argument is the script, not the option's value
+        assertEq("Probe\n", runScript("--exec-class", script));
+        # the class named in the next argument after an assignment character that ends the option's own argument
+        assertEq("Other\n", runScript("--exec-class= Other", script));
+    }
+
+    noValueTest() {
+        assertEq("mode: ast args: a\n", runOk("--disable-signals --exec-mode=ast", "a"));
+        list<auto> r = run("--disable-signals=1 " + quote(probe));
+        assertNeq(0, r[1]);
+        assertRegex("option 'disable-signals' does not take an argument", r[0]);
+        r = run("--disable-signals:1 " + quote(probe));
+        assertNeq(0, r[1]);
+        assertRegex("option 'disable-signals' does not take an argument", r[0]);
+    }
+
+    missingValueTest() {
+        list<auto> r = run("--exec-mode");
+        assertNeq(0, r[1]);
+        assertRegex("option 'exec-mode' requires an argument", r[0]);
+        r = run("--exec-mode=");
+        assertNeq(0, r[1]);
+        assertRegex("option 'exec-mode' requires an argument", r[0]);
+        r = run("--exec-mode =");
+        assertNeq(0, r[1]);
+        assertRegex("option 'exec-mode' requires an argument", r[0]);
+    }
+
+    invalidOptionTest() {
+        foreach string opt in ("--no-such-option=1", "--no-such-option:1", "--no-such-option", "--no-such-option =1") {
+            list<auto> r = run(opt + " " + quote(probe));
+            assertNeq(0, r[1], opt);
+            assertRegex("error: '--no-such-option' is not a valid long option", r[0], opt);
+            assertFalse(r[0] =~ /invalid pointer|free\(\)/, opt);
+        }
+    }
+
+    groupedTest() {
+        # a value after an assignment character
+        assertEq("mode: ir args: a\n", runOk(quote("-b --exec-mode=ir"), "a"));
+        assertEq("mode: ir args: a\n", runOk(quote("-b --exec-mode:ir"), "a"));
+        # a mandatory value after blanks: the rest of the argument
+        assertEq("mode: ir args: a\n", runOk(quote("-b --exec-mode ir"), "a"));
+        assertEq("mode: jit args: a\n", runOk(quote("-b  --exec-mode   jit"), "a"));
+        # no value in the argument: the next argument, also after an assignment character that ends the argument
+        assertEq("mode: ir args: a\n", runOk(quote("-b --exec-mode") + " ir", "a"));
+        assertEq("mode: ir args: a\n", runOk(quote("-b --exec-mode ") + " ir", "a"));
+        assertEq("mode: ir args: a\n", runOk(quote("-b --exec-mode=") + " ir", "a"));
+        assertEq("mode: ir args: a\n", runOk(quote("-b --exec-mode") + " =ir", "a"));
+        # options without a value go on with the options after them
+        assertEq("mode: ir args: a\n", runOk(quote("-b --allow-bare-refs --exec-mode=ir"), "a"));
+        assertEq("mode: ir args: a\n", runOk(quote("-b --allow-bare-refs -b --exec-mode ir"), "a"));
+        # trailing blanks are not an option
+        assertEq("mode: ast args: a\n", runOk(quote("--exec-mode=ast") + " " + quote("-b "), "a"));
+        # a short option's mandatory value after blanks
+        string code = "printf(\"%s\\n\", 1 + 2);";
+        foreach string arg in ("-b -e " + code, "-b --exec " + code, "-b --exec=" + code, "-b -e  " + code) {
+            list<auto> r = run(quote(arg));
+            assertEq(0, r[1], arg + ": " + r[0]);
+            assertEq("3\n", r[0], arg);
+        }
+        # the optional value of --exec-class: only after an assignment character
+        string script = writeClassScript();
+        assertEq("Other\n", runScript(quote("-b --exec-class=Other"), script));
+        assertEq("Probe\n", runScript(quote("-b --exec-class -b"), script));
+    }
+
+    groupedErrorTest() {
+        list<auto> r = run(quote("-b --no-such-option") + " " + quote(probe));
+        assertEq(1, r[1], r[0]);
+        assertRegex("error: '--no-such-option' is not a valid long option", r[0]);
+        r = run(quote("-b --no-such-option=1") + " " + quote(probe));
+        assertEq(1, r[1], r[0]);
+        assertRegex("error: '--no-such-option' is not a valid long option", r[0]);
+        r = run(quote("-b --disable-signals=1") + " " + quote(probe));
+        assertEq(1, r[1], r[0]);
+        assertRegex("option 'disable-signals' does not take an argument", r[0]);
+        r = run(quote("-b --exec-mode"));
+        assertEq(1, r[1], r[0]);
+        assertRegex("option 'exec-mode' requires an argument", r[0]);
+        r = run(quote("-b -") + " " + quote(probe));
+        assertEq(1, r[1], r[0]);
+        assertRegex("error: '-' is not followed by an option", r[0]);
+        # a word that is not an option: --exec-class takes no value after a blank
+        r = run(quote("-b --exec-class Other") + " " + quote(probe));
+        assertEq(1, r[1], r[0]);
+        assertRegex("error: 'Other' in an argument of options is not an option", r[0]);
+        r = run(quote("-b foo") + " " + quote(probe));
+        assertEq(1, r[1], r[0]);
+        assertRegex("error: 'foo' in an argument of options is not an option", r[0]);
+        # -- does not end the options there
+        r = run(quote("-b --") + " " + quote(probe));
+        assertEq(1, r[1], r[0]);
+        assertRegex("error: '--' is not a valid long option", r[0]);
+        r = run(quote("-b - -G") + " " + quote(probe));
+        assertEq(1, r[1], r[0]);
+        assertEq("error: '-' is not followed by an option.\n", r[0].split("try")[0]);
+        r = run(quote("-b G") + " " + quote(probe));
+        assertEq(1, r[1], r[0]);
+        assertRegex("error: 'G' in an argument of options is not an option", r[0]);
+        r = run(quote("-b -q") + " " + quote(probe));
+        assertEq(1, r[1], r[0]);
+        assertRegex("error: '-q' is not a valid short option", r[0]);
+    }
+
+    #! a script run by the kernel with the options of its #! line, which it gives the interpreter as one argument
+    hashBangTest() {
+        string qore = TestInterpreter::qore_interpreter();
+        # the kernel limits the length of a #! line (127 bytes on older Linux kernels)
+        if (qore.size() > 90) {
+            testSkip(sprintf("the path of the interpreter is too long for a #! line: %y", qore));
+        }
+        foreach hash<auto> i in ({"opts": "-b --exec-mode=ir", "mode": "ir"},
+            {"opts": "-b --exec-mode jit", "mode": "jit"}) {
+            string script = tmp.path + "/hash-bang-" + i.mode + ".q";
+            File f();
+            f.open2(script, O_CREAT | O_WRONLY | O_TRUNC, 0755);
+            f.write(sprintf("#!%s %s\n", qore, i.opts) + ReadOnlyFile::readTextFile(probe));
+            f.close();
+            int rc;
+            string out = backquote(sprintf("%s a 2>&1", quote(script)), \rc);
+            assertEq(0, rc, out);
+            assertEq(sprintf("mode: %s args: a\n", i.mode), out, i.opts);
+        }
+    }
+
+    #! writes a script with the classes Probe and Other, whose constructors print their names
+    private string writeClassScript() {
+        string script = tmp.path + "/Probe.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\nclass Probe { constructor() { print(\"Probe\\n\"); } }\n"
+            "class Other { constructor() { print(\"Other\\n\"); } }\n");
+        f.close();
+        return script;
+    }
+
+    #! runs the probe script with the given options and arguments; the process must succeed
+    private string runOk(string opts, string args) {
+        list<auto> r = run(sprintf("%s %s %s", opts, quote(probe), args));
+        assertEq(0, r[1], r[0]);
+        return r[0];
+    }
+
+    #! runs the given script with the given options; the process must succeed
+    private string runScript(string opts, string script) {
+        list<auto> r = run(sprintf("%s %s", opts, quote(script)));
+        assertEq(0, r[1], r[0]);
+        return r[0];
+    }
+
+    #! runs the interpreter with the given command line; returns its output (stdout and stderr) and exit code
+    private list<auto> run(string cmd) {
+        int rc;
+        string out = backquote(sprintf("%s %s 2>&1", quote(TestInterpreter::qore_interpreter()), cmd), \rc);
+        return (out, rc);
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+}

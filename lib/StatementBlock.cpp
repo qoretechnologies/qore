@@ -270,6 +270,67 @@ StatementBlock::StatementBlock(int sline, int eline, AbstractStatement* s) : Abs
     addStatement(s);
 }
 
+//! the entry of a block, or of the start of a frame's blocks, in the chain of the blocks that the thread runs while a
+//! debugger is attached (ThreadLocalProgramData::dbg_blocks, qore#5566)
+/** Nothing is done when no debugger is attached; an entry that cannot be allocated is left out, and a jump to its
+    block is then refused
+*/
+class DbgBlockChainHelper {
+public:
+    //! nothing is done until push() is called, which the code calls only when a debugger is attached: without one, the
+    //! block costs no more than the check of its pointer here (qore#5566)
+    DLLLOCAL DbgBlockChainHelper() = default;
+
+    //! adds the entry of the block, or of the start of a frame (\a block nullptr)
+    DLLLOCAL void push(ThreadLocalProgramData* tlpd, const StatementBlock* block) {
+        assert(!this->tlpd);
+        try {
+            tlpd->dbg_blocks.push_back({block, nullptr});
+        } catch (const std::bad_alloc&) {
+            return;
+        }
+        this->tlpd = tlpd;
+        this->block = block;
+        idx = tlpd->dbg_blocks.size() - 1;
+    }
+
+    DLLLOCAL ~DbgBlockChainHelper() {
+        if (__builtin_expect(tlpd != nullptr, 0)) {
+            pop();
+        }
+    }
+
+    //! removes the entry; out of line, as it runs only while a debugger is attached
+    DLLLOCAL __attribute__((noinline, cold)) void pop() {
+        if (tlpd->dbg_blocks.size() > idx) {
+            tlpd->dbg_blocks.resize(idx);
+        }
+        // a jump that its frame did not reach (an exception left the frame first) ends with the frame
+        if (tlpd->dbg_jump_target && ((!block && tlpd->dbg_jump_frame == idx) || tlpd->dbg_blocks.empty())) {
+            std::lock_guard<std::mutex> lg(tlpd->dbg_jump_lock);
+            tlpd->dbg_jump_target = nullptr;
+            tlpd->dbg_jump_frame = SIZE_MAX;
+        }
+    }
+
+    //! records the statement of the block that runs
+    DLLLOCAL void setCurrent(const AbstractStatement* st) {
+        if (tlpd && idx < tlpd->dbg_blocks.size()) {
+            tlpd->dbg_blocks[idx].current = st;
+        }
+    }
+
+    DbgBlockChainHelper(const DbgBlockChainHelper&) = delete;
+    DbgBlockChainHelper& operator=(const DbgBlockChainHelper&) = delete;
+
+private:
+    ThreadLocalProgramData* tlpd = nullptr;
+    //! the block of the entry, or nullptr for the start of a frame (set by push())
+    const StatementBlock* block;
+    //! the position of the entry in dbg_blocks (set by push())
+    size_t idx;
+};
+
 QoreValue StatementBlock::exec(ExceptionSink* xsink) {
     //QORE_TRACE("StatementBlock::exec()");
     QoreValue return_value{};
@@ -285,14 +346,30 @@ QoreValue StatementBlock::exec(ExceptionSink* xsink) {
     if (!tlpd) {
         tlpd = rc.getThreadLocalProgramData();
     }
+    // while a debugger is attached, the frame runs in execDebugFrame(), with the start of its blocks in the chain of
+    // the thread's blocks (qore#5566)
     if (tlpd && tlpd->runtimeCheck()) {
-        tlpd->dbgFunctionEnter(this, xsink);
+        execDebugFrame(rc, return_value, xsink, tlpd);
+        return return_value;
     }
     execImpl(rc, return_value, xsink);
     if (tlpd && tlpd->runtimeCheck()) {
         tlpd->dbgFunctionExit(this, return_value, xsink);
     }
     return return_value;
+}
+
+//! runs the function body while a debugger is attached, with the start of its blocks in the chain of the thread's
+//! blocks (qore#5566)
+void StatementBlock::execDebugFrame(RuntimeConfig& rc, QoreValue& return_value, ExceptionSink* xsink,
+        ThreadLocalProgramData* tlpd) {
+    DbgBlockChainHelper dbg_frame;
+    dbg_frame.push(tlpd, nullptr);
+    tlpd->dbgFunctionEnter(this, xsink);
+    execImpl(rc, return_value, xsink);
+    if (tlpd->runtimeCheck()) {
+        tlpd->dbgFunctionExit(this, return_value, xsink);
+    }
 }
 
 void StatementBlock::addStatement(AbstractStatement* s) {
@@ -482,11 +559,13 @@ int StatementBlock::execIntern(RuntimeConfig& rc, QoreValue& return_value, Excep
     if (!tlpd) {
         tlpd = rc.getThreadLocalProgramData();
     }
-    // to execute even when block is empty, e.g. while(true);
-    if (tlpd->runtimeCheck()) {
-        stmt_rc = tlpd->dbgStep(this, nullptr, xsink);
+    // while a debugger is attached, the block runs in execInternDebug(): this loop is the one without a debugger,
+    // which a debugger that attaches while it runs still gets the step events of (qore#5566)
+    if (__builtin_expect(tlpd->runtimeCheck(), 0)) {
+        // the block's handlers run there too, while the block is in the chain of the thread's blocks
+        return execInternDebug(rc, return_value, xsink, obe);
     }
-    if (!stmt_rc && !*xsink) {
+    if (!*xsink) {
         // execute block
         for (auto i : statement_list) {
             if (tlpd->runtimeCheck()) {
@@ -514,6 +593,86 @@ int StatementBlock::execIntern(RuntimeConfig& rc, QoreValue& return_value, Excep
         }
     }
     return obe ? execExitHandlers(rc, stmt_rc, return_value, xsink) : stmt_rc;
+}
+
+//! runs the statements of the block while a debugger is attached: with the block's entry in the chain of the thread's
+//! blocks and its step events, at which the debugger can request a jump (qore#5566)
+/** @param obe true if the block has exit handlers, which run here
+
+    @return the flow of the block (0, RC_RETURN, RC_BREAK or RC_CONTINUE)
+*/
+int StatementBlock::execInternDebug(RuntimeConfig& rc, QoreValue& return_value, ExceptionSink* xsink, bool obe) {
+    // looked up again here, so that the loop without a debugger keeps it in a register (qore#5566)
+    ThreadLocalProgramData* tlpd = get_thread_local_program_data();
+    if (!tlpd) {
+        tlpd = rc.getThreadLocalProgramData();
+    }
+    DbgBlockChainHelper dbg_chain;
+    dbg_chain.push(tlpd, this);
+    statement_list_t::iterator i = statement_list.begin();
+    // to execute even when block is empty, e.g. while(true);
+    int stmt_rc = tlpd->dbgStepAst(this, nullptr, xsink);
+    // a jump that the debugger requested at the stop of the block's entry, to a statement of the block
+    if (stmt_rc && !*xsink) {
+        if (const AbstractStatement* t = dbgJumpTarget(tlpd, stmt_rc)) {
+            i = statement_list.find(const_cast<AbstractStatement*>(t));
+            stmt_rc = 0;
+        }
+    }
+    if (!stmt_rc && !*xsink) {
+        for (statement_list_t::iterator e = statement_list.end(); i != e;) {
+            AbstractStatement* st = *i;
+            if (tlpd->runtimeCheck()) {
+                dbg_chain.setCurrent(st);
+                stmt_rc = tlpd->dbgStepAst(this, st, xsink);
+                if (stmt_rc || *xsink) {
+                    // the thread continues at a statement of the block that the debugger requested
+                    if (stmt_rc && !*xsink) {
+                        if (const AbstractStatement* t = dbgJumpTarget(tlpd, stmt_rc)) {
+                            i = statement_list.find(const_cast<AbstractStatement*>(t));
+                            stmt_rc = 0;
+                            continue;
+                        }
+                    }
+                    break;
+                }
+            }
+            stmt_rc = st->exec(rc, return_value, xsink);
+            if (*xsink && tlpd->runtimeCheck()) {
+                tlpd->dbgException(st, xsink);
+                if (*xsink) {
+                    break;
+                }
+            }
+            if (stmt_rc) {
+                // a jump from a block that the statement ran, which it left, to a statement of this block
+                if (!*xsink) {
+                    if (const AbstractStatement* t = dbgJumpTarget(tlpd, stmt_rc)) {
+                        i = statement_list.find(const_cast<AbstractStatement*>(t));
+                        stmt_rc = 0;
+                        continue;
+                    }
+                }
+                break;
+            }
+            ++i;
+        }
+    }
+    // the block's handlers, which a stop in them can request a jump in
+    return obe ? execExitHandlers(rc, stmt_rc, return_value, xsink) : stmt_rc;
+}
+
+//! returns the statement of the block that the debugger requested a jump to, and takes the request (qore#5566)
+/** A requested jump leaves the blocks between the stop and the target with RC_RETURN, as a debugger's return request
+    does: their exit handlers run and their loops end; the block that has the target takes the request
+
+    @return the target, or nullptr if the request is not for this block (or there is none)
+*/
+const AbstractStatement* StatementBlock::dbgJumpTarget(ThreadLocalProgramData* tlpd, int stmt_rc) {
+    if (stmt_rc != RC_RETURN || !tlpd->dbg_jump_target) {
+        return nullptr;
+    }
+    return tlpd->dbgTakeJump(this);
 }
 
 int StatementBlock::execExitHandlers(RuntimeConfig& rc, int stmt_rc, QoreValue& return_value, ExceptionSink* xsink) {

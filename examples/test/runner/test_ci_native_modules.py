@@ -112,6 +112,26 @@ class NativeModuleFarmTest(unittest.TestCase):
         self.assertNotIn("user/pass", result.stdout + result.stderr)
         self.assertEqual([], list(self.root.glob("qore-gate-modules.*")))
 
+    def test_gate_command_valgrind_fair_sched(self):
+        """a valgrind that the gate command is or starts schedules its threads fairly, with the caller's options
+        last (qore#8560)"""
+        self.fake_qore("2.4\n")
+        host = self.module_dir("installed modules", ("yaml-api-2.4.qmod",))
+        (self.root / "qore-external-module-dirs.txt").write_text(str(host) + "\n")
+        for caller, expected in ((None, "--fair-sched=yes"),
+                                 ("--num-callers=40 --fair-sched=no", "--fair-sched=yes --num-callers=40 "
+                                  "--fair-sched=no")):
+            with self.subTest(caller=caller):
+                env = {k: v for k, v in os.environ.items() if k != "VALGRIND_OPTS"}
+                env.update(TMPDIR=str(self.root))
+                if caller is not None:
+                    env["VALGRIND_OPTS"] = caller
+                result = subprocess.run([ROOT / "examples/test/run-with-gate-env.sh", self.root, "sh", "-c",
+                                         'printf "%s" "$VALGRIND_OPTS"'],
+                                        cwd=ROOT, env=env, text=True, capture_output=True, timeout=60)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual(expected, result.stdout.splitlines()[-1], result.stdout)
+
     def test_only_loaded_api(self):
         mods = self.module_dir("mods", ("pgsql-api-2.0.qmod", "pgsql-api-2.1.qmod", "xml-api-2.0.qmod",
                                         "yaml-api-2.1.qmod", "SqlUtil.qmod", "Util-1.0.qmod"))

@@ -1,0 +1,180 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# the scenarios of debugger-jump.qtest (qore#5566): a debugger moves a stopped thread to another statement with
+# DebugProgram::jumpThread(); prints the program's output and the debugger's log of each scenario (ARGV[0])
+%allow-debugger
+%allow-injection
+%exec-class JumpChild
+
+class JumpDebugger inherits DebugProgram {
+    public {
+        #! the stops of the plan, in order: "line" of the stop (each is used once), and "jump" (a line to jump to) or
+        #! "probe" (lines whose jump targets are logged) or "nonstep" (a jump requested in onFunctionEnter())
+        list<hash<auto>> plan;
+        list<string> log;
+    }
+
+    onAttach(ProgramControl pgm, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+    onDetach(ProgramControl pgm, reference rs, reference rts) {
+    }
+    onStep(ProgramControl pgm, int bid, *int sid, *int bkid, reference flow, reference rs, reference rts) {
+        rs = DebugStep;
+        if (!sid || !plan) {
+            return;
+        }
+        hash<StatementInfo> info = pgm.getStatementIdInfo(sid);
+        if (info.start_line != plan[0].line) {
+            return;
+        }
+        hash<auto> step = shift plan;
+        foreach int l in (step.probe ?? ()) {
+            # each verdict once, in the order of the statements of the line
+            hash<string, bool> seen;
+            list<string> r;
+            foreach hash<JumpTargetInfo> t in (getJumpTargets(pgm, gettid(), info.file, l)) {
+                string v = t.allowed ? "allowed" : t.reason;
+                if (!seen{v}) {
+                    seen{v} = True;
+                    r += v;
+                }
+            }
+            log += sprintf("targets %d->%d: %s", info.start_line, l, r.join(" | "));
+        }
+        if (exists step.jump) {
+            # the first statement of the line that the thread can jump to, else the line's last statement, whose
+            # refusal gives the reason
+            list<hash<JumpTargetInfo>> targets = getJumpTargets(pgm, gettid(), info.file, step.jump);
+            *hash<JumpTargetInfo> t = (select targets, $1.allowed)[0] ?? targets.last();
+            try {
+                jumpThread(pgm, gettid(), t.statement_id);
+                log += sprintf("jump %d->%d", info.start_line, step.jump);
+            } catch (hash<ExceptionInfo> ex) {
+                # statement IDs are left out: they depend on the order of the registration of the statements
+                string desc = ex.desc;
+                desc =~ s/statement [0-9]+/statement/;
+                log += sprintf("jump %d->%d refused: %s: %s", info.start_line, step.jump, ex.err, desc);
+            }
+        }
+    }
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) {
+        rs = DebugStep;
+        if (plan && plan[0].nonstep) {
+            shift plan;
+            try {
+                jumpThread(pgm, gettid(), sid);
+                log += "jump at function entry";
+            } catch (hash<ExceptionInfo> ex) {
+                string desc = ex.desc;
+                desc =~ s/statement [0-9]+/statement/;
+                log += sprintf("jump at function entry refused: %s: %s", ex.err, desc);
+            }
+        }
+    }
+    onFunctionExit(ProgramControl pgm, int sid, reference result, reference rs, reference rts) {
+    }
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {
+    }
+    onExit(ProgramControl pgm, int sid, reference result, reference rs, reference rts) {
+    }
+}
+
+#! the line of the first statement of self_jump() (keep it in sync)
+const SelfLine = 88;
+
+sub self_jump() {
+    printf("s1\n");
+    printf("s2\n");
+    printf("s3\n");
+    printf("s4\n");
+}
+
+public class JumpChild {
+    public {
+        # the debugged code; its line numbers are those of the plans below
+        const Src = "%modern
+sub forward() {
+    printf(\"A\\n\");
+    printf(\"B\\n\");
+    printf(\"C\\n\");
+}
+sub out_of_loop() {
+    for (int i = 0; i < 3; ++i) {
+        on_exit printf(\"exit %d\\n\", i);
+        printf(\"loop %d\\n\", i);
+        if (i == 1) {
+            printf(\"inner\\n\");
+        }
+    }
+    printf(\"after\\n\");
+}
+sub back() {
+    int n = 0;
+    printf(\"n %d\\n\", ++n);
+    printf(\"end %d\\n\", n);
+}
+sub other() {
+    printf(\"other\\n\");
+}
+sub refused() {
+    printf(\"start\\n\");
+    int x = 1;
+    printf(\"x %d\\n\", x);
+    if (x) {
+        printf(\"in if\\n\");
+    }
+    on_exit {
+        printf(\"handler\\n\");
+    }
+    printf(\"end\\n\");
+}
+";
+
+        #! the function and the plan of each scenario
+        const Scenarios = {
+            # forward in the block: B does not run
+            "forward": {"func": "forward", "plan": ({"line": 4, "jump": 5},)},
+            # out of an if block and a loop body to the function's block: the body's on_exit runs, the loop ends
+            "out-of-loop": {"func": "out_of_loop", "plan": ({"line": 12, "jump": 15},)},
+            # back: the statement runs again
+            "back": {"func": "back", "plan": ({"line": 20, "jump": 19},)},
+            # the refusals, from the stop before "start" (26) and in the handler (33)
+            "refused": {"func": "refused", "plan": (
+                {"line": 26, "probe": (28, 30, 23, 35, 27), "jump": 28},
+                {"line": 33, "jump": 35},
+            )},
+            # a jump at a stop that is not a step event
+            "nonstep": {"func": "forward", "plan": ({"nonstep": True},)},
+            # a jump at a stop in an exit handler that a jump runs as it leaves its blocks
+            "in-progress": {"func": "out_of_loop", "plan": ({"line": 12, "jump": 15}, {"line": 9, "jump": 10})},
+        };
+    }
+
+    constructor() {
+        string scenario = ARGV[0] ?? "forward";
+        # the child's own code: it runs on the AST interpreter when it is called after the attach, and its debug IR in
+        # a qcc executable, which refuses jumps
+        if (scenario == "self") {
+            JumpDebugger d();
+            # the line of the second printf of self_jump() below, and the line of its last one
+            d.plan = ({"line": SelfLine + 1, "jump": SelfLine + 3},);
+            ProgramControl pc = ProgramControl::getProgram();
+            d.addProgram(pc);
+            self_jump();
+            d.removeProgram(pc);
+            map printf("%s\n", $1), d.log;
+            return;
+        }
+        hash<auto> s = Scenarios{scenario};
+        Program p(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        p.parse(Src, "jump");
+        JumpDebugger d();
+        d.plan = s.plan;
+        d.addProgram(p.getProgram());
+        p.callFunction(s.func);
+        d.removeProgram(p.getProgram());
+        map printf("%s\n", $1), d.log;
+    }
+}

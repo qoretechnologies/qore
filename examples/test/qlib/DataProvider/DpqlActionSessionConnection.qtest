@@ -1,0 +1,206 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes of its own binary started without an execution mode
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires DataProvider
+%requires ../../TestInterpreter.qm
+
+%exec-class DpqlActionSessionConnectionTest
+
+#! A connection whose scheme the test session accepts
+class DenialMockConnection {
+    string getType() {
+        return "p8620denial";
+    }
+
+    bool hasDataProvider() {
+        return True;
+    }
+}
+
+#! A session whose load of the ConnectionProvider module raises the exception given
+class LoadDenyDpqlSession inherits DataProvider::DpqlActionSession {
+    public {
+        *string load_err;
+        string load_desc = "";
+        int loads = 0;
+    }
+
+    private loadConnectionProvider() {
+        ++loads;
+        if (exists load_err) {
+            throw load_err, load_desc;
+        }
+    }
+
+    private object resolveConnection(string connection) {
+        return new DenialMockConnection();
+    }
+
+    private hash<auto> resolveConnectionScheme(string scheme) {
+        return {"schemes": {"p8620denial": True}};
+    }
+}
+
+#! The connection of an app action is resolved in a Program that did not load the ConnectionProvider module (qore#8620)
+/** The module DataProvider cannot import ConnectionProvider, which imports it, so DpqlActionSession resolved the
+    connection of an app action and its scheme with the functions of ConnectionProvider only if something else had
+    loaded it into the Program: without it, the lookups failed with \c NO-FUNCTION, and the scheme was called as a
+    function, which never exists, as it is a static method.  Each case runs the helper script in a child process of its
+    own that requires only DataProvider, with an empty provider index directory (which keeps the resolution from
+    loading every known factory module, and so ConnectionProvider with them) and the test connection provider module,
+    which has the connection "X" of the scheme "TestConnection".
+*/
+public class DpqlActionSessionConnectionTest inherits QUnit::Test {
+    constructor() : Test("DpqlActionSessionConnectionTest", "1.0") {
+        addTestCase("the module is loaded for the lookup of an unknown connection", \unknownConnectionTest());
+        addTestCase("the scheme of the app is looked up", \unknownSchemeTest());
+        addTestCase("the scheme of the connection is checked", \schemeMismatchTest());
+        addTestCase("a sandbox denial of the load of ConnectionProvider is not wrapped", \loadDenialTest());
+        addTestCase("another error of the load of ConnectionProvider is wrapped", \loadErrorTest());
+        set_return_value(main());
+    }
+
+    private static string quote(string val) {
+        return "'" + replace(val, "'", "'\\''") + "'";
+    }
+
+    #! runs the helper with the app scheme and the connection name; returns its output lines
+    private hash<auto> runHelper(string scheme, string connection) {
+        TmpDir dir("dpql-connection-");
+        string index_dir = dir.path + "/index";
+        mkdir(index_dir);
+        string out_path = dir.path + "/out.txt";
+        string err_path = dir.path + "/err.txt";
+        string cmd = sprintf("env -u QORE_DATA_PROVIDERS QORE_PROVIDER_INDEX_DIR=%s QORE_CONNECTION_PROVIDERS=%s %s "
+            "--enable-debug %s %s %s > %s 2> %s < /dev/null", quote(index_dir),
+            quote(get_script_dir() + "/../ConnectionProvider/TestConnectionProvider.qm"),
+            quote(TestInterpreter::qore_interpreter()),
+            quote(get_script_dir() + "/DpqlActionSessionConnectionHelper.qr"), quote(scheme), quote(connection),
+            quote(out_path), quote(err_path));
+        int rc = system(cmd);
+        string out = ReadOnlyFile::readTextFile(out_path);
+        return {
+            "rc": rc,
+            "err": ReadOnlyFile::readTextFile(err_path),
+            "lines": out.split("\n")[0..1],
+        };
+    }
+
+    #! the helper did not have ConnectionProvider before the resolution, and ended with the error
+    private string checkHelper(hash<auto> r, string name) {
+        assertEq(0, r.rc, name + ": " + r.err);
+        assertEq("loaded=False", r.lines[0], name + ": ConnectionProvider is not loaded before the resolution");
+        assertRegex("^error=", r.lines[1], name);
+        return r.lines[1];
+    }
+
+    #! the connection is looked up with ConnectionProvider: the error is that of the connection provider modules
+    unknownConnectionTest() {
+        string line = checkHelper(runHelper("p8620scheme", "nosuch"), "unknown connection");
+        assertRegex("^error=CONTEXT-ERROR: unable to resolve connection \"nosuch\": CONNECTION-ERROR: connection "
+            "identifier \"nosuch\" could not be matched to a known connection", line);
+        assertFalse(regex(line, "NO-FUNCTION"), line);
+    }
+
+    #! the scheme is looked up with the static method of ConnectionProvider: the error is that of the scheme cache
+    unknownSchemeTest() {
+        string line = checkHelper(runHelper("p8620scheme", "X"), "unknown scheme");
+        assertRegex("^error=CONTEXT-ERROR: ConnectionProvider module is required for scheme \"p8620scheme\": "
+            "SCHEME-ERROR: Connection provider scheme \"p8620scheme\" is not registered", line);
+        assertFalse(regex(line, "NO-FUNCTION"), line);
+    }
+
+    #! the scheme "http" is registered by ConnectionProvider: the connection "X" has another scheme
+    schemeMismatchTest() {
+        string line = checkHelper(runHelper("http", "X"), "scheme mismatch");
+        assertRegex("^error=CONTEXT-ERROR: app \"QoreTest8620App\" action \"act\": connection \"X\" has scheme "
+            "\"TestConnection\"; expecting \\[.*\"http\".*\\]", line);
+    }
+
+    private hash<ExceptionInfo> expectException(code fn) {
+        try {
+            fn();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        fail("expected exception was not thrown");
+        throw "UNREACHABLE";
+    }
+
+    #! registers a dynamic app with a connection scheme and an action for the sessions of the load cases
+    private string registerDenialApp() {
+        string app = sprintf("qore-test-8620-denial-%d", getpid());
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "app of the test of the load of ConnectionProvider",
+            "desc": "app of the test of the load of ConnectionProvider",
+            "groups": (AppGroup::DataTransformation,),
+            "scheme": "p8620denial",
+            "logo": "data",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "test-8620.svg",
+            "dynamic": True,
+        });
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app,
+            "path": "/act",
+            "action": "act",
+            "display_name": "Act",
+            "short_desc": "action",
+            "desc": "action",
+            "action_code": DPAT_API,
+        });
+        return app;
+    }
+
+    #! a sandbox or access denial of the load is raised unchanged, as every other denial of the resolution (qore#8594)
+    loadDenialTest() {
+        string app = registerDenialApp();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string spec = "@" + app + "/act{connection=c1}";
+        foreach string code in (("APP-SANDBOX-ACCESS-DENIED", "SANDBOX-ACCESS-ERROR", "FILESYSTEM-ACCESS-DENIED",
+                "PROCESS-ACCESS-DENIED", "DATA-PROVIDER-REGISTRATION-DENIED", "CUSTOM-SANDBOX-ERROR")) {
+            LoadDenyDpqlSession session();
+            session.load_err = code;
+            session.load_desc = "load denied for " + code;
+            hash<ExceptionInfo> ex = expectException(sub () {
+                session.handleAction("dpql-set-context", {"provider": spec});
+            });
+            assertEq(code, ex.err);
+            assertEq("load denied for " + code, ex.desc);
+            assertEq(1, session.loads, code);
+        }
+
+        # control: without an error the session goes on to the data provider of the mock connection, which has none
+        LoadDenyDpqlSession ok_session();
+        hash<ExceptionInfo> ex = expectException(sub () {
+            ok_session.handleAction("dpql-set-context", {"provider": spec});
+        });
+        assertEq("CONTEXT-ERROR", ex.err);
+        assertRegex("^error acquiring data provider for app ", ex.desc);
+        assertEq(1, ok_session.loads);
+    }
+
+    #! an error of the load that is not a denial is wrapped, and names the connection
+    loadErrorTest() {
+        string app = registerDenialApp();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        LoadDenyDpqlSession session();
+        session.load_err = "LOAD-MODULE-ERROR";
+        session.load_desc = "cannot load module 'ConnectionProvider'";
+        hash<ExceptionInfo> ex = expectException(sub () {
+            session.handleAction("dpql-set-context", {"provider": "@" + app + "/act{connection=c1}"});
+        });
+        assertEq("CONTEXT-ERROR", ex.err);
+        assertRegex("^unable to resolve connection \"c1\": LOAD-MODULE-ERROR: cannot load module 'ConnectionProvider'",
+            ex.desc);
+    }
+}

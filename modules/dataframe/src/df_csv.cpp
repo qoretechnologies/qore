@@ -9,6 +9,7 @@
 */
 
 #include "df_csv.h"
+#include "df_atomic_file.h"
 
 #include <qore/QoreSandboxManager.h>
 
@@ -20,13 +21,21 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <limits>
 #include <locale>
 #include <memory>
 #include <mutex>
+#include <ostream>
+#include <streambuf>
 #include <string>
+#include <system_error>
+#include <utility>
 #include <vector>
+
+#include <sys/types.h>
+#include <unistd.h>
 
 #if defined(QORE_DF_HAVE_USELOCALE) && defined(__APPLE__)
 // newlocale() and uselocale() are declared here on Darwin
@@ -140,13 +149,24 @@ static size_t formatCsvDate(char (&buf)[CsvDateBufSize], int64_t micros) {
 //! duration in seconds, as pivot() labels it (ex: \c "PT90S", \c "PT1.5S", \c "-PT0.000001S") (qore#8502)
 /** The text is formatted in a buffer on the stack, so that no memory is allocated for a cell.
 */
-static void writeCsvDate(std::ofstream& file, int64_t micros, bool duration) {
+static void writeCsvText(std::ostream& file, const std::string& s, char sep, char quote_char, bool only_field);
+
+//! Writes a formatted scalar (int, float, bool, date) to CSV, quoting if custom sep/quote_char collides with it
+static void writeCsvScalar(std::ostream& file, const char* data, size_t len, char sep, char quote_char) {
+    if (sep == ',' && quote_char == '"') {
+        file.write(data, static_cast<std::streamsize>(len));
+        return;
+    }
+    writeCsvText(file, std::string(data, len), sep, quote_char, false);
+}
+
+static void writeCsvDate(std::ostream& file, int64_t micros, bool duration, char sep, char quote_char) {
     if (duration) {
         char buf[DataFrameDurationBufSize];
-        file.write(buf, dataFrameFormatDuration(buf, micros));
+        writeCsvScalar(file, buf, dataFrameFormatDuration(buf, micros), sep, quote_char);
     } else {
         char buf[CsvDateBufSize];
-        file.write(buf, formatCsvDate(buf, micros));
+        writeCsvScalar(file, buf, formatCsvDate(buf, micros), sep, quote_char);
     }
 }
 
@@ -342,11 +362,28 @@ namespace {
 
 //! Buffered RFC 4180 CSV record reader that preserves LF, CR, and CRLF inside quoted fields
 //! and reports unterminated quotes with their starting line and record number (qore#8507).
+
+//! Returns true if a read of a CSV file that returned no data failed, false at the end of the file
+/** libstdc++ sets badbit when the read() of the file fails (ex: \c EISDIR for a directory, \c EIO), but libc++ (the
+    library of macOS) reports a failed read() as the end of the file (eofbit and failbit) and keeps its \c errno, so a
+    read error is found by the \c errno of the read too; the caller sets \c errno to 0 before the read, and a read
+    at the end of the file does not set it
+*/
+static bool csvReadFailed(const std::istream& stream, int read_errno) {
+    return stream.bad() || read_errno;
+}
+
 class CsvRecordReader {
 public:
     static constexpr size_t BufSize = 65536;
     //! Maximum single CSV field size (64 MiB) to bound memory on unterminated quotes or malformed streams (qore#8507)
     static constexpr size_t MaxFieldSize = 64 * 1024 * 1024;
+    //! Fixed platform-independent per-field charge (32 bytes) applied toward MaxRecordSize so the record limit
+    //! does not vary with sizeof(std::string) across C++ standard libraries (qore#8507)
+    static constexpr size_t FieldOverheadBytes = 32;
+    //! Maximum single CSV record size (128 MiB, counting field bytes plus FieldOverheadBytes per field)
+    //! so a record with millions of small/empty fields cannot grow memory without bound (qore#8507)
+    static constexpr size_t MaxRecordSize = 128 * 1024 * 1024;
 
     CsvRecordReader(std::ifstream& stream, const std::string& path, char sep, char quote)
             : stream(&stream), path(path), sep(sep), quote(quote), buf(std::make_unique<char[]>(BufSize)),
@@ -391,7 +428,7 @@ public:
                 len += static_cast<size_t>(n);
                 continue;
             }
-            if (stream->bad()) {
+            if (csvReadFailed(*stream, saved_errno)) {
                 xsink->raiseException("DATAFRAME-IO-ERROR",
                     "error reading CSV file '%s': %s", path.c_str(),
                     saved_errno ? strerror(saved_errno) : "I/O error");
@@ -451,10 +488,26 @@ public:
         }
 
         std::string field;
+        size_t record_bytes = 0;
         bool in_quote = false;
         bool at_field_start = true;
         bool after_quote = false;
         int64_t quote_start_line = line_num;
+        auto pushField = [&]() -> bool {
+            if (record_bytes + FieldOverheadBytes > MaxRecordSize) {
+                xsink->raiseException("DATAFRAME-IO-ERROR",
+                    "CSV record exceeds maximum size of %zu bytes in file '%s' at line " QLLD " (record " QLLD ")",
+                    MaxRecordSize, path.c_str(), static_cast<int64>(line_num), static_cast<int64>(record_num));
+                return false;
+            }
+            record_bytes += FieldOverheadBytes;
+            fields.push_back(std::move(field));
+            field.clear();
+            if (!stream && !(fields.size() & 0xFFFF) && qore_check_cancel(xsink, "reading CSV file")) {
+                return false;
+            }
+            return true;
+        };
         auto appendFieldChar = [&](char ch) -> bool {
             if (field.size() >= MaxFieldSize) {
                 xsink->raiseException("DATAFRAME-IO-ERROR",
@@ -462,10 +515,17 @@ public:
                     MaxFieldSize, path.c_str(), static_cast<int64>(line_num), static_cast<int64>(record_num));
                 return false;
             }
+            if (record_bytes >= MaxRecordSize) {
+                xsink->raiseException("DATAFRAME-IO-ERROR",
+                    "CSV record exceeds maximum size of %zu bytes in file '%s' at line " QLLD " (record " QLLD ")",
+                    MaxRecordSize, path.c_str(), static_cast<int64>(line_num), static_cast<int64>(record_num));
+                return false;
+            }
             if (!stream && !((field.size() + 1) & 0xFFFF) && qore_check_cancel(xsink, "reading CSV file")) {
                 return false;
             }
             field += ch;
+            ++record_bytes;
             return true;
         };
         while (true) {
@@ -479,8 +539,7 @@ public:
                         path.c_str(), static_cast<int64>(quote_start_line), static_cast<int64>(record_num));
                     return false;
                 }
-                fields.push_back(std::move(field));
-                return true;
+                return pushField();
             }
 
             if (in_quote) {
@@ -534,14 +593,14 @@ public:
                     at_field_start = false;
                     quote_start_line = line_num;
                 } else if (c == sep) {
-                    fields.push_back(std::move(field));
-                    field.clear();
+                    if (!pushField()) {
+                        return false;
+                    }
                     at_field_start = true;
                     after_quote = false;
                 } else if (c == '\n') {
                     ++line_num;
-                    fields.push_back(std::move(field));
-                    return true;
+                    return pushField();
                 } else if (c == '\r') {
                     char next;
                     if (peekChar(next, xsink)) {
@@ -552,8 +611,7 @@ public:
                         return false;
                     }
                     ++line_num;
-                    fields.push_back(std::move(field));
-                    return true;
+                    return pushField();
                 } else if (after_quote) {
                     if (strict_quotes) {
                         xsink->raiseException("DATAFRAME-IO-ERROR",
@@ -605,7 +663,7 @@ private:
             len = static_cast<size_t>(n);
             return true;
         }
-        if (stream->bad()) {
+        if (csvReadFailed(*stream, saved_errno)) {
             xsink->raiseException("DATAFRAME-IO-ERROR",
                 "error reading CSV file '%s': %s", path.c_str(),
                 saved_errno ? strerror(saved_errno) : "I/O error");
@@ -1291,17 +1349,23 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
         }
 #endif
         file.clear();
+        errno = 0;
         std::streampos cur_pos = file.tellg();
+        int saved_errno = errno;
         if (cur_pos == std::streampos(-1)) {
             xsink->raiseException("DATAFRAME-IO-ERROR",
-                "cannot determine position in file '%s': %s", path.c_str(), strerror(errno));
+                "cannot determine position in file '%s': %s", path.c_str(),
+                saved_errno ? strerror(saved_errno) : "I/O error");
             return nullptr;
         }
         std::streamoff delta = static_cast<std::streamoff>(data_start_offset) - (cur_pos - initial_pos);
+        errno = 0;
         file.seekg(delta, std::ios::cur);
+        saved_errno = errno;
         if (!file) {
             xsink->raiseException("DATAFRAME-IO-ERROR",
-                "cannot seek file '%s': %s", path.c_str(), strerror(errno));
+                "cannot seek file '%s': %s", path.c_str(),
+                saved_errno ? strerror(saved_errno) : "I/O error");
             return nullptr;
         }
 
@@ -1382,26 +1446,119 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
     return df.release();
 }
 
+//! The output file of writeCSV(): a temporary file in the directory of the target, renamed over it (qore#8509)
+/** The file is written through a stream buffer of its own, which writes to the descriptor of a DataFrameAtomicFile
+    and keeps the \c errno of a failed write, so that every write error (\c ENOSPC, \c EFBIG, \c EIO, ...) is raised
+    with its text.  The target is replaced only by commit(); see DataFrameAtomicFile for the guarantees.
+*/
+class CsvOutputFile : public std::streambuf {
+public:
+    DLLLOCAL CsvOutputFile() : file(".dataframe-csv-tmp-"), buf(BufSize) {
+        setp(buf.data(), buf.data() + buf.size());
+    }
+
+    CsvOutputFile(const CsvOutputFile&) = delete;
+    CsvOutputFile& operator=(const CsvOutputFile&) = delete;
+
+    //! Opens the output file for the target path; the sandbox of the calling program has allowed writing the path
+    /** @param sm the sandbox manager of the calling program, if any
+        @return 0 for success, -1 if an exception was raised
+    */
+    DLLLOCAL int open(const std::string& path, QoreSandboxManager* sm, ExceptionSink* xsink) {
+        return file.open(path, sm, xsink);
+    }
+
+    //! Raises the error of a failed write, if any
+    /** @return 0 if no write failed, -1 if an exception was raised
+    */
+    DLLLOCAL int check(ExceptionSink* xsink) const {
+        if (write_err) {
+            return file.raiseError(xsink, "error writing file '%s'", write_err);
+        }
+        return 0;
+    }
+
+    //! Writes the rest of the file, syncs and closes it, and renames it over the target
+    /** @return 0 for success, -1 if an exception was raised, and the target is then unchanged
+    */
+    DLLLOCAL int commit(ExceptionSink* xsink) {
+        if (flushBuf()) {
+            return check(xsink);
+        }
+        return file.commit(xsink);
+    }
+
+protected:
+    DLLLOCAL int_type overflow(int_type ch) override {
+        if (flushBuf()) {
+            return traits_type::eof();
+        }
+        if (!traits_type::eq_int_type(ch, traits_type::eof())) {
+            *pptr() = traits_type::to_char_type(ch);
+            pbump(1);
+        }
+        return traits_type::not_eof(ch);
+    }
+
+    DLLLOCAL int sync() override {
+        return flushBuf();
+    }
+
+private:
+    static constexpr size_t BufSize = 65536;
+    //! the file, which replaces the target when it is committed
+    DataFrameAtomicFile file;
+    //! the buffer of the stream
+    std::vector<char> buf;
+    //! the errno of the first failed write
+    int write_err = 0;
+
+    //! Writes the buffer to the file
+    /** @return 0 for success, -1 if a write failed (write_err has its errno)
+    */
+    DLLLOCAL int flushBuf() {
+        if (write_err) {
+            return -1;
+        }
+        const char* p = pbase();
+        size_t len = pptr() - pbase();
+        while (len) {
+            ssize_t rc = ::write(file.getFd(), p, len);
+            if (rc < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                write_err = errno;
+                return -1;
+            }
+            p += rc;
+            len -= static_cast<size_t>(rc);
+        }
+        setp(buf.data(), buf.data() + buf.size());
+        return 0;
+    }
+};
+
 //! Writes the text of a string field, which is in the default encoding, quoted if it must be
 /** @param only_field true if the field is the only field of its row: an empty field is then quoted, as readCSV()
     skips an empty line (qore#8491)
 */
-static void writeCsvText(std::ofstream& file, const std::string& s, char sep, bool only_field) {
+static void writeCsvText(std::ostream& file, const std::string& s, char sep, char quote_char, bool only_field) {
     if (s.find(sep) != std::string::npos
-            || s.find('"') != std::string::npos
+            || s.find(quote_char) != std::string::npos
             || s.find('\n') != std::string::npos
             || s.find('\r') != std::string::npos) {
-        file << '"';
+        file << quote_char;
         for (char ch : s) {
-            if (ch == '"') {
-                file << "\"\"";
+            if (ch == quote_char) {
+                file << quote_char << quote_char;
             } else {
                 file << ch;
             }
         }
-        file << '"';
+        file << quote_char;
     } else if (s.empty() && only_field) {
-        file << "\"\"";
+        file << quote_char << quote_char;
     } else {
         file << s;
     }
@@ -1410,17 +1567,17 @@ static void writeCsvText(std::ofstream& file, const std::string& s, char sep, bo
 //! Writes the text of a UTF-8 string in the default encoding of the CSV file
 /** @return 0 for success, -1 if a DATAFRAME-ENCODING-ERROR exception was raised
 */
-static int writeCsvUtf8Text(std::ofstream& file, const std::string& utf8, char sep, bool only_field,
+static int writeCsvUtf8Text(std::ostream& file, const std::string& utf8, char sep, char quote_char, bool only_field,
         ExceptionSink* xsink) {
     if (QCS_DEFAULT == QCS_UTF8) {
-        writeCsvText(file, utf8, sep, only_field);
+        writeCsvText(file, utf8, sep, quote_char, only_field);
         return 0;
     }
     std::string converted;
     if (dataFrameConvertFromUtf8(utf8, QCS_DEFAULT, converted, xsink)) {
         return -1;
     }
-    writeCsvText(file, converted, sep, only_field);
+    writeCsvText(file, converted, sep, quote_char, only_field);
     return 0;
 }
 
@@ -1462,33 +1619,43 @@ static int checkCsvAutoValue(QoreValue v, const std::string& col, ExceptionSink*
 
     @return 0 for success, -1 if an exception was raised
 */
-static int writeCsvAutoValue(std::ofstream& file, QoreValue v, char sep, bool only_field, const std::string& col,
-        ExceptionSink* xsink) {
+static int writeCsvAutoValue(std::ostream& file, QoreValue v, char sep, char quote_char, bool only_field,
+        const std::string& col, ExceptionSink* xsink) {
     switch (v.getType()) {
         case NT_NOTHING:
         case NT_NULL:
             if (only_field) {
-                file << "\"\"";
+                file << quote_char << quote_char;
             }
             return 0;
-        case NT_INT:
-            file << v.getAsBigInt();
-            return 0;
-        case NT_FLOAT: {
-            char buf[CsvFloatBufSize];
-            file.write(buf, formatCsvFloat(buf, v.getAsFloat()));
+        case NT_INT: {
+            int64 iv = v.getAsBigInt();
+            if (sep == ',' && quote_char == '"') {
+                file << iv;
+            } else {
+                char buf[32];
+                int n = snprintf(buf, sizeof(buf), QLLD, iv);
+                writeCsvScalar(file, buf, static_cast<size_t>(n), sep, quote_char);
+            }
             return 0;
         }
-        case NT_BOOLEAN:
-            file << (v.getAsBool() ? "true" : "false");
+        case NT_FLOAT: {
+            char buf[CsvFloatBufSize];
+            writeCsvScalar(file, buf, formatCsvFloat(buf, v.getAsFloat()), sep, quote_char);
             return 0;
+        }
+        case NT_BOOLEAN: {
+            bool bv = v.getAsBool();
+            writeCsvScalar(file, bv ? "true" : "false", bv ? 4 : 5, sep, quote_char);
+            return 0;
+        }
         case NT_DATE: {
             const DateTimeNode* dt = v.get<const DateTimeNode>();
             int64_t micros;
             if (dataFrameDateMicros(dt, micros, xsink)) {
                 return -1;
             }
-            writeCsvDate(file, micros, dt->isRelative());
+            writeCsvDate(file, micros, dt->isRelative(), sep, quote_char);
             return 0;
         }
         case NT_STRING:
@@ -1498,7 +1665,7 @@ static int writeCsvAutoValue(std::ofstream& file, QoreValue v, char sep, bool on
             if (dataFrameUtf8String(v, utf8, xsink)) {
                 return -1;
             }
-            return writeCsvUtf8Text(file, utf8, sep, only_field, xsink);
+            return writeCsvUtf8Text(file, utf8, sep, quote_char, only_field, xsink);
         }
         default:
             break;
@@ -1566,15 +1733,16 @@ void QoreDataFrame::writeCSV(const std::string& path,
         }
     }
 
-    std::ofstream file(path, std::ios::binary);
+    // the file is written to a temporary file that replaces the target only when it was written completely, so that
+    // the target is left unchanged by any error (qore#8509)
+    CsvOutputFile out;
+    if (out.open(path, smh.get(), xsink)) {
+        return;
+    }
+    std::ostream file(&out);
     // numbers are written in the classic locale: a global C++ locale that an embedding application or a module has
     // set with std::locale::global() must not change their decimal point or group their digits (qore#8471)
     file.imbue(std::locale::classic());
-    if (!file.is_open()) {
-        xsink->raiseException("DATAFRAME-IO-ERROR",
-            "cannot open file '%s' for writing: %s", path.c_str(), strerror(errno));
-        return;
-    }
 
     // an empty field that is the only field of its row is quoted, as readCSV() skips an empty line (qore#8491)
     bool only_field = columns.size() == 1;
@@ -1584,12 +1752,16 @@ void QoreDataFrame::writeCSV(const std::string& path,
         if (c > 0) {
             file << sep;
         }
-        writeCsvText(file, columns[c].name, sep, only_field);
+        writeCsvText(file, columns[c].name, sep, quote_char, only_field);
     }
     file << "\n";
 
     // Write rows
     for (int64_t r = 0; r < n_rows; ++r) {
+        // a write error is raised as soon as it is found; a cancellation leaves the target unchanged
+        if (!(r % 100) && (out.check(xsink) || (r && qore_check_cancel(xsink, "writing CSV file")))) {
+            return;
+        }
         for (size_t c = 0; c < columns.size(); ++c) {
             if (c > 0) {
                 file << sep;
@@ -1598,43 +1770,47 @@ void QoreDataFrame::writeCSV(const std::string& path,
             if (cd.isNull(r)) {
                 // empty for null; the only field of a row is quoted, as readCSV() skips an empty line (qore#8491)
                 if (only_field) {
-                    file << "\"\"";
+                    file << quote_char << quote_char;
                 }
                 continue;
             }
             switch (cd.type) {
                 case ColumnType::INT64:
-                    file << cd.int_data[r];
+                    if (sep == ',' && quote_char == '"') {
+                        file << cd.int_data[r];
+                    } else {
+                        char buf[32];
+                        int n = snprintf(buf, sizeof(buf), QLLD, static_cast<int64>(cd.int_data[r]));
+                        writeCsvScalar(file, buf, static_cast<size_t>(n), sep, quote_char);
+                    }
                     break;
                 case ColumnType::FLOAT64: {
                     char buf[CsvFloatBufSize];
-                    file.write(buf, formatCsvFloat(buf, cd.float_data(r)));
+                    writeCsvScalar(file, buf, formatCsvFloat(buf, cd.float_data(r)), sep, quote_char);
                     break;
                 }
                 case ColumnType::STRING:
                     // a CSV file is in the default encoding, as are the column names in its header, and a string
                     // cell is in UTF-8
-                    if (writeCsvUtf8Text(file, cd.str_data[r], sep, only_field, xsink)) {
-                        // no partial file is left; the encoding of a string is not checked before the file is
-                        // opened, as that would convert every string twice
-                        file.close();
-                        std::remove(path.c_str());
+                    if (writeCsvUtf8Text(file, cd.str_data[r], sep, quote_char, only_field, xsink)) {
+                        // the temporary file is removed and the target is unchanged; the encoding of a string is
+                        // not checked before the file is opened, as that would convert every string twice
                         return;
                     }
                     break;
-                case ColumnType::BOOL:
-                    file << (cd.bool_data[r] ? "true" : "false");
+                case ColumnType::BOOL: {
+                    bool bv = cd.bool_data[r];
+                    writeCsvScalar(file, bv ? "true" : "false", bv ? 4 : 5, sep, quote_char);
                     break;
+                }
                 case ColumnType::DATE: {
                     // ISO-8601, which readCSV() reads back as a date (qore#8502)
-                    writeCsvDate(file, cd.date_data[r], cd.isDuration());
+                    writeCsvDate(file, cd.date_data[r], cd.isDuration(), sep, quote_char);
                     break;
                 }
                 case ColumnType::AUTO:
-                    if (writeCsvAutoValue(file, cd.auto_data[r], sep, only_field, columns[c].name, xsink)) {
-                        // no partial file is left (an encoding error)
-                        file.close();
-                        std::remove(path.c_str());
+                    if (writeCsvAutoValue(file, cd.auto_data[r], sep, quote_char, only_field, columns[c].name, xsink)) {
+                        // the temporary file is removed and the target is unchanged (an encoding error)
                         return;
                     }
                     break;
@@ -1643,7 +1819,9 @@ void QoreDataFrame::writeCSV(const std::string& path,
         file << "\n";
     }
 
-    file.close();
+    // the rest of the file is written, synced and closed, and it replaces the target
+    file.flush();
+    out.commit(xsink);
 }
 
 } // namespace QoreDataFrameNS

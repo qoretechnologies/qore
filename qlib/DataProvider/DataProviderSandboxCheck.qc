@@ -88,6 +88,15 @@ public final class DataProviderSandboxCheck {
         hash<DataProviderSandboxDecision> decision();
     }
 
+    #! Makes a copy of the check that decides again on its first use
+    /** The cached state is not copied: the copy is an ordinary object, which finds the modules of the hierarchy and
+        decides again (qore#7882)
+    */
+    copy() {
+        remove modules;
+        decision = new hash<DataProviderSandboxDecision>();
+    }
+
     #! Returns @ref True if check() must be called
     /** The cached decision is checked first, so that a caller builds the arguments of check() only when the decision
         is not cached for the current state, or when it refuses a sandboxed caller
@@ -118,7 +127,8 @@ public final class DataProviderSandboxCheck {
         hash<DataProviderSandboxDecision> d = decision;
         if (d.generation != DataProviderSandboxState::generation) {
             if (!exists modules) {
-                modules = DataProviderSandboxState::getHierarchyModules(classes);
+                list<string> hierarchy_modules = DataProviderSandboxState::getHierarchyModules(classes);
+                cache(sub () { modules = hierarchy_modules; });
             }
             d = decide();
         }
@@ -162,8 +172,20 @@ public final class DataProviderSandboxCheck {
         if (!d.refused && pending) {
             d.pending = pending;
         }
-        decision = d;
+        cache(sub () { decision = d; });
         return d;
+    }
+
+    #! Stores what the check caches, in an update scope if the object is shared or registered (qore#7882)
+    /** A check that a process-wide registration accepted with the object that holds it caches its state for every
+        caller, also a restricted one; the cache holds only what the check computes from the catalog
+    */
+    private:internal cache(code c) {
+        if (SandboxManager::isSharedObject(self) || SandboxManager::isRegisteredObject(self)) {
+            SandboxManager::updateSharedObject(self, c);
+        } else {
+            c();
+        }
     }
 }
 }

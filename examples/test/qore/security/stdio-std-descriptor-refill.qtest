@@ -11,6 +11,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires FsUtil
+%requires ../../TestSocketDir.qm
 %requires ../../TestInterpreter.qm
 # the children close standard descriptors with the "cppapiuser" test module, which is built into the build tree and is
 # not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
@@ -79,7 +80,9 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
 
     #! runs the child with the given descriptors closed, in the given mode and ctx, and returns its results
     private hash<string, string> runChild(string closed, string mode, string ctx, *string api) {
-        TmpDir dir();
+        # a short directory: the child binds a UNIX socket in it, whose path must fit in sockaddr_un.sun_path (104
+        # bytes on macOS, where TMPDIR is long)
+        TestSocketDir dir();
         string out = dir.path + "/result.txt";
         # the standard descriptors are /dev/null (the child closes some of them): no case can reach a terminal
         string cmd = sprintf("'%s' -b --exec-mode=%s '%s/stdio-std-descriptor-refill-child.q' '%s' %s %s %s "

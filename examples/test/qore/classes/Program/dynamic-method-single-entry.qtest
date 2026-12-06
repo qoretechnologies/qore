@@ -314,7 +314,9 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
         hash<auto> b_base = getEntryStats(p_base);
         b_sub = getEntryStats(p_sub);
         assertEq(16, callBaseLiteral(sub_obj));
-        # Lookup enters p_sub once (no context switch); call enters p_base once (different Program)
+        # Lookup enters p_sub once (no context switch); call enters p_base once (different Program); in a qcc
+        # executable, the warm call site's dispatch cache makes the entry of the lookup, which it skips
+        # (enterMethodEvalContext(), qore#8383), so that it is refused as the lookup is (qore#8466)
         assertStatsDelta(p_sub, b_sub, 1, 1, 0, "inherited method lookup enters p_sub once without switching context");
         assertStatsDelta(p_base, b_base, 1, 1, 1, "inherited method call enters p_base once");
 %endif

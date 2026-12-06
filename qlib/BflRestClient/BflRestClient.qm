@@ -95,6 +95,14 @@ binary image = job.media.data;
     LoRA beta base variants expose only the common fields documented by BFL. Pinned source hashes,
     normalization details, and source/license attribution are installed in <tt>bfl-provenance.json</tt>.
 
+    @section bflrestclient_tls_verification TLS Verification
+
+    The clients of this module always verify the TLS certificate chain and the host name of an \c https server (see
+    @ref restclient_service_tls): with the system's CA certificates, or with a private CA given with the
+    \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store option of the client; an opt-out in the options is not
+    honored.  The connections have no trust options: they verify their server with the system's CA certificates,
+    which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment variables.
+
     @section BflRestClientRelnotes Release Notes
 
     @subsection BflRestClientv1_1 BflRestClient v1.1
@@ -197,11 +205,8 @@ public class BflRestClientBase {
         rv.redirect_passthru = False;
         rv.error_passthru = False;
         rv.allow_any_response = False;
-        if (rv.url =~ /^https:/) {
-            rv.ssl_verify_cert = True;
-            rv.ssl_verify_mode = SSL_VERIFY_PEER;
-            rv.accept_all_certs = False;
-        }
+        # an https endpoint always verifies its TLS peer; no opt-out is honored
+        rv = RestClient::rest_service_tls_options(rv, NOTHING, rv.url =~ /^https:/);
         foreach string option in (keys rv) {
             if (option =~ /^(oauth2_|custom_token_|negotiate_|rest_body_auth_)/) {
                 delete rv{option};
@@ -418,7 +423,7 @@ public class BflRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {"https": "bfl"},
             "options": (map {$1.key: $1.value}, RestConnection::ConnectionScheme.options.pairIterator(),
                 $1.key !~ /^(oauth2_|custom_token_|negotiate_|rest_body_auth_|token)/
-                    && !inlist($1.key, ("username", "password"))) + {
+                    && !inlist($1.key, ("username", "password"))) + RestClient::ServiceTlsConnectionOptions + {
                 "apikey": <ConnectionOptionInfo>{
                     "display_name": "API key",
                     "short_desc": "BFL API key (sent as x-key header)",

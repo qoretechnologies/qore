@@ -672,6 +672,10 @@ static bool qore_ir_opcode_holds_receiver(QoreIROpcode op) {
         case QoreIROpcode::HashDerefDynamic:
         case QoreIROpcode::ListIndexAccess:
         case QoreIROpcode::ListIndexDynamic:
+        // the pin of the code that a call chooses before its arguments (qore#8409, qore#8419) reads the receiver of the
+        // call, which the statement holds as it holds the receiver of any call
+        case QoreIROpcode::PinCallTarget:
+        case QoreIROpcode::PinMemberCallTarget:
             return true;
         default:
             return false;
@@ -805,6 +809,10 @@ void qore_ir_build_exception_release_groups(const QoreIRFunction& func, std::vec
             } else if (inst->opcode == QoreIROpcode::PushImplicitArg && !inst->operands.empty()
                     && inst->operands[0].isValid() && inst->operands[0].id < elements.size()) {
                 elements[inst->operands[0].id] = 1;
+            } else if (inst->opcode == QoreIROpcode::SetImplicitLoopElement && inst->operands.size() > 1
+                    && inst->operands[1].isValid() && inst->operands[1].id < elements.size()) {
+                // the element of a loop with an implicit-argument context (qore#7917)
+                elements[inst->operands[1].id] = 1;
             } else if (inst->opcode == QoreIROpcode::LoadImplicitArg && inst->result.isValid()
                     && inst->result.id < implicit_args.size()) {
                 implicit_args[inst->result.id] = 1;
@@ -927,6 +935,21 @@ void qore_ir_build_exception_release_groups(const QoreIRFunction& func, std::vec
     }
 }
 
+//! Returns true if the instruction opens an implicit-argument context or element that an exception that leaves the
+//! frame must restore (see qore_ir_find_open_implicit_contexts())
+static bool qore_ir_opens_implicit_context(const QoreIRInstruction& inst) {
+    switch (inst.opcode) {
+        case QoreIROpcode::PushImplicitArg:
+        case QoreIROpcode::SetImplicitArgv:
+        case QoreIROpcode::PushImplicitElement:
+        case QoreIROpcode::PushImplicitLoopContext:
+        case QoreIROpcode::SetImplicitLoopElement:
+            return true;
+        default:
+            return false;
+    }
+}
+
 // documented in QoreIRAnalysis.h
 void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
         std::unordered_map<const QoreIRInstruction*, std::vector<const QoreIRInstruction*>>& open) {
@@ -934,8 +957,7 @@ void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
     bool any = false;
     for (const auto& block : func.blocks) {
         for (const auto& inst : block->instructions) {
-            if ((inst->opcode == QoreIROpcode::PushImplicitArg || inst->opcode == QoreIROpcode::SetImplicitArgv
-                    || inst->opcode == QoreIROpcode::PushImplicitElement)
+            if (qore_ir_opens_implicit_context(*inst)
                     && inst->restore_on_exception_exit != QoreIRExceptionExitRestore::None) {
                 any = true;
                 break;
@@ -977,10 +999,27 @@ void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
             flow_cursor.visit(inst, [&](QoreIRBasicBlock* target) {
                 enqueue(target);
             });
-            if ((inst->opcode == QoreIROpcode::PushImplicitArg || inst->opcode == QoreIROpcode::SetImplicitArgv
-                    || inst->opcode == QoreIROpcode::PushImplicitElement)
+            if (qore_ir_opens_implicit_context(*inst)
                     && inst->restore_on_exception_exit != QoreIRExceptionExitRestore::None) {
                 state.push_back(inst);
+                continue;
+            }
+            // the clear of a loop's element closes the innermost open set of its context (the handle, operand 0), the
+            // end of the context closes its begin (whose result is the handle) (qore#7917)
+            if ((inst->opcode == QoreIROpcode::ClearImplicitLoopElement
+                        || inst->opcode == QoreIROpcode::PopImplicitLoopContext) && !inst->operands.empty()) {
+                uint32_t id = inst->operands[0].id;
+                bool clear = inst->opcode == QoreIROpcode::ClearImplicitLoopElement;
+                for (size_t i = state.size(); i > 0; --i) {
+                    const QoreIRInstruction* open_inst = state[i - 1];
+                    if (clear ? (open_inst->opcode == QoreIROpcode::SetImplicitLoopElement
+                                && open_inst->operands[0].id == id)
+                            : (open_inst->opcode == QoreIROpcode::PushImplicitLoopContext
+                                && open_inst->result.id == id)) {
+                        state.erase(state.begin() + (i - 1));
+                        break;
+                    }
+                }
                 continue;
             }
             // a PopImplicitElement with a second operand sets the next element of a foreach statement: its push
@@ -3171,6 +3210,12 @@ static const QoreValue* qore_ir_fusable_method_call_expr(const QoreIRInstruction
 static bool qore_ir_check_fuses_into(const QoreIRInstruction* check, const QoreIRInstruction* call) {
     const QoreValue& check_expr = static_cast<const QoreIRExprInstruction*>(check)->expr;
     const QoreValue* call_expr = qore_ir_fusable_method_call_expr(call);
+    // the target of the check is the base of the call: a call whose base is the pin of its member code or receiver
+    // (PinMemberCallTarget, qore#8419) keeps the check of its receiver as an instruction of its own, as the analyses
+    // of the interpreter count the uses of the receiver in the instructions of a block, not in a fused check
+    if (!check->operands.empty() && (call->operands.empty() || call->operands.front().id != check->operands.front().id)) {
+        return false;
+    }
     return call_expr && check_expr.isPointer() && call_expr->isPointer() && check_expr.getType() != NT_FUNCREFCALL
         && call_expr->getInternalNode() == check_expr.getInternalNode();
 }
@@ -8143,6 +8188,16 @@ static size_t qore_ir_eliminate_redundant_phis(QoreIRFunction& func,
             auto& instructions = block->instructions;
             for (auto it = instructions.begin(); it != instructions.end();) {
                 if (removed.count(it->get())) {
+                    it = instructions.erase(it);
+                    continue;
+                }
+                // the release of a removed phi's own reference is dropped, not rewritten into a release of the
+                // value that replaces it: a removed phi holds no reference of its own, so its release has nothing to
+                // release; rewritten, a release placed where the value is still used (the release of a fold's phis
+                // before its next element, after the accumulator's phi has taken the next accumulator, qore#8075)
+                // would release a live value
+                if ((*it)->opcode == QoreIROpcode::ReleaseOwnedTemp && (*it)->operands.size() == 1
+                        && replacements.count((*it)->operands.front().id)) {
                     it = instructions.erase(it);
                     continue;
                 }
@@ -21983,6 +22038,39 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites() {
     if (detectCreatesReference()) {
         return;
     }
+    // the release of a map-select's predicate that is a plain read of a local, which the statement does not write
+    // after the read, cannot be observed (see elidable_predicate_reads, qore#8093)
+    if (!elidable_predicate_reads.empty()) {
+        std::unordered_set<uint32_t> elided;
+        for (const auto& block : blocks) {
+            const auto& insts = block->instructions;
+            for (size_t i = 0; i < insts.size(); ++i) {
+                const QoreIRInstruction* inst = insts[i].get();
+                if (inst->opcode != QoreIROpcode::LoadLocal || !inst->result.isValid()
+                        || !elidable_predicate_reads.count(inst->result.id)) {
+                    continue;
+                }
+                const auto* load = static_cast<const QoreIRLocalInstruction*>(inst);
+                const uint32_t scope = inst->temp_scope_id;
+                if (qore_ir_is_plain_local_read(*load) && scope
+                        && !statementWritesLocalAfter(block.get(), i + 1, load->local, scope)) {
+                    elided.insert(inst->result.id);
+                }
+            }
+        }
+        if (!elided.empty()) {
+            for (const auto& block : blocks) {
+                auto& insts = block->instructions;
+                insts.erase(std::remove_if(insts.begin(), insts.end(),
+                    [&elided](const std::unique_ptr<QoreIRInstruction>& inst) {
+                        return inst->opcode == QoreIROpcode::ReleaseOwnedTemp && !inst->exception_cleanup_release
+                            && inst->operands.size() == 1 && elided.count(inst->operands[0].id);
+                    }), insts.end());
+            }
+        }
+        // the pass can run again: a read is decided on once
+        elidable_predicate_reads.clear();
+    }
     // the uses of each value, by the instruction that uses it
     std::unordered_map<uint32_t, std::vector<const QoreIRInstruction*>> uses;
     for (const auto& block : blocks) {
@@ -22011,6 +22099,66 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites() {
                 return false;
         }
     };
+    // the receiver of a method call: the call uses the object while it runs and keeps no reference of the read's own,
+    // so the read is released after the call, as the AST interpreter, which borrows the value from the variable,
+    // releases it at the write (qore#8126); only when the value is nothing else of the call (not also an argument,
+    // which a call can take over: \a occurrences is the number of uses of the value by the call) and the call ends
+    // no block (an Invoke, whose normal path is another block, is not one of these opcodes)
+    auto receives = [](const QoreIRInstruction* use, QoreIRValue value, size_t occurrences) -> bool {
+        switch (use->opcode) {
+            case QoreIROpcode::DotEvalAny:
+            case QoreIROpcode::DotEvalInt:
+            case QoreIROpcode::DotEvalFloat:
+            case QoreIROpcode::DotEvalString:
+            case QoreIROpcode::DotEvalDate:
+            case QoreIROpcode::DotEvalList:
+            case QoreIROpcode::DotEvalHash:
+            case QoreIROpcode::DotEvalObject:
+            case QoreIROpcode::DotEvalMethodDirect:
+                break;
+            default:
+                return false;
+        }
+        return occurrences == 1 && !use->operands.empty() && use->operands[0].id == value.id;
+    };
+    // the block that the statement continues in after a method call made as an Invoke (in a try block, the call ends
+    // its block) whose receiver the value is and nothing else, or nullptr; the read is released at its start
+    auto invoke_continuation = [](const QoreIRInstruction* use, QoreIRValue value,
+            size_t occurrences) -> QoreIRBasicBlock* {
+        if (occurrences != 1 || use->operands.empty() || use->operands[0].id != value.id) {
+            return nullptr;
+        }
+        if (use->opcode == QoreIROpcode::InvokeDotEvalMethodDirect) {
+            return static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction*>(use)->normal_target;
+        }
+        if (use->opcode == QoreIROpcode::Invoke) {
+            const auto* invoke = static_cast<const QoreIRInvokeInstruction*>(use);
+            if (isDotEvalInvokeOpcode(invoke->invoke_opcode)) {
+                return invoke->normal_target;
+            }
+        }
+        return nullptr;
+    };
+    // the number of predecessors of each block, computed when a continuation block is first needed: the read is
+    // released at the start of a continuation block only if the call's block is its only predecessor
+    std::unordered_map<const QoreIRBasicBlock*, size_t> predecessors;
+    auto single_predecessor = [this, &predecessors](const QoreIRBasicBlock* b) -> bool {
+        if (predecessors.empty()) {
+            for (const auto& pb : blocks) {
+                if (pb->instructions.empty()) {
+                    continue;
+                }
+                std::unordered_set<const QoreIRBasicBlock*> seen;
+                qore_ir_visit_successors(*pb->instructions.back(), [&](QoreIRBasicBlock* succ) {
+                    if (succ && seen.insert(succ).second) {
+                        ++predecessors[succ];
+                    }
+                });
+            }
+        }
+        auto it = predecessors.find(b);
+        return it != predecessors.end() && it->second == 1;
+    };
     size_t check_count = 0;
     for (const auto& block : blocks) {
         auto& insts = block->instructions;
@@ -22031,13 +22179,22 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites() {
             if (uses_it == uses.end() || uses_it->second.empty()) {
                 continue;
             }
-            // every use is a later instruction of this block that takes values from the read
+            // every use is a later instruction of this block that takes values from the read, or a method call whose
+            // receiver it is (qore#8126)
             size_t last_use = 0;
             bool eligible = true;
+            // the continuation block of a call made as an Invoke that is the read's last use, if any
+            QoreIRBasicBlock* continuation = nullptr;
             for (const QoreIRInstruction* use : uses_it->second) {
-                if (!takes_value(use)) {
-                    eligible = false;
-                    break;
+                size_t occurrences = std::count(uses_it->second.begin(), uses_it->second.end(), use);
+                if (!takes_value(use) && !receives(use, load->result, occurrences)) {
+                    QoreIRBasicBlock* next = invoke_continuation(use, load->result, occurrences);
+                    // the call ends the block: the read's last use, also when it is not the last of the uses listed
+                    if (!next || insts.back().get() != use || !single_predecessor(next)) {
+                        eligible = false;
+                        break;
+                    }
+                    continuation = next;
                 }
                 size_t pos = i + 1;
                 while (pos < insts.size() && insts[pos].get() != use) {
@@ -22055,10 +22212,14 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites() {
                 continue;
             }
             // already released by an earlier run of the pass: the releases inserted after the last use of reads
-            // with the same last use follow it
+            // with the same last use follow it (or start the continuation block of a call made as an Invoke)
+            std::vector<std::unique_ptr<QoreIRInstruction>>& release_insts = continuation
+                ? continuation->instructions : insts;
+            const size_t release_pos = continuation ? 0 : last_use + 1;
             bool released = false;
-            for (size_t j = last_use + 1; j < insts.size() && insts[j]->opcode == QoreIROpcode::ReleaseOwnedTemp; ++j) {
-                if (!insts[j]->operands.empty() && insts[j]->operands[0].id == load->result.id) {
+            for (size_t j = release_pos; j < release_insts.size()
+                    && release_insts[j]->opcode == QoreIROpcode::ReleaseOwnedTemp; ++j) {
+                if (!release_insts[j]->operands.empty() && release_insts[j]->operands[0].id == load->result.id) {
                     released = true;
                     break;
                 }
@@ -22076,7 +22237,7 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites() {
             release->loc = insts[last_use]->loc;
             release->stmt_loc = insts[last_use]->stmt_loc;
             release->temp_scope_id = insts[last_use]->temp_scope_id;
-            insts.insert(insts.begin() + last_use + 1, std::move(release));
+            release_insts.insert(release_insts.begin() + release_pos, std::move(release));
         }
     }
 }

@@ -1,0 +1,888 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class SandboxPublicationPreflightTest
+
+#! The check of a publication that marks nothing (qore#6945, qore#6947)
+/** SandboxManager::checkPublication() makes the admission and the walk that SandboxManager::freezePublishedObjects()
+    makes before its first mark, with the same refusals, and marks nothing: no object of the value is marked as
+    registered, pending or shared, whether the check passes or fails, and the marks that objects have are kept.  The
+    host's code plays the library; tenant Programs with a trusted (governed) manager, a restricting manager and a
+    manager with an isolation domain call it.
+*/
+
+#! a class of the model that is published
+class Model inherits Serializable {
+    public {
+        auto v;
+    }
+
+    private:internal {
+        auto secret;
+    }
+
+    setSecret(auto v) {
+        secret = v;
+    }
+
+    auto getSecret() {
+        return secret;
+    }
+}
+
+#! a subclass of the model
+class ModelChild inherits Model {
+}
+
+#! a hashdecl that holds a model object
+hashdecl PreflightHolder {
+    Model m;
+    list<auto> l;
+}
+
+#! a class that is not of the model
+class Holder {
+    public {
+        auto v;
+    }
+
+    private:internal {
+        auto hidden;
+    }
+
+    setHidden(auto v) {
+        hidden = v;
+    }
+
+    auto getHidden() {
+        return hidden;
+    }
+}
+
+#! the calls of the accessors, gates and iterators of the objects of a value that the check must not make
+our int accessor_calls;
+
+#! a field of a provider type whose overridden accessor counts its calls
+class CountingField inherits DataProvider::QoreDataField {
+    constructor(string name) : DataProvider::QoreDataField({
+        "name": name,
+        "type": DataProvider::AbstractDataProviderType::get(StringType),
+    }) {
+    }
+
+    string getName() {
+        ++accessor_calls;
+        return QoreDataField::getName();
+    }
+}
+
+#! a provider type whose overridden accessors count their calls
+class CountingType inherits DataProvider::HashDataType {
+    constructor(hash<string, DataProvider::AbstractDataField> fields) : DataProvider::HashDataType("counting",
+            fields) {
+    }
+
+    *hash<string, DataProvider::AbstractDataField> getFields() {
+        ++accessor_calls;
+        return HashDataType::getFields();
+    }
+
+    string getName() {
+        ++accessor_calls;
+        return HashDataType::getName();
+    }
+}
+
+#! an object with gates that count their calls
+class Gated {
+    public {
+        auto v = 1;
+    }
+
+    auto memberGate(string m) {
+        ++accessor_calls;
+        return m;
+    }
+
+    auto methodGate(string m) {
+        ++accessor_calls;
+        return m;
+    }
+}
+
+#! an iterator that counts its calls
+class CountingIterator inherits AbstractIterator {
+    public {
+        list<auto> l = (new Model(), new Model());
+    }
+
+    private {
+        int i = -1;
+    }
+
+    bool next() {
+        ++accessor_calls;
+        return ++i < l.size();
+    }
+
+    auto getValue() {
+        ++accessor_calls;
+        return l[i];
+    }
+
+    bool valid() {
+        ++accessor_calls;
+        return i >= 0 && i < l.size();
+    }
+}
+
+#! the manager of the current case
+our *SandboxManager current_sm;
+#! a value that a tenant hands to the host
+our auto kept;
+#! a value that the host hands to a tenant
+our auto given;
+#! a restricted Program, and a model object, an object of its own subclass and a closure that its code created
+our Program restricted_pgm;
+our object restricted_model;
+our object restricted_sub;
+our code restricted_builder;
+#! the marks of the objects that the hook of a governed publication sees around a check
+our list<auto> pending_before;
+our list<auto> pending_after;
+#! the result of a check that a hook makes
+our string hook_rv;
+
+#! the host keeps a value that a tenant gives it
+sub keep(auto v) {
+    kept = v;
+}
+
+#! the value that the host kept
+auto sub get_kept() {
+    return kept;
+}
+
+#! the host gives a tenant a value
+auto sub get_given() {
+    return given;
+}
+
+#! the value of the host: model objects, also nested under objects that are not of the model and in private:internal
+#! members
+list<auto> sub host_value() {
+    Model outer();
+    outer.setSecret(new Model());
+    Holder h();
+    h.v = new Model();
+    Holder hidden();
+    hidden.setHidden(new ModelChild());
+    return (outer, h, hidden);
+}
+
+#! a value with a model object and more than 4096 values, which reaches a checkpoint of the walk
+list<auto> sub host_range_value() {
+    return (new Model(), range(5000));
+}
+
+#! a new model object of the host
+Model sub host_model() {
+    return new Model();
+}
+
+#! all objects of a value of host_value()
+list<object> sub objects_of(list<auto> l) {
+    return (l[0], l[0].getSecret(), l[1], l[1].v, l[2], l[2].getHidden());
+}
+
+#! the model objects of a value of host_value()
+list<object> sub models_of(list<auto> l) {
+    return (l[0], l[0].getSecret(), l[1].v, l[2].getHidden());
+}
+
+class SandboxPublicationPreflightTest inherits QUnit::Test {
+    public {
+        #! the class paths of the model
+        const Classes = ("Model",);
+
+        #! the code of the tenant
+        const TenantSource = "
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err + ': ' + ex.desc;
+    }
+}
+
+# checks a value that the tenant created in a detached call
+string sub check_detached() {
+    return run(sub () {
+        list<auto> l = SandboxManager::callDetached(sub () { return host_value(); });
+        keep(l);
+        SandboxManager::checkPublication(l);
+        return 'checked';
+    });
+}
+
+# publishes a value that the tenant created in a detached call
+string sub publish_detached() {
+    return run(sub () {
+        list<auto> l = SandboxManager::callDetached(sub () { return host_value(); });
+        keep(l);
+        SandboxManager::freezePublishedObjects(l, ('Model',));
+        return 'published';
+    });
+}
+
+# checks a value that the tenant created itself: its objects record the tenant's sandbox; an object of the host
+# comes first, so that the walk visits it before the refusal
+string sub check_own() {
+    return run(sub () {
+        list<auto> l = (SandboxManager::callDetached(sub () { return host_model(); }),) + host_value();
+        keep(l);
+        SandboxManager::checkPublication(l);
+        return 'checked';
+    });
+}
+
+# publishes a value as check_own() creates it
+string sub publish_own() {
+    return run(sub () {
+        list<auto> l = (SandboxManager::callDetached(sub () { return host_model(); }),) + host_value();
+        keep(l);
+        SandboxManager::freezePublishedObjects(l, ('Model',));
+        return 'published';
+    });
+}
+
+# checks a value of host_range_value() that the tenant created in a detached call
+string sub check_detached_range() {
+    return run(sub () {
+        list<auto> l = SandboxManager::callDetached(sub () { return host_range_value(); });
+        keep(l);
+        SandboxManager::checkPublication(l);
+        return 'checked';
+    });
+}
+
+# checks the value that the host gives
+string sub check_given() {
+    return run(sub () {
+        SandboxManager::checkPublication(get_given());
+        return 'checked';
+    });
+}
+
+# publishes the value that the host gives
+string sub publish_given() {
+    return run(sub () {
+        SandboxManager::freezePublishedObjects(get_given(), ('Model',));
+        return 'published';
+    });
+}
+
+# checks nothing
+string sub check_nothing() {
+    return run(sub () {
+        SandboxManager::checkPublication();
+        return 'checked';
+    });
+}
+
+object sub make_model() {
+    return new Model();
+}
+
+class TModel inherits Model {
+}
+
+object sub make_sub() {
+    return new TModel();
+}
+
+code sub make_builder() {
+    return sub () { return new Model(); };
+}
+";
+    }
+
+    constructor() : Test("SandboxPublicationPreflightTest", "1.0") {
+        addTestCase("host graphs: no marks", \hostGraphTest());
+        addTestCase("refusals as the publication's", \refusalParityTest());
+        addTestCase("callers", \callerTest());
+        addTestCase("the rules of host and governed code", \rulesTest());
+        addTestCase("no accessor, gate or iterator is called", \noAccessorTest());
+        addTestCase("the publication checks again", \recheckTest());
+        addTestCase("no wait: busy hook", \busyHookTest());
+        addTestCase("no wait: a lock held in another thread", \heldLockTest());
+        addTestCase("a stop refuses", \stopTest());
+        addTestCase("a check in a publication in progress", \inProgressTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # restricted code creates a model object, an object of its own subclass and a closure
+        restricted_pgm = tenant(manager("restricting"));
+        restricted_model = restricted_pgm.callFunction("make_model");
+        restricted_sub = restricted_pgm.callFunction("make_sub");
+        restricted_builder = restricted_pgm.callFunction("make_builder");
+    }
+
+    #! returns a new manager for \a mode
+    private static SandboxManager manager(string mode, *string domain) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        if (mode == "trusted") {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        return sm;
+    }
+
+    #! returns a new tenant Program with the host's functions and \a sm
+    private static Program tenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        foreach string f in (("keep", "get_kept", "get_given", "host_value", "host_range_value", "host_model")) {
+            p.importFunction(f);
+        }
+        p.importClass("Model");
+        p.importClass("Holder");
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! returns True in a debug build, which has the debug hooks
+    private static bool debugBuild() {
+        return Option::HAVE_LIBRARY_DEBUGGING;
+    }
+
+    #! the marks of the objects: registered, shared and, in a debug build, registered with its contents pending
+    private static list<hash<auto>> marks(list<auto> objs) {
+        return map marksOf($1), objs;
+    }
+
+    private static hash<auto> marksOf(object o) {
+        hash<auto> h = {
+            "registered": SandboxManager::isRegisteredObject(o),
+            "shared": SandboxManager::isSharedObject(o),
+        };
+%ifdef QoreDebug
+        h.pending = call_function("dbg_registered_pending", o);
+%endif
+        return h;
+    }
+
+    #! the pending marks of the objects (debug builds)
+    private static list<bool> pendingOf(list<auto> objs) {
+        list<bool> l = ();
+        foreach object o in (objs) {
+            l += call_function("dbg_registered_pending", o);
+        }
+        return l;
+    }
+
+    #! asserts that none of the objects has a mark
+    private assertUnmarked(list<auto> objs, string label) {
+        foreach hash<auto> h in (marks(objs)) {
+            assertFalse(h.registered, label + ": registered: " + $#);
+            assertFalse(h.shared, label + ": shared: " + $#);
+            # the pending mark can be read only in a debug build
+            if (debugBuild()) {
+                assertFalse(h.pending, label + ": pending: " + $#);
+            }
+        }
+    }
+
+    #! returns the error code of a tenant's result (\c "error: <code>"), or the result itself
+    private static string codeOf(string rv) {
+        *string code = (rv =~ x/^(error: [A-Z0-9-]+)/)[0];
+        return code ?? rv;
+    }
+
+    #! returns the host's objects that a value reaches through lists, hashes and the members of objects (not the
+    #! objects that the restricted Program created)
+    private static list<object> hostObjectsOf(auto v) {
+        list<object> l = ();
+        switch (v.typeCode()) {
+            case NT_LIST:
+                foreach auto e in (v) {
+                    l += hostObjectsOf(e);
+                }
+                break;
+            case NT_HASH:
+                foreach auto e in (v.iterator()) {
+                    l += hostObjectsOf(e);
+                }
+                break;
+            case NT_OBJECT:
+                if (v == restricted_model || v == restricted_sub) {
+                    break;
+                }
+                l += v;
+                if (v instanceof Model) {
+                    l += hostObjectsOf(cast<Model>(v).v);
+                    l += hostObjectsOf(cast<Model>(v).getSecret());
+                } else if (v instanceof Holder) {
+                    l += hostObjectsOf(cast<Holder>(v).v);
+                    l += hostObjectsOf(cast<Holder>(v).getHidden());
+                }
+                break;
+        }
+        return l;
+    }
+
+    #! returns the error code of a call, or "OK"
+    private static string err(code c) {
+        try {
+            c();
+            return "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! returns the error and description of a call, or "OK"
+    private static hash<auto> errInfo(code c) {
+        try {
+            c();
+            return {"err": "OK"};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc};
+        }
+    }
+
+    hostGraphTest() {
+        # a valid graph passes and nothing is marked
+        list<auto> l = host_value();
+        SandboxManager::checkPublication(l);
+        assertUnmarked(objects_of(l), "host value");
+        # the publication of the same graph passes too, and marks it
+        SandboxManager::freezePublishedObjects(l, Classes);
+        foreach object o in (objects_of(l)) {
+            assertTrue(SandboxManager::isRegisteredObject(o), "published: registered: " + $#);
+        }
+
+        # nothing and plain data
+        SandboxManager::checkPublication();
+        SandboxManager::checkPublication((1, "a", {"b": (2.0, now_us())}));
+
+        # an already published graph: passes, and its marks are kept
+        list<hash<auto>> before = marks(objects_of(l));
+        SandboxManager::checkPublication(l);
+        assertEq(before, marks(objects_of(l)), "published: marks kept");
+
+        # a mixed graph: the published objects keep their marks, the others get none
+        list<auto> fresh = host_value();
+        Holder mixed();
+        mixed.v = l;
+        mixed.setHidden(fresh);
+        SandboxManager::checkPublication((mixed, l, fresh));
+        assertEq(before, marks(objects_of(l)), "mixed: published marks kept");
+        assertUnmarked(objects_of(fresh) + mixed, "mixed: the others");
+
+        # cycles and repeated references
+        Holder a();
+        Holder b();
+        a.v = b;
+        b.setHidden(a);
+        Model m();
+        m.v = (a, m);
+        list<auto> cyclic = (a, b, m, m, {"m": m, "a": a});
+        SandboxManager::checkPublication(cyclic);
+        assertUnmarked((a, b, m), "cycles");
+        # several values in a hash
+        SandboxManager::checkPublication({"x": a, "y": fresh, "z": NOTHING});
+        assertUnmarked((a, b, m) + objects_of(fresh), "hash of values");
+        # the publication accepts the same graph
+        SandboxManager::freezePublishedObjects(cyclic, Classes);
+        assertTrue(SandboxManager::isSharedObject(m));
+        assertTrue(SandboxManager::isRegisteredObject(a));
+    }
+
+    refusalParityTest() {
+        # equivalent fresh values that host code checks and publishes: the same refusal; the check marks nothing, also
+        # not the objects that the walk visits before the refusal
+        hash<string, code> builders = {
+            "restricted object, nested": list<auto> sub () {
+                list<auto> l = host_value();
+                l[2].setHidden(restricted_model);
+                return l;
+            },
+            "restricted object after a sibling": list<auto> sub () { return (host_model(), restricted_model); },
+            "a class that sandboxed code declared": list<auto> sub () { return (host_value(), restricted_sub); },
+            "a closure of a sandboxed Program": list<auto> sub () {
+                Holder h();
+                h.v = restricted_builder;
+                return (host_model(), h);
+            },
+        };
+        foreach hash<auto> i in (builders.pairIterator()) {
+            list<auto> checked = i.value();
+            hash<auto> c = errInfo(sub () { SandboxManager::checkPublication(checked); });
+            assertEq("SANDBOX-REGISTRATION-ERROR", c.err, i.key + ": check");
+            # the host's objects of the value, also the nested ones
+            list<object> host_objs = hostObjectsOf(checked);
+            assertTrue(host_objs.size() > 0, i.key + ": the value has objects of the host");
+            assertUnmarked(host_objs, i.key + ": check");
+            list<auto> published = i.value();
+            hash<auto> p = errInfo(sub () { SandboxManager::freezePublishedObjects(published, Classes); });
+            assertEq(p.err, c.err, i.key + ": the publication's error");
+            assertEq(p.desc, c.desc, i.key + ": the publication's description");
+        }
+        # the objects that the restricted Program created are never marked
+        assertFalse(SandboxManager::isRegisteredObject(restricted_model));
+        assertFalse(SandboxManager::isSharedObject(restricted_model));
+    }
+
+    callerTest() {
+        # trusted (governed) code with a value that it created in a detached call: admitted, and nothing marked
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        remove kept;
+        assertEq("\"checked\"", p.callFunction("check_detached"));
+        assertUnmarked(objects_of(kept), "governed, detached");
+        assertEq("\"checked\"", p.callFunction("check_nothing"));
+        # the publication admits it too
+        remove kept;
+        assertEq("\"published\"", p.callFunction("publish_detached"));
+
+        # trusted (governed) code with values that record its sandbox: refused as by the publication, nothing marked,
+        # also not the detached object that the walk visited first
+        remove kept;
+        string checked = p.callFunction("check_own");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", codeOf(checked));
+        assertUnmarked(kept, "governed, tenant provenance");
+        assertUnmarked(objects_of(kept[1..]), "governed, tenant provenance: nested");
+        remove kept;
+        assertEq(checked, p.callFunction("publish_own"), "governed, tenant provenance: as the publication");
+
+        # restricted code: refused, also with a value of the host
+        current_sm = manager("restricting");
+        p = tenant(current_sm);
+        given = host_value();
+        checked = p.callFunction("check_given");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", codeOf(checked));
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", codeOf(p.callFunction("check_nothing")));
+        assertUnmarked(objects_of(given), "restricted");
+        assertEq(checked, p.callFunction("publish_given"), "restricted: as the publication");
+
+        # code under an isolation domain: refused
+        current_sm = manager("trusted", "q6945-preflight-domain");
+        p = tenant(current_sm);
+        given = host_value();
+        checked = p.callFunction("check_given");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", codeOf(checked));
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", codeOf(p.callFunction("check_nothing")));
+        assertUnmarked(objects_of(given), "isolation domain");
+        assertEq(checked, p.callFunction("publish_given"), "isolation domain: as the publication");
+
+        # the governing sandbox cannot be resolved: refused as by the publication (fails closed)
+        if (debugBuild()) {
+            current_sm = manager("trusted");
+            p = tenant(current_sm);
+            given = host_value();
+            call_function("dbg_sandbox_fail_next_resolutions", 1);
+            checked = p.callFunction("check_given");
+            call_function("dbg_sandbox_fail_next_resolutions", 1);
+            string published = p.callFunction("publish_given");
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", codeOf(checked), "unresolved: refused");
+            assertEq(published, checked, "unresolved: as the publication");
+        }
+        remove current_sm;
+    }
+
+    #! values whose shapes the rules of host code and of governed code treat differently, or that both refuse: for each
+    #! one, the check of a host caller and of a governed (trusted) caller gives the result of the same caller's
+    #! publication of an equal fresh value, and marks nothing
+    rulesTest() {
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        # name: (builder, host result, governed result)
+        hash<string, list<auto>> shapes = {
+            "a reference that a closure captured": (auto sub () {
+                Model by_ref();
+                auto target = by_ref;
+                reference<auto> r = \target;
+                code c = auto sub () { return r; };
+                return {"c": c, "m": new Model()};
+            }, "OK", "SANDBOX-REGISTRATION-ERROR"),
+            "a weak reference to a hash": (auto sub () {
+                hash<auto> weak_target = {"m": new Model()};
+                hash<auto> h = {"m": new Model(), "n": 1};
+                h.w := weak_target;
+                return h;
+            }, "OK", "SANDBOX-REGISTRATION-ERROR"),
+            "a Queue that holds an object of a restricted Program": (auto sub () {
+                Queue q();
+                q.push(restricted_model);
+                return {"q": q, "m": new Model()};
+            }, "OK", "SANDBOX-REGISTRATION-ERROR"),
+            "a hashdecl and a list of objects": (auto sub () {
+                hash<PreflightHolder> h = <PreflightHolder>{"m": new Model(), "l": (new Model(), new Holder())};
+                return (h, (new Model(), new ModelChild()));
+            }, "OK", "OK"),
+            "a weak reference to an object of a restricted Program": (auto sub () {
+                Holder h();
+                h.v := restricted_model;
+                return (new Model(), h);
+            }, "SANDBOX-REGISTRATION-ERROR", "SANDBOX-REGISTRATION-ERROR"),
+            "a host closure that captured an object of a restricted Program": (auto sub () {
+                object o = restricted_model;
+                code c = auto sub () { return o; };
+                return (new Model(), {"c": c});
+            }, "SANDBOX-REGISTRATION-ERROR", "SANDBOX-REGISTRATION-ERROR"),
+        };
+        foreach hash<auto> i in (shapes.pairIterator()) {
+            code builder = i.value[0];
+            # host code
+            auto v = builder();
+            hash<auto> c = errInfo(sub () { SandboxManager::checkPublication(v); });
+            assertEq(i.value[1], c.err, i.key + ": host check");
+            list<object> objs = hostObjectsOf(v);
+            assertTrue(objs.size() > 0, i.key + ": the value has objects of the host");
+            assertUnmarked(objs, i.key + ": host check");
+            auto pv = builder();
+            hash<auto> pub = errInfo(sub () { SandboxManager::freezePublishedObjects(pv, Classes); });
+            assertEq(c.err, pub.err, i.key + ": the host publication's error");
+            assertEq(c.desc, pub.desc, i.key + ": the host publication's description");
+
+            # governed code
+            given = builder();
+            string checked = p.callFunction("check_given");
+            assertEq(i.value[2] == "OK" ? "\"checked\"" : "error: " + i.value[2], codeOf(checked),
+                i.key + ": governed check");
+            assertUnmarked(hostObjectsOf(given), i.key + ": governed check");
+            given = builder();
+            string published = p.callFunction("publish_given");
+            if (i.value[2] == "OK") {
+                assertEq("\"published\"", published, i.key + ": governed publication");
+            } else {
+                assertEq(checked, published, i.key + ": the governed publication's refusal");
+            }
+        }
+        remove given;
+        remove current_sm;
+    }
+
+    noAccessorTest() {
+        CountingType type({"a": new CountingField("a"), "b": new CountingField("b")});
+        Gated gated();
+        CountingIterator it();
+        list<auto> v = (type, gated, it, {"t": type});
+        accessor_calls = 0;
+        SandboxManager::checkPublication(v);
+        assertEq(0, accessor_calls, "no accessor, gate or iterator called");
+        assertUnmarked((type, gated, it), "provider types");
+        # nor by the publication
+        accessor_calls = 0;
+        SandboxManager::freezePublishedObjects(v, ("DataProvider::AbstractDataProviderType",
+            "DataProvider::AbstractDataField"));
+        assertEq(0, accessor_calls, "publication: no accessor, gate or iterator called");
+        assertTrue(SandboxManager::isSharedObject(type));
+    }
+
+    recheckTest() {
+        # a value that passed the check and changed then is checked again by the publication
+        list<auto> l = host_value();
+        SandboxManager::checkPublication(l);
+        l[1].setHidden(restricted_model);
+        assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::freezePublishedObjects(l, Classes); }));
+        foreach object o in (models_of(l)) {
+            assertFalse(SandboxManager::isSharedObject(o), "changed: not shared: " + $#);
+        }
+
+        # a governed tenant: the value that it checked is published once it is valid
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        remove kept;
+        assertEq("\"checked\"", p.callFunction("check_detached"));
+        list<auto> checked = kept;
+        assertUnmarked(objects_of(checked), "governed check");
+        given = checked;
+        assertEq("\"published\"", p.callFunction("publish_given"));
+        foreach object o in (models_of(checked)) {
+            assertTrue(SandboxManager::isSharedObject(o), "governed publication: shared: " + $#);
+        }
+        remove current_sm;
+    }
+
+    busyHookTest() {
+        if (!debugBuild()) {
+            testSkip("needs a debug build");
+        }
+        # every try-lock of the walk: busy, and nothing marked, until the check passes
+        list<auto> l = host_value();
+        int n;
+        for (n = 1; n < 100; ++n) {
+            call_function("dbg_publication_busy_next", n);
+            string rv = err(sub () { SandboxManager::checkPublication(l); });
+            if (rv == "OK") {
+                break;
+            }
+            assertEq("SANDBOX-REGISTRATION-BUSY", rv, "try-lock " + n);
+            assertUnmarked(objects_of(l), "try-lock " + n);
+        }
+        assertTrue(n > 1, "the walk takes try-locks");
+        assertTrue(n < 100, "the check passes past the last try-lock");
+        assertUnmarked(objects_of(l), "past the last try-lock");
+
+        # the hook applies to one call only: a hook that the check does not reach does not reach the next call
+        call_function("dbg_publication_busy_next", 1);
+        assertEq("SANDBOX-REGISTRATION-BUSY", err(sub () { SandboxManager::checkPublication(l); }));
+        SandboxManager::checkPublication(l);
+        call_function("dbg_publication_busy_next", 10000);
+        SandboxManager::checkPublication(l);
+        SandboxManager::freezePublishedObjects(l, Classes);
+        assertTrue(SandboxManager::isSharedObject(l[0]));
+
+        # a governed check
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        remove kept;
+        call_function("dbg_publication_busy_next", 1);
+        assertEq("error: SANDBOX-REGISTRATION-BUSY", codeOf(p.callFunction("check_detached")));
+        assertUnmarked(objects_of(kept), "governed busy");
+        remove kept;
+        assertEq("\"checked\"", p.callFunction("check_detached"));
+        remove current_sm;
+    }
+
+    heldLockTest() {
+        if (!debugBuild()) {
+            testSkip("needs a debug build");
+        }
+        list<auto> l = host_value();
+        Model inner = l[1].v;
+        Counter locked(1);
+        Counter release(1);
+        Counter done(1);
+        # another thread holds the lock of the member storage of a nested model object
+        background sub () {
+            on_exit {
+                # the waiting thread goes on also if the hook throws before it holds the lock
+                if (locked.getCount()) {
+                    locked.dec();
+                }
+                done.dec();
+            }
+            call_function("dbg_with_object_storage_locked", inner, sub () {
+                locked.dec();
+                release.waitForZero();
+            });
+        }();
+        locked.waitForZero();
+        string rv;
+        {
+            # the lock is released and the thread ends whatever happens
+            on_exit {
+                release.dec();
+                done.waitForZero();
+            }
+            # the check does not wait for the lock: it returns while the lock is held
+            rv = err(sub () { SandboxManager::checkPublication(l); });
+        }
+        assertEq("SANDBOX-REGISTRATION-BUSY", rv);
+        assertUnmarked(objects_of(l), "held lock");
+        # once released, the check passes
+        SandboxManager::checkPublication(l);
+        assertUnmarked(objects_of(l), "after the release");
+
+        # a lock that the checking thread holds itself is refused, as by the publication
+        Model m();
+        string check_rv;
+        string publish_rv;
+        call_function("dbg_with_object_storage_locked", m, sub () {
+            check_rv = err(sub () { SandboxManager::checkPublication(m); });
+            publish_rv = err(sub () { SandboxManager::freezePublishedObjects(m, Classes); });
+        });
+        assertEq("SANDBOX-REGISTRATION-ERROR", check_rv);
+        assertEq(publish_rv, check_rv);
+        assertFalse(SandboxManager::isSharedObject(m));
+    }
+
+    stopTest() {
+        if (!debugBuild()) {
+            testSkip("needs a debug build");
+        }
+        # a value with more than 4096 values reaches a checkpoint of the walk, where a limit stops it
+        list<auto> l = host_range_value();
+        call_function("dbg_registered_change_check_stop");
+        assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublication(l); }));
+        assertUnmarked((l[0],), "stopped");
+        # the stop applies to one call only, also one whose walk reaches no checkpoint
+        SandboxManager::checkPublication(l);
+        call_function("dbg_registered_change_check_stop");
+        SandboxManager::checkPublication(host_model());
+        SandboxManager::freezePublishedObjects(l, Classes);
+        assertTrue(SandboxManager::isSharedObject(l[0]));
+
+        # a governed check
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        remove kept;
+        call_function("dbg_registered_change_check_stop");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", codeOf(p.callFunction("check_detached_range")));
+        assertUnmarked((kept[0],), "governed stopped");
+        assertEq("\"checked\"", p.callFunction("check_detached_range"));
+        assertUnmarked((kept[0],), "governed checked");
+        remove current_sm;
+    }
+
+    inProgressTest() {
+        if (!debugBuild()) {
+            testSkip("needs a debug build");
+        }
+        # host code: a check between the check and the marks of a publication of the same value passes, and the
+        # publication completes with its marks
+        list<auto> l = host_value();
+        hook_rv = "";
+        call_function("dbg_registration_mark_hook", sub () {
+            hook_rv = err(sub () { SandboxManager::checkPublication(l); });
+        });
+        SandboxManager::freezePublishedObjects(l, Classes);
+        assertEq("OK", hook_rv);
+        foreach object o in (models_of(l)) {
+            assertTrue(SandboxManager::isSharedObject(o), "host: shared: " + $#);
+        }
+
+        # governed code: a check while the objects of a publication are pending neither completes nor clears them, and
+        # the publication completes
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        remove kept;
+        hook_rv = "";
+        pending_before = pending_after = ();
+        call_function("dbg_registration_second_walk_hook", sub () {
+            call_function("dbg_registration_second_walk_hook");
+            pending_before = pendingOf(objects_of(kept));
+            hook_rv = err(sub () { SandboxManager::checkPublication(kept); });
+            pending_after = pendingOf(objects_of(kept));
+        });
+        assertEq("\"published\"", p.callFunction("publish_detached"));
+        assertEq("OK", hook_rv);
+        assertEq((True, True, True, True, True, True), pending_before, "pending in the publication");
+        assertEq(pending_before, pending_after, "the check changes no pending mark");
+        foreach object o in (objects_of(kept)) {
+            assertTrue(SandboxManager::isRegisteredObject(o), "governed: registered: " + $#);
+            assertFalse(call_function("dbg_registered_pending", o), "governed: done: " + $#);
+        }
+        foreach object o in (models_of(kept)) {
+            assertTrue(SandboxManager::isSharedObject(o), "governed: shared: " + $#);
+        }
+        remove current_sm;
+    }
+}

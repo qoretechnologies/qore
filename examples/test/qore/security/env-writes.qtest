@@ -6,6 +6,7 @@
 %no-child-restrictions
 
 %requires QUnit
+%requires ../../TestInterpreter.qm
 
 %exec-class EnvWritesTest
 
@@ -18,6 +19,9 @@ class EnvWritesTest inherits QUnit::Test {
     public {
         #! the name of the variable of the process environment that the test uses
         const Var = "QORE_TEST_ENV_WRITES_8013";
+
+        #! the variable of the environment that marks the child process that runs the test with \c -v (qore#8611)
+        const VerboseChildVar = "QORE_TEST_ENV_WRITES_VERBOSE_CHILD";
 
         #! the code of the Programs that write
         const Source = "
@@ -60,6 +64,10 @@ string sub set_own_env(string value) {
         addTestCase("setenv() and unsetenv() refuse code restricted from external information", \processEnv());
         addTestCase("process-information variables of another Program cannot be set", \programEnv());
         addTestCase("other writes are unaffected", \unaffected());
+        # the child process runs the other cases only
+        if (!ENV{VerboseChildVar}) {
+            addTestCase("the test passes when QUnit is given -v", \verbose());
+        }
         set_return_value(main());
     }
 
@@ -113,6 +121,31 @@ string sub set_own_env(string value) {
         Program other = getProgram(PO_NO_EXTERNAL_INFO);
         assertEq("ok", noext.callFunction("try_set_global", other, "ENV", {Var: "x"}),
             "the ENV of a Program restricted from external information");
+    }
+
+    #! the test passes when it is given QUnit's -v option, as run_tests.sh -v gives it (qore#8611)
+    /** QUnit removes its options from the script's \c ARGV, while a new Program gets the arguments of the process,
+        with the option: a case that compares the two passes only without it (qore#8459).  CI runs the tests without
+        \c -v, so the test runs itself with it in a child process, with the interpreter options of this process (its
+        execution mode)
+    */
+    verbose() {
+        *string script = get_script_path();
+        if (!script || TestInterpreter::running_compiled()) {
+            testSkip("the test runs as a compiled executable, which has no script to run with -v");
+        }
+        list<string> args = (TestInterpreter::qore_interpreter(),)
+            + TestInterpreter::interpreter_options(script) + (script, "-v");
+        string cmd = sprintf("%s=1 %s 2>&1", VerboseChildVar, (foldl $1 + " " + $2, (map shellQuote($1), args)));
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(0, rc, "the exit status of the test with -v: " + out);
+        assertRegex("Ran 3 test cases, 3 succeeded", out, "the test with -v runs its cases");
+    }
+
+    #! returns the argument quoted for the shell
+    private static string shellQuote(string arg) {
+        return "'" + replace(arg, "'", "'\\''") + "'";
     }
 
     #! returns a Program with the test's code, created with the given restrictions

@@ -1106,7 +1106,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         @return a stream handle ready for submitting requests
 
-        @throw HTTPCLIENT-TIMEOUT the deadline passed before a connection was acquired
+        @throw HTTPCLIENT-TIMEOUT the deadline passed before a connection was acquired, also when the acquisition would
+        need no wait (an idle pooled connection, or the pinned connection of a session; qore#8559)
     */
     private HttpClientStreamHandle acquireStreamUntil(string url, *bool non_blocking, *int deadline,
             *reference<bool> expired_before_wait) {
@@ -1133,6 +1134,13 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         drainPendingAltSvc();
 
         hash<UrlInfo> url_info = parseRequestUrl(url);
+
+        # no attempt starts once the deadline has passed (qore#8559): getConnection() checks it only before a wait, so
+        # an acquisition that needs none (the pinned connection of a session, or an idle pooled connection with a free
+        # stream) would otherwise start a request after the deadline
+        if (deadline) {
+            getAcquireWaitMs(deadline, getPoolKey(url_info), False, \expired_before_wait);
+        }
 
         bool from_pool = False;
         # set if no stream of the connection was reserved: a new connection whose connect failed; its request raises
@@ -1959,8 +1967,10 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         }
         string authorization;
         if (url_info.protocol == "https") {
-            # the CONNECT request line has the target as sent by the connection
-            authorization = proxy_auth.getAuthorization("CONNECT", sprintf("%s:%d", url_info.host, url_info.port));
+            # the CONNECT request line has the target as sent by the connection: an IPv6 address literal in
+            # brackets (qore#8645)
+            authorization = proxy_auth.getAuthorization("CONNECT", sprintf("%s:%d", format_url_host(url_info.host),
+                url_info.port));
             AutoLock al(auth_lock);
             connect_auth{getPoolKey(url_info)} = authorization;
         } else {
@@ -2061,8 +2071,9 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                     && !(select keys hdr, $1 =~ /^proxy-authorization$/i)) {
                 if (proxy_auth.hasDigestChallenge()) {
                     # the request target of a request through a proxy is the absolute URL
-                    string target = sprintf("http://%s%s%s", info.host, info.port == 80 ? "" : ":" + info.port,
-                        path);
+                    # (an IPv6 address literal in brackets; qore#8645)
+                    string target = sprintf("http://%s%s%s", format_url_host(info.host),
+                        info.port == 80 ? "" : ":" + info.port, path);
                     auth_state.sent_proxy = hdr."Proxy-Authorization" = proxy_auth.getAuthorization(rf.getMethod(),
                         target, rf.getBody());
                 } else {
@@ -3172,7 +3183,7 @@ printf("%d connection(s) migrated\n", migrated);
         if (binding && !binding.allowsOrigin(url_info.protocol == "https", url_info.host ?? "", url_info.port ?? 0)) {
             throw "PERMISSION-DENIED", sprintf("the HTTP client connection manager was created for a client whose "
                 "target was given by trusted code; it does not create connections to %s://%s:%d",
-                url_info.protocol ?? "", url_info.host ?? "", url_info.port ?? 0);
+                url_info.protocol ?? "", format_url_host(url_info.host ?? ""), url_info.port ?? 0);
         }
     }
 
@@ -3827,7 +3838,7 @@ printf("%d connection(s) migrated\n", migrated);
     private HttpClientConnection createConnection(hash<auto> url_info, string key, string protocol) {
         if (protocol == "h1") {
             log(LoggerLevel::DEBUG, "creating new HTTP/1.1 connection to %s%s", key,
-                proxy_info ? sprintf(" via proxy %s:%d", proxy_info.host, proxy_info.port) : "");
+                proxy_info ? sprintf(" via proxy %s:%d", format_url_host(proxy_info.host), proxy_info.port) : "");
             HttpClientConnection conn = newHttp1Connection(url_info, getConnectionProxyInfo(url_info));
             applyTcpUserTimeout(conn);
             return conn;
@@ -3840,7 +3851,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         # Create H2 connection
         log(LoggerLevel::DEBUG, "creating new HTTP/2 connection to %s%s", key,
-            proxy_info ? sprintf(" via proxy %s:%d", proxy_info.host, proxy_info.port) : "");
+            proxy_info ? sprintf(" via proxy %s:%d", format_url_host(proxy_info.host), proxy_info.port) : "");
         HttpClientConnection h2 = newHttp2Connection(url_info, getConnectionProxyInfo(url_info),
             opts.protocol == "auto");
         applyTcpUserTimeout(h2);

@@ -86,7 +86,8 @@ std::atomic<void (*)(QoreEventNotifier* notifier)> QoreEventNotifier::dbg_close_
 #ifndef __linux__
 //! Creates a non-blocking, close-on-exec pipe; returns 0 on success, -1 on error (exception raised)
 static int qore_event_notifier_make_pipe(int (&fds)[2], ExceptionSink* xsink) {
-    if (pipe(fds) < 0) {
+    // close-on-exec atomically where the system has pipe2() (q_pipe_cloexec(), qore#8641)
+    if (q_pipe_cloexec(fds) < 0) {
         xsink->raiseErrnoException("EVENT-NOTIFIER-ERROR", errno, "pipe() failed");
         return -1;
     }

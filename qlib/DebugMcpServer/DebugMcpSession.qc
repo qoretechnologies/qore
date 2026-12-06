@@ -83,12 +83,7 @@ public class DebugMcpSession inherits DebugCmdLine::DebugCommandLine {
 
     #! Processes data that the debugger sends: its events are shown and update the state of the threads
     public handleEvent(auto data) {
-        printData(data);
-        if (data.typeCode() == NT_HASH) {
-            # the state of the threads is updated before a command that waits for the event continues
-            processEvent(data);
-            eventReceived(data);
-        }
+        handleDebugEvent(data);
     }
 
     #! Returns @ref True if the debugged program ended

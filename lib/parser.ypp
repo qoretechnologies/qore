@@ -1140,6 +1140,23 @@ static int check_method(const QoreProgramLocation* loc, const char* name, BCALis
 #define OFM_CONST      (1 << 8)
 #define OFM_OVERRIDE   (1 << 9)
 
+//! returns declaration modifiers with the given bits and no deprecation message
+static inline ParseDeclModifiers make_decl_mods(int mod) {
+    return ParseDeclModifiers{mod, nullptr};
+}
+
+//! sets the message of a deprecated("...") modifier on a user variant; returns the variant (qore#96)
+/** takes the message from \a msg only if the variant is deprecated: the variants of copy() and destructor() methods
+    are never flagged deprecated, and the holder then releases the message
+*/
+template <typename T>
+static T* set_deprecation_message(T* v, QoreStringNodeHolder& msg) {
+    if (v && msg && (v->getFlags() & QCF_DEPRECATED)) {
+        v->getUserVariantBase()->setDeprecationMessage(msg.release());
+    }
+    return v;
+}
+
 static inline MethodVariantBase* new_method_variant(const QoreProgramLocation* loc, const char* name, int mod, int n_sig_first_line, int n_sig_last_line, QoreValue params, BCAList* bcal, RetTypeInfo* returnTypeInfo, StatementBlock *b) {
     //printd(5, "new_method_variant() '%s' b: %p\n", name, b);
 
@@ -2383,7 +2400,11 @@ static void apply_class_compat_attrs(const QoreProgramLocation* loc, int attrs, 
     qc.setLegacyRawGenericCompatibility(attrs & CCA_LEGACY_RAW_ACCEPTS, attrs & CCA_LEGACY_RAW_CONSTRUCT);
 }
 
-static void check_classmod(const QoreProgramLocation* loc, int mod, QoreClass& qc) {
+//! checks the modifiers of a class declaration
+/** @param has_deprecation_message true if a deprecated("...") modifier gave a message: a class can be deprecated
+    (qore#95), but its declaration takes no message (qore#96), which would not be given anywhere
+*/
+static void check_classmod(const QoreProgramLocation* loc, int mod, QoreClass& qc, bool has_deprecation_message) {
    if (mod & (OFM_PRIVATE|OFM_INTERNAL))
       parse_error(*loc, "illegal 'private' modifier in class declaration");
    if (mod & OFM_SYNCED)
@@ -2392,8 +2413,14 @@ static void check_classmod(const QoreProgramLocation* loc, int mod, QoreClass& q
       parse_error(*loc, "illegal 'static' modifier in class declaration");
    if (mod & OFM_PUBLIC)
       qore_class_private::setPublic(qc);
-   if (mod & OFM_DEPRECATED)
-      qore_class_private::setDeprecated(qc);
+   if (mod & OFM_DEPRECATED) {
+      if (has_deprecation_message) {
+         parse_error(*loc, "a 'deprecated(...)' modifier with a message is not supported in a class declaration; use "
+            "'deprecated' without one");
+      } else {
+         qore_class_private::setDeprecated(qc);
+      }
+   }
    if (mod & OFM_FINAL)
       qore_class_private::setFinal(qc);
    if (mod & OFM_ABSTRACT)
@@ -2913,6 +2940,7 @@ static void check_operator_bin_xor(const QoreProgramLocation* loc, QoreValue n, 
     TryModuleError* trymod;
     struct MethodDef* methoddef;
     CallableQualifier cq;
+    ParseDeclModifiers decl_mods;
 }
 
 // Clean up heap-allocated parser values discarded during error recovery.
@@ -2973,6 +3001,17 @@ DLLLOCAL void yyerror(YYLTYPE* loc, yyscan_t scanner, const char* str) {
         parse_error(*qloc, "%s (%s)", qore_parse_directive_error(state->line_start_directive).c_str(), str);
         return;
     }
+    // a syntax error in the statement that a deprecated modifier with a message begins, up to and including its first
+    // ;, { or }: the scanner reads "deprecated" with a string literal in parentheses as the modifier when a token that
+    // can follow a modifier follows it, which is a syntax error if it is a call; a '{' or '}' in a default argument
+    // before the body ends the window early, which can only leave the explanation out (qore#96)
+    if (state->deprecated_message_ends >= 0 && state->deprecated_message_loc
+            && !strcmp(state->deprecated_message_loc->getFileValue(), qloc->getFileValue())) {
+        parse_error(*qloc, "%s; 'deprecated(...)' at line %d is read as a deprecated modifier with a message, as a "
+            "modifier, 'sub', a type or a method name follows it; for a call to a function named 'deprecated', put the "
+            "call in parentheses: '(deprecated(...))'", str, state->deprecated_message_loc->start_line);
+        return;
+    }
     const char* hint = qore_syntax_hint(str);
     if (hint) {
         parse_error(*qloc, "%s; %s", str, hint);
@@ -3015,6 +3054,10 @@ DLLLOCAL void yyerror(YYLTYPE* loc, yyscan_t scanner, const char* str) {
 %token TOK_PUBLIC "public"
 %token TOK_SYNCHRONIZED "synchronized"
 %token TOK_DEPRECATED "deprecated"
+// "deprecated" followed by '(', a string literal (or adjacent string literals), ')' and a token that can follow a
+// modifier: a deprecated modifier with a message; the scanner returns KW_IDENTIFIER_OPENPAREN for a call to a function
+// named "deprecated" with one string literal argument (qore#96)
+%token TOK_DEPRECATED_MSG "deprecated with a message"
 %token TOK_CONTEXT "context"
 %token TOK_SORT_BY "sortBy"
 %token TOK_SORT_DESCENDING_BY "sortDescendingBy"
@@ -3236,12 +3279,12 @@ DLLLOCAL void yyerror(YYLTYPE* loc, yyscan_t scanner, const char* str) {
 %type <constnode>      unscoped_const_decl
 %type <typedefnode>    typedef_decl
 %type <typedefnode>    scoped_typedef_decl
-%type <i4>             method_modifiers
-%type <i4>             method_modifier
+%type <decl_mods>      method_modifiers
+%type <decl_mods>      method_modifier
 %type <cq>             method_qualifier callable_attr_list callable_attr
 %type <integer>        callable_attrs callable_attrs_opt
 %type <String>         callable_attr_values
-%type <i4>             nsc_modifiers
+%type <decl_mods>      nsc_modifiers
 %type <i4>             class_compat_attrs
 %type <i4>             class_compat_attr
 %type <returnTypeInfo> return_value
@@ -3270,6 +3313,7 @@ DLLLOCAL void yyerror(YYLTYPE* loc, yyscan_t scanner, const char* str) {
  // destructor actions for elements that need deleting when parse errors occur
 %destructor { delete $$; } TRY_MODULE_ERROR REGEX REGEX_SUBST REGEX_EXTRACT REGEX_TRANS BASE_CLASS_CALL CLASS_SCOPED_REF block statement_or_block statements statement return_statement try_statement hash_element context_mods context_mod inline_methoddef class_def hashdecl_def enum_def enum_members enum_member top_namespace_decl scoped_const_decl unscoped_const_decl switch_statement case_block case_code superclass base_constructor internal_member_list private_member_list public_member_list member_list member_list2 base_constructor_list base_constructors return_value member member2 transient_member transient_member2 hashdecl_member superclass_list inheritance_list qtypedef uncqtypedef callable_return_type classvardecl sub_def scoped_sub_def gvardecl outofline_methoddef hash alt_hash hashdecl_inherits
 %destructor { qore_class_private::derefClass(*$$, true, false, true); } class_attributes
+%destructor { if ($$.deprecation_message) { $$.deprecation_message->deref(); } } <decl_mods>
 %destructor { free($$); } IDENTIFIER ANGLE_IDENTIFIER VAR_REF SELF_REF CONTEXT_REF COMPLEX_CONTEXT_REF BACKQUOTE SCOPED_REF SCOPED_VREF KW_IDENTIFIER_OPENPAREN QORE_CAST QORE_OR_NOTHING_CAST CLASS_STRING CLASS_GENERIC_STRING optname identifier ident_openparen HASHDECL_IDENTIFIER_OPENCURLY
 %destructor { if ($$) $$->deref(); } callable_attr_values namespace_decl namespace_decls string QUOTED_WORD DATETIME BINARY IMPLICIT_ARG_REF DOT_KW_IDENTIFIER DOT_HARD_KEYWORD hashdecl_attrs list list_n call_args named_call_args named_arg_list
 %destructor { if ($$) $$->deref(nullptr); } immediate_typed_hash
@@ -3608,26 +3652,29 @@ gvardecl:
 
 top_namespace_decl:
     nsc_modifiers TOK_NAMESPACE '{' namespace_decls '}' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @5.last_line, $1 ? @1.first_col : @2.first_col, @5.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @5.last_line, $1.mod ? @1.first_col : @2.first_col, @5.last_col);
         qore_ns_private* p = new qore_ns_private(loc);
-        check_nsmod(loc, $1, *p);
+        check_nsmod(loc, $1.mod, *p);
         $4->add(*p);
         delete $4;
         $$ = p->ns;
     }
     | nsc_modifiers TOK_NAMESPACE ';' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @2.last_line, $1 ? @1.first_col : @2.first_col, @2.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @2.last_line, $1.mod ? @1.first_col : @2.first_col, @2.last_col);
         qore_ns_private* p = new qore_ns_private(loc);
-        check_nsmod(loc, $1, *p);
+        check_nsmod(loc, $1.mod, *p);
         $$ = p->ns;
     }
     | nsc_modifiers TOK_NAMESPACE '{' '}' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @4.last_line, $1 ? @1.first_col : @2.first_col, @4.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @4.last_line, $1.mod ? @1.first_col : @2.first_col, @4.last_col);
         qore_ns_private* p = new qore_ns_private(loc);
-        check_nsmod(loc, $1, *p);
+        check_nsmod(loc, $1.mod, *p);
         $$ = p->ns;
     }
     ;
@@ -4284,29 +4331,32 @@ named_arg_list:
 
 hashdecl_def:
     nsc_modifiers TOK_HASHDECL identifier hashdecl_inherits '{' hashdecl_attrs '}' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @7.last_line, $1 ? @1.first_col : @2.first_col, @7.last_col);
-        check_hashdeclmod(loc, $1, *($6));
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @7.last_line, $1.mod ? @1.first_col : @2.first_col, @7.last_col);
+        check_hashdeclmod(loc, $1.mod, *($6));
         if ($4) {
             $6->setParseParent($4);
         }
         $$ = new HashDeclDef(loc, $3, $6);
     }
     | nsc_modifiers TOK_HASHDECL ANGLE_IDENTIFIER hashdecl_inherits '{' hashdecl_attrs '}' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @7.last_line, $1 ? @1.first_col : @2.first_col, @7.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @7.last_line, $1.mod ? @1.first_col : @2.first_col, @7.last_col);
         ClassDeclParseInfo cdi(loc, $3, "hashdecl");
         cdi.applyTypeParams($6);
-        check_hashdeclmod(loc, $1, *($6));
+        check_hashdeclmod(loc, $1.mod, *($6));
         if ($4) {
             $6->setParseParent($4);
         }
         $$ = new HashDeclDef(loc, cdi.takeName(), $6);
     }
     | nsc_modifiers TOK_HASHDECL SCOPED_REF hashdecl_inherits '{' hashdecl_attrs '}' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @7.last_line, $1 ? @1.first_col : @2.first_col, @7.last_col);
-        check_hashdeclmod(loc, $1, *($6));
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @7.last_line, $1.mod ? @1.first_col : @2.first_col, @7.last_col);
+        check_hashdeclmod(loc, $1.mod, *($6));
         if ($4) {
             $6->setParseParent($4);
         }
@@ -4334,37 +4384,41 @@ hashdecl_inherits:
 
 enum_def:
     nsc_modifiers TOK_ENUM identifier '{' enum_members '}' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @6.last_line, $1 ? @1.first_col : @2.first_col, @6.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @6.last_line, $1.mod ? @1.first_col : @2.first_col, @6.last_col);
         $$ = new EnumDef(loc, $3, nullptr, $5);
         if ($$->enumdecl) {
-            check_enummod(loc, $1, *qore_enum_decl_private::get(*$$->enumdecl));
+            check_enummod(loc, $1.mod, *qore_enum_decl_private::get(*$$->enumdecl));
         }
     }
     | nsc_modifiers TOK_ENUM identifier ':' uncqtypedef '{' enum_members '}' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @8.last_line, $1 ? @1.first_col : @2.first_col, @8.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @8.last_line, $1.mod ? @1.first_col : @2.first_col, @8.last_col);
         $$ = new EnumDef(loc, $3, $5->getTypeInfo(), $7);
         delete $5;
         if ($$->enumdecl) {
-            check_enummod(loc, $1, *qore_enum_decl_private::get(*$$->enumdecl));
+            check_enummod(loc, $1.mod, *qore_enum_decl_private::get(*$$->enumdecl));
         }
     }
     | nsc_modifiers TOK_ENUM SCOPED_REF '{' enum_members '}' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @6.last_line, $1 ? @1.first_col : @2.first_col, @6.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @6.last_line, $1.mod ? @1.first_col : @2.first_col, @6.last_col);
         $$ = new EnumDef(loc, $3, nullptr, $5);
         if ($$->enumdecl) {
-            check_enummod(loc, $1, *qore_enum_decl_private::get(*$$->enumdecl));
+            check_enummod(loc, $1.mod, *qore_enum_decl_private::get(*$$->enumdecl));
         }
     }
     | nsc_modifiers TOK_ENUM SCOPED_REF ':' uncqtypedef '{' enum_members '}' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @8.last_line, $1 ? @1.first_col : @2.first_col, @8.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @8.last_line, $1.mod ? @1.first_col : @2.first_col, @8.last_col);
         $$ = new EnumDef(loc, $3, $5->getTypeInfo(), $7);
         delete $5;
         if ($$->enumdecl) {
-            check_enummod(loc, $1, *qore_enum_decl_private::get(*$$->enumdecl));
+            check_enummod(loc, $1.mod, *qore_enum_decl_private::get(*$$->enumdecl));
         }
     }
     ;
@@ -4400,49 +4454,54 @@ enum_member:
 
 class_def:
     nsc_modifiers CLASS_STRING class_compat_attrs inheritance_list '{' class_attributes '}' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @7.last_line, $1 ? @1.first_col : @2.first_col, @7.last_col);
-        check_classmod(loc, $1, *($6));
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @7.last_line, $1.mod ? @1.first_col : @2.first_col, @7.last_col);
+        check_classmod(loc, $1.mod, *($6), static_cast<bool>(dmsg));
         apply_class_compat_attrs(loc, $3, *($6));
         qore_class_private::parseSetBaseClassList(*($6), $4);
         $$ = new ObjClassDef(loc, $2, $6);
     }
     | nsc_modifiers CLASS_GENERIC_STRING class_compat_attrs inheritance_list '{' class_attributes '}' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @7.last_line, $1 ? @1.first_col : @2.first_col, @7.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @7.last_line, $1.mod ? @1.first_col : @2.first_col, @7.last_col);
         ClassDeclParseInfo cdi(loc, $2);
         if (cdi.isScoped()) {
             check_strong_encapsulation(loc, "class", cdi.name.c_str());
         }
         cdi.applyTypeParams($6);
-        check_classmod(loc, $1, *($6));
+        check_classmod(loc, $1.mod, *($6), static_cast<bool>(dmsg));
         apply_class_compat_attrs(loc, $3, *($6));
         qore_class_private::parseSetBaseClassList(*($6), $4);
         $$ = new ObjClassDef(loc, cdi.takeName(), $6);
     }
     | nsc_modifiers CLASS_SCOPED_REF class_compat_attrs inheritance_list '{' class_attributes '}' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @7.last_line, $1 ? @1.first_col : @2.first_col, @7.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @7.last_line, $1.mod ? @1.first_col : @2.first_col, @7.last_col);
         // see if strong encapsulation is enabled
         check_strong_encapsulation(loc, "class", $2->ostr);
-        check_classmod(loc, $1, *($6));
+        check_classmod(loc, $1.mod, *($6), static_cast<bool>(dmsg));
         apply_class_compat_attrs(loc, $3, *($6));
         $$ = new ObjClassDef(loc, $2, $6);
         qore_class_private::parseSetBaseClassList(*($6), $4);
     }
     | nsc_modifiers CLASS_STRING class_compat_attrs inheritance_list ';' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @4.last_line, $1 ? @1.first_col : @2.first_col, @4.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @4.last_line, $1.mod ? @1.first_col : @2.first_col, @4.last_col);
         // class name is set automatically from name saved in scanner
         QoreClass* qc = new QoreParseClass(loc);
-        check_classmod(loc, $1, *qc);
+        check_classmod(loc, $1.mod, *qc, static_cast<bool>(dmsg));
         apply_class_compat_attrs(loc, $3, *qc);
         qore_class_private::parseSetBaseClassList(*qc, $4);
         $$ = new ObjClassDef(loc, $2, qc);
     }
     | nsc_modifiers CLASS_GENERIC_STRING class_compat_attrs inheritance_list ';' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @4.last_line, $1 ? @1.first_col : @2.first_col, @4.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @4.last_line, $1.mod ? @1.first_col : @2.first_col, @4.last_col);
         ClassDeclParseInfo cdi(loc, $2);
         if (cdi.isScoped()) {
             check_strong_encapsulation(loc, "class", cdi.name.c_str());
@@ -4450,36 +4509,39 @@ class_def:
         // class name is set automatically from name saved in scanner
         QoreClass* qc = new QoreParseClass(loc);
         cdi.applyTypeParams(qc);
-        check_classmod(loc, $1, *qc);
+        check_classmod(loc, $1.mod, *qc, static_cast<bool>(dmsg));
         apply_class_compat_attrs(loc, $3, *qc);
         qore_class_private::parseSetBaseClassList(*qc, $4);
         $$ = new ObjClassDef(loc, cdi.takeName(), qc);
     }
     | nsc_modifiers CLASS_SCOPED_REF class_compat_attrs inheritance_list ';' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @4.last_line, $1 ? @1.first_col : @2.first_col, @4.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @4.last_line, $1.mod ? @1.first_col : @2.first_col, @4.last_col);
         // see if strong encapsulation is enabled
         check_strong_encapsulation(loc, "class", $2->ostr);
         // class name is set automatically from name saved in scanner
         QoreClass* qc = new QoreParseClass(loc);
-        check_classmod(loc, $1, *qc);
+        check_classmod(loc, $1.mod, *qc, static_cast<bool>(dmsg));
         apply_class_compat_attrs(loc, $3, *qc);
         $$ = new ObjClassDef(loc, $2, qc);
         qore_class_private::parseSetBaseClassList(*qc, $4);
     }
     | nsc_modifiers CLASS_STRING class_compat_attrs inheritance_list '{' '}' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @6.last_line, $1 ? @1.first_col : @2.first_col, @6.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @6.last_line, $1.mod ? @1.first_col : @2.first_col, @6.last_col);
         // class name is set automatically from name saved in scanner
         QoreClass* qc = new QoreParseClass(loc);
-        check_classmod(loc, $1, *qc);
+        check_classmod(loc, $1.mod, *qc, static_cast<bool>(dmsg));
         apply_class_compat_attrs(loc, $3, *qc);
         qore_class_private::parseSetBaseClassList(*qc, $4);
         $$ = new ObjClassDef(loc, $2, qc);
     }
     | nsc_modifiers CLASS_GENERIC_STRING class_compat_attrs inheritance_list '{' '}' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @6.last_line, $1 ? @1.first_col : @2.first_col, @6.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @6.last_line, $1.mod ? @1.first_col : @2.first_col, @6.last_col);
         ClassDeclParseInfo cdi(loc, $2);
         if (cdi.isScoped()) {
             check_strong_encapsulation(loc, "class", cdi.name.c_str());
@@ -4487,19 +4549,20 @@ class_def:
         // class name is set automatically from name saved in scanner
         QoreClass* qc = new QoreParseClass(loc);
         cdi.applyTypeParams(qc);
-        check_classmod(loc, $1, *qc);
+        check_classmod(loc, $1.mod, *qc, static_cast<bool>(dmsg));
         apply_class_compat_attrs(loc, $3, *qc);
         qore_class_private::parseSetBaseClassList(*qc, $4);
         $$ = new ObjClassDef(loc, cdi.takeName(), qc);
     }
     | nsc_modifiers CLASS_SCOPED_REF class_compat_attrs inheritance_list '{' '}' {
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @6.last_line, $1 ? @1.first_col : @2.first_col, @6.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @6.last_line, $1.mod ? @1.first_col : @2.first_col, @6.last_col);
         // see if strong encapsulation is enabled
         check_strong_encapsulation(loc, "class", $2->ostr);
         // class name is set automatically from name saved in scanner
         QoreClass* qc = new QoreParseClass(loc);
-        check_classmod(loc, $1, *qc);
+        check_classmod(loc, $1.mod, *qc, static_cast<bool>(dmsg));
         apply_class_compat_attrs(loc, $3, *qc);
         $$ = new ObjClassDef(loc, $2, qc);
         qore_class_private::parseSetBaseClassList(*qc, $4);
@@ -5162,9 +5225,10 @@ ident_openparen:
 
 inline_methoddef:
     nsc_modifiers ident_openparen myexp ')' method_qualifier base_constructor_list return_value block {
-        int mod = $1 | $5.mod;
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @8.last_line, $1 ? @1.first_col : @2.first_col, @8.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        int mod = $1.mod | $5.mod;
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @8.last_line, $1.mod ? @1.first_col : @2.first_col, @8.last_col);
         if (mod & OFM_ABSTRACT) {
             if ($8)
                 parse_error(*loc, "'abstract' can only be used with no implementation (remove the body and terminate the declaration with ';' or remove the 'abstract')");
@@ -5178,15 +5242,17 @@ inline_methoddef:
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
         MethodVariantBase* mv = new_method_variant(loc, name, mod, @3.first_line, @3.last_line, $3, $6, $7, $8);
         mv = set_method_dom(loc, name, mv, $5.dom);
+        set_deprecation_message(mv, dmsg);
         if (mv) {
             apply_callable_type_params(mv->getUserVariantBase(), type_params);
         }
         $$ = new MethodNode(name, mv, mod & OFM_STATIC);
     }
     | nsc_modifiers callable_return_type ident_openparen myexp ')' method_qualifier base_constructor_list block {
-        int mod = $1 | $6.mod;
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @8.last_line, $1 ? @1.first_col : @2.first_col, @8.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        int mod = $1.mod | $6.mod;
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @8.last_line, $1.mod ? @1.first_col : @2.first_col, @8.last_col);
         if (mod & OFM_ABSTRACT) {
             if ($8)
                 parse_error(*loc, "'abstract' can only be used with no implementation (remove the body and terminate the declaration with ';' or remove the 'abstract')");
@@ -5204,15 +5270,17 @@ inline_methoddef:
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
         MethodVariantBase* mv = new_method_variant(loc, name, mod, @4.first_line, @4.last_line, $4, $7, rt, $8);
         mv = set_method_dom(loc, name, mv, $6.dom);
+        set_deprecation_message(mv, dmsg);
         if (mv) {
             apply_callable_type_params(mv->getUserVariantBase(), type_params);
         }
         $$ = new MethodNode(name, mv, mod & OFM_STATIC);
     }
     | nsc_modifiers ident_openparen myexp ')' method_qualifier base_constructor_list return_value ';' {
-        int mod = $1 | $5.mod;
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @8.last_line, $1 ? @1.first_col : @2.first_col, @8.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        int mod = $1.mod | $5.mod;
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @8.last_line, $1.mod ? @1.first_col : @2.first_col, @8.last_col);
         if (!(mod & OFM_ABSTRACT))
             parse_error(*loc, "non-abstract method declared without any body; either declare the method 'abstract' or declare an empty method body with '{}'");
         std::vector<QoreGenericTypeParam> type_params;
@@ -5221,15 +5289,17 @@ inline_methoddef:
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
         MethodVariantBase* mv = new_method_variant(loc, name, mod, @3.first_line, @3.last_line, $3, $6, $7, 0);
         mv = set_method_dom(loc, name, mv, $5.dom);
+        set_deprecation_message(mv, dmsg);
         if (mv) {
             apply_callable_type_params(mv->getUserVariantBase(), type_params);
         }
         $$ = new MethodNode(name, mv, mod & OFM_STATIC);
     }
     | nsc_modifiers callable_return_type ident_openparen myexp ')' method_qualifier base_constructor_list ';' {
-        int mod = $1 | $6.mod;
-        fix_start_location($1, @$, @2);
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @8.last_line, $1 ? @1.first_col : @2.first_col, @8.last_col);
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        int mod = $1.mod | $6.mod;
+        fix_start_location($1.mod, @$, @2);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1.mod ? @1.first_line : @2.first_line, @8.last_line, $1.mod ? @1.first_col : @2.first_col, @8.last_col);
         if (!(mod & OFM_ABSTRACT))
             parse_error(*loc, "non-abstract method declared without any body; either declare the method 'abstract' or declare an empty method body with '{}'");
         RetTypeInfo* rt = new RetTypeInfo(ParserTypeStruct::getParseTypeInfo($2), ParserTypeStruct::getTypeInfo($2));
@@ -5242,6 +5312,7 @@ inline_methoddef:
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
         MethodVariantBase* mv = new_method_variant(loc, name, mod, @4.first_line, @4.last_line, $4, $7, rt, 0);
         mv = set_method_dom(loc, name, mv, $6.dom);
+        set_deprecation_message(mv, dmsg);
         if (mv) {
             apply_callable_type_params(mv->getUserVariantBase(), type_params);
         }
@@ -5257,7 +5328,8 @@ inline_methoddef:
 // reduce/reduce conflicts on every token that can begin call_args (including "quoted string").
 outofline_methoddef:
     method_modifiers SCOPED_REF '(' call_args ')' method_qualifier base_constructor_list return_value block {
-        int mod = $1 | $6.mod;
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        int mod = $1.mod | $6.mod;
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @9.last_line, @1.first_col, @9.last_col);
         if (mod & OFM_ABSTRACT) {
             if ($9)
@@ -5271,9 +5343,11 @@ outofline_methoddef:
         $9->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
         $$ = new MethodDef(loc, $6.dom, mod, $2, @4.first_line, @4.last_line, $4, $7, $8, $9);
+        set_deprecation_message($$->m, dmsg);
     }
     | method_modifiers ANGLE_IDENTIFIER '(' call_args ')' method_qualifier base_constructor_list return_value block {
-        int mod = $1 | $6.mod;
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        int mod = $1.mod | $6.mod;
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @9.last_line, @1.first_col, @9.last_col);
         if (mod & OFM_ABSTRACT) {
             if ($9)
@@ -5287,9 +5361,11 @@ outofline_methoddef:
         $9->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
         $$ = new MethodDef(loc, $6.dom, mod, $2, @4.first_line, @4.last_line, $4, $7, $8, $9);
+        set_deprecation_message($$->m, dmsg);
     }
     | method_modifiers uncqtypedef SCOPED_REF '(' call_args ')' method_qualifier base_constructor_list block {
-        int mod = $1 | $7.mod;
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        int mod = $1.mod | $7.mod;
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @9.last_line, @1.first_col, @9.last_col);
         if (mod & OFM_ABSTRACT) {
             if ($9)
@@ -5305,9 +5381,11 @@ outofline_methoddef:
         $9->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
         $$ = new MethodDef(loc, $7.dom, mod, $3, @5.first_line, @5.last_line, $5, $8, rt, $9);
+        set_deprecation_message($$->m, dmsg);
     }
     | method_modifiers uncqtypedef ANGLE_IDENTIFIER '(' call_args ')' method_qualifier base_constructor_list block {
-        int mod = $1 | $7.mod;
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        int mod = $1.mod | $7.mod;
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @9.last_line, @1.first_col, @9.last_col);
         if (mod & OFM_ABSTRACT) {
             if ($9)
@@ -5323,9 +5401,11 @@ outofline_methoddef:
         $9->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
         $$ = new MethodDef(loc, $7.dom, mod, $3, @5.first_line, @5.last_line, $5, $8, rt, $9);
+        set_deprecation_message($$->m, dmsg);
     }
     | method_modifiers SCOPED_REF '(' call_args ')' method_qualifier base_constructor_list return_value ';' {
-        int mod = $1 | $6.mod;
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        int mod = $1.mod | $6.mod;
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @9.last_line, @1.first_col, @9.last_col);
         if (!(mod & OFM_ABSTRACT))
             parse_error(*loc, "non-abstract method declared without any body; either declare the method 'abstract' or declare an empty method body with '{}'");
@@ -5334,9 +5414,11 @@ outofline_methoddef:
         }
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
         $$ = new MethodDef(loc, $6.dom, mod, $2, @4.first_line, @4.last_line, $4, $7, $8, 0);
+        set_deprecation_message($$->m, dmsg);
     }
     | method_modifiers ANGLE_IDENTIFIER '(' call_args ')' method_qualifier base_constructor_list return_value ';' {
-        int mod = $1 | $6.mod;
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        int mod = $1.mod | $6.mod;
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @9.last_line, @1.first_col, @9.last_col);
         if (!(mod & OFM_ABSTRACT))
             parse_error(*loc, "non-abstract method declared without any body; either declare the method 'abstract' or declare an empty method body with '{}'");
@@ -5345,9 +5427,11 @@ outofline_methoddef:
         }
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
         $$ = new MethodDef(loc, $6.dom, mod, $2, @4.first_line, @4.last_line, $4, $7, $8, 0);
+        set_deprecation_message($$->m, dmsg);
     }
     | method_modifiers uncqtypedef SCOPED_REF '(' call_args ')' method_qualifier base_constructor_list ';' {
-        int mod = $1 | $7.mod;
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        int mod = $1.mod | $7.mod;
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @9.last_line, @1.first_col, @9.last_col);
         if (!(mod & OFM_ABSTRACT))
             parse_error(*loc, "non-abstract method declared without any body; either declare the method 'abstract' or declare an empty method body with '{}'");
@@ -5358,9 +5442,11 @@ outofline_methoddef:
         }
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
         $$ = new MethodDef(loc, $7.dom, mod, $3, @5.first_line, @5.last_line, $5, $8, rt, 0);
+        set_deprecation_message($$->m, dmsg);
     }
     | method_modifiers uncqtypedef ANGLE_IDENTIFIER '(' call_args ')' method_qualifier base_constructor_list ';' {
-        int mod = $1 | $7.mod;
+        QoreStringNodeHolder dmsg($1.deprecation_message);
+        int mod = $1.mod | $7.mod;
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @9.last_line, @1.first_col, @9.last_col);
         if (!(mod & OFM_ABSTRACT))
             parse_error(*loc, "non-abstract method declared without any body; either declare the method 'abstract' or declare an empty method body with '{}'");
@@ -5371,6 +5457,7 @@ outofline_methoddef:
         }
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
         $$ = new MethodDef(loc, $7.dom, mod, $3, @5.first_line, @5.last_line, $5, $8, rt, 0);
+        set_deprecation_message($$->m, dmsg);
     }
     | SCOPED_REF '(' call_args ')' method_qualifier base_constructor_list return_value block {
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @8.last_line, @1.first_col, @8.last_col);
@@ -5451,7 +5538,7 @@ base_constructor:
 
 nsc_modifiers:
     // nothing
-    { $$ = 0; }
+    { $$ = make_decl_mods(0); }
     | method_modifiers {
         $$ = $1;
     }
@@ -5536,25 +5623,46 @@ method_modifiers:
     method_modifier { $$ = $1; }
     | method_modifiers method_modifier {
         @$.depth = QORE_LIST_DEPTH(@1, @2);
-        if (($1 | $2) == $1) {
+        if (($1.mod | $2.mod) == $1.mod) {
             const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @2.last_line, @1.first_col, @2.last_col);
             parse_error(*loc, "modifier given twice");
         }
-        $$ = $1 | $2;
+        $$.mod = $1.mod | $2.mod;
+        // only a repeated "deprecated" modifier can give a second message, which is the error reported above
+        $$.deprecation_message = $1.deprecation_message;
+        if ($2.deprecation_message) {
+            if ($$.deprecation_message) {
+                $2.deprecation_message->deref();
+            } else {
+                $$.deprecation_message = $2.deprecation_message;
+            }
+        }
     }
     ;
 
 method_modifier:
-    TOK_PRIVATE { $$ = OFM_PRIVATE; }
-    | TOK_PRIVATEHIERARCHY { $$ = OFM_PRIVATE; }
-    | TOK_PRIVATEINTERNAL { $$ = OFM_INTERNAL; }
-    | TOK_STATIC { $$ = OFM_STATIC; }
-    | TOK_SYNCHRONIZED { $$ = OFM_SYNCED; }
-    | TOK_DEPRECATED { $$ = OFM_DEPRECATED; }
-    | TOK_PUBLIC { $$ = OFM_PUBLIC; }
-    | TOK_FINAL { $$ = OFM_FINAL; }
-    | TOK_ABSTRACT { $$ = OFM_ABSTRACT; }
-    | TOK_OVERRIDE { $$ = OFM_OVERRIDE; }
+    TOK_PRIVATE { $$ = make_decl_mods(OFM_PRIVATE); }
+    | TOK_PRIVATEHIERARCHY { $$ = make_decl_mods(OFM_PRIVATE); }
+    | TOK_PRIVATEINTERNAL { $$ = make_decl_mods(OFM_INTERNAL); }
+    | TOK_STATIC { $$ = make_decl_mods(OFM_STATIC); }
+    | TOK_SYNCHRONIZED { $$ = make_decl_mods(OFM_SYNCED); }
+    | TOK_DEPRECATED { $$ = make_decl_mods(OFM_DEPRECATED); }
+    | TOK_DEPRECATED_MSG '(' string ')' {
+        // deprecated("message"): the message is added to the DEPRECATED warning of a call (qore#96)
+        $$ = make_decl_mods(OFM_DEPRECATED);
+        if ($3->empty()) {
+            const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @4.last_line, @1.first_col, @4.last_col);
+            parse_error(*loc, "the message of a 'deprecated(...)' modifier cannot be empty; give a message or use "
+                "'deprecated' without one");
+            $3->deref();
+        } else {
+            $$.deprecation_message = $3;
+        }
+    }
+    | TOK_PUBLIC { $$ = make_decl_mods(OFM_PUBLIC); }
+    | TOK_FINAL { $$ = make_decl_mods(OFM_FINAL); }
+    | TOK_ABSTRACT { $$ = make_decl_mods(OFM_ABSTRACT); }
+    | TOK_OVERRIDE { $$ = make_decl_mods(OFM_OVERRIDE); }
     ;
 
 return_value:
@@ -5602,25 +5710,27 @@ sub_def:
         $$ = new ParseUserFunction(loc, $3, set_function_dom(qore_make_user_variant<UserFunctionVariant>($4, $7, @4.first_line, @4.last_line, $4, rt, false, flags), $6));
     }
     | method_modifiers TOK_SUB ident_openparen myexp ')' callable_attrs_opt return_value block {
+        QoreStringNodeHolder dmsg($1.deprecation_message);
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @8.last_line, @1.first_col, @8.last_col);
-        check_funcmod(loc, $1);
+        check_funcmod(loc, $1.mod);
         int ar = get_pop_argv_ref();
         int64 flags = ar > 0 ? QCF_USES_EXTRA_ARGS : QCF_NO_FLAGS;
-        if ($1 & OFM_DEPRECATED)
+        if ($1.mod & OFM_DEPRECATED)
             flags |= QCF_DEPRECATED;
 
         $8->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
-        $$ = new ParseUserFunction(loc, $3, set_function_dom(qore_make_user_variant<UserFunctionVariant>($4, $8, @4.first_line, @4.last_line, $4, $7, $1 & OFM_SYNCED, flags), $6));
-        if ($1 & OFM_PUBLIC)
+        $$ = new ParseUserFunction(loc, $3, set_function_dom(set_deprecation_message(qore_make_user_variant<UserFunctionVariant>($4, $8, @4.first_line, @4.last_line, $4, $7, $1.mod & OFM_SYNCED, flags), dmsg), $6));
+        if ($1.mod & OFM_PUBLIC)
             $$->setPublic();
     }
     | method_modifiers uncqtypedef TOK_SUB ident_openparen myexp ')' callable_attrs_opt block {
+        QoreStringNodeHolder dmsg($1.deprecation_message);
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @8.last_line, @1.first_col, @8.last_col);
-        check_funcmod(loc, $1);
+        check_funcmod(loc, $1.mod);
         int ar = get_pop_argv_ref();
         int64 flags = ar > 0 ? QCF_USES_EXTRA_ARGS : QCF_NO_FLAGS;
-        if ($1 & OFM_DEPRECATED)
+        if ($1.mod & OFM_DEPRECATED)
             flags |= QCF_DEPRECATED;
 
         RetTypeInfo* rt = new RetTypeInfo(ParserTypeStruct::getParseTypeInfo($2), ParserTypeStruct::getTypeInfo($2));
@@ -5628,8 +5738,8 @@ sub_def:
 
         $8->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
-        $$ = new ParseUserFunction(loc, $4, set_function_dom(qore_make_user_variant<UserFunctionVariant>($5, $8, @5.first_line, @5.last_line, $5, rt, $1 & OFM_SYNCED, flags), $7));
-        if ($1 & OFM_PUBLIC)
+        $$ = new ParseUserFunction(loc, $4, set_function_dom(set_deprecation_message(qore_make_user_variant<UserFunctionVariant>($5, $8, @5.first_line, @5.last_line, $5, rt, $1.mod & OFM_SYNCED, flags), dmsg), $7));
+        if ($1.mod & OFM_PUBLIC)
             $$->setPublic();
     }
     ;
@@ -5660,25 +5770,27 @@ scoped_sub_def:
         $$ = new ParseScopedUserFunction(loc, $3, set_function_dom(qore_make_user_variant<UserFunctionVariant>($5, $8, @5.first_line, @5.last_line, $5, rt, false, flags), $7));
     }
     | method_modifiers TOK_SUB SCOPED_REF '(' myexp ')' callable_attrs_opt return_value block {
+        QoreStringNodeHolder dmsg($1.deprecation_message);
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @9.last_line, @1.first_col, @9.last_col);
-        check_funcmod(loc, $1);
+        check_funcmod(loc, $1.mod);
         int ar = get_pop_argv_ref();
         int64 flags = ar > 0 ? QCF_USES_EXTRA_ARGS : QCF_NO_FLAGS;
-        if ($1 & OFM_DEPRECATED)
+        if ($1.mod & OFM_DEPRECATED)
             flags |= QCF_DEPRECATED;
 
         $9->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
-        $$ = new ParseScopedUserFunction(loc, $3, set_function_dom(qore_make_user_variant<UserFunctionVariant>($5, $9, @5.first_line, @5.last_line, $5, $8, $1 & OFM_SYNCED, flags), $7));
-        if ($1 & OFM_PUBLIC)
+        $$ = new ParseScopedUserFunction(loc, $3, set_function_dom(set_deprecation_message(qore_make_user_variant<UserFunctionVariant>($5, $9, @5.first_line, @5.last_line, $5, $8, $1.mod & OFM_SYNCED, flags), dmsg), $7));
+        if ($1.mod & OFM_PUBLIC)
             $$->setPublic();
     }
     | method_modifiers uncqtypedef TOK_SUB SCOPED_REF '(' myexp ')' callable_attrs_opt block {
+        QoreStringNodeHolder dmsg($1.deprecation_message);
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @9.last_line, @1.first_col, @9.last_col);
-        check_funcmod(loc, $1);
+        check_funcmod(loc, $1.mod);
         int ar = get_pop_argv_ref();
         int64 flags = ar > 0 ? QCF_USES_EXTRA_ARGS : QCF_NO_FLAGS;
-        if ($1 & OFM_DEPRECATED)
+        if ($1.mod & OFM_DEPRECATED)
             flags |= QCF_DEPRECATED;
 
         RetTypeInfo* rt = new RetTypeInfo(ParserTypeStruct::getParseTypeInfo($2), ParserTypeStruct::getTypeInfo($2));
@@ -5686,8 +5798,8 @@ scoped_sub_def:
 
         $9->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
-        $$ = new ParseScopedUserFunction(loc, $4, set_function_dom(qore_make_user_variant<UserFunctionVariant>($6, $9, @6.first_line, @6.last_line, $6, rt, $1 & OFM_SYNCED, flags), $8));
-        if ($1 & OFM_PUBLIC)
+        $$ = new ParseScopedUserFunction(loc, $4, set_function_dom(set_deprecation_message(qore_make_user_variant<UserFunctionVariant>($6, $9, @6.first_line, @6.last_line, $6, rt, $1.mod & OFM_SYNCED, flags), dmsg), $8));
+        if ($1.mod & OFM_PUBLIC)
             $$->setPublic();
     }
     ;
@@ -6557,33 +6669,39 @@ exp_c:
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
     }
     | method_modifiers TOK_SUB '(' myexp ')' return_value block {
+        QoreStringNodeHolder dmsg($1.deprecation_message);
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @7.last_line, @1.first_col, @7.last_col);
-        check_funcmod(loc, $1);
+        check_funcmod(loc, $1.mod);
         int ar = get_pop_argv_ref();
         int64 flags = ar > 0 ? QCF_USES_EXTRA_ARGS : QCF_NO_FLAGS;
-        if ($1 & OFM_DEPRECATED) {
+        if ($1.mod & OFM_DEPRECATED) {
             flags |= QCF_DEPRECATED;
         }
         $7->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
-        $$ = (new QoreClosureParseNode(loc, new UserClosureFunction($7, @4.first_line, @4.last_line, $4, $6, $1 & OFM_SYNCED, flags)));
+        UserClosureFunction* ucf = new UserClosureFunction($7, @4.first_line, @4.last_line, $4, $6, ($1.mod & OFM_SYNCED) != 0, flags);
+        set_deprecation_message(ucf->first(), dmsg);
+        $$ = (new QoreClosureParseNode(loc, ucf));
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
     }
     | method_modifiers uncqtypedef TOK_SUB '(' myexp ')' block {
+        QoreStringNodeHolder dmsg($1.deprecation_message);
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @7.last_line, @1.first_col, @7.last_col);
-        check_funcmod(loc, $1);
+        check_funcmod(loc, $1.mod);
 
         RetTypeInfo* rt = new RetTypeInfo(ParserTypeStruct::getParseTypeInfo($2), ParserTypeStruct::getTypeInfo($2));
         delete $2;
 
         int ar = get_pop_argv_ref();
         int64 flags = ar > 0 ? QCF_USES_EXTRA_ARGS : QCF_NO_FLAGS;
-        if ($1 & OFM_DEPRECATED) {
+        if ($1.mod & OFM_DEPRECATED) {
             flags |= QCF_DEPRECATED;
         }
         $7->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
-        $$ = (new QoreClosureParseNode(loc, new UserClosureFunction($7, @5.first_line, @5.last_line, $5, rt, $1 & OFM_SYNCED, flags)));
+        UserClosureFunction* ucf = new UserClosureFunction($7, @5.first_line, @5.last_line, $5, rt, ($1.mod & OFM_SYNCED) != 0, flags);
+        set_deprecation_message(ucf->first(), dmsg);
+        $$ = (new QoreClosureParseNode(loc, ucf));
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
     }
     | IMPLICIT_ARG_REF {

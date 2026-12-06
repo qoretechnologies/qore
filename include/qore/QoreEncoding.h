@@ -214,9 +214,9 @@ private:
    // the private implementation of the registration of encodings (qore#6826)
    friend class qore_encoding_manager_private;
 
-   DLLLOCAL static encoding_map_t emap;
-   DLLLOCAL static const_encoding_map_t amap;
-   DLLLOCAL static QoreThreadLock mutex;
+   DLLLOCAL static encoding_map_t& emap;
+   DLLLOCAL static const_encoding_map_t& amap;
+   DLLLOCAL static QoreThreadLock& mutex;
 
    DLLLOCAL static const QoreEncoding* addUnlocked(const char* n_code, const char* n_desc = 0, unsigned char n_minwidth = 1, unsigned char n_maxwidth = 1, mbcs_length_t l = 0, mbcs_end_t e = 0, mbcs_pos_t p = 0, mbcs_charlen_t c = 0,  mbcs_get_unicode_t gu = 0, bool n_ascii_compat = true);
 

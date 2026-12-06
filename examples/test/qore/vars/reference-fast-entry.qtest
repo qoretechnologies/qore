@@ -256,9 +256,7 @@ class ReferenceFastEntryTest inherits QUnit::Test {
         assertTrue(call_function("dbg_wait_program_teardown_held", StepTimeout), "the teardown is held");
         # a thread enters the Program, which its teardown has not marked yet, and is held after its assignment
         call_function("dbg_hold_reference_lvalue", Value);
-        on_exit if (call_function("dbg_wait_reference_lvalue_held", 0)) {
-            call_function("dbg_continue_reference_lvalue", StepTimeout);
-        }
+        on_exit call_function("dbg_release_reference_lvalue_hold");
         Queue result();
         background sub () {
             try {
@@ -294,9 +292,7 @@ class ReferenceFastEntryTest inherits QUnit::Test {
         Queue result();
         call_function("dbg_hold_reference_lvalue", Value);
         on_error {
-            if (call_function("dbg_wait_reference_lvalue_held", 0)) {
-                call_function("dbg_continue_reference_lvalue", StepTimeout);
-            }
+            call_function("dbg_release_reference_lvalue_hold");
         }
         int tid = background sub () {
             try {

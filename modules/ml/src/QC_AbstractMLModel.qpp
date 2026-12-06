@@ -38,7 +38,7 @@
     Provides the four virtual methods that ml_serialize() / ml_deserialize() /
     ml_save_model() / ml_load_model() dispatch on.
 */
-qclass AbstractMLModel [ns=Qore::ML; arg=QoreMLModel* m];
+qclass AbstractMLModel [ns=Qore::ML; arg=QoreMLModel* m; flags=noQoreValues];
 
 //! Throws an exception; this class is abstract and cannot be instantiated directly
 /** @throw ABSTRACT-MLMODEL-ERROR the AbstractMLModel class is abstract; instantiate a

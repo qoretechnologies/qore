@@ -130,7 +130,7 @@ binary data = schema.encode("mypackage.Point", {"x": 1.0, "y": 2.0, "label": "or
 
     @since %protobuf 1.0
 */
-qclass ProtobufSchema [arg=QoreProtobufSchema* schema; ns=Qore::Protobuf];
+qclass ProtobufSchema [arg=QoreProtobufSchema* schema; ns=Qore::Protobuf; flags=noQoreValues];
 
 //! Creates a ProtobufSchema from a <tt>.proto</tt> file on the filesystem
 /** @param path the directory path for <tt>.proto</tt> file imports

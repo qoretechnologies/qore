@@ -66,6 +66,8 @@ public class ProviderIndexRoutingChecksumTest inherits QUnit::Test {
         addTestCase("carriage returns are rejected", \carriageReturnTest());
         addTestCase("an unsupported version is rejected", \unsupportedVersionTest());
         addTestCase("a version 5 index is written and read", \roundTripTest());
+        addTestCase("version 5 routing indexes with multi-byte names are verified", \unicodeRoundTripTest());
+        addTestCase("a version 4 routing index with multi-byte names is verified", \unicodeLegacyTest());
 
         set_return_value(main());
     }
@@ -245,7 +247,7 @@ public class ProviderIndexRoutingChecksumTest inherits QUnit::Test {
 
         string text = getRoutingIndex(dir);
         string body = getBody(text);
-        string line = text.substr(body.size());
+        string line = text.substr(body.length());
 
         # the checksum is valid in each case, but its line is not the only last line
         assertRejected(dir, text.substr(0, -1), "a missing final line break");
@@ -311,7 +313,7 @@ public class ProviderIndexRoutingChecksumTest inherits QUnit::Test {
                 assertRegex("\nversion: 5\n", text, what);
                 # the last line holds the checksum of the bytes before it
                 string body = getBody(text);
-                assertEq(checksumLine(body), text.substr(body.size()), what);
+                assertEq(checksumLine(body), text.substr(body.length()), what);
                 assertEq(0, countOf(body, "\nrouting_sha256:"), what + ": no other line names the checksum");
                 assertReadable(what);
                 assertEq(sort(factories), ProviderIndexUtil::getIndexedFactories(), what);
@@ -319,6 +321,101 @@ public class ProviderIndexRoutingChecksumTest inherits QUnit::Test {
             }
         }
         assertRegex("\n\n", readRoutingIndex(dir), "keys with line feeds are written with empty lines");
+    }
+
+    unicodeRoundTripTest() {
+        checkMessagePack();
+        list<hash<auto>> cases = (
+            # ASCII control: compact_source=True (canonical=False) and compact_source=False (canonical=True)
+            {
+                "app": "Orders",
+                "factory": "OrdersFactory",
+                "scheme": "orders",
+                "canonical": False,
+            },
+            {
+                "app": "Orders",
+                "factory": "OrdersFactory",
+                "scheme": "orders",
+                "canonical": True,
+            },
+            # Qorus multi-byte case: compact_source=False (canonical=True) and compact_source=True (canonical=False)
+            {
+                "app": "Objednávky-日本",
+                "factory": "Továrna-日本",
+                "scheme": "schéma-日本",
+                "canonical": True,
+                "corrupt_factory": "Továrna-日木",
+                "corrupt_app": "Objednávky-日木",
+            },
+            {
+                "app": "Objednávky-日本",
+                "factory": "Továrna-日本",
+                "scheme": "schéma-日本",
+                "canonical": False,
+                "corrupt_factory": "Továrna-日木",
+                "corrupt_app": "Objednávky-日木",
+            },
+        );
+        foreach hash<auto> tc in (cases) {
+            string what = sprintf("%s canonical: %y", tc.app, tc.canonical);
+            string dir = make_tmp_dir();
+            on_exit remove_tree(dir);
+            code<nothing()> restore = useIndexDir(dir);
+            on_exit restore();
+
+            writeTestIndex((tc.factory,), tc.canonical, tc.app, tc.scheme);
+            string text = readRoutingIndex(dir);
+            assertEq(tc.canonical, is_file(dir + DirSep + "qore-data-index.yaml"), what);
+            assertRegex("\nversion: 5\n", text, what);
+            assertTrue(text.find(tc.app) >= 0, what + ": literal app name in routing file");
+            assertTrue(text.find(tc.factory) >= 0, what + ": literal factory name in routing file");
+            string body = getBody(text);
+            assertEq(checksumLine(body), text.substr(body.length()), what + ": checksum covers bytes before last line");
+
+            # verify via readValidRoutingIndex()
+            assertReadable(what);
+            assertEq(tc.app, ProviderIndexUtil::tryGetAppInfo(tc.app).name, what);
+            assertEq((tc.factory,), ProviderIndexUtil::getIndexedFactories(), what);
+            assertEq((tc.scheme,), keys ProviderIndexUtil::readDataProviderIndex().schememap, what);
+
+            # verify via readCompactIndex() (dumpIndexYaml)
+            *string dumped = ProviderIndexUtil::dumpIndexYaml(dir, tc.app);
+            assertTrue(dumped.val(), what + ": dumpIndexYaml reads compact index");
+
+            # negative: corrupting a multi-byte key or checksum must still be rejected
+            if (exists tc.corrupt_factory) {
+                assertRejected(dir, replaceOnce(text, tc.factory, tc.corrupt_factory),
+                    what + ": changed UTF-8 factory name");
+                assertRejected(dir, replaceOnce(text, tc.app, tc.corrupt_app),
+                    what + ": changed UTF-8 app name");
+                string sha256 = (text =~ x/routing_sha256: "([0-9a-f]{64})"\n$/)[0];
+                assertRejected(dir, replaceOnce(text, sha256, sha256.substr(1) + (sha256[0] == "0" ? "1" : "0")),
+                    what + ": changed checksum");
+
+                writeRoutingIndex(dir, text);
+                assertReadable(what + ": restored");
+            }
+        }
+    }
+
+    unicodeLegacyTest() {
+        string dir = copyFixture(MultiLineFixture);
+        on_exit remove_tree(dir);
+        code<nothing()> restore = useIndexDir(dir);
+        on_exit restore();
+
+        string text = getLegacyRoutingIndex(dir, 4, "Továrna-日本", "Objednávky-日本");
+        writeRoutingIndex(dir, text);
+        assertReadable("version 4 with multi-byte names");
+        assertEq(("Továrna-日本",), ProviderIndexUtil::getIndexedFactories(), "version 4 multi-byte factory");
+        assertRejected(dir, replaceOnce(text, "Továrna-日本", "Továrna-日木"),
+            "version 4: changed multi-byte factory name");
+        assertRejected(dir, replaceOnce(text, "Objednávky-日本", "Objednávky-日木"),
+            "version 4: changed multi-byte app name");
+
+        writeRoutingIndex(dir, text);
+        assertReadable("version 4 multi-byte restored");
     }
 
     #! Skips the test case if the module cannot read or write a metadata cache
@@ -369,9 +466,15 @@ public class ProviderIndexRoutingChecksumTest inherits QUnit::Test {
     /** The index is written as the writer of the version wrote it: the members in the order in which the writer
         added them, and the checksum computed separately from the YAML of the members in the checksum order
     */
-    private static string getLegacyRoutingIndex(string dir, int version) {
+    private static string getLegacyRoutingIndex(string dir, int version, *string factory, *string app) {
         hash<auto> fixture = getFixtureMembers(dir);
         hash<auto> sidecar = fixture{"factorymap", "appmap", "schememap"} + {"version": version};
+        if (exists factory) {
+            sidecar.factorymap = {factory: Module};
+        }
+        if (exists app) {
+            sidecar.appmap = {app: {Module: True}};
+        }
         hash<auto> payload = sidecar;
         if (version == 4) {
             sidecar.altmap = {};
@@ -409,7 +512,7 @@ public class ProviderIndexRoutingChecksumTest inherits QUnit::Test {
 
     #! Returns the text of a routing index before its last line
     private static string getBody(string text) {
-        return text.substr(0, text.rfind("\n", text.size() - 2) + 1);
+        return text.substr(0, text.rfind("\n", text.length() - 2) + 1);
     }
 
     #! Returns the last line of a version 5 routing index with the given hashed bytes
@@ -423,7 +526,7 @@ public class ProviderIndexRoutingChecksumTest inherits QUnit::Test {
         int pos = 0;
         while ((pos = text.find(str, pos)) >= 0) {
             ++n;
-            pos += str.size();
+            pos += str.length();
         }
         return n;
     }
@@ -434,7 +537,7 @@ public class ProviderIndexRoutingChecksumTest inherits QUnit::Test {
             throw "TEST-ERROR", sprintf("%y does not occur exactly once", old);
         }
         int pos = text.find(old);
-        return text.substr(0, pos) + repl + text.substr(pos + old.size());
+        return text.substr(0, pos) + repl + text.substr(pos + old.length());
     }
 
     #! Copies the given fixture to a new directory, so that the test cannot change the committed files
@@ -450,13 +553,14 @@ public class ProviderIndexRoutingChecksumTest inherits QUnit::Test {
     }
 
     #! Publishes an index with the given factory names and one app with the module's writer
-    private static writeTestIndex(list<string> factories, bool canonical) {
+    private static writeTestIndex(list<string> factories, bool canonical, string app_name = App,
+            string scheme_name = "null") {
         ProviderIndexUtil::writeDataProviderIndexByApp({
             "factorymap": (map {$1: Module}, factories),
-            "appmap": {App: {Module: True}},
-            "schememap": {"null": {Module: True}},
-            "appinfomap": {App: {"name": App}},
-        }, (App,), *hash<auto> sub (string app) { return {}; }, 0s, {}, canonical);
+            "appmap": {app_name: {Module: True}},
+            "schememap": {scheme_name: {Module: True}},
+            "appinfomap": {app_name: {"name": app_name}},
+        }, (app_name,), *hash<auto> sub (string app) { return {}; }, 0s, {}, canonical);
     }
 
     #! Returns the routing index in the given directory

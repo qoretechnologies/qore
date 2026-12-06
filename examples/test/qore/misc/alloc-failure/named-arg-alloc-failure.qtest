@@ -1,0 +1,89 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own --exec-mode
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+
+%exec-class NamedArgAllocFailureTest
+
+#! A call of builtin code with named arguments that fails for lack of memory releases its arguments (qore#8009)
+/** Each allocation of a string's or a list's storage in the call fails in turn (dbg_fail_allocation(), debug builds
+    only): the call fails with MEMORY-ALLOCATION-ERROR, and the objects given as arguments are all released.  Before
+    the fix, the AST interpreter lost the argument whose reference was taken before the list that was to hold it grew:
+    in the evaluation of the argument list (qore_list_private::eval()) and in the binding of the named arguments to
+    the parameters of a variant (qore_bind_runtime_named_args()); a string literal argument was never freed (valgrind:
+    definitely lost), an object argument never destroyed.
+*/
+class NamedArgAllocFailureTest inherits QUnit::Test {
+    public {
+        #! the scenarios of the child and whether each gives a new object as an argument, whose release the child
+        #! checks; a string literal argument that is not released shows only under valgrind
+        const Scenarios = {
+            "method": False,
+            "method-object": True,
+            "function": False,
+            "function-object": True,
+            "pseudo": False,
+        };
+
+        #! the modes in which the child makes the calls
+        /** In the JIT mode, the first failure point of the sweep is an allocation of the native code that makes the
+            call, which ends the process by design (see alloc-failure.qtest's unhandledTest()), so the sweep cannot
+            run there; in the tiered mode, the calls run in the IR interpreter after their first calls in the AST
+            interpreter and are never compiled to native code (see interpreter())
+        */
+        const Modes = ("ast", "ir", "tiered");
+    }
+
+    private {
+        string child = get_script_dir() + "/named-arg-alloc-failure-child.q";
+    }
+
+    constructor() : Test("NamedArgAllocFailureTest", "1.0") {
+        addTestCase("calls with named arguments that fail for lack of memory", \sweepTest());
+        set_return_value(main());
+    }
+
+    sweepTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        string expected;
+        foreach hash<auto> s in (Scenarios.pairIterator()) {
+            string name = s.key;
+            expected += sprintf("%s: failed: True\n%s: completed: True\n%s: other errors: 0\n", name, name, name);
+            if (s.value) {
+                expected += sprintf("%s: balanced: True\n", name);
+            }
+        }
+        foreach string mode in (Modes) {
+            hash<auto> r = run(interpreter(mode));
+            assertEq(0, r.rc, sprintf("%s: the process goes on: %s", mode, r.out));
+            assertEq(expected, r.out, mode);
+        }
+    }
+
+    #! the command of the child in a mode
+    private string interpreter(string mode) {
+        string opts = mode == "tiered"
+            ? "--exec-mode=tiered --jit-ir-threshold=3 --jit-jit-threshold=1000000000"
+            : "--exec-mode=" + mode;
+        return sprintf("%s %s %s", quote(TestInterpreter::qore_interpreter()), opts, quote(child));
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    #! runs the command with no core dump
+    private hash<auto> run(string cmd) {
+        int rc;
+        string out = backquote(sprintf("ulimit -c 0; %s 2>/dev/null", cmd), \rc);
+        return {"rc": rc, "out": out};
+    }
+}

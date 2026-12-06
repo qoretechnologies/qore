@@ -309,7 +309,10 @@ bool qore_scan_copy_relocs(const qore_exe_image& img, uintptr_t table, uintptr_t
         // it in thread-local storage): the dynamic linker defines it in its RELRO segment and sets it before it
         // relocates the executable, so the executable's copy has its value, and neither is written again, as the
         // original is read-only once the relocations are done; an isolated module, which binds to the original, reads
-        // the same value (qore#8558)
+        // the same value; more strongly, every function reads the guard through one binding (the same object, through
+        // the same GOT slot of its own object file) in both its prologue and its epilogue, so even if the copy and the
+        // original differed, no function could fail its check falsely: the copy only decides which value guards
+        // which object (qore#8558)
         if (name && !strcmp(name, "__stack_chk_guard")) {
             continue;
         }

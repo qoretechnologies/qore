@@ -1,0 +1,230 @@
+#!/usr/bin/env qore
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - JIT and AOT code generation of call sites and of the frames of native calls
+#
+# Native code sets the thread's call site only for the calls that take it (QoreIRToLLVM::placeCallSite()): a call
+# through a function's native fast entry sets none, as its frame is located at the call, while the ordinary call of a
+# fallback and a runtime helper that makes the callee's frame still find it.  CallSitePlacement.qr gives the same
+# output (the frames' locations included) in every execution mode and in AOT code as with the AST interpreter, also
+# with the placement disabled; and int() of a call result that is a float is converted inline as the builtin does.
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%requires QUnit
+%requires FsUtil
+%exec-class CallSitePlacementTest
+
+class CallSitePlacementTest inherits QUnit::Test {
+    private {
+        string qore = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(TestInterpreter::qore_interpreter());
+        *string qcc = TestInterpreter::qcc_compiler();
+        string source = get_script_dir() + "/CallSitePlacement.qr";
+    }
+
+    constructor() : Test("call site placement", "1.0", \ARGV) {
+        addTestCase("execution modes", \executionModes());
+        addTestCase("AOT", \aot());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command with the library of the build under test and returns its result
+    /** The output on stdout and on stderr are apart from the module loader's warnings (qore#7805); \a prefix gives
+        the command's environment variables
+    */
+    private hash<ModeRunResult> run(list<string> args, string prefix = "") {
+        hash<ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH=" + quote(libdir)
+            + " DYLD_LIBRARY_PATH=" + quote(libdir) + " " + (map quote($1), args).join(" "));
+        assertEq(0, r.rc, r.out);
+        return r;
+    }
+
+    #! runs the script or an executable and returns its output, which goes to stdout only
+    private string output(list<string> args, string prefix = "") {
+        hash<ModeRunResult> r = run(args, prefix);
+        assertEq("", r.stderr, prefix + args[0]);
+        return r.stdout;
+    }
+
+    #! returns the lines of the LLVM IR functions whose name starts with \a name
+    private static string body(string ir, string name) {
+        string rv = "";
+        bool in_function = False;
+        foreach string line in (ir.split("\n")) {
+            if (!in_function) {
+                in_function = line =~ /^define / && line.find("@" + name) >= 0;
+                if (in_function) {
+                    rv += line + "\n";
+                }
+                continue;
+            }
+            rv += line + "\n";
+            if (line == "}") {
+                in_function = False;
+            }
+        }
+        return rv;
+    }
+
+    #! returns the instructions of the blocks of \a fn whose label starts with \a label
+    private static string blocks(string fn, string label) {
+        string rv = "";
+        bool in_block = False;
+        foreach string line in (fn.split("\n")) {
+            if (line =~ /^[-A-Za-z0-9_.]+:/) {
+                in_block = line.find(label) == 0;
+            }
+            if (in_block) {
+                rv += line + "\n";
+            }
+        }
+        return rv;
+    }
+
+    #! returns the stores of a call site made inside the native call frames of the LLVM IR \a ir
+    /** A frame is pushed with the call's location, and the callee runs with the call site clear: a call site set
+        between the push of a frame and its pop would be taken by the first frame that the callee makes from it.
+        The lines are read in their order in each function, which is the order of the blocks of a call's lowering
+    */
+    private static list<string> storesInFrames(string ir) {
+        list<string> rv = ();
+        int depth = 0;
+        foreach string line in (ir.split("\n")) {
+            if (line =~ /^define /) {
+                depth = 0;
+            } else if (line =~ /call void @qore_rt_push_native_[a-z_]*call_frame/) {
+                ++depth;
+            } else if (line.find("call void @qore_rt_pop_native_call_frame") >= 0) {
+                if (depth) {
+                    --depth;
+                }
+            } else if (depth && line =~ /store ptr .*%call_site_ptr/ && line !~ /store ptr null/) {
+                rv += trim(line);
+            }
+        }
+        return rv;
+    }
+
+    #! returns the calls of the LLVM IR \a ir made after a store of a call site and not followed by its clear
+    /** Each call that takes the call site has it set just before it and cleared just after it, at the start of the
+        normal destination of an invoke; a store left without its clear (as a copy of the store that the lowering
+        made on another path of a branch was) would be taken by a frame that the call does not make.  Only for
+        unoptimized code, as the optimizer merges a clear with the next store
+    */
+    private static list<string> unclearedCalls(string ir) {
+        list<string> rv = ();
+        # 0: no call site is set, 1: a call site is set, 2: the call after it was made, 3: an invoke after it was
+        # made, whose normal destination is on the next line
+        int state = 0;
+        string call;
+        # the invokes made with a call site set, by the label of their normal destination
+        hash<string, string> invokes = {};
+        # the invoke whose normal destination starts at the current line
+        *string dest_invoke;
+        foreach string line in (ir.split("\n")) {
+            line = trim(line);
+            if (line =~ /^define /) {
+                state = 0;
+                invokes = {};
+                remove dest_invoke;
+                continue;
+            }
+            if (*string label = (line =~ x/^([-A-Za-z0-9_.$]+):/)[0]) {
+                dest_invoke = remove invokes{label};
+                continue;
+            }
+            if (dest_invoke) {
+                # the clear is the first instruction of the normal destination after its phi nodes
+                if (line =~ /= phi /) {
+                    continue;
+                }
+                if (line !~ /^store ptr null, ptr %call_site_ptr/) {
+                    rv += dest_invoke;
+                }
+                remove dest_invoke;
+            }
+            if (state == 3) {
+                *string dest = (line =~ x/to label %([-A-Za-z0-9_.$]+)/)[0];
+                if (dest) {
+                    invokes{dest} = call;
+                } else {
+                    rv += call;
+                }
+                state = 0;
+            } else if (state == 2) {
+                if (line !~ /^store ptr null, ptr %call_site_ptr/) {
+                    rv += call;
+                }
+                state = 0;
+            } else if (line =~ /^store ptr .*%call_site_ptr/) {
+                state = line =~ /^store ptr null/ ? 0 : 1;
+            } else if (state == 1 && line =~ /(^| )invoke /) {
+                call = line;
+                *string dest = (line =~ x/to label %([-A-Za-z0-9_.$]+)/)[0];
+                if (dest) {
+                    invokes{dest} = call;
+                    state = 0;
+                } else {
+                    state = 3;
+                }
+            } else if (state == 1 && line =~ /(^| )call /) {
+                call = line;
+                state = 2;
+            }
+        }
+        # an invoke whose normal destination was not found after it
+        return rv + invokes.values();
+    }
+
+    executionModes() {
+        string expected = output((qore, "--exec-mode=ast", source));
+        assertRegex("^direct: 6895\nlocated: 185\nmethod: 280\n", expected);
+        foreach string mode in (("ir", "jit", "tiered")) {
+            foreach string control in (("", "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 ",
+                    "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "
+                        "QORE_DISABLE_CALL_SITE_PLACEMENT=1 ")) {
+                assertEq(expected, output((qore, "--exec-mode=" + mode, source), control), control + mode);
+            }
+        }
+    }
+
+    aot() {
+        if (!qcc) {
+            testSkip("qcc is not available");
+        }
+        string expected = output((qore, "--exec-mode=ast", source));
+        TmpDir dir("qore-call-site-placement-");
+        string executable = dir.path + "/fixture";
+        # the controls are read when the code is compiled
+        foreach string prefix in (("", "QORE_AOT_EH=1 ", "QORE_DISABLE_CALL_SITE_PLACEMENT=1 ")) {
+            foreach string level in (("-O0", "-O3")) {
+                # the IR is dumped on stderr
+                string ir = run((qcc, level, "--strip-source", "-o", executable, source),
+                    prefix + "QORE_DUMP_IR_AFTER_OPT=1 ").stderr;
+                assertEq(expected, output((executable,)), prefix + level);
+                # the callee of a native call frame runs with the call site clear
+                assertEq((), storesInFrames(ir), prefix + level + " call site inside a native call frame");
+                if (level == "-O0" && prefix !~ /DISABLE_CALL_SITE_PLACEMENT/) {
+                    # each call that takes the call site clears it after it
+                    assertEq((), unclearedCalls(ir), prefix + level + " call site left set after a call");
+                }
+                if (level == "-O3") {
+                    # the loop calls step() through its native fast entry, which takes no call site: the loop body
+                    # sets none (the cold ordinary call while a debugger is attached sets it)
+                    string loop = blocks(body(ir, "directLoop_"), "for.body");
+                    assertNeq("", loop, prefix + "directLoop");
+                    assertEq(prefix.empty() || prefix =~ /AOT_EH/, loop.find("%call_site_ptr") < 0,
+                        prefix + "call site of the native loop");
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,213 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-debugger
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class DynamicMethodCachedLookupChecksTest
+
+#! a class of this Program that the child Programs of deletedTest() inherit (not a copy imported into them)
+public class CachedLookupParentBase {
+    public int baseMethod(int x) {
+        return x + 10;
+    }
+}
+
+#! A warm call site refuses a call by name on an object of a class of another Program as its first call does (qore#8466)
+/** The lookup of the method enters the Program of the object's class: a Program of an isolation domain that the
+    thread's trusted build refuses (qore#8174) and a deleted Program (qore#8207) refuse the call there, also when the
+    method runs in another Program (an inherited method) or in no Program (a builtin method), so that the call itself
+    does not enter the object's Program.  A warm call site of a qcc executable (its dispatch cache) or of the IR
+    interpreter (its inline method cache) finds the method without a lookup: the dispatch cache makes the entry of the
+    lookup instead (qore#8383); the inline method cache is not used while trusted-build isolation is active, as the
+    object does not always tell the isolation of its class's Program, and leaves the call to the lookup when the
+    Program of the object's class no longer holds the class.  Each case is checked on the warm call site, in every
+    execution mode and in a qcc executable.
+*/
+public class DynamicMethodCachedLookupChecksTest inherits QUnit::Test {
+    constructor() : Test("DynamicMethodCachedLookupChecksTest", "1.0") {
+        addTestCase("warm call site refuses an isolated Program", \isolationTest());
+        addTestCase("warm call site refuses a deleted Program", \deletedTest());
+        set_return_value(main());
+    }
+
+    # the call sites: each is warmed outside the trusted build, then called in it
+    private auto callBase(auto o) {
+        return o.baseMethod(6);
+    }
+
+    # a call site of its own for the objects of the child Program in deletedTest()
+    private auto callParentBase(auto o) {
+        return o.baseMethod(6);
+    }
+
+    private auto callOwn(auto o) {
+        return o.ownMethod(11);
+    }
+
+    private auto callBuiltin(auto o) {
+        return o.serialize().typeCode();
+    }
+
+    private auto callPseudo(auto o) {
+        return o.className();
+    }
+
+    #! the number of entries into Program \a p so far, or -1 in a build without debugging
+    private static int getEntries(Program p) {
+%ifdef QoreDebug
+        return dbg_get_program_entry_stats(ProgramControl::resolveProgramId(p.getProgramId())).entries;
+%else
+        return -1;
+%endif
+    }
+
+    #! returns a tenant Program of the isolation domain given, whose class IsoSub inherits IsoBase of a Program
+    #! without a sandbox manager, and an IsoSub object
+    /** @param alt selects the other order of setting up the tenant Program and its object
+    */
+    private static hash<auto> tenant(string domain, bool alt = False) {
+        SandboxManager m();
+        m.setUncontrolledApiPolicy(True);
+        m.setIsolationDomain(domain);
+        Program p_base(PO_MODERN | PO_NO_INHERIT_USER_CLASSES);
+        p_base.parse("
+            public class IsoBase inherits Serializable {
+                public int baseMethod(int x) {
+                    return x + 10;
+                }
+            }
+            public hash<auto> sub make_tenant(*SandboxManager m, string domain) {
+                Program p(PO_MODERN | PO_NO_INHERIT_USER_CLASSES);
+                if (m) {
+                    p.setSandboxManager(m);
+                }
+                p.importClass('IsoBase');
+                p.parse('
+                    class IsoSub inherits IsoBase {
+                        int ownMethod(int x) { return x + 1; }
+                    }
+                    object sub mk_sub() { return new IsoSub(); }
+                    auto sub call(code c, *softlist<auto> args) { return call_function_args(c, args); }
+                ', 'tenant-' + domain);
+                return {'pgm': p, 'obj': p.callFunction('mk_sub')};
+            }
+        ", "base-" + domain);
+        hash<auto> rv = p_base.callFunction("make_tenant", alt ? NOTHING : m, domain) + {"base": p_base};
+        if (alt) {
+            rv.pgm.setSandboxManager(m);
+        }
+        return rv;
+    }
+
+    isolationTest() {
+        hash<auto> ta = tenant("a");
+        Program a = ta.pgm;
+        hash<auto> b = tenant("b");
+        hash<auto> alt = tenant("b", True);
+        # (description, object, the Program of its class): objects of the tenant's class made in different ways, whose
+        # sandbox provenance may or may not identify the class's Program
+        list<list<auto>> objs = (
+            ("variant 1", alt.obj, alt.pgm),
+            ("variant 2", alt.obj.copy(), alt.pgm),
+            ("variant 3", b.obj, b.pgm),
+            ("variant 4", Class::getClass(b.obj).newObject(), b.pgm),
+        );
+
+        # runs a call site in a trusted build that sandboxed code of domain "a" called; returns the result or the error
+        code build = SandboxManager::createTrustedBuildCall(hash<auto> sub (code f, object o) {
+            hash<auto> rv;
+            try {
+                rv.value = f(o);
+            } catch (hash<ExceptionInfo> ex) {
+                rv.err = ex.err;
+            }
+            return rv;
+        });
+
+        # (name, call site, value outside the build, error in the build or NOTHING, value in the build, true if only
+        # the lookup enters the tenant's Program: the method runs in another Program or in none)
+        list<list<auto>> cases = (
+            ("inherited method of a class of another Program", auto sub (object o) { return callBase(o); }, 16,
+                "SANDBOX-ISOLATION-ERROR", NOTHING, True),
+            ("method of the object's class", auto sub (object o) { return callOwn(o); }, 12,
+                "SANDBOX-ISOLATION-ERROR", NOTHING, False),
+            ("inherited builtin method", auto sub (object o) { return callBuiltin(o); }, NT_BINARY,
+                "SANDBOX-ISOLATION-ERROR", NOTHING, True),
+            # a pseudo-method runs no code of the object's Program, and is not refused (qore#8174)
+            ("pseudo-method", auto sub (object o) { return callPseudo(o); }, "IsoSub", NOTHING, "IsoSub", False),
+        );
+        foreach list<auto> oh in (objs) {
+            object obj = oh[1];
+            Program pgm = oh[2];
+            foreach list<auto> c in (cases) {
+                string name = sprintf("%s, object %s", c[0], oh[0]);
+                # warm: the call site has called the method on an object of the class outside the build
+                for (int i = 0; i < 3; ++i) {
+                    assertEq(c[2], c[1](obj), sprintf("%s: outside the build (call %d)", name, i + 1));
+                }
+                for (int i = 0; i < 3; ++i) {
+                    string msg = sprintf("%s: in the build (call %d)", name, i + 1);
+                    int before = getEntries(pgm);
+                    hash<auto> rv = a.callFunction("call", build, (c[1], obj));
+                    if (c[3]) {
+                        assertEq(c[3], rv.err, msg + ": refused");
+                        assertEq(NOTHING, rv.value, msg + ": no value");
+                    } else {
+                        assertEq(NOTHING, rv.err, msg + ": no error");
+                        assertEq(c[4], rv.value, msg + ": value");
+                    }
+%ifdef QoreDebug
+                    if (c[5]) {
+                        # the lookup's entry is made in the build, also by the warm call site of a qcc executable,
+                        # whose dispatch cache makes it (qore#8383)
+                        int entries = getEntries(pgm) - before;
+                        assertTrue(entries >= 1, msg + ": the lookup entered the Program (" + entries + ")");
+                    }
+%endif
+                }
+                # the same call site outside the build again
+                assertEq(c[2], c[1](obj), name + ": outside the build after it");
+            }
+        }
+    }
+
+    deletedTest() {
+        hash<auto> b = tenant("b");
+        object obj = b.obj;
+        # warm call sites
+        for (int i = 0; i < 3; ++i) {
+            assertEq(16, callBase(obj));
+            assertEq(12, callOwn(obj));
+            assertEq(NT_BINARY, callBuiltin(obj));
+        }
+        # the Program of the base class stays
+        delete b.pgm;
+        assertThrows("PROGRAM-ERROR", \callBase(), obj, "inherited method after the Program is deleted");
+        assertThrows("PROGRAM-ERROR", \callOwn(), obj, "own method after the Program is deleted");
+        assertThrows("PROGRAM-ERROR", \callBuiltin(), obj, "inherited builtin method after the Program is deleted");
+
+        # a class of a child Program that inherits a class of this Program, whose method runs in this Program (the IR
+        # interpreter does not inline it, as this Program allows the debugger: see
+        # dynamic-method-inline-cache-checks.qtest)
+        Program p(PO_MODERN);
+        p.parse("
+            class InheritSub inherits CachedLookupParentBase {
+            }
+            object sub mk_sub() { return new InheritSub(); }
+        ", "tenant-inherit");
+        object sub_obj = p.callFunction("mk_sub");
+        for (int i = 0; i < 3; ++i) {
+            assertEq(16, callParentBase(sub_obj));
+        }
+        delete p;
+        assertThrows("PROGRAM-ERROR", \callParentBase(), sub_obj, "method of a class of the parent Program after the child "
+            "Program is deleted");
+    }
+}

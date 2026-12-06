@@ -235,7 +235,9 @@ typedef std::set<const char*, ltstr> mod_set_t;
 static QoreNeverDestroyed<mod_set_t> modset_storage;
 static mod_set_t& modset = modset_storage.value;
 
-QoreModuleDefContext::strset_t QoreModuleDefContext::vset;
+// never destroyed: code run at exit can use it (qore#8518)
+static QoreNeverDestroyed<QoreModuleDefContext::strset_t> QoreModuleDefContext_vset_storage;
+QoreModuleDefContext::strset_t& QoreModuleDefContext::vset = QoreModuleDefContext_vset_storage.value;
 
 static int module_load_check(const char* path) {
     mod_set_t::iterator i = modset.lower_bound(path);
@@ -973,7 +975,8 @@ bool qore_aot_write_module_source_fingerprints(const std::string& depfile, const
     std::string path = depfile + QORE_AOT_MODULE_FINGERPRINT_SUFFIX;
     std::string tmp = path + ".tmp." + std::to_string(static_cast<long long>(getpid()));
     {
-        std::unique_ptr<FILE, int (*)(FILE*)> fp(fopen(tmp.c_str(), "wb"), fclose);
+        // close-on-exec where the C library supports it: compiler processes can be started meanwhile (qore#8641)
+        std::unique_ptr<FILE, int (*)(FILE*)> fp(fopen(tmp.c_str(), "wb" QORE_FOPEN_CLOEXEC), fclose);
         if (!fp) {
             error = "cannot open '" + tmp + "' for writing: " + strerror(errno);
             return false;

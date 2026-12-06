@@ -24,6 +24,10 @@
 class AmbientEnvironmentTest inherits QUnit::Test {
     public {
         #! the code of the Programs that the proxy test runs
+        /** The downloads have the downloader's default timeouts: the test checks which proxy each kind of code gets,
+            not timeouts, and a request that a background JIT compile delays under valgrind must not expire
+            (qore#8560)
+        */
         const Source = "%modern
 %requires HttpClientIo
 %requires UrlDownloader
@@ -40,7 +44,7 @@ auto sub try_call(code c) {
 auto sub download(string url) {
     return try_call(auto sub () {
         UrlDownloader::UrlDownloader dl(<UrlDownloader::UrlDownloadOptions>{\"output\": \"-\",
-            \"http_version\": \"1.1\", \"connect_timeout\": 5s, \"read_timeout\": 5s});
+            \"http_version\": \"1.1\"});
         dl.download(url, NOTHING, new StringOutputStream());
         return \"DONE\";
     });

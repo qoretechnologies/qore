@@ -92,15 +92,21 @@ class RecordingController inherits HttpAsyncSocketIoController {
 
     submitToHandlerPool(HttpAsyncTarget target, code<nothing()> body) {
         unfinished.inc();
-        HttpAsyncSocketIoController::submitToHandlerPool(target, sub () {
-            on_exit unfinished.dec();
-            try {
-                body();
-            } catch (hash<ExceptionInfo> ex) {
-                AutoLock al(record_m);
-                push escaped_exceptions, ex;
-            }
-        });
+        try {
+            HttpAsyncSocketIoController::submitToHandlerPool(target, sub () {
+                on_exit unfinished.dec();
+                try {
+                    body();
+                } catch (hash<ExceptionInfo> ex) {
+                    AutoLock al(record_m);
+                    push escaped_exceptions, ex;
+                }
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            # no task was submitted
+            unfinished.dec();
+            rethrow;
+        }
     }
 
     #! Waits until the code of every task submitted has returned (each task of these cases runs its code)
@@ -137,6 +143,34 @@ class RecordingController inherits HttpAsyncSocketIoController {
             done.dec();
         });
         done.waitForZero();
+    }
+}
+
+#! A controller that is deleted by its next submission, before the submission is made (qore#8484)
+/** The hold point of the window between an operation's check of its completion context and the submission of its
+    drainer: the deletion is the same as one by another thread in that window
+*/
+class DeletedOnSubmitController inherits RecordingController {
+    public {
+        #! True if the next submission deletes the controller
+        bool delete_on_submit;
+        #! called by the submission that deletes the controller, before it does, if set
+        *code<nothing()> before_delete;
+    }
+
+    constructor(AsyncSocketIoController io_ctrl) : RecordingController(io_ctrl) {
+    }
+
+    submitToHandlerPool(HttpAsyncTarget target, code<nothing()> body) {
+        if (delete_on_submit) {
+            delete_on_submit = False;
+            *code<nothing()> cb = remove before_delete;
+            if (cb) {
+                cb();
+            }
+            delete self;
+        }
+        RecordingController::submitToHandlerPool(target, body);
     }
 }
 
@@ -307,6 +341,28 @@ class HttpWebSocketDrainerLifetimeTest inherits QUnit::Test {
             "the peer's close frame that it drops", \testDrainerSaveFailureLive(), True);
         addTestCase("a peer's close frame that arrives once a failed drainer released its claim is answered with the "
             "close code of the failure", \testDrainerFailurePeerCloseRace());
+        # qore#8484
+        addTestCase("a frame notification after the controller was deleted drops the frames and fails the connection "
+            "once", \testLostContextPollComplete(), False);
+        addTestCase("a frame notification after the target was deleted drops the frames and fails the connection once",
+            \testLostContextPollComplete(), True);
+        addTestCase("the end of the operation after the controller was deleted drops the remaining frames",
+            \testLostContextComplete());
+        addTestCase("a frame notification before the completion context is set processes the frames inline",
+            \testUpgradeWindowInline());
+        addTestCase("the end of the operation whose controller is deleted before its drainer is submitted drops the "
+            "remaining frames", \testDeletedBeforeSubmitComplete());
+        addTestCase("a frame notification whose controller is deleted before its drainer is submitted drops the frames "
+            "and fails the connection once", \testDeletedBeforeSubmitPollComplete(), False);
+        addTestCase("a frame notification whose controller is deleted before its drainer is submitted, with the end of "
+            "the operation in between, drops the frames and ends the operation once",
+            \testDeletedBeforeSubmitPollComplete(), True);
+        addTestCase("a frame notification whose drainer a stopped handler pool rejects drops the frames and fails the "
+            "connection once", \testStoppedPool(), False);
+        addTestCase("the end of the operation whose drainer a stopped handler pool rejects drops the remaining frames",
+            \testStoppedPool(), True);
+        addTestCase("a connection that a drainer whose task cannot run it failed is not failed again by a frame "
+            "notification after the controller was deleted", \testFailedOnceAcrossPaths());
         set_return_value(main());
     }
 
@@ -684,6 +740,332 @@ class HttpWebSocketDrainerLifetimeTest inherits QUnit::Test {
         ctrl2.waitIdle();
         assertEq(0, done.getCount(), "the operation ends");
         assertEq((), (select log.get(), $1 =~ /^message/), "no message is processed");
+    }
+
+    #! Feeds the text frame "hello" from the client (masked with a zero key) to the operation
+    private receiveHello(Socket client, TestPollOperation op) {
+        client.send(<81850000000068656c6c6f>);
+        receiveFrames(op, bool sub () { return op.hasReceivedFrames(); });
+    }
+
+    #! Lets the operation send what it queued, and returns the close code of the close frame that the client receives
+    private int receiveServerClose(Socket client, TestPollOperation op, reference<string> reason) {
+        while (True) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (!info || !(info.events & SOCK_POLLOUT)) {
+                break;
+            }
+            assertTrue(boolean(Socket::poll((info,), 60000)), "the frame can be sent");
+        }
+        binary header = client.recvBinary(2, HangTimeout);
+        assertEq(0x88, get_byte(header, 0), "the client receives a close frame");
+        binary payload = client.recvBinary(get_byte(header, 1), HangTimeout);
+        reason = payload.substr(2).toString();
+        return (get_byte(payload, 0) << 8) | get_byte(payload, 1);
+    }
+
+    #! Once the completion context's controller (or, with \a target_deleted, its target) is gone, a frame
+    #! notification on the callback dispatcher worker drops the received frames instead of processing them inline,
+    #! and fails the connection once with close code 1011; the end of the operation is signaled once (qore#8484)
+    testLostContextPollComplete(bool target_deleted) {
+        RecordingController ctrl2(io_ctrl);
+        on_exit delete ctrl2;
+        TestTarget t2();
+        on_exit delete t2;
+        EventLog log();
+        Socket client;
+        TestConnection conn(log);
+        Socket server = connect(\client);
+        *TestPollOperation op = new TestPollOperation(server, log);
+        op.setCompletionContext(ctrl2, Uh, State, t2);
+        op.setConnection(conn, new TestHandler(log));
+        Counter done(1);
+        op.setDone(done);
+        Queue done_callback();
+        op.setDoneCallback(sub () {
+            done_callback.push("done");
+        });
+
+        receiveHello(client, op);
+        if (target_deleted) {
+            delete t2;
+        } else {
+            delete ctrl2;
+        }
+        op.onPollComplete();
+        assertFalse(op.hasReceivedFrames(), "the received frame is dropped");
+        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
+            "notified"), log.get(), "no message is processed; the failure of the connection is logged, and the "
+            "connection is woken");
+
+        # a later frame notification does not fail the connection again (once the close handshake has started, the
+        # operation itself discards the peer's data frames)
+        op.onPollComplete();
+        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
+            "notified"), log.get(), "the connection is failed once");
+
+        string reason;
+        assertEq(1011, receiveServerClose(client, op, \reason), "the client receives the close code of the failure");
+        assertEq("the received messages could not be processed", reason, "the close reason says why");
+
+        # the I/O controller reports the end of the operation
+        op.onComplete(<SocketPollResultInfo>{"sock": server, "spop": op});
+        assertEq(0, done.getCount(), "the operation ends");
+        assertEq("done", done_callback.get(HangTimeout), "the done callback runs");
+        if (target_deleted) {
+            ctrl2.sync(target);
+            assertEq((Uh + " " + State,), ctrl2.getResults(), "the result is reported to the controller once");
+            assertEq((), ctrl2.getEscaped(), "nothing escapes a task");
+        }
+        assertEq(0, done_callback.size(), "the done callback runs once");
+        op = NOTHING;
+        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
+            "notified", "operation destroyed"), log.get(), "no message is processed");
+    }
+
+    #! Once the completion context's controller is gone, the end of the operation drops the frames that remain
+    #! instead of processing them inline on the callback dispatcher worker, and signals the end once (qore#8484)
+    testLostContextComplete() {
+        RecordingController ctrl2(io_ctrl);
+        on_exit delete ctrl2;
+        EventLog log();
+        Socket client;
+        TestConnection conn(log);
+        Socket server = connect(\client);
+        *TestPollOperation op = new TestPollOperation(server, log);
+        op.setCompletionContext(ctrl2, Uh, State, target);
+        op.setConnection(conn, new TestHandler(log));
+        Counter done(1);
+        op.setDone(done);
+        Queue done_callback();
+        op.setDoneCallback(sub () {
+            done_callback.push("done");
+        });
+
+        receiveHello(client, op);
+        delete ctrl2;
+        op.onComplete(<SocketPollResultInfo>{"sock": server, "spop": op});
+        assertFalse(op.hasReceivedFrames(), "the remaining frame is dropped");
+        assertEq(0, done.getCount(), "the operation ends");
+        assertEq("done", done_callback.get(HangTimeout), "the done callback runs");
+        # a frame notification after the end does nothing
+        op.onPollComplete();
+        assertEq(0, done_callback.size(), "the done callback runs once");
+        op = NOTHING;
+        assertEq(("notified", "operation destroyed"), log.get(), "no message is processed");
+    }
+
+    #! Before the completion context is set (the upgrade window), a frame notification processes the frames inline
+    testUpgradeWindowInline() {
+        EventLog log();
+        Socket client;
+        TestConnection conn(log);
+        Socket server = connect(\client);
+        *TestPollOperation op = new TestPollOperation(server, log);
+        op.setConnection(conn, new TestHandler(log));
+        receiveHello(client, op);
+        op.onPollComplete();
+        assertFalse(op.hasReceivedFrames(), "the frame is processed");
+        assertEq(("notified", "message hello", "message processed", "notified"), log.get(),
+            "the message is processed inline, and the connection is woken");
+        op.forceClose();
+        op = NOTHING;
+        assertEq(("notified", "message hello", "message processed", "notified", "operation destroyed"), log.get(),
+            "the operation is destroyed");
+    }
+
+    #! Creates an operation with a frame received, whose completion context has the given controller, and whose end
+    #! is reported to \a done and \a done_callback
+    private TestPollOperation createReceivingOperation(HttpAsyncSocketIoController c, EventLog log,
+            reference<Socket> client, reference<Socket> server, Counter done, Queue done_callback) {
+        server = connect(\client);
+        TestPollOperation op(server, log);
+        op.setCompletionContext(c, Uh, State, target);
+        op.setConnection(new TestConnection(log), new TestHandler(log));
+        op.setDone(done);
+        op.setDoneCallback(sub () {
+            done_callback.push("done");
+        });
+        receiveHello(client, op);
+        return op;
+    }
+
+    #! The controller is deleted after the end of the operation saw it, before the drainer of the remaining frames is
+    #! submitted: the frames are dropped instead of being processed inline on the callback dispatcher worker, and the
+    #! end is signaled once (qore#8484)
+    testDeletedBeforeSubmitComplete() {
+        DeletedOnSubmitController ctrl2(io_ctrl);
+        on_exit delete ctrl2;
+        EventLog log();
+        Socket client;
+        Socket server;
+        Counter done(1);
+        Queue done_callback();
+        *TestPollOperation op = createReceivingOperation(ctrl2, log, \client, \server, done, done_callback);
+
+        ctrl2.delete_on_submit = True;
+        op.onComplete(<SocketPollResultInfo>{"sock": server, "spop": op});
+        assertTrue(!ctrl2, "the submission deleted the controller");
+        assertFalse(op.hasReceivedFrames(), "the remaining frame is dropped");
+        assertEq(0, done.getCount(), "the operation ends");
+        assertEq("done", done_callback.get(HangTimeout), "the done callback runs");
+        # a frame notification after the end does nothing
+        op.onPollComplete();
+        assertEq(0, done_callback.size(), "the done callback runs once");
+        op = NOTHING;
+        assertEq(("notified", "operation destroyed"), log.get(), "no message is processed");
+    }
+
+    #! The controller is deleted after a frame notification saw it, before the drainer is submitted: the frames are
+    #! dropped instead of being processed inline on the callback dispatcher worker; with \a complete_in_window, the end
+    #! of the operation arrives while the notification holds the claim, and the notification ends the operation once
+    #! without the frames, otherwise the connection, whose messages are lost, is failed once with close code 1011 at
+    #! once (qore#8484)
+    testDeletedBeforeSubmitPollComplete(bool complete_in_window) {
+        DeletedOnSubmitController ctrl2(io_ctrl);
+        on_exit delete ctrl2;
+        EventLog log();
+        Socket client;
+        Socket server;
+        Counter done(1);
+        Queue done_callback();
+        *TestPollOperation op = createReceivingOperation(ctrl2, log, \client, \server, done, done_callback);
+
+        ctrl2.delete_on_submit = True;
+        # the done count when the end of the operation has returned in the window
+        *int count_in_window;
+        if (complete_in_window) {
+            # the I/O controller reports the end of the operation in the window: the notification holds the claim, so
+            # the end hands its result over to it
+            ctrl2.before_delete = sub () {
+                op.onComplete(<SocketPollResultInfo>{"sock": server, "spop": op});
+                count_in_window = done.getCount();
+            };
+        }
+        op.onPollComplete();
+        assertTrue(!ctrl2, "the submission deleted the controller");
+        assertFalse(op.hasReceivedFrames(), "the received frame is dropped");
+        if (complete_in_window) {
+            assertEq(1, count_in_window, "the end of the operation in the window is handed over to the claim");
+            assertEq(0, done.getCount(), "the operation ends");
+            assertEq("done", done_callback.get(HangTimeout), "the done callback runs");
+            op.onPollComplete();
+            assertEq(0, done_callback.size(), "the done callback runs once");
+            op = NOTHING;
+            assertEq(("notified", "operation destroyed"), log.get(), "no message is processed");
+            return;
+        }
+
+        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
+            "notified"), log.get(), "no message is processed; the failure of the connection is logged, and the "
+            "connection is woken");
+        assertEq(1, done.getCount(), "the operation has not ended");
+        # a later frame notification does not fail the connection again
+        op.onPollComplete();
+        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
+            "notified"), log.get(), "the connection is failed once");
+
+        string reason;
+        assertEq(1011, receiveServerClose(client, op, \reason), "the client receives the close code of the failure");
+        assertEq("the received messages could not be processed", reason, "the close reason says why");
+
+        op.onComplete(<SocketPollResultInfo>{"sock": server, "spop": op});
+        assertEq(0, done.getCount(), "the operation ends");
+        assertEq("done", done_callback.get(HangTimeout), "the done callback runs");
+        assertEq(0, done_callback.size(), "the done callback runs once");
+        op = NOTHING;
+        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
+            "notified", "operation destroyed"), log.get(), "no message is processed");
+    }
+
+    #! The controller is live, but its handler pool is stopped and rejects the drainer: the frames are dropped instead
+    #! of being processed inline on the callback dispatcher worker; with \a complete, the end of the operation ends it
+    #! once and reports its result once, otherwise a frame notification fails the connection once with close code 1011
+    testStoppedPool(bool complete) {
+        RecordingController ctrl2(io_ctrl);
+        on_exit delete ctrl2;
+        EventLog log();
+        Socket client;
+        Socket server;
+        Counter done(1);
+        Queue done_callback();
+        *TestPollOperation op = createReceivingOperation(ctrl2, log, \client, \server, done, done_callback);
+
+        ctrl2.stop();
+        if (complete) {
+            op.onComplete(<SocketPollResultInfo>{"sock": server, "spop": op});
+            assertFalse(op.hasReceivedFrames(), "the remaining frame is dropped");
+            assertEq(0, done.getCount(), "the operation ends");
+            assertEq("done", done_callback.get(HangTimeout), "the done callback runs");
+            assertEq((Uh + " " + State,), ctrl2.getResults(), "the result is reported to the controller once");
+            op.onPollComplete();
+            assertEq(0, done_callback.size(), "the done callback runs once");
+            op = NOTHING;
+            assertEq(("notified", "operation destroyed"), log.get(), "no message is processed");
+            return;
+        }
+
+        op.onPollComplete();
+        assertFalse(op.hasReceivedFrames(), "the received frame is dropped");
+        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
+            "notified"), log.get(), "no message is processed; the failure of the connection is logged, and the "
+            "connection is woken");
+        # a later frame notification, whose drainer the pool rejects too, does not fail the connection again
+        op.onPollComplete();
+        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
+            "notified"), log.get(), "the connection is failed once");
+
+        string reason;
+        assertEq(1011, receiveServerClose(client, op, \reason), "the client receives the close code of the failure");
+        assertEq("the received messages could not be processed", reason, "the close reason says why");
+
+        op.onComplete(<SocketPollResultInfo>{"sock": server, "spop": op});
+        assertEq(0, done.getCount(), "the operation ends");
+        assertEq("done", done_callback.get(HangTimeout), "the done callback runs");
+        assertEq((Uh + " " + State,), ctrl2.getResults(), "the result is reported to the controller once");
+        assertEq(0, done_callback.size(), "the done callback runs once");
+        op = NOTHING;
+        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
+            "notified", "operation destroyed"), log.get(), "no message is processed");
+    }
+
+    #! A drainer whose dispatch context cannot be saved fails the connection (qore#7011); a frame notification once
+    #! the controller is deleted drops the frames, but does not fail the connection again: the failure is logged once,
+    #! and the peer receives one close frame (qore#8484)
+    testFailedOnceAcrossPaths() {
+        RecordingController ctrl2(io_ctrl);
+        on_exit delete ctrl2;
+        EventLog log();
+        Socket client;
+        Socket server;
+        Counter done(1);
+        Queue done_callback();
+        *TestPollOperation op = createReceivingOperation(ctrl2, log, \client, \server, done, done_callback);
+
+        while (target.saves.size()) {
+            target.saves.get();
+        }
+        target.fail_next_save = True;
+        op.onPollComplete();
+        ctrl2.sync(target);
+        assertEq("failed", target.saves.get(), "the save of the drainer's dispatch context fails");
+        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
+            "notified"), log.get(), "the drainer fails the connection");
+
+        delete ctrl2;
+        op.onPollComplete();
+        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
+            "notified"), log.get(), "the connection is not failed again");
+
+        string reason;
+        assertEq(1011, receiveServerClose(client, op, \reason), "the client receives the close code of the failure");
+        op.onComplete(<SocketPollResultInfo>{"sock": server, "spop": op});
+        assertEq(0, done.getCount(), "the operation ends");
+        assertEq("done", done_callback.get(HangTimeout), "the done callback runs");
+        assertEq(0, done_callback.size(), "the done callback runs once");
+        op = NOTHING;
+        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
+            "notified", "operation destroyed"), log.get(), "no message is processed");
     }
 
     #! Lets the operation read from the client until \a cond returns True

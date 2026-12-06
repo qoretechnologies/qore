@@ -504,6 +504,29 @@ constexpr size_t QORE_PARSE_STACK_MIN_RESERVE = 8 * 1024;
 */
 constexpr size_t QORE_PARSE_STACK_MIN_MARGIN = 88 * 1024;
 
+//! The largest stack that IR lowering keeps free above a thread's stack limit: its IR lowering stack reserve
+/** IR lowering recurses with the nesting of the code, and several of its frames are large, so each check leaves room
+    for a few levels of nesting.  A thread's IR lowering stack reserve depends on the stack that the thread can use (see
+    qore_ir_lowering_stack_reserve()); code nested more deeply than the thread's stack allows for lowering runs on the
+    AST tier, which checks the stack itself and raises \c STACK-LIMIT-EXCEEDED if it runs out
+*/
+constexpr size_t QORE_IR_LOWERING_STACK_RESERVE = 128 * 1024;
+
+//! The smallest IR lowering stack reserve of a thread
+/** More than twice the most stack that lowering and the IR optimization of the lowered function use between two of
+    their stack checks, including from the start of a lowering to its first check: measured (qore#8033, x86_64 Linux,
+    release and debug builds, code nested as deeply as the parser accepts) at most 7KB, after the walks of the code
+    that recursed without a check (the collection of the locals of the statements, the check whether an arithmetic
+    operand may be NOTHING, the walk of a string concatenation chain) became loops or check the stack; the stack guard
+    below the stack limit is still there as well
+*/
+constexpr size_t QORE_IR_LOWERING_STACK_MIN_RESERVE = 16 * 1024;
+
+//! The least additional stack with which a variant is lowered again after its lowering stopped for lack of stack
+/** See qore_ir_lowering_retry_budget()
+*/
+constexpr size_t QORE_IR_LOWERING_RETRY_MIN_BUDGET = 16 * 1024;
+
 //! The error code of the parse error raised for code that cannot be parsed within the stack of the parsing thread
 /** Distinct from the other parse errors, as it depends on the thread that parses the code and not on the code: a
     module that cannot be parsed for this reason is not a module that is unavailable, so the error of its load is
@@ -1727,6 +1750,40 @@ struct statvfs {
 };
 DLLLOCAL int statvfs(const char* path, struct statvfs* buf);
 DLLLOCAL int q_fstatvfs(const char* filepath, struct statvfs* buf);
+#endif
+
+#ifndef _Q_WINDOWS
+//! creates a pipe whose two ends are close-on-exec, so that no program that the process starts inherits them
+//! (qore#8641)
+/** A pipe end that a program started by another thread inherits stays open while that program runs: the reader of
+    the pipe then sees no end of the input until that unrelated program ends.  Where the running system has pipe2()
+    the flag is set atomically; elsewhere it is set with fcntl() right after pipe(), and a program that another thread
+    starts between the two calls still inherits the ends: such a system has no call that closes the window.  A child
+    that must get an end as a standard descriptor gets it with dup2(), which clears the flag on the copy.
+
+    On macOS, pipe2() exists from macOS 27 on; the configure check finds it in the SDK of the build host, so a library
+    built with such an SDK for a lower deployment target (CMAKE_OSX_DEPLOYMENT_TARGET or -mmacosx-version-min) links it
+    weakly and checks at run time that the system has it before calling it.
+
+    @param fds the descriptors of the pipe: [0] the end for reading, [1] the end for writing
+
+    @return 0 for OK, -1 for an error (errno is set, and no descriptor is left open)
+*/
+DLLLOCAL int q_pipe_cloexec(int fds[2]);
+
+#ifdef DEBUG
+//! when true, q_pipe_cloexec() creates pipes as on a system without pipe2() (debug builds, for tests; qore#8641)
+DLLLOCAL extern std::atomic<bool> qore_dbg_pipe2_fallback;
+#endif
+#endif
+
+//! the fopen() mode flag that makes the stream's descriptor close-on-exec atomically, where the C library has it
+//! (glibc, musl, FreeBSD: \c "e"), or an empty string; append it to the mode:
+//! <tt>fopen(path, "r" QORE_FOPEN_CLOEXEC)</tt> (qore#8641)
+#if defined(__linux__) || defined(__FreeBSD__)
+#define QORE_FOPEN_CLOEXEC "e"
+#else
+#define QORE_FOPEN_CLOEXEC ""
 #endif
 
 //! Helps dereference values outside of locks

@@ -23,6 +23,13 @@ public class QdbgScriptBase inherits QUnit::Test {
             "int total = add(2, 3);\n"                                       # 7
             "printf(\"total: %d %y\\n\", total, h);\n";                      # 8
 
+        #! a program for the jump command (qore#5566); the comments are the line numbers
+        const JumpProgram = "%modern\n"                                     # 1
+            "printf(\"a\\n\");\n"                                          # 2
+            "printf(\"b\\n\");\n"                                          # 3
+            "int m = 5;\n"                                                  # 4
+            "printf(\"c %d\\n\", m);\n";                                   # 5
+
         #! a program whose line 4 runs five times, with i from 0 to 4; the comments are the line numbers
         const LoopProgram = "%modern\n"                                     # 1
             "int total = 0;\n"                                              # 2
@@ -137,6 +144,7 @@ public class QdbgScriptBase inherits QUnit::Test {
         addPartCase(4, "quitting while a thread is stopped", \quitTest());
         addPartCase(4, "help and errors", \helpTest());
         addPartCase(4, "shortcuts as in other debuggers", \shortcutTest());
+        addPartCase(4, "moving a stopped thread to another statement", \jumpTest());
         addPartCase(4, "threads that start, pause and end", \threadStartTest());
         addPartCase(4, "frames, breakpoints and ending the program as in other debuggers", \frameKillTest());
         addPartCase(3, "files of commands: the init file, -x and script", \commandFileTest());
@@ -771,6 +779,28 @@ public class QdbgScriptBase inherits QUnit::Test {
         # the shortcuts are listed with the commands
         res = runQdbg(Program, ("help", "quit"));
         assertInOrder(res.out, ("continue (c) ", "finish ", "locals ", "next (n) ", "print ", "step (s) "));
+    }
+
+    #! the jump command: a forward jump over a declaration is refused, a jump to the declaration skips line 3
+    jumpTest() {
+        hash<auto> res = runQdbg(JumpProgram, (
+            "break create target.q 3",
+            "c",
+            "jump targets 5",
+            "jump 5",
+            "jump 4",
+            "c",
+            "quit",
+        ));
+        assertEq(0, res.rc);
+        assertInOrder(res.out, (
+            "Paused at breakpoint 1 at ", "target.q:3",
+            "line 5", "refused: a forward jump over the declaration of a local variable is not supported",
+            "cannot jump to line 5: a forward jump over the declaration of a local variable is not supported",
+            "the thread continues at statement #",
+            "c 5",
+        ));
+        assertFalse(res.out =~ /^b$/m, "line 3 did not run");
     }
 
     #! writes a file of commands and returns its path

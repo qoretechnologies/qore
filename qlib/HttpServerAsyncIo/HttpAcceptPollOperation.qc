@@ -73,7 +73,10 @@ public class HttpAcceptPollOperation inherits HttpAcceptPollOperationBase {
     }
 
     #! Creates the poll operation
-    /** @param listener the server socket to accept connections from (Socket or any subclass like HttpListener)
+    /** @param listener the server socket to accept connections from (Socket or any subclass like HttpListener); the
+        type is nullable so that the async I/O controller can pass the socket of its accept operation, which is
+        nullable as a socket that was deleted is no value for its class type (qore#7760), without the cost of a
+        runtime argument check per accept; a socket with no value raises \c HTTP-ACCEPT-POLL-ERROR
         @param ssl if True, perform SSL handshake after accept
         @param cert SSL certificate (SSLCertificate object or PEM/DER data, required if ssl is True)
         @param key SSL private key (SSLPrivateKey object or PEM/DER data, required if ssl is True)
@@ -85,15 +88,16 @@ public class HttpAcceptPollOperation inherits HttpAcceptPollOperationBase {
                must complete the handshake using Socket::upgradeServerToSSL() poll operation before
                proceeding with HTTP communication. This allows the EventLoop to handle the SSL handshake
                with proper socket monitoring.
+
+        @throw HTTP-ACCEPT-POLL-ERROR \a listener has no value (it was deleted, for example)
     */
-    constructor(Qore::Socket listener, bool ssl = False, *union<SSLCertificate, string, binary> cert = NOTHING,
+    constructor(*Qore::Socket listener, bool ssl = False, *union<SSLCertificate, string, binary> cert = NOTHING,
             *union<SSLPrivateKey, string, binary> key = NOTHING, int ssl_verify_flags = SSL_VERIFY_NONE,
             bool ssl_accept_all_certs = True, string http_version = "auto", bool do_ssl_handshake = True)
             : HttpAcceptPollOperationBase(listener,
                 HttpAcceptPollOperation::startAcceptWithAlpn(listener, ssl, http_version),
                 ssl, HttpAcceptPollOperation::ensureCert(cert), HttpAcceptPollOperation::ensureKey(key),
                 ssl_verify_flags, ssl_accept_all_certs, http_version, do_ssl_handshake) {
-        @assert(listener, "listener socket cannot be null");
         @assert(!ssl || (cert && key), "SSL mode requires certificate and key");
         # Store cert/key for onComplete callback (which needs them for handleAcceptResult)
         self.cert = cert;
@@ -105,12 +109,17 @@ public class HttpAcceptPollOperation inherits HttpAcceptPollOperationBase {
         accept negotiates the correct protocol.  This static helper ensures the
         ALPN call happens before the accept op is created.
 
-        @param listener the server socket
+        @param listener the server socket; one with no value raises \c HTTP-ACCEPT-POLL-ERROR
         @param ssl if True, configure ALPN protocols
         @param http_version HTTP version mode
         @return the SocketPollOperation from listener.startPollAccept()
+
+        @throw HTTP-ACCEPT-POLL-ERROR \a listener has no value
     */
-    private static AbstractPollOperation startAcceptWithAlpn(Socket listener, bool ssl, string http_version) {
+    private static AbstractPollOperation startAcceptWithAlpn(*Socket listener, bool ssl, string http_version) {
+        if (!listener) {
+            throw "HTTP-ACCEPT-POLL-ERROR", "the listener socket has no value; it may have been deleted";
+        }
         if (ssl) {
             list<string> alpn;
             if (http_version == "auto") {
@@ -159,15 +168,17 @@ public class HttpAcceptPollOperation inherits HttpAcceptPollOperationBase {
 
     #! Sets the completion context so that onComplete() can dispatch the result
     /** @param controller the async I/O controller
-        @param listener the server listener socket
-        @param target the async target
+        @param listener the server listener socket; nullable, as the socket that the controller passes is (see
+        HttpAsyncSocketIoController::handleAcceptResult())
+        @param target the async target; a target that was deleted is no value (qore#7760), and the controller refuses
+        the connection that the operation accepts (qore#8011)
         @param http_version the HTTP version string
         @param owner the owner identifier
         @param registration the registration of the listener that submits the operation, which the result is handled
         for: a listener that was removed and added again has another one; \c 0 for the current registration
     */
-    nothing setCompletionContext(HttpAsyncSocketIoController controller, Socket listener,
-            HttpAsyncTarget target, string http_version, string owner, int registration = 0) {
+    nothing setCompletionContext(HttpAsyncSocketIoController controller, *Socket listener,
+            *HttpAsyncTarget target, string http_version, string owner, int registration = 0) {
         # The controller owns this operation for as long as the connection is registered, and
         # removes it on close, so this back-reference can never hold a collectable cycle: while
         # the controller is reachable, everything it registers is reachable with it.  A scan

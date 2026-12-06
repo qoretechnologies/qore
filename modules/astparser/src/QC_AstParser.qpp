@@ -42,7 +42,7 @@
 
     @since %Qore 0.8.13
  */
-qclass AstParser [arg=AstParserHolder* aph; ns=astparser; flags=final];
+qclass AstParser [arg=AstParserHolder* aph; ns=astparser; flags=final,noQoreValues];
 
 //! Creates the AstParser.
 /**

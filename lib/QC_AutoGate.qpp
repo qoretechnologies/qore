@@ -58,7 +58,7 @@ sub check_error(bool error) {
 
     @note This class is not available with the @ref PO_NO_THREAD_CLASSES parse option.
  */
-qclass AutoGate [dom=THREAD_CLASS; arg=QoreAutoGate* ag; ns=Qore::Thread];
+qclass AutoGate [dom=THREAD_CLASS; arg=QoreAutoGate* ag; ns=Qore::Thread; flags=noQoreValues];
 
 //! Creates the AutoGate object based on the Gate argument passed and immediately calls Gate::enter()
 /** @param gate the @ref Qore::Thread::Gate "Gate" object to enter for the lifetime of the AutoGate object

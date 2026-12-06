@@ -1,8 +1,8 @@
 # Freeing retired derived types and the declarations they name
 
 Issue: [#6419](https://github.com/qoretechnologies/qore/issues/6419).  Steps (a) (design), (b) (type parameter types),
-1a (epochs) and 1b/1c (freeing declarations, quiescent waits) are implemented; see "Stages 1b and 1c: what was built"
-for what differs from the proposal below.  Related: #5790 (declaration retirement), #5765 (generic caches), #6421
+1a (epochs), 1b/1c (freeing declarations, quiescent waits) and stage 2 (freeing mortal derived types) are implemented;
+see "Stages 1b and 1c: what was built" and "Stage 2: what was built" for what differs from the proposal below.  Related: #5790 (declaration retirement), #5765 (generic caches), #6421
 (guard profile type identity).
 
 File and line references are to develop 4706551f7c.
@@ -115,7 +115,7 @@ still be reading the pointer once the holder has dropped it.
 
 | Holder | File | Kind | Key | X-Pgm | Release / quiescence |
 |---|---|---|---|---|---|
-| type pointers compiled into JIT machine code as immediates (`getTypeInfoPointerArg()` plus direct casts; also `QoreTypeParamInstantiation*`) | `lib/QoreIRToLLVM.cpp:1529-1536` (about 13 callers), 9517, 19891, 19932, 20353, 20402, 23336, 23363, 23837, 24013, 24221, 27466, 33142, 33168, 33978, 34104, 36593, 37371; instantiations 22680, 22710, 26596, 26621, 27470, 27885, 28800 | C, D (including derived types created at codegen by `specializeType()`) | - | yes (specializations, importers, `deps`) | a `CodeUnit` is freed by `QoreJIT::releaseCodeOwner()` (Program teardown, `lib/QoreProgram.cpp:3752`; last specialization reference, `Function.cpp:7662`); units with no owner (AOT IR without a Program), OOM-recorded units, and units another unit links to (`deps`) can live for the process; old code survives drop/recompile until the owner is released.  **Cannot be evicted: an immediate cannot be patched.** |
+| type pointers compiled into JIT machine code as immediates (`getTypeInfoPointerArg()` plus direct casts; also `QoreTypeParamInstantiation*`) | `lib/QoreIRToLLVM.cpp:1529-1536` (about 13 callers), 9517, 19891, 19932, 20353, 20402, 23336, 23363, 23837, 24013, 24221, 27466, 33142, 33168, 33978, 34104, 36593, 37371; instantiations 22680, 22710, 26596, 26621, 27470, 27885, 28800 | C, D (including derived types created at codegen by `specializeType()`) | - | yes (specializations, importers, `deps`) | a `CodeUnit` is freed by `QoreJIT::releaseCodeOwner()` (Program teardown, `lib/QoreProgram.cpp:3752`; last specialization reference, `Function.cpp:7662`); units with no owner (AOT IR without a Program), units whose record failed for lack of memory (kept with their types in `QoreJIT::kept_units` until the JIT is released), and units another unit links to (`deps`) can live for the process; old code survives drop/recompile until the owner is released.  **Cannot be evicted: an immediate cannot be patched.** |
 | `QoreAOTContext::type_path_cache` (receiver to resolved type), `hashdecl_path_cache` | `include/qore/intern/QoreAOT.h:199-208,443,455-459`; `lib/JITRuntime.cpp:5948-6050` | C, D | addr + base-class serial for a parameterized class receiver (`JITRuntime.cpp:5320-5364`) | yes | the variant's `cached_aot_ctx`; **relies on parameterized class types never being freed** (comment at 5326) |
 | per-thread front caches for type and hashdecl paths | `JITRuntime.cpp:5444-5453,5978-5995` | C, D | addr, guarded by generation and `qore_get_method_dispatch_epoch()` | yes | invalid after an epoch bump; nothing bumps it when a derived type is freed |
 | per-thread instanceof cache (path address, Program id) to type | `JITRuntime.cpp:7457-7488` | C, D | path + Program id | no | **relies on "the global registries of complex types, which are not freed"** (comment at 7425) |
@@ -137,7 +137,7 @@ still be reading the pointer once the holder has dropped it.
 | parse-time AST nodes (`FunctionCallNode` type args and instantiations, `QoreParseListNode`/`QoreParseHashNode` types, operator nodes, `TryStatement`, `NewComplexTypeNode`, ...) | `FunctionCallNode.h:52-57,378,916-917` etc. | C, D | - | the Program's parse tree; some are read at run time by any thread running the Program |
 | thread state: `ThreadData::current_receiver_type_info`, `returnTypeInfo`, `implicit_arg*_type_info`, `thread_local runtime_type_param_instantiation`, `RuntimeConfig::return_type_info`, saved copies in context helpers; `CodeEvaluationHelper` per frame; `LValueHelper` / `lvinfo` | `lib/thread.cpp:740,901-909,2239-2240`; `lib/Function.cpp:127`; `Function.h:1185-1213`; `Variable.h:1114,1750` | C, D | - | the current frame or call: quiescent when the thread leaves the call (or Qore code) |
 | background thread start parameters `BGThreadParams::type_param_inst`, `receiver_type_info` | `lib/thread.cpp:2281-2283` | C, D | - | copied from the starting thread; read by the new thread at its start |
-| generic caches: `specialized_ir_cache` (above), `typed_hash_decl_private::parameterized_hashdecl_cache` | `typed_hash_decl_private.h:889-945`; evicted `lib/TypedHashDecl.cpp:440` | C, D | addr+serial (0 for D) | registered and evicted; the evicted entry is released after the locks (`qore_generic_cache_release_list_t`) |
+| generic caches: `specialized_ir_cache` (above), `typed_hash_decl_private::parameterized_hashdecl_cache` | `typed_hash_decl_private.h:889-945`; evicted `lib/TypedHashDecl.cpp:440` | C, D | addr+serial (0 for D) | registered and evicted: by the purge of a destroyed or retired declaration for the types that it destroys or retires, and for the mortal derived types built on it when it is retired (`qore_type_owner_released()`), not when they are freed, as a thread that stays in Qore code holds the free back; an entry made later for a retired mortal type is evicted when the type is freed with its group or handed to stage 1 (`qore_free_derived_type_groups()`); the evicted entry is released after the locks (`qore_generic_cache_release_list_t`) |
 | bookkeeping: `derived_type_keys`, `type_param_owner_keys`, `QoreGenericCacheRegistry::by_type` / `by_cache` | `lib/QoreTypeInfo.cpp:611,618,813-815` | C, D | addr | cleaned by the purge; registry entries for a freed derived type must be removed before its address can be reused |
 | the derived-type caches themselves | `lib/QoreTypeInfo.cpp:500-605` | D | addr of the types they are built on | the purge removes the entries; with freeing, a new type with an old address must not find a stale entry (it cannot: the entries are removed when retired) |
 
@@ -642,6 +642,139 @@ compiler's inlining in the unity chunks (see above).
   derived types that name user declarations).
 - The three stack-limit tests of `qore/threads` (`frame-check-stack`, `parse-stack-boundary`, `small-thread-stack`)
   overflow their deliberately small stacks under ThreadSanitizer's larger frames; there is no TSan report.
+
+## Stage 2: what was built
+
+### Mortal derived types
+
+A derived type is **mortal** when its base set is not empty: the user declarations (classes, hashdecls, enums) that
+it is built on, directly or through the derived types it is made of, of Programs that can be deleted before library
+cleanup (made with `Program::constructor()`, not module Programs).  The base set is computed when the type is made,
+as the union of the base sets of its components (`qore_set_derived_type_base_owners()`), so no type is walked.  Every
+other derived type (`list<int>`, a type built on a builtin or module declaration) is immortal as before, and costs only
+a predictable branch on its holders' paths.
+
+- A mortal type is linked into a derived list of each of its bases (one link per base, allocated with the type, so
+  linking never fails half way) and gets a nonzero identity serial from the never-reused counter, so the (address,
+  serial) keys of the caches never match a type made at a reused address.
+- A class's or hashdecl's own type parameter types are mortal with the declaration as their only base; the type
+  parameter types of a signature stay immortal.
+- A type built on a type whose base set is not known (an AOT placeholder whose resolved type is not known yet) or on
+  an immortal type is immortal, and so are the mortal types it is built on.
+- Declarations copied into a Program while it is constructed (the root namespace copy of a child Program) are not
+  read as deletable: the Program's state that says so is not set yet (`QoreTypeOwnerProgramCopyScope`).
+
+### References
+
+A mortal type has a count of the holders that outlive their Program, in shards, and an immortal flag.
+
+- A shard has two counters, of the references taken and released in it, which are only incremented and cannot wrap:
+  the count is the difference of their sums over the shards, and a scan that finds every counter unchanged knows that
+  the count did not change, also if it went to zero and back.
+- A thread takes and releases its references in its own shard (assigned round robin when it first counts, 8 shards),
+  so threads that make and free containers of the same type do not write the same cache line: a reference is one
+  atomic increment, as with a single word.  A reference taken in one thread can be released in another one.
+- The shards are in an arena of 32 KiB chunks: row i of a chunk holds shard i of 256 types, so a type takes 128 bytes
+  and the shards of different threads are in different cache lines.  A type takes its entry under the type lock when
+  it is made mortal and returns it when it is freed; a type freed at library cleanup does not, and the chunks are kept
+  until the process exits.
+
+- Holders: the type of a typed list, hash, object or reference, typedefs, variables, constants and the other
+  `QoreTypeRefSlot` holders; `QoreTypeRefSet` holders: the types that a Program's parse made (released when the Program
+  is deleted), the types that a declaration's member initializers were parsed with, the types of a signature
+  (`AbstractFunctionSignature::type_refs`, released when its declaration is retired, so that a closure that outlives
+  its Program keeps them) and the types that a JIT code unit embeds (released when the unit is freed).
+- Members and the other parts of a declaration hold their types without a count: they are freed with the declarations
+  of the same group, before the types.
+- A type made immortal keeps the mortal types that it is built on and the types that it caches for lock-free reads (its
+  or-nothing list type and its reference type); a type cached later in an immortal type is made immortal when it is
+  stored, under the type lock (`qore_make_derived_type_immortal()`, `qore_set_or_nothing_list_type_cache()`).
+- The release of a reference reads the type before the count is decremented: once it is 0, another thread can free the
+  type, and the releasing thread may have no published epoch (thread-local cleanup, a foreign thread).
+
+### Freeing a group
+
+A retired declaration with derived types and its derived list form a group.  The scans of retired declarations free a
+group in two phases, normally in different scans (`qore_free_derived_type_groups()`); the scans run where a thread
+leaves Qore code at its outermost exit and where it leaves a quiescent wait (socket I/O, `Queue::get()`, ...), so
+long-lived threads that wait free the groups as well:
+
+1. A scan takes a snapshot of each group that became ready (retired, released by everything but its derived types)
+   and whose types have no count: the link generation of the declaration and the counters of the shards of its
+   types.  A release of a reference to a retired type makes the next scan examine the groups again.  The
+   snapshots are made in locals under the type lock; then, with nothing left to allocate, the scan bumps the method
+   dispatch and free epochs once in the group's lifetime (only after that is the group marked as bumped, so an
+   allocation failure leaves the bump to a later scan), then the retire epoch, which the snapshot records, and keeps
+   the snapshot with the declaration (`QoreTypeOwner::type_owner_derived_snap`).  An immortal type found in a group is
+   handed to the stage 1 orphaning: it is unlinked from its bases and recorded as a retired derived type (once), and
+   kept until library cleanup.
+2. A scan in which every thread in Qore code has published the snapshot's epoch or a later one (the same scan when no
+   thread is in Qore code) frees the group if its snapshot is unchanged.  Scans run in several threads at once: a
+   scan reads the retire epoch before it reads the epochs of the threads, and frees only the snapshots whose epoch is
+   at or below it, as a snapshot that another scan took later can be newer than a thread that entered Qore code after
+   the epochs were read.  An unchanged snapshot is freed: its types are removed from every cache and
+   unlinked, the declarations are freed first, and then each type once (a type built on two declarations is in both
+   groups).  A group whose snapshot changed, or whose snapshot is older than `QORE_DERIVED_GROUP_MAX_WINDOW` (the
+   counters cannot wrap in any case), gets a new snapshot from a later scan.
+
+A thread that runs Qore code all the time and never waits holds back the free of the groups retired since it last
+entered or waited.
+
+A C++ embedder that deletes its `QoreProgram` objects directly, without `Program::constructor()`, makes no mortal types:
+its derived types are kept until library cleanup as before.
+
+A lookup that returns a retired mortal type from a cache marks its group as touched, so a free decided before the
+lookup restarts.  A type made on a retired base is retired from its creation.
+
+### Debug hooks
+
+`dbg_type_retirement_info()` reports the freed and live mortal derived types besides the stage 1 counts;
+`dbg_type_retirement_free()` frees what can be freed with the calling thread quiescent;
+`dbg_type_retention_breakdown()` counts the kept items by kind; `dbg_make_type_immortal()` makes the type of a value
+immortal (and the mortal types it is built on), for the tests of the stage 1 paths that stage 2 bypasses for mortal
+types.  Debug builds only: `dbg_type_mortality()` reports the mortality of a type, of the types it is built on and of
+the types it caches; `dbg_type_retirement_fail_alloc()` makes a snapshot fail with an allocation error;
+`dbg_hold_derived_deref()`, `dbg_wait_derived_deref_held()` and `dbg_release_derived_deref()` hold a thread without
+an epoch after it released a reference to a retired type (`dbg_hold_derived_deref_in_code()` holds it in Qore code
+with its epoch), and `dbg_type_retirement_info()` then also reports the reads of the type after it was freed
+(`reads after free`); `dbg_hold_type_scan()`, `dbg_wait_type_scan_held()` and `dbg_release_type_scan()` hold a scan
+after it read the epochs of the threads, for the tests of concurrent scans.
+
+### Measured
+
+Debug build RSS growth per Program generation of a Program with a generic class, a generic hashdecl, a class whose
+members and methods name itself and their values (`examples/test/qore/classes/mortal-derived-types.qtest` covers the
+same cases with the debug counters):
+
+|Head|growth per generation|kept derived types per generation|
+|---|---|---|
+|before mortal type parameter types|0.77 KiB|one type parameter type per generic declaration|
+|stage 2|0.02 KiB (noise)|none|
+
+Contention of the reference counts (`mtbench.q`: each thread makes and releases values of the same mortal derived
+type in a loop; Release, GCC 15.2, 5 interleaved rounds on a 16-core host under load, nanoseconds per iteration and
+thread):
+
+|Head|1 thread|8 threads|
+|---|---|---|
+|before stage 2|651|1643|
+|8 shards per type (`QORE_TYPE_REF_SHARDS`)|638|1620|
+
+Callgrind instructions per iteration of the sharded counts (`rows.sh`, the minimum of 5 allocation layouts), against
+the head before stage 2, which has no counting at all (not against the shared count word of the first stage 2 head):
+the standard rows are at most +167 (`mmse` in ast; `mi` and `ms` +132 in ir), most of them within 20; the rows of
+`bench-mortal.q`, which make and release values of mortal derived types, are at most +397 (`ml`: ast +397, ir +147,
+jit +209); the rows of `bench-gen.q` are at most +55 (`gh` in ir).
+
+Releases of a retired type (its Program deleted) cost no more than those of a live one.  In a bench where every thread
+copies one shared list of a retired `list<Foo>`, 8 threads were about 10% slower than the head before stage 2, but
+`perf c2c` attributes 98% of the cross-core cache line transfers to the reference count of the shared list itself,
+which every copy takes and releases, and none to a type, its counters or `qore_type_retirement_pending`; the scan
+(`qore_type_retirement_free()`) does not run in the loop, which neither waits nor leaves Qore code, and
+`qore_deref_derived_type()` takes 0.3% of the cycles.  The contention on the shared list depends on the timing of the
+loop, which is shorter with the sharded counts (762 against 815 ns per iteration with 1 thread).  With a list of the
+retired type per thread, so that only the type is shared, 8 threads take 1863 ns per iteration against 1950 ns before
+stage 2 (5 interleaved rounds on a loaded host), and `perf c2c` finds no shared line of the type.
 
 ## Costs (estimates, to be measured)
 

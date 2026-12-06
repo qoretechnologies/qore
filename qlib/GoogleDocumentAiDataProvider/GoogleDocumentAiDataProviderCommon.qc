@@ -78,6 +78,16 @@ public class GoogleDocumentAiDataProviderCommon inherits DataProvider::AbstractD
                     NOTHING, {DTT_ClientOnly: True}),
                 "desc": "The Google Document AI REST client object to use",
             },
+            "restclient_options": <DataProviderOptionInfo>{
+                "display_name": "REST client options",
+                "short_desc": "The options to use when creating a REST client",
+                "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
+                    DTT_ClientOnly: True,
+                }),
+                "desc": "Options to the `GoogleDocumentAiRestClientIo` constructor, such as the trust options "
+                    "`ssl_ca_file`, `ssl_ca_path` or `ssl_trust_store` for a server or token endpoint with a "
+                    "certificate of a private CA; only used if a client object is created for a call",
+            },
         };
 
         const Scopes = ("https://www.googleapis.com/auth/cloud-platform",);
@@ -126,8 +136,9 @@ public class GoogleDocumentAiDataProviderCommon inherits DataProvider::AbstractD
                     + copts{"gcp_sa_json_path", "gcp_quota_project_id"});
             }
         } else {
-            rest = new GoogleDocumentAiRestClientIo(copts{"url", "gcp_sa_json_path", "gcp_quota_project_id"}
-                + {"gcp_region": region});
+            # the options of the provider take precedence over those of the client
+            rest = new GoogleDocumentAiRestClientIo((copts.restclient_options ?? {})
+                + copts{"url", "gcp_sa_json_path", "gcp_quota_project_id"} + {"gcp_region": region});
         }
         GoogleDocumentAiRestClientBase::normalizeEndpoint(rest.getUrl(), region);
     }

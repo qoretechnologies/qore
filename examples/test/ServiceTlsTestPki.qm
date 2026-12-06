@@ -1,0 +1,412 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# @file ServiceTlsTestPki.qm disposable TLS PKI and TLS endpoints for the tests of TLS peer verification
+
+/*  ServiceTlsTestPki.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%requires Util
+%requires Mime
+%requires json
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires ./TestCertificates.qm
+
+module ServiceTlsTestPki {
+    version = "1.0";
+    desc = "disposable TLS PKI and TLS endpoints for the tests of TLS peer verification";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+/** A test creates a disposable CA with two server certificates signed by it, with the openssl executable:
+    - \c localhost: for \c DNS:localhost and \c IP:127.0.0.1
+    - \c other: for \c DNS:other.invalid only (a trusted certificate for another host name)
+
+    The fixed self-signed certificate of @ref TestCertificates is the certificate of an unknown issuer.
+
+    The certificates are created with @ref Qore::system() "system()", so that no binary module is needed; when the
+    openssl executable is not available, @ref ServiceTlsTestPki::ServiceTlsPki::unavailable() returns the reason, and
+    the test skips its TLS cases.
+*/
+public namespace ServiceTlsTestPki {
+#! The OpenSSL verification error of a certificate whose issuer is not trusted: a self-signed certificate
+public const TlsVerifySelfSigned = 18;
+
+#! The OpenSSL verification error of a certificate that does not match the host name
+public const TlsVerifyHostMismatch = 62;
+
+#! A disposable CA and server certificates
+public class ServiceTlsPki {
+    public {
+        #! The directory of the files
+        string dir;
+        #! The CA certificate file (PEM)
+        string ca_file;
+        #! A directory with the CA certificate under its subject hash name (for \c ssl_ca_path)
+        string ca_path;
+        #! The CA certificate (PEM)
+        string ca_pem;
+        #! The certificate for \c localhost and \c 127.0.0.1 (PEM)
+        string localhost_cert;
+        #! The key of @ref localhost_cert (PEM)
+        string localhost_key;
+        #! The certificate for \c other.invalid (PEM)
+        string other_cert;
+        #! The key of @ref other_cert (PEM)
+        string other_key;
+        #! An RSA private key in PEM format, for JWT signing
+        string rsa_key;
+    }
+
+    #! Returns why no PKI can be created, or @ref nothing if it can
+    static *string unavailable() {
+        if (system("command -v openssl >/dev/null 2>&1")) {
+            return "the openssl executable is required to create the disposable TLS certificates";
+        }
+    }
+
+    #! Creates the CA and the certificates in the given directory
+    /** @param dir a directory of the test's own (ex: from @ref Util::make_tmp_dir() "make_tmp_dir()")
+    */
+    constructor(string dir) {
+        self.dir = dir;
+        writeFile("ca.cnf", "[req]\ndistinguished_name = dn\nx509_extensions = v3_ca\nprompt = no\n"
+            "[dn]\nCN = Qore Service TLS Test CA\n"
+            "[v3_ca]\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign,cRLSign\n"
+            "subjectKeyIdentifier = hash\n");
+        run(sprintf("openssl req -config %s -new -x509 -newkey rsa:2048 -nodes -keyout %s -out %s -days 2",
+            q("ca.cnf"), q("ca.key"), q("ca.pem")));
+        leaf("localhost", "DNS:localhost,IP:127.0.0.1", 1);
+        leaf("other", "DNS:other.invalid", 2);
+
+        ca_file = dir + "/ca.pem";
+        ca_pem = ReadOnlyFile::readTextFile(ca_file);
+        localhost_cert = ReadOnlyFile::readTextFile(dir + "/localhost.pem");
+        localhost_key = ReadOnlyFile::readTextFile(dir + "/localhost.key");
+        other_cert = ReadOnlyFile::readTextFile(dir + "/other.pem");
+        other_key = ReadOnlyFile::readTextFile(dir + "/other.key");
+        rsa_key = ReadOnlyFile::readTextFile(dir + "/ca.key");
+
+        # the CA directory: the certificate under its subject hash name, as OpenSSL looks it up
+        ca_path = dir + "/cadir";
+        mkdir(ca_path, 0700);
+        string hash = trim(backquote(sprintf("openssl x509 -hash -noout -in %s", q("ca.pem"))));
+        if (hash !~ /^[0-9a-f]{8}$/) {
+            throw "TEST-CERTIFICATE-ERROR", sprintf("cannot read the subject hash of the CA certificate: %y", hash);
+        }
+        File f();
+        f.open2(ca_path + "/" + hash + ".0", O_CREAT | O_EXCL | O_WRONLY, 0600);
+        f.write(ca_pem);
+        f.close();
+    }
+
+    #! Returns a trust store with the CA certificate
+    SSLTrustStore trustStore() {
+        return SSLTrustStore::fromFile(ca_file);
+    }
+
+    #! Creates a server certificate signed by the CA
+    private leaf(string name, string san, int serial) {
+        writeFile(name + ".cnf", sprintf("[req]\ndistinguished_name = dn\nprompt = no\n[dn]\nCN = %s\n",
+            name == "localhost" ? "localhost" : "other.invalid"));
+        writeFile(name + ".ext", sprintf("[v3_leaf]\nbasicConstraints = critical,CA:FALSE\n"
+            "keyUsage = critical,digitalSignature,keyEncipherment\nextendedKeyUsage = serverAuth\n"
+            "subjectAltName = %s\n", san));
+        run(sprintf("openssl req -config %s -new -newkey rsa:2048 -nodes -keyout %s -out %s", q(name + ".cnf"),
+            q(name + ".key"), q(name + ".csr")));
+        run(sprintf("openssl x509 -req -in %s -CA %s -CAkey %s -set_serial %d -out %s -days 2 -extfile %s "
+            "-extensions v3_leaf", q(name + ".csr"), q("ca.pem"), q("ca.key"), serial, q(name + ".pem"),
+            q(name + ".ext")));
+    }
+
+    #! Writes a file of the PKI's directory
+    private writeFile(string name, string text) {
+        File f();
+        f.open2(dir + "/" + name, O_CREAT | O_EXCL | O_WRONLY, 0600);
+        f.write(text);
+        f.close();
+    }
+
+    #! Returns the quoted path of a file of the PKI's directory
+    private string q(string name) {
+        return "'" + replace(dir + "/" + name, "'", "'\\''") + "'";
+    }
+
+    #! Runs an openssl command
+    private static run(string cmd) {
+        int rc = system(cmd + " >/dev/null 2>&1");
+        if (rc) {
+            throw "TEST-CERTIFICATE-ERROR", sprintf("%s: exit code %d", cmd, rc);
+        }
+    }
+}
+
+#! Adds TLS listeners on both loopback addresses with the same port, and returns the port
+/** A TLS endpoint is reached by the name \c localhost, which the certificates are issued for; the name can resolve to
+    \c ::1 first, so the endpoint listens on \c ::1 and on \c 127.0.0.1 with the same port, and a client cannot reach
+    a server of a test running beside it on \c ::1 (qore#7469).  Without IPv6 on the loopback interface, it listens on
+    \c 127.0.0.1 only.
+
+    @param server the server
+    @param opts the listener options other than the address (ex: \c cert and \c key)
+    @return the port of the listeners
+*/
+public int sub add_loopback_listeners(HttpServer server, hash<auto> opts) {
+    for (int attempt = 1; ; ++attempt) {
+        hash<auto> v6;
+        try {
+            hash<HttpListenerOptionInfo> listener = cast<hash<HttpListenerOptionInfo>>(opts + {"service": 0});
+            listener.node = "::1";
+            v6 = server.addListener(listener);
+        } catch (hash<ExceptionInfo> ex) {
+            if (loopback_ipv6_unavailable(ex)) {
+                # without IPv6 on the loopback interface, no server can listen on ::1
+                return add_ipv4_loopback_listener(server, opts);
+            }
+            if (!loopback_address_in_use(ex) || attempt == 20) {
+                rethrow;
+            }
+            continue;
+        }
+        try {
+            hash<HttpListenerOptionInfo> listener = cast<hash<HttpListenerOptionInfo>>(opts + {"service": v6.port});
+            listener.node = "127.0.0.1";
+            server.addListener(listener);
+            return v6.port;
+        } catch (hash<ExceptionInfo> ex) {
+            server.stopListenerID(v6.id);
+            # the port number is in use on 127.0.0.1, for TCP or for the UDP of HTTP/3: another one is tried
+            if (!loopback_address_in_use(ex) || attempt == 20) {
+                rethrow;
+            }
+        }
+    }
+}
+
+#! Adds a listener on 127.0.0.1 only, on a port that the system picks
+int sub add_ipv4_loopback_listener(HttpServer server, hash<auto> opts) {
+    for (int attempt = 1; ; ++attempt) {
+        try {
+            hash<HttpListenerOptionInfo> listener = cast<hash<HttpListenerOptionInfo>>(opts + {"service": 0});
+            listener.node = "127.0.0.1";
+            return server.addListener(listener).port;
+        } catch (hash<ExceptionInfo> ex) {
+            if (!loopback_address_in_use(ex) || attempt == 20) {
+                rethrow;
+            }
+        }
+    }
+}
+
+#! Returns the system error number of a bind failure, if the exception gives one
+*int sub loopback_bind_errno(hash<ExceptionInfo> ex) {
+    if (ex.arg.typeCode() == NT_INT) {
+        return ex.arg;
+    }
+    # HTTPSERVER-H3-BIND-ERROR gives the failures of its binds, each with its error number
+    if (ex.arg.typeCode() == NT_HASH && ex.arg.attempts.typeCode() == NT_LIST && ex.arg.attempts) {
+        *list<string> m = (ex.arg.attempts.last() =~ x/\(errno ([0-9]+)\)/);
+        if (m) {
+            return m[0].toInt();
+        }
+    }
+    *list<string> m = (ex.desc =~ x/\(errno ([0-9]+)\)/);
+    if (m) {
+        return m[0].toInt();
+    }
+}
+
+#! Returns True if a bind failed because the address and port are in use, for TCP or for the UDP of HTTP/3
+bool sub loopback_address_in_use(hash<ExceptionInfo> ex) {
+    if (ex.err != "SOCKET-BIND-ERROR" && ex.err != "HTTPSERVER-H3-BIND-ERROR") {
+        return False;
+    }
+    *int err = loopback_bind_errno(ex);
+    if (exists err) {
+        return err == EADDRINUSE;
+    }
+    return ex.desc =~ /address already in use/i;
+}
+
+#! Returns True if a bind on ::1 failed because the system has no IPv6 loopback address or no IPv6 support
+bool sub loopback_ipv6_unavailable(hash<ExceptionInfo> ex) {
+    *int err = loopback_bind_errno(ex);
+    if (exists err) {
+        return inlist(err, (EAFNOSUPPORT, EPROTONOSUPPORT, EADDRNOTAVAIL));
+    }
+    # the address cannot be resolved or used at all
+    return ex.err =~ /ADDRINFO/
+        || ex.desc =~ /(address family not supported|can.t assign requested address|cannot assign requested address)/i;
+}
+
+#! A local TLS endpoint that counts its requests and answers them
+/** The kinds of endpoint:
+    - \c "trusted": a certificate of the CA for \c localhost and \c 127.0.0.1
+    - \c "other": a certificate of the CA for \c other.invalid only
+    - \c "unknown": the self-signed certificate of @ref TestCertificates (an unknown issuer)
+    - \c "plain": no TLS (\c http://127.0.0.1:port), for helper endpoints such as token endpoints
+*/
+public class TlsTestEndpoint inherits AbstractHttpRequestHandler {
+    public {
+        #! The kind of endpoint
+        string kind;
+        #! The port of the listeners (on \c 127.0.0.1, and on \c ::1 for a TLS endpoint where available)
+        int port;
+        #! The URL of the endpoint (\c https://localhost:port, or \c http://127.0.0.1:port for \c "plain")
+        string url;
+    }
+
+    private {
+        HttpServer server;
+        Counter requests();
+        int hits = 0;
+        Mutex m();
+        *code responder;
+        list<hash<auto>> log = ();
+    }
+
+    #! Starts the endpoint
+    /** @param kind \c "trusted", \c "other", \c "unknown" or \c "plain"
+        @param pki the PKI of the test
+        @param responder an optional closure that returns the response: it is called with the path, the headers
+        and the body of the request, and returns a hash with the keys \c code, \c body and \c hdr; without it, the
+        response is \c 200 with an empty JSON object
+    */
+    constructor(string kind, ServiceTlsPki pki, *code responder) {
+        self.kind = kind;
+        self.responder = responder;
+        string cert;
+        string key;
+        switch (kind) {
+            case "trusted": cert = pki.localhost_cert; key = pki.localhost_key; break;
+            case "other": cert = pki.other_cert; key = pki.other_key; break;
+            case "unknown": cert = TestCertificates::CertPem; key = TestCertificates::KeyPem; break;
+            case "plain": break;
+            default: throw "TEST-ENDPOINT-ERROR", sprintf("unknown endpoint kind %y", kind);
+        }
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("tls-" + kind, LoggerLevel::getLevelInfo()),
+        });
+        server.setDefaultHandler("all", self);
+        if (kind == "plain") {
+            port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+            url = sprintf("http://127.0.0.1:%d", port);
+        } else {
+            port = add_loopback_listeners(server, {"cert": new SSLCertificate(cert),
+                "key": new SSLPrivateKey(key)});
+            url = sprintf("https://localhost:%d", port);
+        }
+    }
+
+    #! Stops the endpoint
+    destructor() {
+        delete server;
+    }
+
+    #! Answers a request
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            ++hits;
+            log += {"method": hdr.method, "path": hdr.path, "body": body.typeCode() == NT_BINARY
+                ? body.toString() : body};
+        }
+        if (responder) {
+            hash<auto> r = responder(hdr.path, hdr, body);
+            return makeResponse(r.code ?? 200, r.body ?? "", r.hdr ?? {"Content-Type": MimeTypeJson});
+        }
+        return makeResponse(200, "{}", {"Content-Type": MimeTypeJson});
+    }
+
+    #! Returns the number of requests answered
+    int getHits() {
+        AutoLock al(m);
+        return hits;
+    }
+
+    #! Returns the requests answered: a list of hashes with the keys \c method, \c path and \c body
+    list<hash<auto>> getLog() {
+        AutoLock al(m);
+        return log;
+    }
+}
+
+#! Sets \c SSL_CERT_FILE (the system's default CA file for OpenSSL) for its lifetime, and restores it after
+/** \c SSL_CERT_DIR is unset for its lifetime, so that only the given file is the system's trust
+*/
+public class SslCertFileScope {
+    private {
+        *string old_file;
+        *string old_dir;
+    }
+
+    #! Sets \c SSL_CERT_FILE to the given file
+    constructor(string file) {
+        old_file = getenv("SSL_CERT_FILE");
+        old_dir = getenv("SSL_CERT_DIR");
+        setenv("SSL_CERT_FILE", file);
+        unsetenv("SSL_CERT_DIR");
+    }
+
+    #! Restores \c SSL_CERT_FILE and \c SSL_CERT_DIR
+    destructor() {
+        if (exists old_file) {
+            setenv("SSL_CERT_FILE", old_file);
+        } else {
+            unsetenv("SSL_CERT_FILE");
+        }
+        if (exists old_dir) {
+            setenv("SSL_CERT_DIR", old_dir);
+        } else {
+            unsetenv("SSL_CERT_DIR");
+        }
+    }
+}
+
+#! Returns the OpenSSL verification error code of an exception (also of its chained exceptions), if it has one
+/** @param ex the exception
+    @return the verification error code, or @ref nothing if the exception does not give one
+*/
+public *int sub tls_verify_error(hash<ExceptionInfo> ex) {
+    *hash<ExceptionInfo> e = ex;
+    while (e) {
+        *list<string> m = (e.desc =~ x/(?:verify|verification)[^0-9]*error[^0-9]*([0-9]+)/i);
+        if (m) {
+            return m[0].toInt();
+        }
+        e = e.next;
+    }
+}
+
+#! Returns the text of an exception and of its chained exceptions
+public string sub tls_error_text(hash<ExceptionInfo> ex) {
+    string rv;
+    *hash<ExceptionInfo> e = ex;
+    while (e) {
+        rv += sprintf("%s: %s; ", e.err, e.desc);
+        e = e.next;
+    }
+    return rv;
+}
+}

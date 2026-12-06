@@ -91,6 +91,14 @@ module GcpAuth {
     explicit override, \c GOOGLE_CLOUD_QUOTA_PROJECT, or the credential file's \c quota_project_id.
     Consumers send it as \c x-goog-user-project; the resource project remains independent.
 
+    @par TLS verification of the token endpoints
+    The token exchanges of credential files verify the TLS certificate chain and the host name of the token
+    endpoint: with the system's default CA certificates (which honor \c SSL_CERT_FILE and \c SSL_CERT_DIR), or
+    with a private CA given with the \a trust argument of the token functions (\c ssl_trust_store,
+    \c ssl_ca_file or \c ssl_ca_path; see @ref RestClient::rest_service_tls_options() "rest_service_tls_options()").
+    There is no opt-out for the token exchanges, which carry credentials; the metadata server is reached with plain
+    HTTP.
+
     Credential types and the fields of token responses are validated, and authentication errors never include
     secrets. Token requests have bounded timeouts and do not follow redirects, metadata-server tokens are cached
     separately for each endpoint, and thread cancellation and program interruption are passed through unchanged.
@@ -234,6 +242,9 @@ sub checkEndpointAccess(string endpoint) {
         - \c lifetime_seconds (\c int): JWT lifetime (default 3600); GCP
           allows up to 3600 for service-account JWTs
         - \c force_refresh (\c bool): bypass the cache
+    @param trust the trust options that verify the TLS certificate of the token endpoint: \c ssl_trust_store,
+        \c ssl_ca_file or \c ssl_ca_path (see @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions");
+        without them, the system's default CA certificates are used; the token endpoint is always verified
 
     @return the bearer access token (without the \c "Bearer " prefix)
 
@@ -241,7 +252,7 @@ sub checkEndpointAccess(string endpoint) {
         token exchange failed
 */
 public string sub getAccessTokenFromServiceAccountFile(string sa_json_path,
-        list<string> scopes, *hash<auto> opts) {
+        list<string> scopes, *hash<auto> opts, *hash<auto> trust) {
     string scope_str = (foldl $1 + " " + $2, scopes) ?? "";
     # the credential is read with the caller's policy before the cache is consulted (qore#6745)
     string text = readCredentialText(sa_json_path);
@@ -304,7 +315,7 @@ public string sub getAccessTokenFromServiceAccountFile(string sa_json_path,
     };
     hash<auto> resp;
     try {
-        resp = postTokenForm(token_uri, form);
+        resp = postTokenForm(token_uri, form, trust);
     } catch (hash<ExceptionInfo> ex) {
         rethrowCancellation(ex);
         throw "GCP-AUTH-ERROR", "service-account token exchange failed";
@@ -396,6 +407,11 @@ public string sub getAccessTokenFromMetadataServer(list<string> scopes,
     @param scopes OAuth2 scopes
     @param opts forwarded to the underlying fetcher (\c metadata_endpoint,
         \c force_refresh, \c lifetime_seconds, etc.)
+    @param trust the trust options that verify the TLS certificate of the token endpoint of a credential file:
+        \c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path (see
+        @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions"); without them, the system's default CA
+        certificates are used; the token endpoint is always verified; not used for the metadata server, which is
+        reached with plain HTTP
 
     @return the bearer access token
 
@@ -404,15 +420,15 @@ public string sub getAccessTokenFromMetadataServer(list<string> scopes,
     application default credentials and the metadata server are the host's (qore#6844)
 */
 public string sub getAccessToken(*string sa_json_path, list<string> scopes,
-        *hash<auto> opts) {
+        *hash<auto> opts, *hash<auto> trust) {
     *string candidate = resolveCredentialLocation(sa_json_path);
     if (candidate.val()) {
         string type = credentialFileType(candidate);
         if (type == "authorized_user") {
-            return getAccessTokenFromAuthorizedUserFile(candidate, opts);
+            return getAccessTokenFromAuthorizedUserFile(candidate, opts, trust);
         }
         if (type == "service_account") {
-            return getAccessTokenFromServiceAccountFile(candidate, scopes, opts);
+            return getAccessTokenFromServiceAccountFile(candidate, scopes, opts, trust);
         }
         throw "GCP-AUTH-ERROR", "unsupported ADC credential type; use service_account or authorized_user";
     }
@@ -522,13 +538,16 @@ public *string sub getQuotaProject(*string location, *string project) {
     @param path filesystem path to the \c authorized_user JSON file
     @param opts optional overrides:
         - \c force_refresh (\c bool): bypass the cache
+    @param trust the trust options that verify the TLS certificate of the token endpoint: \c ssl_trust_store,
+        \c ssl_ca_file or \c ssl_ca_path (see @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions");
+        without them, the system's default CA certificates are used; the token endpoint is always verified
 
     @return the bearer access token (without the \c "Bearer " prefix)
 
     @throw GCP-AUTH-ERROR file unreadable, JSON malformed, required fields
         missing, or the token refresh failed
 */
-public string sub getAccessTokenFromAuthorizedUserFile(string path, *hash<auto> opts) {
+public string sub getAccessTokenFromAuthorizedUserFile(string path, *hash<auto> opts, *hash<auto> trust) {
     # the credential is read with the caller's policy before the cache is consulted (qore#6745)
     string text = readCredentialText(path);
     string key = tokenCacheKey(("au", text));
@@ -561,7 +580,7 @@ public string sub getAccessTokenFromAuthorizedUserFile(string path, *hash<auto> 
     };
     hash<auto> resp;
     try {
-        resp = postTokenForm(token_uri, form);
+        resp = postTokenForm(token_uri, form, trust);
     } catch (hash<ExceptionInfo> ex) {
         rethrowCancellation(ex);
         throw "GCP-AUTH-ERROR", "authorized_user token refresh failed";
@@ -613,28 +632,34 @@ hash<auto> sub parseCredentialText(string text) {
     \c /token/ — which the Google token endpoint rejects with HTTP 404.  This
     helper splits the endpoint URL so the request hits the exact path.
 
+    The token endpoint's TLS certificate and host name are always verified, with the trust options of \a trust if
+    given, or with the system's default CA certificates (see
+    @ref RestClient::rest_service_tls_options() "rest_service_tls_options()").
+
     @param token_uri the full token endpoint URL
     @param form the form parameters to send url-encoded
+    @param trust the trust options (\c ssl_trust_store, \c ssl_ca_file, \c ssl_ca_path), if any
 
     @return the @ref RestClientIo response hash
 */
-hash<auto> sub postTokenForm(string token_uri, hash<auto> form) {
+hash<auto> sub postTokenForm(string token_uri, hash<auto> form, *hash<auto> trust) {
     hash<auto> url = parse_url(token_uri);
     if (!url.host.val() || url.username.val() || url.password.val() || token_uri =~ /[?#@\r\n\\]/
             || (url.protocol != "https"
                 && !(url.protocol == "http" && inlist(url.host, ("localhost", "127.0.0.1", "::1"))))) {
         throw "GCP-AUTH-ERROR", "token endpoint must be HTTPS without embedded credentials";
     }
-    string base = sprintf("%s://%s%s", url.protocol ?? "https", url.host,
+    # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+    string base = sprintf("%s://%s%s", url.protocol ?? "https", format_url_host(url.host),
         exists url.port ? sprintf(":%d", url.port) : "");
     string req_path = url.path ?? "/token";
-    RestClientIo::RestClientIo rest({
+    RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options({
         "url": base,
         "data": "url",
         "timeout": 30s,
         "connect_timeout": 10s,
         "max_redirects": 0,
-    });
+    }, trust));
     return rest.restPost(req_path, form, {
         "Content-Type": "application/x-www-form-urlencoded",
     });

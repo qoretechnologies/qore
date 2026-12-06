@@ -1,0 +1,501 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1 completions on the async I/O controller's callback threads that wait for the lock of an HTTP controller deleted meanwhile
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#8166 and qore#8005: the completion of the read of an HTTP/1.1 request's header (handleHeaderComplete()) or
+    body (handleBodyComplete()) counts the request's dispatch with the controller's lock, which it takes and releases
+    by hand (an AutoWriteLock would cost every request, qore#8005).  The lock is pinned in a local for the method
+    (@ref httpasyncio_lock_pin), but the dispatch took the member, and its error path released the lock only if the
+    controller still existed: a completion that waited for the lock while the controller was deleted took it after the
+    members were freed, the read of the controller's state then raised OBJECT-ALREADY-DELETED, the error path called a
+    method of the deleted controller (which raised OBJECT-ALREADY-DELETED again) and left the lock held, and the pin
+    then deleted a lock that the thread held ("LOCK-ERROR: ... deleted RWLock object while holding the lock").  The
+    dispatch now takes and releases the lock through the pin, which its error path releases also when the controller
+    was deleted; that path then closes the connection without the controller and raises the original exception.
+
+    The test's controller holds the completion before the lock is taken (in routeRequestToPersistentQueue(), the last
+    call before it), outside the flushes of the callbacks that the deleting thread makes
+    (AsyncIoController::waitOutsideCallback()), so that the destructor's stop returns while the completion is held;
+    the controller's last base class has a destructor that runs after the controller's own, when the stop has
+    returned and before the members are freed, which takes the lock (through a pin of the test's), lets the
+    completion go on, and returns when the completion waits for the lock (dbg_lock_wait_wait(), a debug build of the
+    library only).  The test releases the lock when the deletion has returned; its pin keeps the lock, so that a lock
+    that the completion left held is seen, and is then the last reference.  The test synchronizes on Counters and
+    the lock wait only; timeouts bound a failing run.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+
+%exec-class HttpCompletionLockLifetimeTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! Answers every request of a listener of a controller without a server
+class OkTarget inherits HttpAsyncTarget {
+    public {
+        #! the requests that reached the target
+        int requests = 0;
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        ++requests;
+        return <HttpRequestResultInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeText},
+            "body": "ok",
+            "close": True,
+        };
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+}
+
+#! Records the messages of the controllers and of the async I/O controller's callbacks
+class MessageLog inherits LoggerAppenderWithLayout {
+    private {
+        list<string> msgs = ();
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("completion-lock-lifetime", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    #! Returns the messages that match the given pattern
+    list<string> matching(string pattern) {
+        AutoLock al(lck);
+        return select msgs, regex($1, pattern);
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        AutoLock al(lck);
+        push msgs, string(params);
+    }
+}
+
+#! The last base class of the test's controller: its destructor runs after the controller's, when the controller has
+#! been stopped and before its members are freed
+class AfterControllerDestructor {
+    public {
+        #! the controller's lock, pinned by the test (set by the subclass)
+        *RWLock pin;
+        #! the held completion goes on when this reaches zero
+        Counter go(1);
+        #! the thread of the held completion
+        int held_tid;
+        #! receives \c "waiting" when the completion waits for the lock, or the error that ended the wait for it
+        Queue waiting();
+    }
+
+    destructor() {
+        # the lock is held when the members are freed, and released by the test when the deletion has returned
+        pin.writeLock();
+        # the completion's next wait on the lock is recorded
+        call_function("dbg_lock_wait_arm", pin, held_tid);
+        go.dec();
+        # the members are freed when the completion waits for the lock; the timeout only bounds a broken run, whose
+        # assertions fail
+        try {
+            call_function("dbg_lock_wait_wait", HangTimeout);
+            waiting.push("waiting");
+        } catch (hash<ExceptionInfo> ex) {
+            waiting.push(sprintf("%s: %s", ex.err, ex.desc));
+        }
+    }
+}
+
+#! A controller that holds the first dispatch of a request before the dispatch takes the lock
+class HoldingController inherits AfterControllerDestructor, HttpAsyncSocketIoController {
+    public {
+        #! reaches zero when the completion is held
+        Counter held(1);
+        #! the unique hash of the held connection
+        *string held_uh;
+        #! the thread that deletes the controller, whose flushes do not wait for the held completion
+        int deleter_tid = gettid();
+    }
+
+    private {
+        bool armed = True;
+    }
+
+    constructor(LoggerInterface logger) : HttpAsyncSocketIoController(AsyncSocketIo::getGlobalAsyncIoController(),
+            logger) {
+        pin = m;
+    }
+
+    #! The last call of the dispatch of a request before it takes the lock (in a callback of the async I/O controller)
+    private bool routeRequestToPersistentQueue(string uh, hash<HttpConnectionInfo> conn_info) {
+        bool rv = HttpAsyncSocketIoController::routeRequestToPersistentQueue(uh, conn_info);
+        if (!rv && armed) {
+            armed = False;
+            held_uh = uh;
+            held_tid = gettid();
+            # a local: the controller's members are freed while the completion waits for the lock
+            Counter g = go;
+            held.dec();
+            # the flushes of the destructor's stop do not wait for this callback while it waits
+            AsyncIoController::waitOutsideCallback(deleter_tid, sub () {
+                g.waitForZero(HangTimeout);
+            });
+        }
+        return rv;
+    }
+}
+
+#! A controller whose dispatch_count is deleted right before the dispatch takes the lock (still live)
+class LiveRefusalController inherits HttpAsyncSocketIoController {
+    private {
+        bool armed = True;
+    }
+
+    constructor(LoggerInterface logger) : HttpAsyncSocketIoController(AsyncSocketIo::getGlobalAsyncIoController(),
+            logger) {
+    }
+
+    int activeConnectionCount() {
+        AutoReadLock al(m);
+        return connections.size();
+    }
+
+    int waitDrainConns(timeout t) {
+        return drain_conns.waitForZero(t);
+    }
+
+    private bool routeRequestToPersistentQueue(string uh, hash<HttpConnectionInfo> conn_info) {
+        bool rv = HttpAsyncSocketIoController::routeRequestToPersistentQueue(uh, conn_info);
+        if (!rv && armed) {
+            armed = False;
+            delete dispatch_count;
+        }
+        return rv;
+    }
+}
+
+#! A controller that enters refuseUncountedDispatchOf() live, then is deleted while ctrl.refuseUncountedDispatch() runs
+class DeleteDuringRefuseController inherits HttpAsyncSocketIoController {
+    public {
+        Counter in_refuse(1);
+        Counter go(1);
+        Counter resumed(1);
+        *string refused_uh;
+        int deleter_tid = gettid();
+    }
+
+    private {
+        bool armed = True;
+    }
+
+    constructor(LoggerInterface logger) : HttpAsyncSocketIoController(AsyncSocketIo::getGlobalAsyncIoController(),
+            logger) {
+    }
+
+    private bool routeRequestToPersistentQueue(string uh, hash<HttpConnectionInfo> conn_info) {
+        bool rv = HttpAsyncSocketIoController::routeRequestToPersistentQueue(uh, conn_info);
+        if (!rv && armed) {
+            armed = False;
+            refused_uh = uh;
+            delete dispatch_count;
+        }
+        return rv;
+    }
+
+    private log(int level, string fmt) {
+        if (logger) {
+            logger.logArgs(level, fmt, argv);
+        }
+        if (fmt =~ /was deleted: the request is refused/) {
+            Counter g = go;
+            Counter r = resumed;
+            in_refuse.dec();
+            AsyncIoController::waitOutsideCallback(deleter_tid, sub () {
+                g.waitForZero(HangTimeout);
+            });
+            r.dec();
+        }
+    }
+}
+
+class HttpCompletionLockLifetimeTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HTTP async I/O controller: a completion that waits for the lock of a deleted "
+            "controller", "1.0", \ARGV) {
+        addTestCase("the completion of the read of a request's header", \deletedWhileLockingTest(), ("header",));
+        addTestCase("the completion of the read of a request's body", \deletedWhileLockingTest(), ("body",));
+        addTestCase("refuseUncountedDispatchOf live branch (header)", \liveRefusalTest(), ("header",));
+        addTestCase("refuseUncountedDispatchOf live branch (body)", \liveRefusalTest(), ("body",));
+        addTestCase("refuseUncountedDispatchOf deleted during call (header)", \deletedDuringRefuseTest(), ("header",));
+        addTestCase("refuseUncountedDispatchOf deleted during call (body)", \deletedDuringRefuseTest(), ("body",));
+        set_return_value(main());
+    }
+
+    #! Returns how the server ended the connection: \c "closed" if it closed it without sending anything
+    private static string readEnd(Socket sock) {
+        try {
+            # the time limit only ends a wait that a regression would make, and the result tells it apart
+            *binary b = sock.recvBinary(1, HangTimeout);
+            return exists b ? "data" : "closed";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err == "SOCKET-CLOSED" ? "closed" : ex.err;
+        }
+    }
+
+    #! The controller is deleted while the completion of \a what (\c "header" or \c "body") waits for its lock
+    deletedWhileLockingTest(string what) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for dbg_lock_wait_arm() and dbg_lock_wait_wait()");
+        }
+        MessageLog mlog();
+        Logger logger("completion-lock-lifetime", LoggerLevel::getLevelInfo());
+        logger.addAppender(mlog);
+        # the exceptions of the completions are logged by the global controller
+        *LoggerInterface prev_logger = AsyncIoController::getLogger();
+        AsyncIoController::setLogger(logger);
+        on_exit AsyncIoController::setLogger(prev_logger);
+
+        HoldingController ctl(logger);
+        ctl.start();
+        Counter go = ctl.go;
+        Counter held = ctl.held;
+        Queue waiting = ctl.waiting;
+        # the test's pin of the lock: the lock is taken by the destructor and released here
+        RWLock pin = ctl.pin;
+        # the completion is let go also when an assertion fails
+        on_exit {
+            if (go.getCount()) {
+                go.dec();
+            }
+        }
+
+        OkTarget target();
+        Socket ls();
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        ctl.addListener(ls, target);
+
+        Socket sock();
+        sock.connect(sprintf("127.0.0.1:%d", ls.getSocketInfo().port), HangTimeout);
+        on_exit sock.close();
+        if (what == "header") {
+            # a request without a body: the completion of the read of its header dispatches it
+            sock.send("GET /x HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        } else {
+            # a body that the controller reads before it dispatches the request: the completion of its read
+            # dispatches it
+            sock.send("POST /x HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\nContent-Length: 4\r\n\r\n"
+                "body");
+        }
+        assertEq(0, held.waitForZero(HangTimeout), "the dispatch of the request is held");
+        string uh = ctl.held_uh;
+
+        # the destructor's stop returns while the completion is held, and the deletion returns when the completion
+        # waits for the lock, which the deleting thread holds
+        *hash<ExceptionInfo> err;
+        try {
+            delete ctl;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("waiting", waiting.get(HangTimeout), "the completion waited for the lock while the controller was "
+            "deleted");
+        assertEq(NOTHING, err ? sprintf("%s: %s", err.err, err.desc) : NOTHING,
+            "the deletion of the controller raises no exception");
+        assertTrue(pin.writeLockOwner(), "the deleting thread holds the lock");
+
+        # the completion takes the lock of the deleted controller, whose state it cannot read, and ends
+        pin.writeUnlock();
+        AsyncIoController::flushCallbacksByOwner(uh);
+        assertEq(-1, pin.lockTID(), "the completion released the lock");
+        # the test's pin is the last reference to the lock
+        *hash<ExceptionInfo> lock_err;
+        try {
+            remove pin;
+        } catch (hash<ExceptionInfo> ex) {
+            lock_err = ex;
+        }
+        assertEq(NOTHING, lock_err ? sprintf("%s: %s", lock_err.err, lock_err.desc) : NOTHING,
+            "the lock is not deleted while a thread holds it");
+
+        # the completion raised the original error of the deleted controller, which the async I/O controller logged
+        list<string> errs = mlog.matching("onComplete exception");
+        assertEq(1, errs.size(), "the completion's exception was logged once");
+        assertRegex("OBJECT-ALREADY-DELETED", errs[0] ?? "", "the completion raised the error of the deleted "
+            "controller");
+        assertNRegex("refuseUncountedDispatch", errs[0] ?? "", "no method of the deleted controller was called");
+        assertEq((), mlog.matching("LOCK-ERROR"), "no lock error was logged");
+        assertEq(0, target.requests, "the request of the deleted controller was not dispatched");
+        assertEq("closed", readEnd(sock), "the connection was closed");
+    }
+
+    #! Live branch of refuseUncountedDispatchOf(): controller is live when dispatch_count is deleted, so
+    #! ctrl.refuseUncountedDispatch() sends 503 Service Unavailable, closes the socket, returns False (no rethrow),
+    #! and leaves connection accounting clean
+    liveRefusalTest(string what) {
+        MessageLog mlog();
+        Logger logger("completion-live-refusal", LoggerLevel::getLevelInfo());
+        logger.addAppender(mlog);
+        *LoggerInterface prev_logger = AsyncIoController::getLogger();
+        AsyncIoController::setLogger(logger);
+        on_exit AsyncIoController::setLogger(prev_logger);
+
+        LiveRefusalController ctl(logger);
+        ctl.start();
+        on_exit ctl.stop();
+
+        OkTarget target();
+        Socket ls();
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        ctl.addListener(ls, target);
+
+        Socket sock();
+        sock.connect(sprintf("127.0.0.1:%d", ls.getSocketInfo().port), HangTimeout);
+        on_exit sock.close();
+        if (what == "header") {
+            sock.send("GET /x HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        } else {
+            sock.send("POST /x HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\nContent-Length: 4\r\n\r\n"
+                "body");
+        }
+
+        string resp = "";
+        while (True) {
+            try {
+                *string chunk = sock.recv(0, HangTimeout);
+                if (!exists chunk || !chunk.size()) {
+                    break;
+                }
+                resp += chunk;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "SOCKET-CLOSED" || ex.err == "SOCKET-NOT-OPEN") {
+                    break;
+                }
+                rethrow;
+            }
+        }
+        assertRegex("^HTTP/1\\.1 503 Service Unavailable", resp,
+            "live refuseUncountedDispatchOf sent 503 Service Unavailable (" + what + ")");
+        assertEq(0, target.requests, "uncounted request was not dispatched (" + what + ")");
+        # start drain so any lingering-close entry gets a drain token, then close the client socket so the
+        # lingering close finishes deterministically and removes the connection from tracking
+        ctl.startDrain();
+        sock.close();
+        assertEq(0, ctl.waitDrainConns(HangTimeout),
+            "refused connection drained and left controller tracking (" + what + ")");
+        assertEq(0, ctl.activeConnectionCount(), "connection accounting is clean after refusal (" + what + ")");
+        assertEq((), mlog.matching("onComplete exception"),
+            "refuseUncountedDispatchOf returned False and did not rethrow (" + what + ")");
+        assertTrue(mlog.matching("was deleted: the request is refused").size() >= 1,
+            "refuseUncountedDispatch logged the refusal (" + what + ")");
+        assertEq((), mlog.matching("LOCK-ERROR"), "no lock error was logged (" + what + ")");
+    }
+
+    #! Controller deleted while ctrl.refuseUncountedDispatch() is running (entered live via refuseUncountedDispatchOf):
+    #! refuseUncountedDispatch() catches OBJECT-ALREADY-DELETED from sendBadRequest() in its own try/catch, closes
+    #! cinfo.sock, and returns cleanly so refuseUncountedDispatchOf() returns False (no rethrow, no LOCK-ERROR)
+    deletedDuringRefuseTest(string what) {
+        MessageLog mlog();
+        Logger logger("completion-delete-during-refuse", LoggerLevel::getLevelInfo());
+        logger.addAppender(mlog);
+        *LoggerInterface prev_logger = AsyncIoController::getLogger();
+        AsyncIoController::setLogger(logger);
+        on_exit AsyncIoController::setLogger(prev_logger);
+
+        DeleteDuringRefuseController ctl(logger);
+        ctl.start();
+        Counter in_refuse = ctl.in_refuse;
+        Counter go = ctl.go;
+        Counter resumed = ctl.resumed;
+        on_exit {
+            if (go.getCount()) {
+                go.dec();
+            }
+        }
+
+        OkTarget target();
+        Socket ls();
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        ctl.addListener(ls, target);
+
+        Socket sock();
+        sock.connect(sprintf("127.0.0.1:%d", ls.getSocketInfo().port), HangTimeout);
+        on_exit sock.close();
+        if (what == "header") {
+            sock.send("GET /x HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        } else {
+            sock.send("POST /x HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\nContent-Length: 4\r\n\r\n"
+                "body");
+        }
+
+        assertEq(0, in_refuse.waitForZero(HangTimeout), "entered refuseUncountedDispatch (" + what + ")");
+        string uh = ctl.refused_uh;
+
+        *hash<ExceptionInfo> del_err;
+        try {
+            delete ctl;
+        } catch (hash<ExceptionInfo> ex) {
+            del_err = ex;
+        }
+        go.dec();
+        assertEq(0, resumed.waitForZero(HangTimeout),
+            "refuse callback resumed after controller deletion (" + what + ")");
+        AsyncIoController::flushCallbacksByOwner(uh);
+
+        assertEq(NOTHING, del_err ? sprintf("%s: %s", del_err.err, del_err.desc) : NOTHING,
+            "deleting the controller during refuseUncountedDispatchOf raises no exception (" + what + ")");
+        assertEq((), mlog.matching("onComplete exception"),
+            "delete during refuseUncountedDispatchOf does not leak an uncaught exception (" + what + ")");
+        assertEq((), mlog.matching("LOCK-ERROR"), "no lock error was logged (" + what + ")");
+        assertEq(0, target.requests, "request was not dispatched (" + what + ")");
+        assertEq("closed", readEnd(sock), "connection was closed after delete during refuse (" + what + ")");
+    }
+}

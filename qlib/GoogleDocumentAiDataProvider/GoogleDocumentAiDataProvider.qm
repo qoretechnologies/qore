@@ -175,6 +175,24 @@ module GoogleDocumentAiDataProvider {
     service-account JSON file (via the <tt>gcp_sa_json_path</tt> constructor
     option) or Application Default Credentials.
 
+    @par TLS Verification
+
+    The Document AI server and the token endpoint of the credential are verified as described in
+    @ref googledocumentairestclient_tls_verification.  A provider created from constructor options without a
+    \c restclient option takes the options of the client it creates from \c restclient_options; a server or token
+    endpoint with a certificate of a private CA is trusted with the \c ssl_ca_file, \c ssl_ca_path or
+    \c ssl_trust_store option given there:
+
+    @code{.py}
+%requires GoogleDocumentAiDataProvider
+
+GoogleDocumentAiDataProvider::GoogleDocumentAiDataProvider dp({
+    "gcp_project_id": "my-gcp-project-123",
+    "url": "https://documentai.internal.example",
+    "restclient_options": {"ssl_ca_file": "/etc/pki/internal-ca.pem"},
+});
+    @endcode
+
     @section GoogleDocumentAiDataProviderRelnotes Release Notes
 
     @subsection GoogleDocumentAiDataProviderv1_1 GoogleDocumentAiDataProvider v1.1

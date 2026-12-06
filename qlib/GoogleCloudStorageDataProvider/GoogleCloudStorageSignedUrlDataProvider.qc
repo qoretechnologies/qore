@@ -302,7 +302,7 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
         string token = auth.access_token.val()
             ? auth.access_token
             : GcpAuth::getAccessToken(auth.sa_json_path,
-                (GoogleCloudStorageRestClient::ScopeCloudPlatform,));
+                (GoogleCloudStorageRestClient::ScopeCloudPlatform,), NOTHING, auth.tls_trust);
         string path = sprintf("/v1/projects/-/serviceAccounts/%s:signBlob", encode_url(signer, True));
 
         hash<auto> resp;
@@ -335,10 +335,11 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
         iam_mutex.lock();
         on_exit iam_mutex.unlock();
         if (!iam) {
-            iam = new RestClientIo::RestClientIo({
+            # the IAM endpoint's TLS certificate and host name are verified with the provider's trust options
+            iam = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({
                 "url": GoogleCloudStorageRestClient::IamCredentialsUrl,
                 "data": "json",
-            });
+            }, auth.tls_trust));
         }
         return iam;
     }

@@ -327,7 +327,9 @@ class CiImageDigestsTest(unittest.TestCase):
     RESOLVER = "resolve-qore-test-base-images"
     # the jobs that run on the tag itself: the .pre jobs and the GitHub status jobs (qore#7203), none of which uses
     # the image's Qore modules; the status jobs must run even when the resolver failed, to post the failure
-    TAG_JOBS = (RESOLVER, "tree-already-tested", "pipeline-passed", "github-status")
+    # the jobs that run on the tag: they use none of the image's Qore modules, and the ones that report a pipeline's
+    # outcome (nightly-security-alert, design/ci-nightly-security.md) also run when the resolver failed
+    TAG_JOBS = (RESOLVER, "tree-already-tested", "pipeline-passed", "github-status", "nightly-security-alert")
 
     def test_jobs_run_on_resolved_digests(self):
         text, blocks = ci_jobs()

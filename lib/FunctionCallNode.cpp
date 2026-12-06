@@ -779,14 +779,19 @@ static void warn_only_may_throw_and_retval_ignored(const QoreProgramLocation* lo
             func->getName());
 }
 
-static void warn_deprecated(const QoreProgramLocation* loc, QoreFunction* func) {
+//! raises the DEPRECATED warning for a call; \a msg is the message of the deprecated("...") modifier or nullptr
+static void warn_deprecated(const QoreProgramLocation* loc, QoreFunction* func, const QoreStringNode* msg) {
     const char* class_name = func->className();
     qore_program_private::makeParseWarning(getProgram(), *loc, QP_WARN_DEPRECATED, "DEPRECATED", "call to " \
-        "deprecated %s %s%s%s(); to disable this warning, use '%%disable-warning deprecated' in your code",
-        class_name ? "method" : "function", class_name ? class_name : "", class_name ? "::" : "", func->getName());
+        "deprecated %s %s%s%s()%s%s; to disable this warning, use '%%disable-warning deprecated' in your code",
+        class_name ? "method" : "function", class_name ? class_name : "", class_name ? "::" : "", func->getName(),
+        msg ? ": " : "", msg ? msg->c_str() : "");
 }
 
-static void check_flags(const QoreProgramLocation* loc, QoreFunction* func, int64 flags, int64 pflag) {
+//! checks the flags of a call; \a variant is the variant the call is resolved to at parse time, if any, and
+//! \a class_ctx the class context of a call that is not resolved to one variant (qore#8201)
+static void check_flags(const QoreProgramLocation* loc, QoreFunction* func, int64 flags, int64 pflag,
+        const AbstractQoreFunctionVariant* variant, const qore_class_private* class_ctx = nullptr) {
     // the background operator sets both flags for its expression; an operator that uses the value of an operand
     // turns off PF_RETURN_VALUE_IGNORED for it, but PF_BACKGROUND stays set in the whole expression, so only the
     // former decides whether the value of the call is ignored, and the latter only names it a background call
@@ -808,7 +813,15 @@ static void check_flags(const QoreProgramLocation* loc, QoreFunction* func, int6
         }
     }
     if (flags & QCF_DEPRECATED) {
-        warn_deprecated(loc, func);
+        // the message of the variant, or the message all the variants the call can resolve to share (qore#96)
+        const QoreStringNode* msg;
+        if (variant) {
+            const UserVariantBase* uvb = variant->getUserVariantBase();
+            msg = uvb ? uvb->getDeprecationMessage() : nullptr;
+        } else {
+            msg = func->parseGetUniqueDeprecationMessage(class_ctx);
+        }
+        warn_deprecated(loc, func, msg);
     }
 }
 
@@ -1059,7 +1072,8 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                 err = -1;
             }
             if (!defer_body) {
-                qore_ns_private* clsns = qore_class_private::get(*qc)->ns;
+                // parse time: the parse lock of the Program of the class is held
+                qore_ns_private* clsns = qore_class_private::get(*qc)->getDeclaringNamespace();
                 NamespaceParseContextHelper nspch(clsns);
                 QoreParseClassHelper qpch(const_cast<QoreClass*>(qc));
                 if (func->parseInit(clsns) && !err) {
@@ -1165,7 +1179,9 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                     //printd(5, "FunctionCallBase::parseArgsVariant() found abstract %s::%s\n", qc->getName(),
                     //    func->getName());
                     if (mv->getFlags() & QCF_DEPRECATED) {
-                        warn_deprecated(loc, func);
+                        // the message of the deprecated("...") modifier of the variant (qore#96)
+                        const UserVariantBase* uvb = mv->getUserVariantBase();
+                        warn_deprecated(loc, func, uvb ? uvb->getDeprecationMessage() : nullptr);
                     }
                     // issue #3387: set return type before clearing variant
                     parse_context.typeInfo = qore_substitute_type_params_if_needed(mv->parseGetReturnTypeInfo(),
@@ -1198,7 +1214,7 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                     }
                 }
                 int64 flags = variant->getFlags();
-                check_flags(loc, func, flags, parse_context.pflag);
+                check_flags(loc, func, flags, parse_context.pflag, variant);
                 call_flags = flags;
                 // a local variable that cannot have been assigned gives NOTHING to its parameter (qore#5937): only
                 // checked for a call of a function written in Qore that can resolve to this variant only, as another
@@ -1227,7 +1243,7 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                 }
             }
             call_flags = func->parseGetUniqueCallFlags(class_ctx);
-            check_flags(loc, func, call_flags, parse_context.pflag);
+            check_flags(loc, func, call_flags, parse_context.pflag, nullptr, class_ctx);
         }
 
         // a call resolved at run time has a type that does not name the callee's type parameters (qore#5896,

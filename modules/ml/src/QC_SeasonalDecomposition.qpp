@@ -43,7 +43,7 @@ list<hash<SeasonalDecompositionResult>> results = sd.decompose(monthly_values);
     @endcode
 
 */
-qclass SeasonalDecomposition [arg=QoreSeasonalDecomposition* sd; ns=Qore::ML; flags=final];
+qclass SeasonalDecomposition [arg=QoreSeasonalDecomposition* sd; ns=Qore::ML; flags=final,noQoreValues];
 
 //! Creates a SeasonalDecomposition instance with the given options
 /** @param options a hash with the following keys:

@@ -3,10 +3,12 @@
 %allow-weak-references
 # operators whose body raises an exception, with and without a handler in the function: the order in which their
 # accumulators, elements and sources are released must be that of the AST interpreter; see fold-release-order.qtest
-# (qore#7930, qore#7976, qore#7974, qore#8006, qore#8050, qore#8076, qore#8095, qore#8096).  With the argument
-# "debug", the cases run with a debugger attached, so that the functions of an AOT executable run their debug IR, the
-# frames hold the values of their returns, and the debugger dismisses the DIVISION-BY-ZERO of foldl_dismiss (the
-# statement is left, and the function goes on after it)
+# (qore#7930, qore#7976, qore#7974, qore#8006, qore#8050, qore#8076, qore#8095, qore#8096), and folds whose expression
+# gives the accumulator through a Phi on the normal path (qore#8075), and operators whose predicate is a Phi that can
+# only give the element (qore#8242).  With the argument "debug", the cases run with a debugger attached, so that the
+# functions of an AOT executable run their debug IR, the frames hold the values of their
+# returns, and the debugger dismisses the DIVISION-BY-ZERO of foldl_dismiss (the statement is left, and the function
+# goes on after it)
 
 our list<string> log;
 
@@ -1227,6 +1229,128 @@ sub rx_inner_src() { auto r = foldr g($1.n, (foldl g($1.n, $2.n, "jj2"), new LIt
 sub rx_nested() {
     auto r = foldr g(($3 ?? $1).n, (foldr g(($3 ?? $1).n, ($3 ?? $2).n, "jl1"), ahl("jl")).n, "none"), ahl("jm");
 }
+# folds whose expression gives the accumulator or the element through Phis (($3 ?? $1).n), on the normal path: the
+# accumulator and then the element are released when the expression has given the next accumulator (qore#8075)
+sub fn_it() { auto r = foldl g(($3 ?? $1).n, $2.n, "none"), new It("ma"); log += "result " + r.n; }
+sub fn_both() { auto r = foldl g(($3 ?? $1).n, ($3 ?? $2).n, "none"), new It("mb"); log += "result " + r.n; }
+sub fn_chain() { auto r = foldl g((($3 ?? $1) ?? $2).n, $2.n, "none"), new It("mc"); log += "result " + r.n; }
+sub fn_either() {
+    auto r = foldl ge((($3 ?? $2) ?? $1).n, (($3 ?? $1) ?? $2).n, "none"), new It("md");
+    log += "result " + r.n;
+}
+sub fn_first() { auto r = foldl g(($3 ?? $1).n, $2.n, "none"), new It("me", 2); log += "result " + r.n; }
+sub fn_list() { auto r = foldl g(($3 ?? $1).n, $2.n, "none"), ahl("mf"); log += "result " + r.n; }
+sub fn_list_both() { auto r = foldl g(($3 ?? $1).n, ($3 ?? $2).n, "none"), ahl("mx"); log += "result " + r.n; }
+sub fn_tlist() { auto r = foldl g(($3 ?? $1).n, $2.n, "none"), hl("mg"); log += "result " + r.n; }
+sub fn_lit() { auto r = foldl g(($3 ?? $1).n, $2.n, "none"), new LIt("mh", 3); log += "result " + r.n; }
+sub fn_inner() {
+    auto r = foldl g(($3 ?? $1).n, (foldl g(($3 ?? $1).n, $2.n, "none"), new LIt("mi")).n, "none"),
+        new LIt("mj");
+    log += "result " + r.n;
+}
+sub fn_sel() {
+    auto r = foldl g(($3 ?? $1).n, $2.n, "none"), (select new It("mk"), b($1, "none"));
+    log += "result " + r.n;
+}
+sub fn_pf() {
+    auto r = foldl g(($3 ?? $1).n, $2.n, "none"), (map new H($1.n + "x"), new It("ml"));
+    log += "result " + r.n;
+}
+sub fn_pf_elem() {
+    auto r = foldl g($1.n, ($3 ?? $2).n, "none"), (map new H($1.n + "x"), new It("mm"));
+    log += "result " + r.n;
+}
+sub fn_pf_sel() {
+    auto r = foldl g(($3 ?? $1).n, $2.n, "none"), (select (map new H($1.n + "x"), new It("mn")), b($1, "none"));
+    log += "result " + r.n;
+}
+sub fn_foldr() { auto r = foldr g(($3 ?? $1).n, $2.n, "none"), ahl("mo"); log += "result " + r.n; }
+sub fn_h() {
+    try {
+        auto r = foldl g(($3 ?? $1).n, $2.n, "none"), new It("mp");
+        log += "result " + r.n;
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub fn_raise() { auto r = foldl g(($3 ?? $1).n, $2.n, "mq3"), new It("mq", 4); }
+sub fn_raise_h() {
+    try {
+        auto r = foldl g(($3 ?? $1).n, $2.n, "mr3"), new It("mr", 4);
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub fn_empty() { auto r = foldl g(($3 ?* $1).n, $2.n, "none"), new It("ms"); log += "result " + r.n; }
+sub fn_ternary() { auto r = foldl g(($3 ? $3 : $1).n, $2.n, "none"), new It("mt"); log += "result " + r.n; }
+# the next accumulator is a Phi
+sub fn_result() { auto r = foldl ($3 ?? $1), new It("mu"); log += "result " + r.n; }
+sub fn_result_elem() { auto r = foldl ($3 ?? $2), new It("mv"); log += "result " + r.n; }
+sub fn_result_chain() { auto r = foldl (($3 ?? $2) ?? $1), new It("mw"); log += "result " + r.n; }
+# foldr whose expression reads the element through a Phi, and the elements of an iterator that logs their creation:
+# each element is released before the next one is taken, also by native code, whose Phi of the element takes the
+# element's slot over (qore#8089)
+sub fn_foldr_both() { auto r = foldr g(($3 ?? $1).n, ($3 ?? $2).n, "none"), ahl("my"); log += "result " + r.n; }
+sub fn_foldr_elem() { auto r = foldr g($1.n, ($3 ?? $2).n, "none"), ahl("mz"); log += "result " + r.n; }
+#! an iterator that logs the creation of each element
+class NIt inherits It {
+    constructor(string pp, int m = 3) : It(pp, m) {
+    }
+
+    auto getValue() {
+        log += "new " + p + i;
+        return new H(p + i);
+    }
+}
+sub fn_elem_new() { auto r = foldl g($1.n, ($3 ?? $2).n, "none"), new NIt("na"); log += "result " + r.n; }
+sub fn_both_new() { auto r = foldl g(($3 ?? $1).n, ($3 ?? $2).n, "none"), new NIt("nb"); log += "result " + r.n; }
+# Phis that always give one value, which the optimizer replaces with it: the accumulator or the element is not
+# released before the next element
+sub fn_foldr_h() {
+    try {
+        auto r = foldr g(($3 ?? $1).n, $2.n, "none"), ahl("of");
+        log += "result " + r.n;
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub fn_foldr_both_h() {
+    try {
+        auto r = foldr g(($3 ?? $1).n, ($3 ?? $2).n, "none"), ahl("og");
+        log += "result " + r.n;
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub fn_same() { auto r = foldl g(($1 ?? $1).n, $2.n, "none"), new It("oa"); log += "result " + r.n; }
+sub fn_same_cond() { auto r = foldl g(($2 ? $1 : $1).n, $2.n, "none"), new It("ob"); log += "result " + r.n; }
+sub fn_same_elem() { auto r = foldl g(($2 ?? $2).n, $1.n, "none"), new It("oc"); log += "result " + r.n; }
+sub fn_same_foldr() { auto r = foldr g(($1 ?? $1).n, $2.n, "none"), ahl("od"); log += "result " + r.n; }
+sub fn_same_pf() {
+    auto r = foldl g(($1 ?? $1).n, $2.n, "none"), (map new H($1.n + "x"), new It("oe"));
+    log += "result " + r.n;
+}
+# a map-select, a select and a hash map-select over an iterator whose predicate is a Phi that can only give the
+# element: the redundant Phi elimination replaces it with the element, and the last element is released before the
+# iterator, when its next() ends, also by native code (qore#8242)
+sub tp_msel() { list r = map $1.n, new LIt("ta", 3), ($1.n == "x" ? $1 : $1); log += "result " + r.join(","); }
+sub tp_msel_coal() { list r = map $1.n, new LIt("tc", 3), ($1 ?? $1); log += "result " + r.join(","); }
+sub tp_sel() {
+    list r = select new LIt("te", 3), ($1.n == "x" ? $1 : $1);
+    log += "result " + (map $1.n, r).join(",");
+}
+sub tp_hmsel() {
+    hash r = map {$1.n: True}, new LIt("tf", 3), ($1.n == "x" ? $1 : $1);
+    log += "result " + r.keys().join(",");
+}
+sub tp_msel_h() {
+    try {
+        list r = map $1.n, new LIt("tg", 3), ($1.n == "x" ? $1 : $1);
+        log += "result " + r.join(",");
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
 # a raise in the fold's own frame, which the debugger dismisses
 sub foldl_dismiss() {
     int zero = 0;
@@ -1275,6 +1399,14 @@ const Cases = (
     "fx_foldr_h", "fx_sel_h", "fx_either", "fx_either_h",
     "rx_list", "rx_tlist", "rx_elem", "rx_acc", "rx_first", "rx_chain", "rx_either", "rx_sel", "rx_call_temps",
     "rx_inner_src", "rx_nested",
+    "fn_it", "fn_both", "fn_chain", "fn_either", "fn_first", "fn_list", "fn_list_both",
+    "fn_tlist", "fn_lit", "fn_inner", "fn_sel",
+    "fn_pf", "fn_pf_elem", "fn_pf_sel", "fn_foldr", "fn_h", "fn_raise", "fn_raise_h", "fn_empty", "fn_ternary",
+    "fn_result", "fn_result_elem", "fn_result_chain", "fn_foldr_both", "fn_foldr_elem", "fn_elem_new",
+    "fn_both_new",
+    "fn_same", "fn_same_cond", "fn_same_elem", "fn_same_foldr", "fn_same_pf",
+    "fn_foldr_h", "fn_foldr_both_h",
+    "tp_msel", "tp_msel_coal", "tp_sel", "tp_hmsel", "tp_msel_h",
     "foldl_dismiss",
 );
 

@@ -1549,23 +1549,15 @@ static Http2SessionPtr qore_socket_object_get_h2_session(const QoreSocketObject*
 
 WebSocketCloseRecordRef qore_socket_object_get_h2_ws_close_record(QoreSocketObject* s, int32_t stream_id,
         bool create) {
-    Http2SessionPtr h2 = qore_socket_object_get_h2_session(s);
-    if (h2) {
-        return h2->getWebSocketCloseRecord(stream_id, create);
-    }
-    if (create) {
-        return WebSocketCloseRecordRef();
-    }
-    // the session ended: the socket kept the records of its WebSocket streams
     qore_socket_private* sp;
     {
         my_socket_priv* priv = my_socket_priv::getPriv(*s);
         AutoLocker al(priv->m);
         sp = qore_socket_private::get(*priv->socket);
     }
-    std::lock_guard<std::mutex> lg(sp->h2_ws_close_records_lock);
-    auto it = sp->h2_ws_close_records.find(stream_id);
-    return it == sp->h2_ws_close_records.end() ? WebSocketCloseRecordRef() : it->second;
+    // the session's record, or, after the session ended, the one that the socket kept: read in one step, as the
+    // session can leave the socket meanwhile (#6077, qore#8476)
+    return sp->h2_session.getWebSocketCloseRecord(stream_id, create);
 }
 
 WebSocketCloseRecordRef qore_socket_object_get_quic_ws_close_record(QoreSocketObject* s, int64_t session_id,
@@ -7048,24 +7040,24 @@ bool QoreSocketObject::pendingHttpChunkedBody() const {
 }
 
 void QoreSocketObject::setSslVerifyMode(int mode) {
+    ExceptionSink xsink;
+    qore_socket_object_private(this).setSslVerifyMode(mode, &xsink);
+    if (xsink) {
+        xsink.clear();
+    }
+}
+
+void qore_socket_object_private::setSslVerifyMode(int mode, ExceptionSink* xsink) {
     if (qore_on_async_io_thread() || qore_in_async_io_continue_poll_worker()) {
-        ExceptionSink xsink;
         AutoLocker al(priv->m);
-        if (!priv->checkValid(&xsink)) {
-            qore_socket_private::get(*priv->socket)->setSslVerifyMode(mode);
-        }
-        if (xsink) {
-            xsink.clear();
+        if (!priv->checkValid(xsink)) {
+            qore_socket_private::get(*priv->socket)->setSslVerifyMode(mode, xsink);
         }
         return;
     }
 
-    ExceptionSink xsink;
-    qore_socket_object_exec_setup(this, new SocketSetupPollOperation(&xsink, this,
-        SocketSetupPollOperation::ConfigAction::SetSslVerifyMode, mode), "setSslVerifyMode", "done", &xsink);
-    if (xsink) {
-        xsink.clear();
-    }
+    qore_socket_object_exec_setup(so, new SocketSetupPollOperation(xsink, so,
+        SocketSetupPollOperation::ConfigAction::SetSslVerifyMode, mode), "setSslVerifyMode", "done", xsink);
 }
 
 int QoreSocketObject::getSslVerifyMode() const {
@@ -7081,25 +7073,25 @@ int QoreSocketObject::getSslVerifyMode() const {
 }
 
 void QoreSocketObject::acceptAllCertificates(bool accept_all) {
+    ExceptionSink xsink;
+    qore_socket_object_private(this).acceptAllCertificates(accept_all, &xsink);
+    if (xsink) {
+        xsink.clear();
+    }
+}
+
+void qore_socket_object_private::acceptAllCertificates(bool accept_all, ExceptionSink* xsink) {
     if (qore_on_async_io_thread() || qore_in_async_io_continue_poll_worker()) {
-        ExceptionSink xsink;
         AutoLocker al(priv->m);
-        if (!priv->checkValid(&xsink)) {
-            qore_socket_private::get(*priv->socket)->acceptAllCertificates(accept_all);
-        }
-        if (xsink) {
-            xsink.clear();
+        if (!priv->checkValid(xsink)) {
+            qore_socket_private::get(*priv->socket)->acceptAllCertificates(accept_all, xsink);
         }
         return;
     }
 
-    ExceptionSink xsink;
-    qore_socket_object_exec_setup(this, new SocketSetupPollOperation(&xsink, this,
+    qore_socket_object_exec_setup(so, new SocketSetupPollOperation(xsink, so,
         SocketSetupPollOperation::ConfigAction::SetAcceptAllCertificates, accept_all), "acceptAllCertificates",
-        "done", &xsink);
-    if (xsink) {
-        xsink.clear();
-    }
+        "done", xsink);
 }
 
 bool QoreSocketObject::getAcceptAllCertificates() const {

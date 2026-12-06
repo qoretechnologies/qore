@@ -496,6 +496,24 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         }, "f.txt", False);
         assertEq("u2:p2@ftp.example.com/base/f.txt", r.location);
 
+        # an IPv6 address literal is given in brackets, with and without a port and credentials (qore#8645)
+        foreach list<auto> c in ((("ftp://[2001:db8::1]/base", NOTHING), "[2001:db8::1]/base/f.txt", 0),
+                (("ftp://[2001:db8::1]:2121/base", NOTHING), "[2001:db8::1]:2121/base/f.txt", 2121),
+                (("ftp://u:p@[::1]/base", NOTHING), "u:p@[::1]/base/f.txt", 0),
+                (("ftp://[::1]/base", {"username": "u2", "password": "p2"}), "u2:p2@[::1]/base/f.txt", 0)) {
+            r = p.callFunction("redirect", "ConnectionProvider::FtpConnection", {
+                "name": "ftp6",
+                "desc": "d",
+                "url": c[0][0],
+                "opts": c[0][1] ?? {},
+            }, "f.txt", False);
+            assertEq(c[1], r.location, c[0][0]);
+            hash<UrlInfo> u6 = parse_url("ftp://" + r.location);
+            assertEq(parse_url(c[0][0]).host, u6.host, c[0][0]);
+            assertEq(c[2] ?: NOTHING, u6.port, c[0][0]);
+            assertEq("/base/f.txt", u6.path, c[0][0]);
+        }
+
         # HTTP: the scheme is preserved and connection options the handler understands are forwarded
         r = p.callFunction("redirect", "ConnectionProvider::HttpConnection", {
             "name": "http1",

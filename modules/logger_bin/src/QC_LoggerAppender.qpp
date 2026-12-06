@@ -80,6 +80,13 @@ string LoggerAppender::getName() {
     @throw "LOGGER-ERROR" thrown if appender is opened
 */
 LoggerAppender::setQueue(*LoggerAppenderQueue[QoreLoggerAppenderQueue] queue) {
+    // the queue of an appender that a process-wide registration accepted: a registered queue only, for code that a
+    // sandbox governs; one that host code sets is marked (qore#7882)
+    QoreValue qv(const_cast<QoreObject*>(obj_queue));
+    if (qore_check_registered_object_change(self, QRCK_ATTACH, obj_queue ? &qv : nullptr, obj_queue ? 1 : 0,
+            "change the queue of", xsink)) {
+        return QoreValue();
+    }
     a->setQueue(xsink, obj_queue, queue);
 }
 
@@ -95,6 +102,10 @@ LoggerAppender::setQueue(*LoggerAppenderQueue[QoreLoggerAppenderQueue] queue) {
     The appender must be opened to accept any logging events
 */
 LoggerAppender::open() {
+    // a data change of an appender that a process-wide registration accepted (qore#7882)
+    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "open", xsink)) {
+        return QoreValue();
+    }
     a->open(xsink);
 }
 
@@ -102,6 +113,10 @@ LoggerAppender::open() {
 /**
 */
 LoggerAppender::close() {
+    // a data change of an appender that a process-wide registration accepted (qore#7882)
+    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "close", xsink)) {
+        return QoreValue();
+    }
     a->close(xsink);
 }
 
@@ -120,6 +135,12 @@ bool LoggerAppender::isOpen() {
     @throw "LOGGER-ERROR" thrown if the filter is already in the list
 */
 LoggerAppender::addFilter(LoggerFilter[QoreLoggerFilter] filter, bool top = False) {
+    // a filter of an appender that a process-wide registration accepted: a registered filter only, for code that a
+    // sandbox governs; one that host code adds is marked (qore#7882)
+    QoreValue fv(const_cast<QoreObject*>(obj_filter));
+    if (qore_check_registered_object_change(self, QRCK_ATTACH, &fv, 1, "add a filter to", xsink)) {
+        return QoreValue();
+    }
     a->addFilter(xsink, obj_filter, top);
 }
 
@@ -128,6 +149,11 @@ LoggerAppender::addFilter(LoggerFilter[QoreLoggerFilter] filter, bool top = Fals
     @param filter the filter to remove
 */
 LoggerAppender::removeFilter(LoggerFilter[QoreLoggerFilter] filter) {
+    // what an appender that a process-wide registration accepted uses is not removed by code that a sandbox governs
+    // (qore#7882)
+    if (qore_check_registered_object_change(self, QRCK_ATTACH, nullptr, 0, "remove a filter from", xsink)) {
+        return QoreValue();
+    }
     a->removeFilter(xsink, obj_filter);
 }
 
@@ -135,6 +161,10 @@ LoggerAppender::removeFilter(LoggerFilter[QoreLoggerFilter] filter) {
 /**
 */
 LoggerAppender::removeAllFilters() {
+    // as removeFilter() (qore#7882)
+    if (qore_check_registered_object_change(self, QRCK_ATTACH, nullptr, 0, "remove the filters from", xsink)) {
+        return QoreValue();
+    }
     a->removeAllFilters(xsink);
 }
 

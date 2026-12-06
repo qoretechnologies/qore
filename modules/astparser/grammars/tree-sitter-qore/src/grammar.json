@@ -10094,6 +10094,39 @@
         {
           "type": "STRING",
           "value": "deprecated"
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "ALIAS",
+              "content": {
+                "type": "SYMBOL",
+                "name": "_deprecated_message"
+              },
+              "named": false,
+              "value": "deprecated"
+            },
+            {
+              "type": "STRING",
+              "value": "("
+            },
+            {
+              "type": "FIELD",
+              "name": "message",
+              "content": {
+                "type": "REPEAT1",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "string"
+                }
+              }
+            },
+            {
+              "type": "STRING",
+              "value": ")"
+            }
+          ]
         }
       ]
     },
@@ -10238,7 +10271,7 @@
           },
           {
             "type": "PATTERN",
-            "value": ".*"
+            "value": "[^\\n\\r]*"
           }
         ]
       }
@@ -10403,6 +10436,10 @@
     {
       "type": "SYMBOL",
       "name": "_find_modifier"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_deprecated_message"
     },
     {
       "type": "SYMBOL",

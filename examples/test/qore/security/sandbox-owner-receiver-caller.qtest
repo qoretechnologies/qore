@@ -1,0 +1,606 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The owner checks of an object decide for the code that called the object's method, not for the object's own
+# provenance (issue #8570): trusted code that calls a method of an object that trusted code created while it served
+# sandboxed code (a data provider of a lent connection, an object of a host factory that sandboxed code called) may
+# change the object, as trusted code may change any object, also through a builtin method (of the object or of
+# another object that it checks) and through nested calls; sandboxed code that does not own the object, code that it
+# gave the host (a closure), code that host code made for it (a closure, a thread) and code that acts for it (a method
+# of another object of its provenance) are refused.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires ConnectionProvider
+# FilesystemConnection loads it on demand; trusted code loads it here, so that the sandboxed code of the tests never
+# has to (its loads are restricted to the module path, which differs with the environment)
+%requires FileDataProvider
+%requires FsUtil
+
+%exec-class SandboxOwnerReceiverCallerTest
+
+#! the owner check of a setter in the given object's method; returns "ok" or the exception code
+string sub check_owner(object obj) {
+    try {
+        SandboxManager::checkObjectOwnedByCaller(obj, "change");
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! calls the setter of the given object from a host function
+string sub host_set(Thing t) {
+    return t.set();
+}
+
+#! an object whose methods make the owner checks
+class Thing {
+    #! the owner check of a setter: SandboxManager::checkObjectOwnedByCaller()
+    string set() {
+        return check_owner(self);
+    }
+
+    #! the owner check of trusted infrastructure: SandboxManager::isObjectOwnedByCaller()
+    bool owned() {
+        return SandboxManager::isObjectOwnedByCaller(self);
+    }
+
+    #! changes the other object with its setter: code that acts for the provenance of this object
+    string relay(Thing other) {
+        return other.set();
+    }
+
+    #! a nested call of the setter
+    string nested() {
+        return self.set();
+    }
+
+    #! calls the setter from a host function
+    string viaFunc() {
+        return host_set(self);
+    }
+
+    #! calls the given code with this object
+    string viaCode(code c) {
+        return c(self);
+    }
+
+    #! a method that makes no owner check
+    int ping() {
+        return 1;
+    }
+
+    #! has the other object change this one, from this object's method
+    string viaOther(Thing other) {
+        return other.relay(self);
+    }
+}
+
+#! a host input stream whose read() makes the owner check of an object: Qore code that a builtin method calls back
+class CheckingInputStream inherits InputStream {
+    public {
+        #! the results of the owner checks
+        list<string> results = ();
+        #! the results of the ownership queries
+        list<bool> owned = ();
+    }
+
+    private {
+        #! the object checked
+        Thing target;
+        #! the data of the stream
+        string data = "x\n";
+        #! the offset of the next byte
+        int pos = 0;
+    }
+
+    constructor(Thing target) {
+        self.target = target;
+    }
+
+    *binary read(int limit) {
+        results += check_owner(target);
+        owned += SandboxManager::isObjectOwnedByCaller(target);
+        if (pos >= data.size()) {
+            return;
+        }
+        string rv = data.substr(pos, limit);
+        pos += rv.size();
+        return binary(rv);
+    }
+
+    int peek() {
+        return pos < data.size() ? ord(data[pos]) : -1;
+    }
+}
+
+#! a host factory that the host lends to sandboxed code
+class Factory {
+    Thing make() {
+        return new Thing();
+    }
+
+    #! a file that the factory opens in the given directory
+    File makeFile(string path) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        return f;
+    }
+
+    #! an object of a user class that inherits a builtin class
+    OwnFile makeOwnFile(string path) {
+        OwnFile f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        return f;
+    }
+
+    #! a closure that host code makes for its caller: code that acts for it
+    code makeSetter() {
+        return string sub (Thing t) { return t.set(); };
+    }
+
+    #! a builtin object that reads the given stream, which the factory makes for its caller
+    StreamReader makeReader(InputStream is) {
+        return new StreamReader(is);
+    }
+
+    #! changes the object in a thread that the host code starts for its caller: code that acts for it
+    string setInThread(Thing t) {
+        Queue q();
+        background q.push(t.set());
+        return q.get();
+    }
+}
+
+#! a user class that inherits a builtin class: its objects record the restrictions of the code that created them
+class OwnFile inherits File {
+    string set() {
+        return check_owner(self);
+    }
+
+    #! changes the other file with its setter
+    string relay(OwnFile other) {
+        return other.set();
+    }
+
+    #! has the other file change this one, from this file's method
+    string viaOther(OwnFile other) {
+        return other.relay(self);
+    }
+}
+
+#! the code of the borrower
+const BorrowerSource = "%modern
+%requires Logger
+
+object sub make_dp(object conn) {
+    return conn.getDataProvider();
+}
+
+object sub make_thing(object factory) {
+    return factory.make();
+}
+
+object sub make_file(object factory, string path) {
+    return factory.makeFile(path);
+}
+
+object sub make_reader(object factory, object is) {
+    return factory.makeReader(is);
+}
+
+object sub copy_thing(object thing) {
+    return thing.copy();
+}
+
+object sub make_own_file(object factory, string path) {
+    return factory.makeOwnFile(path);
+}
+
+code sub make_setter(object factory) {
+    return factory.makeSetter();
+}
+
+string sub set_in_thread(object factory, object thing) {
+    return factory.setInThread(thing);
+}
+
+string sub set_logger(object obj) {
+    try {
+        obj.setLogger(new Logger::Logger(\"borrower\"));
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub set(object thing) {
+    return thing.set();
+}
+
+string sub nested(object thing) {
+    return thing.nested();
+}
+
+string sub via_func(object thing) {
+    return thing.viaFunc();
+}
+
+bool sub owned(object thing) {
+    return thing.owned();
+}
+
+string sub redirect(object file, object target) {
+    try {
+        file.redirect(target);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub delete_it(object obj) {
+    try {
+        delete obj;
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! a closure of the borrower that the host calls
+code sub setter() {
+    return string sub (object thing) { return thing.set(); };
+}
+
+#! the same for the logger of a data provider
+code sub logger_setter() {
+    return string sub (object obj) {
+        try {
+            obj.setLogger(new Logger::Logger(\"closure\"));
+            return \"ok\";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    };
+}
+";
+
+#! the code of another trusted Program
+const OtherSource = "%modern
+code sub setter() {
+    return string sub (object thing) { return thing.set(); };
+}
+";
+
+class SandboxOwnerReceiverCallerTest inherits QUnit::Test {
+    public {
+        #! the exception of a refused change
+        const Err = "SANDBOX-OBJECT-ACCESS-ERROR";
+
+        #! the execution modes of the borrower's code
+        const ExecModes = {
+            "ast": EM_AST,
+            "ir": EM_IR,
+            "jit": EM_JIT,
+            "tiered": EM_TIERED,
+        };
+    }
+
+    private {
+        #! the directory of the lent connection and of the files, removed with the object
+        FsUtil::TmpDir tmp;
+        #! its path
+        string dir;
+        #! the number of the files created
+        int files = 0;
+    }
+
+    constructor() : QUnit::Test("sandbox owner checks decide for the caller of the receiver", "1.0", \ARGV) {
+        foreach string mode in (keys ExecModes) {
+            addTestCase("lent connection, borrower in " + mode, getTest(\lentConnectionTest(), mode));
+            addTestCase("host factory, borrower in " + mode, getTest(\hostFactoryTest(), mode));
+            addTestCase("nested calls, borrower in " + mode, getTest(\nestedCallTest(), mode));
+            addTestCase("builtin methods, borrower in " + mode, getTest(\builtinMethodTest(), mode));
+            addTestCase("code of the borrower, borrower in " + mode, getTest(\borrowerCodeTest(), mode));
+            addTestCase("code acting for the borrower, borrower in " + mode, getTest(\actingCodeTest(), mode));
+            addTestCase("delete operator, borrower in " + mode, getTest(\deleteTest(), mode));
+            addTestCase("copies of the object, borrower in " + mode, getTest(\copyTest(), mode));
+            addTestCase("builtin method callbacks, borrower in " + mode, getTest(\builtinCallbackTest(), mode));
+            addTestCase("lost record of a copy's call, borrower in " + mode, getTest(\lostCopyRecordTest(), mode));
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tmp = new FsUtil::TmpDir("qore-owner-receiver-caller-");
+        dir = tmp.path;
+    }
+
+    globalTearDown() {
+        delete tmp;
+    }
+
+    #! returns a test case that calls the given test with the given execution mode
+    private static code getTest(code test, string mode) {
+        return sub () { test(mode); };
+    }
+
+    #! returns the path of a new file in the directory
+    private string newFile() {
+        return sprintf("%s/f%d", dir, ++files);
+    }
+
+    #! creates the borrower: sandboxed code at the default enforcement level (tenant isolation)
+    /** @param po additional parse options, such as a restriction, which the objects of user classes that inherit
+        builtin classes record when they are created for the borrower
+    */
+    private Program borrower(string mode, int po = 0) {
+        Program p(PO_NEW_STYLE | po);
+        SandboxManager sm();
+        sm.addFilesystemAllowedPath(dir, QSEC_ALL);
+        p.setSandboxManager(sm);
+        p.setExecMode(ExecModes{mode});
+        p.parse(BorrowerSource, "borrower");
+        return p;
+    }
+
+    #! a data provider that the borrower gets from a connection that the host lends it (the issue's case)
+    lentConnectionTest(string mode) {
+        Program p = borrower(mode);
+        object conn = create_object("ConnectionProvider::FilesystemConnection", "lent-fs", "test", "file://" + dir);
+        object dp = p.callFunction("make_dp", conn);
+
+        # the borrower does not own it (the factory does not transfer it: issue #8570 part 1, unchanged)
+        assertEq(Err, p.callFunction("set_logger", dp), "the borrower changes the logger");
+        # nor does a closure of the borrower that the host calls
+        code c = p.callFunction("logger_setter");
+        assertEq(Err, c(dp), "the borrower's closure, called by the host, changes the logger");
+        # the host is trusted: it may change any object
+        assertEq("ok", setLoggerResult(dp), "the host changes the logger");
+
+        # a data provider that the host gets from the same connection itself
+        object host_dp = conn.getDataProvider();
+        assertEq("ok", setLoggerResult(host_dp), "the host changes the logger of its own data provider");
+        assertEq(Err, p.callFunction("set_logger", host_dp), "the borrower changes the logger of the host's one");
+    }
+
+    #! an object that a host factory creates for the host, and one that it creates for the borrower
+    hostFactoryTest(string mode) {
+        Program p = borrower(mode);
+        Factory f();
+
+        # created for the host: no provenance
+        Thing host_thing = f.make();
+        assertEq("ok", host_thing.set(), "the host's object: host");
+        assertTrue(host_thing.owned(), "the host's object: host owns it");
+        assertEq(Err, p.callFunction("set", host_thing), "the host's object: borrower");
+        assertFalse(p.callFunction("owned", host_thing), "the host's object: borrower does not own it");
+
+        # created for the borrower: governed by its sandbox, owned by no sandbox
+        Thing lent_thing = p.callFunction("make_thing", f);
+        assertEq("ok", lent_thing.set(), "the borrower's object: host");
+        assertTrue(lent_thing.owned(), "the borrower's object: host owns it");
+        assertEq(Err, p.callFunction("set", lent_thing), "the borrower's object: borrower");
+        assertFalse(p.callFunction("owned", lent_thing), "the borrower's object: borrower does not own it");
+    }
+
+    #! nested calls of the object's methods, through host code and through the code of another trusted Program
+    nestedCallTest(string mode) {
+        Program p = borrower(mode);
+        Factory f();
+        Thing lent_thing = p.callFunction("make_thing", f);
+
+        assertEq("ok", lent_thing.nested(), "the host: a nested call");
+        assertEq("ok", lent_thing.viaFunc(), "the host: a call through a host function");
+        assertEq("ok", lent_thing.viaCode(string sub (Thing t) { return t.set(); }), "the host: its own closure");
+        # the call of the closure switches to the other Program, which applies the object's provenance again
+        Program other(PO_NEW_STYLE);
+        other.parse(OtherSource, "other");
+        code c = other.callFunction("setter");
+        assertEq("ok", lent_thing.viaCode(c), "the host: a closure of another trusted Program");
+
+        assertEq(Err, p.callFunction("nested", lent_thing), "the borrower: a nested call");
+        assertEq(Err, p.callFunction("via_func", lent_thing), "the borrower: a call through a host function");
+    }
+
+    #! the owner checks of builtin methods: of the receiver and of another object
+    builtinMethodTest(string mode) {
+        Program p = borrower(mode);
+        Factory f();
+        File lent_file = p.callFunction("make_file", f, newFile());
+        File lent_file2 = p.callFunction("make_file", f, newFile());
+        File host_file = f.makeFile(newFile());
+
+        # a builtin method that checks another object: the code that called it decides
+        assertEq("ok", redirectResult(lent_file, host_file), "the host redirects the borrower's file to its own");
+        assertEq("ok", redirectResult(lent_file, lent_file2), "the host redirects the borrower's file to another");
+        assertEq("ok", redirectResult(host_file, lent_file), "the host redirects its file to the borrower's");
+        assertEq(Err, p.callFunction("redirect", lent_file, host_file),
+            "the borrower redirects its file to the host's");
+        assertEq(Err, p.callFunction("redirect", host_file, lent_file),
+            "the borrower redirects the host's file to its own");
+
+        # an object of a user class that inherits a builtin class, created for restricted code: the call of a builtin
+        # method applies two frames for it (its provenance and its builtin origin)
+        Program rp = borrower(mode, PO_NO_PROCESS_CONTROL);
+        OwnFile own = rp.callFunction("make_own_file", f, newFile());
+        assertEq("ok", own.set(), "the host: a user method of the object");
+        assertEq("ok", redirectResult(own, own), "the host: a builtin method of the object");
+        assertEq(Err, rp.callFunction("set", own), "the borrower: a user method of the object");
+    }
+
+    #! code that the borrower gave the host
+    borrowerCodeTest(string mode) {
+        Program p = borrower(mode);
+        Factory f();
+        Thing host_thing = f.make();
+        Thing lent_thing = p.callFunction("make_thing", f);
+
+        code c = p.callFunction("setter");
+        assertEq(Err, c(lent_thing), "the borrower's closure on the borrower's object");
+        assertEq(Err, c(host_thing), "the borrower's closure on the host's object");
+        assertEq(Err, lent_thing.viaCode(c), "the borrower's closure, called by the object's method");
+    }
+
+    #! code that acts for the borrower: host code that it called, and the method of an object of its provenance
+    actingCodeTest(string mode) {
+        Program p = borrower(mode);
+        Factory f();
+        Thing host_thing = f.make();
+        Thing lent_thing = p.callFunction("make_thing", f);
+        Thing other_lent_thing = p.callFunction("make_thing", f);
+
+        # a closure that host code made while it served the borrower
+        code c = p.callFunction("make_setter", f);
+        assertEq(Err, c(lent_thing), "a closure made for the borrower on the borrower's object");
+        assertEq(Err, c(host_thing), "a closure made for the borrower on the host's object");
+        assertEq(Err, lent_thing.viaCode(c), "a closure made for the borrower, called by the object's method");
+        # a thread that host code started for the borrower
+        assertEq(Err, p.callFunction("set_in_thread", f, lent_thing), "a thread started for the borrower");
+
+        # a method of an object of the borrower's provenance that changes another object; only the frames that the
+        # calls applied for the object that is checked do not count
+        assertEq(Err, other_lent_thing.relay(lent_thing), "acting for the borrower on the borrower's object");
+        assertEq(Err, other_lent_thing.relay(host_thing), "acting for the borrower on the host's object");
+        # a method of the host's object that changes an object of the borrower's provenance: the host
+        assertEq("ok", host_thing.relay(lent_thing), "the host's object on the borrower's object");
+    }
+
+    #! copies of the object: a copy has the object's provenance, so a call of its method in a method of the object
+    #! applies no frame of its own; its code is not the object's and acts for the borrower
+    copyTest(string mode) {
+        Program p = borrower(mode);
+        Factory f();
+        Thing host_thing = f.make();
+        Thing lent_thing = p.callFunction("make_thing", f);
+        Thing host_copy = lent_thing.copy();
+        Thing borrower_copy = p.callFunction("copy_thing", lent_thing);
+
+        # the host changes the object and its copies
+        assertEq("ok", host_copy.set(), "the host changes its copy");
+        assertEq("ok", borrower_copy.set(), "the host changes the borrower's copy");
+        assertEq("ok", lent_thing.nested(), "the host: a nested call of the object's method");
+
+        # a copy's method that changes the object
+        assertEq(Err, host_copy.relay(lent_thing), "the host's copy changes the object");
+        assertEq(Err, borrower_copy.relay(lent_thing), "the borrower's copy changes the object");
+        # ... called by the object's method, under the frame that the call applied for the object
+        assertEq(Err, lent_thing.viaOther(host_copy), "the host's copy, called by the object's method");
+        assertEq(Err, lent_thing.viaOther(borrower_copy), "the borrower's copy, called by the object's method");
+        assertEq(Err, lent_thing.viaCode(string sub (Thing t) { return host_copy.relay(t); }),
+            "the host's copy, called by a host closure that the object's method calls");
+        # the copy's own setter, called by a host closure that the object's method calls: the closure acts for the
+        # object, another object of the copy's provenance
+        assertEq(Err, lent_thing.viaCode(string sub (Thing t) { return host_copy.set(); }),
+            "the host's closure under the object's frame changes the copy");
+        # the object's setter after a call of the copy's method returned: the copy's code no longer runs there
+        assertEq("ok", lent_thing.viaCode(string sub (Thing t) { host_copy.ping(); return t.set(); }),
+            "the host's closure changes the object after the copy's call returned");
+        # an object of the host, without provenance, called by the object's method: the host
+        assertEq("ok", lent_thing.viaOther(host_thing), "the host's object, called by the object's method");
+
+        # a copy of an object of a user class that inherits a builtin class, made for restricted code (its calls of
+        # builtin methods apply its builtin origin too)
+        Program rp = borrower(mode, PO_NO_PROCESS_CONTROL);
+        OwnFile own = rp.callFunction("make_own_file", f, newFile());
+        OwnFile own_copy = own.copy();
+        assertEq("ok", own.set(), "the host changes the borrower's file");
+        assertEq("ok", own_copy.set(), "the host changes the copy of the borrower's file");
+        assertEq(Err, own.viaOther(own_copy), "the copy of the borrower's file, called by the file's method");
+    }
+
+    #! a call of a copy's method whose record cannot be made: the owner checks count every frame while it runs
+    lostCopyRecordTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_fail_next_elided_receiver_records())");
+        }
+        Program p = borrower(mode);
+        Factory f();
+        Thing lent_thing = p.callFunction("make_thing", f);
+        Thing host_copy = lent_thing.copy();
+
+        # the copy's call runs without its record, and the object's method that it calls applies no frame either (the
+        # frame is the object's): the frame counts while the copy's call runs (fails closed)
+        string rv;
+        {
+            on_exit call_function("dbg_fail_next_elided_receiver_records", 0);
+            call_function("dbg_fail_next_elided_receiver_records", 100);
+            rv = lent_thing.viaCode(string sub (Thing t) { return host_copy.relay(t); });
+        }
+        assertEq(Err, rv, "the object's setter in a call of the copy whose record was lost");
+        # the lost state ends with the call
+        assertEq("ok", lent_thing.viaCode(string sub (Thing t) { host_copy.ping(); return t.set(); }),
+            "the object's setter after the lost call returned");
+        assertEq("ok", lent_thing.nested(), "the host: a nested call after the lost call");
+    }
+
+    #! Qore code that a builtin method calls back: the frame of the builtin method's receiver counts for it
+    builtinCallbackTest(string mode) {
+        Program p = borrower(mode);
+        Factory f();
+        Thing lent_thing = p.callFunction("make_thing", f);
+
+        # a builtin object that the factory made for the borrower, which reads a host stream
+        CheckingInputStream is(lent_thing);
+        StreamReader reader = p.callFunction("make_reader", f, is);
+        assertEq("x", reader.readLine(), "the host reads the line");
+        assertGt(0, is.results.size(), "the stream was read");
+        foreach string result in (is.results) {
+            assertEq(Err, result, "the host's stream, called back by the borrower's reader");
+        }
+        assertEq(is.results.size(), is.owned.size(), "every read made both checks");
+        foreach bool owned in (is.owned) {
+            assertFalse(owned, "the host's stream, called back by the borrower's reader, does not own the object");
+        }
+        # the host changes the object outside of the callback
+        assertEq("ok", lent_thing.set(), "the host changes the object");
+    }
+
+    #! the delete operator, which makes its own owner check (the Program and class of the deleting code): the
+    #! borrower cannot delete what its sandbox did not create, and the host deletes any object
+    deleteTest(string mode) {
+        Program p = borrower(mode);
+        Factory f();
+        object conn = create_object("ConnectionProvider::FilesystemConnection", "lent-fs", "test", "file://" + dir);
+
+        assertEq(Err, p.callFunction("delete_it", p.callFunction("make_dp", conn)),
+            "the borrower deletes a data provider of the lent connection");
+        assertEq(Err, p.callFunction("delete_it", p.callFunction("make_thing", f)),
+            "the borrower deletes an object of the host factory");
+        assertEq(Err, p.callFunction("delete_it", f.make()), "the borrower deletes the host's object");
+
+        object dp = p.callFunction("make_dp", conn);
+        delete dp;
+        assertFalse(exists dp, "the host deletes a data provider of the lent connection");
+        Thing t = p.callFunction("make_thing", f);
+        delete t;
+        assertFalse(exists t, "the host deletes an object of the host factory");
+    }
+
+    #! the host changes the logger of the given object; returns "ok" or the exception code
+    private static string setLoggerResult(object obj) {
+        try {
+            obj.setLogger(new Logger("host"));
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! the host redirects the file to the target; returns "ok" or the exception code
+    private static string redirectResult(File file, File target) {
+        try {
+            file.redirect(target);
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}

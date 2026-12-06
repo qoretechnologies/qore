@@ -63,7 +63,7 @@ sub check_error(bool error) {
 
     @note This class is not available with the @ref PO_NO_THREAD_CLASSES parse option
  */
-qclass AutoWriteLock [dom=THREAD_CLASS; arg=QoreAutoWriteLock* arwl; ns=Qore::Thread];
+qclass AutoWriteLock [dom=THREAD_CLASS; arg=QoreAutoWriteLock* arwl; ns=Qore::Thread; flags=noQoreValues];
 
 //! Creates the AutoWriteLock object based on the RWLock argument passed and immediately calls RWLock::writeLock()
 /** The AutoWriteLock object immediately calls RWLock::writeLock() on the RWLock object passed, and saves it so it can

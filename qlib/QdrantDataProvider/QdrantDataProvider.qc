@@ -104,8 +104,12 @@ public class QdrantDataProvider inherits QdrantDataProviderBase {
     }
 
     #! Returns a REST connection from the given options
-    /** @note if a \c restclient option is passed, it is returned as-is; the \c url option is only used when
-        creating a new client
+    /** @note
+        - if a \c restclient option is passed, it is returned as-is; the \c url option is only used when creating a
+          new client
+        - a new client verifies the server's TLS certificate and host name, with the trust options of
+          \c restclient_options or the system's CA certificates, unless \c restclient_options opts out (see
+          @ref RestClient::rest_service_tls_options() "rest_service_tls_options()")
     */
     static RestClientIo::RestClientIo getRestConnection(*hash<auto> options) {
         if (options.restclient) {
@@ -122,7 +126,8 @@ public class QdrantDataProvider inherits QdrantDataProviderBase {
         if (options.url) {
             opts.url = options.url;
         }
-        return new RestClientIo::RestClientIo(opts);
+        # the server's TLS certificate and host name are verified unless restclient_options opts out
+        return new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));
     }
 
     #! Returns the data provider name

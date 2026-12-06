@@ -1,0 +1,356 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1 connections whose entry the close of their listener's connections or the stop of the async I/O controller removes while a completion of their socket operation updates it
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#8044: a completion of an HTTP/1.1 connection's operation reads the connection's entry, and takes the lock
+    again to update it; another thread could remove the entry in between, and the update cast the missing entry to
+    hash<HttpActiveConnectionInfo>, which raised RUNTIME-CAST-ERROR:
+    - when the headers of an SSE response were sent, before the stream started: the close of the listener's
+      connections removed the entry (HttpServer closes them again once the listener's requests have ended); the
+      exception was logged as an exception of the operation's onComplete()
+    - when a request's header was read, before the read of its body started: a stop of the controller removed the
+      entry; the exception was logged as an error of the start of the body read, and the request was dispatched
+      anyway
+
+    qore#8128: a request without a body to read first (a GET), whose connection's entry a stop of the controller
+    removed after the completion of the read of its header read the entry, was dispatched on the connection that the
+    stop had closed: the stop did not turn on the removal checks of the dispatch, which only the removal of a listener
+    or the close of its connections did.
+
+    The connection is gone then: its remover closed it (and ended its stream), and the completion leaves it.  A debug
+    hook of the controller holds the completion where the entry can be removed, so the race is deterministic; the test
+    synchronizes on the hook and on the log messages of the server, never on time; timeouts only bound a failing run.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires ServerSentEventHandler
+
+%exec-class HttpRemovedConnectionUpdateTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! Records the messages of the server that the test synchronizes on, and the errors of a cast of a removed entry
+class ServerLog inherits LoggerAppenderWithLayout {
+    public {
+        #! the close of the connections of a listener (closeListenerConnections())
+        Queue closing();
+        #! the stop of the controller
+        Queue stopping();
+    }
+
+    private {
+        list<string> errors = ();
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("removed-connection-update", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        if (params =~ /Async HTTP listener "[0-9a-f]+": closing/) {
+            closing.push(True);
+        } else if (params =~ /Async HTTP controller stopping/) {
+            stopping.push(True);
+        } else if (params =~ /RUNTIME-CAST-ERROR|Error starting body read/) {
+            AutoLock al(lck);
+            push errors, params;
+        }
+    }
+
+    list<string> getErrors() {
+        AutoLock al(lck);
+        return errors;
+    }
+}
+
+#! Records the end of the SSE streams of the handler
+class TestSseHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        Counter deregistered(1);
+    }
+
+    constructor() : ServerSentEventHandler::ServerSentEventHandler({"data": "none"}) {
+    }
+
+    deregisterConnectionImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
+        if (deregistered.getCount()) {
+            deregistered.dec();
+        }
+    }
+}
+
+#! Counts the requests that reach the handler
+class CountingHandler inherits AbstractHttpRequestHandler {
+    public {
+        int requests = 0;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        ++requests;
+        return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! Holds the first completion of a controller at a point of the connection update hook until it is released
+class UpdateHold {
+    public {
+        #! the unique hash of the held connection
+        Queue held();
+        #! releases the held completion
+        Queue go();
+    }
+
+    private {
+        HttpAsyncSocketIoController io;
+        string point;
+        bool armed = True;
+        Mutex lck();
+    }
+
+    constructor(HttpAsyncSocketIoController io, string point) {
+        self.io = io;
+        self.point = point;
+    }
+
+    #! Called by the hook in the thread of the completion
+    hook(HttpAsyncSocketIoController c, string w, string uh) {
+        if (c != io || w != point) {
+            return;
+        }
+        {
+            AutoLock al(lck);
+            if (!armed) {
+                return;
+            }
+            armed = False;
+        }
+        held.push(uh);
+        # the wait is bounded so that a failing test cannot hang the completion; the test fails then on its own wait
+        go.get(HangTimeout);
+    }
+}
+
+class HttpRemovedConnectionUpdateTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpRemovedConnectionUpdate", "1.0") {
+        addTestCase("the start of an SSE stream whose entry the close of its listener's connections removed",
+            \streamStartTest());
+        addTestCase("the read of a request's body whose entry the stop of the controller removed", \bodyReadTest());
+        addTestCase("the dispatch of a request without a body whose entry the stop of the controller removed",
+            \dispatchTest());
+        set_return_value(main());
+    }
+
+    #! Starts a server without drain, whose controller logs to \a log
+    private hash<auto> startServer(ServerLog log, string path, AbstractHttpRequestHandler handler) {
+        Logger logger("removed-connection-update", LoggerLevel::getLevelInfo());
+        logger.addAppender(log);
+        # no drain: the stop of the listener closes its connections at once (qore#7692)
+        HttpServer srv(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": 0});
+        srv.setHandler("h", path, NOTHING, handler);
+        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0});
+        srv.waitForAsyncIo();
+        return {"srv": srv, "id": li.id, "port": li.port};
+    }
+
+    #! Sets the connection update hook of the controller to \a hold
+    private setHook(UpdateHold hold) {
+        # the hook only exists in a debug build of the library, so it's called dynamically: a direct call would not
+        # parse in a release build, before the skip could run
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook",
+            sub (HttpAsyncSocketIoController c, string w, string uh) {
+                hold.hook(c, w, uh);
+            });
+    }
+
+    #! Removes the connection update hook
+    private static clearHook() {
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook");
+    }
+
+    #! Returns how the server ended the connection: \c "closed" if it closed it without sending anything more
+    private static string readEnd(Socket sock) {
+        try {
+            # the time limit only ends a wait that a regression would make, and the result tells it apart
+            *binary b = sock.recvBinary(1, HangTimeout);
+            return exists b ? "data" : "closed";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err == "SOCKET-CLOSED" ? "closed" : ex.err;
+        }
+    }
+
+    streamStartTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the connection update hook needs a debug build of the library");
+        }
+        ServerLog log();
+        TestSseHandler h();
+        hash<auto> s = startServer(log, "/sse", h);
+        HttpServer srv = s.srv;
+        on_exit delete srv;
+
+        UpdateHold hold(srv.getHttpAsyncIo(), "stream-start");
+        setHook(hold);
+        on_exit clearHook();
+
+        Socket sock();
+        sock.connect(sprintf("localhost:%d", s.port), 5s);
+        on_exit sock.close();
+        sock.send("GET /sse HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n");
+        # the response's headers were sent; the completion is held before it starts the stream
+        *string uh = hold.held.get(HangTimeout);
+        assertEq(Type::String, uh.type(), "the completion of the send of the SSE headers was held");
+        hash<auto> resp = sock.readHTTPHeader(HangTimeout);
+        assertEq(200, resp.status_code, "the SSE response was sent");
+
+        # the stop of the listener closes its connections, which removes the entry of the held connection
+        Counter stop_done(1);
+        background sub () {
+            on_exit stop_done.dec();
+            srv.stopListenerID(s.id);
+        }();
+        # the completion is released (also when a check failed), so that the stop can end
+        on_exit {
+            hold.go.push(True);
+            stop_done.waitForZero(HangTimeout);
+        }
+        assertEq(True, log.closing.get(HangTimeout), "the connections of the listener were closed");
+        hold.go.push(True);
+        # the held completion ends
+        AsyncIoController::flushCallbacksByOwner(uh);
+        assertEq(0, stop_done.waitForZero(HangTimeout), "the stop of the listener finished");
+
+        assertEq((), log.getErrors(), "the completion found the connection gone, with no error");
+        assertEq(0, h.deregistered.waitForZero(HangTimeout), "the end of the stream was reported to the handler");
+        assertEq((), h.getConnectionIds(), "the stream was deregistered from the handler");
+        assertEq("closed", readEnd(sock), "the connection was closed");
+    }
+
+    #! A request that is dispatched on its header is not dispatched once a stop of the controller removed its entry
+    #! (qore#8128)
+    dispatchTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the connection update hook needs a debug build of the library");
+        }
+        ServerLog log();
+        CountingHandler h();
+        hash<auto> s = startServer(log, "/get", h);
+        HttpServer srv = s.srv;
+        on_exit delete srv;
+        HttpAsyncSocketIoController io = srv.getHttpAsyncIo();
+
+        UpdateHold hold(io, "header-read");
+        setHook(hold);
+        on_exit clearHook();
+
+        Socket sock();
+        sock.connect(sprintf("localhost:%d", s.port), 5s);
+        on_exit sock.close();
+        # a request without a body: the completion of the read of its header dispatches it
+        sock.send("GET /get HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        *string uh = hold.held.get(HangTimeout);
+        assertEq(Type::String, uh.type(), "the completion of the read of the request's header was held");
+
+        # the stop of the controller removes every entry; the controller then waits for the held completion
+        Counter stop_done(1);
+        background sub () {
+            on_exit stop_done.dec();
+            io.stop();
+        }();
+        # the completion is released (also when a check failed), so that the stop can end
+        on_exit {
+            hold.go.push(True);
+            stop_done.waitForZero(HangTimeout);
+        }
+        assertEq(True, log.stopping.get(HangTimeout), "the controller removed its connections");
+        hold.go.push(True);
+        # the held completion ends; the stop then runs the handler tasks that were submitted before it returns
+        AsyncIoController::flushCallbacksByOwner(uh);
+        assertEq(0, stop_done.waitForZero(HangTimeout), "the stop of the controller finished");
+
+        assertEq((), log.getErrors(), "the completion found the connection gone, with no error");
+        assertEq(0, h.requests, "the request of the removed connection was not dispatched");
+        assertEq("closed", readEnd(sock), "the connection was closed");
+    }
+
+    bodyReadTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the connection update hook needs a debug build of the library");
+        }
+        ServerLog log();
+        CountingHandler h();
+        hash<auto> s = startServer(log, "/post", h);
+        HttpServer srv = s.srv;
+        on_exit delete srv;
+        HttpAsyncSocketIoController io = srv.getHttpAsyncIo();
+
+        UpdateHold hold(io, "header-read");
+        setHook(hold);
+        on_exit clearHook();
+
+        Socket sock();
+        sock.connect(sprintf("localhost:%d", s.port), 5s);
+        on_exit sock.close();
+        # a body that the controller reads before it dispatches the request; it is sent with the header, so that the
+        # body is there whatever the completion does
+        sock.send("POST /post HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\nContent-Length: 4\r\n\r\n"
+            "body");
+        *string uh = hold.held.get(HangTimeout);
+        assertEq(Type::String, uh.type(), "the completion of the read of the request's header was held");
+
+        # the stop of the controller removes every entry: its listener's connections were not closed, so the
+        # completion cannot tell a removed entry by its listener
+        Counter stop_done(1);
+        background sub () {
+            on_exit stop_done.dec();
+            io.stop();
+        }();
+        # the completion is released (also when a check failed), so that the stop can end
+        on_exit {
+            hold.go.push(True);
+            stop_done.waitForZero(HangTimeout);
+        }
+        assertEq(True, log.stopping.get(HangTimeout), "the controller removed its connections");
+        hold.go.push(True);
+        # the held completion ends
+        AsyncIoController::flushCallbacksByOwner(uh);
+        assertEq(0, stop_done.waitForZero(HangTimeout), "the stop of the controller finished");
+
+        assertEq((), log.getErrors(), "the completion found the connection gone, with no error");
+        assertEq(0, h.requests, "the request of the removed connection was not dispatched");
+        assertEq("closed", readEnd(sock), "the connection was closed");
+    }
+}

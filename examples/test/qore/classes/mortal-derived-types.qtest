@@ -1,0 +1,1045 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class MortalDerivedTypesTest
+
+#! The derived types of a deleted Program are freed with the declarations they are built from (issue #6419)
+/** A derived type built on the declarations of a Program created with Program::constructor() (list<Foo>,
+    list<list<Foo>>, hash<string, Box<Foo>>, code types) is mortal: it lives exactly as long as every declaration that
+    it is built from.  A value, typedef, variable, constant, signature, closure or code that holds such a type keeps it,
+    and so its declarations; once the last holder is gone, the declarations and the derived types are freed together
+    after the grace period.  The debug hooks report the counts and free what can be freed with this thread quiescent.
+*/
+class MortalDerivedTypesTest inherits QUnit::Test {
+    public {
+        const Opts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS;
+
+        const Src = "class Foo { public { int x = 1; } }
+class Box<T> { public { T v; } constructor(T v) { self.v = v; } }
+hashdecl HD { int a = 1; }
+enum E { A = 1 }
+list<auto> sub mk() {
+    list<Foo> a = (new Foo(),);
+    list<list<Foo>> b = ((new Foo(),),);
+    hash<string, Box<Foo>> c = {\"k\": new Box<Foo>(new Foo())};
+    list<hash<HD>> d = (hash<HD>{},);
+    list<E> e = (E::A,);
+    return (a, b, c, d, e);
+}
+code sub mkc() { return int sub (list<Foo> l) { return l.size(); }; }
+list<Foo> sub mkfoos(int n) { list<Foo> l = (); for (int i = 0; i < n; ++i) { l += new Foo(); } return l; }
+list<Foo> sub mkempty() { list<Foo> l = (); return l; }
+list<list<Foo>> sub mknested() { list<Foo> e = (); list<list<Foo>> l = (e,); return l; }
+list<Foo> sub mkref() { list<Foo> l = (); reference<list<Foo>> r = \\l; r = (); return l; }
+list<*Foo> sub mkstar() { list<*Foo> l = (new Foo(),); return l; }";
+
+        #! the function ret() checks its value against its return type at run time: its JIT code embeds list<Foo>
+        const JitSrc = "class Foo {}
+list<Foo> sub conv(auto v) { list<Foo> l = v; return l; }
+list<Foo> sub ret(auto v) { return v; }";
+
+        #! g() calls f(): the JIT code of g() links to the code unit of f(), which callf() compiles first, in a unit
+        #! of its own (the functions have loops, so that they are compiled)
+        const JitLinkSrc = "int sub f(int x) { int s = 0; for (int i = 0; i < x; ++i) { s += i * x; } return s; }
+int sub callf(int x) { int s = 0; for (int i = 0; i < 3; ++i) { s += f(x + i); } return s; }
+int sub g(int x) { int s = 0; for (int i = 0; i < 2; ++i) { s += f(x) * 2; } return s; }";
+
+        #! generic declarations, whose type parameter types are made with them
+        const GenericSrc = "class Box<T> { public { T v; } constructor(T v) { self.v = v; } T get() { return v; } }
+hashdecl Pair<T> { T a; }
+class Foo {}
+list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"a\": 1})); }";
+
+        #! the points of the free of retired declarations where an allocation can be made to fail (debug builds;
+        #! qore_retirement_alloc_point_e in the library)
+        const QRAP_HANDOFF_START = 1;
+        const QRAP_FREE_CANDIDATE = 3;
+        const QRAP_FREE_SCAN = 4;
+        const QRAP_FREE_TO_FREE = 5;
+        const QRAP_CACHE_EVICT = 7;
+
+        #! the number of Program generations of the growth checks
+        const Generations = 50;
+
+        #! the most handshake rounds that the free of a generation may take in progressWithoutHook()
+        const MaxHandshakeRounds = 20;
+
+        #! the longest wait in ms for another thread to reach a wait (a bound that only a failure reaches)
+        const WaitTimeoutMs = 60000;
+    }
+
+    constructor() : QUnit::Test("MortalDerivedTypesTest", "1.0", \ARGV) {
+        addTestCase("values keep the derived types and their declarations", \valuesKeep());
+        addTestCase("the derived types are freed with their declarations", \freedTogether());
+        addTestCase("a surviving closure keeps its signature's types", \closureKeeps());
+        addTestCase("Program generations do not accumulate derived types", \noGrowth());
+        addTestCase("type parameter types are freed with their declarations", \typeParametersFreed());
+        addTestCase("a thread type-checking values does not see a freed type", \concurrentChecks());
+        addTestCase("a thread in Qore code holds back the free until it leaves", \runningThreadBlocks());
+        addTestCase("groups are freed by the scans of quiescent waits, without the debug hook",
+            \progressWithoutHook());
+        addTestCase("a failed snapshot leaves the cache epochs to the scan that frees the group",
+            \snapshotAllocFailure());
+        addTestCase("a thread that releases a type without an epoch does not read it afterwards",
+            \releaseWithoutEpoch());
+        addTestCase("a scan does not free a group that another scan took after it read the threads",
+            \concurrentScanners());
+        addTestCase("a type that caches itself is made immortal once", \selfCachedImmortal());
+        addTestCase("a type cached in an immortal type is immortal", \immortalKeyKeepsCached());
+        addTestCase("a failed allocation while a type is made immortal changes nothing", \immortalFailAlloc());
+        addTestCase("the failure countdown of the immortal cascade counts the allocations of its thread only",
+            \immortalFailAllocThread());
+        addTestCase("a failed hand-off of an immortal type keeps its declarations, and the thread's frees go on",
+            \immortalHandOffFailAlloc());
+        foreach hash<auto> point in ({"point": QRAP_FREE_CANDIDATE, "name": "the record of a candidate"},
+                {"point": QRAP_FREE_SCAN, "name": "the scan of the threads"},
+                {"point": QRAP_FREE_TO_FREE, "name": "the list of the declarations to free"}) {
+            addTestCase(sprintf("a free that fails for lack of memory in %s loses no declaration, and the thread's "
+                "frees go on", point.name), \freeFailAlloc(), point.point);
+        }
+        addTestCase("the second scan compares every counter of a type, not their sums", \refCountsCompare());
+        addTestCase("a generic cache entry made for a derived type after its declaration was retired is evicted "
+            "when the type is freed", \genericEntryAfterRetirement());
+        addTestCase("a group whose generic cache entries cannot all be evicted is not freed", \genericEvictFailAlloc());
+        # last: the code that they keep keeps its types and the units that it links to until the end of the process;
+        # new cases go before them
+        addTestCase("JIT code whose code unit cannot be recorded keeps the types that it embeds",
+            \jitUnitRecordFailure());
+        addTestCase("JIT code whose code unit cannot be recorded keeps the code units that it links to",
+            \jitUnitRecordFailureKeepsLinked());
+        set_return_value(main());
+    }
+
+    valuesKeep() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        list<auto> kept = make();
+        free();
+        hash<auto> held = info();
+        # the values hold their types: the declarations are not freed
+        assertEq(before."freed declarations", held."freed declarations", "nothing freed while values hold the types");
+        assertGt(before."live mortal derived types", held."live mortal derived types", "the derived types are alive");
+        # the values still work with their types
+        assertEq(("list<object<Foo>>", "list<list<object<Foo>>>", "hash<string, object<Box<object<Foo>>>>",
+            "list<hash<HD>>", "list<enum<E>>"), (map $1.fullType(), kept));
+        list<auto> foos = kept[0];
+        # a value of another type is refused by the type of a surviving typed list
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { foos += 1; });
+        foos += foos[0];
+        assertEq(2, foos.size());
+        remove foos;
+        remove kept;
+        free();
+        hash<auto> after = info();
+        assertGt(held."freed declarations", after."freed declarations", "the declarations are freed");
+        assertEq(before."live mortal derived types", after."live mortal derived types", "the derived types are freed");
+    }
+
+    freedTogether() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        {
+            list<auto> kept = make();
+            remove kept;
+        }
+        free();
+        hash<auto> after = info();
+        assertGt(before."freed derived types", after."freed derived types", "derived types were freed");
+        assertEq(before."live mortal derived types", after."live mortal derived types");
+        assertEq(0, after."pending declarations", "no retired declaration is left: " + sprintf("%y", after));
+    }
+
+    closureKeeps() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        code c;
+        {
+            Program p(Opts);
+            p.parse(Src, "closure");
+            c = p.callFunction("mkc");
+            delete p;
+        }
+        free();
+        # the closure's signature keeps list<Foo> and Foo
+        assertEq(before."freed declarations", info()."freed declarations");
+        # a code type with an incompatible parameter type refuses the closure, which reads its signature's types
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { code<int(list<int>)> x = c; remove x; });
+        remove c;
+        free();
+        hash<auto> after = info();
+        assertGt(before."freed declarations", after."freed declarations");
+        assertEq(before."live mortal derived types", after."live mortal derived types");
+    }
+
+    noGrowth() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        for (int i = 0; i < Generations; ++i) {
+            list<auto> kept = make();
+            remove kept;
+            free();
+        }
+        hash<auto> after = info();
+        assertEq(before."live mortal derived types", after."live mortal derived types", "no derived type is left");
+        assertEq(0, after."pending declarations");
+        assertGe(before."freed derived types" + Generations, after."freed derived types");
+    }
+
+    typeParametersFreed() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        int retired_before = retiredTypeParameterTypes();
+        for (int i = 0; i < Generations; ++i) {
+            Program p(Opts);
+            p.parse(GenericSrc, "generic");
+            list<auto> v = p.callFunction("mk");
+            # the type parameter types are used: the generic method returns the value of the type argument
+            assertEq("Foo", v[0].get().className());
+            assertEq(1, v[1].a);
+            delete p;
+            remove v;
+            free();
+        }
+        hash<auto> after = info();
+        # no type parameter type of a deleted Program is kept until library cleanup
+        assertEq(retired_before, retiredTypeParameterTypes(), "type parameter types kept: "
+            + sprintf("%y", call_function("dbg_type_retention_breakdown")));
+        assertEq(before."live mortal derived types", after."live mortal derived types", "no derived type is left");
+        assertEq(0, after."pending declarations");
+        # each generation frees its two type parameter types besides its other derived types
+        assertGe(before."freed derived types" + 3 * Generations, after."freed derived types");
+    }
+
+    #! returns the number of type parameter types kept until library cleanup
+    static int retiredTypeParameterTypes() {
+        int rv = 0;
+        foreach hash<auto> i in (call_function("dbg_type_retention_breakdown").pairIterator()) {
+            if (i.key =~ /^retired derived type: .*TypeParameterTypeInfo/) {
+                rv += i.value;
+            }
+        }
+        return rv;
+    }
+
+    concurrentChecks() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        Queue to_checker();
+        Queue from_checker();
+        list<auto> foos;
+        {
+            Program p(Opts);
+            p.parse(Src, "concurrent");
+            foos = p.callFunction("mkfoos", 3);
+            delete p;
+        }
+        int tid = background checker(foos, to_checker, from_checker);
+        # the thread has left Qore code once it is joined, so that it holds nothing back
+        bool joined;
+        on_exit {
+            if (!joined) {
+                to_checker.push("stop");
+                thread_join(tid);
+            }
+        }
+        # the checker type-checks the surviving values while this thread drops its own reference and frees
+        to_checker.push("go");
+        assertEq("checking", from_checker.get());
+        remove foos;
+        free();
+        to_checker.push("drop");
+        assertEq("dropped", from_checker.get());
+        to_checker.push("stop");
+        thread_join(tid);
+        joined = True;
+        free();
+        hash<auto> after = info();
+        assertEq(before."live mortal derived types", after."live mortal derived types");
+    }
+
+    runningThreadBlocks() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        # a thread that runs Qore code since before the retirement: it waits for a mutex that this thread holds, a
+        # wait that is not quiescent
+        Mutex release();
+        release.lock();
+        bool locked = True;
+        Queue started();
+        int tid = background holdThread(started, release);
+        # the thread has left Qore code once it is joined
+        bool joined;
+        on_exit {
+            if (locked) {
+                release.unlock();
+            }
+            if (!joined) {
+                thread_join(tid);
+            }
+        }
+        started.get();
+        {
+            list<auto> kept = make();
+            remove kept;
+        }
+        # nothing holds the types, but the thread can still read them
+        free();
+        hash<auto> held = info();
+        assertEq(before."freed derived types", held."freed derived types", "nothing is freed while the thread runs");
+        assertGt(before."live mortal derived types", held."live mortal derived types");
+        release.unlock();
+        locked = False;
+        thread_join(tid);
+        joined = True;
+        free();
+        hash<auto> after = info();
+        assertGt(held."freed derived types", after."freed derived types", "freed once the thread left");
+        assertEq(before."live mortal derived types", after."live mortal derived types");
+        assertEq(0, after."pending declarations");
+    }
+
+    #! the groups are freed by the scans at the ends of the quiescent waits of the threads in Qore code, while a
+    #! long-lived second thread runs Qore code all the time (issue #6419): a scan that takes the snapshot of a group
+    #! cannot free it while a thread runs with an older epoch, so a later scan must
+    progressWithoutHook() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        Queue ticks();
+        Queue acks();
+        # the arguments of a background call are evaluated in the new thread
+        int me = gettid();
+        int tid = background ticker(me, ticks, acks);
+        on_exit {
+            ticks.push(-1);
+            thread_join(tid);
+        }
+        for (int i = 0; i < Generations; ++i) {
+            {
+                list<auto> kept = make();
+                remove kept;
+            }
+            call_function("dbg_wait_bg_compile_idle");
+            # each wait exit of either thread scans; a step of the free (the stage 1 pass of the declarations, the
+            # snapshot of the group, its free) needs a scan in which every thread in Qore code has published the
+            # epoch of the step.  This thread publishes the current epoch only when it leaves a wait that it entered,
+            # so the ticker answers a round only once this thread waits for the answer; the rounds go on until the
+            # generation is freed, with a bound that only a free that makes no progress reaches
+            int rounds = 0;
+            while (True) {
+                hash<auto> h = info();
+                if (h."live mortal derived types" == before."live mortal derived types" && !h."pending declarations") {
+                    break;
+                }
+                if (++rounds > MaxHandshakeRounds) {
+                    break;
+                }
+                ticks.push(call_function("dbg_type_wait_entries", me));
+                assertTrue(acks.get(), sprintf("generation %d round %d: this thread waits for the answer", i, rounds));
+            }
+            assertLe(MaxHandshakeRounds, rounds, sprintf("generation %d is freed by the scans of the waits: %y", i, info()));
+        }
+        hash<auto> after = info();
+        assertEq(before."live mortal derived types", after."live mortal derived types",
+            "the derived types are freed without the debug hook: " + sprintf("%y", after));
+        assertGe(before."freed derived types" + Generations, after."freed derived types");
+        assertEq(0, after."pending declarations");
+    }
+
+    #! answers each round of progressWithoutHook() once the thread that pushed it waits for the answer
+    /** a round gives the waits that the thread had entered before it pushed the round
+    */
+    static ticker(int tid, Queue ticks, Queue acks) {
+        while (True) {
+            int entries = ticks.get();
+            if (entries < 0) {
+                break;
+            }
+            acks.push(call_function("dbg_type_wait_entered", tid, entries + 1, WaitTimeoutMs));
+        }
+    }
+
+    #! a snapshot that fails with an allocation error changes nothing: the scan that takes it later bumps the epoch that
+    #! validates the caches of type paths and instanceof results before the group is freed (issue #6419)
+    snapshotAllocFailure() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        call_function("dbg_type_retirement_fail_alloc", 1);
+        bool armed = True;
+        on_exit {
+            if (armed) {
+                call_function("dbg_type_retirement_fail_alloc", 0);
+            }
+        }
+        {
+            list<auto> kept = make();
+            remove kept;
+        }
+        free();
+        armed = False;
+        assertEq(0, call_function("dbg_type_retirement_fail_alloc", 0), "the first snapshot failed");
+        free();
+        hash<auto> after = info();
+        assertGt(before."freed derived types", after."freed derived types", "the group was freed");
+        assertGt(before."derived free epoch", after."derived free epoch", "the cache epoch was bumped");
+        assertEq(before."live mortal derived types", after."live mortal derived types");
+        assertEq(0, after."pending declarations");
+    }
+
+    #! a thread that releases the last reference to a retired type without a published epoch is held after the
+    #! release while this thread frees the group; it must not read the type after the release: a debug build counts
+    #! such a read (issue #6419; under valgrind, it is also an invalid read)
+    releaseWithoutEpoch() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        Queue vals();
+        Queue go();
+        Queue done();
+        int tid = background releaser(vals, go, done);
+        bool held;
+        bool joined;
+        on_exit {
+            if (held) {
+                call_function("dbg_release_derived_deref");
+            }
+            if (!joined) {
+                go.push(1);
+                thread_join(tid);
+            }
+        }
+        {
+            Program p(Opts);
+            p.parse(Src, "release");
+            vals.push(p.callFunction("mkempty"));
+            delete p;
+        }
+        call_function("dbg_wait_bg_compile_idle");
+        call_function("dbg_hold_derived_deref", tid);
+        held = True;
+        go.push(1);
+        assertTrue(call_function("dbg_wait_derived_deref_held", 60000), "the thread released the last reference");
+        # the first scan takes the snapshot of the group, the second frees it
+        free();
+        free();
+        hash<auto> mid = info();
+        assertGt(before."freed derived types", mid."freed derived types", "the type was freed during the hold");
+        assertFalse(call_function("dbg_derived_deref_held_live"), "the type that the thread released was freed");
+        call_function("dbg_release_derived_deref");
+        held = False;
+        done.get();
+        thread_join(tid);
+        joined = True;
+        free();
+        hash<auto> after = info();
+        assertEq(before."live mortal derived types", after."live mortal derived types");
+        assertEq(0, after."pending declarations");
+        assertEq(before."reads after free", after."reads after free",
+            "the thread did not read the type after it was freed");
+    }
+
+    static releaser(Queue vals, Queue go, Queue done) {
+        auto v = vals.get();
+        go.get();
+        # the last reference to list<Foo>
+        remove v;
+        done.push(1);
+    }
+
+    #! scans run in several threads at once: a scan (A) that read the epochs of the threads while no thread ran Qore
+    #! code must not free a group that another scan (B) took a snapshot of afterwards, while a thread that entered
+    #! Qore code after A read the epochs still uses a type of the group (issue #6419)
+    concurrentScanners() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        int me = gettid();
+        # the user: holds the only reference to list<Foo> of a deleted Program, in a quiescent wait
+        Queue vals();
+        Queue go();
+        Queue done();
+        int user = background concurrentUser(vals, go, done);
+        # scan A: deletes a Program of its own and scans when this thread is in its next wait
+        Queue start();
+        int scanner = background concurrentScanner(start);
+        bool scan_held;
+        bool deref_held;
+        bool user_joined;
+        bool scanner_joined;
+        on_exit {
+            if (scan_held) {
+                call_function("dbg_release_type_scan");
+            }
+            if (deref_held) {
+                call_function("dbg_release_derived_deref");
+            }
+            if (!scanner_joined) {
+                start.push(-1);
+                thread_join(scanner);
+            }
+            if (!user_joined) {
+                go.push(1);
+                thread_join(user);
+            }
+        }
+        {
+            Program p(Opts);
+            p.parse(Src, "user");
+            vals.push(p.callFunction("mkempty"));
+            delete p;
+        }
+        # the user takes the value, then waits: its wait is its next one
+        int user_entry = done.get();
+        call_function("dbg_wait_bg_compile_idle");
+        Program own(Opts);
+        own.parse(Src, "scanner");
+        # released by the on_exit handler if the test fails after A armed its hold
+        scan_held = True;
+        # A scans once this thread waits for it, so that no thread runs Qore code when A reads the epochs
+        start.push((own, ((me, call_function("dbg_type_wait_entries", me) + 1), (user, user_entry))));
+        remove own;
+        assertTrue(call_function("dbg_wait_type_scan_held", WaitTimeoutMs), "scan A read the epochs");
+        assertEq(0, call_function("dbg_type_scan_held_min_epoch"),
+            "no thread was in Qore code when scan A read the epochs: " + sprintf("%y", info()));
+        # the user enters Qore code after A read the epochs and releases the last reference to list<Foo>, then is
+        # held in Qore code with its epoch, as a thread that still uses the type
+        call_function("dbg_hold_derived_deref_in_code", user);
+        deref_held = True;
+        go.push(1);
+        assertTrue(call_function("dbg_wait_derived_deref_held", WaitTimeoutMs), "the user released the type");
+        # scan B: takes a snapshot of the group, newer than the user's epoch, and does not free it
+        call_function("dbg_type_retirement_free");
+        assertTrue(call_function("dbg_derived_deref_held_live"), "scan B did not free list<Foo>");
+        # scan A takes the lock again: the snapshot is newer than the epochs that it read
+        call_function("dbg_release_type_scan");
+        scan_held = False;
+        assertEq(0, start.get(), "scan A ended");
+        thread_join(scanner);
+        scanner_joined = True;
+        hash<auto> held = info();
+        assertTrue(call_function("dbg_derived_deref_held_live"),
+            "scan A did not free list<Foo> while the user used it: " + sprintf("%y", held));
+        call_function("dbg_release_derived_deref");
+        deref_held = False;
+        done.get();
+        thread_join(user);
+        user_joined = True;
+        free();
+        hash<auto> after = info();
+        assertGt(held."freed derived types", after."freed derived types", "the group was freed afterwards");
+        assertEq(before."live mortal derived types", after."live mortal derived types");
+        assertEq(0, after."pending declarations");
+        assertEq(before."reads after free", after."reads after free");
+    }
+
+    static concurrentUser(Queue vals, Queue go, Queue done) {
+        auto v = vals.get();
+        # go is empty: its get() is a wait
+        done.push(call_function("dbg_type_wait_entries", gettid()) + 1);
+        go.get();
+        # the last reference to list<Foo>
+        remove v;
+        done.push(1);
+    }
+
+    static concurrentScanner(Queue start) {
+        auto msg = start.get();
+        if (msg == -1) {
+            return;
+        }
+        Program own = msg[0];
+        # the main thread and the user are in their waits
+        # (a static method: a failure is an exception, and the main thread's wait for the scan then fails)
+        foreach list<int> w in (msg[1]) {
+            if (!call_function("dbg_type_wait_entered", w[0], w[1], WaitTimeoutMs)) {
+                throw "WAIT-ERROR", sprintf("thread %d did not enter its wait", w[0]);
+            }
+        }
+        # a retired group of its own takes the scan to the second phase; the hold is armed here, as the scans of
+        # this thread's waits above run with its own epoch published
+        delete own;
+        call_function("dbg_hold_type_scan", gettid());
+        call_function("dbg_type_retirement_free");
+        start.push(0);
+    }
+
+    #! a list type whose element type takes NOTHING is its own or-nothing list type, which it caches: making it
+    #! immortal examines it once, when it is made immortal directly and when it is cached in an immortal type
+    #! (issue #6419)
+    selfCachedImmortal() {
+        checkDebug();
+        free();
+        list<auto> direct;
+        list<auto> star;
+        list<auto> empty;
+        {
+            Program p(Opts);
+            p.parse(Src, "self-cached-direct");
+            direct = p.callFunction("mkstar");
+            delete p;
+        }
+        {
+            Program p(Opts);
+            p.parse(Src, "self-cached-stored");
+            star = p.callFunction("mkstar");
+            empty = p.callFunction("mkempty");
+            delete p;
+        }
+        # list<*Foo> caches itself
+        assertEq("list<*object<Foo>>", widenRange(direct));
+        hash<auto> m = call_function("dbg_type_mortality", direct);
+        assertEq("list<*object<Foo>>", m.name);
+        assertTrue(m.mortal);
+        assertEq(("list<*object<Foo>>",), (map $1.name, m.cached), "the type caches itself");
+        # made immortal directly
+        assertTrue(call_function("dbg_make_type_immortal", direct));
+        m = call_function("dbg_type_mortality", direct);
+        assertTrue(m.immortal, "the type made immortal directly is immortal");
+        assertEq((True,), (map $1.immortal, m.cached), "its cache is itself: " + sprintf("%y", m));
+        assertEq("list<*object<Foo>>", widenRange(direct));
+
+        # a list<*Foo> that caches itself, cached in an immortal list<Foo> of the same Program
+        assertEq("list<*object<Foo>>", widenRange(star));
+        assertTrue(call_function("dbg_make_type_immortal", empty));
+        assertTrue(call_function("dbg_type_mortality", star).mortal, "list<*Foo> is not cached in list<Foo> yet");
+        assertEq("list<*object<Foo>>", widenRange(empty));
+        m = call_function("dbg_type_mortality", empty);
+        assertTrue(m.immortal);
+        # list<Foo> can also cache its reference type
+        list<hash<auto>> star_cached = (select m.cached, $1.name == "list<*object<Foo>>");
+        assertEq(1, star_cached.size(), "list<*Foo> is cached in list<Foo>: " + sprintf("%y", m));
+        assertTrue(star_cached[0].immortal, "the cached type was made immortal: " + sprintf("%y", m));
+        assertTrue(call_function("dbg_type_mortality", star).immortal);
+        free();
+        assertEq("list<*object<Foo>>", widenRange(star));
+    }
+
+    #! the types that a type made immortal keeps are collected before any is made immortal, and a type is made immortal
+    #! before it is cached: a failed allocation in the collection leaves every type mortal and the cache unset, and a
+    #! retry makes them immortal (issue #6419)
+    immortalFailAlloc() {
+        checkDebug();
+        free();
+        list<auto> nested;
+        list<auto> star;
+        list<auto> empty;
+        {
+            Program p(Opts);
+            p.parse(Src, "immortal-fail-direct");
+            nested = p.callFunction("mknested");
+            delete p;
+        }
+        {
+            Program p(Opts);
+            p.parse(Src, "immortal-fail-cached");
+            star = p.callFunction("mkstar");
+            empty = p.callFunction("mkempty");
+            delete p;
+        }
+        on_exit call_function("dbg_type_immortal_fail_alloc", 0);
+
+        # made immortal directly: the collection fails after list<list<Foo>> was collected, at list<Foo>
+        hash<auto> m = call_function("dbg_type_mortality", nested);
+        assertEq("list<list<object<Foo>>>", m.name);
+        assertEq(("list<object<Foo>>",), (map $1.name, m.components));
+        call_function("dbg_type_immortal_fail_alloc", 2);
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { call_function("dbg_make_type_immortal", nested); });
+        m = call_function("dbg_type_mortality", nested);
+        assertFalse(m.immortal, "the type is not immortal after the failure: " + sprintf("%y", m));
+        assertEq((False,), (map $1.immortal, m.components), "its component is not immortal: " + sprintf("%y", m));
+        assertTrue(call_function("dbg_make_type_immortal", nested), "a retry makes the type immortal");
+        m = call_function("dbg_type_mortality", nested);
+        assertTrue(m.immortal);
+        assertEq((True,), (map $1.immortal, m.components), "the retry makes its component immortal");
+
+        # cached in an immortal type: the collection fails at the cached type, which is not cached then
+        assertEq("list<*object<Foo>>", widenRange(star));
+        assertTrue(call_function("dbg_make_type_immortal", empty));
+        call_function("dbg_type_immortal_fail_alloc", 1);
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { widenRange(empty); });
+        m = call_function("dbg_type_mortality", empty);
+        assertEq((), (select m.cached, $1.name == "list<*object<Foo>>"),
+            "list<*Foo> is not cached after the failure: " + sprintf("%y", m));
+        assertTrue(call_function("dbg_type_mortality", star).mortal, "list<*Foo> is still mortal");
+        assertEq("list<*object<Foo>>", widenRange(empty), "a retry caches list<*Foo>");
+        m = call_function("dbg_type_mortality", empty);
+        list<hash<auto>> star_cached = (select m.cached, $1.name == "list<*object<Foo>>");
+        assertEq(1, star_cached.size(), "list<*Foo> is cached after the retry: " + sprintf("%y", m));
+        assertTrue(star_cached[0].immortal, "the cached type is immortal");
+        assertTrue(call_function("dbg_type_mortality", star).immortal);
+    }
+
+    #! the countdown of dbg_type_immortal_fail_alloc() counts the allocations of the thread that armed it: a type
+    #! made immortal in another thread (as a background JIT compile can) does not consume it (issue #6419)
+    immortalFailAllocThread() {
+        checkDebug();
+        free();
+        list<auto> other;
+        list<auto> mine;
+        # list<list<Foo>> of two Programs: distinct types whose collections allocate the same way
+        foreach string name in (("immortal-fail-other", "immortal-fail-mine")) {
+            Program p(Opts);
+            p.parse(Src, name);
+            if (other) {
+                mine = p.callFunction("mknested");
+            } else {
+                other = p.callFunction("mknested");
+            }
+            delete p;
+        }
+        on_exit call_function("dbg_type_immortal_fail_alloc", 0);
+        # the collection of this thread fails at its second allocation, as in immortalFailAlloc()
+        call_function("dbg_type_immortal_fail_alloc", 2);
+        Queue q();
+        background sub () {
+            try {
+                q.push(call_function("dbg_make_type_immortal", other));
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        auto other_result = q.get();
+        # right after the other thread: nothing in this thread makes a type immortal before
+        *string err;
+        try {
+            call_function("dbg_make_type_immortal", mine);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq(True, other_result, "the type is made immortal in another thread");
+        assertTrue(call_function("dbg_type_mortality", other).immortal);
+        assertEq("MEMORY-ALLOCATION-ERROR", err, "the countdown is left to the thread that armed it");
+        assertFalse(call_function("dbg_type_mortality", mine).immortal);
+    }
+
+    #! a scan that hands a type made immortal after its declaration was retired to stage 1 fails for lack of memory:
+    #! no exception leaves the scan, the declaration is kept (the type may be orphaned from it in part), and later
+    #! scans of the thread free what they can (issue #6419)
+    immortalHandOffFailAlloc() {
+        checkDebug();
+        free();
+        hash<auto> base = info();
+        list<auto> nested;
+        {
+            Program p(Opts);
+            p.parse(Src, "immortal-handoff-fail");
+            nested = p.callFunction("mknested");
+            delete p;
+        }
+        assertTrue(call_function("dbg_make_type_immortal", nested));
+        on_exit call_function("dbg_type_retirement_fail_alloc_at", QRAP_HANDOFF_START, 0);
+        call_function("dbg_type_retirement_fail_alloc_at", QRAP_HANDOFF_START, 1);
+        # the scan hands list<list<Foo>> off; the hand-off fails
+        free();
+        assertEq(0, call_function("dbg_type_retirement_fail_alloc_at", QRAP_HANDOFF_START, 0), "the hand-off failed");
+        hash<auto> after = info();
+        # Foo's declaration is kept until library cleanup; the counts of pending declarations are not compared, as a
+        # declaration that an earlier case retired can be held back by a thread in Qore code when the base is read
+        # and freed by these scans
+        assertEq(base."unfreeable declarations" + 1, after."unfreeable declarations",
+            "the declaration of Foo is kept: " + sprintf("%y", after));
+        assertGe(1, after."pending declarations", "the declaration of Foo is pending");
+        free();
+        hash<auto> later0 = info();
+        assertEq(base."unfreeable declarations" + 1, later0."unfreeable declarations",
+            "the declaration of Foo is kept by later scans");
+        assertGe(1, later0."pending declarations", "the declaration of Foo is still pending");
+        assertTrue(call_function("dbg_type_mortality", nested).immortal, "the type is still immortal");
+        # the frees of this thread go on
+        {
+            list<auto> kept = make();
+            remove kept;
+        }
+        free();
+        hash<auto> later = info();
+        assertGt(after."freed declarations", later."freed declarations", "a later scan frees declarations");
+    }
+
+    #! a free of retired declarations fails for lack of memory at \a point: no exception leaves it, no declaration is
+    #! lost (each is pending or freed), and the later frees of the thread free what is retired (issue #6419)
+    freeFailAlloc(int point) {
+        checkDebug();
+        free();
+        # a declaration that an earlier case keeps can stay pending
+        hash<auto> base = info();
+        list<auto> kept = retireFoo("free-fail-alloc-1");
+        hash<auto> retired = info();
+        on_exit call_function("dbg_type_retirement_fail_alloc_at", point, 0);
+        call_function("dbg_type_retirement_fail_alloc_at", point, 1);
+        # no exception leaves the free
+        free();
+        assertEq(0, call_function("dbg_type_retirement_fail_alloc_at", point, 0), "the allocation failed");
+        hash<auto> after = info();
+        assertEq(retired."pending declarations", after."pending declarations" + after."freed declarations"
+            - retired."freed declarations", "no declaration is lost");
+
+        # the frees of this thread go on: what is retired now is freed by the next free
+        kept += retireFoo("free-fail-alloc-2");
+        hash<auto> retired2 = info();
+        assertGt(after."pending declarations", retired2."pending declarations", "more declarations are retired");
+        free();
+        hash<auto> later = info();
+        assertGt(retired2."freed declarations", later."freed declarations", "the next free frees declarations");
+        assertGe(later."pending declarations", base."pending declarations", "the next free frees what this case "
+            "retired");
+        assertEq(retired2."pending declarations", later."pending declarations" + later."freed declarations"
+            - retired2."freed declarations", "no declaration is lost by the next free");
+    }
+
+    #! returns a value of a derived type, made immortal, of a new Program that is deleted: the declaration of its
+    #! class Foo is retired, and the value names its tombstone
+    static list<auto> retireFoo(string label) {
+        Program p(Opts);
+        p.parse("class Foo {} list<Foo> sub mk() { list<Foo> l = (); return l; }", label);
+        # the value itself is made immortal (not an element read back from a list<auto>)
+        auto v = p.callFunction("mk");
+        call_function("dbg_make_type_immortal", v);
+        delete p;
+        return (v,);
+    }
+
+    #! the second phase of a scan frees a group only if every counter of each type is as in its snapshot: counters
+    #! with a reference moved to another shard have the same sums, but are not the same (issue #6419)
+    refCountsCompare() {
+        checkDebug();
+        list<auto> l;
+        {
+            Program p(Opts);
+            p.parse(Src, "ref-counts-compare");
+            l = p.callFunction("mkempty");
+            delete p;
+        }
+        *hash<auto> h = call_function("dbg_type_ref_counts_compare", l);
+        assertEq({"same": True, "moved": False}, h);
+        remove l;
+        free();
+    }
+
+    #! an entry made in a generic cache (weakly, as the IR guard type profiles make theirs) for list<Foo> after Foo was
+    #! retired, which the retirement's eviction did not see, is evicted by the free of the type's group, before the
+    #! type's memory can be reused (issue #6419)
+    genericEntryAfterRetirement() {
+        checkDebug();
+        free();
+        int base = call_function("dbg_generic_cache_test_count");
+        list<auto> l;
+        {
+            Program p(Opts);
+            p.parse(Src, "generic-after-retirement");
+            # no object holds Foo: it is retired with the Program, before the entry is made
+            l = p.callFunction("mkempty");
+            delete p;
+        }
+        assertEq(base + 1, call_function("dbg_generic_cache_test_insert", l), "the entry is made after the retirement");
+        hash<auto> held = info();
+        remove l;
+        free();
+        hash<auto> after = info();
+        assertGt(held."freed derived types", after."freed derived types",
+            "list<Foo> is freed: " + sprintf("%y", after));
+        assertEq(base, call_function("dbg_generic_cache_test_count"), "the entry is evicted with the type");
+    }
+
+    #! the eviction of the generic cache entries of a group's types fails for lack of memory: the group is not freed
+    #! then, as an entry left would match a later type at the address of a freed one; the free's next pass evicts the
+    #! entry and frees the group (issue #6419)
+    genericEvictFailAlloc() {
+        checkDebug();
+        free();
+        int base = call_function("dbg_generic_cache_test_count");
+        list<auto> l;
+        {
+            Program p(Opts);
+            p.parse(Src, "generic-evict-fail-alloc");
+            # no object holds Foo: it is retired with the Program, before the entry is made
+            l = p.callFunction("mkempty");
+            delete p;
+        }
+        assertEq(base + 1, call_function("dbg_generic_cache_test_insert", l));
+        hash<auto> held = info();
+        remove l;
+        on_exit call_function("dbg_type_retirement_fail_alloc_at", QRAP_CACHE_EVICT, 0);
+        call_function("dbg_type_retirement_fail_alloc_at", QRAP_CACHE_EVICT, 1);
+        free();
+        assertEq(0, call_function("dbg_type_retirement_fail_alloc_at", QRAP_CACHE_EVICT, 0), "the eviction failed");
+        hash<auto> after = info();
+        assertGt(held."freed derived types", after."freed derived types",
+            "list<Foo> is freed: " + sprintf("%y", after));
+        # a group freed after an incomplete eviction would leave the entry of its type
+        assertEq(base, call_function("dbg_generic_cache_test_count"), "the entry is evicted with the type");
+    }
+
+    #! the record of the JIT code unit of a Program's function fails as for no memory after the unit took the types
+    #! that its code embeds: the code stays in the JIT, and so do the types, which are not freed when the Program is
+    #! deleted (issue #6419)
+    jitUnitRecordFailure() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        list<auto> l;
+        {
+            Program p(Opts);
+            p.setExecMode(EM_JIT);
+            p.parse(JitSrc, "jit-unit-record");
+            list<auto> foos = p.callFunction("conv", ());
+            free();
+            # the record of the code unit of ret() fails
+            assertFalse(call_function("dbg_jit_fail_next_code_unit_record", p), "no failure was armed");
+            l = p.callFunction("ret", foos);
+            # the function can be compiled by the background compiler
+            call_function("dbg_wait_bg_compile_idle");
+            free();
+            if (call_function("dbg_jit_fail_next_code_unit_record")) {
+                testSkip("the function was not compiled by the JIT");
+            }
+            remove foos;
+            delete p;
+        }
+        assertEq("list<object<Foo>>", l.fullType());
+        remove l;
+        free();
+        free();
+        hash<auto> after = info();
+        # list<Foo>, which the kept code embeds, is not freed, and keeps the declaration of Foo
+        assertEq(before."pending declarations" + 1, after."pending declarations",
+            "the declaration of Foo is kept by the type that the kept code embeds: " + sprintf("%y", after));
+        assertEq(before."freed declarations", after."freed declarations",
+            "the declaration of Foo is not freed: " + sprintf("%y", after));
+    }
+
+    #! the record of the JIT code unit of g(), which calls f(), fails as for no memory after the unit referenced the
+    #! unit of f(): the code of g() stays in the JIT, and so does the unit of f(), which it can still call, when the
+    #! Program, its only other owner, is deleted (issue #6419)
+    jitUnitRecordFailureKeepsLinked() {
+        checkDebug();
+        Program p(Opts);
+        p.setExecMode(EM_JIT);
+        p.parse(JitLinkSrc, "jit-unit-linked");
+        # compiles callf() and f(), in the background compiler
+        assertEq(11, p.callFunction("callf", 1));
+        call_function("dbg_wait_bg_compile_idle");
+        int units = call_function("dbg_get_jit_code_unit_count");
+        # the record of the code unit of g() fails
+        assertFalse(call_function("dbg_jit_fail_next_code_unit_record", p), "no failure was armed");
+        assertEq(8, p.callFunction("g", 2));
+        call_function("dbg_wait_bg_compile_idle");
+        if (call_function("dbg_jit_fail_next_code_unit_record")) {
+            testSkip("the function was not compiled by the JIT");
+        }
+        assertEq(units, call_function("dbg_get_jit_code_unit_count"), "the unit of g() is not recorded");
+        delete p;
+        # the unit of callf() is removed with the Program
+        assertEq(units - 1, call_function("dbg_get_jit_code_unit_count"),
+            "the unit of f() is kept by the kept code of g(), which links to it");
+    }
+
+    #! a mortal type cached in an immortal one after it became immortal is made immortal when it is stored; the
+    #! reference type cached in a list type is made immortal with it (issue #6419)
+    immortalKeyKeepsCached() {
+        checkDebug();
+        free();
+        list<auto> nested;
+        list<auto> refd;
+        {
+            Program p(Opts);
+            p.parse(Src, "immortal");
+            nested = p.callFunction("mknested");
+            refd = p.callFunction("mkref");
+            delete p;
+        }
+        # reference<list<Foo>> is cached in list<Foo>
+        hash<auto> m = call_function("dbg_type_mortality", refd);
+        assertEq("list<object<Foo>>", m.name);
+        assertEq(1, (select m.cached, $1.name =~ /reference/).size(),
+            "the reference type is cached: " + sprintf("%y", m));
+        assertTrue(call_function("dbg_make_type_immortal", refd));
+        assertTrue(call_function("dbg_make_type_immortal", nested));
+        # caches list<*list<Foo>> in the immortal list<list<Foo>>
+        assertEq("list<*list<object<Foo>>>", widen(nested));
+        free();
+        m = call_function("dbg_type_mortality", nested);
+        assertEq(("list<*list<object<Foo>>>",), (map $1.name, m.cached));
+        assertEq((True,), (map $1.immortal, m.cached), "a type cached later is kept: " + sprintf("%y", m));
+        m = call_function("dbg_type_mortality", refd);
+        assertEq((True,), (map $1.immortal, select m.cached, $1.name =~ /reference/),
+            "the cached reference type is kept: " + sprintf("%y", m));
+        assertEq("list<*list<object<Foo>>>", widen(nested));
+    }
+
+    #! the delete of an element of a typed list held by an lvalue that takes it gives the list the or-nothing element
+    #! type (qore#6435), which is cached in the list type; returns the name of the type
+    #! the or-nothing list type of the type of \a l, which a list whose element type takes NOTHING caches as itself
+    static string widenRange(list<auto> l) {
+        return call_function("dbg_or_nothing_list_type", l);
+    }
+
+    static string widen(list<auto> l) {
+        delete l[0];
+        return l.fullType();
+    }
+
+    static holdThread(Queue started, Mutex release) {
+        started.push(1);
+        release.lock();
+        release.unlock();
+    }
+
+    #! type-checks its own reference to the values until told to drop it, then drops it
+    static checker(list<auto> foos, Queue cmds, Queue replies) {
+        cmds.get();
+        replies.push("checking");
+        while (True) {
+            # each assignment checks the element type of the typed list
+            foos += foos[0];
+            foos = foos[0..2];
+            if (cmds.size()) {
+                break;
+            }
+        }
+        string cmd = cmds.get();
+        remove foos;
+        if (cmd == "drop") {
+            replies.push("dropped");
+            cmds.get();
+        }
+    }
+
+    #! creates a Program, takes the typed values that it makes, and deletes it
+    static list<auto> make() {
+        Program p(Opts);
+        p.parse(Src, "mortal");
+        list<auto> rv = p.callFunction("mk");
+        delete p;
+        return rv;
+    }
+
+    #! frees what can be freed; the queued background JIT compiles are done first
+    static int free() {
+        call_function("dbg_wait_bg_compile_idle");
+        return call_function("dbg_type_retirement_free");
+    }
+
+    static hash<auto> info() {
+        return call_function("dbg_type_retirement_info");
+    }
+
+    checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug functions require a debug build");
+        }
+    }
+}

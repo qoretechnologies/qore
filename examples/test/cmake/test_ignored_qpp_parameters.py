@@ -128,7 +128,8 @@ class IgnoredQppParametersTest(unittest.TestCase):
         self.assertEqual('PASS: 177 generated-wrapper checks\n', result.stdout)
         self.assertEqual('', result.stderr)
         if os.environ.get('QORE_TEST_VALGRIND') == '1':
-            result = self.invoke('fixed-valgrind', ['valgrind', '--error-exitcode=99', '--leak-check=full',
+            result = self.invoke('fixed-valgrind', ['valgrind', '--fair-sched=yes', '--error-exitcode=99',
+                '--leak-check=full',
                 '--show-leak-kinds=definite,indirect,possible', '--errors-for-leak-kinds=definite,indirect,possible',
                 str(binary)])
             self.assertIn('ERROR SUMMARY: 0 errors', result.stderr)

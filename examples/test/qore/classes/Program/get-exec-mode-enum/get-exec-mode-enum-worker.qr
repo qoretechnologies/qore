@@ -1,0 +1,73 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# checks the value that Program::getExecMode() returns; run by get-exec-mode-enum.qtest
+
+/** Program::getExecMode() returns a member of the ExecMode enum that it declares, not its integer value, so that its
+    result can be assigned to an \c ExecMode or \c enum<ExecMode> variable, as in its documentation (qore#8529).  Each
+    check prints "name=result".
+*/
+
+#! the name of each execution mode
+const ModeNames = {
+    "ast": EM_AST,
+    "ir": EM_IR,
+    "jit": EM_JIT,
+    "tiered": EM_TIERED,
+};
+
+#! returns the mode of the given Program through a function that declares the enum
+ExecMode sub mode_of(Program p) {
+    return p.getExecMode();
+}
+
+#! returns the mode of the given Program through a function that declares the enum or nothing
+*enum<ExecMode> sub mode_or_nothing_of(Program p) {
+    return p.getExecMode();
+}
+
+#! returns the name of the given mode
+string sub mode_name(ExecMode mode) {
+    foreach hash<auto> i in (ModeNames.pairIterator()) {
+        if (i.value == mode) {
+            return i.key;
+        }
+    }
+    return "unknown";
+}
+
+#! the checks of a Program in the given mode
+sub check(string label, Program p, ExecMode expected) {
+    ExecMode mode = p.getExecMode();
+    enum<ExecMode> mode2 = p.getExecMode();
+    *ExecMode mode3 = p.getExecMode();
+    auto mode4 = p.getExecMode();
+    int value = p.getExecMode();
+    printf("%s=%s %s %s %s %s %s %y %y %y\n", label, mode_name(mode), mode.fullType(), mode2.fullType(),
+        mode3.fullType(), mode4.fullType(), mode_of(p).fullType(), mode_or_nothing_of(p) == expected,
+        mode == expected, value == expected);
+}
+
+# the mode of this process
+string own = mode_name((new Program(get_parse_options())).getExecMode());
+printf("own=%s\n", own);
+check("own", new Program(get_parse_options()), ModeNames{own});
+
+# a Program in each mode
+foreach hash<auto> i in (ModeNames.pairIterator()) {
+    Program p(get_parse_options());
+    p.setExecMode(i.value);
+    check(i.key, p, i.value);
+}
+
+# repeated calls whose result is assigned to an ExecMode variable each time (the code of the jit mode is native)
+{
+    Program p(get_parse_options());
+    p.setExecMode(EM_IR);
+    hash<string, int> types;
+    for (int i = 0; i < 2000; ++i) {
+        ExecMode mode = p.getExecMode();
+        ++types{mode.fullType() + ":" + mode_name(mode)};
+    }
+    printf("hot=%y\n", types);
+}

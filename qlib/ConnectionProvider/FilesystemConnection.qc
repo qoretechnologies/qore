@@ -218,8 +218,13 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         @return a @ref FileDataProvider::FileDataProvider "FileDataProvider" whose root is the connection's directory,
         which is locked to it, and which is read-only if the connection is read-only (or if \a constructor_options
         sets \c "readonly")
+
+        @throw PERMISSION-DENIED the calling code is restricted from the \c FILESYSTEM functional domain and was not
+        lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
     */
     AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        # the module's code creates the data provider only for code that may use the file system (qore#6954)
+        checkCallerClientDomains(DOM_FILESYSTEM);
         # the data provider is created from the connection's members and its constructor options: for restricted code
         # that was lent the connection, from its creator's members, and with options that cannot change the target
         # (qore#7327)
@@ -373,10 +378,14 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         @return a data provider object for the connection and subtype passed as an argument; a subtype with a
         \c "path" option (the \c "filepoller" subtype) has the connection's directory as its path
 
+        @throw PERMISSION-DENIED the calling code is restricted from the \c FILESYSTEM functional domain and was not
+        lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
         @throw DATA-PROVIDER-ERROR the given subtype is not valid; the \c "path" constructor option is not an absolute
         path that names the connection's directory
     */
     private AbstractDataProvider getDataProviderImpl(string subtype, *hash<auto> constructor_options) {
+        # the module's code creates the data provider only for code that may use the file system (qore#6954)
+        checkCallerClientDomains(DOM_FILESYSTEM);
         *hash<auto> conf = DataProviderSubtypeMap{subtype};
         if (!conf) {
             throw "DATA-PROVIDER-ERROR", sprintf("file connections do not support data provider subtype %y; "

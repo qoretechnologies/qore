@@ -39,8 +39,10 @@ module ClosingDebugServer {
 #! A debug server that accepts one WebSocket connection of a debugger client and closes it without an answer
 /** It completes the WebSocket handshake as a debug server and closes the connection at once, or after its welcome
     when the first frame of the client arrives, so that the client waits for the welcome or for the answer to its
-    first command when the connection ends.  It listens on a free port of \c 127.0.0.1 and serves in a background
-    thread; finish() ends it, and must be called before the server is released, as with @ref on_exit
+    first command when the connection ends; or it answers the first command, with no result, and then closes the
+    connection, so that the connection ends while the client waits for no answer.  It listens on a free port of
+    \c 127.0.0.1 and serves in a background thread; finish() ends it, and must be called before the server is
+    released, as with @ref on_exit
 */
 public class ClosingDebugServer {
     private {
@@ -59,8 +61,10 @@ public class ClosingDebugServer {
     #! Starts the server
     /** @param welcome @ref True to send the welcome and close the connection when the first frame of the client
         arrives, @ref False to close it at once after the handshake
+        @param answer with \a welcome, @ref True to answer the first command of the client, with no result, and
+        then close the connection
     */
-    public constructor(bool welcome) {
+    public constructor(bool welcome, bool answer = False) {
         if (listener.bind("127.0.0.1:0", True)) {
             throw "TEST-ERROR", sprintf("cannot bind: %s", strerror());
         }
@@ -69,7 +73,7 @@ public class ClosingDebugServer {
             throw "TEST-ERROR", sprintf("cannot listen: %s", strerror());
         }
         port = listener.getSocketInfo(False).port;
-        background ClosingDebugServer::serve(listener, welcome, done);
+        background ClosingDebugServer::serve(listener, welcome, answer, done);
     }
 
     #! Returns the port of the server
@@ -96,9 +100,9 @@ public class ClosingDebugServer {
     }
 
     #! Accepts one connection; when it is a WebSocket handshake, completes it as a debug server and closes the
-    #! connection: at once, or after the welcome when the first frame of the client arrives; puts whether the client
-    #! was a WebSocket client on the queue
-    private static serve(Socket listener, bool welcome, Queue done) {
+    #! connection: at once, or after the welcome when the first frame of the client arrives, or after the answer to
+    #! the first command; puts whether the client was a WebSocket client on the queue
+    private static serve(Socket listener, bool welcome, bool answer, Queue done) {
         bool client = False;
         on_exit done.push(client);
         Socket s = listener.accept();
@@ -133,6 +137,25 @@ public class ClosingDebugServer {
             throw "TEST-ERROR", sprintf("the welcome has %d bytes; a frame of less than 126 is sent", payload.size());
         }
         s.send(<81> + binary(chr(payload.size())) + payload);
+        if (answer) {
+            # the first command is answered with no result, with its unique ID, and then the connection is closed
+            # without a close frame
+            hash<WsMsgInfo> cmd;
+            try {
+                cmd = ws_read_message(s);
+            } catch (hash<ExceptionInfo> ex) {
+                # a client that closed the connection first
+                return;
+            }
+            auto data = parse_yaml(cmd.msg);
+            s.send(ws_encode_message(make_yaml({
+                "type": DebugResponseType::Response,
+                "uid": data.uid,
+                "cmd": data.cmd,
+                "stamp": now_us(),
+            })));
+            return;
+        }
         # the first byte of the first frame of the client: its first command; then the connection is closed without
         # an answer
         try {

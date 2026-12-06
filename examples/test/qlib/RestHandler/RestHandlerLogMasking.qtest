@@ -202,6 +202,8 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         addTestCase("listener header and body logging", \testListenerLogging());
         addTestCase("no handler for a request with credentials", \testNoHandler());
         addTestCase("URL-bearing headers", \testUrlHeaders());
+        addTestCase("query values of request targets", \testRequestTargetQuery());
+        addTestCase("REST arguments from the query", \testQueryArgs());
         addTestCase("rejected Authorization headers", \testRejectedAuthorization());
         addTestCase("a subclass's maskData() is used", \testCustomMask());
         addTestCase("trace messages off", \testTraceOff());
@@ -301,12 +303,13 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
     }
 
     #! returns all log messages produced by the requests made by the given closure
-    private string run(code requests, *AbstractAuthenticator auth, *bool custom_mask, *int level, *int log_options) {
+    private string run(code requests, *AbstractAuthenticator auth, *bool custom_mask, *int level, *int log_options,
+            *hash<auto> server_opts) {
         CapturingAppender appender();
         Logger logger("capture", LoggerLevel::getLevel(level ?? LoggerLevel::ALL));
         logger.addAppender(appender);
 
-        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        HttpServer server(cast<hash<HttpServerOptionInfo>>((server_opts ?? {}) + {"logger": logger}));
         on_exit server.stop();
 
         RestHandler rest = custom_mask ? new CustomMaskRestHandler(logger) : new RestHandler(logger, auth);
@@ -445,6 +448,71 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
             "https://<masked>@public-content-location.invalid/c?session=<masked>",
             "url=https://public-refresh.invalid/cb?code=<masked>", "public-link.invalid/l?cursor=<masked>",
             "public-referer.invalid/cb?code=<masked>"));
+    }
+
+    #! the request line, the no-handler log and its logged headers mask the query values of sensitive names by
+    #! default, and keep the others (qore#8627)
+    testRequestTargetQuery() {
+        string log = run(sub (HTTPClient client) {
+            post(client, "/root?code=SECRET-REQ-code&state=SECRET-REQ-state&X-Amz-Signature=SECRET-REQ-sig"
+                "&my_access_token_v2=SECRET-REQ-pat&page=public-page");
+            hash<auto> info;
+            try {
+                client.send(NOTHING, "GET", "/none?session=SECRET-REQ-session&sig=SECRET-REQ-sig2&page=public-nh",
+                    NOTHING, False, \info);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+            }
+        }, NOTHING, NOTHING, LoggerLevel::INFO);
+        checkNoSecrets(log);
+        assertRegex("POST /root\\?code=<masked>&state=<masked>&X-Amz-Signature=<masked>&my_access_token_v2=<masked>"
+            "&page=public-page HTTP/1.1", log);
+        assertRegex("no handler for url=\"/none\\?session=<masked>&sig=<masked>&page=public-nh\"", log);
+        # the path of the logged header hash
+        assertRegex("path: \"none\\?session=<masked>&sig=<masked>&page=public-nh\"", log);
+    }
+
+    #! the REST arguments, which can come from the query, are logged at DEBUG masked by the server's query rules
+    #! and mode (qore#8627)
+    testQueryArgs() {
+        code requests = sub (HTTPClient client) {
+            string query = "code=SECRET-ARG-code&state=SECRET-ARG-state&sig=SECRET-ARG-sig&session=SECRET-ARG-session"
+                "&key=SECRET-ARG-key&X-Amz-Signature=SECRET-ARG-amz&cursor=PUBLICARG-cursor&page=PUBLICARG-page";
+            foreach string path in ("/root/sub/leaf?", "/root?", "/root/other?") {
+                hash<auto> info;
+                try {
+                    client.send(NOTHING, "GET", path + query, {"Accept": "application/json"}, False, \info);
+                } catch (hash<ExceptionInfo> ex) {
+                    # an error response is expected for a missing method or an unknown subclass; its log messages
+                    # are what is tested
+                    assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                }
+            }
+        };
+        # the default mode, and the mode given as a string in configuration data
+        foreach hash<auto> opts in ({}, {"request_query_log_masking": "name-masked"}) {
+            string log = run(requests, NOTHING, NOTHING, NOTHING, NOTHING, opts);
+            checkNoSecrets(log);
+            assertRegex("dispatching to subclass \"sub\": method \"get\" args: \\{code: \"<masked>\", "
+                "state: \"<masked>\", sig: \"<masked>\", session: \"<masked>\", key: \"<masked>\", "
+                "X-Amz-Signature: \"<masked>\", cursor: \"PUBLICARG-cursor\", page: \"PUBLICARG-page\"\\}", log);
+            assertRegex("dispatching method \"get\" args: .*cursor: \"PUBLICARG-cursor\"", log);
+            assertRegex("unknown subclass \"other\": method \"get\" args: .*page: \"PUBLICARG-page\"", log);
+            assertRegex("cannot dispatch to unimplemented method \"get\": class \"root\", args: .*code: \"<masked>\"",
+                log);
+        }
+        # mask-all: no value of the query is logged, in the request line or in the arguments
+        foreach hash<auto> opts in ({"request_query_log_masking": HttpQueryLogMasking::MaskAll},
+                {"request_query_log_masking": "mask-all"}) {
+            string log = run(requests, NOTHING, NOTHING, NOTHING, NOTHING, opts);
+            checkNoSecrets(log);
+            assertEq(-1, log.find("PUBLICARG"), "mask-all: no query value is logged");
+            assertRegex("dispatching to subclass \"sub\": method \"get\" args: .*cursor: \"<masked>\", "
+                "page: \"<masked>\"", log);
+        }
+        # full: the query values are logged; the keys that http_is_sensitive_key() names stay masked
+        string log = run(requests, NOTHING, NOTHING, NOTHING, NOTHING, {"request_query_log_masking": "full"});
+        assertRegex("dispatching to subclass \"sub\": method \"get\" args: \\{code: \"SECRET-ARG-code\"", log);
     }
 
     testRejectedAuthorization() {

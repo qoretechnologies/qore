@@ -1,0 +1,496 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - rename(), file size limits (RLIMIT_FSIZE, EFBIG), modes, symbolic links of the file system
+
+/*  dataframe-parquet-atomic-write.qtest Copyright 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ../../../examples/test/TestInterpreter.qm
+%requires ./DataFrameTestChild.qm
+%requires FsUtil
+%requires Util
+
+%requires dataframe
+
+%exec-class DataFrameParquetAtomicWriteTest
+
+#! DataFrame::writeParquet() writes a temporary file in the directory of the target and renames it over the target
+#! only when the whole file was written, so a failure leaves a file that exists at the path unchanged (qore#8532)
+class DataFrameParquetAtomicWriteTest inherits QUnit::Test {
+    private {
+        #! the content of the file that exists before a write
+        const Original = "orig\nkeep-1\nkeep-2\n";
+
+        #! the time limit of a child process
+        const ChildTimeout = 120s;
+
+        #! the time limit of a wait for the data or the result of a writer of a FIFO
+        const FifoTimeout = 60s;
+
+        #! the child script for a write that exceeds the file size limit of the process
+        const SizeLimitScript = "%modern
+%requires dataframe
+
+string path = ARGV[0];
+# about 1.1 MB of Parquet data (neither compressed nor dictionary-encoded), much more than the file size limit
+DataFrame::DataFrame df({\"v\": map sprintf(\"value-%08d-abcdefghijklmnopqrstuvwxyz\", $1), xrange(30000)});
+try {
+    df.writeParquet(path, <DataFrame::ParquetWriteOptions>{\"compression\": \"none\", \"use_dictionary\": False});
+    printf(\"error=none\\n\");
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"error=%s\\n\", ex.err);
+    printf(\"desc=%s\\n\", ex.desc);
+}
+";
+    }
+
+    constructor() : Test("DataFrameParquetAtomicWriteTest", "1.0", \ARGV) {
+        addTestCase("new file", \newFileTest());
+        addTestCase("existing file", \existingFileTest());
+        addTestCase("Parquet error", \parquetErrorTest());
+        addTestCase("permission bits", \permissionTest());
+        addTestCase("symbolic link", \symlinkTest());
+        addTestCase("file size limit", \sizeLimitTest());
+        addTestCase("unwritable directory", \unwritableDirTest());
+        addTestCase("not a regular file", \nonRegularTest());
+        addTestCase("FIFO round trip", \fifoRoundTripTest());
+        addTestCase("FIFO reader closes", \fifoBrokenPipeTest());
+        addTestCase("cancellation before the write", \cancelBeforeWriteTest());
+        addTestCase("sandbox", \sandboxTest());
+        addTestCase("sandbox without delete access", \sandboxNoDeleteTest());
+        set_return_value(main());
+    }
+
+    newFileTest() {
+        TmpDir tmp("dataframe-parquet-atomic-new");
+        string path = tmp.path + DirSep + "new.parquet";
+        DataFrame::DataFrame df = makeFrame();
+        df.writeParquet(path);
+        checkFrame(df, path, "a new file");
+        assertEq("REGULAR", hlstat(path).type, "the new file is a regular file");
+        # a new file gets the mode of the umask, as a file created with open() and mode 0666
+        int mask = umask(0);
+        umask(mask);
+        assertEq(0666 & ~mask, hstat(path).mode & 07777, "a new file has the default mode of the umask");
+        assertEq(("new.parquet",), getEntries(tmp.path), "no temporary file is left");
+    }
+
+    existingFileTest() {
+        TmpDir tmp("dataframe-parquet-atomic-existing");
+        string path = writeOriginal(tmp.path, "data.parquet");
+        DataFrame::DataFrame df = makeFrame(1000);
+        df.writeParquet(path);
+        checkFrame(df, path, "an existing file");
+        # a smaller file replaces a larger one completely
+        DataFrame::DataFrame small({"z": (1,)});
+        small.writeParquet(path);
+        checkFrame(small, path, "a smaller file");
+        assertEq(("data.parquet",), getEntries(tmp.path), "no temporary file is left");
+
+        # a directory cannot be written
+        mkdir(tmp.path + DirSep + "dir");
+        assertThrows("DATAFRAME-IO-ERROR", \df.writeParquet(), tmp.path + DirSep + "dir", "a directory is not written");
+        assertEq("DIRECTORY", hlstat(tmp.path + DirSep + "dir").type, "the directory is unchanged");
+        assertEq(("data.parquet", "dir"), getEntries(tmp.path), "no temporary file is left after a directory error");
+
+        # a missing directory
+        assertThrows("DATAFRAME-IO-ERROR", \df.writeParquet(), tmp.path + DirSep + "missing" + DirSep + "x.parquet",
+            "a file in a missing directory is not written");
+    }
+
+    #! a column type that Parquet cannot write fails in the Parquet writer, after the file was opened
+    parquetErrorTest() {
+        TmpDir tmp("dataframe-parquet-atomic-arrow");
+        string path = writeOriginal(tmp.path, "data.parquet");
+        chmod(path, 0640);
+        # a struct without fields is a valid Arrow type, which Parquet cannot write
+        DataFrame::DataFrame bad = DataFrame::DataFrame::fromColumnarResult(ColumnarResult::fromColumnHash(
+            {"id": (1, 2), "s": ({}, {})}, {"s": {"schema": {"kind": "struct"}}}));
+        assertThrows("DATAFRAME-IO-ERROR", "error writing Parquet file '[^']*/data\\.parquet':.*struct",
+            \bad.writeParquet(), path, "the Parquet error is raised");
+        assertEq(Original, ReadOnlyFile::readTextFile(path), "the existing file is unchanged");
+        assertEq(0640, hstat(path).mode & 07777, "the mode of the existing file is unchanged");
+        assertEq(("data.parquet",), getEntries(tmp.path), "no temporary file is left");
+
+        string new_path = tmp.path + DirSep + "new.parquet";
+        assertThrows("DATAFRAME-IO-ERROR", "error writing Parquet file", \bad.writeParquet(), new_path,
+            "the Parquet error is raised for a new file");
+        assertFalse(is_file(new_path), "no file is created");
+        assertEq(("data.parquet",), getEntries(tmp.path), "no temporary file is left for a new file");
+    }
+
+    permissionTest() {
+        TmpDir tmp("dataframe-parquet-atomic-mode");
+        foreach int mode in ((0600, 0640, 0644, 0755, 0606)) {
+            string path = writeOriginal(tmp.path, sprintf("mode-%o.parquet", mode));
+            chmod(path, mode);
+            DataFrame::DataFrame df({"a": (mode,)});
+            df.writeParquet(path);
+            checkFrame(df, path, sprintf("mode %o", mode));
+            assertEq(mode, hstat(path).mode & 07777, sprintf("the mode %o of the existing file is kept", mode));
+        }
+        assertEq(5, getEntries(tmp.path).size(), "no temporary file is left");
+
+        # a file that cannot be written is not replaced, although the directory can be written
+        if (getuid()) {
+            string path = writeOriginal(tmp.path, "read-only.parquet");
+            chmod(path, 0444);
+            assertThrows("DATAFRAME-IO-ERROR", "Permission denied",
+                \(new DataFrame::DataFrame({"a": (1,)})).writeParquet(), path, "a read-only file is not replaced");
+            assertEq(Original, ReadOnlyFile::readTextFile(path), "the read-only file is unchanged");
+            assertEq(0444, hstat(path).mode & 07777, "the mode of the read-only file is unchanged");
+            assertEq(6, getEntries(tmp.path).size(), "no temporary file is left after the error");
+        }
+    }
+
+    symlinkTest() {
+        TmpDir tmp("dataframe-parquet-atomic-link");
+        string real_dir = tmp.path + DirSep + "real";
+        string link_dir = tmp.path + DirSep + "links";
+        mkdir(real_dir);
+        mkdir(link_dir);
+        string real = writeOriginal(real_dir, "real.parquet");
+        chmod(real, 0640);
+        # a relative link in another directory
+        string link = link_dir + DirSep + "link.parquet";
+        symlink("../real/real.parquet", link);
+
+        DataFrame::DataFrame df({"a": (1, 2)});
+        df.writeParquet(link);
+        assertEq("SYMBOLIC-LINK", hlstat(link).type, "the link is kept");
+        checkFrame(df, real, "the file that the link points to");
+        assertEq(0640, hstat(real).mode & 07777, "the mode of the file that the link points to is kept");
+        assertEq(("real.parquet",), getEntries(real_dir), "no temporary file is left in the directory of the file");
+        assertEq(("link.parquet",), getEntries(link_dir), "no temporary file is left in the directory of the link");
+
+        # a failure through a link leaves the file that it points to unchanged
+        DataFrame::DataFrame bad = DataFrame::DataFrame::fromColumnarResult(ColumnarResult::fromColumnHash(
+            {"s": ({},)}, {"s": {"schema": {"kind": "struct"}}}));
+        assertThrows("DATAFRAME-IO-ERROR", \bad.writeParquet(), link);
+        checkFrame(df, real, "the file after an error");
+        assertEq(("real.parquet",), getEntries(real_dir), "no temporary file is left after an error");
+
+        # a dangling link: the file that it points to is created
+        string dangling = tmp.path + DirSep + "dangling.parquet";
+        symlink("target.parquet", dangling);
+        df.writeParquet(dangling);
+        assertEq("SYMBOLIC-LINK", hlstat(dangling).type, "the dangling link is kept");
+        checkFrame(df, tmp.path + DirSep + "target.parquet", "the file that a dangling link points to");
+        assertEq(("dangling.parquet", "links", "real", "target.parquet"), getEntries(tmp.path),
+            "no temporary file is left");
+    }
+
+    #! a write that fails with EFBIG; the child process has a file size limit and ignores SIGXFSZ
+    sizeLimitTest() {
+        TmpDir tmp("dataframe-parquet-atomic-size");
+        string path = writeOriginal(tmp.path, "data.parquet");
+        string script = writeScript(tmp.path, SizeLimitScript);
+        foreach string target in ((path, tmp.path + DirSep + "new.parquet")) {
+            # a limit of 64 blocks (32 KiB or 64 KiB, as the shell counts blocks of 512 or 1024 bytes) is much
+            # smaller than the file and much larger than what the interpreter writes elsewhere; SIGXFSZ is ignored,
+            # so that the write fails with EFBIG instead of the signal ending the process
+            hash<string, string> res = runChild("ulimit -f 64 && trap '' XFSZ", sprintf("%s %s %s 2>&1",
+                quote(TestInterpreter::qore_interpreter()), quote(script), quote(target)));
+            assertEq("DATAFRAME-IO-ERROR", res.error, "a write error is raised: " + res.output);
+            assertRegex(strerror(EFBIG), res.desc ?? "", "the error has the text of EFBIG");
+        }
+        assertEq(Original, ReadOnlyFile::readTextFile(path), "the existing file is unchanged");
+        assertEq(("child.q", "data.parquet"), getEntries(tmp.path), "no file is created and no temporary file is left");
+    }
+
+    #! a file in a directory that cannot be written is not replaced: the temporary file cannot be made
+    unwritableDirTest() {
+        if (!getuid()) {
+            testSkip("root can write to any directory");
+        }
+        TmpDir tmp("dataframe-parquet-atomic-dir");
+        string dir = tmp.path + DirSep + "ro";
+        mkdir(dir);
+        string path = writeOriginal(dir, "data.parquet");
+        chmod(dir, 0555);
+        on_exit chmod(dir, 0755);
+        assertThrows("DATAFRAME-IO-ERROR", "temporary file", \(new DataFrame::DataFrame({"a": (1,)})).writeParquet(),
+            path, "a file in a directory that cannot be written is not replaced");
+        assertEq(Original, ReadOnlyFile::readTextFile(path), "the existing file is unchanged");
+        assertEq(("data.parquet",), getEntries(dir), "no temporary file is made");
+    }
+
+    #! a target that exists and is not a regular file is written to directly
+    nonRegularTest() {
+        (new DataFrame::DataFrame({"a": (1,)})).writeParquet("/dev/null");
+        assertEq("CHARACTER-DEVICE", hlstat("/dev/null").type, "/dev/null is still a device");
+    }
+
+    #! a FIFO is written to directly; the data read from it is the whole Parquet file
+    /** The reader opens the FIFO for reading and writing, which does not wait for the writer, so that the test does
+        not block if the writer fails before it opens the FIFO; it then opens a reader of its own, which sees the end
+        of the file when the writer closes the FIFO, and each wait has a time limit; when the writer writes nothing
+        within the limit, the reader keeps its descriptor until the writer has ended
+        (DataFrameTestChild::drain_fifo()).
+    */
+    fifoRoundTripTest() {
+        TmpDir tmp("dataframe-parquet-atomic-fifo");
+        string fifo = tmp.path + DirSep + "out.fifo";
+        assertEq(0, mkfifo(fifo, 0600), "the FIFO is made");
+        DataFrame::DataFrame df = makeFrame(20000);
+        Queue result();
+        background sub () {
+            try {
+                df.writeParquet(fifo);
+                result.push("none");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        binary data;
+        {
+            File rw();
+            rw.open2(fifo, O_RDWR);
+            *binary b;
+            try {
+                b = rw.readBinary(4, FifoTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                # the writer may still open the FIFO: see DataFrameTestChild::drain_fifo()
+                drain_fifo(rw, result, FifoTimeout);
+                rethrow;
+            }
+            assertEq(<50415231>, b, "the reader reads the magic number of a Parquet file (PAR1)");
+            data += b;
+            # the writer has opened the FIFO, so this open does not wait
+            ReadOnlyFile f(fifo);
+            rw.close();
+            while (*binary chunk = f.readBinary(65536, FifoTimeout)) {
+                data += chunk;
+            }
+        }
+        assertEq("none", getResult(result), "the FIFO is written without an error");
+        string copy = tmp.path + DirSep + "copy.parquet";
+        File out();
+        out.open2(copy, O_CREAT | O_WRONLY | O_TRUNC);
+        out.write(data);
+        out.close();
+        checkFrame(df, copy, "the data read from the FIFO");
+        assertEq("FIFO", hlstat(fifo).type, "the FIFO is kept");
+        assertEq(("copy.parquet", "out.fifo"), getEntries(tmp.path), "no temporary file is made for a FIFO");
+    }
+
+    #! a FIFO whose reader closes it early: the write fails with EPIPE (SIGPIPE is ignored by qore)
+    fifoBrokenPipeTest() {
+        TmpDir tmp("dataframe-parquet-atomic-fifo-pipe");
+        string fifo = tmp.path + DirSep + "out.fifo";
+        assertEq(0, mkfifo(fifo, 0600), "the FIFO is made");
+        Queue result();
+        # some 4 MiB of uncompressed strings, much more than a pipe holds
+        DataFrame::DataFrame df({"v": map sprintf("value-%08d-abcdefghijklmnopqrstuvwxyz", $1), xrange(120000)});
+        background sub () {
+            try {
+                df.writeParquet(fifo, <DataFrame::ParquetWriteOptions>{"compression": "none",
+                    "use_dictionary": False});
+                result.push("none");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        # the reader reads the start of the file and closes the FIFO, so that the writer has no reader any more
+        {
+            File f();
+            f.open2(fifo, O_RDWR);
+            *binary b;
+            try {
+                b = f.readBinary(4, FifoTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                # the writer may still open the FIFO: see DataFrameTestChild::drain_fifo()
+                drain_fifo(f, result, FifoTimeout);
+                rethrow;
+            }
+            assertTrue(exists b && b.size() > 0, "the reader reads the start of the file");
+            f.close();
+        }
+        assertRegex("^DATAFRAME-IO-ERROR: .*" + strerror(EPIPE), getResult(result),
+            "the write error of the FIFO is raised");
+        assertEq("FIFO", hlstat(fifo).type, "the FIFO is kept");
+        assertEq(("out.fifo",), getEntries(tmp.path), "no temporary file is made for a FIFO");
+    }
+
+    #! a thread whose cancellation was requested before the call writes nothing
+    /** writeParquet() checks for a cancellation before it opens the file; the write of the table by Parquet is a
+        single call, which a cancellation does not interrupt.
+    */
+    cancelBeforeWriteTest() {
+        TmpDir tmp("dataframe-parquet-atomic-cancel");
+        string path = writeOriginal(tmp.path, "data.parquet");
+        DataFrame::DataFrame df({"a": (1, 2)});
+        code write = sub () {
+            # a scope that is requested at once
+            Qore::Thread::CancellationScope scope(0);
+            on_exit scope.release();
+            df.writeParquet(path);
+        };
+        assertThrows("THREAD-CANCELLED", write);
+        assertEq(Original, ReadOnlyFile::readTextFile(path), "the existing file is unchanged");
+        assertEq(("data.parquet",), getEntries(tmp.path), "no temporary file is left");
+    }
+
+    #! a sandboxed program replaces a file in its sandbox root, also through a link that stays in the root
+    sandboxTest() {
+        TmpDir tmp("dataframe-parquet-atomic-sandbox");
+        string allowed = tmp.path + DirSep + "allowed";
+        string outside = tmp.path + DirSep + "outside";
+        mkdir(allowed);
+        mkdir(outside);
+        string path = writeOriginal(allowed, "data.parquet");
+        chmod(path, 0640);
+        string secret = writeOriginal(outside, "secret.parquet");
+        symlink("data.parquet", allowed + DirSep + "inside-link.parquet");
+        symlink("../outside/secret.parquet", allowed + DirSep + "outside-link.parquet");
+
+        Program program(PO_NO_CHILD_PO_RESTRICTIONS);
+        program.parse("
+%modern
+%requires dataframe
+
+sub write_parquet(string path, int v) {
+    DataFrame::DataFrame df({\"a\": (v,)});
+    df.writeParquet(path);
+}
+        ", "dataframe_parquet_atomic_sandbox");
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(allowed);
+        program.setSandboxManager(sm);
+
+        program.callFunction("write_parquet", path, 1);
+        checkFrame(new DataFrame::DataFrame({"a": (1,)}), path, "a file in the sandbox root");
+        assertEq(0640, hstat(path).mode & 07777, "its mode is kept");
+        program.callFunction("write_parquet", allowed + DirSep + "inside-link.parquet", 2);
+        checkFrame(new DataFrame::DataFrame({"a": (2,)}), path, "a file replaced through a link in the root");
+        assertEq("SYMBOLIC-LINK", hlstat(allowed + DirSep + "inside-link.parquet").type, "the link is kept");
+
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \program.callFunction(), ("write_parquet",
+            outside + DirSep + "new.parquet", 3), "a file outside the sandbox root is not written");
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \program.callFunction(),
+            ("write_parquet", allowed + DirSep + "outside-link.parquet", 3),
+            "a link to a file outside the root is refused");
+        assertEq(Original, ReadOnlyFile::readTextFile(secret), "the file outside the root is unchanged");
+        assertEq(("secret.parquet",), getEntries(outside), "nothing is created outside the root");
+        assertEq(("data.parquet", "inside-link.parquet", "outside-link.parquet"), getEntries(allowed),
+            "no temporary file is left in the root");
+    }
+
+    #! the rename removes the existing file, so the sandbox must allow deleting it
+    sandboxNoDeleteTest() {
+        TmpDir tmp("dataframe-parquet-atomic-sandbox-nodelete");
+        string dir = tmp.path + DirSep + "data";
+        mkdir(dir);
+        string path = writeOriginal(dir, "data.parquet");
+
+        Program program(PO_NO_CHILD_PO_RESTRICTIONS);
+        program.parse("
+%modern
+%requires dataframe
+
+sub write_parquet(string path) {
+    DataFrame::DataFrame df({\"a\": (1,)});
+    df.writeParquet(path);
+}
+        ", "dataframe_parquet_atomic_sandbox_nodelete");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        # files in the directory may be read, written and created, but not deleted
+        sm.addFilesystemAllowedPath(dir, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
+        program.setSandboxManager(sm);
+
+        # the target is checked first, so its denial names the target itself
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "'[^']*/data\\.parquet'.*delete", \program.callFunction(),
+            ("write_parquet", path), "an existing file that the sandbox does not allow to delete is not replaced");
+        assertEq(Original, ReadOnlyFile::readTextFile(path), "the file is unchanged");
+        assertEq(("data.parquet",), getEntries(dir), "no temporary file is left");
+    }
+
+    #! returns the result of a writer of a FIFO within the time limit
+    private string getResult(Queue result) {
+        try {
+            return result.get(FifoTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+        fail("the writer of the FIFO did not finish within the time limit");
+        return "";
+    }
+
+    #! returns a frame of several column types
+    private static DataFrame::DataFrame makeFrame(int rows = 100) {
+        list<int> ids = range(rows);
+        return new DataFrame::DataFrame({
+            "id": ids,
+            "name": (map ($1 % 7) ? "name-" + $1 : NOTHING, ids),
+            "v": (map $1 * 0.25, ids),
+            "flag": (map ($1 % 3) == 0, ids),
+        });
+    }
+
+    #! checks that the Parquet file at the path has the frame
+    private checkFrame(DataFrame::DataFrame frame, string path, string label) {
+        DataFrame::DataFrame read = DataFrame::DataFrame::readParquet(path);
+        assertEq(frame.columnNames(), read.columnNames(), label + ": columns");
+        assertEq(frame.numRows(), read.numRows(), label + ": rows");
+        foreach string col in (frame.columnNames()) {
+            assertEq(frame.getColumn(col), read.getColumn(col), sprintf("%s: column %y", label, col));
+        }
+    }
+
+    #! writes the original content to a new file and returns its path
+    private string writeOriginal(string dir, string name) {
+        string path = dir + DirSep + name;
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Original);
+        f.close();
+        return path;
+    }
+
+    private string writeScript(string dir, string text) {
+        string script = dir + DirSep + "child.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(text);
+        f.close();
+        return script;
+    }
+
+    #! returns the sorted names of the entries of a directory, including hidden ones
+    private list<string> getEntries(string dir) {
+        Dir d();
+        d.chdir(dir);
+        return sort(map $1, d.list(), $1 != "." && $1 != "..") ?? ();
+    }
+
+    #! runs a shell command in a child process with a time limit, and returns the "name=value" lines that it prints,
+    #! and its output as "output"
+    /** @param setup shell commands to run before the command (see DataFrameTestChild::run_bounded_child())
+        @param cmd the command, which the shell runs with \c exec
+    */
+    private hash<string, string> runChild(string setup, string cmd) {
+        hash<ChildResult> child = run_bounded_child(setup, cmd, ChildTimeout);
+        assertTrue(child.done, "the child process ended within the time limit: " + child.output);
+        hash<string, string> res = {"output": child.output};
+        foreach string line in (child.output.split("\n")) {
+            *list<*string> parts = (line =~ x/^([a-z]+)=(.*)$/);
+            if (parts) {
+                res{parts[0]} = parts[1];
+            }
+        }
+        return res;
+    }
+
+    #! quotes a string for the shell
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+}

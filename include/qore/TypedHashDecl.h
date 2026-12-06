@@ -397,6 +397,8 @@ DLLEXPORT extern const TypedHashDecl* hashdeclStatementInfo;
 
 //! StepInTargetInfo hashdecl, information about a call that a debugger can step into
 DLLEXPORT extern const TypedHashDecl* hashdeclStepInTargetInfo;
+//! the type of a statement that a stopped thread can jump to (DebugProgram::getJumpTargets(), qore#5566)
+DLLEXPORT extern const TypedHashDecl* hashdeclJumpTargetInfo;
 
 //! KeyValueInfo hashdecl
 /** @since %Qore 3.0

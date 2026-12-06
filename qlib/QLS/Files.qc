@@ -283,6 +283,50 @@ list<string> sub find_qore_files_intern(string path, hash<FileScanOptions> opts,
     return ret;
 }
 
+#! Returns the directory of the standard modules that a qmod of a build tree was compiled from, if it has a dependency file
+/** @param module_file the path of a compiled module (\c .qmod)
+
+    @return the directory of the module's source, from the first source of the dependency file
+    <tt>&lt;module_file&gt;.d</tt> that qcc writes for each module of a build tree (\c --depfile) whose file name is
+    the module's with the \c .qm extension; the directory above it for a module in a directory of its own name (ex:
+    \c qlib/QLS/QLS.qm gives \c qlib); or @ref nothing if the module has no dependency file or the file names no such
+    source.  The dependency file names the sources whatever the name of the build directory, also for a build outside
+    the source tree (qore#8697)
+*/
+public *string sub get_qmod_source_dir(string module_file) [dom=FILESYSTEM] {
+    *string name = (module_file =~ x/([^\/]+)\.qmod$/)[0];
+    if (!name) {
+        return;
+    }
+    string depfile = module_file + ".d";
+    if (!is_file(depfile)) {
+        return;
+    }
+    string text;
+    try {
+        text = ReadOnlyFile::readTextFile(depfile);
+    } catch (hash<ExceptionInfo> ex) {
+        return;
+    }
+    # the rule's prerequisites: the lines after the target, continued with a backslash; a space in a path is escaped
+    # with a backslash and a dollar sign is doubled
+    text = regex_subst(text, "\\\\\n", " ", RE_Global);
+    text = regex_subst(text, "\\\\ ", "\x01", RE_Global);
+    *list<string> parts = (text =~ x/^[^:]*:[ \t](.*)$/m);
+    if (!parts) {
+        return;
+    }
+    foreach string path in (parts[0].split(" ")) {
+        path = replace(replace(trim(path), "\x01", " "), "$$", "$");
+        if (basename(path) != name + ".qm") {
+            continue;
+        }
+        string dir = dirname(path);
+        # a module in a directory of its own name (qlib/<name>/<name>.qm) is in the directory above it
+        return basename(dir) == name ? dirname(dir) : dir;
+    }
+}
+
 #! Returns the directories that are searched for the source files of the standard Qore modules, in order
 /** @param module_file the file of the module that the standard modules are found with, as it was loaded
     @param user_module_dir the directory of the installed source modules of this version of Qore, if any
@@ -291,16 +335,24 @@ list<string> sub find_qore_files_intern(string path, hash<FileScanOptions> opts,
     @return the directories, without duplicates; the first one with source files holds the standard modules
 
     The directory of the module comes first.  A module can be loaded from a compiled qmod in a directory without its
-    source: in an in-tree build, \c build/qlib-qmod is mapped to \c qlib; an installed Qore installs its source
-    modules in the user module directory.  The directories of the module path in \c QORE_MODULE_DIR come last.
+    source: the source directory of a qmod of a build tree comes next, from the source that its dependency file
+    (<tt>&lt;qmod&gt;.d</tt>, see get_qmod_source_dir()) names, or else, for a qmod in the \c qlib-qmod directory of
+    a build directory of any name, the \c qlib directory beside the build directory (qore#8697); an installed Qore
+    installs its source modules in the user module directory.  The directories of the module path in
+    \c QORE_MODULE_DIR come last.
 */
-public list<string> sub get_std_module_dirs(string module_file, *string user_module_dir, *string module_dir_env) {
+public list<string> sub get_std_module_dirs(string module_file, *string user_module_dir, *string module_dir_env)
+        [dom=FILESYSTEM] {
     string module_path = dirname(module_file);
     list<string> ret = (module_path,);
     hash<string, bool> seen = {module_path: True};
 
-    string source_module_path = regex_subst(module_path, "/build/qlib-qmod($|/.*$)", "/qlib");
-    if (source_module_path != module_path && is_dir(source_module_path)) {
+    *string source_module_path = get_qmod_source_dir(module_file);
+    if (!source_module_path) {
+        # a qmod of a build directory directly in the source tree: <src>/<build>/qlib-qmod -> <src>/qlib
+        source_module_path = regex_subst(module_path, "^(.*)/[^/]+/qlib-qmod($|/.*$)", "$1/qlib$2");
+    }
+    if (!seen{source_module_path} && is_dir(source_module_path)) {
         seen{source_module_path} = True;
         push ret, source_module_path;
     }

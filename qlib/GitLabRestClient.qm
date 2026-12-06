@@ -252,7 +252,8 @@ public class GitLabRestClientBase {
         } else if (scheme == "gitlabs") {
             scheme = "https";
         }
-        return sprintf("%s://%s%s", scheme, h.host, exists h.port ? sprintf(":%d", h.port) : "");
+        # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+        return sprintf("%s://%s%s", scheme, format_url_host(h.host), exists h.port ? sprintf(":%d", h.port) : "");
     }
 
     #! Returns the OAuth2 authorization URL for the given GitLab instance

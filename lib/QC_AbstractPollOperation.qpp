@@ -44,7 +44,7 @@ class DLLLOCAL AbstractPollOperation : public AbstractPrivateData {
 //! Abstract poll operation objects provide the polling interface for pollable objects
 /** This class implements polling logic for pollable operations and the state machine behind it
 */
-qclass AbstractPollOperation<T> [arg=AbstractPollOperation* poll; ns=Qore; legacy_raw];
+qclass AbstractPollOperation<T> [arg=AbstractPollOperation* poll; ns=Qore; legacy_raw; flags=noQoreValues];
 
 //! Creates the object
 /** This constructor is run for each subclass implemented in %Qore; it gives the object the private data of this

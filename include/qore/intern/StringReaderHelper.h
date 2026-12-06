@@ -140,6 +140,27 @@ DLLEXPORT const QoreEncoding* q_get_bom_byte_order(const QoreEncoding* enc, cons
 DLLEXPORT int q_check_read_text(QoreString& str, qore_encoding_errors_t mode, const char* cls, const char* meth,
         const char* what, ExceptionSink* xsink, int64 line = 0, bool allow_cut_end = false);
 
+//! returns the byte order mark at the start of text in a Unicode encoding
+/** For the UTF-16 encodings and the Unicode encodings created on the fly (UTF-32, UCS-2, ...): the byte order mark of
+    the encoding's byte order, and in an encoding without a byte order (ex: \c "UTF-16" or \c "UTF-32"), a byte order
+    mark in either byte order
+
+    @param enc the encoding of the text
+    @param p the first bytes of the text
+    @param len the number of bytes
+    @param bom_len set to the byte length of the byte order mark found
+
+    @return the encoding of the text after the byte order mark: \a enc, or for an encoding without a byte order, the
+    encoding of the byte order of the mark (ex: \c "UTF-16LE"); nullptr if the text does not start with a byte order
+    mark of the encoding
+*/
+DLLLOCAL const QoreEncoding* q_get_start_bom(const QoreEncoding* enc, const char* p, size_t len, size_t& bom_len);
+
+//! returns the greatest byte length of a byte order mark of an encoding, or 0 for an encoding without one
+/** @see q_get_start_bom()
+*/
+DLLLOCAL size_t q_get_bom_max_len(const QoreEncoding* enc);
+
 //! removes a byte order mark from the start of a string in a Unicode encoding and adjusts the encoding if required
 /** For the UTF-16 encodings and the Unicode encodings created on the fly (UTF-32, UCS-2, ...): the byte order mark of
     the encoding's byte order is removed, and in an encoding without a byte order (ex: \c "UTF-16" or \c "UTF-32"),

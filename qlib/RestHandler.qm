@@ -507,7 +507,10 @@ Content-Length: 16
       response body was logged at the trace level with its serialized form; arguments and response bodies are masked
       at any depth with
       @ref HttpServer::AbstractHttpRequestHandler::getMaskedLogString() "getMaskedLogString()", and a serialized
-      response body is logged only by its size
+      response body is logged only by its size; request arguments, which can come from the query, are logged with
+      @ref HttpServer::AbstractHttpRequestHandler::getMaskedArgsLogString() "getMaskedArgsLogString()", which masks
+      them as the server masks the query values of the request targets it logs (see
+      @ref httpserverutil_query_log_masking; issue #8627)
     - added @ref RestHandler::RestHandler::isLogDebugEnabled() "RestHandler::isLogDebugEnabled()" and
       @ref RestHandler::RestHandler::isLogTraceEnabled() "RestHandler::isLogTraceEnabled()"; request arguments and
       bodies are masked and formatted for debug messages only if they will be logged
@@ -1232,7 +1235,7 @@ public namespace RestHandler {
 
                     if (rh.isLogDebugEnabled()) {
                         rh.logDebug("REST DBG: class %y: unknown subclass %y: method %y args: %s", name(), cname, mn,
-                            rh.getMaskedLogString(args));
+                            rh.getMaskedArgsLogString(cx, args));
                     }
                     return unknownSubClassError(cname, cx, args);
                 }
@@ -1240,7 +1243,7 @@ public namespace RestHandler {
                 # INVARIANT: arguments of a log message are masked and formatted only if it will be logged
                 if (rh.isLogDebugEnabled()) {
                     rh.logDebug("REST DBG: class %y: dispatching to subclass %y: method %y args: %s", name(), cname,
-                        mn, rh.getMaskedLogString(args));
+                        mn, rh.getMaskedArgsLogString(cx, args));
                 }
 
                 # a class of a restricted Program never gets the connection's socket of an HTTP/1.x request: decided
@@ -1255,7 +1258,7 @@ public namespace RestHandler {
             }
             if (rh.isLogDebugEnabled()) {
                 rh.logDebug("REST DBG: class %y: dispatching method %y args: %s", name(), mn,
-                    rh.getMaskedLogString(args));
+                    rh.getMaskedArgsLogString(cx, args));
             }
             return dispatchStream(listener, rh, s, mn, args, cx);
         }
@@ -1416,7 +1419,7 @@ public namespace RestHandler {
                 return cast<hash<HttpHandlerResponseInfo>>(call_object_method_args(self, mn, (cx, ah)));
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "METHOD-DOES-NOT-EXIST") {
-                    string astr = rh.getMaskedLogString(ah);
+                    string astr = rh.getMaskedArgsLogString(cx, ah);
                     rh.logError("DISPATCH-ERROR: cannot dispatch to unimplemented method %y: class %y, args: %s: %s",
                         mn, name(), astr, rh.maskData(get_exception_string(ex)));
                     # see if alternate methods would work

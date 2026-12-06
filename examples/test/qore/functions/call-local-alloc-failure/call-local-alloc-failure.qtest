@@ -209,7 +209,12 @@ class CallLocalAllocFailureTest inherits QUnit::Test {
             "ir": StackFailures,
             # the IR interpreter keeps the locals of a body in the slots of its frame; a frame's function calls the
             # target with the inline call, which binds parameters of a type that does not take the argument exactly
-            # on the runtime stack (soft3), and the others in slots (qore#8300)
+            # on the runtime stack (soft3), and the others in slots (qore#8300).  The body of a closure (closure2,
+            # and the closures of the methods that closure_method2 and default_method call) is not lowered when its
+            # Program is committed: it runs on the AST tier, which instantiates its parameters and locals, until the
+            # IR threshold promotes it to the IR tier, which keeps them in slots; a process can set the threshold to
+            # fewer calls than a case makes (--jit-ir-threshold), so the minimums of those cases are the counts of the
+            # IR tier (on the AST tier: 5, 7 and 8)
             "ir-slots": {
                 "locals3": 1,
                 "params3": 4,
@@ -222,10 +227,10 @@ class CallLocalAllocFailureTest inherits QUnit::Test {
                 "new_ctor3": 10,
                 "new_direct2": 5,
                 "sync_method2": 6,
-                "closure2": 5,
-                "closure_method2": 7,
+                "closure2": 1,
+                "closure_method2": 4,
                 "ref_method": 5,
-                "default_method": 8,
+                "default_method": 7,
                 "new_init2": 3,
                 "frame_nat_on_exit": 3,
             },

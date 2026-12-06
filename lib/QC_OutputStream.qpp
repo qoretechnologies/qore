@@ -46,7 +46,7 @@
 
     @since %Qore 0.8.13
  */
-qclass OutputStream [arg=OutputStream* os; ns=Qore; vparent=StreamBase];
+qclass OutputStream [arg=OutputStream* os; ns=Qore; vparent=StreamBase; flags=noQoreValues];
 
 //! Constructor
 /** Used by subclasses defined in the Qore programming language.

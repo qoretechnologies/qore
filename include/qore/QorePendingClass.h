@@ -40,8 +40,10 @@
     is still being created by another thread or by an outer frame of the same thread, so that it cannot be completed
     now: waiting for it there can deadlock, and replacing its type with a looser one (\c object, \c auto) changes the
     signature.  A pending class is the type of the class that will be published under a namespace path given in
-    advance.  Create one only for a class that cannot be completed now (ex: a class whose creation is in progress on
-    the calling thread, detected as a cycle); a class that can be completed is used with its own type.
+    advance.  Create one only for a class that cannot be completed now (ex: a class whose creation is in progress, on
+    this or another thread: waiting for a class that another thread is building can deadlock too, as when thread 1
+    builds \c A and needs \c B while thread 2 builds \c B and needs \c A); a class that can be completed is used with
+    its own type.
     - qore_create_pending_class() creates a global pending class, for a class that lives until the module's cleanup
       (a class published in a namespace of no Program); qore_create_program_pending_class() creates one scoped to a
       Program, for a class that the module adds to a namespace of that Program; neither waits nor creates a class
@@ -61,6 +63,17 @@
     the \a ns_path of its constructor), also in whether it starts with the \c "::" of the root namespace: the types
     of a pending class are named with its path, and a path spelled otherwise would name them otherwise than the
     class's own types.
+
+    <b>A path is unique in its scope</b> (the global scope, or one Program) among the pending classes that can still
+    be bound: creating a pending class is refused with \c PENDING-CLASS-ERROR while another pending class of the same
+    scope with the same path (spelled the same way) is not bound and the module holds a reference to it; the check
+    and the creation are atomic, so of two threads that create the same path at once, one gets the pending class and
+    the other the exception.  The module uses the pending class that it has, also to bind it to a class built after
+    an attempt that failed (see bind()).  The path is free again in its scope once that pending class is bound (a new
+    pending class with the path can then be created, and bound to the same class), once the module has released its
+    last reference to it (deref()), and, for a Program-scoped one, once its Program has released it (when it is
+    deleted).  So a Program that is reloaded creates its pending classes again in the new Program, which is another
+    scope, also while the module still holds those of the old one.
 
     <b>Before the type is bound</b>, no object of the class can exist, so:
     - the or-nothing type accepts no value (\c NOTHING, and \c NULL, which it converts to \c NOTHING) and refuses any
@@ -196,6 +209,11 @@ public:
         Once it returns 0, the types of the pending class, and every compound type made from them, behave as the types
         of \a cls for every thread: the binding is published with release semantics and read with acquire semantics.
 
+        A pending class that is not bound can be bound to any class that passes the checks, also to a class built
+        after another class with its path passed checkBind() and was then discarded without being published (the
+        module failed to build it): checkBind() changes nothing that a later binding depends on (for a
+        Program-scoped pending class, the class it validated is only retired instead of freed when it is released).
+
         Locks: it takes the lock of the compound types and then the lock of the registry of the pending classes, which
         no type check takes, and no other lock: not the locks of the namespaces or of the Programs.  No code of the
         library holds either lock while it calls module code.  So bind() may be called with module locks held (the
@@ -234,7 +252,14 @@ public:
 
     //! Releases a reference to the pending class; the object is deleted when its last reference is released
     /** The types of a global pending class are kept until library cleanup; those of a Program-scoped one are kept as
-        described in QorePendingClass.h
+        described in QorePendingClass.h.  When the module releases its last reference to a pending class that is not
+        bound, its path is free again in its scope (see QorePendingClass.h).
+
+        It can be called for a Program-scoped pending class after its Program is deleted (it does not read the
+        Program, which released its own reference to the pending class when it was deleted), and after library
+        cleanup.  Releasing one of the last two references takes the lock of the registry of the pending classes (see
+        qore_create_pending_class()); releasing the last one also releases the placeholder class, which can retire it
+        (the locks of the retirement of the types).
     */
     DLLEXPORT void deref();
 
@@ -259,11 +284,30 @@ private:
 /** Creating a pending class never waits and never creates the class it names; see QorePendingClass.h.  Its types are
     kept until library cleanup: use it for a class that lives until the module's cleanup (a class of no Program).
 
+    The path must be unique in the global scope: the creation is refused while another global pending class with the
+    same path is not bound and the module holds a reference to it (see QorePendingClass.h).
+
+    Locks: it takes the lock of the registry of the pending classes and, while it creates the placeholder class whose
+    types are the types of the pending class, the lock of the sequence of the class IDs (and, in a debug build, the
+    locks of the debug registries of the live types and declarations), one at a time; a Program-scoped pending class
+    (qore_create_program_pending_class()) also takes the lock of the compound types, as bind() does.  They rank at
+    the bottom of the library's lock order (the leaf locks and the locks taken under them: the registry's lock is
+    taken under the lock of the compound types), and their holders never call module code; a creation that
+    succeeds takes no namespace or Program lock, does not wait for another thread otherwise, and calls no module code.
+    So a module may call it with its own locks held (for example the lock of its class map, when it detects a cycle in
+    the creation of its classes).  A creation that is refused raises \c PENDING-CLASS-ERROR after it has released the
+    registry's lock, and raising an exception, as every exception raised in \a xsink does, takes the internal lock of
+    each Program with a frame on the call stack of the calling thread, one at a time, for the statement IDs of the
+    call stack of the exception.  A creation that fails because
+    of library cleanup or the deletion of the Program that runs at the same time, or because memory is exhausted,
+    releases the placeholder class that it made, which takes the locks of the retirement of the types.
+
     @param path the namespace path of the class, exactly as the class will be created with it (the \a ns_path argument
     of the QoreClass and QoreBuiltinClass constructors, for example \c "Jni::java::util::Map"), which its types are
     named with; the name of the class is its last element
     @param xsink if an error occurs, the Qore-language exception \c PENDING-CLASS-ERROR is raised here (\a path is
-    missing, empty or ends with \c "::")
+    missing, empty or ends with \c "::", another global pending class with \a path is not bound and the module holds
+    a reference to it, or library cleanup has started)
 
     @return the pending class with a reference count of 1, which the caller releases with QorePendingClass::deref(),
     or nullptr if an exception was raised
@@ -274,15 +318,19 @@ DLLEXPORT QorePendingClass* qore_create_pending_class(const char* path, Exceptio
 
 //! Creates a pending class scoped to a Program, for a class that the module adds to a namespace of \a pgm
 /** As qore_create_pending_class(), for a class of \a pgm: the pending class can be bound only to a class of
-    \a pgm, its path needs to be unique only among the classes of \a pgm, and its placeholder class and types are
+    \a pgm, its path needs to be unique only among the pending classes of \a pgm (the creation is refused while
+    another pending class of \a pgm with the same path is not bound and the module holds a reference to it; a global
+    pending class or one of another Program with the path does not count), and its placeholder class and types are
     released with the declarations of \a pgm (see QorePendingClass.h); a Program that is reloaded creates new pending
-    classes for the paths of its classes.  Its types must be used only in the declarations of the classes of \a pgm
-    (and of the Programs that are deleted before it).
+    classes for the paths of its classes, in the new Program.  Its types must be used only in the declarations of the
+    classes of \a pgm (and of the Programs that are deleted before it).  It takes the locks that
+    qore_create_pending_class() describes.
 
     @param pgm the Program
     @param path as for qore_create_pending_class()
     @param xsink if an error occurs, the Qore-language exception \c PENDING-CLASS-ERROR is raised here (no Program,
-    \a path is missing, empty or ends with \c "::", or \a pgm is being deleted)
+    \a path is missing, empty or ends with \c "::", another pending class of \a pgm with \a path is not bound and the
+    module holds a reference to it, or \a pgm is being deleted)
 
     @return the pending class with a reference count of 1, which the caller releases with QorePendingClass::deref(),
     or nullptr if an exception was raised

@@ -117,11 +117,9 @@ sub check_copies(string prefix, hash<string, object> objs, hash<string, object> 
         }
         if (BuiltinClasses{c}) {
             check(prefix + "-" + c + "-reflection", expected, reflection_copy(objs{c}));
-            # the variant of the copy method of a class with a functional domain is checked against the domains of
-            # the owner by the reflection API as well, which is not what this test is about
-            if (c != "CopyFs") {
-                check(prefix + "-" + c + "-reflection-variant", expected, reflection_variant_copy(objs{c}));
-            }
+            # the variant of the copy method decides as the copy method and a copy through the object, also for a
+            # class with a functional domain that the owner restricts (qore#8121)
+            check(prefix + "-" + c + "-reflection-variant", expected, reflection_variant_copy(objs{c}));
         }
     }
     check(prefix + "-Derived-reflection-base", expected, reflection_base_copy(objs.Derived));

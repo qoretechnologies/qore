@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "locales": {
+    "cs": {
+      "messages": {
+        "connection.T3BlblNlYXJjaERhdGFQcm92aWRlcg.scheme.T3BlblNlYXJjaFJlc3RDb25uZWN0aW9u.desc": {
+          "source": "A connection to an OpenSearch server",
+          "message": "Spojení se serverem OpenSearch"
+        },
+        "connection.T3BlblNlYXJjaERhdGFQcm92aWRlcg.scheme.T3BlblNlYXJjaFJlc3RDb25uZWN0aW9u.display_name": {
+          "source": "OpenSearch REST connection",
+          "message": "OpenSearch REST spojení"
+        },
+        "connection.T3BlblNlYXJjaERhdGFQcm92aWRlcg.scheme.T3BlblNlYXJjaFJlc3RDb25uZWN0aW9u.short_desc": {
+          "source": "A connection to an OpenSearch server",
+          "message": "Spojení se serverem OpenSearch"
+        }
+      }
+    }
+  }
+}

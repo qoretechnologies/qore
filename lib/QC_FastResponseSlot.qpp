@@ -61,7 +61,7 @@ metrics.set({"code": 200, "body": render_metrics(), "content_type": "text/plain"
 
     @since %Qore 3.0
  */
-qclass FastResponseSlot [arg=QoreFastResponseSlot* frs; ns=Qore];
+qclass FastResponseSlot [arg=QoreFastResponseSlot* frs; ns=Qore; flags=noQoreValues];
 
 //! Creates an empty slot
 /** @param max_age the maximum age of the response before it is stale; a @ref timeout_type "timeout" value (integers

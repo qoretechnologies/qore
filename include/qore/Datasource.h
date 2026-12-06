@@ -953,7 +953,8 @@ public:
         the connection (@ref QDBI_METHOD_GET_CONNECT_TARGETS) before it opens it, checks each of them against the
         policy of every such sandbox, and keeps the result here while the connection is open.  The driver must then
         connect (and reconnect) to these destinations only, so that a host name that resolves to another address
-        after the check cannot redirect the connection.
+        after the check cannot redirect the connection, and must call qore_dbi_check_reconnect() before it reconnects
+        on its own, which checks these destinations again with the policies in force then.
 
         @return nullptr if the connection was not checked (no such sandbox chose it), otherwise a list with a hash
         for each destination that the driver reported, in the same order: \c "socket" (string), the path of a UNIX
@@ -975,10 +976,11 @@ public:
         - the creators of the datasource: the code that created it (also by deserialization), and, for a copy, the
           code that copied it and the creators of the original; for a connection of a DatasourcePool, the creators of
           the pool, whatever thread grows it
-        - the setters of the connection values in use: the user name, password, database name, host name and port
-          that the connection is opened with, each recorded when it was set and copied to the values in use when the
-          connection is opened (so a value that was set since then judges the next open, not a reconnect with the
-          values in use); the last setter of a value replaces the previous one.  The encoding is not one of them
+        - the setters of the connection values in use: the user name, password, database name, host name and port that
+          the connection is opened with, each recorded when it was set and copied to the values in use when the
+          connection is opened (so a value that was set since then judges the next open, while a driver's own reconnect
+          with the values in use is judged by their setters, see qore_dbi_check_reconnect()); the last setter of a value
+          replaces the previous one.  The encoding is not one of them
         - the setters of the options that choose the destination (qore#8343): for a driver that declares
           @ref DBI_CAP_DESTINATION_OPTIONS, the setters of the options that it registers with
           @ref QDBI_OPT_DESTINATION; for a driver that does not, the setter of every option (fail-closed); an option

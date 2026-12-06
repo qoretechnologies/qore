@@ -34,7 +34,7 @@
     @since sshutil 1.0
 */
 qclass FilesystemSshServerHostKeyProvider [arg=FilesystemSshServerHostKeyProviderData* p; ns=Qore::SshUtil;
-    vparent=AbstractSshServerHostKeyProvider];
+    vparent=AbstractSshServerHostKeyProvider; flags=noQoreValues];
 
 //! Creates the provider.
 /** @param key_paths private-key paths to expose as ordered server host-key material descriptors

@@ -73,7 +73,75 @@ QoreNamespace LoggerNS("Qore::Logger");
 #define HOSTNAMEBUFSIZE 512
 #endif
 
+#ifdef DEBUG
+//! functional domain for debug and unit-test hooks, as in the library: only code that no sandbox governs calls them
+#define QDOM_DEBUG_HOOK (QDOM_PROCESS | QDOM_UNCONTROLLED_API)
+
+//! Returns True if the lock that the setters of a Logger or LoggerAppender object take is free now (tests of the code
+//! that the registration walks run, qore#7882)
+static QoreValue f_dbg_logger_lock_free(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    const QoreClass* cls = obj->getClass();
+    if (cls->getClass(CID_LOGGER)) {
+        ReferenceHolder<QoreLogger> pd(static_cast<QoreLogger*>(obj->getReferencedPrivateData(CID_LOGGER, xsink)),
+            xsink);
+        return QoreValue(pd ? pd->dbgLockFree() : false);
+    }
+    if (cls->getClass(CID_LOGGERAPPENDER)) {
+        ReferenceHolder<QoreLoggerAppender> pd(static_cast<QoreLoggerAppender*>(
+            obj->getReferencedPrivateData(CID_LOGGERAPPENDER, xsink)), xsink);
+        return QoreValue(pd ? pd->dbgLockFree() : false);
+    }
+    xsink->raiseException("DEBUG-ERROR", "the object is not a Logger or LoggerAppender");
+    return QoreValue(false);
+}
+
+//! Runs code with the lock held that the visitor of a Logger, LoggerAppender, LoggerPattern or LoggerEvent object
+//! try-locks (tests of the registration walks, qore#7882)
+static QoreValue f_dbg_logger_with_lock(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    const ResolvedCallReferenceNode* code = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
+    const QoreClass* cls = obj->getClass();
+    if (cls->getClass(CID_LOGGER)) {
+        ReferenceHolder<QoreLogger> pd(static_cast<QoreLogger*>(obj->getReferencedPrivateData(CID_LOGGER, xsink)),
+            xsink);
+        if (pd) {
+            pd->dbgWithLock(code, xsink);
+        }
+    } else if (cls->getClass(CID_LOGGERAPPENDER)) {
+        ReferenceHolder<QoreLoggerAppender> pd(static_cast<QoreLoggerAppender*>(
+            obj->getReferencedPrivateData(CID_LOGGERAPPENDER, xsink)), xsink);
+        if (pd) {
+            pd->dbgWithLock(code, xsink);
+        }
+    } else if (cls->getClass(CID_LOGGERPATTERN)) {
+        ReferenceHolder<QoreLoggerPattern> pd(static_cast<QoreLoggerPattern*>(
+            obj->getReferencedPrivateData(CID_LOGGERPATTERN, xsink)), xsink);
+        if (pd) {
+            pd->dbgWithLock(code, xsink);
+        }
+    } else if (cls->getClass(CID_LOGGEREVENT)) {
+        ReferenceHolder<QoreLoggerEvent> pd(static_cast<QoreLoggerEvent*>(
+            obj->getReferencedPrivateData(CID_LOGGEREVENT, xsink)), xsink);
+        if (pd) {
+            pd->dbgWithLock(code, xsink);
+        }
+    } else {
+        xsink->raiseException("DEBUG-ERROR", "the object is not a Logger, LoggerAppender, LoggerPattern or "
+            "LoggerEvent");
+    }
+    return QoreValue();
+}
+#endif
+
 static void logger_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
+#ifdef DEBUG
+    LoggerNS.addBuiltinVariant("dbg_logger_with_lock", f_dbg_logger_with_lock, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "obj",
+        codeTypeInfo, QORE_PARAM_NO_ARG, "code");
+    LoggerNS.addBuiltinVariant("dbg_logger_lock_free", f_dbg_logger_lock_free, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "obj");
+#endif
     QoreLoggerEvent::init(&xsink);
     if (xsink) {
         return;

@@ -588,7 +588,8 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         if (username) {
             result += username + "@";
         }
-        result += sprintf("%s:%d", host, port);
+        # an IPv6 address literal is given in brackets (qore#8645)
+        result += sprintf("%s:%d", format_url_host(host), port);
         if (db != 0) {
             result += sprintf("/%d", db);
         }

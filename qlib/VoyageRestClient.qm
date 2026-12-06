@@ -88,6 +88,17 @@ hash<auto> ans = rest.post("/embeddings", {
 printf("%Y\n", ans.body);
     @endcode
 
+    @section voyagerestclient_tls_verification TLS Verification
+
+    The clients of this module verify the TLS certificate chain and the host name of their server by default (see
+    @ref restclient_service_tls): with the system's CA certificates, or with a private CA given with the
+    \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store option of the client.  An explicit opt-out in the client's
+    own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
+    \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
+    of a connection, whose default for it is @ref True "True".  The connections have no trust options: they verify
+    their server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR
+    environment variables.
+
     @section VoyageRestClientRelnotes Release Notes
 
     @subsection VoyageRestClientv1_0 VoyageRestClient v1.0
@@ -390,7 +401,7 @@ public class VoyageRestClientBase {
         # configuration); they are not REST client options
         remove rv{"embedding-model", "rerank-model", "requests-per-minute", "tokens-per-minute",
             "rerank-requests-per-minute", "rerank-tokens-per-minute"};
-        return rv;
+        return RestClient::rest_service_tls_options(rv);
     }
 }
 
@@ -453,7 +464,7 @@ public class VoyageRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {
                 "https": "voyage",
             },
-            "options": RestConnection::ConnectionScheme.options + {
+            "options": RestConnection::ConnectionScheme.options + RestClient::ServiceTlsConnectionOptions + {
                 "apikey": <ConnectionOptionInfo>{
                     "display_name": "API key",
                     "short_desc": "Voyage AI API key for authentication",

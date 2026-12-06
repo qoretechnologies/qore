@@ -88,10 +88,8 @@ p.run();
 
 int d0 = call_function(\"dbg_get_bg_compile_discarded_count\");
 call_function(\"dbg_hold_bg_compile\", \"lowering\", \"f\");
-# a compile left held would keep the child from ending if a step fails
-on_exit if (call_function(\"dbg_bg_compile_held\")) {
-    call_function(\"dbg_continue_bg_compile\", T);
-}
+# a compile left held, or a hold left armed, would keep the child from ending if a step fails (qore#8597)
+on_exit call_function(\"dbg_cancel_bg_compile_hold\");
 int sum = p.callFunction(\"f\", 2);
 bool held = call_function(\"dbg_wait_bg_compile_held\", \"lowering\", T);
 Counter deleted(1);

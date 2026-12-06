@@ -51,7 +51,7 @@ public:
     DLLLOCAL static bool callerIsMixed();
 
     //! The mixed isolation domain value: never a domain that can be set (see qore_isolation_domain_is_mixed())
-    DLLLOCAL static const std::string MixedIsolationDomain;
+    DLLLOCAL static const std::string& MixedIsolationDomain;
 
     //! Returns the isolation domain of a manager that governs code, or nullptr if it has none (qore#6536)
     /** The domain of a manager cannot change once it governs code, so it is read without a lock; a composite has no
@@ -175,6 +175,37 @@ private:
 */
 DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc = nullptr, bool deep = true);
 
+//! The publication of qore_freeze_published_objects() with the IDs of the classes selected (qore#6945)
+/** @param trusted_build true for the process-shared commit of a lazy value (LazySharedValue::setPublicationClasses()),
+    whose build is trusted: the calling code's admission does not apply (the get() of any caller commits it), and the
+    value is published as by code that no sandbox governs
+    @param governed_creator with \a trusted_build: true if code that a sandbox governs created the lazy value; then
+    only the objects that its sandbox created detached are frozen (qore#8574), not an object of the host or of
+    another sandbox that the value holds
+    @param creator with \a governed_creator: the sandboxes that governed the creation of the lazy value (the context
+    that its build is detached from), or of its builder, which decide which detached creations are its sandbox's;
+    nullptr: a selected detached object refuses the commit (fails closed; see QoreSandboxCreatorMatcher)
+*/
+DLLLOCAL int qore_freeze_published_objects_intern(const QoreValue value, const qore_classid_t* cids, size_t count,
+        bool trusted_build, bool governed_creator, const QoreSandboxContext* creator, ExceptionSink* xsink);
+
+//! The check of a publication that marks nothing (SandboxManager::checkPublication(); qore#6945, qore#6947)
+/** Makes the admission of the calling code and the walk of \a value that a publication of it
+    (qore_freeze_published_objects_intern() without a trusted build) makes before its first mark, with the same
+    refusals, and nothing after them: no object is marked as registered, pending or shared, and the references that the
+    walk takes are released before it returns.  Waits for no lock.
+
+    @return 0 if a publication of the value would pass that walk, -1 if an exception was raised in \a xsink
+    (\c SANDBOX-REGISTRATION-ERROR or \c SANDBOX-REGISTRATION-BUSY as for the publication)
+*/
+DLLLOCAL int qore_check_publication_intern(const QoreValue value, ExceptionSink* xsink);
+
+//! Resolves the class paths of a publication in the calling code's Program to their class IDs (qore#6945)
+/** @return 0 if all were resolved, -1 with \c UNKNOWN-CLASS (or another exception) raised if not
+*/
+DLLLOCAL int qore_resolve_publication_classes(const QoreListNode* paths, std::vector<qore_classid_t>& cids,
+        ExceptionSink* xsink);
+
 //! Returns true if qore_check_process_wide_registration_of() would allow the registration, without an exception
 //! (SandboxManager::isProcessWideRegistrationAllowedFor(); qore#7745); fails closed
 DLLLOCAL bool qore_process_wide_registration_of_allowed(const QoreValue* values, size_t count);
@@ -188,6 +219,63 @@ DLLLOCAL bool qore_process_wide_registration_of_allowed(const QoreValue* values,
     code is sandboxed.
 */
 DLLLOCAL bool qore_sandbox_current_code_created(const QoreSandboxContext* creation, bool owned);
+//! How the creation of an object relates to the sandboxes of a publisher (qore#8574; see
+//! QoreSandboxCreatorMatcher::match())
+enum class QoreSandboxCreatorRelation : unsigned char {
+    //! the publisher's sandbox created the object: the publication freezes it
+    Same,
+    //! the sandbox of another tenant, or no sandbox, created the object: the publication registers it, but does not
+    //! freeze it
+    Other,
+    //! the creation cannot be compared with the publisher, or the creator shares only some of the publisher's
+    //! sandboxes (also where the publisher runs in a sandbox nested in the creator's): the publication is refused
+    //! (fails closed)
+    Refuse,
+};
+
+//! Decides for many objects whether the code that the sandboxes recorded in a context govern created them, for the
+//! publisher of a governed publication (qore#8574)
+/** For a context captured earlier: the publisher of a governed publication (its detached creations, see
+    qore_object_private::detached_creator), or the creator of a process-shared lazy value, whose value is published in
+    the get() of any caller.  The managers of the context at the enforcement level of tenant isolation are resolved
+    once; the caller keeps the context referenced while the matcher is used, which keeps them alive.  Fails closed:
+    no context, a context that no manager governs, or a failed allocation refuses every creation; a context that
+    only code-safety sandboxes govern created every object (such code owns every object, as for the owner rules).
+    Not thread-safe: used by one thread at a time.
+*/
+class QoreSandboxCreatorMatcher {
+public:
+    //! Resolves the managers of \a code (nullptr: refuses every creation); never throws
+    DLLLOCAL explicit QoreSandboxCreatorMatcher(const QoreSandboxContext* code);
+
+    //! Returns how an object whose recorded creation context is \a creation relates to the publisher; never throws
+    /** The managers at the enforcement level of tenant isolation of the publisher (P) and of the creation (C) are
+        compared:
+        - QoreSandboxCreatorRelation::Same: the publisher's managers are all among the creation's (the publisher's
+          sandbox, or one that it encloses, created the object, as the owner rules decide); a publisher that only
+          code-safety sandboxes govern created every object
+        - QoreSandboxCreatorRelation::Other: the two share no manager (another tenant's object, or one that no
+          tenant-isolation sandbox created)
+        - QoreSandboxCreatorRelation::Refuse: they share some managers only, also where the creation's are all among
+          the publisher's (the publisher runs in a sandbox nested in the creator's: the managers cannot tell a
+          sandbox that the creating tenant's code nests, which must not keep the object from being frozen, from
+          another tenant's code that composes its sandbox with the creator's, which must not freeze it), \a creation
+          is nullptr (an object with no recorded creator), the publisher cannot be resolved, or a failed allocation
+    */
+    DLLLOCAL QoreSandboxCreatorRelation match(const QoreSandboxContext* creation) const;
+
+private:
+    //! refuses everything, every creation is the publisher's, or the managers are compared
+    enum Mode : unsigned char {
+        MATCH_NONE,
+        MATCH_ALL,
+        MATCH_MANAGERS,
+    } mode = MATCH_NONE;
+    //! the managers of the context at the enforcement level of tenant isolation (MATCH_MANAGERS)
+    std::vector<const QoreSandboxManager*> managers;
+    //! the managers of the creation context being compared, reused for every object
+    mutable std::vector<const QoreSandboxManager*> scratch;
+};
 //! Returns true if the owner rules apply to the code that \a sm governs: its enforcement level is tenant isolation
 /** The owner rules are the rules that keep the objects that a sandbox's code created apart from the code of other
     sandboxes: the sandboxed write and read rules of non-public members and the owner checks of
@@ -201,6 +289,23 @@ DLLLOCAL bool qore_sandbox_owner_rules_apply(const QoreSandboxManager& sm);
 /** The caller is sandboxed as decided by qore_caller_is_sandboxed(); see qore_sandbox_current_code_created()
 */
 DLLLOCAL bool qore_caller_created_object(const QoreObject& obj);
+//! Returns true if the calling code may change an object as its owner, as qore_caller_created_object() decides, for the
+//! owner checks (SandboxManager::checkObjectOwnedByCaller(), SandboxManager::isObjectOwnedByCaller(),
+//! qore_caller_owns_object(), qore_check_caller_owns_object(); qore#8570)
+/** The provenance frames that the calls of methods of \a obj applied for it as their receiver do not count, wherever
+    they are on the stack, unless code of another object runs under one (a call of a method of an object whose
+    provenance is that frame's context, such as a copy of \a obj, applies no frame of its own); nor do the innermost
+    frames that the calls of builtin methods applied for their receivers while the builtin's own code makes the check
+    (its call's stack location is the innermost one; not in Qore code that it calls back).  The object's provenance
+    governs what the object's code does, not whether the code that called the method may change the object, so
+    trusted code may change an object that trusted code created while it served sandboxed code (one that is governed
+    by a sandbox but owned by none), as it may change any object.  Every other frame counts, as do the Programs of the
+    stack and the sandboxes of the thread: sandboxed code that called the method, code that it gave other code (a
+    closure) and code that acts for it (a method of another object of its provenance) are decided as before.  Fails
+    closed as qore_caller_created_object(), and counts every frame while a record of a call that applied no frame
+    could not be made (ThreadData::receiver_elision_lost)
+*/
+DLLLOCAL bool qore_owner_check_caller_created_object(const QoreObject& obj);
 //! Returns the context of the current code that an object whose provenance is \a creation is transferred to, or
 //! nullptr (qore#6842)
 /** Only for code that a sandbox at the enforcement level of tenant isolation governs, every such sandbox of which
@@ -426,6 +531,10 @@ DLLLOCAL std::string qore_sandbox_tenant_id(const QoreSandboxManager* sm, const 
 //! Returns the tenant (qore_sandbox_tenant_id()) of the sandbox that governs the calling code, or an empty string
 DLLLOCAL std::string qore_caller_tenant_id();
 
+//! Returns true if \a ref was created in a detached call (qore_sandbox_call_detached()) that left out the trusting
+//! sandboxes of its creator, so that it records no provenance (qore#7882): a walk of the host follows the object that
+//! it is bound to (see QoreRegisteredGraphMarker::skipsBoundObject())
+DLLLOCAL bool qore_call_reference_created_detached(const ResolvedCallReferenceNode* ref);
 //! Returns true if sandbox provenance or origin restrictions are recorded for the call reference, as
 //! qore_get_call_reference_provenance() would return them; takes no reference
 DLLLOCAL bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode* ref);

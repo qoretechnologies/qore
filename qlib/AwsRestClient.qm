@@ -95,9 +95,26 @@ hash<auto> ans = rest.get(...);
 printf("%Y\n", ans.body);
     @endcode
 
+    @section awsrestclient_tls_verification TLS Verification
+
+    The clients of this module verify the TLS certificate chain and the host name of their server by default (see
+    @ref restclient_service_tls): with the system's CA certificates, or with a private CA given with the
+    \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store option of the client.  An explicit opt-out in the client's
+    own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
+    \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
+    of a connection, whose default for it is @ref True "True".  The connections have no trust options: they verify
+    their server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR
+    environment variables.
+
+    The STS \c AssumeRole exchange verifies the STS endpoint with the client's trust options; the opt-out of the
+    client does not apply to it.  The instance and container metadata endpoints are reached with plain HTTP.
+
     @section Awsrestclientrelnotes Release Notes
 
     @subsection awsrestclientv1_4 AwsRestClient v1.4
+    - the clients and connections verify the TLS certificate and host name of their server by default, and the STS
+      \c AssumeRole exchange verifies with the client's trust options; \c ssl_verify_cert @ref False "False" opts
+      out (see @ref awsrestclient_tls_verification)
     - the data provider of a connection uses an @ref AwsRestClient::AwsRestClientIo "AwsRestClientIo" and is
       created without connecting to the server
     - added incremental signed event-stream sessions with response validation, cancellation, and timeouts
@@ -542,6 +559,8 @@ public class AwsRestClientBase {
         if (opts.aws_token.val()) {
             sts_opts.aws_token = opts.aws_token;
         }
+        # STS verifies its TLS peer with the caller's trust options, if any
+        sts_opts = RestClient::rest_service_tls_options(sts_opts, opts);
         hash<auto> resp;
         try {
             AwsRestClientIo sts(sts_opts);
@@ -791,8 +810,9 @@ public class AwsRestClientBase {
                 "credentials are unavailable in this environment";
         }
         hash<UrlInfo> url_info = parse_url(url);
+        # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
         string base = sprintf("%s://%s", url_info.protocol ?? "http",
-            url_info.host + (url_info.port ? ":" + url_info.port : ""));
+            format_url_host(url_info.host) + (url_info.port ? ":" + url_info.port : ""));
         string path = url_info.path ?? "/";
         RestClientIo::RestClientIo client({"url": base, "data": "text"});
         hash<auto> resp;
@@ -1127,8 +1147,8 @@ AwsRestClient rest({
         paths, so their existing behavior is unchanged.
     */
     constructor(hash<auto> opts, *softbool do_not_connect)
-            : RestClient({"data": "json"} + opts
-                + (opts.aws_s3 ? {"pre_encoded_urls": True} : {}), do_not_connect) {
+            : RestClient(RestClient::rest_service_tls_options({"data": "json"} + opts
+                + (opts.aws_s3 ? {"pre_encoded_urls": True} : {})), do_not_connect) {
         # AWS does not support basic authentication
         hash<UrlInfo> url_info = parse_url(opts.url);
         if (url_info{"username", "password"}) {
@@ -1437,7 +1457,7 @@ public class AwsRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {
                 "https": "awsrests",
             },
-            "options": RestConnection::ConnectionScheme.options + {
+            "options": RestConnection::ConnectionScheme.options + RestClient::ServiceTlsConnectionOptions + {
                 "data": <ConnectionOptionInfo>{
                     "display_name": "Data serialization",
                     "short_desc": "The data serialization to use",
@@ -1617,14 +1637,15 @@ public class AwsRestClientIo inherits RestClientIo::RestClientIo, AwsRestClientB
         @param shared_mgr optional shared connection manager
     */
     constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr)
-            : RestClientIo({"data": "json"} + opts, shared_mgr) {
+            : RestClientIo(RestClient::rest_service_tls_options({"data": "json"} + opts), shared_mgr) {
         hash<UrlInfo> url_info = parse_url(opts.url);
         if (url_info{"username", "password"}) {
             throw "AWSRESTCLIENT-ERROR", sprintf("AWS URL must not contain a username or password; URL: %y",
                 get_safe_url(opts.url));
         }
 
-        aws_host = url_info.host;
+        # the Host header that is sent and signed: an IPv6 address literal in brackets (qore#8645)
+        aws_host = format_url_host(url_info.host);
         if (url_info.port && url_info.port != 443 && url_info.port != 80) {
             aws_host += ":" + string(url_info.port);
         }

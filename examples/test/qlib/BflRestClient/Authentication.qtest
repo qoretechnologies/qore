@@ -140,7 +140,9 @@ class BflAuthenticationTest inherits QUnit::Test {
         auto secured = BflRestClientBase::getOptions({"apikey": "fixture", "url": "https://api.bfl.ai",
             "ssl_verify_cert": False, "ssl_verify_mode": 0, "accept_all_certs": True});
         assertEq(True, secured.ssl_verify_cert);
-        assertEq(SSL_VERIFY_PEER, secured.ssl_verify_mode);
+        # the forced policy (rest_service_tls_options()) removes the opt-out mode: ssl_verify_cert selects
+        # verification for both the synchronous client and RestClientIo, which maps it to SSL_VERIFY_PEER
+        assertFalse(secured.hasKey("ssl_verify_mode"));
         assertEq(False, secured.accept_all_certs);
         foreach auto key in ((NOTHING, NULL, "", " ", "bad\nkey", 123)) {
             assertThrows("BFL-CONFIG-ERROR", sub () { new BflRestClientIo(options + {"apikey": key, "token": "valid"}); });

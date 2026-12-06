@@ -1,0 +1,192 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - close-on-exec descriptors that is_writable() opens on files, directories and named pipes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class IsWritableCloexecTest
+
+#! the descriptor that is_writable() opens to check a path is not inherited by other processes (qore#8701)
+/** is_writable() checks a file by opening it for writing and a directory by creating a probe file in it, and closes
+    the descriptor right away; a process that another thread starts while the descriptor is open must not inherit it:
+    the reader of a named pipe would not see the end of its input until that process ended.  The test holds
+    is_writable() with the descriptor open (dbg_hold_is_writable_probe(), debug builds), starts a long-running process
+    meanwhile, checks that the descriptor is close-on-exec and that the process does not hold it, and lets
+    is_writable() return while the process still runs.
+*/
+class IsWritableCloexecTest inherits QUnit::Test {
+    public {
+        #! the time in which a held is_writable() is reached, and a reader of a named pipe must see its end
+        const Timeout = 60s;
+    }
+
+    private {
+        #! the directory of the files of the test
+        string dir;
+    }
+
+    constructor() : Test("IsWritableCloexecTest", "1.0") {
+        addTestCase("the descriptor of a file is close-on-exec", \fileProbe());
+        addTestCase("the probe file of a directory is close-on-exec", \dirProbe());
+        addTestCase("a named pipe's reader sees the end while a process started meanwhile runs", \fifoProbe());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = make_tmp_dir("qore-is-writable-cloexec-");
+    }
+
+    globalTearDown() {
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    #! is_writable() of a regular file
+    fileProbe() {
+        checkSkip();
+        string path = dir + DirSep + "file.txt";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.close();
+        checkProbe(path, path);
+    }
+
+    #! is_writable() of a directory, which creates a probe file in it
+    dirProbe() {
+        checkSkip();
+        string path = dir + DirSep + "dir";
+        mkdir(path);
+        checkProbe(path, path + DirSep + "xxx_qore_tmp_test_xxx");
+        assertFalse(is_file(path + DirSep + "xxx_qore_tmp_test_xxx"), "the probe file is removed");
+    }
+
+    #! is_writable() of a named pipe with a reader: the reader sees the end of its input when is_writable() closes the
+    #! pipe, also while a process started meanwhile runs
+    fifoProbe() {
+        checkSkip();
+        string path = dir + DirSep + "fifo";
+        assertEq(0, mkfifo(path), "the named pipe is made");
+        File reader();
+        checkProbe(path, path, sub () {
+            # is_writable() opens the pipe for writing, which waits for a reader: this open waits for is_writable()
+            reader.open2(path, O_RDONLY);
+        }, sub (int pid, bool inherited) {
+            # the end of the input: nothing is returned; a timeout (FILE-READ-TIMEOUT) means that the pipe has
+            # another writer
+            assertEq(NOTHING, reader.read(1, Timeout), "the reader sees the end of the input");
+            if (!inherited) {
+                assertTrue(running(pid), "the process started meanwhile still runs");
+            }
+        });
+    }
+
+    #! skips the test case where the descriptor cannot be held
+    private checkSkip() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("is_writable() is held through the debug hooks");
+        }
+        if (!HAVE_UNIX_FILEMGT) {
+            testSkip("is_writable() opens no descriptor on this platform");
+        }
+    }
+
+    #! holds is_writable() of \a path with the descriptor that it opened on \a target, and checks it
+    /** @param path the path checked
+        @param target the file that is_writable() opens
+        @param opened called after is_writable() was started, before it is held
+        @param released called after is_writable() was released, with the PID of the process started meanwhile and
+        True if the process inherited the descriptor (it was ended then)
+    */
+    private checkProbe(string path, string target, *code opened, *code released) {
+        Counter held(1);
+        Counter release(1);
+        call_function("dbg_hold_is_writable_probe", held, release);
+        Queue result();
+        background sub () {
+            try {
+                result.push(is_writable(path));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex);
+            }
+        }();
+        bool released_probe = False;
+        code release_probe = sub () {
+            if (!released_probe) {
+                released_probe = True;
+                release.dec();
+            }
+        };
+        on_exit release_probe();
+        if (opened) {
+            opened();
+        }
+        assertEq(0, held.waitForZero(Timeout), "is_writable() is held with the descriptor open");
+        *hash<auto> info = call_function("dbg_is_writable_probe_info");
+        assertEq(Type::Hash, info.type(), "the descriptor is held");
+
+        # a long-running process started while is_writable() holds the descriptor
+        int pid = startProcess();
+        bool killed = False;
+        code kill_it = sub () {
+            if (!killed) {
+                system("kill -9 " + pid + " 2>/dev/null");
+                killed = True;
+            }
+        };
+        on_exit kill_it();
+
+        bool inherited = !info.cloexec;
+        if (is_dir("/proc/" + pid + "/fd")) {
+            # Linux: the descriptors of the process name the files they refer to
+            list<string> held_fds = heldDescriptors(pid, realpath(dirname(target)) + DirSep + basename(target));
+            assertEq((), held_fds, "the process holds no descriptor of the file");
+            inherited = inherited || !held_fds.empty();
+        }
+        assertTrue(info.cloexec, "the descriptor is close-on-exec");
+        if (inherited) {
+            # a reader of a named pipe would not see the end of its input while the process runs: it is ended first,
+            # so that the test does not wait for it
+            kill_it();
+        }
+        release_probe();
+        auto rv = result.get(Timeout);
+        assertEq(True, rv, "is_writable() returns True");
+        if (released) {
+            released(pid, inherited);
+        }
+    }
+
+    #! starts a long-running process in the background and returns its PID
+    private int startProcess() {
+        string pid = trim(backquote("sleep 600 </dev/null >/dev/null 2>&1 & echo $!"));
+        assertRegex("^[0-9]+$", pid, "the process is started");
+        return pid.toInt();
+    }
+
+    #! returns the descriptors of the process that refer to the file given
+    private list<string> heldDescriptors(int pid, string target) {
+        list<string> rv = ();
+        foreach string fd in (glob("/proc/" + pid + "/fd/*")) {
+            try {
+                if (readlink(fd) == target) {
+                    rv += basename(fd);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # a descriptor closed meanwhile
+            }
+        }
+        return rv;
+    }
+
+    #! returns True if the process runs
+    private bool running(int pid) {
+        return !system("kill -0 " + pid + " 2>/dev/null");
+    }
+}

@@ -59,7 +59,7 @@ static int rfIntOption(const QoreHashNode* options, const char* key, int64 lo, i
 
     @since ml 1.0
 */
-qclass RandomForest [arg=QoreRandomForest* rf; ns=Qore::ML; vparent=AbstractMLClassifier];
+qclass RandomForest [arg=QoreRandomForest* rf; ns=Qore::ML; vparent=AbstractMLClassifier; flags=noQoreValues];
 
 //! Creates a RandomForest with the given options
 /** @param options a hash with:

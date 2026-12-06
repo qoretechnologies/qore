@@ -65,6 +65,7 @@
 
 #include "qore/intern/AsyncIoControllerPriv.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/qore_url_authority.h"
 
 #define FTPDEBUG 5
 
@@ -2715,8 +2716,17 @@ QoreStringNode* QoreFtpClient::getURL() const {
             url->sprintf(":%s", priv->pass);
         url->concat('@');
     }
-    if (priv->host)
+    if (priv->host) {
+        // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645)
+        bool brackets = qore_url_host_needs_brackets(priv->host, strlen(priv->host));
+        if (brackets) {
+            url->concat('[');
+        }
         url->concat(priv->host);
+        if (brackets) {
+            url->concat(']');
+        }
+    }
     if (priv->port)
         url->sprintf(":%d", priv->port);
     return url;

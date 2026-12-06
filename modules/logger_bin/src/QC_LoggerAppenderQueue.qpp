@@ -125,6 +125,13 @@ LoggerAppenderQueue::constructor(softint max_bytes) {
 */
 bool LoggerAppenderQueue::push(LoggerAppender[QoreLoggerAppender] appender, int type, auto params,
         timeout timeout_ms = 0) {
+    // the queue processes the event with the appender's code: for a queue that a process-wide registration accepted,
+    // a registered appender only, for code that a sandbox governs; the event's data is checked as data (qore#7882)
+    QoreValue av(const_cast<QoreObject*>(obj_appender));
+    if (qore_check_registered_object_change(self, QRCK_ATTACH, &av, 1, "push an event of an appender to", xsink)
+            || qore_check_registered_object_change(self, QRCK_DATA, &params, 1, "push an event to", xsink)) {
+        return QoreValue();
+    }
     return q->push(xsink, obj_appender, type, params, timeout_ms);
 }
 

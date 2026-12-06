@@ -1028,13 +1028,15 @@ sub test() {
       - the condition of an \c if, \c while, \c do or \c for statement, the initializer and the iterator of a \c for
         statement, the list of a \c foreach statement and the value of a \c switch statement are statements of their
         own: their temporary values are destroyed before the code that they select or that follows them runs
-      - so is, for each element, every expression that a functional operator evaluates for an element: the
+      - @anchor functional_element_temporaries so is, for each element, every expression that a functional operator
+        evaluates for an element: the
         expression and the condition of a \c map, a \c select and a map with a condition, the expression of
         \c foldl and \c foldr, the key, the value and the condition of a hash \c map, and the condition of a
         streaming operator such as \c first, \c any or \c takewhile: the temporary values
         of an element are destroyed when its value has been computed, before the operator goes on with the result
         or the next element (the value itself is kept), so in <tt>map (new C($1)).get(), l</tt> each object is
-        destroyed right after its \c get() call
+        destroyed right after its \c get() call; this includes the value of an assignment that a cast takes as its
+        operand, as in <tt>select l, cast<*C>(o = $1)</tt>
       - so is the value assigned to a member or an element of a container or combined with a variable by a
         compound assignment, \c push or \c unshift: its temporary values are destroyed before the container or
         variable is changed

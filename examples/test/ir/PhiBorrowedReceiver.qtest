@@ -1,0 +1,207 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qore in each execution mode, qcc and its executables in child processes
+# test-platform: macos - JIT and AOT code generation of borrowed receiver Phis and their cleanup in qcc executables
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class PhiBorrowedReceiverTest
+
+/*  Native code gives a Phi of values read from variables that keep them until the Phi's last use, which no call takes
+    as its argument (the receiver of (c ? a : b).m()), no cleanup slot: it borrows the values as the receiver of a.m()
+    is borrowed, instead of taking a reference to its value at each evaluation and releasing it at the next (#5578;
+    QORE_DISABLE_JIT_BORROWING_PHIS).  The fixture's receivers that a call can release (through a closure, a reference,
+    a weak reference, an assignment in an argument), Phis given to a call, an outer Phi of a temporary, loops over
+    three receivers and a loop whose call raises an exception must release every object where the AST interpreter
+    does, in each mode and in qcc executables, and the native loop body of phiBorrowLoop (the benchmark's
+    polymorphicExpressionCall) must release fewer values than with QORE_DISABLE_JIT_BORROWING_PHIS.
+*/
+class PhiBorrowedReceiverTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        # the build's qcc (TestInterpreter: the environment's, the one next to the interpreter, or the PATH's)
+        *string qcc = TestInterpreter::qcc_compiler();
+        string source = get_script_dir() + "/PhiBorrowedReceiver.qr";
+        *string ast_out;
+
+        #! the releases of the AST interpreter that every mode must reproduce
+        const Pinned = (
+            # the closure clears the variable: the receiver lives until the call returns
+            "== case1 True ==\nm a1\ndtor a1\nafter\n",
+            # the reference clears the variable
+            "== case2 True ==\nm a2\ndtor a2\nafter\n",
+            # the last strong reference of a weak receiver is removed in the call
+            "== case3 True ==\nm w3\ndtor w3\nafter\n",
+            # the argument assigns the variable that the receiver was read from
+            "== case4 True ==\nm a4 arg a4b\ndtor a4\nafter\n",
+            # the callee clears the variable of its argument, through a closure and through a reference
+            "== case5 True ==\ng a5\ndtor a5\nafter\ng a5r\ndtor a5r\nafter ref\n",
+            # the outer Phi's temporary is released when g6() returns, before h6() runs
+            "== case6 True True ==\ng f6\ndtor f6\nh\n",
+            "== case6 False True ==\ng a6\nh\ns a6h\n",
+            # the stored and the returned values of a Phi keep their objects
+            "== case9 True ==\nx a9\ndtor a9\nremoved x\n",
+            "y p9\ndtor p9\nremoved y\n",
+            "caught STEP c8 sum 19\ndtor a8\ndtor b8\ndtor c8\nafter\n",
+        );
+    }
+
+    constructor() : Test("borrowed receiver Phis", "1.0", \ARGV) {
+        addTestCase("the AST interpreter releases the objects where expected", \checkAst());
+        addTestCase("every execution mode matches the AST interpreter", \checkModes());
+        addTestCase("qcc executables match the AST interpreter; the native loop body releases less",
+            \checkQcc());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string env() {
+        return "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " ";
+    }
+
+    #! runs a command, checks that it succeeds without a diagnostic of Qore, and returns its result
+    private hash<ExecModeHarness::ModeRunResult> runCommand(list<string> args, string prefix = "", *string run_env) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + env()
+            + (map quote($1), args).join(" "), NOTHING, run_env);
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, r.out);
+        list<string> diagnostics = (select r.stderr.split("\n"), ExecModeHarness::is_qore_diagnostic($1));
+        assertEq((), diagnostics, r.out);
+        return r;
+    }
+
+    private string getAst() {
+        if (!exists ast_out) {
+            ast_out = runCommand((qore, "-b", "--exec-mode=ast", source)).stdout;
+        }
+        return ast_out;
+    }
+
+    private checkAst() {
+        string out = getAst();
+        foreach string expected in (Pinned) {
+            assertTrue(out.contains(expected), sprintf("AST output has %y", expected));
+        }
+        assertTrue(out.contains("\ndone\n"), "the fixture ends");
+    }
+
+    private checkModes() {
+        string expected = getAst();
+        foreach string prefix in (("", "QORE_DISABLE_JIT_BORROWING_PHIS=1 ")) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                hash<ExecModeHarness::ModeRunResult> r = runCommand((qore, "-b", "--enable-debug",
+                    "--exec-mode=" + mode, source), prefix);
+                ExecModeHarness::check_native(r);
+                assertEq(expected, r.stdout, prefix + mode);
+            }
+            hash<ExecModeHarness::ModeRunResult> r = runCommand((qore, "-b", "--enable-debug", "--exec-mode=tiered",
+                source), prefix, ExecModeHarness::IRTierEnv);
+            ExecModeHarness::check_ir_tier(r);
+            assertEq(expected, r.stdout, prefix + ExecModeHarness::IRTierName);
+        }
+    }
+
+    private checkQcc() {
+        if (!qcc) {
+            testSkip("no qcc: none in the environment, next to the interpreter or in the PATH");
+        }
+        string expected = getAst();
+        TmpDir dir("qore-phi-borrowed-receiver-");
+        # the releases in the -O3 loop of phiBorrowLoop by the prefix of the compile
+        hash<string, int> releases = {};
+        foreach string prefix in (("", "QORE_DISABLE_JIT_BORROWING_PHIS=1 ", "QORE_AOT_EH=1 ",
+                "QORE_AOT_EH=1 QORE_DISABLE_JIT_BORROWING_PHIS=1 ")) {
+            foreach string level in (("-O0", "-O3")) {
+                string executable = dir.path + "/fixture";
+                hash<ExecModeHarness::ModeRunResult> c = runCommand((qcc, level, "-o", executable, source),
+                    prefix + "QORE_DUMP_IR_AFTER_OPT=1 ");
+                if (level == "-O3") {
+                    releases{prefix} = loopReleases(c.stderr, prefix);
+                }
+                assertEq(expected, runCommand((executable, "-b")).stdout, prefix + level);
+            }
+        }
+        # the loop still releases the boxed argument and the call's result, but not the receiver: fewer releases
+        # than with every Phi consumable
+        assertTrue(releases{""} < releases{"QORE_DISABLE_JIT_BORROWING_PHIS=1 "},
+            sprintf("the loop of borrowed receivers releases less: %y", releases));
+        assertTrue(releases{"QORE_AOT_EH=1 "} < releases{"QORE_AOT_EH=1 QORE_DISABLE_JIT_BORROWING_PHIS=1 "},
+            sprintf("the loop of borrowed receivers releases less (QORE_AOT_EH): %y", releases));
+    }
+
+    #! returns the calls of qore_rt_decref() in the loop blocks of phiBorrowLoop in the IR dump \a ir
+    private int loopReleases(string ir, string label) {
+        int found = 0;
+        int loops = 0;
+        int released = 0;
+        foreach string definition in (ir.split("\ndefine ")) {
+            list<string> lines = definition.split("\n}")[0].split("\n");
+            if (!lines[0].contains("@phiBorrowLoop_")) {
+                continue;
+            }
+            ++found;
+            hash<string, list<string>> succ = {};
+            hash<string, int> decref = {};
+            string block = "%entry";
+            succ{block} = ();
+            foreach string line in (lines) {
+                if (!$#) {
+                    continue;
+                }
+                *list<*string> label_def = (line =~ x/^("[^"]+"|[-A-Za-z$._0-9]+):/);
+                if (label_def) {
+                    block = label_def[0];
+                    if (block =~ /^"/) {
+                        block = block.substr(1, block.length() - 2);
+                    }
+                    succ{block} = ();
+                    continue;
+                }
+                if (line.contains("@qore_rt_decref(")) {
+                    ++decref{block};
+                }
+                foreach *string target in (line =~ x/label %("[^"]+"|[-A-Za-z$._0-9]+)/g) {
+                    if (target =~ /^"/) {
+                        target = target.substr(1, target.length() - 2);
+                    }
+                    succ{block} += target;
+                }
+            }
+            # the blocks of a loop: those that reach themselves
+            foreach string start in (keys succ) {
+                hash<string, bool> seen = {};
+                list<string> todo = succ{start};
+                bool in_loop = False;
+                while (todo) {
+                    string b = shift todo;
+                    if (b == start) {
+                        in_loop = True;
+                        break;
+                    }
+                    if (seen{b}) {
+                        continue;
+                    }
+                    seen{b} = True;
+                    todo += succ{b} ?? ();
+                }
+                if (in_loop) {
+                    ++loops;
+                    released += decref{start} ?? 0;
+                }
+            }
+        }
+        assertTrue(found > 0, label + "phiBorrowLoop is in the IR");
+        assertTrue(loops > 0, label + "phiBorrowLoop has a loop");
+        return released;
+    }
+}

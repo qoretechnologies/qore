@@ -12,6 +12,26 @@
 
     Usage: <tt>qore [</tt><em>options</em><tt>] [</tt><em>script_file_name</em><tt>]</tt>
 
+    @anchor cmdline_option_values
+    A long option that takes a value takes it after \c = or \c : in its own argument (<tt>--exec-mode=jit</tt>,
+    <tt>--exec-mode:jit</tt>) or from the next argument (<tt>--exec-mode jit</tt>), where one leading \c = or \c :
+    is skipped (<tt>--exec-mode =jit</tt>); an option given as <tt>--exec-mode=</tt> takes the next argument.  An
+    option whose value is optional (\c --exec-class) takes it from the next argument only after a trailing \c = or
+    \c : (<tt>--exec-class= Foo</tt>); <tt>--exec-class Foo</tt> gives it no value.
+
+    @anchor cmdline_grouped_options
+    Short options can be given together in one argument (<tt>-bG</tt>), and blanks in such an argument separate
+    further short and long options, as a \c #! line gives the options after the interpreter to it as one argument
+    (<tt>#!/usr/bin/qore -b --exec-mode=jit</tt>).  There, an option that takes a mandatory value takes the rest of the
+    argument after the blanks that follow it (<tt>"-b --exec-mode jit"</tt>, <tt>"-b -c UTF-8"</tt>), or the next
+    argument if nothing follows them; a value after \c = or \c : is taken as above; the options go on after an option
+    without a value (<tt>"-b --allow-bare-refs -G"</tt>).  As an option with a value takes the rest of the argument,
+    no option can follow it there, and every word after a blank must be an option that starts with \c -: a word of
+    option letters without it (<tt>"-b G"</tt>) is an error, as is <tt>"-b --exec-class Foo"</tt> (give
+    <tt>--exec-class=Foo</tt>); \c - and \c -- do not end the options there.  An argument that starts
+    with a long option is one option (<tt>"--exec-mode=ir -b"</tt> gives \c --exec-mode the value <tt>ir -b</tt>), so
+    the options of a \c #! line start with a short option.
+
     @note When no script file is given and the \c --exec option is not used, %Qore will automatically enter
     interactive REPL (Read-Eval-Print Loop) mode if standard input is a terminal. Use \c --no-repl to disable
     this behavior and read from standard input instead.

@@ -71,6 +71,29 @@ protected:
 
 DLLLOCAL QoreStringNode *backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink);
 
+#ifdef DEBUG
+//! the pipe of the output of a command held by qore_dbg_backquote_hold_arm() (qore#8641)
+struct QoreDbgBackquotePipe {
+    //! the descriptors: [0] the end for reading, [1] the end for writing
+    int fds[2] = {-1, -1};
+    //! true if the end is close-on-exec (FD_CLOEXEC)
+    bool cloexec[2] = {false, false};
+    //! the inode of the pipe, as /proc/<pid>/fd shows it ("pipe:[<inode>]")
+    int64 ino = 0;
+};
+
+//! makes the next backquoteEval() that starts a process with posix_spawn() or fork() wait after it created the pipe
+//! of the output and before it starts the command, until qore_dbg_backquote_release() (for the tests; qore#8641)
+DLLLOCAL void qore_dbg_backquote_hold_arm();
+
+//! waits until a thread is held by qore_dbg_backquote_hold_arm(), or the hold is released without one; returns true
+//! and the pipe of the held thread if one is held
+DLLLOCAL bool qore_dbg_backquote_wait_held(QoreDbgBackquotePipe& pipe);
+
+//! releases the thread held by qore_dbg_backquote_hold_arm(), if any, and disarms the hold
+DLLLOCAL void qore_dbg_backquote_release();
+#endif
+
 #ifndef _Q_WINDOWS
 #include <sys/types.h>
 #include <sys/wait.h>

@@ -441,6 +441,13 @@ public:
 
     DLLLOCAL long verifyPeerCertificate(ExceptionSink* xsink);
 
+    //! Sets the SSL verification mode, raising SOCKET-SSL-ERROR if a live TLS session cannot apply it (qore#8538)
+    DLLLOCAL void setSslVerifyMode(int mode, ExceptionSink* xsink);
+
+    //! Sets whether all peer certificates are accepted, raising SOCKET-SSL-ERROR if a live TLS session cannot apply
+    //! verification settings when disabling accept-all (qore#8538)
+    DLLLOCAL void acceptAllCertificates(bool accept_all, ExceptionSink* xsink);
+
     DLLLOCAL QoreObject* getRemoteCertificate(ExceptionSink* xsink) const;
 
     //! Sets the maximum size in bytes of an HTTP/2 or HTTP/3 response body received into memory (0 = unlimited)

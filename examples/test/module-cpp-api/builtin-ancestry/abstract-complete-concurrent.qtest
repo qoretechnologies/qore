@@ -1,0 +1,80 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads using a published class while its abstract methods are completed under a mutex
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+# the "ancestryprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires ancestryprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class AbstractCompleteConcurrentTest
+
+#! Tests the completion of the abstract methods of a published builtin subclass while other threads use it (qore#7702)
+/** B is published while its parent class A gets base classes; when A is complete, B gets the abstract methods of the
+    later ancestors of A.  The completion changes only the map of abstract methods of B, as a whole, under the lock of
+    the registry of the data of classes, which the readers of the map take while the data of B are not final: method
+    lookups and calls take no lock, and a thread that holds the parse lock of a Program while it reads the map waits
+    for the lock without a deadlock, as the completion takes no other lock while it holds it.
+*/
+class AbstractCompleteConcurrentTest inherits QUnit::Test {
+    constructor() : QUnit::Test("AbstractCompleteConcurrentTest", "1.0") {
+        addTestCase("a completion while threads call methods and hold a parse lock", \completeWaitTest());
+        addTestCase("a completion while threads use the class", \stressTest());
+        set_return_value(main());
+    }
+
+    #! the completion waits with the lock held until a thread has made an object of B and called its methods, and
+    #! another thread, which holds the parse lock of a Program and created a subclass of B (which defers the merge of
+    #! the abstract methods of B, reading none), waits for the lock when it checks whether B can be instantiated; both
+    #! threads finish, and the methods of B are unchanged
+    completeWaitTest() {
+        int runs = 100;
+        for (int i = 0; i < runs; ++i) {
+            string label = sprintf("run %d", i);
+            Program p(PO_NEW_STYLE);
+            *hash<auto> h = AncestryProbe::abstractCompleteWait(p);
+            if (!h) {
+                # a debug build of the library has the hook: without it, the completion is not made in stages
+                if (Option::HAVE_LIBRARY_DEBUGGING) {
+                    fail("the debug build of the library has no test hook of the completion of abstract methods");
+                }
+                testSkip("the libqore test hook is only available in debug builds");
+            }
+            assertEq("", h.b_error_before, label);
+            assertFalse(h.caller_failed, label);
+            assertFalse(h.parse_failed, label);
+            # the thread that calls methods took no lock
+            assertFalse(h.other_waited, label);
+            assertEq(1, h.phase0_calls, label);
+            # A::av() and B::bv()
+            assertEq(42, h.caller_av, label);
+            assertEq(-1, h.caller_bv, label);
+            assertTrue(h.caller_bv_same, label);
+            assertTrue(h.caller_bv_count_same, label);
+            # the thread with the parse lock waited for the completion, and read the complete map
+            assertTrue(h.parse_waited, label);
+            assertEq("ABSTRACT-CLASS-ERROR", h.parse_error, label);
+            assertEq("ABSTRACT-CLASS-ERROR", h.b_error, label);
+            # the completion of B was made in stages (phase0_calls above), not with the resolution that changes
+            # methods (AbstractMethodMap::runtimeInit(), which counts its writes)
+            assertEq(0, h.writes, label);
+        }
+    }
+
+    #! threads call a method of B on an object made before, resolve copies of B and of its subclass C, and check them
+    #! while A is registered, which completes the abstract methods of B and C; for ThreadSanitizer (the code of A does
+    #! not run while A is registered: the use of a class whose parent class is not complete is qore#7703)
+    stressTest() {
+        list<Program> pgms = map new Program(PO_NEW_STYLE), xrange(4);
+        hash<auto> h = AncestryProbe::lateAbstractStress(pgms, 20, 20);
+        assertEq(0, h.failures);
+        assertEq(0, h.bad_calls);
+        # B and C got the abstract method of the later interface of A, which nothing implements
+        assertEq(0, h.bad_rounds);
+    }
+}

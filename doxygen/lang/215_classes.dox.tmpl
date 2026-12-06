@@ -407,6 +407,12 @@ softstring MyNamespace::MyClass::myMethod(softint i) {
       constants or static variables (<tt>C::m()</tt>, <tt>\\C::m()</tt>, <tt>C::X</tt>)
 
     No warning is raised for a reference in the class itself or in another deprecated class.
+    A class compiled with qcc keeps its deprecated flag: a reference to a deprecated class of an AOT-compiled module
+    (see @ref qcc_modules), or to a deprecated class of a compiled program in code that the program parses at run
+    time, raises the warning as with the source.
+
+    A class declaration takes the plain modifier only: <tt>deprecated("message")</tt>, which gives a message for the
+    @ref deprecated-functions "deprecated functions and methods", is a parse error in a class declaration.
 
     @par Example:
     @code{.py}
@@ -417,10 +423,6 @@ deprecated class OldApi {
 # raises a "deprecated" warning
 OldApi o();
     @endcode
-
-    @note A deprecated class compiled into an AOT-compiled module (see @ref qcc_modules) keeps no deprecated flag yet:
-    a program that imports the class from a compiled module (a \c .qmod file) gets no warning
-    (<a href="https://github.com/qoretechnologies/qore/issues/8172">issue 8172</a>).
 
     @since %Qore 3.0
 

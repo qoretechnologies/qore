@@ -850,6 +850,13 @@ uint64_t qore_rt_list_index_dynamic(uint64_t left, uint64_t right, int32_t strin
 //! Generic unary op: delegates to QoreIRInterpreter::evalUnary()
 uint64_t qore_rt_unary_op(int opcode, uint64_t operand, ExceptionSink* xsink);
 
+//! Pins the member that a direct call of a method the parser did not resolve calls (PinMemberCallTarget, qore#8419)
+/** @param receiver the receiver of the call
+    @param name the name of the method, a constant that the call site holds
+    @return an owned value: the receiver itself, or a pinned call of the member holding code
+*/
+uint64_t qore_rt_pin_member_call_target(uint64_t receiver, const char* name, ExceptionSink* xsink);
+
 //! Generic expression op: delegates to QoreIRInterpreter::evalExpr()
 uint64_t qore_rt_expr_op(int opcode, uint64_t expr_bits, ExceptionSink* xsink);
 
@@ -1211,6 +1218,14 @@ void qore_rt_push_compiled_handler_aot(QoreAOTContext* ctx, int type,
 */
 void qore_rt_push_native_call_frame(void* storage, void* thread_data, const std::string* call_name,
         const StatementBlock* statements);
+
+//! Pushes the call stack frame of a direct native call located at the call
+/** As qore_rt_push_native_call_frame(); the frame's location is \a call_loc, the location of the call that the JIT
+    code makes, which lives as long as the code, so that the caller sets no call site for the frame (see
+    QoreIRToLLVM::placeCallSite())
+*/
+void qore_rt_push_native_call_frame_at(void* storage, void* thread_data, const std::string* call_name,
+        const StatementBlock* statements, const QoreProgramLocation* call_loc);
 
 //! Pushes the call stack frame of a call that AOT-compiled code makes directly to a native entry of user code
 /** As qore_rt_push_native_call_frame(); the callee is the call target of the call's expression slot in the caller's
@@ -2716,6 +2731,28 @@ void qore_rt_bind_method_int_unary_v1(QoreAOTContext* ctx, int64_t (*entry)(int6
 */
 void qore_rt_bind_method_float_unary_v1(QoreAOTContext* ctx, double (*entry)(double, QoreAOTContext*, ExceptionSink*));
 
+//! Calls a method of one int parameter returning int through its native entry for a call that AOT code dispatches by
+//! name, if the call's dispatch cache admits it (#5578 step 5a-5)
+/** Weak in AOT code: a runtime without it makes the call through qore_rt_dot_eval_method_direct_aot().
+
+    @param caller_ctx the caller's AOT context
+    @param slot the expression slot of the call
+    @param base_bits the receiver
+    @param arg the argument
+    @param result the result of the call, if it is made
+    @param call_loc the location of the call, which the caller's image holds
+    @param xsink the exception of the call, if it is made
+
+    @return 0 if the call is not made, with no effect (the caller makes it through
+    qore_rt_dot_eval_method_direct_aot()); 1 if it was made
+*/
+int qore_rt_try_method_int_unary_v1(QoreAOTContext* caller_ctx, int32_t slot, uint64_t base_bits, int64_t arg,
+        int64_t* result, const QoreProgramLocation* call_loc, ExceptionSink* xsink);
+
+//! As qore_rt_try_method_int_unary_v1(), for a method of one float parameter returning float
+int qore_rt_try_method_float_unary_v1(QoreAOTContext* caller_ctx, int32_t slot, uint64_t base_bits, double arg,
+        double* result, const QoreProgramLocation* call_loc, ExceptionSink* xsink);
+
 //! AOT fast direct call with consumed caller temp cleanup slots.
 uint64_t qore_rt_call_direct_aot_consume_args(QoreAOTContext* ctx, int32_t slot,
     uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink);
@@ -2723,6 +2760,11 @@ uint64_t qore_rt_call_direct_aot_consume_args(QoreAOTContext* ctx, int32_t slot,
 //! Direct function call — resolved at parse time, bypasses dynamic_cast chain and AST node copy.
 //! Calls QoreFunction::evalFunctionTmpArgs() directly.
 uint64_t qore_rt_call_function_direct(const QoreFunction* func, const AbstractQoreFunctionVariant* variant,
+    QoreProgram* pgm, uint64_t* args, int nargs, ExceptionSink* xsink);
+
+//! qore_rt_call_function_direct() for a call of 1 to LIST_PAD arguments, which the JIT emits when it knows the number:
+//! the call takes one of the thread's spare argument lists without testing it (qore#8056)
+uint64_t qore_rt_call_function_direct_small(const QoreFunction* func, const AbstractQoreFunctionVariant* variant,
     QoreProgram* pgm, uint64_t* args, int nargs, ExceptionSink* xsink);
 
 //! Calls a resolved function after prepending a pseudo-call base to its pre-evaluated arguments.

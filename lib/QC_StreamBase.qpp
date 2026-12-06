@@ -43,7 +43,7 @@
 
     @since %Qore 0.9
  */
-qclass StreamBase [arg=StreamBase* sb; ns=Qore];
+qclass StreamBase [arg=StreamBase* sb; ns=Qore; flags=noQoreValues];
 
 //! Throws an exception if called directly; this class can only be instantiated by builtin subclasses
 /**

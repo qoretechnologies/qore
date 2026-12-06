@@ -79,13 +79,11 @@ lib/QoreType.cpp | QoreNothingNode Nothing | exported (QoreNothingNode.h)
 lib/QoreType.cpp | QoreNullNode Null | exported (QoreNullNode.h)
 lib/SystemEnvironment.cpp | SystemEnvironment SysEnv | exported (SystemEnvironment.h)
 lib/charset.cpp | QoreEncodingManager QEM | exported (QoreEncoding.h)
-lib/charset.cpp | static QoreForkThreadLock qem_fork_handler | handles the lock of QEM
 lib/qore-main.cpp | const QoreStringMaker mpfrInfo | exported (Qore.h)
 lib/thread.cpp | QoreCounter thread_counter | exported (Qore.h)
 lib/thread.cpp | QoreCounter tp_thread_counter | exported (Qore.h)
 lib/thread.cpp | ThreadCleanupList tclist | exported (qore_thread.h)
 lib/thread.cpp | QoreThreadCountersForkHandler thread_counters_fork_handler | handles thread_counter and tp_thread_counter
-lib/QoreProgram.cpp | static QoreForkRWLock breakpoint_fork_handler | handles QoreBreakpoint::lck_breakpoint, exported
 lib/QoreWatchdog.cpp | QoreWatchdog qore_watchdog | its destructor stops the watchdog thread
 lib/QoreWatchdog.cpp | QoreWatchdogForkHandler watchdog_fork_handler | handles qore_watchdog
 lib/thread.cpp | static QoreCondWaker cond_waker | its destructor stops its thread

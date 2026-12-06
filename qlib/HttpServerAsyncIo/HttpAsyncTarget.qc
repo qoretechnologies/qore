@@ -44,6 +44,16 @@ public namespace HttpServerAsyncIo {
     socket I/O on the listener is not supported in async mode.
 */
 public class HttpAsyncTarget {
+    #! Replaces this target in the entries of the HTTP async I/O controllers that hold it, with a target that refuses
+    #! their requests (qore#8116)
+    /** A deleted object is no value for its class type: an HTTP/1.1 or HTTP/2 connection whose target is deleted
+        refuses its next requests (with \c 503, Service Unavailable) instead of leaving them unanswered.  Raises no
+        exception
+    */
+    destructor() {
+        Priv::HttpTargetRegistry::targetDestroyed(self);
+    }
+
     #! Called when an HTTP request is ready (header fully parsed)
     /** This is the main callback for handling HTTP requests. The implementation
         should:
@@ -237,6 +247,10 @@ public class HttpAsyncTarget {
         after this callback has returned, without a response; the request still counts for a stop of its listener
         until then.
 
+        A target that the application deletes, also in another thread while this method runs, has no preparation to
+        cancel: the request is ended all the same, and the \c OBJECT-ALREADY-DELETED exception of the call is not
+        raised (qore#8600).
+
         @param info connection and request information passed to @ref prepareHttpRequest()
     */
     cancelPreparedHttpRequest(hash<HttpConnectionInfo> info) {
@@ -263,6 +277,14 @@ public class HttpAsyncTarget {
         @ref cancelPreparedHttpRequest() is called on the same thread, and the request's HTTP/1.1 connection (not an
         HTTP/3 connection) is closed without a response (qore#7769).  The exception is then raised as the error of the handler-pool task.
 
+        If the target is deleted (by another thread) after the handler-pool task of an HTTP/2 or HTTP/3 request or of
+        other work took it, before this method is called or while it runs, the call raises an exception: the work then
+        runs without the target's dispatch context, as when the task finds its target deleted, so that the request is
+        refused (503, Service Unavailable; qore#8116), and the \c OBJECT-ALREADY-DELETED exception of a call during
+        which the target was deleted is not raised (qore#8600).  An exception that this method raises for an HTTP/2 or
+        HTTP/3 request of a target that exists leaves the request without a response, and is the error of the
+        handler-pool task.
+
         @return opaque save data to be passed to @ref restoreDispatchContext() at dispatch end
     */
     auto saveDispatchContext() {
@@ -275,6 +297,9 @@ public class HttpAsyncTarget {
         returns or throws.  Subclasses must restore whatever state
         @ref saveDispatchContext() captured.  The default implementation is a
         no-op.
+
+        A target that the application deletes, also in another thread while this method runs, has no dispatch context
+        to restore: the \c OBJECT-ALREADY-DELETED exception of the call is not raised (qore#8600).
 
         @param save_data whatever @ref saveDispatchContext() returned
     */

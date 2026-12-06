@@ -396,6 +396,34 @@ calls it. The rules of sandboxed code only (object ownership at creation, deleti
 context) keep their own gate, `qore_sandbox_owner_rules_active()` (`qore_sandboxed_code_present`). Tests:
 examples/test/qore/security/lent-object-private-access.qtest.
 
+## The owner checks decide for the caller of the receiver (qore#8570)
+
+A call of a method of an object with provenance applies the provenance as a frame (`QoreSandboxProvenanceHelper::set()`,
+recorded in `ThreadData::receiver_provenance`), so that what the object's code does is governed by the sandbox that the
+object was created for. The owner checks of an object (`qore_owner_check_caller_created_object()`, behind
+`SandboxManager::checkObjectOwnedByCaller()`, `SandboxManager::isObjectOwnedByCaller()`, `qore_caller_owns_object()`
+and `qore_check_caller_owns_object()`) leave out, through `QoreProvenanceFrameSkip`, every frame that a call applied
+for the checked object as its receiver, wherever it is on the stack (a Program switch applies the object's provenance
+again), and the innermost frames that the calls of builtin methods applied for their receivers (two for an object with
+a builtin origin; the code of a builtin method acts for its caller, as for `qore_caller_no_host_dirs()`, qore#7039)
+while the builtin's own code makes the check: `qore_mark_builtin_receiver_frame()` records the stack location of the
+builtin's call (`ReceiverProvenance::call_loc`), and the frames count once Qore code that the builtin calls back has
+pushed a location of its own. A frame is the object's alone only if no code of another object runs under it: a call
+of a method of an object whose provenance is the innermost frame's context (a copy has its source's context,
+`setCopyProvenance()`) applies no frame, so `QoreSandboxProvenanceHelper::set()` records it for that frame
+(`ReceiverProvenance::elided_by`, when the frame is recorded for another receiver; the inactive helper keeps the frame
+as its `previous` helper so that its destructor removes the record), and a frame with a record of another receiver
+counts. A record that cannot be allocated sets `ThreadData::receiver_elision_lost` until that call returns, and the
+owner checks then count every frame (fail closed).
+Otherwise an object that trusted code created while it served sandboxed code, which that sandbox governs and no sandbox
+owns, could be changed by nobody: every caller of its setters would count as code acting for the sandbox. Every other
+frame counts, as do the Programs of the stack and the sandboxes of the thread, so sandboxed code that calls the
+object's method, a closure or thread of sandboxed code or one that trusted code made for it, and a method of another
+object of the sandbox's provenance still do not own the object; a caller that is sandboxed is compared with the owner
+as before. The serialization of a receiver leaves out its one frame the same way (qore#7146). The rule of whole-object
+reads (`qore_object_private::callerReadsNonPublicMembers()`) and the shared-object rule (`checkSharedOwnerChange()`)
+keep the full walk. Tests: examples/test/qore/security/sandbox-owner-receiver-caller.qtest.
+
 ## The immediate caller of library code (qore#7302)
 
 The caller walk (`qore_get_caller_domain_restrictions()`, `qore_find_caller_program()`) answers for the nearest

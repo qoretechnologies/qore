@@ -269,9 +269,11 @@ private:
     std::string from_module;              // module that defined this variable
     mutable QoreVarRWLock rwl;
     QoreParseTypeInfo* parseTypeInfo = nullptr;
-    const QoreTypeInfo* typeInfo = nullptr;
-    const QoreTypeInfo* refTypeInfo = nullptr;
-    const QoreTypeInfo* narrowedTypeInfo = nullptr;  // narrowed type from assignment
+    // the types hold references to mortal derived types: a variable imported into another Program by reference can
+    // outlive the Program that made them (issue #6419)
+    QoreTypeRefSlot typeInfo;
+    QoreTypeRefSlot refTypeInfo;
+    QoreTypeRefSlot narrowedTypeInfo;  // narrowed type from assignment
     const QoreProgramLocation* narrowedLoc = nullptr;  // location where narrowing occurred
     QoreValue aot_init_expr{};       // preserved declaration initializer for AOT lowering
     uint64_t aot_init_order = 0;     // process-unique parse order for initializer ordering
@@ -1066,6 +1068,32 @@ private:
     std::vector<Step> steps;
 };
 
+class QoreRegisteredMarkWalk;
+
+//! Referenced objects to mark as registered, released when it is destroyed (qore#7882)
+struct QoreRegisteredObjectList {
+    std::vector<QoreObject*> objects;
+
+    DLLLOCAL QoreRegisteredObjectList() = default;
+    DLLLOCAL QoreRegisteredObjectList(const QoreRegisteredObjectList&) = delete;
+    DLLLOCAL QoreRegisteredObjectList& operator=(const QoreRegisteredObjectList&) = delete;
+
+    DLLLOCAL ~QoreRegisteredObjectList() {
+        release(nullptr);
+    }
+
+    //! Marks the objects that are not registered yet as registered with their contents still to be read
+    //! (WG_REGISTERED_PENDING); takes no lock
+    DLLLOCAL void markPending();
+
+    //! Marks the objects as registered and done (clears WG_REGISTERED_PENDING); takes no lock (for objects whose
+    //! graphs a walk has read in full and accepted)
+    DLLLOCAL void markDone();
+
+    //! Releases the objects; the exceptions of their destructors go to \a xsink, or are discarded if it is nullptr
+    DLLLOCAL void release(ExceptionSink* xsink);
+};
+
 //! The values that an lvalue helper releases after its locks (LValueHelper::tvec, qore#8081)
 /** A vector of node pointers in two words instead of std::vector's three, so that the helper, which is in the frame of
     each function that uses one (QoreIRInterpreter::execute() among them, which every level of a recursion of
@@ -1425,6 +1453,9 @@ private:
     // recursive delta: change to recursive reference count; next to the flags above, in the padding before the
     // pointers that follow, so that the helper, which the frames of the interpreters hold, is no larger
     int rdt = 0;
+    //! the scan count of a list or hash in \a removal_container when the removal started; next to rdt, in the
+    //! padding before the flags that follow
+    unsigned removal_scan_count = 0;
     // flag to suppress the recursive-reference scan of the target RObject in the destructor; set only when the
     // caller can guarantee that the set of objects reachable from the lvalue is unchanged (see
     // suppressObjectScan())
@@ -1473,14 +1504,15 @@ private:
     //! set when the source of a weak assignment is resolved to make its container unique (WeakSourceAccess,
     //! setWeakSourceResolution()): an element that does not exist (also an index beyond the start of a list) is no
     //! lvalue, without an exception, as an rvalue read of it gives no value (qore#7242)
-    bool weak_source_resolution = false;
+    bool weak_source_resolution : 1 = false;
+    //! set when the lvalue rejected the value an operation converted for it; see ~LValueHelper()
+    bool write_rejected : 1 = false;
+    //! set when a member lvalue with a write-back was changed
+    bool member_lvalue_modified : 1 = false;
 #ifdef DEBUG
     //! true if the path is resolved for delete or remove (startRemovalPath())
     bool removal_path = false;
 #endif
-    //! set when the lvalue rejected the value an operation converted for it; see ~LValueHelper()
-    bool write_rejected = false;
-    bool member_lvalue_modified = false;
     //! The kind of container whose value type produced the current lvalue's type, if any
     /** Assigning through a complex hash or list gives the target the container's value type, so
         a rejected assignment there can be explained by that value type.  Assigning to a plain
@@ -1489,8 +1521,6 @@ private:
         paths set this; every method that (re)binds the target resets it.
     */
     q_lvalue_vts_e value_type_source = QLVTS_None;
-    //! the scan count of a list or hash in \a removal_container when the removal started
-    unsigned removal_scan_count = 0;
     //! the bits of cold_flags (qore#7391)
     enum : uint8_t {
         //! the helper locked a list or a hash at a weak step of its path (see releaseOwnWeakLocks(), qore#7352)
@@ -1498,11 +1528,17 @@ private:
         //! bind_retry was allocated by this helper for a store site that has a retry, when its store recorded
         //! references; it is released after the locks if the store site does not take it (qore#7391)
         ColdBindRetryAllocated = 2,
+        //! registered_write is set: the write of a member of a registered object (qore#7882)
+        ColdRegisteredWrite = 16,
+        //! an entry was added to vivified (qore#7882: tested with ColdRegisteredWrite in one instruction)
+        ColdVivified = 32,
         //! the helper keeps values for lack of memory (pending_release, pending_values), which are valid only with
         //! this bit; released after the locks (qore#8081)
-        ColdPendingRelease = 16,
-        //! the work of the destructor: the bits above, tested with one instruction
-        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated | ColdPendingRelease,
+        ColdPendingRelease = 64,
+        //! the work of the destructor with the lvalue's locks held: the bits above, tested with one instruction
+        ColdLockedWork = ColdVivified | ColdRegisteredWrite,
+        //! the work of the destructor after the locks: the bits above, tested with one instruction
+        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated | ColdRegisteredWrite | ColdPendingRelease,
         //! the store site has a retry (enableBindRetry()); no work of the destructor (qore#7391)
         BindRetryEnabled = 4,
         //! bind_retry was given by the store site (setBindRetry()); no work of the destructor (qore#7391)
@@ -1575,6 +1611,114 @@ private:
         }
     };
     std::unique_ptr<MemberLValue> member_lvalue;
+public:
+    //! The write of a member of an object that a process-wide registration accepted (qore#7882)
+    /** Set up by qore_object_private::checkSharedLValueChange() for the object whose member the lvalue writes, and
+        bound to the member by qore_object_private::bindMemberLValue():
+        the lvalue works on \a temp, a copy of the member's value (a container of it is copied when it is changed, as
+        \a temp holds a reference to it), which ~LValueHelper() commits to \a slot, with the object's lock still held:
+        - for trusted (governed) code, only if the new value is plain data or registered objects and drops no object
+          or code that the member held (qore_registered_changes_check())
+        - for code that no sandbox governs, once the whole graph of the new value is marked as registered
+          (QoreRegisteredMarkWalk): the walk takes no lock that another thread holds while the thread holds the
+          object's lock; for one that it would wait for, the object's lock is released while the thread waits, and
+          the change is then made only if the member still holds the value that the copy was made from
+
+        Otherwise the member keeps its value and SANDBOX-REGISTRATION-ERROR is raised (fails closed).  A path that goes
+        on to another object leaves the member unchanged (the object is changed, not the reference to it): the write
+        is then dropped, and the other object's own rule applies; a path that follows a reference that the member holds
+        is refused to trusted (governed) code, and leaves the write for code that no sandbox governs.
+    */
+    struct RegisteredMemberWrite {
+        //! the registered object
+        qore_object_private* obj;
+        //! the name of the member, for the exception
+        std::string member;
+        //! the member's value in the object, or nullptr while the lvalue is not bound to it yet
+        QoreValue* slot = nullptr;
+        //! the copy that the lvalue changes, committed to the member if the change passes; for a member held in
+        //! external storage, the value before the write (trusted, governed, code)
+        QoreValue temp;
+        //! the member's value when the lvalue was bound to it, referenced: the copy was made from it
+        QoreValue orig;
+        //! the member hash of the object that holds the member (see markRegisteredWrite())
+        const QoreHashNode* slot_hash = nullptr;
+        //! the walk that marks the graph of the new value of code that no sandbox governs, or nullptr; released once
+        //! the lvalue's locks are released, as the release of what it keeps can run destructors
+        QoreRegisteredMarkWalk* walk = nullptr;
+        //! true for trusted (governed) code, false for code that no sandbox governs
+        bool governed;
+        //! true if the object's contents were still to be read when the write was set up (governed code): they are
+        //! read on demand, with the object's lock released, before the change is checked (qore#7882)
+        bool target_pending = false;
+        //! true if completeRegisteredWriteTarget() raised the exception of the write
+        bool governed_raised = false;
+        //! a reference to the object, taken the first time that its lock is released during the write and released
+        //! with no lock of the lvalue held, or nullptr: its release can take the object's lock (an object in a
+        //! recursive set) or run its destructor, so it is never released while the lvalue holds the object's lock
+        //! (qore#7882)
+        QoreObject* held = nullptr;
+
+        DLLLOCAL RegisteredMemberWrite(qore_object_private* obj, const char* mem, bool governed)
+                : obj(obj), member(mem ? mem : ""), governed(governed) {
+        }
+
+        DLLLOCAL ~RegisteredMemberWrite();
+
+        //! takes the reference in held, once
+        DLLLOCAL void holdObject();
+    };
+    //! the write of a member of a registered object; see RegisteredMemberWrite
+    /** Owned by the helper, which deletes it in its destructor; valid only with ColdRegisteredWrite, which is set with
+        it: it is not initialized otherwise, so that the construction of a helper (every assignment) does not store it,
+        and it is read only when ColdRegisteredWrite is set
+    */
+    RegisteredMemberWrite* registered_write;
+
+    //! Marks the whole graph of the new value of a write of code that no sandbox governs before it is committed, with
+    //! the object's lock held (see RegisteredMemberWrite); raises SANDBOX-REGISTRATION-ERROR and returns -1 if it
+    //! cannot be marked in full; may throw std::bad_alloc
+    DLLLOCAL int markRegisteredWrite(RegisteredMemberWrite& rw);
+
+    //! Reads the contents of the registered object of a write of governed code that are still to be read, with the
+    //! object's lock released, and finds the member again; raises an exception and returns -1 if the write cannot be
+    //! made (qore#7882)
+    DLLLOCAL int completeRegisteredWriteTarget(RegisteredMemberWrite& rw);
+
+    //! Sets up the write of a member of the registered object \a obj; see RegisteredMemberWrite
+    DLLLOCAL void setRegisteredWrite(qore_object_private* obj, const char* mem, bool governed);
+
+    //! Binds the lvalue to the member value \a slot of the registered object of the write set up for it
+    DLLLOCAL void bindRegisteredWrite(QoreValue& slot, const QoreTypeInfo* ti);
+
+    //! Drops the write of a member of a registered object that is not \a obj, as the path goes on to \a obj through a
+    //! write gate or accessors (a path that goes on to another object's member is dropped when the lvalue ends, see
+    //! finishRegisteredWrite())
+    DLLLOCAL void dropRegisteredWrite(const qore_object_private* obj) {
+        if ((cold_flags & ColdRegisteredWrite) && registered_write->obj != obj) [[unlikely]] {
+            dropRegisteredWriteIntern();
+        }
+    }
+
+    //! Returns true if the write of a member of a registered object is set up (see setRegisteredWrite())
+    DLLLOCAL bool hasRegisteredWrite() const {
+        return cold_flags & ColdRegisteredWrite;
+    }
+
+private:
+    DLLLOCAL QORE_INTERN_NOINLINE void dropRegisteredWriteIntern();
+
+    //! Commits or refuses the write of a member of a registered object, with the lvalue's locks still held; the
+    //! objects to mark as registered once the locks are released are added to \a mark (qore#7882)
+    DLLLOCAL QORE_INTERN_NOINLINE void finishRegisteredWrite();
+    //! Leaves the write of a member of a registered object for a reference that the member holds: refused (an
+    //! exception, -1) for trusted (governed) code, dropped for code that no sandbox governs (qore#7882)
+    DLLLOCAL QORE_INTERN_NOINLINE int leaveRegisteredWriteForReference();
+    //! Releases the write of a member of a registered object after the lvalue's locks (qore#7882)
+    DLLLOCAL QORE_INTERN_NOINLINE void releaseRegisteredWrite();
+    //! Checks the value that the write gate or the accessors of a member of a registered object get for trusted
+    //! (governed) code; returns true if it is refused (an exception is raised) (qore#7882)
+    DLLLOCAL QORE_INTERN_NOINLINE bool checkRegisteredGateWrite();
     //! called once, before the root of the lvalue (a variable, a member of self, a static class variable or a
     //! reference) is resolved and locked, when the keys and indices of the path to it have been evaluated (see the
     //! constructor with a root hook); a non-zero return value stops the resolution of the lvalue
@@ -2268,14 +2412,20 @@ public:
         }
     }
 
+    //! Raises SANDBOX-REGISTRATION-ERROR and returns -1 if the lvalue is a governed write of a member of a registered
+    //! object whose path would write through a weak container reference (qore#7882)
+    DLLLOCAL __attribute__((cold)) int refuseRegisteredWeakWrite();
+
     //! Returns the list of the weak reference that the lvalue holds, with a reference that the helper holds until it
-    //! is destroyed, or a new empty list that cannot be changed if the list was freed (qore#7198)
+    //! is destroyed, or a new empty list that cannot be changed if the list was freed (qore#7198), or nullptr if the
+    //! write is refused (refuseRegisteredWeakWrite(); an exception was raised)
     DLLLOCAL __attribute__((cold)) QoreListNode* lockWeakList();
 
     //! keeps the reference \a n that lockWeakList() or lockWeakHash() took until the helper releases its temporaries
     DLLLOCAL void holdWeakLock(AbstractQoreNode* n);
 
-    //! Returns the hash of the weak reference that the lvalue holds, as lockWeakList() returns a list
+    //! Returns the hash of the weak reference that the lvalue holds, as lockWeakList() returns a list (nullptr if the
+    //! write is refused)
     DLLLOCAL __attribute__((cold)) QoreHashNode* lockWeakHash();
 
     //! Marks the lvalue's storage as unchanged by the operation (qore#7297, qore#7402)
@@ -2425,6 +2575,14 @@ public:
         value_type_source = QLVTS_None;
     }
 
+    //! needs_scan(const QoreValue&) with no call for a value that holds no node, as the lvalues of members are bound
+    //! with it (qore#7882): an opaque reference is not scanned, and an enum is tested by its member's value
+    DLLLOCAL static QORE_INTERN_ALWAYS_INLINE bool valueNeedsScan(const QoreValue& v) {
+        return v.isPointer()
+            ? !v.isOpaque() && needs_scan(v.getPtr())
+            : v.isEnum() && needs_scan(v);
+    }
+
     DLLLOCAL void setValue(QoreValue& nqv, const QoreTypeInfo* ti = nullptr) {
         //printd(5, "LValueHelper::setValue() this: %p nqv: %s ti: %s\n", this, nqv.getFullTypeName(),
         //    QoreTypeInfo::getName(ti));
@@ -2433,7 +2591,7 @@ public:
         assert(!qv);
         qv = &nqv;
 
-        before = needs_scan(nqv);
+        before = valueNeedsScan(nqv);
 
         typeInfo = ti;
         value_type_source = QLVTS_None;
@@ -2465,7 +2623,7 @@ public:
         }
         qv = &nqv;
 
-        before = needs_scan(nqv);
+        before = valueNeedsScan(nqv);
 
         typeInfo = ti;
         value_type_source = QLVTS_None;
@@ -2814,6 +2972,13 @@ private:
     //! getRemovalHash() for a weak reference to a hash
     DLLLOCAL __attribute__((cold)) QoreHashNode* getWeakRemovalHash();
 };
+
+#if !defined(DEBUG) && defined(__LP64__) && defined(__linux__)
+// QoreIRInterpreter::execute() holds two helpers in its frame: with a larger helper its frame passes a page, and
+// -fstack-clash-protection then probes the stack in the prologue of each call of execute() (qore#7882); a new member
+// goes in the padding of the flags (see rdt) or makes up for its size elsewhere
+static_assert(sizeof(LValueHelper) <= 392, "LValueHelper must not grow: it is in the frame of every interpreter call");
+#endif
 
 //! The keys and indices of the lvalue path of an AST store, evaluated by its store site before its helper (qore#7391)
 /** A store whose check records reference elements to bind under its lvalue lock is made again after they have been

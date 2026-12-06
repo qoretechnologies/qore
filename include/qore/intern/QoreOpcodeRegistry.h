@@ -517,6 +517,12 @@ constexpr OpcodeInfo OPCODE_REGISTRY[QORE_IR_MAX_OPCODE + 1] = {
     { QoreIROpcode::ReleaseCallArgSource, "ReleaseCallArgSource", false, false, false, OPCODE_MIN_OPERANDS(1), "Release the source of an evaluated argument", true, false, "ParseNode", false, false, false, false, false }, // 445
     { QoreIROpcode::ReadReferenceThrough, "ReadReferenceThrough"    , true , false, false,  1, "Read the value of the lvalue that a reference element names", false, true , "QoreReadReferenceOperatorNode", true , false, false, false, false }, // 446
     { QoreIROpcode::HandlerAbandonReturn, "HandlerAbandonReturn"    , false, false, false, OPCODE_MIN_OPERANDS(0), "Release what a handler run handed over when a debugger's request abandons the return (debug IR)", true , true , "StatementBlock", false, false, false, false, false }, // 447
+    { QoreIROpcode::PushImplicitLoopContext, "PushImplicitLoopContext", false, false, false,  0, "Begin the implicit-argument context of a loop", false, false, "ParseNode", true , false, false, false, false }, // 448
+    { QoreIROpcode::SetImplicitLoopElement, "SetImplicitLoopElement" , false, false, false,  3, "Set the element of a loop's implicit-argument context", false, true , "ParseNode", false, false, false, false, false }, // 449
+    { QoreIROpcode::ClearImplicitLoopElement, "ClearImplicitLoopElement", false, false, false,  1, "Clear the element of a loop's implicit-argument context", true , true , "ParseNode", false, false, false, false, false }, // 450
+    { QoreIROpcode::PopImplicitLoopContext, "PopImplicitLoopContext" , false, false, false,  1, "End the implicit-argument context of a loop", false, false, "ParseNode", false, false, false, false, false }, // 451
+    { QoreIROpcode::PinCallTarget, "PinCallTarget"                , false, true , false,  1, "Pin the member that a call through a call reference to a member holding code calls, before the arguments are evaluated", true , true , "CallReferenceCallNode", true , false, false, true , false }, // 452
+    { QoreIROpcode::PinMemberCallTarget, "PinMemberCallTarget"        , true , false, false,  2, "Pin the member that a direct call of a member holding code calls, before the arguments are evaluated", true , true , "QoreDotEvalOperatorNode", true , false, false, false, true  }, // 453
 };
 
 //! Returns true if row i of OPCODE_REGISTRY is the opcode with value i, for every row

@@ -449,6 +449,42 @@ int sub fibonacci(int num) {
 
     In this way API functions (or methods) can be declared as @ref deprecated before eventual removal from the API set.
 
+    @par Deprecation Message
+    The \c deprecated modifier can give a message in parentheses after it, which is appended to the
+    @ref deprecated-warning "deprecated warning" of every call to the function or method, for example to name its
+    replacement (since %Qore 3.0):
+    @code{.py}
+deprecated("use bar() instead") sub foo() {}
+
+class Thing {
+    deprecated("use Thing(int) instead") constructor() {}
+    public deprecated("use getSize() instead") int size() { return 0; }
+    deprecated("use create() instead") static Thing make() { return new Thing(); }
+}
+
+# warning: DEPRECATED: call to deprecated function foo(): use bar() instead; to disable this warning, use
+# '%disable-warning deprecated' in your code
+foo();
+    @endcode
+    The message can be given wherever \c deprecated can be given: on functions, methods, static methods, constructors
+    and abstract methods, with the other modifiers in any order.  It must be a string literal, or adjacent string
+    literals, which are concatenated; white space and comments may appear between the tokens.  It cannot be empty;
+    \c deprecated without a message gives the warning without one.  The message of each variant of an overloaded
+    function or method is given for the calls that resolve to that variant at parse time.  It can be read with
+    @ref Qore::Reflection::AbstractVariant::getDeprecationMessage() "AbstractVariant::getDeprecationMessage()" in the
+    \c reflection module.
+
+    \c deprecated followed by a string literal in parentheses is read as the modifier only when a modifier, \c sub,
+    a type (including a type in the root namespace such as <tt>::Ns::T</tt> and an or-nothing type such as
+    <tt>*int</tt>) or a method name follows it, as only those can follow a modifier, and otherwise as a call to a
+    function named \c deprecated: <tt>deprecated("text");</tt>, <tt>deprecated(x)</tt>, <tt>deprecated("text") * 2</tt>
+    and <tt>deprecated("text")</tt> followed by any other operator, by \c instanceof, by \c in or by the \c where of
+    the @ref find "find" operator are calls.  A call to such a function followed by \c * and a name
+    (multiplication by a variable) must be written with parentheses around the call:
+    <tt>(deprecated("text")) * n</tt>; a syntax error after a modifier read this way explains it.  The modifier must
+    be followed directly by the rest of the declaration: with a parse directive line (such as @ref ifdef "%ifdef")
+    between them, it is read as a call.
+
     @subsection function_domains Functional Domains of Functions and Methods
     A function or method declares the @ref sandbox_parse_options "functional domains" that it provides with an
     attribute list after its parameter list, as builtin functions and methods are declared in their sources: code that

@@ -18,6 +18,7 @@ enum TokenType {
     MODULE_KEYWORD,
     SOFT_IDENTIFIER,
     FIND_MODIFIER,
+    DEPRECATED_MESSAGE,
     // matched by the generated lexer
     NEWLINE,
     DIRECTIVE_ARGUMENT,
@@ -212,6 +213,129 @@ static bool declaration_follows(TSLexer* lexer, bool scoped) {
     return word_start(lexer->lookahead);
 }
 
+/* Skips white space and comments between the tokens of "deprecated" with a message, as DEPR_SKIP in lib/scanner.lpp
+ * does. Returns false at a '/' that does not start a block comment or in a block comment that does not end.
+ */
+static bool skip_deprecated_space(TSLexer* lexer) {
+    for (;;) {
+        if (whitespace(lexer->lookahead)) {
+            lexer->advance(lexer, false);
+        } else if (lexer->lookahead == '#') {
+            while (!lexer->eof(lexer) && lexer->lookahead != '\n' && lexer->lookahead != '\r') {
+                lexer->advance(lexer, false);
+            }
+            if (lexer->eof(lexer)) {
+                return false;
+            }
+            lexer->advance(lexer, false);
+        } else if (lexer->lookahead == '/') {
+            lexer->advance(lexer, false);
+            if (lexer->lookahead != '*') {
+                return false;
+            }
+            lexer->advance(lexer, false);
+            bool star = false;
+            for (;;) {
+                if (lexer->eof(lexer)) {
+                    return false;
+                }
+                int32_t c = lexer->lookahead;
+                lexer->advance(lexer, false);
+                if (star && c == '/') {
+                    break;
+                }
+                star = c == '*';
+            }
+        } else {
+            return true;
+        }
+    }
+}
+
+// Matches a string literal as DEPR_STR in lib/scanner.lpp does
+static bool deprecated_string(TSLexer* lexer) {
+    int32_t quote = lexer->lookahead;
+    if (quote != '"' && quote != '\'') {
+        return false;
+    }
+    lexer->advance(lexer, false);
+    for (;;) {
+        if (lexer->eof(lexer)) {
+            return false;
+        }
+        int32_t c = lexer->lookahead;
+        lexer->advance(lexer, false);
+        if (c == quote) {
+            return true;
+        }
+        if (c == '\\' && quote == '"') {
+            if (lexer->eof(lexer)) {
+                return false;
+            }
+            lexer->advance(lexer, false);
+        }
+    }
+}
+
+/* Returns true if the characters after "deprecated" and '(' are those of a deprecated modifier with a message, as the
+ * rule of lib/scanner.lpp that returns TOK_DEPRECATED_MSG matches them: string literals, ')' and, optionally after '*',
+ * "::" and a word or a word that is not "instanceof", "in" or "where" (qore#96); otherwise "deprecated(" is a call
+ */
+static bool deprecated_message_follows(TSLexer* lexer) {
+    if (!skip_deprecated_space(lexer) || !deprecated_string(lexer)) {
+        return false;
+    }
+    for (;;) {
+        if (!skip_deprecated_space(lexer)) {
+            return false;
+        }
+        if (lexer->lookahead == ')') {
+            break;
+        }
+        if (!deprecated_string(lexer)) {
+            return false;
+        }
+    }
+    lexer->advance(lexer, false);
+    if (!skip_deprecated_space(lexer)) {
+        return false;
+    }
+    // '*' and a word or "::" and a word: an or-nothing type; '*' before anything else is a multiplication after a
+    // call
+    if (lexer->lookahead == '*') {
+        lexer->advance(lexer, false);
+        if (!skip_deprecated_space(lexer)) {
+            return false;
+        }
+    }
+    // "::" and a word: the name of a type in the root namespace
+    if (lexer->lookahead == ':') {
+        lexer->advance(lexer, false);
+        if (lexer->lookahead != ':') {
+            return false;
+        }
+        lexer->advance(lexer, false);
+        return word_start(lexer->lookahead);
+    }
+    if (!word_start(lexer->lookahead)) {
+        return false;
+    }
+    char word[11];
+    size_t len = 0;
+    do {
+        if (len < sizeof(word) - 1) {
+            word[len] = (char)lexer->lookahead;
+        }
+        ++len;
+        lexer->advance(lexer, false);
+    } while (word_char(lexer->lookahead));
+    if (len >= sizeof(word)) {
+        return true;
+    }
+    word[len] = '\0';
+    return strcmp(word, "in") && strcmp(word, "instanceof") && strcmp(word, "where");
+}
+
 /* Matches a complete keyword word, as flex's longest match does, when lib/scanner.lpp reads it as the
  * valid token given the following characters. The token ends with the word, so that the grammar reads
  * the following characters normally. Otherwise the generated lexer reads the word: class and module
@@ -245,6 +369,27 @@ static bool keyword_token(TSLexer* lexer, const bool* valid_symbols) {
         return false;
     }
     lexer->mark_end(lexer);
+    // "deprecated" with a message, or a call to a function named "deprecated" (qore#96)
+    if (!strcmp(word, "deprecated")
+        && (valid_symbols[DEPRECATED_MESSAGE] || valid_symbols[KEYWORD_IDENTIFIER])) {
+        skip_keyword_space(lexer);
+        if (lexer->lookahead != '(') {
+            return false;
+        }
+        lexer->advance(lexer, false);
+        if (deprecated_message_follows(lexer)) {
+            if (!valid_symbols[DEPRECATED_MESSAGE]) {
+                return false;
+            }
+            lexer->result_symbol = DEPRECATED_MESSAGE;
+            return true;
+        }
+        if (!valid_symbols[KEYWORD_IDENTIFIER]) {
+            return false;
+        }
+        lexer->result_symbol = KEYWORD_IDENTIFIER;
+        return true;
+    }
     switch (keyword->kind) {
         case KEYWORD_STREAMING:
             if (lexer->lookahead == '(') {

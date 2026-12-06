@@ -122,9 +122,25 @@ while (hash<SseMessageInfo> evt = stream.readEvent(5s)) {
 stream.close();
     @endcode
 
+    @section openairestclient_tls_verification TLS Verification
+
+    The clients of this module verify the TLS certificate chain and the host name of their server by default (see
+    @ref restclient_service_tls): with the system's CA certificates, or with a private CA given with the
+    \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store option of the client.  An explicit opt-out in the client's
+    own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
+    \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
+    of a connection, whose default for it is @ref True "True".  The connections have no trust options: they verify
+    their server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR
+    environment variables.
+
+    @ref OpenAiRestClient::OpenAiLlmProvider "OpenAiLlmProvider" and the providers based on it take the same TLS
+    options from \c provider_options.
+
     @section OpenAiRestClientRelnotes Release Notes
 
     @subsection OpenAiRestClientv1_2 OpenAiRestClient v1.2
+    - the clients, connections and LLM providers verify the TLS certificate and host name of their server by default;
+      \c ssl_verify_cert @ref False "False" opts out (see @ref openairestclient_tls_verification)
     - the OpenAI-compatible LLM providers make asynchronous chat calls, streamed or not, without holding a thread
       while the response is awaited (@ref QoreLlmUtils::AbstractLlmProvider::chatAsync() "AbstractLlmProvider::chatAsync()")
     - fixed @ref OpenAiRestClient::OpenAiResponseSseStreamIo "OpenAiResponseSseStreamIo" to accept request headers
@@ -229,7 +245,7 @@ public class OpenAiRestClientBase {
             }
         }
         remove opts{"chat-model", "embedding-model"};
-        return DefaultOptions + opts;
+        return RestClient::rest_service_tls_options(DefaultOptions + opts);
     }
 }
 
@@ -318,7 +334,7 @@ public class OpenAiRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {
                 "https": "openai",
             },
-            "options": RestConnection::ConnectionScheme.options + {
+            "options": RestConnection::ConnectionScheme.options + RestClient::ServiceTlsConnectionOptions + {
                 "api": <ConnectionOptionInfo>{
                     "display_name": "API version",
                     "short_desc": "The API version to use",
@@ -2105,7 +2121,9 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                 if (getConfig().protocol.val()) {
                     opts.protocol = getConfig().protocol;
                 }
-                rest_client = new RestClientIo::RestClientIo(opts);
+                # the server's TLS certificate and host name are verified unless provider_options opts out
+                opts += getConfig().provider_options{RestClient::ServiceTlsOptions};
+                rest_client = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));
             }
         }
     }

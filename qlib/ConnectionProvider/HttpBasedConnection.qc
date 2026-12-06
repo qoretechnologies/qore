@@ -650,10 +650,16 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
 
         @since ConnectionProvider 1.7
 
+        @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain and was not
+        lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
+
         @note Before ConnectionProvider 3.1, connections whose client object has no \c startPollConnect() method
         raised an error here
     */
     Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        # the module's code starts the poll operation, also with the client of a subclass, only for code that may use
+        # the network (qore#6954)
+        checkCallerClientDomains(DOM_NETWORK);
         if (opts.ping_method && opts.ping_path) {
             return new HttpPingPollOperation(getPingBaseUrl(), opts.ping_method, opts.ping_path, getPingHttpOpts(),
                 getPingHeaders(), getPingBody(opts.ping_method), logger);
@@ -700,10 +706,15 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
 
         @return a poll operation for the async request
 
+        @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain and was not
+        lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
+
         @since ConnectionProvider 3.0
     */
     Qore::AbstractPollOperation startPollRequest(string method, string path, auto body,
             *hash<auto> headers, *Logger::LoggerInterface logger) {
+        # the module's code starts the request only for code that may use the network (qore#6954)
+        checkCallerClientDomains(DOM_NETWORK);
         return new HttpRequestPollOperation(real_url, method, path, body, getPingHttpOpts(),
             getPingHeaders() + headers, logger);
     }

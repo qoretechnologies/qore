@@ -1,0 +1,121 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes or are AOT executables
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class CallRefMemberCodeOrderTest
+
+#! A call to a member that holds code reads the member before it evaluates the arguments
+/** The AST interpreter looks the member of a call through a call reference (\c \\a.mc()) and of a direct call
+    (\c a.mc()) up before the arguments of the call run, so an argument that removes or replaces the member does not
+    change the code that is called (qore#8409, qore#8419).  The optimized execution modes and AOT executables read it
+    after the arguments.
+
+    call-ref-member-code-order/probe.qr removes the member, replaces it, and leaves it alone, in the argument of the
+    call, replaces it before the call, and calls with no argument; probe-extra.qr does so for a member that holds a
+    call reference to a function, an argument that deletes the object, an object deleted before the call, private
+    members, a hash and code that has no exception handler.  The output of each execution mode and of AOT executables
+    compiled with -O0 and -O3 must be that of the AST interpreter.
+*/
+class CallRefMemberCodeOrderTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string env;
+        string dir;
+        # the output of the AST interpreter of each probe
+        hash<string, string> ast;
+    }
+
+    constructor() : QUnit::Test("CallRefMemberCodeOrderTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+        dir = get_script_dir() + "/call-ref-member-code-order";
+
+        addTestCase("the AST interpreter calls the member it read before the arguments", \astTest());
+        addTestCase("the AST interpreter's output for the other cases", \astExtraTest());
+        foreach string probe in ("probe.qr", "probe-extra.qr") {
+            addTestCase("IR matches AST: " + probe, \modeTest(), ("ir", probe));
+            addTestCase("JIT matches AST: " + probe, \modeTest(), ("jit", probe));
+            addTestCase("tiered matches AST: " + probe, \modeTest(), ("tiered", probe));
+            addTestCase("the IR tier of tiered execution matches AST: " + probe, \irTierTest(), probe);
+            addTestCase("AOT -O0 matches AST: " + probe, \aotTest(), ("-O0", probe));
+            addTestCase("AOT -O3 matches AST: " + probe, \aotTest(), ("-O3", probe));
+        }
+        set_return_value(main());
+    }
+
+    private string getAst(string probe) {
+        if (!ast{probe}) {
+            ast{probe} = ExecModeHarness::run(sprintf("%s %s -b --exec-mode=ast %s/%s", env, qore_bin, dir, probe));
+        }
+        return ast{probe};
+    }
+
+    astTest() {
+        string out = getAst("probe.qr");
+        # the member that the argument removes or replaces is the one that is called
+        assertEq(True, out.find("removed: \"first\" (argument runs: 1)\n") >= 0, out);
+        assertEq(True, out.find("replaced: \"first\" (argument runs: 1)\n") >= 0, out);
+        assertEq(True, out.find("untouched: \"first\" (argument runs: 1)\n") >= 0, out);
+        assertEq(True, out.find("directRemoved: \"first\" (argument runs: 1)\n") >= 0, out);
+        assertEq(True, out.find("directReplaced: \"first\" (argument runs: 1)\n") >= 0, out);
+        assertEq(True, out.find("directUntouched: \"first\" (argument runs: 1)\n") >= 0, out);
+        # a member replaced before the call is the one that is called
+        assertEq(True, out.find("replacedBeforeCall: \"second\" (argument runs: 2)\n") >= 0, out);
+        assertEq(True, out.find("noArgument: \"first\"\n") >= 0, out);
+        assertEq(-1, out.find("METHOD-DOES-NOT-EXIST"), out);
+    }
+
+    astExtraTest() {
+        string out = getAst("probe-extra.qr");
+        assertEq(True, out.find("functionMember: \"function first\" (argument runs: 1)\n") >= 0, out);
+        assertEq(True, out.find("functionMemberReplaced: \"function first\" (argument runs: 1)\n") >= 0, out);
+        assertEq(True, out.find("directFunctionMember: \"function first\" (argument runs: 1)\n") >= 0, out);
+        assertEq(True, out.find("deletedByArgument: OBJECT-ALREADY-DELETED\n") >= 0, out);
+        assertEq(True, out.find("directDeletedByArgument: OBJECT-ALREADY-DELETED\n") >= 0, out);
+        assertEq(True, out.find("deletedBeforeCall: OBJECT-ALREADY-DELETED\n") >= 0, out);
+        assertEq(True, out.find("privateInside: \"private first\"\n") >= 0, out);
+        assertEq(True, out.find("privateDirectInside: \"private first\"\n") >= 0, out);
+        assertEq(True, out.find("privateDirectOther: \"private first\"\n") >= 0, out);
+        assertEq(True, out.find("hashMember: \"hash member\"\n") >= 0, out);
+        assertEq(True, out.find("noHandlerDirect: \"function first\" (argument runs: 1)\n") >= 0, out);
+        assertEq(True, out.find("noHandlerReference: \"function first\" (argument runs: 1)\n") >= 0, out);
+    }
+
+    modeTest(string mode, string probe) {
+        # the harness runs the command with QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1, which
+        # compiles the functions of tiered execution to native code at once
+        assertEq(getAst(probe), ExecModeHarness::run(sprintf("%s %s -b --exec-mode=%s %s/%s", env, qore_bin, mode, dir,
+            probe)), mode);
+    }
+
+    irTierTest(string probe) {
+        assertEq(getAst(probe), ExecModeHarness::run_ir_tier(sprintf("%s %s -b --exec-mode=tiered %s/%s", env,
+            qore_bin, dir, probe)));
+    }
+
+    aotTest(string opt, string probe) {
+        TmpDir tmp("qore-callref-member-code-order-");
+        string exe = tmp.path + "/probe";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string out = backquote(sprintf("%s %s %s -o %s %s/%s 2>&1", env, qcc_bin, opt, exe, dir, probe));
+        assertTrue(is_file(exe), out);
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("%s %s -b", env, exe));
+        assertEq(0, res.rc, sprintf("%s: exit status (output: %y)", opt, res.out));
+        # the output on stdout followed by the output on stderr, as of the execution modes (ExecModeHarness::run())
+        assertEq(getAst(probe), res.out, opt);
+    }
+}

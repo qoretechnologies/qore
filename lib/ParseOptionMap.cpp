@@ -33,9 +33,13 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 #include <qore/ParseOptionMap.h>
 #include <qore/Restrictions.h>
+#include <type_traits>
 
-opt_map_t ParseOptionMap::map;
-rev_opt_map_t ParseOptionMap::rmap;
+// never destroyed: code run at exit can use them (qore#8518)
+static QoreNeverDestroyed<opt_map_t> ParseOptionMap_map_storage;
+opt_map_t& ParseOptionMap::map = ParseOptionMap_map_storage.value;
+static QoreNeverDestroyed<rev_opt_map_t> ParseOptionMap_rmap_storage;
+rev_opt_map_t& ParseOptionMap::rmap = ParseOptionMap_rmap_storage.value;
 
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<ParseOptionMap> parse_option_map_storage;

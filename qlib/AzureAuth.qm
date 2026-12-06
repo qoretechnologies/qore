@@ -63,6 +63,13 @@ module AzureAuth {
     callers can call the function on every request without paying token
     exchange cost.
 
+    @par TLS verification of the token endpoint
+    The client-credentials exchange verifies the TLS certificate chain and the host name of the Entra token endpoint:
+    with the system's default CA certificates (which honor \c SSL_CERT_FILE and \c SSL_CERT_DIR), or with a private
+    CA given with the \a trust argument (\c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path; see
+    @ref RestClient::rest_service_tls_options() "rest_service_tls_options()").  There is no opt-out for the token
+    exchange, which carries the client secret; the managed-identity endpoint is reached with plain HTTP.
+
     @par Example: client credentials for Azure OpenAI
 
     @code{.py}
@@ -216,6 +223,9 @@ sub checkEndpointAccess(string endpoint) {
           clouds, or proxies)
         - \c force_refresh (\c bool): when \c True, bypass the cache and
           re-fetch
+    @param trust the trust options that verify the TLS certificate of the token endpoint: \c ssl_trust_store,
+        \c ssl_ca_file or \c ssl_ca_path (see @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions");
+        without them, the system's default CA certificates are used; the token endpoint is always verified
 
     @return the bearer access token (without the \c "Bearer " prefix)
 
@@ -223,7 +233,7 @@ sub checkEndpointAccess(string endpoint) {
     @throw AZURE-AUTH-MISSING-JSON-MODULE the json module is unavailable
 */
 public string sub getEntraTokenClientCredentials(string tenant, string client_id,
-        string client_secret, string scope, *hash<auto> opts) {
+        string client_secret, string scope, *hash<auto> opts, *hash<auto> trust) {
     string base_url = opts.base_url ?? EntraBaseUrl;
     string group = sprintf("cc|%s|%s|%s", tenant, client_id, scope);
     string key = tokenCacheKey(("cc", tenant, client_id, scope, base_url, client_secret));
@@ -235,10 +245,11 @@ public string sub getEntraTokenClientCredentials(string tenant, string client_id
         }
     }
     string url = sprintf("%s/%s/oauth2/v2.0/token", base_url, tenant);
-    RestClientIo::RestClientIo rest({
+    # the token endpoint's TLS certificate and host name are always verified
+    RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options({
         "url": url,
         "data": "url",  # form-encoded bodies
-    });
+    }, trust));
     hash<auto> form = {
         "grant_type": "client_credentials",
         "client_id": client_id,

@@ -1,0 +1,33 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Q6954CpProvider.qm - test connection provider module that resolves names for the calling code (qore#6954)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires ConnectionProvider
+
+module Q6954CpProvider {
+    version = "1.0";
+    desc = "test connection provider module";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+}
+
+#! the module resolves names for the calling code: restricted and sandboxed code gets its connections
+public bool sub get_mod_caller_scoped() {
+    return True;
+}
+
+#! returns the connection of the given name
+public ConnectionProvider::AbstractConnection sub get_mod_connection(string str) {
+    if (str == "q6954-provider-http") {
+        return new HttpConnection(str, "test", "http://127.0.0.1:1");
+    }
+    throw "CONNECTION-ERROR", sprintf("unknown connection %y", str);
+}
+
+#! returns the connections of the module
+public *hash sub get_mod_connections() {
+    return {"q6954-provider-http": get_mod_connection("q6954-provider-http")};
+}

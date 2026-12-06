@@ -492,7 +492,7 @@ HTTPClient hc({"url": "https://api.example.com", "ssl_trust_store": store});
 
     @since %Qore 3.0
 */
-qclass SSLTrustStore [arg=QoreSSLTrustStore* ts; ns=Qore];
+qclass SSLTrustStore [arg=QoreSSLTrustStore* ts; ns=Qore; flags=noQoreValues];
 
 //! Creates the trust store from certificates
 /** @param certs the certificates: @ref Qore::SSLCertificate "SSLCertificate" objects; at least one

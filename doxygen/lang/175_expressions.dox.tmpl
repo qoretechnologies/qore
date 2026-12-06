@@ -277,7 +277,7 @@ code closure = int sub (int a) { return a + b; };
 
     @par Description
     Implicit arguments can be directly referenced using the dollar sign (<tt>$</tt>) and either a number from \c 1 onwards (giving the position in the argument list, where \c 1 is the first element) or a double dollar sign (<tt>$$</tt>) giving the entire implicit argument list.\n\n
-    For unassigned arguments to functions or methods, this syntax supplements the automatic argv variable holding all function arguments not assigned to parameter variables.\n\n
+    For unassigned arguments to functions or methods, this syntax supplements the automatic argv variable holding all function arguments not assigned to parameter variables.  In the arguments that a constructor gives to the constructor of a base class (ex: <tt>constructor(...) : Base($1) {}</tt>), they are the arguments of the constructor's call that were not assigned to its parameters.\n\n
     This syntax is particularly useful when writing expressions for the @ref map "map", @ref foldl "foldl", @ref foldr "foldr", and @ref select "select" operators, where implicit argument references are the only way the operator expressions can reference the current list values that are populated as implicit arguments as the operators traverse the list.
 
     In a list-processing expression with one implicit argument, <tt>$$</tt> is a <tt>list<auto></tt> containing

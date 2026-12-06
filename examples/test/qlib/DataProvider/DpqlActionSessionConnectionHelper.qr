@@ -1,0 +1,61 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Helper of DpqlActionSessionConnection.qtest (qore#8620): it requires only the DataProvider module and resolves the
+# connection of an app action in a Program that did not load the ConnectionProvider module.  Usage:
+#   DpqlActionSessionConnectionHelper.qr <app scheme> <connection name>
+# It prints "loaded=<bool>" before the resolution, then "error=<err>: <desc>" or "ok" after it
+
+%new-style
+%require-types
+%strict-args
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DataProvider
+
+const AppName = "QoreTest8620App";
+
+sub main() {
+    if (ARGV.size() != 2) {
+        stderr.printf("usage: %s <app scheme> <connection name>\n", get_script_name());
+        exit(2);
+    }
+    string scheme = ARGV[0];
+    string connection = ARGV[1];
+
+    DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+        "name": AppName,
+        "display_name": AppName,
+        "short_desc": "app of the test of the connection of an app action",
+        "desc": "app of the test of the connection of an app action",
+        "groups": (AppGroup::DataTransformation,),
+        "scheme": scheme,
+        "logo": "data",
+        "logo_mime_type": "image/svg+xml",
+        "logo_file_name": "test-8620.svg",
+    });
+    DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        "app": AppName,
+        "path": "/act",
+        "action": "act",
+        "display_name": "Act",
+        "short_desc": "action",
+        "desc": "action",
+        "action_code": DPAT_API,
+    });
+
+    # whether ConnectionProvider is already loaded here: the lookup must not depend on it
+    printf("loaded=%y\n", exists get_module_hash().ConnectionProvider);
+
+    DpqlActionSession session();
+    try {
+        session.handleAction("dpql-set-context", {"provider": sprintf("@%s/act{connection=%s}", AppName, connection)});
+        print("ok\n");
+    } catch (hash<ExceptionInfo> ex) {
+        printf("error=%s: %s\n", ex.err, ex.desc);
+    }
+}
+
+main();

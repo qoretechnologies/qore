@@ -578,7 +578,7 @@ stdout.printf(" GOT ASCII 0x%02x (%d) '%s'\n", ord(c), ord(c), c);
 
     @note This class is not available with the @ref PO_NO_TERMINAL_IO parse option.
  */
-qclass TermIOS [dom=TERMINAL_IO; arg=QoreTermIOS*s];
+qclass TermIOS [dom=TERMINAL_IO; arg=QoreTermIOS*s; flags=noQoreValues];
 
 //! Creates the TermIOS object with random contents
 /** Use File::getTerminalAttributes() with a terminal I/O constant to initialize the object with terminal settings

@@ -50,7 +50,7 @@ date dt = oid.getTimestamp();
 
     @since mongodb 1.0
 */
-qclass ObjectId [arg=QoreObjectId* oid; ns=mongodb; flags=final];
+qclass ObjectId [arg=QoreObjectId* oid; ns=mongodb; flags=final,noQoreValues];
 
 //! Creates a new ObjectId with a generated value
 /** @par Example:

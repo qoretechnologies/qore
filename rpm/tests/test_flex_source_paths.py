@@ -77,7 +77,7 @@ add_executable(scanner ${FLEX_qorescanner_OUTPUTS})
             for name in sources:
                 self.assertTrue((root / name).is_file(), 'Missing debug source: ' + name)
             # Exercise the generated scanner's allocation/teardown path as well.
-            result = run(['valgrind', '--error-exitcode=99', '--leak-check=full',
+            result = run(['valgrind', '--fair-sched=yes', '--error-exitcode=99', '--leak-check=full',
                           '--show-leak-kinds=all', '--errors-for-leak-kinds=all',
                           str(binary)], input='word 123\n' * 1000)
             self.assertEqual('1000 1000\n', result.stdout)

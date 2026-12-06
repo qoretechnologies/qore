@@ -391,6 +391,9 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         # the offset given with REST for the next transfer
         int rest_offset = 0;
 
+        # source path saved by RNFR for a following RNTO
+        *string rename_from;
+
         while (True) {
             string cmd = ftpGetCommand(ns);
             if (quit || cmd == "")
@@ -737,11 +740,45 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 # printf("FILE_NAME: %y\n", file_name);
                 string path = getPath(file_name);
 
-                int rc = unlink(path);
-                if (rc) {
-                    ftpSend(ns, 550, "Failed to delete " + file_name);
+                if (refused.DELE{basename(file_name)}) {
+                    ftpSend(ns, 550, "Refused to delete " + file_name);
                 } else {
-                    ftpSend(ns, 250, "Okay.");
+                    int rc = unlink(path);
+                    if (rc) {
+                        ftpSend(ns, 550, "Failed to delete " + file_name);
+                    } else {
+                        ftpSend(ns, 250, "Okay.");
+                    }
+                }
+                continue;
+            }
+
+            if (cmd =~ /^RNFR/i) {
+                string file_name = (cmd =~ x/^RNFR (.+)$/i)[0];
+                string path = getPath(file_name);
+                if (refused.RNFR{basename(file_name)} || !hstat(path)) {
+                    remove rename_from;
+                    ftpSend(ns, 550, "Failed to find " + file_name);
+                } else {
+                    rename_from = path;
+                    ftpSend(ns, 350, "Ready for RNTO.");
+                }
+                continue;
+            }
+
+            if (cmd =~ /^RNTO/i) {
+                string file_name = (cmd =~ x/^RNTO (.+)$/i)[0];
+                if (!exists rename_from) {
+                    ftpSend(ns, 503, "RNFR required first.");
+                } else {
+                    string from = remove rename_from;
+                    string to = getPath(file_name);
+                    try {
+                        rename(from, to);
+                        ftpSend(ns, 250, "Okay.");
+                    } catch (hash<ExceptionInfo> ex) {
+                        ftpSend(ns, 550, sprintf("Failed to rename: %s: %s", ex.err, ex.desc));
+                    }
                 }
                 continue;
             }

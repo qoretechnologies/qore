@@ -62,7 +62,8 @@ printf("Predicted class: %f, Probability: %f\n", result.predicted_class, result.
     @endcode
 
 */
-qclass LogisticRegression [arg=QoreLogisticRegression* lr; ns=Qore::ML; vparent=AbstractMLClassifier];
+qclass LogisticRegression [arg=QoreLogisticRegression* lr; ns=Qore::ML; vparent=AbstractMLClassifier;
+    flags=noQoreValues];
 
 //! Creates a LogisticRegression with the given options
 /** @param options a hash with the following optional keys:

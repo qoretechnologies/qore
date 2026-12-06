@@ -1545,6 +1545,18 @@ struct qore_ds_private : public QoreDbiForkObject {
     */
     DLLLOCAL int checkConnectTargets(ExceptionSink* xsink);
 
+    //! checks a reconnect of the open connection that the driver makes itself (qore_dbi_check_reconnect(), qore#8669)
+    /** Applies the decisions of open() to the connection as it is now, with the policies in force now: the raw
+        datasource policy of the code that chose the target (checkRawDatasourceChoosers()), then the network and
+        filesystem policy of each sandbox that restricts the connection now, against the destinations checked when the
+        connection was opened (checked_targets), without resolving a host name again; a connection that was opened
+        without checked destinations while a sandbox restricts it now is refused, as the driver would reach destinations
+        that were never checked
+
+        @return 0 if the driver may reconnect, -1 if an exception was raised
+    */
+    DLLLOCAL int checkReconnect(ExceptionSink* xsink) const;
+
     DLLLOCAL int close(ExceptionSink* xsink) {
         assert(xsink);
         // a transaction of the parent of a child process created with fork() ends with the connection without an

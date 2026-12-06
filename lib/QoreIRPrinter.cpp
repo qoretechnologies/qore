@@ -449,6 +449,12 @@ static const char* opcodeName(QoreIROpcode op) {
         case QoreIROpcode::ReleasePlainLocalRead: return "release.plain.local.read";
         case QoreIROpcode::ReadReferenceThrough: return "read.reference.through";
         case QoreIROpcode::HandlerAbandonReturn: return "handler.abandon.return";
+        case QoreIROpcode::PushImplicitLoopContext: return "push.implicit.loop";
+        case QoreIROpcode::SetImplicitLoopElement: return "set.implicit.loop.element";
+        case QoreIROpcode::ClearImplicitLoopElement: return "clear.implicit.loop.element";
+        case QoreIROpcode::PopImplicitLoopContext: return "pop.implicit.loop";
+        case QoreIROpcode::PinCallTarget: return "pin.call.target";
+        case QoreIROpcode::PinMemberCallTarget: return "pin.member.call.target";
         case QoreIROpcode::ReleaseOwnedTemp: return "release.owned.temp";
         case QoreIROpcode::PushTempMark: return "push.temp.mark";
         case QoreIROpcode::PushTempMarkPair: return "push.temp.mark.pair";

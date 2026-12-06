@@ -228,7 +228,8 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
             throw "LINKEDIN-UPLOAD-ERROR", sprintf("LinkedIn returned upload URL %y, which is not an "
                 "absolute URL with a scheme and a host", url);
         }
-        string origin = sprintf("%s://%s", u.protocol, u.host);
+        # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+        string origin = sprintf("%s://%s", u.protocol, format_url_host(u.host));
         if (u.port) {
             origin += sprintf(":%d", u.port);
         }

@@ -52,7 +52,7 @@
 // Compile-time guard: forces review of LLVM lowering when opcodes change.
 // Update this value after verifying the new opcode is handled (or deliberately
 // falls through to the default case).
-static_assert(QORE_IR_MAX_OPCODE == 447,
+static_assert(QORE_IR_MAX_OPCODE == 453,
     "New IR opcode added — review QoreIRToLLVM.cpp dispatch switch "
     "and update this assertion.  Also check QoreIRInterpreter.cpp.");
 
@@ -1997,10 +1997,20 @@ bool QoreIRToLLVM::isSelfRecursiveVariant(const AbstractQoreFunctionVariant* var
     return variant == current_ir_func->source_variant;
 }
 
+thread_local std::unique_ptr<QoreTypeRefSet>* qore_jit_unit_type_refs = nullptr;
+
 llvm::Value* QoreIRToLLVM::getTypeInfoPointerArg(const QoreTypeInfo* ti) {
     ti = specializeType(ti);
     if (!ti) {
         return llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr_type));
+    }
+    // the code unit made from the module keeps the mortal derived types that its code embeds (issue #6419)
+    if (!aot_mode && qore_jit_unit_type_refs && QoreTypeInfo::isMortal(ti)) {
+        std::unique_ptr<QoreTypeRefSet>& refs = *qore_jit_unit_type_refs;
+        if (!refs) {
+            refs.reset(new QoreTypeRefSet);
+        }
+        refs->add(ti);
     }
     llvm::Value* ti_ptr = llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(ti));
     return builder->CreateIntToPtr(ti_ptr, ptr_type);
@@ -3354,6 +3364,25 @@ void QoreIRToLLVM::takeOrRefCleanupSlot(llvm::Value* boxed, llvm::Value* slot, l
 }
 
 // documented in QoreIRToLLVM.h
+llvm::LoadInst* QoreIRToLLVM::getEntryLoad(const llvm::WeakVH& handle, llvm::Function* func) {
+    // the handle is null once the load is deleted, as with its function
+    auto* load = llvm::dyn_cast_or_null<llvm::LoadInst>(static_cast<llvm::Value*>(handle));
+    if (!load || load->getFunction() != func || load->getParent() != &func->getEntryBlock()) {
+        return nullptr;
+    }
+    return load;
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::setEntryDebugLoc(llvm::Instruction* inst) {
+    // the code of the function's prologue: line 0 (no source line) in the scope of its subprogram, as LLVM gives the
+    // instructions that it hoists or merges
+    if (llvm::DISubprogram* sp = inst->getFunction()->getSubprogram()) {
+        inst->setDebugLoc(llvm::DILocation::get(sp->getContext(), 0, 0, sp));
+    }
+}
+
+// documented in QoreIRToLLVM.h
 void QoreIRToLLVM::setEntryInsertPoint(llvm::IRBuilder<>& eb) const {
     llvm::BasicBlock* entry = &builder->GetInsertBlock()->getParent()->getEntryBlock();
     if (builder->GetInsertBlock() == entry) {
@@ -3425,17 +3454,27 @@ llvm::Value* QoreIRToLLVM::valueLayoutTable(llvm::Module& module) {
     // is not executed on each iteration out of a loop only if it can speculate it, and whether the dereferenceable
     // metadata of the pointer allows that depends on the version of LLVM (LLVM 23 does not, as a call in the loop may
     // free the memory)
+    //
+    // invariant: a load of the layout is reused only while it is in the entry block of its function, which dominates
+    // every block.  Code that splits the entry block ahead of the loads moves them into a block that no longer
+    // dominates what is emitted into the new head; reusing them for a test emitted there would be a use that the load
+    // does not dominate (invalid IR, which the verifier refuses).  The cache (value_layout_loads) is therefore checked
+    // for the parent block of each load before it is reused, and a load that is no longer in the entry block is
+    // replaced by a new one there; the asserts below and in valueLayoutField() check that what is returned is in the
+    // entry block
     llvm::Function* func = builder->GetInsertBlock()->getParent();
-    for (llvm::User* user : layout_ptr->users()) {
-        auto* prior = llvm::dyn_cast<llvm::LoadInst>(user);
-        if (prior && prior->getFunction() == func) {
-            placeInEntry(prior);
-            return prior;
-        }
+    ValueLayoutLoads& loads = value_layout_loads[func];
+    if (llvm::LoadInst* prior = getEntryLoad(loads.table, func)) {
+        placeInEntry(prior);
+        return prior;
     }
     llvm::IRBuilder<> eb(ctx);
     setEntryInsertPoint(eb);
     llvm::LoadInst* load = eb.CreateAlignedLoad(ptr_type, layout_ptr, llvm::Align(alignof(void*)), "value_layout");
+    setEntryDebugLoc(load);
+    loads.table = load;
+    // the loads of the fields made after a previous load of the table that is no longer in the entry block refer to it
+    loads.fields.clear();
     llvm::MDNode* empty = llvm::MDNode::get(ctx, {});
     load->setMetadata(llvm::LLVMContext::MD_invariant_load, empty);
     load->setMetadata(llvm::LLVMContext::MD_nonnull, empty);
@@ -3457,30 +3496,33 @@ llvm::Value* QoreIRToLLVM::valueLayoutField(llvm::Module& module, size_t field_o
     // change it after that: the field is loaded once, in the entry block, after the load of the table (see
     // valueLayoutTable())
     auto* table = llvm::cast<llvm::LoadInst>(valueLayoutTable(module));
-    assert(table->getParent() == &table->getFunction()->getEntryBlock());
-    for (llvm::User* user : table->users()) {
-        auto* gep = llvm::dyn_cast<llvm::GetElementPtrInst>(user);
-        if (!gep || gep->getParent() != table->getParent() || gep->getNumIndices() != 1) {
-            continue;
+    llvm::Function* func = table->getFunction();
+    assert(table->getParent() == &func->getEntryBlock());
+    // valueLayoutTable() made the entry of the function; no insertion follows that would invalidate the references
+    ValueLayoutLoads& loads = value_layout_loads[func];
+    llvm::WeakVH& cached = loads.fields[field_offset];
+    if (llvm::LoadInst* prior = getEntryLoad(cached, func)) {
+        assert(prior->getType() == i32_type);
+        // the address: the table itself for offset 0 if the builder folded the GEP
+        if (auto* gep = llvm::dyn_cast<llvm::GetElementPtrInst>(prior->getPointerOperand())) {
+            assert(gep->getPointerOperand() == table && gep->getParent() == table->getParent());
+            placeInEntry(gep);
+        } else {
+            assert(prior->getPointerOperand() == table);
         }
-        auto* index = llvm::dyn_cast<llvm::ConstantInt>(gep->getOperand(1));
-        if (!index || index->getZExtValue() != field_offset) {
-            continue;
-        }
-        for (llvm::User* gep_user : gep->users()) {
-            auto* prior = llvm::dyn_cast<llvm::LoadInst>(gep_user);
-            if (prior && prior->getParent() == gep->getParent() && prior->getType() == i32_type) {
-                placeInEntry(gep);
-                placeInEntry(prior);
-                return prior;
-            }
-        }
+        placeInEntry(prior);
+        return prior;
     }
     // after the load of the table, which placeInEntry() keeps before the insertion point of the builder
     llvm::IRBuilder<> eb(table->getParent(), std::next(table->getIterator()));
     llvm::LoadInst* load = eb.CreateAlignedLoad(i32_type,
         eb.CreateConstInBoundsGEP1_64(llvm::Type::getInt8Ty(ctx), table, field_offset), llvm::MaybeAlign(4));
     load->setMetadata(llvm::LLVMContext::MD_invariant_load, llvm::MDNode::get(ctx, {}));
+    if (auto* gep = llvm::dyn_cast<llvm::GetElementPtrInst>(load->getPointerOperand())) {
+        setEntryDebugLoc(gep);
+    }
+    setEntryDebugLoc(load);
+    cached = load;
     return load;
 }
 
@@ -6345,6 +6387,7 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
             "made";
         return false;
     }
+    made_cleanup_frame = MadeCleanupFrame();
     cleanup_frame_slots.clear();
     cleanup_frame_index.clear();
     // the reload chain slots are the first slots of the frame, at the indexes that the tables of the flushes give
@@ -6421,36 +6464,7 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
     // replaced; it does constant work for each slot and each use.
     const size_t count = cleanup_frame_slots.size();
     llvm::BasicBlock& entry = llvm_func->getEntryBlock();
-    // the frame: a call of qore.frame.new, which lowerCleanupFrames() makes an alloca after the optimization, so that
-    // the optimizer does not walk the users of the frame as those of an alloca (qore#8380), or the alloca itself
-    // with QORE_JIT_DISABLE_FRAME_INTRINSIC (for diagnosis only)
-    llvm::Instruction* base = frame;
-    if (!QORE_ENV_IS_SET("QORE_JIT_DISABLE_FRAME_INTRINSIC")) {
-        llvm::CallInst* call = llvm::CallInst::Create(getCleanupFrameFunction(*llvm_func->getParent()),
-            {llvm::ConstantInt::get(i64_type, count)});
-#if LLVM_VERSION_MAJOR >= 19
-        call->insertBefore(entry, entry.begin());
-#else
-        call->insertBefore(&entry.front());
-#endif
-        // what an alloca of the slots gives the optimizer: an address that is not null and aligned, whose slots can
-        // be read anywhere (speculatively too); not noalias, which gave the same code at a higher compile cost
-        call->addRetAttr(llvm::Attribute::NonNull);
-        call->addRetAttr(llvm::Attribute::getWithAlignment(ctx, llvm::Align(8)));
-        call->addRetAttr(llvm::Attribute::getWithDereferenceableBytes(ctx, count * 8));
-        frame->replaceAllUsesWith(call);
-        call->takeName(frame);
-        frame->eraseFromParent();
-        frame = nullptr;
-        base = call;
-    } else {
-#if LLVM_VERSION_MAJOR >= 19
-        frame->moveBefore(entry, entry.begin());
-#else
-        frame->moveBefore(&entry.front());
-#endif
-        frame->setOperand(0, llvm::ConstantInt::get(i64_type, count));
-    }
+    llvm::Instruction* base = makeCleanupFrameBase(llvm_func, frame, count);
     llvm::IRBuilder<> ab(entry.getContext());
     ab.SetInsertPoint(base->getNextNode());
     std::unordered_map<const llvm::Value*, uint32_t> replaced;
@@ -6463,19 +6477,20 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
     }
     llvm::CallInst* clear = ab.CreateMemSet(base, llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx), 0), count * 8,
         llvm::Align(8));
+    made_cleanup_frame.base = base;
+    made_cleanup_frame.clear = clear;
+    made_cleanup_frame.slots = count;
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
         // the users of the frame that the optimizer sees (each slot address, the memset and each helper call given
         // the frame) and the uses of the slot addresses: LLVM's function passes walk these, and the compile cost of a
-        // function grows with them (qore#8317)
+        // function grows with them (qore#8317); printed with the slots of the merged exit (finalizeExitFrameSlots())
         size_t slot_uses = 0;
         for (const auto& [addr, index] : replaced) {
             (void)index;
             slot_uses += addr->getNumUses();
         }
-        // frame=intrinsic: the users are those of the call of qore.frame.new, and the optimizer sees no alloca of the
-        // frame (qore#8380); frame=alloca: they are those of the alloca
-        fprintf(stderr, "%s: cleanup-frame function=%s slots=%zu frame-users=%u slot-uses=%zu frame=%s\n",
-            llvmStatsPrefix(), fn_name.c_str(), count, base->getNumUses(), slot_uses, frame ? "alloca" : "intrinsic");
+        made_cleanup_frame.frame_users = base->getNumUses();
+        made_cleanup_frame.slot_uses = slot_uses;
     }
     // erased once nothing is inserted before them anymore (the insertion point can be one of them)
     for (llvm::Value* slot : cleanup_frame_slots) {
@@ -6483,6 +6498,71 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
     }
     cleanup_frame_slots.clear();
     cleanup_frame_index.clear();
+    removeClearedSlotStores(entry, base, clear, replaced, count);
+    return true;
+}
+
+// documented in QoreIRToLLVM.h
+llvm::Instruction* QoreIRToLLVM::makeCleanupFrameBase(llvm::Function* llvm_func, llvm::AllocaInst* frame,
+        size_t count) {
+    assert(frame && frame->getFunction() == llvm_func);
+    llvm::BasicBlock& entry = llvm_func->getEntryBlock();
+    // the frame: a call of qore.frame.new, which lowerCleanupFrames() makes an alloca after the optimization, so that
+    // the optimizer does not walk the users of the frame as those of an alloca (qore#8380), or the alloca itself
+    // with QORE_JIT_DISABLE_FRAME_INTRINSIC (for diagnosis only)
+    if (!QORE_ENV_IS_SET("QORE_JIT_DISABLE_FRAME_INTRINSIC")) {
+        llvm::CallInst* call = llvm::CallInst::Create(getCleanupFrameFunction(*llvm_func->getParent()),
+            {llvm::ConstantInt::get(i64_type, count)});
+#if LLVM_VERSION_MAJOR >= 19
+        call->insertBefore(entry, entry.begin());
+#else
+        call->insertBefore(&entry.front());
+#endif
+        // what an alloca of the slots gives the optimizer: an address that is not null and aligned, whose slots can
+        // be read anywhere (speculatively too); not noalias, which gave the same code at a higher compile cost
+        call->addRetAttr(llvm::Attribute::NonNull);
+        call->addRetAttr(llvm::Attribute::getWithAlignment(ctx, llvm::Align(8)));
+        setCleanupFrameSize(call, nullptr, count);
+        frame->replaceAllUsesWith(call);
+        call->takeName(frame);
+        frame->eraseFromParent();
+        return call;
+    }
+#if LLVM_VERSION_MAJOR >= 19
+    frame->moveBefore(entry, entry.begin());
+#else
+    frame->moveBefore(&entry.front());
+#endif
+    setCleanupFrameSize(frame, nullptr, count);
+    return frame;
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::setCleanupFrameSize(llvm::Instruction* base, llvm::CallInst* clear, size_t count) {
+    if (auto* call = llvm::dyn_cast<llvm::CallInst>(base)) {
+        call->setArgOperand(0, llvm::ConstantInt::get(i64_type, count));
+        call->removeRetAttr(llvm::Attribute::Dereferenceable);
+        call->addRetAttr(llvm::Attribute::getWithDereferenceableBytes(ctx, count * 8));
+    } else {
+        llvm::cast<llvm::AllocaInst>(base)->setOperand(0, llvm::ConstantInt::get(i64_type, count));
+    }
+    if (clear) {
+        assert(clear->getArgOperand(0) == base);
+        clear->setArgOperand(2, llvm::ConstantInt::get(i64_type, count * 8));
+    }
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::removeClearedSlotStores(llvm::BasicBlock& entry, llvm::Instruction* base, llvm::CallInst* clear,
+        const std::unordered_map<const llvm::Value*, uint32_t>& slots, size_t count) {
+    // the address of a slot of the frame, of slots or not: a constant GEP of the frame
+    auto isSlotAddress = [base, &slots](const llvm::Value* v) -> bool {
+        if (slots.count(v)) {
+            return true;
+        }
+        auto* gep = llvm::dyn_cast<llvm::GetElementPtrInst>(v);
+        return gep && gep->getPointerOperand() == base;
+    };
     // The stores in the entry block after the memset that clear a slot before anything else uses it are those of the
     // memset.  The scan stops at the first call that is given the frame or one of its slots, which could write any
     // slot, and at the first use of the address of a slot by anything but a load or a store to it.
@@ -6491,16 +6571,15 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
     for (auto i = std::next(clear->getIterator()), e = entry.end(); i != e; ++i) {
         llvm::Instruction& inst = *i;
         if (auto* store = llvm::dyn_cast<llvm::StoreInst>(&inst)) {
-            auto it = replaced.find(store->getPointerOperand());
-            if (it != replaced.end() && !touched[it->second] && !store->isVolatile()) {
+            auto it = slots.find(store->getPointerOperand());
+            if (it != slots.end() && !touched[it->second] && !store->isVolatile()) {
                 touched[it->second] = true;
                 if (auto* value = llvm::dyn_cast<llvm::Constant>(store->getValueOperand());
                         value && value->isNullValue()) {
                     dead.push_back(store);
                 }
                 // the value stored can be the address of a slot too
-                auto value_it = replaced.find(store->getValueOperand());
-                if (value_it != replaced.end()) {
+                if (isSlotAddress(store->getValueOperand())) {
                     break;
                 }
                 continue;
@@ -6509,7 +6588,7 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
         if (llvm::isa<llvm::CallBase>(&inst)) {
             bool frame_arg = false;
             for (llvm::Value* arg : llvm::cast<llvm::CallBase>(&inst)->args()) {
-                if (arg == base || replaced.count(arg)) {
+                if (arg == base || isSlotAddress(arg)) {
                     frame_arg = true;
                     break;
                 }
@@ -6521,11 +6600,11 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
         }
         bool stop = false;
         for (llvm::Value* op : inst.operands()) {
-            auto it = replaced.find(op);
-            if (it != replaced.end()) {
+            auto it = slots.find(op);
+            if (it != slots.end()) {
                 touched[it->second] = true;
                 // a slot whose address is taken by anything but a load is no longer known to hold zero
-                if (!llvm::isa<llvm::LoadInst>(&inst) && !replaced.count(&inst)) {
+                if (!llvm::isa<llvm::LoadInst>(&inst) && !slots.count(&inst)) {
                     stop = true;
                 }
             }
@@ -6537,7 +6616,129 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
     for (llvm::Instruction* inst : dead) {
         inst->eraseFromParent();
     }
-    return true;
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::exitEdges() const {
+    size_t edges = 0;
+    for (llvm::BasicBlock* head : {error_return_block, exception_exit_tail, return_tail, function_common_cleanup}) {
+        if (head) {
+            edges += static_cast<size_t>(std::distance(llvm::pred_begin(head), llvm::pred_end(head)));
+        }
+    }
+    return edges;
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::finalizeExitFrameSlots(llvm::Function* llvm_func, const std::string& fn_name) {
+    MadeCleanupFrame made = made_cleanup_frame;
+    made_cleanup_frame = MadeCleanupFrame();
+    const size_t edges = exitEdges();
+    const size_t limit = getExitFrameSlotEdges();
+    // the allocas that the blocks reachable from the heads of the merged exit load, in the order of the walk
+    std::vector<llvm::AllocaInst*> moved;
+    if (limit && edges > limit) {
+        std::unordered_set<const llvm::BasicBlock*> seen;
+        std::unordered_set<const llvm::AllocaInst*> found;
+        std::vector<llvm::BasicBlock*> work;
+        for (llvm::BasicBlock* head : {function_common_cleanup, return_tail, exception_exit_tail,
+                error_return_block}) {
+            if (head && seen.insert(head).second) {
+                assert(head->getParent() == llvm_func);
+                work.push_back(head);
+            }
+        }
+        // depth first, with the successors of a block in their order
+        size_t scanned = 0;
+        bool cancelled = false;
+        while (!work.empty() && !cancelled) {
+            llvm::BasicBlock* bb = work.back();
+            work.pop_back();
+            for (llvm::Instruction& inst : *bb) {
+                if (!(++scanned % 1000) && qore_check_cancel(nullptr, "LLVM exit frame slots")) {
+                    cancelled = true;
+                    break;
+                }
+                auto* load = llvm::dyn_cast<llvm::LoadInst>(&inst);
+                if (!load) {
+                    continue;
+                }
+                auto* alloca = llvm::dyn_cast<llvm::AllocaInst>(load->getPointerOperand());
+                if (!alloca || alloca == made.base || !isCleanupFrameSlotCandidate(alloca)
+                        || alloca->getFunction() != llvm_func || !found.insert(alloca).second) {
+                    continue;
+                }
+                moved.push_back(alloca);
+            }
+            llvm::Instruction* term = qoreGetTerminator(*bb);
+            for (unsigned i = term ? term->getNumSuccessors() : 0; i > 0; --i) {
+                llvm::BasicBlock* succ = term->getSuccessor(i - 1);
+                if (seen.insert(succ).second) {
+                    work.push_back(succ);
+                }
+            }
+        }
+        if (cancelled) {
+            // nothing moved: the allocas stay, which is correct
+            moved.clear();
+        }
+    }
+
+    if (!moved.empty()) {
+        llvm::BasicBlock& entry = llvm_func->getEntryBlock();
+        const size_t total = made.slots + moved.size();
+        if (made.base) {
+            setCleanupFrameSize(made.base, made.clear, total);
+        } else {
+            // a frame of these slots only, for a function that has none
+            llvm::AllocaInst* frame = getCleanupFrame(llvm_func);
+            cleanup_frame = nullptr;
+            made.base = makeCleanupFrameBase(llvm_func, frame, total);
+            llvm::IRBuilder<> fb(made.base->getNextNode());
+            made.clear = fb.CreateMemSet(made.base, llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx), 0),
+                total * 8, llvm::Align(8));
+            ++made.frame_users;
+        }
+        // the addresses of the slots after those of the others, before the memset, which precedes every other use;
+        // this loop is not cancellable: it does constant work for each slot and each use
+        llvm::IRBuilder<> ab(made.clear);
+        std::unordered_map<const llvm::Value*, uint32_t> replaced;
+        replaced.reserve(moved.size());
+        for (size_t i = 0; i < moved.size(); ++i) {
+            llvm::AllocaInst* alloca = moved[i];
+            // lifetime markers are for allocas only
+            std::vector<llvm::Instruction*> markers;
+            for (llvm::User* user : alloca->users()) {
+                if (auto* intrinsic = llvm::dyn_cast<llvm::IntrinsicInst>(user);
+                        intrinsic && intrinsic->isLifetimeStartOrEnd()) {
+                    markers.push_back(intrinsic);
+                }
+            }
+            for (llvm::Instruction* marker : markers) {
+                marker->eraseFromParent();
+            }
+            llvm::Value* addr = ab.CreateConstInBoundsGEP1_64(i64_type, made.base, made.slots + i,
+                alloca->getName());
+            alloca->replaceAllUsesWith(addr);
+            alloca->eraseFromParent();
+            replaced.emplace(addr, static_cast<uint32_t>(i));
+            made.slot_uses += addr->getNumUses();
+        }
+        made.frame_users += moved.size();
+        made.slots = total;
+        removeClearedSlotStores(entry, made.base, made.clear, replaced, moved.size());
+    }
+
+    if (made.base && QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
+        // frame=intrinsic: the users are those of the call of qore.frame.new, and the optimizer sees no alloca of the
+        // frame (qore#8380); frame=alloca: they are those of the alloca; exit-edges: the edges of the merged exit;
+        // exit-slots: the allocas that it reads made slots of the frame (qore#8382)
+        fprintf(stderr, "%s: cleanup-frame function=%s slots=%zu frame-users=%zu slot-uses=%zu frame=%s "
+            "exit-edges=%zu exit-slots=%zu\n", llvmStatsPrefix(), fn_name.c_str(), made.slots, made.frame_users,
+            made.slot_uses,
+            llvm::isa<llvm::AllocaInst>(made.base) ? "alloca" : "intrinsic", edges, moved.size());
+    }
+    return moved.size();
 }
 
 void QoreIRToLLVM::syncLocalsToRuntimeForHandlers(llvm::Module& module) {
@@ -7508,6 +7709,26 @@ void QoreIRToLLVM::emitImplicitContextRestore(llvm::Module& module, const QoreIR
     llvm::Value* deferred = nullptr;
     for (size_t i = pushes.size(); i > 0; --i) {
         const QoreIRInstruction* push = pushes[i - 1];
+        // the element of a loop's implicit-argument context, which is cleared, and the context of the loop, which is
+        // ended (qore#7917): the handle is operand 0 of the set and the result of the begin
+        if (push->opcode == QoreIROpcode::SetImplicitLoopElement) {
+            auto slot_it = values.find(push->operands[0].id);
+            if (slot_it != values.end() && slot_it->second) {
+                auto clear_fn = module.getOrInsertFunction("qore_rt_implicit_loop_clear",
+                        llvm::FunctionType::get(void_type, {ptr_type, ptr_type}, false));
+                builder->CreateCall(clear_fn, {slot_it->second, xsink_arg});
+            }
+            continue;
+        }
+        if (push->opcode == QoreIROpcode::PushImplicitLoopContext) {
+            auto slot_it = values.find(push->result.id);
+            if (slot_it != values.end() && slot_it->second) {
+                auto end_fn = module.getOrInsertFunction("qore_rt_implicit_loop_end",
+                        llvm::FunctionType::get(void_type, {ptr_type}, false));
+                builder->CreateCall(end_fn, {slot_it->second});
+            }
+            continue;
+        }
         auto val_it = values.find(push->result.id);
         if (val_it == values.end() || !val_it->second) {
             continue;
@@ -7915,6 +8136,14 @@ size_t QoreIRToLLVM::getTempCodeBudget() {
         return qore_jit_size_setting("QORE_JIT_TEMP_CODE_BUDGET", DefaultTempCodeBudget);
     });
     return budget_setting.get();
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::getExitFrameSlotEdges() {
+    static constinit QoreLazyValue<size_t> edges_setting([]() -> size_t {
+        return qore_jit_size_setting("QORE_JIT_EXIT_FRAME_SLOT_EDGES", DefaultExitFrameSlotEdges);
+    });
+    return edges_setting.get();
 }
 
 // documented in QoreIRToLLVM.h
@@ -11294,6 +11523,40 @@ void QoreIRToLLVM::emitConvertedStoreResult(llvm::Value* converted, const QoreIR
     builder->CreateCall(decref_fn, {converted, xsink_arg});
 }
 
+// documented in QoreIRToLLVM.h
+llvm::AllocaInst* QoreIRToLLVM::getPhiTempCleanupSlot(uint32_t phi_id, llvm::Function* llvm_func) {
+    auto i = invoke_alloca_map.find(phi_id);
+    if (i != invoke_alloca_map.end() && i->second) {
+        assert(llvm::isa<llvm::AllocaInst>(i->second));
+        return llvm::cast<llvm::AllocaInst>(i->second);
+    }
+    llvm::IRBuilder<> alloca_builder(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
+    llvm::AllocaInst* temp_cleanup = alloca_builder.CreateAlloca(i64_type, nullptr, "phi_temp_cleanup");
+    alloca_builder.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), temp_cleanup);
+    registerInvokeCleanupAlloca(temp_cleanup);
+    setInvokeAlloca(phi_id, temp_cleanup);
+    return temp_cleanup;
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::isQoreValuePhiWithSlot(const QoreIRPhiInstruction* phi) const {
+    if (phi->value_kind != QoreIRPhiValueKind::QoreValue
+            || (!consumable_phis.count(phi->result.id) && !owning_phis.count(phi->result.id))) {
+        return false;
+    }
+    // a Phi of native call results, which AOT code gives a native kind (see the lowering of Phi), has no slot
+    if (aot_mode && !phi->incoming.empty() && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_NATIVE_CALL_PHI")) {
+        for (const auto& incoming : phi->incoming) {
+            auto kind = native_call_result_kinds.find(incoming.value.id);
+            if (kind == native_call_result_kinds.end() || kind->second == BatchCalleeReturnKind::Boxed) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return true;
+}
+
 bool QoreIRToLLVM::trackResultForCleanup(llvm::Value* result, uint32_t result_id,
         llvm::Function* llvm_func, llvm::BasicBlock* defer_to) {
     const QoreIRValueFacts* facts = current_ir_func
@@ -14139,6 +14402,18 @@ void QoreIRToLLVM::reloadCallTarget(const QoreIRInstruction* inst, const QoreIRI
         }
         CallTargetSpill spill = it->second;
         call_target_spills.erase(it);
+        // the pin of the code of a call through a call reference uses the target before the arguments: the code it
+        // gives is what the call uses after them, so that is what is stored in a slot (qore#8409)
+        if (!i && !call_target_pin_inst
+                && (inst->opcode == QoreIROpcode::PinCallTarget
+                    || (inst->opcode == QoreIROpcode::Invoke
+                        && static_cast<const QoreIRInvokeInstruction*>(inst)->invoke_opcode
+                            == QoreIROpcode::PinCallTarget))) {
+            call_target_pin_inst = inst;
+            call_target_pin_check_count = spill.check_count;
+            drop(spill);
+            continue;
+        }
         // the call that uses the target: the call that follows the check after its arguments, or the call itself
         const QoreIRInstruction* call = nullptr;
         if (!i && !call_target_reload_call
@@ -14173,6 +14448,27 @@ void QoreIRToLLVM::reloadCallTarget(const QoreIRInstruction* inst, const QoreIRI
 }
 
 // documented in QoreIRToLLVM.h
+void QoreIRToLLVM::spillPinnedCallTarget(const QoreIRInstruction* pin, llvm::Function* llvm_func) {
+    assert(pin == call_target_pin_inst);
+    const uint64_t check_count = call_target_pin_check_count;
+    call_target_pin_inst = nullptr;
+    call_target_pin_check_count = 0;
+    uint32_t id = pin->result.id;
+    if (!nanboxed_values.count(id)) {
+        return;
+    }
+    auto i = values.find(id);
+    if (i == values.end() || !i->second || i->second->getType() != i64_type) {
+        return;
+    }
+    llvm::IRBuilder<> entry_builder(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
+    llvm::AllocaInst* slot = entry_builder.CreateAlloca(i64_type, nullptr, "call.target.slot");
+    // volatile: the optimizer would otherwise replace the value read from the slot by the value stored in it
+    llvm::StoreInst* store = builder->CreateStore(i->second, slot, true);
+    call_target_spills[id] = {check_count, slot, store};
+}
+
+// documented in QoreIRToLLVM.h
 void QoreIRToLLVM::endCallTargetReload(const QoreIRInstruction* inst) {
     if (inst != call_target_reload_call) {
         return;
@@ -14193,26 +14489,202 @@ void QoreIRToLLVM::dropCallTargetSpills() {
     call_target_spills.clear();
 }
 
-void QoreIRToLLVM::emitCallSiteSet(const QoreIRInstruction* inst, llvm::Module& module) {
+llvm::StoreInst* QoreIRToLLVM::emitCallSiteSet(const QoreIRInstruction* inst, llvm::Module& module) {
     if (!call_site_cache_ptr) {
-        return;
+        return nullptr;
     }
     llvm::Value* loc_val;
     // a call without a source location gives no call site: its frame is located at the runtime location
     if (!inst->loc || inst->loc == &loc_builtin) {
-        return;
+        return nullptr;
     } else if (aot_mode) {
         // the location that the image holds, as for the runtime location (emitRuntimeLocationUpdate()); a location
         // without a line has none
         loc_val = getAotLocationConstant(inst->loc, module);
         if (!loc_val) {
-            return;
+            return nullptr;
         }
     } else {
         loc_val = builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(inst->loc)),
             llvm::PointerType::getUnqual(ctx));
     }
-    builder->CreateStore(loc_val, call_site_cache_ptr);
+    return builder->CreateStore(loc_val, call_site_cache_ptr);
+}
+
+bool QoreIRToLLVM::callTakesNoCallSite(const llvm::CallBase* call) {
+    const llvm::Function* callee = call->getCalledFunction();
+    // an indirect call can be anything
+    if (!callee) {
+        return false;
+    }
+    if (callee->isIntrinsic()) {
+        return true;
+    }
+    llvm::StringRef name = callee->getName();
+    if (!callee->isDeclaration()) {
+        // the native fast entry of a function pushes no frame (its caller pushes one located at the call, or none for
+        // a body that cannot raise an exception), and the calls that it makes set their own call sites
+        if (call_site_free_fast_entries_of != batch_callees
+                || (batch_callees && call_site_free_fast_entries_count != batch_callees->size())) {
+            call_site_free_fast_entries.clear();
+            call_site_free_fast_entries_of = batch_callees;
+            call_site_free_fast_entries_count = batch_callees ? batch_callees->size() : 0;
+            if (batch_callees) {
+                size_t count = 0;
+                for (const auto& i : *batch_callees) {
+                    if (++count % 100 == 0) {
+                        (void)qore_check_cancel(nullptr, "LLVM call site fast entry names");
+                    }
+                    // the call of a method's fast entry keeps the call site: the entry can establish the method's
+                    // context itself (BatchCalleeInfo::receiver_context_fast_entry, guarded_method_entry)
+                    if (!i.second.fast_name.empty() && !dynamic_cast<const MethodVariantBase*>(i.first)) {
+                        call_site_free_fast_entries.insert(i.second.fast_name);
+                    }
+                }
+            }
+        }
+        return call_site_free_fast_entries.count(name.str()) > 0;
+    }
+    // runtime helpers that make no frame of the callee and run no code that does: the frames located at the call,
+    // the context of the callee's native entry, and the guards and arguments of a native fast path
+    // never destroyed: code can be lowered at exit (qore#8424)
+    static const std::unordered_set<std::string>& no_call_site = *new std::unordered_set<std::string>{
+        "qore_rt_push_native_call_frame_at",
+        "qore_rt_push_native_call_frame_aot",
+        "qore_rt_push_native_inline_call_frame_aot",
+        "qore_rt_push_native_call_frame_aot_named",
+        "qore_rt_pop_native_call_frame",
+        "qore_rt_push_native_function_context_v1",
+        "qore_rt_push_native_static_method_context_v1",
+        "qore_rt_pop_native_function_context_v1",
+        "qore_rt_try_get_aot_call_target_context",
+        "qore_rt_object_is_valid",
+        "qore_rt_get_object_status_view_v1",
+        "qore_rt_object_has_exact_aot_target_class",
+        "qore_rt_object_has_exact_aot_override_v1",
+        "qore_rt_get_aot_override_class_v1",
+        "qore_rt_get_live_aot_override_receiver_class_v1",
+        "qore_rt_check_cancel",
+        // the arguments and the result of a call
+        "qore_rt_decref",
+        "qore_rt_refself",
+        "qore_rt_clear_arg_cleanups",
+        "qore_rt_to_int",
+        "qore_rt_to_float",
+        "qore_rt_to_bool",
+        "qore_rt_box_float",
+        "qore_rt_box_big_int",
+    };
+    return no_call_site.count(name.str()) > 0;
+}
+
+void QoreIRToLLVM::placeCallSite(llvm::StoreInst* set, llvm::BasicBlock* last_before) {
+    llvm::BasicBlock* start = set->getParent();
+    llvm::Function* func = start->getParent();
+    // the blocks of the instruction: its first block, from the store on, and the blocks that its lowering created,
+    // which follow last_before
+    std::unordered_set<const llvm::BasicBlock*> region{start};
+    for (auto i = std::next(last_before->getIterator()), e = func->end(); i != e; ++i) {
+        region.insert(&*i);
+    }
+    // the calls that can take the call site: the call site is set for each, as a call that does not take it (a native
+    // attempt that declines, as qore_rt_try_resolved_method_int_unary_v1()) leaves it for the call that follows (the
+    // ordinary call of its fallback).  A call made inside a native call frame that the lowering pushed (between
+    // qore_rt_push_native_call_frame*() and qore_rt_pop_native_call_frame()) takes none: the frame took the call's
+    // location when it was pushed, and the callee runs with the call site clear, as the frame's push leaves it;
+    // whatever the call is (a fast entry of a function or of a method, an owned entry, a cross-module entry called
+    // through a pointer, or a helper of the call's arguments), the call site set for it would be taken by the first
+    // frame that the callee makes from it
+    struct Walk {
+        llvm::BasicBlock* bb;
+        llvm::BasicBlock::iterator i;
+        //! true if a native call frame is open on this path
+        bool in_frame;
+    };
+    // the copies of the store that the lowering made on the paths of a branch (qore_llvm_sink_stores() moves the store
+    // to the native call's block and copies it to the block of the call through the runtime): each is a start of the
+    // walk too, and each is removed with the store
+    std::vector<llvm::StoreInst*> copies;
+    for (const llvm::BasicBlock* bb : region) {
+        llvm::BasicBlock::const_iterator i = bb == start ? std::next(set->getIterator()) : bb->begin();
+        for (llvm::BasicBlock::const_iterator e = bb->end(); i != e; ++i) {
+            auto* store = llvm::dyn_cast<llvm::StoreInst>(&*i);
+            if (store && store->getPointerOperand() == call_site_cache_ptr
+                    && store->getValueOperand() == set->getValueOperand()) {
+                copies.push_back(const_cast<llvm::StoreInst*>(store));
+            }
+        }
+    }
+    std::vector<llvm::CallBase*> takers;
+    std::unordered_set<const llvm::CallBase*> taker_set;
+    // the blocks visited outside and inside a native call frame
+    std::unordered_set<const llvm::BasicBlock*> visited[2];
+    visited[0].insert(start);
+    std::vector<Walk> work{{start, std::next(set->getIterator()), false}};
+    for (llvm::StoreInst* copy : copies) {
+        visited[0].insert(copy->getParent());
+        work.push_back({copy->getParent(), std::next(copy->getIterator()), false});
+    }
+    size_t count = 0;
+    while (!work.empty()) {
+        if (++count % 100 == 0) {
+            (void)qore_check_cancel(nullptr, "LLVM call site placement");
+        }
+        Walk w = work.back();
+        work.pop_back();
+        for (llvm::BasicBlock::iterator e = w.bb->end(); w.i != e; ++w.i) {
+            auto* call = llvm::dyn_cast<llvm::CallBase>(&*w.i);
+            if (!call) {
+                continue;
+            }
+            if (const llvm::Function* callee = call->getCalledFunction()) {
+                llvm::StringRef name = callee->getName();
+                if (name.starts_with("qore_rt_push_native_") && name.contains("call_frame")) {
+                    // the push of a frame without its location takes the call site (see below), and the frame is open
+                    // after it
+                    if (!w.in_frame && !callTakesNoCallSite(call) && taker_set.insert(call).second) {
+                        takers.push_back(call);
+                    }
+                    w.in_frame = true;
+                    continue;
+                }
+                if (name == "qore_rt_pop_native_call_frame") {
+                    w.in_frame = false;
+                    continue;
+                }
+            }
+            if (w.in_frame || callTakesNoCallSite(call)) {
+                continue;
+            }
+            if (taker_set.insert(call).second) {
+                takers.push_back(call);
+            }
+        }
+        if (llvm::Instruction* term = qoreGetTerminator(w.bb)) {
+            for (unsigned s = 0, se = term->getNumSuccessors(); s < se; ++s) {
+                llvm::BasicBlock* succ = term->getSuccessor(s);
+                if (region.count(succ) && visited[w.in_frame].insert(succ).second) {
+                    work.push_back({succ, succ->begin(), w.in_frame});
+                }
+            }
+        }
+    }
+    // the call site is set before each and cleared after it returns; an exception that it raises clears it
+    // (QoreJITException), and so does the error return of the function (see the error return block)
+    llvm::Value* null_loc = llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(ctx));
+    for (llvm::CallBase* call : takers) {
+        set->clone()->insertBefore(call->getIterator());
+        if (auto* invoke = llvm::dyn_cast<llvm::InvokeInst>(call)) {
+            llvm::BasicBlock* normal = invoke->getNormalDest();
+            new llvm::StoreInst(null_loc, call_site_cache_ptr, normal->getFirstInsertionPt());
+        } else {
+            new llvm::StoreInst(null_loc, call_site_cache_ptr, std::next(call->getIterator()));
+        }
+    }
+    for (llvm::StoreInst* copy : copies) {
+        copy->eraseFromParent();
+    }
+    set->eraseFromParent();
 }
 
 void QoreIRToLLVM::emitCallSiteClear() {
@@ -15447,6 +15919,10 @@ llvm::Value* QoreIRToLLVM::emitAOTIntExpression(const BatchCalleeInfo& info,
             auto to_int = module.getOrInsertFunction("qore_rt_to_int",
                 llvm::FunctionType::get(i64_type, {i64_type}, false));
             value = builder->CreateCall(to_int, {boxed});
+            // the boxed value of a large int is a node of its own: it is released once its int is read (qore#8036)
+            auto decref = module.getOrInsertFunction("qore_rt_decref_nothrow",
+                llvm::FunctionType::get(void_type, {i64_type}, false));
+            builder->CreateCall(decref, {boxed});
         } else if (node.kind >= AOTIntExpressionNodeKind::StringStartsWith
                 && node.kind <= AOTIntExpressionNodeKind::StringRFind) {
             llvm::Value* base = native_args[static_cast<size_t>(node.param)];
@@ -19525,10 +20001,18 @@ void QoreIRToLLVM::emitPushNativeCallFrame(const AbstractQoreFunctionVariant* ca
     auto make_ptr = [this](const void* p) {
         return builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(p)), ptr_type);
     };
-    builder->CreateCall(module.getOrInsertFunction("qore_rt_push_native_call_frame",
-            llvm::FunctionType::get(void_type, {ptr_type, ptr_type, ptr_type, ptr_type}, false)),
-            {native_call_frame_storage, native_call_thread_data, make_ptr(&callee_uvb->getCallName()),
-             make_ptr(callee_uvb->getStatementBlock())});
+    if (native_frame_call_loc) {
+        // located at the call: the caller sets no call site for the frame (see placeCallSite())
+        builder->CreateCall(module.getOrInsertFunction("qore_rt_push_native_call_frame_at",
+                llvm::FunctionType::get(void_type, {ptr_type, ptr_type, ptr_type, ptr_type, ptr_type}, false)),
+                {native_call_frame_storage, native_call_thread_data, make_ptr(&callee_uvb->getCallName()),
+                 make_ptr(callee_uvb->getStatementBlock()), make_ptr(native_frame_call_loc)});
+    } else {
+        builder->CreateCall(module.getOrInsertFunction("qore_rt_push_native_call_frame",
+                llvm::FunctionType::get(void_type, {ptr_type, ptr_type, ptr_type, ptr_type}, false)),
+                {native_call_frame_storage, native_call_thread_data, make_ptr(&callee_uvb->getCallName()),
+                 make_ptr(callee_uvb->getStatementBlock())});
+    }
     ++open_native_call_frames;
 }
 
@@ -20504,6 +20988,93 @@ static const QoreTypeParamInstantiation* qore_ir_get_explicit_dot_eval_type_inst
     return call ? call->getExplicitTypeParamInstantiation() : nullptr;
 }
 
+// documented in QoreIRToLLVM.h
+template <typename I>
+QoreIRToLLVM::AotNameMethodNativeTry QoreIRToLLVM::emitAotNameMethodNativeTry(const I* inst, int32_t slot,
+        llvm::Value* base_boxed, llvm::Module& module, llvm::Function* llvm_func, std::string& error) {
+    static_assert(std::is_same_v<I, QoreIRDotEvalMethodDirectInstruction>
+        || std::is_same_v<I, QoreIRInvokeDotEvalMethodDirectInstruction>);
+    AotNameMethodNativeTry rv;
+    // a call that the code does not resolve (a receiver of an or-nothing class type or of no class type), with no
+    // explicit type arguments; the runtime resolves it by name (qore_rt_dot_eval_method_direct_aot())
+    if (!aot_mode || slot < 0 || inst->operands.size() != 2 || inst->pseudo || inst->method || inst->qc
+            || inst->variant
+            || qore_ir_get_explicit_dot_eval_type_instantiation(inst->explicit_type_param_inst, inst->expr)
+            || QORE_ENV_IS_SET("QORE_DISABLE_AOT_NATIVE_METHOD_CONTINUATION")
+            || QORE_ENV_IS_SET("QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY")) {
+        return rv;
+    }
+    // an argument that the code holds as a native int or float, which the call of the runtime boxes as such
+    // (boxValue()); not a typed list element read, which it gives as the element itself
+    uint32_t arg_id = inst->operands[1].id;
+    if (nanboxed_values.count(arg_id) || native_boxed_sources.count(arg_id)) {
+        return rv;
+    }
+    llvm::Value* arg = getVal(arg_id, error);
+    if (!arg) {
+        return rv;
+    }
+    const bool floating = arg->getType() == double_type;
+    if (!floating && arg->getType() != i64_type) {
+        return rv;
+    }
+    llvm::Type* native_type = floating ? double_type : i64_type;
+    llvm::FunctionCallee helper = module.getOrInsertFunction(floating ? "qore_rt_try_method_float_unary_v1"
+            : "qore_rt_try_method_int_unary_v1",
+        llvm::FunctionType::get(i32_type, {ptr_type, i32_type, i64_type, native_type, ptr_type, ptr_type, ptr_type},
+            false));
+    // weak: a runtime without the helper makes every call through the runtime
+    auto* helper_fn = llvm::cast<llvm::Function>(helper.getCallee());
+    helper_fn->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
+    llvm::AllocaInst* out;
+    {
+        llvm::IRBuilder<> eb(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().getFirstInsertionPt());
+        out = eb.CreateAlloca(native_type, nullptr, "name_method_native_result");
+    }
+    llvm::BasicBlock* cur_bb = builder->GetInsertBlock();
+    llvm::BasicBlock* try_bb = llvm::BasicBlock::Create(ctx, "name_method_native_try", llvm_func);
+    llvm::BasicBlock* hit_bb = llvm::BasicBlock::Create(ctx, "name_method_native", llvm_func);
+    llvm::BasicBlock* generic_bb = llvm::BasicBlock::Create(ctx, "name_method_runtime", llvm_func);
+    rv.merge = llvm::BasicBlock::Create(ctx, "name_method_merge", llvm_func);
+    immediate_dominator[try_bb] = cur_bb;
+    immediate_dominator[hit_bb] = try_bb;
+    immediate_dominator[generic_bb] = cur_bb;
+    immediate_dominator[rv.merge] = cur_bb;
+    builder->CreateCondBr(builder->CreateIsNotNull(helper_fn), try_bb, generic_bb);
+    builder->SetInsertPoint(try_bb);
+    llvm::Value* called = builder->CreateCall(helper, {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot),
+        base_boxed, arg, out, getAotCallLocation(inst, module), xsink_arg});
+    builder->CreateCondBr(builder->CreateICmpNE(called, llvm::ConstantInt::get(i32_type, 0)), hit_bb, generic_bb);
+    builder->SetInsertPoint(hit_bb);
+    llvm::Value* result = builder->CreateLoad(native_type, out, "name_method_native_value");
+    // an int outside the inline range and a float that collides with a value tag are boxed in a new node, which the
+    // result's cleanup releases, as it releases the result of the call of the runtime
+    rv.hit_boxed = floating ? boxFloat(result, true) : boxIntInline(result);
+    rv.hit_end = builder->GetInsertBlock();
+    builder->CreateBr(rv.merge);
+    builder->SetInsertPoint(generic_bb);
+    return rv;
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::finishAotNameMethodNativeTry(const AotNameMethodNativeTry& native_try,
+        llvm::Value*& call_result) {
+    if (!native_try.hit_end) {
+        return;
+    }
+    llvm::BasicBlock* runtime_end = builder->GetInsertBlock();
+    builder->CreateBr(native_try.merge);
+    builder->SetInsertPoint(native_try.merge);
+    llvm::PHINode* phi = builder->CreatePHI(i64_type, 2, "name_method_result");
+    phi->addIncoming(native_try.hit_boxed, native_try.hit_end);
+    phi->addIncoming(call_result, runtime_end);
+    call_result = phi;
+    // the native call reports its exception in the sink: the check after the call is made, also if the call of the
+    // runtime was an invoke, whose normal edge needs none
+    skip_next_exception_check = false;
+    last_call_was_invoke_eh = false;
+}
+
 //! true if a signature is that of a canonical string builtin: the given parameter types, with the given default
 //! values for the parameters that the call omits (\a defaults_bool: False, else NOTHING), and nothing to substitute
 static bool qore_ir_is_canonical_string_builtin_signature(const AbstractFunctionSignature* sig,
@@ -20556,7 +21127,7 @@ static bool qore_ir_is_aot_string_split_call(const Instruction& inst, int nargs)
     }
     // the pseudo-class has no Program or namespace, so the call is made in the caller's Program
     const qore_class_private* cls = qore_class_private::get(*inst.qc);
-    if (!cls || cls->ns || inst.variant->getFunctionality() != QDOM_DEFAULT
+    if (!cls || cls->hasNamespace() || inst.variant->getFunctionality() != QDOM_DEFAULT
             || inst.variant->getFlags() != (QCF_RET_VALUE_ONLY | QCF_NAMED_ARGS)
             || !qore_ir_is_canonical_string_builtin_signature(inst.variant->getSignature(),
                 {stringTypeInfo, boolTypeInfo, boolTypeInfo}, true)) {
@@ -22283,6 +22854,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // Clear value and local maps
     values.clear();
     value_definitions.clear();
+    pin_name_constants.clear();
     aot_hash_string_extraction_cache.clear();
     aot_hash_string_extraction_instruction = nullptr;
     current_self_bits = nullptr;
@@ -22811,6 +23383,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     loc_cache_ptr = nullptr;
     stmt_cache_ptr = nullptr;
     call_site_cache_ptr = nullptr;
+    native_frame_call_loc = nullptr;
     last_runtime_loc = nullptr;
     // the thread's runtime location slots and its data for the frames of native calls, got with one call
     // (QoreNativeEntrySlots)
@@ -23244,6 +23817,31 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 for (const auto& op : inst_ptr->operands) {
                     non_dot_eval_uses.insert(op.id);
                 }
+            }
+        }
+    }
+    // a string constant that only names the method of a PinMemberCallTarget is not made: the pin gets the name as a
+    // constant C string (qore#8419)
+    for (const auto& block : func.blocks) {
+        for (const auto& inst_ptr : block->instructions) {
+            if (!inst_ptr || inst_ptr->opcode != QoreIROpcode::PinMemberCallTarget || inst_ptr->operands.size() != 2) {
+                continue;
+            }
+            uint32_t name_id = inst_ptr->operands[1].id;
+            auto def = value_definitions.find(name_id);
+            if (def == value_definitions.end() || !def->second || def->second->opcode != QoreIROpcode::ConstString) {
+                continue;
+            }
+            bool only_pins = true;
+            for (QoreIROpcode user : value_operand_users[name_id]) {
+                if (user != QoreIROpcode::PinMemberCallTarget) {
+                    only_pins = false;
+                    break;
+                }
+            }
+            // the receiver of a pin is never the name of another
+            if (only_pins && inst_ptr->operands[0].id != name_id) {
+                pin_name_constants.insert(name_id);
             }
         }
     }
@@ -23763,6 +24361,141 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             bool may_hold_temp = (self_incoming || is_loop_header) ? phi_may_hold_temporary(phi) : false;
             qv_phis.push_back({phi, base_temps, self_incoming, is_loop_header, may_hold_temp});
         }
+        // Borrowing Phis (#5578): a Phi whose every incoming value is a value borrowed from a variable that keeps it
+        // to the Phi's last use, a constant, or another borrowing Phi, and that no call takes as its argument, is
+        // neither consumable nor owning: it gets no cleanup slot and is a plain LLVM PHI of the borrowed values, as
+        // the receiver of a.m() is the borrowed read itself.  Otherwise each evaluation of (c ? a : b).m() took a
+        // reference to the Phi's value in its slot and released it at the next evaluation.  A read is borrowed
+        // until its last use (borrowed_read) when it is:
+        // - a plain local read (qore_ir_is_plain_local_read()): not closure-bound (a closure called in the statement
+        //   can assign it) nor top-level, and not of a reference type; a read through a reference that the local
+        //   holds owns its value in its read slot (reference_read_slots)
+        // - not overwritten before its last use (overwritten_local_reads): a write between the read and a use of the
+        //   Phi (o.m(o = new T())) gives the read a reference of its own, as the analysis counts a use of a Phi as a
+        //   use of the reads that it can be, and in a function that creates a reference (\x) it counts every call as
+        //   a write to every variable
+        // - not of a weak-assigned local nor of an IR-only foreach element local: the hold of a weak reference's
+        //   object for the call (weak_receiver_holds) is set up only when the read itself is the receiver
+        //   (receiver_value_ids), which is the Phi here
+        // A Phi with a use that consumes or releases its value (a call argument, CopyCallArg, Decref, directly or
+        // through a guard), a loop header's Phi and a Phi among its own incoming values keep their classification,
+        // and so does a Phi used by a Phi that is not borrowing (pruned below), so that the outer Phi of
+        // g(x ? f() : (y ? a : b)) stays consumable (qore#8312) and releases the value of f() when g() returns.
+        // A function with opaque AST local access, whose writes the analysis cannot see, has no borrowing Phis.
+        std::unordered_set<uint32_t> borrowing_phis;
+        if (!func.has_opaque_ast_local_access && !QORE_ENV_IS_SET("QORE_DISABLE_JIT_BORROWING_PHIS")) {
+            // the values that a use consumes or releases, and the guards that forward a value to such a use
+            std::unordered_set<uint32_t> consumed_values;
+            std::vector<std::pair<uint32_t, uint32_t>> guard_forwards;
+            for (const auto& block : func.blocks) {
+                for (const auto& inst_ptr : block->instructions) {
+                    const QoreIRInstruction* inst = inst_ptr.get();
+                    switch (inst->opcode) {
+                        case QoreIROpcode::CopyCallArg:
+                        case QoreIROpcode::Decref:
+                        case QoreIROpcode::DecrefNoThrow:
+                            for (const auto& op : inst->operands) {
+                                consumed_values.insert(op.id);
+                            }
+                            continue;
+                        case QoreIROpcode::GuardType:
+                        case QoreIROpcode::GuardNotNothing:
+                            if (!inst->operands.empty() && inst->result.isValid()) {
+                                guard_forwards.emplace_back(inst->result.id, inst->operands[0].id);
+                            }
+                            continue;
+                        default:
+                            break;
+                    }
+                    int arg_start = qore_ir_call_arg_start(inst);
+                    if (arg_start >= 0) {
+                        for (size_t i = static_cast<size_t>(arg_start); i < inst->operands.size(); ++i) {
+                            consumed_values.insert(inst->operands[i].id);
+                        }
+                    }
+                }
+            }
+            for (bool fwd_changed = true; fwd_changed;) {
+                fwd_changed = false;
+                for (const auto& [guard_id, source_id] : guard_forwards) {
+                    if (consumed_values.count(guard_id) && consumed_values.insert(source_id).second) {
+                        fwd_changed = true;
+                    }
+                }
+            }
+            auto borrowed_read = [&](uint32_t id) -> bool {
+                auto def_it = value_definitions.find(id);
+                if (def_it == value_definitions.end() || !def_it->second) {
+                    return false;
+                }
+                const QoreIRInstruction* def = def_it->second;
+                switch (def->opcode) {
+                    case QoreIROpcode::ConstBool:
+                    case QoreIROpcode::ConstDate:
+                    case QoreIROpcode::ConstEnum:
+                    case QoreIROpcode::ConstFloat:
+                    case QoreIROpcode::ConstInt:
+                    case QoreIROpcode::ConstNothing:
+                    case QoreIROpcode::ConstNull:
+                    case QoreIROpcode::ConstString:
+                    case QoreIROpcode::LoadConstant:
+                        return true;
+                    case QoreIROpcode::LoadLocal: {
+                        const auto* load = static_cast<const QoreIRLocalInstruction*>(def);
+                        if (!qore_ir_is_plain_local_read(*load) || load->local->isWeakAssigned()
+                                || overwritten_local_reads.count(id)) {
+                            return false;
+                        }
+                        const void* key = reinterpret_cast<const void*>(load->local);
+                        return !weak_assigned_locals.count(key) && !ir_only_element_locals.count(key);
+                    }
+                    default:
+                        return false;
+                }
+            };
+            // least fixed point: a Phi qualifies when every non-self incoming value is a borrowed read or a
+            // borrowing Phi
+            for (bool b_changed = true; b_changed;) {
+                b_changed = false;
+                for (const PhiClassInfo& info : qv_phis) {
+                    uint32_t id = info.phi->result.id;
+                    if (info.self_incoming || info.is_loop_header || borrowing_phis.count(id)
+                            || consumed_values.count(id)) {
+                        continue;
+                    }
+                    bool all_borrowed = true;
+                    for (const auto& inc : info.phi->incoming) {
+                        if (!borrowing_phis.count(inc.value.id) && !borrowed_read(inc.value.id)) {
+                            all_borrowed = false;
+                            break;
+                        }
+                    }
+                    if (all_borrowed) {
+                        borrowing_phis.insert(id);
+                        b_changed = true;
+                    }
+                }
+            }
+            // a borrowing Phi that is an incoming value of a Phi keeps its classification unless that Phi borrows too
+            for (bool p_changed = true; p_changed;) {
+                p_changed = false;
+                for (auto it = borrowing_phis.begin(); it != borrowing_phis.end();) {
+                    auto uses_it = phi_uses.find(*it);
+                    bool keep = true;
+                    if (uses_it != phi_uses.end() && uses_it->second) {
+                        auto user_it = phi_users.find(*it);
+                        keep = uses_it->second == 1 && user_it != phi_users.end()
+                            && borrowing_phis.count(user_it->second);
+                    }
+                    if (keep) {
+                        ++it;
+                    } else {
+                        it = borrowing_phis.erase(it);
+                        p_changed = true;
+                    }
+                }
+            }
+        }
         // Seed owning_phis with loop-header and self-incoming Phis that can hold a temporary (qore#5883):
         // - a loop header's Phi that can hold a temporary owns its value, which the loop otherwise released under it
         // - a Phi among its own incoming values that holds no temporary borrows its value, as it always did
@@ -23778,7 +24511,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             changed = false;
             for (const PhiClassInfo& info : qv_phis) {
                 uint32_t id = info.phi->result.id;
-                if (!info.base_temps || consumable_phis.count(id)) {
+                // a borrowing Phi takes no reference to its values (see borrowing_phis)
+                if (!info.base_temps || consumable_phis.count(id) || borrowing_phis.count(id)) {
                     continue;
                 }
                 if (info.self_incoming && !info.may_hold_temp) {
@@ -23815,7 +24549,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             for (const PhiClassInfo& info : qv_phis) {
                 const QoreIRPhiInstruction* phi = info.phi;
                 if (consumable_phis.count(phi->result.id) || owning_phis.count(phi->result.id)
-                        || !single_use_phi_incoming.count(phi->result.id)) {
+                        || borrowing_phis.count(phi->result.id) || !single_use_phi_incoming.count(phi->result.id)) {
                     continue;
                 }
                 auto user_it = phi_users.find(phi->result.id);
@@ -24665,8 +25399,9 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 }
             }
             // the frame of the code that a call instruction calls is located at the call: the thread's call site is
-            // set for the call and cleared after it, as by an AST call (QoreRcCallSiteHelper); no other code runs between
-            // a call site and the frame that takes it, so the call site is otherwise always clear
+            // set for the call and cleared after it, as by an AST call (QoreRcCallSiteHelper); placeCallSite() sets it
+            // only before the calls that can take it, outside the native call frames that the call pushes, and clears
+            // it after each, so the call site is otherwise always clear
             // the check of the call's target that the call makes itself (QoreIRInstruction::fused_call_check; issue
             // #5824), made before the call as the instruction that it was
             if (inst->fused_call_check) {
@@ -24679,8 +25414,13 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 }
             }
             const bool call_site = qore_llvm_inst_is_call(inst);
+            llvm::StoreInst* call_site_set = nullptr;
+            llvm::BasicBlock* call_site_last_block = nullptr;
             if (call_site) {
-                emitCallSiteSet(inst, module);
+                call_site_last_block = &llvm_func->back();
+                call_site_set = emitCallSiteSet(inst, module);
+                // the JIT's native call frames are located at the call (emitPushNativeCallFrame())
+                native_frame_call_loc = call_site_set && !aot_mode ? inst->loc : nullptr;
             }
             const auto* next = inst_index + 1 < block->instructions.size()
                 ? block->instructions[inst_index + 1].get() : nullptr;
@@ -24700,6 +25440,17 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 return false;
             }
             endCallTargetReload(inst);
+            if (call_target_pin_inst == inst) {
+                spillPinnedCallTarget(inst, llvm_func);
+            }
+            native_frame_call_loc = nullptr;
+            static constinit QoreEnvFlag call_site_placement_disabled("QORE_DISABLE_CALL_SITE_PLACEMENT");
+            const bool place_call_site = call_site_set && !call_site_placement_disabled.get();
+            if (place_call_site) {
+                // the call site is set only where a call takes it (see placeCallSite()), before the locals of a
+                // reflective frame are reloaded below, which takes none
+                placeCallSite(call_site_set, call_site_last_block);
+            }
             // In a reflective frame, a destructor run by the release of a value that may hold an object can replace a
             // local by name on the runtime stack (set_local_var_value()), as a callee can: the locals are reloaded
             // after an instruction that can release one when it changes an lvalue, as after a call (qore#7646)
@@ -24707,7 +25458,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                     && !qoreGetTerminator(builder->GetInsertBlock())) {
                 reloadAllLocalsFromRuntime(module, llvm_func);
             }
-            if (call_site) {
+            if (call_site_set && !place_call_site) {
                 llvm::BasicBlock* cur = builder->GetInsertBlock();
                 llvm::Instruction* term = qoreGetTerminator(cur);
                 if (!term) {
@@ -25378,6 +26129,11 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // that no load reads, before LLVM promotes the slots (qore#8317)
     simplifyLocalSlots(llvm_func);
 
+    // the allocas that a merged exit of many edges reads are slots of the cleanup frame, which the optimizer does not
+    // promote into PHI nodes of an incoming value for each edge (qore#8382); after the slot simplification, whose
+    // work on them stays, in every mode
+    finalizeExitFrameSlots(llvm_func, fn_name);
+
     if (!checkNoAotExecutableExprFallback(llvm_func, error)) {
         return false;
     }
@@ -25415,6 +26171,9 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     di_cu = nullptr;
     di_sp = nullptr;
     di_file_cache.clear();
+    // the loads of the value layout are emitted only while the function is lowered (an entry left by a function that
+    // failed has only null handles once the function is erased)
+    value_layout_loads.erase(llvm_func);
 
     if (aot_hash_string_extraction_reuses
             && QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
@@ -29521,12 +30280,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::AllocaInst* temp_cleanup = nullptr;
             if (phi_value_kind == QoreIRPhiValueKind::QoreValue && (consumable_phis.count(inst->result.id)
                     || owning_phis.count(inst->result.id))) {
-                llvm::IRBuilder<> alloca_builder(&llvm_func->getEntryBlock(),
-                    llvm_func->getEntryBlock().begin());
-                temp_cleanup = alloca_builder.CreateAlloca(i64_type, nullptr, "phi_temp_cleanup");
-                alloca_builder.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), temp_cleanup);
-                registerInvokeCleanupAlloca(temp_cleanup);
-                setInvokeAlloca(inst->result.id, temp_cleanup);
+                temp_cleanup = getPhiTempCleanupSlot(inst->result.id, llvm_func);
             }
             // Store for fixup pass after all blocks are lowered (incoming values
             // may not be lowered yet due to forward edges).
@@ -30409,6 +31163,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
         // === String constants ===
         case QoreIROpcode::ConstString: {
             const auto* cinst = static_cast<const QoreIRConstInstruction*>(inst);
+            // the name of a pinned call is passed as a constant C string and is not made (qore#8419)
+            if (pin_name_constants.find(inst->result.id) != pin_name_constants.end()) {
+                return true;
+            }
             // Create a global constant string and pass an explicit byte length so embedded NULs are preserved.
             llvm::Constant* str_const = builder->CreateGlobalString(cinst->constant.string_value);
             // a literal that is ASCII text is made with its ASCII prefix known, so that the operations on it do
@@ -31060,6 +31818,12 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             if (uvb && uvb->isStaticallyFastCallEligible()) {
                                 call_name = "qore_rt_call_fast";
                             }
+                        }
+                        // a call of 1 to LIST_PAD arguments takes a spare argument list without testing their
+                        // number (qore#8056)
+                        if (call_name == std::string_view("qore_rt_call_function_direct") && nargs > 0
+                                && nargs <= LIST_PAD) {
+                            call_name = "qore_rt_call_function_direct_small";
                         }
 
                         // the call of a call that gives nothing
@@ -35258,6 +36022,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         call_name = "qore_rt_call_fast";
                     }
                 }
+                // a call of 1 to LIST_PAD arguments takes a spare argument list without testing their number
+                // (qore#8056)
+                if (call_name == std::string_view("qore_rt_call_function_direct") && nargs > 0 && nargs <= LIST_PAD) {
+                    call_name = "qore_rt_call_function_direct_small";
+                }
 
                 // the call of a call that gives nothing
                 auto emit_plain_direct_call = [&]() -> llvm::Value* {
@@ -37305,6 +38074,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     result_needs_cleanup = call_return_kind
                         == BatchCalleeReturnKind::Boxed;
                 } else if (!call_result) {
+                    // a call that gives no argument (whose references the callee would take) can take the native
+                    // entry of a method that the runtime resolves by name (#5578 step 5a-5)
+                    AotNameMethodNativeTry native_try = has_arg_cleanups ? AotNameMethodNativeTry()
+                        : emitAotNameMethodNativeTry(direct_inst, slot, base_boxed, module, llvm_func, error);
+                    if (!error.empty()) {
+                        return false;
+                    }
                     const char* helper_name = object_fast_path
                         ? "qore_rt_dot_eval_object_method_direct_aot"
                         : direct_inst->pseudo
@@ -37343,6 +38119,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                              llvm::ConstantInt::get(i32_type, nargs), xsink_arg},
                             module, llvm_func, inst);
                     }
+                    finishAotNameMethodNativeTry(native_try, call_result);
                 }
             } else if (direct_inst->method && direct_inst->qc) {
                 llvm::Value* method_ptr = builder->CreateIntToPtr(
@@ -38211,6 +38988,12 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     result_needs_cleanup = call_return_kind
                         == BatchCalleeReturnKind::Boxed;
                 } else {
+                    // as for DotEvalMethodDirect (#5578 step 5a-5)
+                    AotNameMethodNativeTry native_try = has_arg_cleanups ? AotNameMethodNativeTry()
+                        : emitAotNameMethodNativeTry(invoke_inst, slot, base_boxed, module, llvm_func, error);
+                    if (!error.empty()) {
+                        return false;
+                    }
                     const char* helper_name = object_fast_path
                         ? "qore_rt_dot_eval_object_method_direct_aot"
                         : invoke_inst->pseudo
@@ -38249,6 +39032,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                              llvm::ConstantInt::get(i32_type, nargs), xsink_arg},
                             module, llvm_func, inst);
                     }
+                    finishAotNameMethodNativeTry(native_try, call_result);
                 }
             } else if (invoke_inst->method && invoke_inst->qc) {
                 llvm::Value* method_ptr = builder->CreateIntToPtr(
@@ -39423,6 +40207,54 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             auto helper = module.getOrInsertFunction("qore_rt_pop_implicit_element",
                     llvm::FunctionType::get(void_type, {i64_type}, false));
             builder->CreateCall(helper, {old_elem});
+            return true;
+        }
+        // the implicit-argument context of a loop (qore#7917): the context is kept in a slot of the frame, whose
+        // address is the handle; it holds no reference, so the slot needs no cleanup
+        case QoreIROpcode::PushImplicitLoopContext: {
+            llvm::Value* slot;
+            {
+                llvm::IRBuilder<> ab(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
+                llvm::AllocaInst* a = ab.CreateAlloca(
+                    llvm::ArrayType::get(i64_type, QORE_IR_IMPLICIT_LOOP_CONTEXT_SIZE / 8), nullptr,
+                    "implicit_loop_ctx");
+                a->setAlignment(llvm::Align(8));
+                slot = a;
+            }
+            auto helper = module.getOrInsertFunction("qore_rt_implicit_loop_begin",
+                    llvm::FunctionType::get(void_type, {ptr_type}, false));
+            builder->CreateCall(helper, {slot});
+            values[inst->result.id] = slot;
+            return true;
+        }
+        case QoreIROpcode::SetImplicitLoopElement: {
+            auto* slot = getVal(inst->operands[0].id, error);
+            if (!slot) { return false; }
+            auto* val = getVal(inst->operands[1].id, error);
+            if (!val) { return false; }
+            auto* idx = getVal(inst->operands[2].id, error);
+            if (!idx) { return false; }
+            llvm::Value* val_boxed = boxValue(val, inst->operands[1].id);
+            llvm::Value* idx_unboxed = ensureIntTypeInline(idx, inst->operands[2].id);
+            auto helper = module.getOrInsertFunction("qore_rt_implicit_loop_set",
+                    llvm::FunctionType::get(void_type, {ptr_type, i64_type, i64_type, ptr_type}, false));
+            builder->CreateCall(helper, {slot, val_boxed, idx_unboxed, xsink_arg});
+            return true;
+        }
+        case QoreIROpcode::ClearImplicitLoopElement: {
+            auto* slot = getVal(inst->operands[0].id, error);
+            if (!slot) { return false; }
+            auto helper = module.getOrInsertFunction("qore_rt_implicit_loop_clear",
+                    llvm::FunctionType::get(void_type, {ptr_type, ptr_type}, false));
+            builder->CreateCall(helper, {slot, xsink_arg});
+            return true;
+        }
+        case QoreIROpcode::PopImplicitLoopContext: {
+            auto* slot = getVal(inst->operands[0].id, error);
+            if (!slot) { return false; }
+            auto helper = module.getOrInsertFunction("qore_rt_implicit_loop_end",
+                    llvm::FunctionType::get(void_type, {ptr_type}, false));
+            builder->CreateCall(helper, {slot});
             return true;
         }
         case QoreIROpcode::CreateEmptyList: {
@@ -42119,6 +42951,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             values[inst->result.id] = result;
             // Result is now nanboxed (may be NOTHING for missing keys)
             nanboxed_values.insert(inst->result.id);
+            // a large int is a node that the result owns: it is released with the frame's cleanup (qore#8036)
+            trackResultForCleanup(values[inst->result.id], inst->result.id, llvm_func);
             return true;
         }
         case QoreIROpcode::ListIndexAccess: {
@@ -46005,7 +46839,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
         case QoreIROpcode::KeysList:
         case QoreIROpcode::KeysHash:
         case QoreIROpcode::ElementsAny:
-        case QoreIROpcode::ElementsInt: {
+        case QoreIROpcode::ElementsInt:
+        case QoreIROpcode::PinCallTarget: {
             const auto* expr_inst = static_cast<const QoreIRExprInstruction*>(inst);
             llvm::Value* result;
             if (!expr_inst->operands.empty()) {
@@ -46028,6 +46863,45 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             "unary expression is missing a lowered operand");
                 }
             }
+            values[inst->result.id] = result;
+            nanboxed_values.insert(inst->result.id);
+            trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
+            return true;
+        }
+
+        // === Pin of the member that a direct call calls (qore#8419): receiver and method name operands ===
+        case QoreIROpcode::PinMemberCallTarget: {
+            if (inst->operands.size() != 2) {
+                error = "PinMemberCallTarget: expected two operands";
+                return false;
+            }
+            auto* receiver = getVal(inst->operands[0].id, error);
+            if (!receiver) { return false; }
+            if (pin_name_constants.find(inst->operands[1].id) != pin_name_constants.end()) {
+                // the method name is a constant of the call site: no string is made for each call
+                const auto* name_inst = static_cast<const QoreIRConstInstruction*>(
+                    value_definitions.at(inst->operands[1].id));
+                llvm::Value* name_const = builder->CreateGlobalString(name_inst->constant.string_value);
+                auto pin_helper = module.getOrInsertFunction("qore_rt_pin_member_call_target",
+                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type, ptr_type}, false));
+                llvm::Value* pinned = builder->CreateCall(pin_helper,
+                    {boxValue(receiver, inst->operands[0].id), name_const, xsink_arg});
+                values[inst->result.id] = pinned;
+                nanboxed_values.insert(inst->result.id);
+                trackResultForCleanup(pinned, inst->result.id, llvm_func);
+                emitExceptionCheck(module, llvm_func, inst);
+                return true;
+            }
+            auto* name = getVal(inst->operands[1].id, error);
+            if (!name) { return false; }
+            llvm::Value* opcode_val = llvm::ConstantInt::get(llvm::Type::getInt32Ty(ctx),
+                static_cast<int>(inst->opcode));
+            auto helper = module.getOrInsertFunction("qore_rt_binary_op",
+                llvm::FunctionType::get(i64_type, {llvm::Type::getInt32Ty(ctx), i64_type, i64_type, ptr_type},
+                    false));
+            llvm::Value* result = builder->CreateCall(helper, {opcode_val, boxValue(receiver, inst->operands[0].id),
+                boxValue(name, inst->operands[1].id), xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
@@ -47157,8 +48031,22 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     promoteSsaEntryToAlloca(value_id, module, llvm_func);
                     alloca_it = invoke_alloca_map.find(value_id);
                 }
-                if (alloca_it == invoke_alloca_map.end() || !alloca_it->second || !nanboxed_values.count(value_id)
-                        || weak_load_result_ids.count(value_id)) {
+                // a Phi that owns its value in a cleanup slot of its own and is lowered after the release (the
+                // release of a fold's Phis in the loop's header before the next element, qore#8075) gets the slot
+                // that the Phi's lowering then uses
+                bool phi_slot = false;
+                if (alloca_it == invoke_alloca_map.end() && inst->operands.size() == 1
+                        && inst->opcode == QoreIROpcode::ReleaseOwnedTemp && !values.count(value_id)) {
+                    auto phi_def = value_definitions.find(value_id);
+                    if (phi_def != value_definitions.end() && phi_def->second->opcode == QoreIROpcode::Phi
+                            && isQoreValuePhiWithSlot(static_cast<const QoreIRPhiInstruction*>(phi_def->second))) {
+                        getPhiTempCleanupSlot(value_id, llvm_func);
+                        alloca_it = invoke_alloca_map.find(value_id);
+                        phi_slot = true;
+                    }
+                }
+                if (alloca_it == invoke_alloca_map.end() || !alloca_it->second
+                        || (!phi_slot && (!nanboxed_values.count(value_id) || weak_load_result_ids.count(value_id)))) {
                     return true;
                 }
                 slot = alloca_it->second;

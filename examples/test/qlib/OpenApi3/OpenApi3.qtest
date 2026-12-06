@@ -537,6 +537,10 @@ public class OpenApi3Test inherits QUnit::Test {
         OpenApi3Schema http = loadWithServers(({"url": "http://api.example.com/v1"},));
         assertEq("http://api.example.com/v1", http.getTargetUrl());
 
+        # an IPv6 address literal keeps its brackets (qore#8645)
+        OpenApi3Schema ipv6 = loadWithServers(({"url": "http://[::1]:8080/v1"},));
+        assertEq("http://[::1]:8080/v1", ipv6.getTargetUrl());
+
         # a schema declaring no servers at all keeps the historical default
         hash<auto> soh = ValidOpenApi3Schema + {
             "paths": {"/preview": {"get": {"operationId": "preview", "responses": {"200": {"description": "ok"}}}}},

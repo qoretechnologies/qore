@@ -1,0 +1,169 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - JIT code generation and AOT compilation and linking of the release order of loop values
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class MapSelectPredicateMixedBorrowTest
+
+#! issue #8156: the predicate shapes that borrow a local on some paths only, of a select, and with number constants
+/** The AST interpreter's predicate borrows the value of a local and holds a value of its own until the element has
+    been decided on: a null or a value coalescing operator whose left operand is a local and whose right operand gives
+    a value of its own or the element (<tt>o ?? new Obj()</tt>, <tt>o ?? $1</tt>, <tt>o ?* new Obj()</tt>,
+    <tt>o ?? p ?? new Obj()</tt>) borrows the local's value on its path only.  The compiled modes held the local's
+    value until the element had been decided on (or the statement ended) on every path.  A select's predicate (the
+    operator and a select stage of a fused pipeline) that is a cast or a Phi of a local (<tt>cast<*Obj>(o)</tt>,
+    <tt>o ?? o</tt>) kept the read of the local until the end of the statement in the IR interpreter and the JIT, and
+    a Phi of a local and a number or an enum constant (<tt>o ?? 1.5n</tt>, <tt>o ?? E::A</tt>) was not taken for a
+    borrowed value.  The cases write the local in the map, key or value expression, after the operator in the
+    statement, or not at all, over iterators and typed lists, in fused pipelines and a foreach statement, in a function
+    that creates a reference, and with exceptions with and without a handler; a predicate that writes the local and
+    one whose left operand is a call keep the release of the element.
+
+    mapselect-predicate-mixed-borrow.q runs each case three times (the JIT then runs the functions compiled after their
+    first call, and tiered execution compiles them) and logs the releases of its objects.  Its output with the AST
+    interpreter is checked, and it must be the same in every other execution mode, on the IR tier and as AOT
+    executables compiled with -O0 and -O3.
+*/
+class MapSelectPredicateMixedBorrowTest inherits QUnit::Test {
+    public {
+        #! the lines of the output of the AST interpreter
+        const AstLines = (
+            "new_written: rel obj local-ma; mark w-ma1; rel obj ma1; mark w-ma2; rel obj new-ma2; rel obj ma2;"
+                " rel it ma; size 2",
+            "call_written: rel obj local-mb; mark w-mb1; rel obj mb1; mark w-mb2; rel obj new-mb2; rel obj mb2;"
+                " rel it mb; size 2",
+            "elem_written: rel obj local-mc; mark w-mc1; rel obj mc1; mark w-mc2; rel obj mc2; rel it mc; size 2",
+            "value_coalescing_written: rel obj local-md; mark w-md1; rel obj md1; mark w-md2; rel obj new-md2;"
+                " rel obj md2; rel it md; size 2",
+            "two_locals_written: rel obj local-me; rel obj local-p-me; mark w-me1; rel obj me1; mark w-me2;"
+                " rel obj new-me2; rel obj me2; rel it me; size 2",
+            "typed_list_new_written: rel obj local-mf; mark w-mf1; mark w-mf2; rel obj new-mf2; size 2; rel obj mf1;"
+                " rel obj mf2",
+            "typed_list_elem_written: rel obj local-mg; mark w-mg1; mark w-mg2; size 2; rel obj mg1; rel obj mg2",
+            "new_written_after: rel obj mh1; rel obj mh2; rel it mh; rel obj local-mh; mark after-write; n 4",
+            "new_not_written: rel obj mi1; rel obj mi2; rel it mi; size 2; after; rel obj local-mi",
+            "new_null_local: mark w-mj1; rel obj new-mj1; rel obj mj1; mark w-mj2; rel obj new-mj2; rel obj mj2;"
+                " rel it mj; size 2",
+            "new_written_ref_func: rel obj local-mk; mark w-mk1; rel obj mk1; mark w-mk2; rel obj new-mk2;"
+                " rel obj mk2; rel it mk; size 2",
+            "new_written_raises: rel obj local-ml; mark w-ml1; rel obj ml1; rel it ml; catch MAP-ERROR \"w-ml1\"",
+            "new_null_raises: mark m-mm1; rel obj new-mm; rel obj mm1; rel it mm; catch MAP-ERROR \"m-mm1\"",
+            "fused_new_written: rel obj local-mn; mark w-mn1; rel obj mn1; mark w-mn2; rel obj new-mn2; rel obj mn2;"
+                " rel it mn; size 2",
+            "foreach_elem_written: rel obj local-mo; mark w-mo1; rel obj mo1; body w-mo1; mark w-mo2; rel obj mo2;"
+                " body w-mo2; rel it mo; after",
+            "pred_writes_local: mark w-na1; rel obj a-na1; rel obj na1; mark w-na2; rel obj a-na2; rel obj na2;"
+                " rel it na; size 2",
+            "left_call: rel obj local-nb; mark w-nb1; rel obj call-nb1; rel obj nb1; mark w-nb2; rel obj call-nb2;"
+                " rel obj nb2; rel it nb; size 2",
+            "ternary_left_own: mark w-nd1; rel obj local-nd; rel obj nd1; mark w-nd2; rel obj none; rel obj nd2;"
+                " rel it nd; size 2",
+            "null_in_value_coalescing_own: mark w-ne1; rel obj local-ne; rel obj ne1; mark w-ne2; rel obj none;"
+                " rel obj ne2; rel it ne; size 2",
+            "ternary_left_equal_hash: mark w-nf1; rel obj local-nf; rel obj nf1; mark w-nf2; rel obj nf2; rel it nf;"
+                " size 2",
+            "right_ternary_own: mark w-ng1; rel obj local-ng; rel obj ng1; mark w-ng2; rel obj none; rel obj ng2;"
+                " rel it ng; size 2",
+            "right_null_in_value_coalescing_own: mark w-nh1; rel obj local-nh; rel obj nh1; mark w-nh2; rel obj none;"
+                " rel obj nh2; rel it nh; size 2",
+            "right_cast_ternary_own: mark w-ni1; rel obj local-ni; rel obj ni1; mark w-ni2; rel obj none; rel obj ni2;"
+                " rel it ni; size 2",
+            "hash_new_written_value: rel obj local-ha; mark w-ha1; rel obj ha1; mark w-ha2; rel obj new-ha2;"
+                " rel obj ha2; rel it ha; size 2",
+            "hash_elem_written_key: rel obj local-hb; mark w-hb1; rel obj hb1; mark w-hb2; rel obj hb2; rel it hb;"
+                " size 2",
+            "hash_typed_list_new_written: rel obj local-hc; mark w-hc1; mark w-hc2; rel obj new-hc2; size 2;"
+                " rel obj hc1; rel obj hc2",
+            "select_cast_written_after: rel obj local-sa; mark after-write; rel obj sa1; rel obj sa2; n 4",
+            "select_phi_written_after: rel obj local-sb; mark after-write; rel obj sb1; rel obj sb2; n 4",
+            "select_iterator_cast_written_after: rel it sc; rel obj local-sc; mark after-write; rel obj sc1;"
+                " rel obj sc2; n 4",
+            "select_new_written_after: rel it sd; rel obj local-sd; mark after-write; rel obj sd1; rel obj sd2; n 4",
+            "fused_select_cast_written: rel obj local-se; mark w-se1; rel obj se1; rel obj se2; rel it se; size 1",
+            "fused_select_phi_written: rel obj local-sf; mark w-sf1; rel obj sf1; rel obj sf2; rel it sf; size 1",
+            "fused_select_new_written: rel obj local-sg; mark w-sg1; rel obj sg1; rel obj new; mark w-sg2;"
+                " rel obj sg2; rel it sg; size 2",
+            "select_cast_not_written: rel it sh; size 2; after; rel obj sh1; rel obj sh2; rel obj local-sh",
+            "number_written: rel obj local-ca; mark w-ca1; rel obj ca1; mark w-ca2; rel obj ca2; rel it ca; size 2",
+            "enum_written: rel obj local-cb; mark w-cb1; rel obj cb1; mark w-cb2; rel obj cb2; rel it cb; size 2",
+            "hash_number_written: rel obj local-cc; mark w-cc1; rel obj cc1; mark w-cc2; rel obj cc2; rel it cc;"
+                " size 2",
+            "object_constant_written: rel obj local-cd; mark w-cd1; rel obj cd1; mark w-cd2; rel obj cd2; rel it cd;"
+                " size 2",
+            "value_coalescing_object_constant_written: rel obj local-ce; mark w-ce1; rel obj ce1; mark w-ce2;"
+                " rel obj ce2; rel it ce; size 2",
+            "select_object_constant_written_after: rel it cf; rel obj local-cf; mark after-write; rel obj cf1;"
+                " rel obj cf2; n 4",
+        );
+    }
+
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string env;
+        string script;
+    }
+
+    constructor() : QUnit::Test("map-select predicate mixed borrow", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = TestInterpreter::qcc_compiler() ?? "";
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = get_script_dir() + "/mapselect-predicate-mixed-borrow.q";
+
+        addTestCase("AST interpreter", \astTest());
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT executable -O0", \aotTest(), "-O0");
+        addTestCase("AOT executable -O3", \aotTest(), "-O3");
+        set_return_value(main());
+    }
+
+    #! checks the output of the AST interpreter, which the other modes must give
+    private astTest() {
+        list<string> lines = select ast().split("\n"), $1;
+        # every case runs three times
+        assertEq(3 * AstLines.size(), lines.size());
+        foreach string line in (lines) {
+            assertEq(AstLines[$# % AstLines.size()], line);
+        }
+    }
+
+    #! runs the script in every execution mode and on the IR tier
+    private modesTest() {
+        string exp = ast();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            if (mode == "ast") {
+                continue;
+            }
+            assertEq(exp, ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script)), mode);
+        }
+        assertEq(exp, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin, script)),
+            ExecModeHarness::IRTierName);
+    }
+
+    #! compiles the script with qcc and checks that the executable gives the output of the AST interpreter
+    private aotTest(string opt) {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir dir("mapselect-predicate-mixed-borrow-aot-");
+        string exe = dir.path + "/mapselect-predicate-mixed-borrow";
+        string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, script));
+        assertTrue(is_file(exe), "qcc " + opt + " compiles the script: " + out);
+        assertEq(ast(), ExecModeHarness::run_any(sprintf("%s %s", env, exe)), "AOT " + opt);
+    }
+
+    #! returns the output of the script with the AST interpreter
+    private string ast() {
+        return ExecModeHarness::run(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, script));
+    }
+}

@@ -176,6 +176,11 @@ class SilentListener {
 }
 
 class HttpClientIoConnectWaitTest inherits QUnit::Test {
+    public {
+        #! the request APIs of the requests on a pending connection
+        const PendingApis = ("submitRequestAsync", "acquireAndStartStreaming");
+    }
+
     constructor() : Test("HttpClientIoConnectWaitTest", "1.0") {
         addTestCase("a request whose wait expires leaves a shared pending connection to the other requests",
             \testSharedPendingConnection());
@@ -198,6 +203,8 @@ class HttpClientIoConnectWaitTest inherits QUnit::Test {
             \testAsyncAcquisitionTimeoutFinal());
         addTestCase("async and streaming requests whose deadline ends their connection wait are not sent again",
             \testDeadlineOnPendingConnectionIsFinal());
+        addTestCase("a request whose deadline passes before its acquisition makes no attempt on a pending connection",
+            \testExpiredBeforeAcquisitionNoAttempt());
         addTestCase("a happy-eyeballs race that a request's deadline cuts off still pools its winner",
             \testAbandonedRacePoolsWinner());
         addTestCase("the caller of a race handed over to the background does not release a later creator's claim",
@@ -556,6 +563,14 @@ class HttpClientIoConnectWaitTest inherits QUnit::Test {
         is final: no retry, no fallback.  Before the fix, the wait ended up to a millisecond before the deadline, the
         clock comparison that should have stopped a retry mostly missed it, and the timeout was retried as a
         connection error (with handleProtocolFallback(), which caches HTTP/2 for an origin cached as HTTP/3).
+
+        Each request makes one attempt, or none when its deadline passed before its acquisition, which then raises
+        \c HTTPCLIENT-TIMEOUT before the wait (qore#8559; testExpiredBeforeAcquisitionNoAttempt() makes that happen
+        on purpose): requestOnPending() tells the two apart by the request's error and its reuse of the connection.
+        The \c request_timeout of 200 ms is far longer than the acquisition, which takes no wait (the connection is
+        in the pool), so a request reaches the connection unless its thread is held off the CPU for that long: with
+        the 20 ms before, one request of a loaded CI job did not reach it in time (qore#8680); each API must have
+        reached the connection at least once.
     */
     testDeadlineOnPendingConnectionIsFinal() {
         SilentListener listener();
@@ -563,12 +578,12 @@ class HttpClientIoConnectWaitTest inherits QUnit::Test {
         string url = listener.getUrl();
 
         ConnectWaitLog log();
-        # a short timeout, so that the requests can be repeated: whether a wait ended before the deadline by the
+        # a timeout short enough that the requests can be repeated: whether a wait ended before the deadline by the
         # clock is a matter of chance, the result must not depend on it
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             "protocol": "h2",
             "connect_timeout": 60s,
-            "request_timeout": 20ms,
+            "request_timeout": 200ms,
             "logger": log,
         });
         on_exit mgr.closeAll();
@@ -579,17 +594,110 @@ class HttpClientIoConnectWaitTest inherits QUnit::Test {
         string reuse = "reusing h2 connection " + conn.getConnectionId() + " ";
 
         const int Rounds = 10;
+        # the requests of each API that reused the pending connection (one attempt)
+        hash<string, int> reused = map {$1: 0}, PendingApis;
+        # the requests whose deadline passed before their acquisition (no attempt)
+        int expired = 0;
         for (int i = 1; i <= Rounds; ++i) {
-            *hash<ExceptionInfo> err = getError(sub () { mgr.submitRequestAsync(url, "GET", "/"); });
-            assertEq("HTTPCLIENT-TIMEOUT", err.err, sprintf("submitRequestAsync() %d times out; got %s", i,
-                describe(err)));
-            err = getError(sub () { mgr.acquireAndStartStreaming(url, "GET", "/"); });
-            assertEq("HTTPCLIENT-TIMEOUT", err.err, sprintf("acquireAndStartStreaming() %d times out; got %s", i,
-                describe(err)));
+            foreach string api in (PendingApis) {
+                if (requestOnPending(mgr, url, api, log, reuse, sprintf("%s() %d", api, i))) {
+                    ++reused{api};
+                } else {
+                    ++expired;
+                }
+            }
         }
-        assertEq(Rounds * 2, log.getMatching(reuse).size(), "one attempt for each request");
+        assertEq(Rounds * 2, (foldl $1 + $2, reused.values()) + expired, "each request made one attempt or none");
+        foreach string api in (PendingApis) {
+            assertTrue(reused{api} > 0, sprintf("%s() reached the pending connection %d times of %d", api,
+                reused{api}, Rounds));
+        }
         assertEq((), log.getMatching("retrying|falling back"), "no retry and no fallback");
         assertFalse(conn.isClosed(), "the connection keeps connecting");
+    }
+
+    #! A request whose deadline passes before its acquisition makes no attempt, also on a reusable pending connection
+    /** A test hook holds the acquisition of one request of each API until its deadline has passed (qore#8559): the
+        request raises \c HTTPCLIENT-TIMEOUT before the wait, without reusing the pending connection, and is not sent
+        again.  A request of each API after it, not held, reuses the connection.  Without the check of the deadline
+        before the acquisition, the held request would reuse the connection: an attempt after its deadline.
+    */
+    testExpiredBeforeAcquisitionNoAttempt() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the acquisition is held with a test hook of a debug build");
+        }
+        SilentListener listener();
+        on_exit listener.close();
+        string url = listener.getUrl();
+
+        ConnectWaitLog log();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "connect_timeout": 60s,
+            "request_timeout": 200ms,
+            "logger": log,
+        });
+        on_exit mgr.closeAll();
+
+        HttpClientStreamHandle s0 = mgr.acquireStream(url);
+        on_exit s0.cancel();
+        HttpClientConnection conn = s0.getConnection();
+        string reuse = "reusing h2 connection " + conn.getConnectionId() + " ";
+
+        # set before a request whose acquisition is held until its deadline has passed; the hook clears it
+        Counter arm();
+        code hook = sub (string u, *int deadline_us) {
+            if (!deadline_us || !arm.getCount()) {
+                return;
+            }
+            arm.dec();
+            Mutex m();
+            Condition c();
+            m.lock();
+            on_exit m.unlock();
+            # a wait for the clock to pass the deadline, bounded by it
+            while (True) {
+                int left_us = deadline_us - clock_get_monotonic_us();
+                if (left_us < 0) {
+                    break;
+                }
+                c.wait(m, left_us / 1000 + 1);
+            }
+        };
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook", hook);
+        on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook");
+
+        foreach string api in (PendingApis) {
+            arm.inc();
+            assertFalse(requestOnPending(mgr, url, api, log, reuse, api + "() held past its deadline"),
+                api + "() held past its deadline makes no attempt");
+            assertEq(0, arm.getCount(), api + "() was held by the hook");
+        }
+        foreach string api in (PendingApis) {
+            assertTrue(requestOnPending(mgr, url, api, log, reuse, api + "() not held"),
+                api + "() not held reuses the pending connection");
+        }
+        assertEq((), log.getMatching("retrying|falling back"), "no retry and no fallback");
+        assertFalse(conn.isClosed(), "the connection keeps connecting");
+    }
+
+    #! Runs one request of an API on a pending connection, which times out
+    /** @return @ref True if the request reused the connection (one attempt), @ref False if its deadline passed before
+        its acquisition (no attempt; qore#8559); each request is checked to be exactly one of the two
+    */
+    private bool requestOnPending(HttpClientConnectionManager mgr, string url, string api, ConnectWaitLog log,
+            string reuse, string lbl) {
+        int before = log.getMatching(reuse).size();
+        *hash<ExceptionInfo> err = getError(api == "submitRequestAsync"
+            ? sub () { mgr.submitRequestAsync(url, "GET", "/"); }
+            : sub () { mgr.acquireAndStartStreaming(url, "GET", "/"); });
+        int attempts = log.getMatching(reuse).size() - before;
+        assertEq("HTTPCLIENT-TIMEOUT", err.err, sprintf("%s times out; got %s", lbl, describe(err)));
+        bool before_wait = (err.desc ?? "") =~ /the request's time ran out before the wait/;
+        assertEq(before_wait ? 0 : 1, attempts, sprintf("%s: %s (%s)", lbl, before_wait
+            ? "no attempt: its deadline passed before its acquisition"
+            : "one attempt on the pending connection", describe(err)));
+        return !before_wait;
     }
 
     #! A happy-eyeballs race that a request's deadline cuts off goes on in the background and pools its winner (#6429)

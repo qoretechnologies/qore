@@ -32,6 +32,7 @@
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/ql_file.h"
+#include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreDir.h"
 
 #include <cerrno>
@@ -441,6 +442,20 @@ static void q_rename_path(const char* fname, const QoreStringNode* source_path, 
    }
 }
 
+#ifdef DEBUG
+std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_is_writable_probe_hook{nullptr};
+#endif
+
+// lets a test hold is_writable() with the descriptor that it opened to check a file or a directory, before it closes
+// it (debug builds; qore#8701)
+static inline void q_dbg_is_writable_probe(int fd) {
+#ifdef DEBUG
+   if (qore_dbg_fd_wait_hook_t hook = qore_dbg_is_writable_probe_hook.load()) {
+      hook(fd);
+   }
+#endif
+}
+
 static bool is_writable_intern(const QoreStringNode* path, ExceptionSink* xsink) {
    // a path with a NUL character names no file; it fails with EINVAL before the sandbox check
    if (q_check_path(*path)) {
@@ -481,6 +496,7 @@ static bool is_writable_intern(const QoreStringNode* path, ExceptionSink* xsink)
          rc = openat(pin.dirfd, pin.leaf.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
             S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
          if (rc != -1) {
+            q_dbg_is_writable_probe(rc);
             close(rc);
             unlinkat(pin.dirfd, pin.leaf.c_str(), 0);
             return true;
@@ -488,8 +504,10 @@ static bool is_writable_intern(const QoreStringNode* path, ExceptionSink* xsink)
          // an existing entry of that name: a file could be created if the directory can be written to
          return errno == EEXIST && !faccessat(pin.dirfd, ".", W_OK | X_OK, AT_EACCESS);
       }
-      rc = open(tfn.getBuffer(), O_WRONLY | O_CREAT, S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
+      // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641)
+      rc = open(tfn.getBuffer(), O_WRONLY | O_CREAT | O_CLOEXEC, S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
       if (rc != -1) {
+         q_dbg_is_writable_probe(rc);
          close(rc);
          unlink(tfn.getBuffer());
          return true;
@@ -504,8 +522,10 @@ static bool is_writable_intern(const QoreStringNode* path, ExceptionSink* xsink)
       // the access of the file checked, pinned against a concurrent change, without opening it (qore#7518)
       return !q_sandbox_pinned_access(*smh.get(), path->c_str(), QSEC_WRITE, W_OK, xsink);
    }
-   rc = open(path->getBuffer(), O_WRONLY);
+   // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641)
+   rc = open(path->getBuffer(), O_WRONLY | O_CLOEXEC);
    if (rc != -1) {
+      q_dbg_is_writable_probe(rc);
       close(rc);
       return true;
    }

@@ -250,10 +250,10 @@ the compile of 800 to 1600 straight-line statements, growing 6x to 11x per doubl
 promotable locals, `SROA`, `PromoteMemToReg` and `IDFCalculator` (about 4x per doubling together). The slot
 simplification (qore#8317) and the cleanup slots in the cleanup frame (qore#8350) removed most of the second part,
 and the late lowering of the cleanup frame (qore#8380, below) the walks of SROA over its users. Code generation
-(`llc`) is most of the rest for large functions (28 s against 10 s for the optimization of an 800-statement function
-with locals on the runtime stack): qore#8382. A change that shortens the live ranges of the values that cross the
-calls of long straight-line code, or reuses the slots of the frame (qore#8381), would lower `b` for the rest and could
-raise the caps.
+(`llc`) was most of the rest for large functions on x86-64, through the PHIs of the merged exit (qore#8382, below).
+The caps were fitted before that change; refitting them is qore#8626. A change that shortens the live ranges of the
+values that cross the calls of long straight-line code, or reuses the slots of the frame (qore#8381), would lower `b`
+for the rest and could raise the caps.
 
 ## The cleanup frame
 
@@ -291,6 +291,51 @@ the frame with `llvm.launder.invariant.group` saved about as much but changed th
 frame at the entry, so TailCallElim marked no call after it. The lowering instead clears the `tail` markers that
 TailCallElim gave because it did not see an alloca (the memset of the frame, at least), so the markers are those of the
 alloca.
+
+## The merged exit
+
+Every exception check of a function branches to its merged exit, which releases the temporaries released inline at
+the exits and the boxed-local cleanup values. As allocas, SROA promoted them into PHIs with an incoming value for each
+edge of the exit (PHI incoming values, one per predecessor of the optimized exit, nearly all the constant 0: 2063
+to 8063 in the rtstack functions of 200 to 800 statements, 999 to 3999 in the calls functions), and x86-64's register
+coalescer is quadratic in those: for each copy of the constant that PHI elimination puts in a predecessor,
+`reMaterializeTrivialDef()` calls `updateRegDefsUses()`, which walks every def and use of the PHI's register (65092
+calls and 525 million operand visits, 44.6% of llc's instructions for rtstack-800).
+aarch64 copies zero from `xzr`, which is not rematerialized. Above `DefaultExitFrameSlotEdges` (256) edges into the
+merged exit, those allocas are slots of the cleanup frame (`QoreIRToLLVM::finalizeExitFrameSlots()`, see the cleanup
+frame in [`qore-jit-aot-current-state.md`](qore-jit-aot-current-state.md)), which the optimizer does not promote, so
+the largest PHI has a few incoming values. `QORE_IR_OPT_STATS` gives `exit-edges=<E> exit-slots=<K>` on the
+`cleanup-frame` line; `QORE_JIT_EXIT_FRAME_SLOT_EDGES` sets the threshold (0 turns it off). Measured in the lab on the
+optimizer input of the JIT (LLVM 21, `opt -passes='default<O3>'`, the frame lowered and its slot addresses sunk, then
+`llc -O2`; callgrind instructions):
+
+|!target|!function|!opt|!llc before|!llc after|!opt + llc
+|x86-64|rtstack-200|+0.9%|36.29e9|14.13e9 (-61.1%)|-48.6%
+|x86-64|rtstack-400|+1.1%|113.3e9|38.18e9 (-66.3%)|-54.7%
+|x86-64|calls-200|-1.2%|15.89e9|8.97e9 (-43.6%)|-31.3%
+|x86-64|calls-400|-1.1%|43.33e9|22.16e9 (-48.9%)|-36.6%
+|aarch64|rtstack-200|+0.8%|16.55e9|13.15e9 (-20.5%)|-13.0%
+|aarch64|rtstack-400|+1.0%|43.22e9|34.45e9 (-20.3%)|-12.8%
+
+The register coalescer goes from 35-69% of x86-64's llc to under 4%, and `.text` falls by 24-31% on x86-64 rtstack
+and 5-23% on aarch64 (within 1.3% on calls). Demoting the large PHIs to stack slots after the optimizer instead got
+most of the speed but grew `.text` by up to 23%, as it stores the incoming value in every predecessor; the frame slots
+keep only the stores that the code already has. The functions of the perf rows have merged exits under the threshold,
+so their code is unchanged.
+
+The edge count (`QoreIRToLLVM::exitEdges()`) is an estimate of the exit that the optimizer makes, not a bound in either
+direction: it counts the direct predecessors of the four heads of the exit before the optimizer merges blocks, so the
+exception edges that reach `error_return` through release chains, the `exception_receivers` switch or the edges that
+restore the implicit context are not counted, while some counted edges are merged away (calls-400 counts 2405 edges
+and has about 1999 PHI incoming values after optimization; rtstack-400 4075 and about 4063). A function can be under
+the threshold by the count and still have a larger exit after merging, or the reverse; that costs compile time only,
+never correctness, as the code does the same either way. The JIT and qcc lower the same function differently, so their
+counts differ (calls-60: 365 in the JIT, 243 in qcc): the rule and the threshold are the same in every mode, the code
+is not.
+
+The moved slots are permanent 8-byte slots of the frame, without the lifetime markers that the allocas had, so they
+take stack for the whole call: `exit-edges=315 exit-slots=217` is about 1.7 KB of frame, and deep recursion through
+such a function uses that much more stack per call.
 
 ## LLVM's per-pass limits
 

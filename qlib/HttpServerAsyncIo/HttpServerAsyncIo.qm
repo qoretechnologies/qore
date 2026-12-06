@@ -259,7 +259,20 @@ public namespace HttpServerAsyncIo {
         /** When set, the controller sends the response with an operation whose completion it observes instead of
             one that also reads the next request, and calls this callback on a handler pool thread with
             @ref True "True" once the complete response has been written to the socket, or with @ref False "False"
-            if writing it failed or the connection was closed first.
+            if writing it failed, the connection was closed first or the controller was stopped, and for a result
+            whose response the controller does not send (one without a \c code, or one that starts a stream).  A
+            response whose connection is closed with the connections of its listener just as its send completes can
+            be reported as not sent.
+
+            The controller keeps the callback behind a holder that only the call takes: the callback, and what it
+            captures, is released in the handler pool thread that calls it, when the call returns, inside that
+            worker's task; when the handler pool no longer accepts tasks (the controller is stopping), it is called,
+            and released, in a thread of its own.  It is not called, and is released in the thread that releases the
+            controller's last reference to the result, only when the handling of the result fails with an exception
+            before its response is sent, or when the handler pool cancels the task that calls it (the pool was
+            stopped from outside the controller).  A target that returns the result keeps no reference of its
+            own to the callback, so that the release of what it captures (and the destructors that it runs) happens
+            there.
 
             HTTP/2 and HTTP/3 responses are watched with the \c watch_response_send closure in \c header_info
             instead; see @ref HttpConnectionInfo.
@@ -299,7 +312,8 @@ public namespace HttpServerAsyncIo {
         - \c watch_response_send: a closure that takes a \c code<nothing(bool)> callback and must be
           called before the response is submitted on the stream; the callback is then called exactly once, on a
           handler pool thread, with @ref True "True" once the response has been sent (the frame with its \c END_STREAM flag has been written to the socket) or @ref False "False" if
-          it was not
+          it was not; it is released in that thread when the call returns, as the \c after_send callback of an
+          HTTP/1.x response is (see @ref HttpRequestResultInfo::after_send)
 
         For HTTP/3 connections, \c header_info contains:
         - \c http3: \c True for HTTP/3 requests
@@ -310,7 +324,8 @@ public namespace HttpServerAsyncIo {
         - \c watch_response_send: a closure that takes a \c code<nothing(bool)> callback and must be
           called before the response is submitted on the stream; the callback is then called exactly once, on a
           handler pool thread, with @ref True "True" once the response has been sent (the stream has been closed after the peer acknowledged the complete response) or @ref False "False" if
-          it was not
+          it was not; it is released in that thread when the call returns, as the \c after_send callback of an
+          HTTP/1.x response is (see @ref HttpRequestResultInfo::after_send)
 
         When \c body_streaming is \c True, the following additional key is available after
         the request is dispatched through \c HttpServer:

@@ -1,0 +1,224 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS chain and hostname verification of A2A push notification webhooks
+# test-loopback: localhost - TLS hostname verification needs a DNS name the certificates are issued for, and the mismatch cases assert error 62; the TLS servers listen on both loopback addresses with the same port
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Push notifications are delivered only to a webhook server whose TLS certificate and host name are verified, with
+# the system's CA certificates or the handler's configured trust; an explicit opt-out is honored
+# (qoretechnologies/qore#8679)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires HttpServer
+%requires Logger
+%requires Mime
+%requires A2aClient
+%requires HttpClientIo
+%requires A2aServerHandler
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class A2aServerHandlerPushTlsTest
+
+#! Records log messages so that the delivery errors logged by the handler can be asserted
+class LogCapture inherits LoggerAppenderWithLayout {
+    private {
+        list<string> messages;
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(lck);
+            messages += params;
+        }
+    }
+
+    #! returns the messages logged since the last call and clears them
+    list<string> takeMessages() {
+        AutoLock al(lck);
+        on_exit messages = ();
+        return messages;
+    }
+}
+
+class A2aServerHandlerPushTlsTest inherits QUnit::Test {
+    private {
+        Logger logger;
+        LogCapture log_capture;
+        *TmpDir tmp;
+        *ServiceTlsPki pki;
+        hash<string, TlsTestEndpoint> ep;
+    }
+
+    constructor() : QUnit::Test("A2aServerHandlerPushTls", "1.0") {
+        addTestCase("the push connection manager options verify by default", \optionsTest());
+        addTestCase("an unknown issuer is refused", \unknownIssuerTest());
+        addTestCase("a certificate for another host name is refused", \otherNameTest());
+        addTestCase("a configured CA and the system's CA certificates are accepted", \trustTest());
+        addTestCase("an explicit opt-out delivers", \optOutTest());
+        addTestCase("the TLS options are set before the manager is created", \setOrderTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        logger = new Logger("test", LoggerLevel::getLevelInfo());
+        log_capture = new LogCapture();
+        logger.addAppender(log_capture);
+        if (*string reason = ServiceTlsPki::unavailable()) {
+            printf("TLS handshake cases are skipped: %s\n", reason);
+            return;
+        }
+        tmp = new TmpDir("a2a-push-tls-");
+        pki = new ServiceTlsPki(tmp.path);
+        foreach string kind in (("trusted", "other", "unknown")) {
+            ep{kind} = new TlsTestEndpoint(kind, pki);
+        }
+    }
+
+    globalTearDown() {
+        remove ep;
+        remove pki;
+        remove tmp;
+    }
+
+    #! Returns a new handler served at a path of its own, and the URL of its endpoint
+    list<auto> newHandler(*hash<auto> tls_opts) {
+        A2aServerHandler handler(logger, {
+            "name": "TlsAgent",
+            "description": "push notification TLS test agent",
+            "url": "http://localhost",
+            "version": "1.0",
+            "capabilities": <A2aAgentCapabilities>{"pushNotifications": True},
+            "defaultInputModes": ("text/plain",),
+            "defaultOutputModes": ("text/plain",),
+            "skills": (),
+        });
+        if (tls_opts) {
+            handler.setPushTlsOptions(tls_opts);
+        }
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        server.setHandler("a2a", "", MimeTypeJson, handler);
+        server.setDefaultHandler("a2a", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        return (handler, server, sprintf("http://localhost:%d", port));
+    }
+
+    #! Delivers a push notification to the endpoint of the given kind; returns the requests the endpoint answered
+    #! and the delivery errors logged
+    list<auto> push(string kind, *hash<auto> tls_opts) {
+        A2aServerHandler handler;
+        HttpServer server;
+        string url;
+        (handler, server, url) = newHandler(tls_opts);
+        on_exit server.stop();
+        log_capture.takeMessages();
+        A2aClient::A2aClient client(url);
+        hash<A2aTaskInfo> task = handler.createTask();
+        client.setPushNotificationConfig(task.id, {"url": ep{kind}.url + "/webhook"});
+        int before = ep{kind}.getHits();
+        handler.updateTaskState(task.id, A2aTaskState::Working);
+        list<string> errors = select log_capture.takeMessages(), $1 =~ /Push notification delivery failed/;
+        return (ep{kind}.getHits() - before, errors);
+    }
+
+    optionsTest() {
+        hash<auto> opts = A2aServerHandler::getPushConnectionManagerOptions();
+        assertEq(SSL_VERIFY_PEER, opts.ssl_verify_mode);
+        assertFalse(opts.accept_all_certs);
+        assertFalse(opts.enable_cookies);
+        opts = A2aServerHandler::getPushConnectionManagerOptions({"ssl_ca_file": "/ca.pem", "url": "x"});
+        assertEq(SSL_VERIFY_PEER, opts.ssl_verify_mode);
+        assertEq("/ca.pem", opts.ssl_ca_file);
+        assertEq(SSL_VERIFY_NONE,
+            A2aServerHandler::getPushConnectionManagerOptions({"ssl_verify_cert": False}).ssl_verify_mode);
+        assertEq(SSL_VERIFY_NONE,
+            A2aServerHandler::getPushConnectionManagerOptions({"ssl_verify_mode": SSL_VERIFY_NONE}).ssl_verify_mode);
+        opts = A2aServerHandler::getPushConnectionManagerOptions({"accept_all_certs": True});
+        assertTrue(opts.accept_all_certs);
+    }
+
+    unknownIssuerTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        foreach *hash<auto> tls in ((NOTHING, {"ssl_ca_file": pki.ca_file})) {
+            int hits;
+            list<string> errors;
+            (hits, errors) = push("unknown", tls);
+            assertEq(0, hits, sprintf("%y", tls));
+            assertEq(1, errors.size(), sprintf("%y", tls));
+            assertRegex("verify error 18", errors[0] ?? "");
+        }
+    }
+
+    otherNameTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        int hits;
+        list<string> errors;
+        (hits, errors) = push("other", {"ssl_ca_file": pki.ca_file});
+        assertEq(0, hits);
+        assertEq(1, errors.size());
+        assertRegex("verify error 62", errors[0] ?? "");
+    }
+
+    trustTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        foreach hash<auto> tls in ({"ssl_ca_file": pki.ca_file}, {"ssl_ca_path": pki.ca_path},
+                {"ssl_trust_store": pki.trustStore()}) {
+            int hits;
+            list<string> errors;
+            (hits, errors) = push("trusted", tls);
+            assertEq(1, hits, sprintf("%y: %y", keys tls, errors));
+            assertEq((), errors, sprintf("%y", keys tls));
+        }
+        # the system's CA certificates do not trust the test CA, unless SSL_CERT_FILE names it
+        int hits;
+        list<string> errors;
+        (hits, errors) = push("trusted");
+        assertEq(0, hits);
+        SslCertFileScope scope(pki.ca_file);
+        (hits, errors) = push("trusted");
+        assertEq(1, hits, sprintf("%y", errors));
+        assertEq((), errors);
+    }
+
+    optOutTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        foreach hash<auto> tls in ({"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+            int hits;
+            list<string> errors;
+            (hits, errors) = push("unknown", tls);
+            assertEq(1, hits, sprintf("%y: %y", tls, errors));
+            assertEq((), errors, sprintf("%y", tls));
+        }
+    }
+
+    setOrderTest() {
+        A2aServerHandler handler;
+        HttpServer server;
+        string url;
+        (handler, server, url) = newHandler();
+        on_exit server.stop();
+        handler.setPushConnectionManager(new HttpClientIo::HttpClientConnectionManager(
+            A2aServerHandler::getPushConnectionManagerOptions()));
+        assertThrows("A2A-SERVER-ERROR", "already has", \handler.setPushTlsOptions(), {"ssl_ca_file": "/ca.pem"});
+    }
+}

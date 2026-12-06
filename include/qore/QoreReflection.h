@@ -98,6 +98,11 @@ public:
     //! returns the source location of the variant
     DLLEXPORT const QoreExternalProgramLocation* getSourceLocation() const;
 
+    //! returns the message of the deprecated("...") modifier of a deprecated user variant, or nullptr if none
+    /** @since %Qore 3.0
+    */
+    DLLEXPORT const QoreStringNode* getDeprecationMessage() const;
+
 private:
     //! not implemented
     DLLLOCAL QoreExternalVariant();

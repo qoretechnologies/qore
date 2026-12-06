@@ -58,6 +58,13 @@ public hashdecl GcsAuthContext {
         \c cloud-platform if signed URLs are generated.
     */
     *string access_token;
+
+    #! The trust options that verify the TLS peers of the token and IAM endpoints
+    /** \c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path (see
+        @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions"), taken from the \c restclient_options
+        option; without them, the system's default CA certificates verify those endpoints
+    */
+    *hash<auto> tls_trust;
 }
 
 #! The Google Cloud Storage data provider common base class
@@ -205,6 +212,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
             "quota_project_id": copts.gcp_quota_project_id,
             "signer_email": copts.gcp_signer_email,
             "access_token": copts.gcp_access_token,
+            "tls_trust": copts.restclient_options{RestClient::ServiceTlsTrustOptions},
         };
         # validate the access level now rather than at the first request
         GoogleCloudStorageRestClient::gcsScopes(auth.access);
@@ -337,7 +345,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
             return auth.access_token;
         }
         return GcpAuth::getAccessToken(auth.sa_json_path,
-            GoogleCloudStorageRestClient::gcsScopes(auth.access));
+            GoogleCloudStorageRestClient::gcsScopes(auth.access), NOTHING, auth.tls_trust);
     }
 
     #! Returns the request headers for a Google Cloud Storage call: a fresh bearer token plus the quota project

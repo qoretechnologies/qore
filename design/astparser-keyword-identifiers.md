@@ -14,6 +14,12 @@ that follow them:
   `takewhile`, `trim` and `unshift`.
 - `default`, `deprecated`, `public`, `returns` and `static` are also names when
   `{WS}*` (spaces, tabs or carriage returns) separates them from `(`.
+- `deprecated` followed by `{WS}*`, `(`, one or more string literals, `)` and
+  `*` or a word other than `in`, `instanceof` and `where` is `TOK_DEPRECATED_MSG`, the
+  deprecated modifier with a message (`deprecated("use bar()") sub foo()`;
+  qore#96): only a modifier, `sub`, a type or a method name can follow a modifier.
+  White space and comments may appear between those tokens. With anything else
+  after the `)` it is a call, as `deprecated("text");` is.
 - `class` and `module` are not reserved. They are declaration keywords only when
   `{WS}+` and a name follow; a class name may also be a `::` path. Otherwise they
   are identifiers: `class = 1;` assigns a variable, `module\n(1)` is a call and
@@ -49,6 +55,11 @@ The tree-sitter grammar mirrors these rules with external tokens in
   generated lexer reads the keyword as an operator only where the runtime does.
   A member name, as in `h.count`, is not an expression start, so the keyword
   token there remains a `streaming_keyword_identifier`.
+- `_deprecated_message` is the `deprecated` of a deprecated modifier with a
+  message, aliased to the anonymous `deprecated` node, followed by the `(`, the
+  `message` strings and the `)` of the `modifier` node. The scanner produces it
+  when the characters after the keyword match `TOK_DEPRECATED_MSG` and otherwise
+  produces `_keyword_identifier` for the `(` of a call.
 - `_find_modifier` is the find mode, aliased to `find_modifier`. It is only valid
   after `find`, where it takes precedence over the other keyword tokens, as the
   `find_state` start condition does.

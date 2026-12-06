@@ -41,7 +41,8 @@ static QoreValue makeRowMaskObject(QoreDataFrameRowMask* result, QoreProgram* pg
 
     @since dataframe 1.0
 */
-qclass ColumnRef [arg=QoreDataFrameColumnRef* col; ns=Qore::DataFrame; flags=final; internal_members=DataFrame df];
+qclass ColumnRef [arg=QoreDataFrameColumnRef* col; ns=Qore::DataFrame; flags=final,noQoreValues;
+    internal_members=DataFrame df];
 
 //! ColumnRefs cannot be copied
 /** @throw COPY-ERROR always thrown
@@ -115,7 +116,7 @@ RowMask ColumnRef::compare(string op, auto value) [flags=RET_VALUE_ONLY] {
 
     @since dataframe 1.0
 */
-qclass RowMask [arg=QoreDataFrameRowMask* mask; ns=Qore::DataFrame; flags=final];
+qclass RowMask [arg=QoreDataFrameRowMask* mask; ns=Qore::DataFrame; flags=final,noQoreValues];
 
 //! Creates a RowMask from a list of booleans
 /** @param values boolean mask values; \c True selects the row at the same index

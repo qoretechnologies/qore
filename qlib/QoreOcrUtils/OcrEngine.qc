@@ -40,6 +40,14 @@ public hashdecl OcrConfig {
     int connect_timeout_ms = 10000;
     #! HTTP request timeout in milliseconds; default 120000
     int timeout_ms = 120000;
+    #! HTTP mode: the TLS options of the HTTP client
+    /** The server's TLS certificate and host name are verified by default, with the system's CA certificates;
+        these options give a private CA (\c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path) or the explicit
+        opt-out (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
+        \c SSL_VERIFY_NONE); other keys are ignored; see
+        @ref RestClient::rest_service_tls_options() "rest_service_tls_options()"
+    */
+    *hash<auto> tls_options;
 }
 
 #! OCR extraction result
@@ -80,6 +88,8 @@ public class OcrEngine {
         *string api_key;
         int connect_timeout_ms;
         int timeout_ms;
+        #! HTTP mode: the TLS options of the HTTP client
+        *hash<auto> tls_options;
         #! REST client (lazy-initialized)
         *RestClientIo::RestClientIo rest_client;
         #! Mutex for thread-safe lazy initialization
@@ -119,6 +129,7 @@ public class OcrEngine {
             api_key = config.api_key;
             connect_timeout_ms = config.connect_timeout_ms;
             timeout_ms = config.timeout_ms;
+            tls_options = config.tls_options;
         }
     }
 
@@ -185,12 +196,13 @@ public class OcrEngine {
             rest_mutex.lock();
             on_exit rest_mutex.unlock();
             if (!rest_client) {
-                rest_client = new RestClientIo::RestClientIo({
+                # the server's TLS certificate and host name are verified unless tls_options opts out
+                rest_client = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({
                     "url": url,
                     "connect_timeout": connect_timeout_ms,
                     "timeout": timeout_ms,
                     "data": "json",
-                });
+                } + tls_options{RestClient::ServiceTlsOptions}));
             }
         }
     }

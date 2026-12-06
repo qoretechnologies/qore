@@ -82,6 +82,8 @@ AbstractDataProviderType event = GoogleDataProviderBase::getResponseTypeForSchem
     @section googledataprovider_relnotes Release Notes
 
     @subsection googledataprovider_v2_2 GoogleDataProvider v2.2
+    - Discovery documents are fetched with the TLS certificate and host name of the Discovery service verified with
+      the system's CA certificates
     - the process-wide Discovery caches of \c GoogleDataProviderBase are private to the class, so a subclass cannot
       change what other callers build their requests from; a subclass that has a document of its own publishes it
       with \c GoogleDataProviderBase::registerSchemaInfo(), which keeps the first document of an API and refuses

@@ -73,7 +73,7 @@ printf("LOF score: %f, is anomaly: %y\n", result.lof_score, result.is_anomaly);
     @endcode
 
 */
-qclass LOF [arg=QoreLOF* lof; ns=Qore::ML; vparent=AbstractMLAnomalyDetector];
+qclass LOF [arg=QoreLOF* lof; ns=Qore::ML; vparent=AbstractMLAnomalyDetector; flags=noQoreValues];
 
 //! Creates an LOF model with the given options
 /** @param options a hash with the following optional keys:

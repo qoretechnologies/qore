@@ -1,0 +1,199 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class LoggerSharedRefusedChangeTest
+
+#! A change of a shared logger, appender or layout that is refused leaves the object as it was (qore#7882)
+/** The Logger classes keep the objects that they use (appenders, filters, a layout, a parent, a queue) in internal
+    members, which hold the references to them, and in their private data, which uses them.  A change that the
+    shared-object rule refuses to restricted code must leave both as they were: the private data must not use an
+    object that no member keeps, and the C++ member-write API must apply the rule as a member write of Qore code does.
+*/
+
+#! an appender of the host
+class HostAppender inherits LoggerAppenderWithLayout {
+    public {
+        int events = 0;
+    }
+
+    constructor(LoggerLayout layout) : LoggerAppenderWithLayout("q7882", layout) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            ++events;
+        }
+    }
+}
+
+#! a layout of the host
+class HostLayout inherits LoggerLayout {
+    string format(LoggerEvent event) {
+        return event.getMessage();
+    }
+}
+
+#! a filter of the host
+class HostFilter inherits LoggerFilter {
+    int eval(LoggerEvent event) {
+        return NEUTRAL;
+    }
+}
+
+#! the shared objects of the host
+our Logger shared_logger;
+our HostAppender shared_appender;
+
+Logger sub host_shared_logger() {
+    return shared_logger;
+}
+
+HostAppender sub host_shared_appender() {
+    return shared_appender;
+}
+
+LoggerFilter sub host_new_filter() {
+    return new HostFilter();
+}
+
+LoggerLayout sub host_new_layout() {
+    return new HostLayout();
+}
+
+LoggerAppender sub host_new_appender() {
+    return new HostAppender(new HostLayout());
+}
+
+Logger sub host_new_logger() {
+    return new Logger("q7882-parent");
+}
+
+LoggerAppenderQueue sub host_new_queue() {
+    return new LoggerAppenderQueue();
+}
+
+class LoggerSharedRefusedChangeTest inherits QUnit::Test {
+    public {
+        const TenantSource = "
+string sub run(code c) {
+    try {
+        c();
+        return 'changed';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub add_filter() {
+    return run(sub () { host_shared_appender().addFilter(host_new_filter()); });
+}
+
+string sub set_layout() {
+    return run(sub () { host_shared_appender().setLayout(host_new_layout()); });
+}
+
+string sub add_appender() {
+    return run(sub () { host_shared_logger().addAppender(host_new_appender()); });
+}
+
+string sub remove_filters() {
+    return run(sub () { host_shared_appender().removeAllFilters(); });
+}
+
+string sub remove_appenders() {
+    return run(sub () { host_shared_logger().removeAllAppenders(); });
+}
+
+string sub set_queue() {
+    return run(sub () { host_shared_appender().setQueue(host_new_queue()); });
+}
+
+string sub set_parent() {
+    return run(sub () { host_shared_logger().setParent(host_new_logger()); });
+}
+
+string sub set_level() {
+    return run(sub () { host_shared_logger().setLevel(LoggerLevel::ERROR); });
+}
+";
+    }
+
+    constructor() : QUnit::Test("LoggerSharedRefusedChangeTest", "1.0") {
+        addTestCase("refused changes of shared Logger objects", \refusedTest());
+        set_return_value(main());
+    }
+
+    #! returns a new restricted tenant Program
+    private static Program tenant() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        foreach string f in (("host_shared_logger", "host_shared_appender", "host_new_filter", "host_new_layout",
+                "host_new_appender", "host_new_logger", "host_new_queue")) {
+            p.importFunction(f);
+        }
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! creates the shared objects of the host: a logger with an appender with a layout and a filter
+    private static setUpShared() {
+        HostLayout layout();
+        shared_appender = new HostAppender(layout);
+        shared_appender.addFilter(new HostFilter());
+        shared_logger = new Logger("q7882");
+        shared_logger.setLevel(LoggerLevel::INFO);
+        shared_logger.addAppender(shared_appender);
+        shared_appender.open();
+        SandboxManager::shareObject(shared_logger);
+        SandboxManager::shareObject(shared_appender);
+    }
+
+    #! the host logs through the shared logger: the appender, its filters and its layout must all be the host's
+    private checkHostLogging(string what) {
+        int events = shared_appender.events;
+        shared_logger.info("message %s", what);
+        assertEq(events + 1, shared_appender.events, what + ": the host logs");
+        assertEq(1, shared_appender.getFilters().size(), what + ": filters");
+        assertEq("HostFilter", shared_appender.getFilters()[0].className(), what + ": filter");
+        assertEq("HostLayout", shared_appender.getLayout().className(), what + ": layout");
+        assertEq(1, shared_logger.getAppenders().size(), what + ": appenders");
+        assertEq(shared_appender, shared_logger.getAppenders()[0], what + ": appender");
+        assertNothing(shared_appender.getQueue(), what + ": queue");
+        assertNothing(shared_logger.getParent(), what + ": parent");
+        assertEq(LoggerLevel::INFO, shared_logger.getLevel().getValue(), what + ": level");
+    }
+
+    refusedTest() {
+        foreach string func in (("add_filter", "set_layout", "add_appender", "remove_filters", "remove_appenders",
+                "set_queue", "set_parent", "set_level")) {
+            setUpShared();
+            # an appender's queue is set while it is closed
+            if (func == "set_queue") {
+                shared_appender.close();
+            }
+            {
+                Program p = tenant();
+                assertEq("SHARED-OBJECT-ERROR", p.callFunction(func), func);
+            }
+            if (func == "set_queue") {
+                shared_appender.open();
+            }
+            # what the refused change created is released: the host's objects keep using only what their members keep
+            checkHostLogging(func);
+            shared_appender.close();
+            remove shared_logger;
+            remove shared_appender;
+        }
+    }
+}

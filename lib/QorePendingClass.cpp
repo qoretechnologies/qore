@@ -40,18 +40,23 @@
 #include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QorePendingClassIntern.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <new>
 #include <set>
 #include <string>
+#include <string_view>
 #include <typeinfo>
 #include <unordered_map>
 #include <utility>
@@ -71,6 +76,15 @@ struct QorePendingClassRegistry {
         dereferenced; the placeholder class is reached through qore_pending_class_private::placeholder_priv
     */
     std::unordered_map<const QoreClass*, qore_pending_class_private*> by_placeholder;
+    //! the scope (the Program, or nullptr for the global scope) and the path of a pending class
+    /** The path is a view of qore_pending_class_private::path, which lives while the entry is in by_path; the Program
+        is compared as an integer (a total order, which the built-in < of unrelated pointers is not), never
+        dereferenced, and its entries are removed when it releases its pending classes, before it can be freed
+    */
+    using path_key_t = std::pair<uintptr_t, std::string_view>;
+    //! the pending classes that reserve their path in their scope, by scope and path (see
+    //! qore_pending_class_private::indexed): a path is unique among them in its scope
+    std::map<path_key_t, qore_pending_class_private*> by_path;
     //! true once library cleanup has freed the global pending classes
     bool freed = false;
     //! the number of copies registered with the pending classes, read without the lock to skip the pruning of the
@@ -107,7 +121,7 @@ QoreProgram* class_program(const qore_class_private* p) {
     if (QoreProgram* pgm = p->spgm.load(std::memory_order_acquire)) {
         return pgm;
     }
-    return p->ns ? p->ns->getProgram() : nullptr;
+    return p->getNamespaceProgram();
 }
 
 //! the depth to which qore_type_unbound_pending_class_path() follows the element types of container types
@@ -173,6 +187,10 @@ public:
     //! true once its Program has released it (qore_program_release_pending_classes()): the Program can be freed, and
     //! pgm is not compared any more; guarded by the registry's lock
     bool closed = false;
+    //! true while the pending class reserves its path in its scope (QorePendingClassRegistry::by_path): from the start
+    //! of its creation until it is bound, the module has released its references to it, its Program has released it
+    //! or library cleanup has freed the registry, whichever comes first; guarded by the registry's lock
+    bool indexed = false;
     //! the class that the types are bound to; stored (release) after the specs are bound
     std::atomic<const QoreClass*> bound{nullptr};
     //! the declaration of the class bound to a Program-scoped pending class, until it is retired: its retirement
@@ -192,6 +210,8 @@ public:
 
     //! deleted with its references and its placeholder class, or when its creation fails
     DLLLOCAL ~qore_pending_class_private() {
+        // its path is released before it is deleted (unindexLocked())
+        assert(!indexed);
         if (placeholder_ref) {
             releasePlaceholder(placeholder);
         }
@@ -254,11 +274,52 @@ public:
     }
 
     DLLLOCAL void deref() {
-        int old = refs.fetch_sub(1, std::memory_order_acq_rel);
-        assert(old > 0);
-        if (old == 1) {
+        // above two references, the count is only decremented
+        int cur = refs.load(std::memory_order_relaxed);
+        while (cur > 2) {
+            if (refs.compare_exchange_weak(cur, cur - 1, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+                return;
+            }
+        }
+        // the last two are released under the registry's lock: the object is not deleted while it is held (its
+        // deletion follows a release of its last reference, which takes the lock first, in release(), or happens
+        // under it), so the path can be released after the decrement
+        bool last;
+        {
+            QorePendingClassRegistry& r = pending_class_registry();
+            std::lock_guard<std::mutex> lock(r.m);
+            int old = refs.fetch_sub(1, std::memory_order_acq_rel);
+            assert(old > 0);
+            if (old == 2) {
+                // one reference is left: while the path is reserved, the registry or the Program holds that one
+                // (they release the path before they release their reference), so the module holds none any more
+                unindexLocked(r);
+            }
+            last = old == 1;
+        }
+        if (last) {
             release();
         }
+    }
+
+    //! returns the key of the pending class in QorePendingClassRegistry::by_path
+    DLLLOCAL QorePendingClassRegistry::path_key_t pathKey() const {
+        return QorePendingClassRegistry::path_key_t(reinterpret_cast<uintptr_t>(pgm), std::string_view(path));
+    }
+
+    //! releases the reservation of the path, if any; the caller holds the registry's lock; allocates nothing
+    DLLLOCAL void unindexLocked(QorePendingClassRegistry& r) noexcept {
+        if (indexed) {
+            indexed = false;
+            r.by_path.erase(pathKey());
+        }
+    }
+
+    //! releases the reservation of the path, if any; takes the registry's lock
+    DLLLOCAL void releasePath() {
+        QorePendingClassRegistry& r = pending_class_registry();
+        std::lock_guard<std::mutex> lock(r.m);
+        unindexLocked(r);
     }
 
     //! releases the reference to a placeholder class
@@ -294,6 +355,8 @@ private:
             QorePendingClassRegistry& r = pending_class_registry();
             std::lock_guard<std::mutex> lock(r.m);
             released = true;
+            // released with the first of the references of the module and of the owner to be released
+            assert(!indexed);
             if (placeholder_ref) {
                 placeholder_ref = false;
                 qc = placeholder;
@@ -370,7 +433,7 @@ int qore_pending_class_private::check(const QoreClass* cls, ExceptionSink* xsink
                 cls->getPath());
             return -1;
         }
-    } else if (p->program_local.load(std::memory_order_acquire) || (p->ns && p->ns->getProgram())
+    } else if (p->program_local.load(std::memory_order_acquire) || p->getNamespaceProgram()
             || (cls_pgm && !will_be_global)) {
         // a class created for a Program (QoreBuiltinClass(QoreProgram*, ...)) belongs to it until it is added to a
         // namespace of no Program, which clears its Program: it can be bound to a global pending class then, or
@@ -459,6 +522,8 @@ int qore_pending_class_private::bind(const QoreClass* cls, ExceptionSink* xsink)
                 bound_owner = &qore_class_private::get(*const_cast<QoreClass*>(target))->type_owner;
             }
             bound.store(target, std::memory_order_release);
+            // the path is free in its scope once the pending class is bound (allocates nothing)
+            unindexLocked(r);
         }
     }
     if (other) {
@@ -532,6 +597,19 @@ void QorePendingClass::deref() {
     priv->deref();
 }
 
+//! returns the reason why a pending class cannot be created now in the scope of \a pp, or nullptr; the caller holds the
+//! registry's lock
+static const char* pending_class_refused_locked(const QorePendingClassRegistry& r, const qore_program_private* pp) {
+    if (r.freed) {
+        // created after library cleanup (by a C++ static destructor)
+        return "the library has been cleaned up";
+    }
+    if (pp && pp->pending_classes_closed) {
+        return "its Program is being deleted";
+    }
+    return nullptr;
+}
+
 static QorePendingClass* qore_create_pending_class_intern(QoreProgram* pgm, const char* path, ExceptionSink* xsink) {
     size_t len = path ? strlen(path) : 0;
     if (!len || (len >= 2 && !strcmp(path + len - 2, "::"))) {
@@ -545,20 +623,59 @@ static QorePendingClass* qore_create_pending_class_intern(QoreProgram* pgm, cons
     }
 
     qore_program_private* pp = pgm ? qore_program_private::get(*pgm) : nullptr;
+    QorePendingClassRegistry& r = pending_class_registry();
+    std::unique_ptr<qore_pending_class_private> holder;
     try {
-        std::unique_ptr<qore_pending_class_private> holder(new qore_pending_class_private(std::string(path),
-            std::string(name), pgm));
-        holder->init();
-        QorePendingClassRegistry& r = pending_class_registry();
+        holder.reset(new qore_pending_class_private(std::string(path), std::string(name), pgm));
+    } catch (const std::bad_alloc&) {
+        xsink->outOfMemory();
+        return nullptr;
+    }
+
+    // the path is reserved in its scope first, atomically with the check that no other pending class reserves it: a
+    // refused creation creates no placeholder class, and of two threads that create the same path at once, one gets
+    // the pending class and the other a refusal
+    {
         std::unique_lock<std::mutex> lock(r.m);
-        const char* refused = nullptr;
-        if (r.freed) {
-            // created after library cleanup (by a C++ static destructor)
-            refused = "the library has been cleaned up";
-        } else if (pp && pp->pending_classes_closed) {
-            refused = "its Program is being deleted";
+        const char* refused = pending_class_refused_locked(r, pp);
+        bool duplicate = false;
+        if (!refused) {
+            QorePendingClassRegistry::path_key_t key = holder->pathKey();
+            auto i = r.by_path.lower_bound(key);
+            if (i != r.by_path.end() && i->first == key) {
+                duplicate = true;
+            } else {
+                try {
+                    r.by_path.emplace_hint(i, key, holder.get());
+                } catch (const std::bad_alloc&) {
+                    // nothing is changed
+                    lock.unlock();
+                    xsink->outOfMemory();
+                    return nullptr;
+                }
+                holder->indexed = true;
+            }
         }
-        if (refused) {
+        if (refused || duplicate) {
+            lock.unlock();
+            if (duplicate) {
+                xsink->raiseException("PENDING-CLASS-ERROR", "cannot create pending class '%s': %s has a pending "
+                    "class with this path that is not bound yet; use that one, or create a new one once it is bound or "
+                    "its references are released", path, pgm ? "its Program" : "the global scope");
+            } else {
+                xsink->raiseException("PENDING-CLASS-ERROR", "cannot create pending class '%s': %s", path, refused);
+            }
+            return nullptr;
+        }
+    }
+
+    // from here on, a failure releases the reservation of the path, and the private data its placeholder class
+    try {
+        holder->init();
+        std::unique_lock<std::mutex> lock(r.m);
+        // library cleanup or the deletion of the Program can have started while the placeholder class was created
+        if (const char* refused = pending_class_refused_locked(r, pp)) {
+            holder->unindexLocked(r);
             lock.unlock();
             xsink->raiseException("PENDING-CLASS-ERROR", "cannot create pending class '%s': %s", path, refused);
             // the private data releases its placeholder class
@@ -583,8 +700,14 @@ static QorePendingClass* qore_create_pending_class_intern(QoreProgram* pgm, cons
         }
         return holder.release()->face;
     } catch (const std::bad_alloc&) {
+        // the lock taken in the block above is released by now
+        holder->releasePath();
         xsink->outOfMemory();
         return nullptr;
+    } catch (...) {
+        // any other exception: the reservation is released before the private data is deleted
+        holder->releasePath();
+        throw;
     }
 }
 
@@ -678,9 +801,11 @@ void qore_pending_class_track_copied_specs(const QoreTypeInfo* ti) {
     }
 }
 
-void qore_pending_class_untrack_copied_types(const std::vector<QoreTypeInfo*>& types) {
+//! Removes the copies made by the compound types for which \a is_removed returns true from the pending classes
+template <typename F>
+static void qore_pending_class_untrack_copies_if(F is_removed) noexcept {
     QorePendingClassRegistry& r = pending_class_registry();
-    if (types.empty() || !r.copy_count.load(std::memory_order_relaxed)) {
+    if (!r.copy_count.load(std::memory_order_relaxed)) {
         return;
     }
     std::lock_guard<std::mutex> lock(r.m);
@@ -688,11 +813,26 @@ void qore_pending_class_untrack_copied_types(const std::vector<QoreTypeInfo*>& t
         auto& copies = i.second->copies;
         size_t before = copies.size();
         copies.erase(std::remove_if(copies.begin(), copies.end(),
-            [&types](const std::pair<const QoreTypeInfo*, const QoreTypeSpec*>& c) {
-                return std::find(types.begin(), types.end(), c.first) != types.end();
+            [&is_removed](const std::pair<const QoreTypeInfo*, const QoreTypeSpec*>& c) {
+                return is_removed(c.first);
             }), copies.end());
         r.copy_count -= before - copies.size();
     }
+}
+
+void qore_pending_class_untrack_copied_types(const std::vector<QoreTypeInfo*>& types) {
+    if (types.empty()) {
+        return;
+    }
+    qore_pending_class_untrack_copies_if([&types](const QoreTypeInfo* ti) {
+        return std::find(types.begin(), types.end(), ti) != types.end();
+    });
+}
+
+void qore_pending_class_untrack_copied_type(const QoreTypeInfo* ti) noexcept {
+    qore_pending_class_untrack_copies_if([ti](const QoreTypeInfo* t) {
+        return t == ti;
+    });
 }
 
 void qore_pending_class_collect_named_locked(QoreTypeOwner* retiring, std::set<const QoreTypeInfo*>& named,
@@ -758,7 +898,7 @@ const char* qore_type_unbound_pending_class_path(const QoreTypeInfo* ti) {
 
 #ifdef DEBUG
 namespace {
-constexpr int QORE_DBG_PENDING_HOLD_POINTS = 2;
+constexpr int QORE_DBG_PENDING_HOLD_POINTS = 3;
 
 //! The holds of qore_dbg_pending_placeholder_hold_arm(), by point (QoreDbgPendingHoldPoint)
 struct QoreDbgPendingPlaceholderHolds {
@@ -766,9 +906,11 @@ struct QoreDbgPendingPlaceholderHolds {
     std::condition_variable cond;
     //! the retiring point is armed: read without the lock by every retirement in a debug build
     std::atomic<bool> retiring_armed{false};
-    bool armed[QORE_DBG_PENDING_HOLD_POINTS] = {false, false};
-    bool held[QORE_DBG_PENDING_HOLD_POINTS] = {false, false};
-    bool released[QORE_DBG_PENDING_HOLD_POINTS] = {false, false};
+    bool armed[QORE_DBG_PENDING_HOLD_POINTS] = {false, false, false};
+    bool held[QORE_DBG_PENDING_HOLD_POINTS] = {false, false, false};
+    bool released[QORE_DBG_PENDING_HOLD_POINTS] = {false, false, false};
+    //! a thread waits in qore_dbg_pending_placeholder_wait_held() for the point (quiescent: see its caller)
+    bool waiting[QORE_DBG_PENDING_HOLD_POINTS] = {false, false, false};
 };
 
 QoreDbgPendingPlaceholderHolds& qore_dbg_pending_placeholder_holds() {
@@ -813,8 +955,18 @@ bool qore_dbg_pending_placeholder_wait_held(int point) {
     assert(point >= 0 && point < QORE_DBG_PENDING_HOLD_POINTS);
     QoreDbgPendingPlaceholderHolds& h = qore_dbg_pending_placeholder_holds();
     std::unique_lock<std::mutex> lock(h.m);
+    h.waiting[point] = true;
+    h.cond.notify_all();
     h.cond.wait(lock, [&h, point] () { return h.held[point] || !h.armed[point]; });
+    h.waiting[point] = false;
     return h.held[point];
+}
+
+bool qore_dbg_pending_placeholder_wait_waiter(int point, int timeout_ms) {
+    assert(point >= 0 && point < QORE_DBG_PENDING_HOLD_POINTS);
+    QoreDbgPendingPlaceholderHolds& h = qore_dbg_pending_placeholder_holds();
+    std::unique_lock<std::mutex> lock(h.m);
+    return h.cond.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&h, point] () { return h.waiting[point]; });
 }
 
 void qore_dbg_pending_placeholder_release(int point) {
@@ -852,6 +1004,13 @@ void qore_dbg_pending_placeholder_retiring(const QoreTypeOwner* owner) {
 }
 #endif
 
+#ifdef DEBUG
+void qore_dbg_pending_orphaning_hold() {
+    QoreTypeQuiescentWaitHelper qwh;
+    qore_dbg_pending_placeholder_hold_point(QORE_DBG_PENDING_HOLD_ORPHANING);
+}
+#endif
+
 void qore_pending_placeholder_destroyed(const qore_class_private* p) {
 #ifdef DEBUG
     // its class object is freed, and its entry is still in the registry (see QorePendingClassRegistry::by_placeholder)
@@ -868,6 +1027,9 @@ void qore_pending_placeholder_destroyed(const qore_class_private* p) {
             qore_pending_class_private* priv = i->second;
             r.by_placeholder.erase(i);
             priv->registered = false;
+            // released already with the references, which keep the placeholder class
+            assert(!priv->indexed);
+            priv->unindexLocked(r);
             // the copies name compound types that are retired with the placeholder; not read any more
             r.copy_count -= priv->copies.size();
             std::vector<std::pair<const QoreTypeInfo*, const QoreTypeSpec*>>().swap(priv->copies);
@@ -888,8 +1050,10 @@ void qore_program_release_pending_classes(qore_program_private* pp) {
         pp->pending_classes_closed = true;
         l.swap(pp->pending_classes);
         for (qore_pending_class_private* p : l) {
-            // the Program can be freed from now on
+            // the Program can be freed from now on: its paths are released, so that a later Program at the same
+            // address finds none of them
             p->closed = true;
+            p->unindexLocked(r);
         }
     }
     for (qore_pending_class_private* p : l) {
@@ -908,6 +1072,7 @@ void qore_free_pending_classes() {
         for (auto& i : r.by_placeholder) {
             qore_pending_class_private* p = i.second;
             p->registered = false;
+            p->indexed = false;
             p->bound_owner = nullptr;
             r.copy_count -= p->copies.size();
             p->copies.clear();
@@ -924,6 +1089,8 @@ void qore_free_pending_classes() {
             }
         }
         r.by_placeholder.clear();
+        // every path is released: no pending class can be created any more
+        r.by_path.clear();
     }
     for (QoreClass* qc : placeholders) {
         qore_pending_class_private::releasePlaceholder(qc);
@@ -938,10 +1105,12 @@ void qore_free_pending_classes() {
     }
 }
 
-void qore_dbg_pending_class_counts(int64& placeholders, int64& scoped, int64& collected, int64& skipped) {
+void qore_dbg_pending_class_counts(int64& placeholders, int64& scoped, int64& collected, int64& skipped,
+        int64& copies) {
     QorePendingClassRegistry& r = pending_class_registry();
     placeholders = r.placeholders.load();
     scoped = r.scoped.load();
     collected = r.collected.load();
     skipped = r.skipped.load();
+    copies = static_cast<int64>(r.copy_count.load());
 }

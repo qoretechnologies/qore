@@ -3062,8 +3062,20 @@ static bool dump_skip_expr_payload(const QoreAOTBinaryReader& reader,
                 }
             }
             if ((reader.getHeader().feature_flags & QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS) != 0) {
-                if (!dump_skip_bytes(p, end, 2)) {
+                uint16_t closure_flags = 0;
+                if (!dump_read_u16(p, end, closure_flags)) {
                     return false;
+                }
+                if (closure_flags & ~QORE_AOT_CLOSURE_FLAG_VALID_MASK) {
+                    return false;
+                }
+                if ((closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) != 0) {
+                    if ((closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED) == 0) {
+                        return false;
+                    }
+                    if (!dump_skip_string_ref(reader, p, end)) {
+                        return false;
+                    }
                 }
             } else {
                 if (!dump_skip_bytes(p, end, 1)) {

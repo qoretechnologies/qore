@@ -155,7 +155,9 @@ public:
     ParseWarnOptions pwo;
     LexicalSemanticPolicy semantic_policy;
     std::string name;
-    const QoreTypeInfo* typeInfo;
+    //! the type; holds a reference to a mortal derived type: a constant entry is shared with other Programs
+    //! (refSelf()) and can outlive the Program that made the type (issue #6419)
+    QoreTypeRefSlot typeInfo;
     // unresolved declared type for an explicitly-typed constant; resolution is deferred to parseInit() so that
     // forward references to hashdecls/classes declared later in the same module resolve correctly (the same
     // deferral that type inference already gets); nullptr once resolved or for built-in/already-resolved types
@@ -317,7 +319,7 @@ public:
                 && (aot_shell_pending || external_stub || external_stub_dependent || val.hasNode())) {
             return autoTypeInfo;
         }
-        return QoreTypeInfo::hasType(typeInfo) ? typeInfo : autoTypeInfo;
+        return QoreTypeInfo::hasType(typeInfo) ? typeInfo.get() : autoTypeInfo;
     }
 
     //! Stores the value a deferred AOT initializer computed (val + saved_val)

@@ -1565,11 +1565,14 @@ nothing Http3ServerPollOperation::reloadCertificate(SSLCertificate[QoreSSLCertif
 //! Sets the completion context for accept operations
 /** @param controller the async I/O controller
     @param listener the server listener socket
-    @param target the async target
+    @param target the async target; no value, or a target that was deleted (a deleted object is no value for its
+    class type), is accepted: the operation then keeps no target, also not one that an earlier call gave it, and its
+    accept-level completion gives the controller none; a caller's test of the target cannot exclude its deletion by
+    another thread before this call, which raised an exception (qore#8067)
     @param owner the owner identifier
 */
 nothing Http3ServerPollOperation::setCompletionContext(object controller, object listener,
-        object target, string owner) [flags=NAMED_ARGS] {
+        *object target, string owner) [flags=NAMED_ARGS] {
     (void)controller;
     (void)listener;
     (void)target;  // they are read from the argument list (ctrl_arg, lsnr_arg, tgt_arg)
@@ -1584,10 +1587,14 @@ nothing Http3ServerPollOperation::setCompletionContext(object controller, object
         self->setMemberValue("completion_listener", QC_HTTP3SERVERPOLLOPERATION,
             const_cast<QoreObject*>(lsnr_arg.get<const QoreObject>())->refSelf(), xsink);
     }
-    if (tgt_arg.getType() == NT_OBJECT) {
-        self->setMemberValue("completion_target", QC_HTTP3SERVERPOLLOPERATION,
-            const_cast<QoreObject*>(tgt_arg.get<const QoreObject>())->refSelf(), xsink);
-    }
+    // a deleted target is kept as no value, and so is no target: the member is always set, so that an operation
+    // submitted again does not keep the target of an earlier call; a target deleted after this test is given to the
+    // completion as no value for its nullable parameter (qore#7760)
+    QoreObject* tgt_obj = tgt_arg.getType() == NT_OBJECT
+        ? const_cast<QoreObject*>(tgt_arg.get<const QoreObject>())
+        : nullptr;
+    self->setMemberValue("completion_target", QC_HTTP3SERVERPOLLOPERATION,
+        tgt_obj && tgt_obj->isValid() ? QoreValue(tgt_obj->refSelf()) : QoreValue(), xsink);
     self->setMemberValue("completion_owner", QC_HTTP3SERVERPOLLOPERATION,
         owner->refSelf(), xsink);
 }

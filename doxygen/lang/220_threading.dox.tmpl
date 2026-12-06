@@ -199,10 +199,14 @@ x=null@endverbatim
     a hash of a generic hashdecl whose type argument is one of the Program's classes, a hash or an object of a
     declaration of the Program with a member of type \c *Foo, or a class or hashdecl imported from the Program.  Such a
     declaration is kept as long as a declaration that names it survives.  A type derived from its types (including a
-    type such as \c list<Foo> used only in the Program's own code) is kept, but it no longer refers to the declaration:
-    it refers to an empty declaration that is equal to it (a class of the same name and signature, with the equal
-    declarations of its base classes; a hashdecl of the same name and members; an enum of the same name, base type and
-    members), so the declaration is freed once every thread that could still read it has left %Qore code or has waited
+    type such as \c list<Foo> used only in the Program's own code) is kept with the declarations that it is built from
+    as long as a value, variable, constant, @ref typedef_keyword "typedef", closure or code of another Program has it
+    as its type; afterwards the type and the declarations are freed together, under the same condition as below, so
+    that creating and deleting Programs does not accumulate types.  A derived type that cannot be freed this way (such
+    as one held by more holders than its reference count can count) is kept until the library is cleaned up, but it no
+    longer refers to the declaration: it refers to an empty declaration that is equal to it (a class of the same name
+    and signature, with the equal declarations of its base classes; a hashdecl of the same name and members; an enum
+    of the same name, base type and members), so the declaration is freed once every thread that could still read it has left %Qore code or has waited
     in one of the blocking calls that %Qore makes for the program (such as @ref Qore::Thread::Queue::get()
     "Queue::get()", @ref Qore::Thread::Condition::wait() "Condition::wait()", @ref Qore::sleep() "sleep()",
     @ref Qore::thread_join() "thread_join()" and socket and file I/O) outside a call of generic code with

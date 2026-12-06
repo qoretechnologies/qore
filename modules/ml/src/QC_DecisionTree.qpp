@@ -66,7 +66,7 @@ static int dtIntOption(const QoreHashNode* options, const char* key, int64 lo, i
 
     @since ml 1.0
 */
-qclass DecisionTree [arg=QoreDecisionTree* dt; ns=Qore::ML; vparent=AbstractMLClassifier];
+qclass DecisionTree [arg=QoreDecisionTree* dt; ns=Qore::ML; vparent=AbstractMLClassifier; flags=noQoreValues];
 
 //! Creates a DecisionTree with the given options
 /** @param options a hash with:

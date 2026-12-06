@@ -53,6 +53,19 @@ struct CallableQualifier {
     int64 dom;
 };
 
+class QoreStringNode;
+
+//! the modifiers of a declaration and the message of its \c deprecated("...") modifier (qore#96)
+/** a parser value: bison's %destructor releases the message of a value discarded in error recovery, and each rule
+    that takes the value takes ownership of the message
+*/
+struct ParseDeclModifiers {
+    //! the modifier bits (OFM_*)
+    int mod;
+    //! the message of the \c deprecated("...") modifier, or nullptr if none was given
+    QoreStringNode* deprecation_message;
+};
+
 class QoreParserLocation {
 public:
    int first_line = 1;
@@ -165,6 +178,16 @@ struct QoreParseState {
    //! true from line_start_directive until the scanner matches the end of a statement or block (;, { or }): a
    //! syntax error before it is that of the directive, whose name the scanner gave as a context reference (issue #56)
    bool line_start_directive_active = false;
+   //! the location of the last deprecated modifier with a message (TOK_DEPRECATED_MSG), or nullptr if there is none
+   const QoreProgramLocation* deprecated_message_loc = nullptr;
+   //! 0 after deprecated_message_loc, 1 when the last match of the scanner is the first end of a statement or block
+   //! (;, { or }) after it, and -1 from the match after that one: a syntax error up to and including that end, which
+   //! can be the token of the error, explains that "deprecated" with a message there is a modifier and not a call, and
+   //! an error in the body of the declaration does not (qore#96)
+   /** a '{' or '}' before the body, as in a default argument (<tt>sub f(hash h = {})</tt>), ends the window early,
+       which can only leave the explanation out
+   */
+   int deprecated_message_ends = -1;
    //! Provenance of the current legacy options; tokens copy it before later directives can restore %modern.
    QoreNativeParseInfo native_parse_info;
    //! the line of the last text that no scanner rule matched, which is reported once per line (issue #6512)

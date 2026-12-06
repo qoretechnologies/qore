@@ -308,6 +308,7 @@ public class HttpClientResponseStreamTest inherits QUnit::Test {
         addTestCase("connection closed in a body", \closedBodyTest());
         addTestCase("chunk framing", \chunkFramingTest());
         addTestCase("hooked manager receives deadline_us", \deadlineHookTest());
+        addTestCase("an expired deadline with a connection that needs no wait", \expiredDeadlineNoWaitTest());
         set_return_value(main());
     }
 
@@ -708,5 +709,44 @@ public class HttpClientResponseStreamTest inherits QUnit::Test {
             mgr.acquireAndStartStreaming(server.getUrl(), "GET", "/expired", NOTHING, False, NOTHING,
                 expired_deadline_us);
         });
+    }
+
+    #! An expired deadline_us ends a request whose connection needs no wait (qore#8559)
+    /** The deadline was checked only in the waits of the acquisition, so a request that found an idle pooled
+        connection with a free stream, or the pinned connection of a session, started after its deadline.  The first
+        request leaves its connection idle in the pool (checked with getStats()), so the acquisition of the next one
+        needs no wait, whatever the timing.
+    */
+    expiredDeadlineNoWaitTest() {
+        foreach hash<auto> i in (urls.pairIterator()) {
+            HttpClientConnectionManager mgr = getManager(i.key);
+            on_exit mgr.closeAll();
+            assertEq(204, mgr.request(i.value, "GET", "/empty").status_code, i.key);
+            hash<auto> stats = mgr.getStats();
+            assertEq(1, stats.total_usable_connections, i.key + ": an idle pooled connection");
+            assertEq(0, stats.total_active_streams, i.key + ": with no active stream");
+
+            int expired_deadline_us = clock_get_monotonic_us() - 1000000;
+            assertThrows("HTTPCLIENT-TIMEOUT", "time ran out before the wait", sub () {
+                HttpClientStreamHandle sh = mgr.acquireAndStartStreaming(i.value, "GET", "/file", NOTHING, False,
+                    NOTHING, expired_deadline_us);
+                sh.cancel();
+            }, NOTHING, i.key + ": pooled connection");
+            stats = mgr.getStats();
+            assertEq(1, stats.total_connections, i.key + ": the pooled connection is kept");
+            assertEq(0, stats.total_active_streams, i.key + ": no stream was started");
+
+            # the pinned connection of a session is used without a pool scan
+            HttpClientConnection conn = mgr.leaseConnection(i.value);
+            on_exit mgr.releaseConnection(conn);
+            mgr.pinConnection(conn);
+            on_exit mgr.unpinConnection();
+            assertThrows("HTTPCLIENT-TIMEOUT", "time ran out before the wait", sub () {
+                HttpClientStreamHandle sh = mgr.acquireAndStartStreaming(i.value, "GET", "/file", NOTHING, False,
+                    NOTHING, expired_deadline_us);
+                sh.cancel();
+            }, NOTHING, i.key + ": pinned connection");
+            assertEq(0, conn.getActiveStreamCount(), i.key + ": no stream was started on the pinned connection");
+        }
     }
 }

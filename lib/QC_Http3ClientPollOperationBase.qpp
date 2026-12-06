@@ -194,7 +194,8 @@ void Http3ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
     QoreHashNode* old_error_info;
     std::unordered_map<std::string, AbstractAsyncAction*> old_stream_actions;
     std::unordered_map<std::string, ChannelAction*> old_completed_channel_actions;
-    std::unordered_map<std::string, std::vector<QoreHashNode*>> old_pending_responses;
+    std::unordered_map<std::string, std::deque<QoreHashNode*>> old_pending_responses;
+    std::unordered_map<std::string, BufferedDispatchState> old_buffered_dispatch;
     {
         AutoLocker al(stream_lock);
         old_error_info = error_info;
@@ -205,6 +206,7 @@ void Http3ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
         old_pending_responses.swap(pending_responses);
         pending_stream_ids.clear();
         pending_header_events.clear();
+        old_buffered_dispatch.swap(buffered_dispatch);
         active_stream_count = 0;
         submits_in_progress = 0;
 
@@ -225,6 +227,21 @@ void Http3ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
     for (auto& [sid, action] : old_completed_channel_actions) {
         if (action) {
             action->deref(xsink);
+        }
+    }
+    // the action of a request cancelled during the dispatch of its buffered responses is kept for the dispatch, which
+    // delivers the cancel's error (qore#8214); cleanup() runs only from the destructor (the unit tests call it
+    // directly), and the dispatching thread holds a reference to the operation, so no dispatch is in progress here:
+    // an action left by one that did not end gets the cancel's error now, and any leftover queued responses are freed
+    for (auto& [sid, state] : old_buffered_dispatch) {
+        for (auto* h : state.queue) {
+            if (h) {
+                h->deref(xsink);
+            }
+        }
+        if (state.cancelled_action) {
+            state.cancelled_action->executeError("HTTP3-CANCELLED", "request cancelled", xsink);
+            state.cancelled_action->deref(xsink);
         }
     }
     // Clean up pending responses
@@ -545,6 +562,10 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
             }
             setError(err_code, err_desc, xsink);
             cleanupPendingState();
+#ifdef DEBUG
+            // reports that the close was found and the state of the requests that are not registered was released
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3ReadClosed, *self);
+#endif
             if (last_poll_info) {
                 last_poll_info->deref(xsink);
             }
@@ -626,40 +647,25 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
             // a streaming consumer's handle releases the stream when it is done with it
             const bool streaming_consumer = action && action->isStreaming();
 
-            // Remove stream BEFORE action so active_stream_count is already
-            // decremented by the time the action resolves the caller's Future
-            if (is_end && action) {
-                // the actions whose references are dropped are released after stream_lock, as releasing an action
-                // can run code that uses this operation again
-                AbstractAsyncAction* released_action = nullptr;
-                {
-                    AutoLocker al(stream_lock);
-                    auto it = stream_actions.find(sid);
-                    if (it != stream_actions.end()) {
-                        ChannelAction* ch_action = dynamic_cast<ChannelAction*>(it->second);
-                        if (ch_action && ch_action->isSseInstallEligible()) {
-                            auto completed_it = completed_channel_actions.find(sid);
-                            if (completed_it != completed_channel_actions.end()) {
-                                released_action = completed_it->second;
-                            }
-                            completed_channel_actions[sid] = ch_action;
-                        } else {
-                            released_action = it->second;
-                        }
-                        stream_actions.erase(it);
-                    }
-                    --active_stream_count;
-                }
-                if (released_action) {
-                    released_action->deref(xsink);
-                }
-            }
-
+            // Note: for is_end, takeResponseAction() already atomically removed the stream from
+            // stream_actions and decremented active_stream_count under stream_lock (qore#8221), so
+            // a concurrent cancelStream() cannot also claim the stream or decrement active_stream_count.
+            // For !is_end, takeResponseAction() registered active dispatch ownership in buffered_dispatch
+            // so a concurrent cancelStream() hands its error to endIoPartialDispatch() instead of racing
+            // action->execute() (qore#8221).
             if (action) {
+#ifdef DEBUG
+                // a test holds the I/O thread here, after takeResponseAction() released stream_lock, to race
+                // cancelStream() against the I/O thread's response delivery (qore#8221)
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3IoDispatch, *self);
+#endif
+                // Isolate each stream's delivery ExceptionSink so an exception raised by one stream's
+                // callback does not poison another stream's delivery in the same drain pass (qore#8220)
+                ExceptionSink delivery_xsink;
                 // Pure C++ dispatch — no execValue(), no Qore interpreter
                 // Copy before modifying — output may be referenced elsewhere
-                ReferenceHolder<QoreHashNode> resp(output->copy(), xsink);
-                resp->setKeyValue("protocol", new QoreStringNode("h3"), xsink);
+                ReferenceHolder<QoreHashNode> resp(output->copy(), &delivery_xsink);
+                resp->setKeyValue("protocol", new QoreStringNode("h3"), &delivery_xsink);
 
                 // Check for stream-level error (e.g. peer RESET_STREAM) and
                 // dispatch as executeError() so the Promise resolves to an
@@ -673,7 +679,7 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                     QoreStringValueHelper desc_str(desc_val);
                     std::string err_copy = err_str->c_str();
                     std::string desc_copy = desc_val.getType() == NT_STRING ? desc_str->c_str() : "";
-                    h3_dispatch_error(action, *resp, err_copy.c_str(), desc_copy.c_str(), xsink);
+                    h3_dispatch_error(action, *resp, err_copy.c_str(), desc_copy.c_str(), &delivery_xsink);
                 } else {
 #ifdef DEBUG
                     // a test has items without data, status or end dispatched before body data of a streamed
@@ -681,32 +687,50 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                     if (!is_end && streaming_consumer && resp->getKeyValue("body").getType() == NT_BINARY
                             && qore_dbg_h3_client_take_bodiless_items()) {
                         for (int i = 0; i < 2; ++i) {
-                            ReferenceHolder<QoreHashNode> item(new QoreHashNode(autoTypeInfo), xsink);
-                            item->setKeyValue("stream_id", stream_id_val, xsink);
-                            item->setKeyValue("protocol", new QoreStringNode("h3"), xsink);
-                            item->setKeyValue("end_stream", false, xsink);
+                            ReferenceHolder<QoreHashNode> item(new QoreHashNode(autoTypeInfo), &delivery_xsink);
+                            item->setKeyValue("stream_id", stream_id_val, &delivery_xsink);
+                            item->setKeyValue("protocol", new QoreStringNode("h3"), &delivery_xsink);
+                            item->setKeyValue("end_stream", false, &delivery_xsink);
                             if (!i) {
-                                item->setKeyValue("body", new BinaryNode, xsink);
+                                item->setKeyValue("body", new BinaryNode, &delivery_xsink);
                             }
-                            action->execute(item.release(), xsink);
+                            action->execute(item.release(), &delivery_xsink);
                         }
                     }
 #endif
-                    action->execute(resp.release(), xsink);
+                    action->execute(resp.release(), &delivery_xsink);
                 }
                 // On end_stream for a streaming consumer (ChannelAction),
-                // close the channel so readers that call readData() again
-                // find it closed and empty instead of blocking forever.  H2
-                // does this via action->complete() at the equivalent site in
-                // Http2ClientPollOperationPriv::handleReading().
-                if (is_end && action->isStreaming()) {
+                // close the channel unconditionally so readers that call readData()
+                // again find it closed and empty instead of blocking forever (even if
+                // execute() raised).  H2 does this via action->complete() at the
+                // equivalent site in Http2ClientPollOperationPriv::handleReading().
+                if (is_end) {
+                    if (action->isStreaming()) {
 #ifdef DEBUG
-                    // the end of the stream is queued for its reader and the channel is not closed yet (qore#8145)
-                    qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndClose, *self);
+                        // the end of the stream is queued for its reader and the channel is not closed yet
+                        // (qore#8145)
+                        qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndClose, *self);
 #endif
-                    action->complete(xsink);
+                        if (delivery_xsink) {
+                            ExceptionSink complete_xsink;
+                            action->complete(&complete_xsink);
+                            delivery_xsink.assimilate(complete_xsink);
+                        } else {
+                            action->complete(&delivery_xsink);
+                        }
+                    }
+                } else {
+                    endIoPartialDispatch(stream_id_val, action, &delivery_xsink);
                 }
-                action->deref(xsink);
+                if (delivery_xsink) {
+                    ExceptionSink clean_xsink;
+                    action->deref(&clean_xsink);
+                    clean_xsink.clear();
+                    xsink->assimilate(delivery_xsink);
+                } else {
+                    action->deref(xsink);
+                }
 #ifdef DEBUG
                 if (is_end) {
                     // reports that the dispatch of the end of the response is done with the request's action
@@ -729,7 +753,7 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
 
             // the request of a stream that ended without a streaming consumer (a request with its whole body, or one
             // whose caller is gone) is complete, so nothing sends on the stream any more: its records are released;
-            // a buffered response is released when it is dispatched to the request (registerStream())
+            // a buffered response is released when it is dispatched to the request (dispatchBufferedResponses())
             if (is_end && !streaming_consumer && !buffered) {
                 std::shared_ptr<QuicSession> session = inner_op->getSession();
                 if (session) {
@@ -912,7 +936,19 @@ void Http3ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
         actions_copy = std::move(stream_actions);
         stream_actions.clear();
         old_completed_channel_actions.swap(completed_channel_actions);
-        active_stream_count = 0;
+        // a request whose responses have an active dispatch owner keeps its action, which the dispatch uses: a whole
+        // response is its only result, and a part of one is followed by this error (see dispatchBufferedResponses()
+        // and endIoPartialDispatch(), qore#8200)
+        for (const auto& [sid, state] : buffered_dispatch) {
+            // the action of a request cancelled during the dispatch is no longer in stream_actions
+            assert(!state.cancelled_action || !actions_copy.count(sid));
+            auto i = actions_copy.find(sid);
+            if (i != actions_copy.end()) {
+                stream_actions.insert(*i);
+                actions_copy.erase(i);
+            }
+        }
+        active_stream_count = (int)stream_actions.size();
     }
     // in the order of the release under the lock before: the completed requests' actions first
     for (auto& [sid, action] : old_completed_channel_actions) {
@@ -931,38 +967,63 @@ void Http3ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
         }
     }
 
+    wakeFailedStreamListeners(failed_streams);
+}
+
+void Http3ClientPollOperationPriv::wakeFailedStreamListeners(const std::vector<int64_t>& failed_streams) {
     // A stream that a listener reads (WebSocket over HTTP/3) gets the end of the stream as a sentinel in its queue: the
     // listener is woken, as it is by the end of a stream that the peer ended; otherwise it learns that the connection
     // is gone only when something else makes it look (its next heartbeat; issue #6965).  Only the streams registered
     // for notifications (notify_streams, see registerStreamNotify()) are notified, as in handleReading(): a stream
     // without a listener has none to wake, and the operation of a connection whose streams have no listeners has no
     // onStreamData() method to notify (an HTTPClient connection; issue #7695)
-    if (!failed_streams.empty()) {
-        AutoLocker al(stream_lock);
-        for (int64_t sid64 : failed_streams) {
-            if (!notify_streams.erase(sid64)) {
-                continue;
-            }
-            if (std::find(data_ready_streams.begin(), data_ready_streams.end(), sid64) == data_ready_streams.end()) {
-                data_ready_streams.push_back(sid64);
-            }
+    if (failed_streams.empty()) {
+        return;
+    }
+    AutoLocker al(stream_lock);
+    for (int64_t sid64 : failed_streams) {
+        if (!notify_streams.erase(sid64)) {
+            continue;
+        }
+        if (std::find(data_ready_streams.begin(), data_ready_streams.end(), sid64) == data_ready_streams.end()) {
+            data_ready_streams.push_back(sid64);
         }
     }
 }
 
 void Http3ClientPollOperationPriv::cleanupPendingState() {
     AutoLocker al(stream_lock);
-    for (auto& [sid, resps] : pending_responses) {
-        for (auto* h : resps) {
+    // the whole response of a request that is not registered yet (its end is buffered; a stream that awaits its
+    // registration, or one whose submission is in progress) is kept, with its header, for the registration, which
+    // delivers it (see registerStream()): a server can answer a request and close the
+    // connection before the request is registered, as one that stops accepting does once the request is answered,
+    // and a close seen by a later read pass than the one that buffered the response discarded it here, so that the
+    // request failed although its whole response had arrived (qore#8200); the other buffered responses are released,
+    // and the kept ones are released by the registration, by a cancel of the stream, or with the operation; the last
+    // also releases those that no registration claims, as the response of a stream whose submission then failed
+    // (endSubmitFail()), or one kept only because another submission was in progress: memory kept until then, not a
+    // leak
+    for (auto i = pending_responses.begin(); i != pending_responses.end();) {
+        if ((pending_stream_ids.count(i->first) || submits_in_progress > 0) && hasBufferedResponseEndLocked(i->first)) {
+            ++i;
+            continue;
+        }
+        for (auto* h : i->second) {
             if (h) {
                 ExceptionSink xsink;
                 h->deref(&xsink);
             }
         }
+        i = pending_responses.erase(i);
     }
-    pending_responses.clear();
     pending_stream_ids.clear();
-    pending_header_events.clear();
+    for (auto i = pending_header_events.begin(); i != pending_header_events.end();) {
+        if (pending_responses.count(i->first)) {
+            ++i;
+        } else {
+            i = pending_header_events.erase(i);
+        }
+    }
     submits_in_progress = 0;
     if (stream_blocked_waiters > 0) {
         stream_capacity_cond.broadcast();
@@ -1055,11 +1116,46 @@ void Http3ClientPollOperationPriv::checkCapacity(int max_streams, ExceptionSink*
 AbstractAsyncAction* Http3ClientPollOperationPriv::takeResponseAction(const std::string& sid, QoreHashNode* output,
         bool& buffered, ExceptionSink* xsink) {
     buffered = false;
+    // Declared before stream_lock so any released action is deref'd after the lock is released
+    ReferenceHolder<AbstractAsyncAction> released_action(xsink);
+    ReferenceHolder<AbstractAsyncAction> act_holder(xsink);
     AutoLocker al(stream_lock);
+
+    // If a drain owner (registering thread in dispatchBufferedResponses()) is actively draining
+    // buffered responses for this stream, queue this response behind them in the same FIFO so
+    // delivery stays single-owner and strictly ordered, and the action cannot be freed while the
+    // drain owner is running (qore#8220).
+    auto bd = buffered_dispatch.find(sid);
+    if (bd != buffered_dispatch.end()) {
+        if (!bd->second.cancelled_action) {
+            output->setKeyValue("protocol", new QoreStringNode("h3"), xsink);
+            // push_back before ref() so std::bad_alloc leaks no reference
+            bd->second.queue.push_back(output);
+            output->ref();
+            buffered = true;
+        }
+        return nullptr;
+    }
+
     auto it = stream_actions.find(sid);
     if (it != stream_actions.end()) {
         // a header kept for the request when it was not registered yet is reported before its response
         reportPendingHeaderEventsLocked(sid, it->second);
+        bool is_end = output->getKeyValue("end_stream").getAsBool();
+        if (is_end) {
+            // Atomically claim the final delivery and remove from stream_actions under stream_lock
+            // so a concurrent cancelStream() cannot also deliver HTTP3-CANCELLED or decrement
+            // active_stream_count a second time (qore#8221).
+            AbstractAsyncAction* act = it->second;
+            act->ref();
+            act_holder = act;
+            completeStreamLocked(sid, released_action);
+            return act_holder.release();
+        }
+        // Non-final I/O delivery: claim active dispatch ownership in buffered_dispatch before ref()
+        // so std::bad_alloc leaks no reference and a concurrent cancelStream() hands its error to
+        // endIoPartialDispatch() instead of racing action->execute() (qore#8221).
+        buffered_dispatch.emplace(std::piecewise_construct, std::forward_as_tuple(sid), std::forward_as_tuple());
         it->second->ref();
         return it->second;
     }
@@ -1071,12 +1167,11 @@ AbstractAsyncAction* Http3ClientPollOperationPriv::takeResponseAction(const std:
         // and this response would be left in pending_responses with the
         // request's action registered, never completing it.  Mutate the hash
         // while it's still uniquely owned by the caller (refcount==1) — the
-        // setKeyValue assertion enforces this — then bump the refcount so
-        // pending_responses gets its own owning reference before the caller
-        // discards its own.
+        // setKeyValue assertion enforces this — then push_back before ref()
+        // so std::bad_alloc leaks no reference.
         output->setKeyValue("protocol", new QoreStringNode("h3"), xsink);
-        output->ref();
         pending_responses[sid].push_back(output);
+        output->ref();
         buffered = true;
     }
     return nullptr;
@@ -1097,6 +1192,25 @@ void Http3ClientPollOperationPriv::endSubmitFail() {
     AutoLocker al(stream_lock);
     --submits_in_progress;
 }
+
+#ifdef DEBUG
+void Http3ClientPollOperationPriv::dbgHoldBeforeRegister() {
+    if (qore_dbg_http_hold_armed(QoreDbgHttpHoldPoint::Http3Register)) {
+        ExceptionSink wake_xsink;
+        ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(&wake_xsink), &wake_xsink);
+        if (ctl_obj) {
+            ReferenceHolder<AsyncIoControllerPriv> ctl_priv(static_cast<AsyncIoControllerPriv*>(
+                ctl_obj->getReferencedPrivateData(CID_ASYNCIOCONTROLLER, &wake_xsink)), &wake_xsink);
+            ReferenceHolder<QoreObject> sock(getReferencedSocket(), &wake_xsink);
+            if (ctl_priv && sock) {
+                ctl_priv->wakeSocketByObject(*sock, &wake_xsink);
+            }
+        }
+        wake_xsink.clear();
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3Register);
+    }
+}
+#endif
 
 int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const char* path,
         const QoreHashNode* headers, const void* body, size_t body_len,
@@ -1171,10 +1285,16 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
 
     endSubmitOk(stream_id);
 
-    // Phase 3: register stream with action and drain any buffered responses in FIFO order
+    // Phase 3: register stream with action (guard action ref across registerStream so std::bad_alloc leaks nothing)
+    ReferenceHolder<AbstractAsyncAction> action_holder(action, xsink);
     bool need_cancel = false;
-    registerStream(stream_id, action, need_cancel, xsink);
-    if (need_cancel) {
+    AbstractAsyncAction* dispatch_action = registerStream(stream_id, action, need_cancel, xsink);
+    if (need_cancel || *xsink) {
+        if (dispatch_action) {
+            ExceptionSink clean_xsink;
+            dispatch_action->deref(&clean_xsink);
+            clean_xsink.clear();
+        }
         // need_cancel == true means the state transitioned to CLOSED between
         // our isClosed() check at the top of submitRequest and registerStream
         // taking stream_lock — the same pattern fixed in H1/H2 submitRequest.
@@ -1183,222 +1303,132 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
         // caller's future would hang for the full request_timeout (300s by
         // default), surfacing as FUTURE-TIMEOUT.  Surface the closure error
         // eagerly and release the action's ref.
-        std::string err_str;
-        std::string desc_str;
-        if (!getStoredError(err_str, desc_str)) {
-            err_str = "HTTP3-CONNECTION-CLOSED";
-            desc_str = "connection closed before stream registration completed";
+        if (need_cancel) {
+            std::string err_str;
+            std::string desc_str;
+            if (!getStoredError(err_str, desc_str)) {
+                err_str = "HTTP3-CONNECTION-CLOSED";
+                desc_str = "connection closed before request could be submitted";
+            }
+            ExceptionSink fire_xs;
+            action->executeError(err_str.c_str(), desc_str.c_str(), &fire_xs);
+            fire_xs.clear();
+            if (!*xsink) {
+                xsink->raiseException(err_str.c_str(), "%s", desc_str.c_str());
+            }
         }
-        ExceptionSink fire_xs;
-        action->executeError(err_str.c_str(), desc_str.c_str(), &fire_xs);
-        fire_xs.clear();
-        if (!*xsink) {
-            xsink->raiseException(err_str.c_str(), "%s", desc_str.c_str());
-        }
-        action->deref(xsink);
         return -1;
     }
-    if (*xsink) {
-        // registerStream() already took ownership of action when !need_cancel
-        return -1;
+    action_holder.release();  // ownership transferred to stream_actions
+
+    // Dispatch any buffered responses (race: response arrived before register);
+    // dispatchBufferedResponses() consumes the strong dispatch_action reference
+    if (dispatch_action) {
+        dispatchBufferedResponses(stream_id, dispatch_action, xsink);
     }
 
     return stream_id;
 }
 
-void Http3ClientPollOperationPriv::registerStream(int64_t stream_id,
+bool Http3ClientPollOperationPriv::hasBufferedResponseEndLocked(const std::string& sid) const {
+    auto pr_it = pending_responses.find(sid);
+    if (pr_it == pending_responses.end()) {
+        return false;
+    }
+    for (const QoreHashNode* h : pr_it->second) {
+        if (h && h->getKeyValue("end_stream").getAsBool()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+AbstractAsyncAction* Http3ClientPollOperationPriv::registerStream(int64_t stream_id,
         AbstractAsyncAction* action, bool& need_cancel, ExceptionSink* xsink) {
 #ifdef DEBUG
-    // a test holds the thread here, with the I/O thread woken, so that the response arrives before the registration
-    if (qore_dbg_http_hold_armed(QoreDbgHttpHoldPoint::Http3Register)) {
-        ExceptionSink wake_xsink;
-        ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(&wake_xsink), &wake_xsink);
-        if (ctl_obj) {
-            ReferenceHolder<AsyncIoControllerPriv> ctl_priv(static_cast<AsyncIoControllerPriv*>(
-                ctl_obj->getReferencedPrivateData(CID_ASYNCIOCONTROLLER, &wake_xsink)), &wake_xsink);
-            ReferenceHolder<QoreObject> sock(getReferencedSocket(), &wake_xsink);
-            if (ctl_priv && sock) {
-                ctl_priv->wakeSocketByObject(*sock, &wake_xsink);
-            }
-        }
-        wake_xsink.clear();
-        qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3Register);
-    }
+    // a test holds the thread here, with the I/O thread woken, so that the response arrives before the registration;
+    // reached by every caller: submitRequest() and the registerStreamWith*() methods (qore#8513)
+    dbgHoldBeforeRegister();
 #endif
+    // Build sid before taking stream_lock so std::bad_alloc leaves no partial state
     std::string sid = std::to_string(stream_id);
     need_cancel = false;
 
     // the stream credit of a streaming response is granted as the action's consumer takes the data (issue #5820);
     // installed before the action can receive anything
     if (action->isStreaming() && sock_obj) {
-        qore_socket_object_private(sock_obj).installQuicStreamConsumeHook(
-            session_id.load(std::memory_order_acquire), stream_id, action);
+        qore_socket_object_private(sock_obj).installQuicStreamConsumeHook(session_id.load(std::memory_order_acquire), stream_id, action);
     }
 
-    bool dispatched_end = false;
-#ifdef DEBUG
-    bool dispatched_any = false;
-#endif
+    // Swapped out under stream_lock if connection died; deref'd after stream_lock is released
+    std::deque<QoreHashNode*> dead_responses;
+    AbstractAsyncAction* dispatch_action = nullptr;
+    {
+        AutoLocker al(stream_lock);
 
-    // RAII owner for a batch of QoreHashNode* taken from pending_responses[sid],
-    // ensuring exception-safe cleanup of any entry not transferred to action->execute()
-    struct OwningHashBatch {
-        std::vector<QoreHashNode*> items;
-        ExceptionSink* xsink;
-
-        explicit OwningHashBatch(ExceptionSink* xs) : xsink(xs) {}
-        ~OwningHashBatch() {
-            for (auto* h : items) {
-                if (h) {
-                    h->deref(xsink);
-                }
+        H3State cur_state = h3_state.load(std::memory_order_acquire);
+        // a connection that died after the whole response of the request arrived (its end is buffered) still delivers the
+        // response: a server can answer a request and close the connection before the request's action is registered,
+        // as a server that stops accepting does once the request is answered (qore#8180)
+        if (cur_state != H3State::READING && cur_state != H3State::WAIT_READ && !hasBufferedResponseEndLocked(sid)) {
+            pending_stream_ids.erase(sid);
+            auto pr_it = pending_responses.find(sid);
+            if (pr_it != pending_responses.end()) {
+                dead_responses.swap(pr_it->second);
+                pending_responses.erase(pr_it);
             }
-        }
-        OwningHashBatch(const OwningHashBatch&) = delete;
-        OwningHashBatch& operator=(const OwningHashBatch&) = delete;
-    };
+            pending_header_events.erase(sid);
+            need_cancel = true;
+        } else {
+            auto pr_it = pending_responses.find(sid);
+            bool has_buffered = (pr_it != pending_responses.end() && !pr_it->second.empty());
 
-    // Drain any buffered responses while keeping sid in pending_stream_ids (NOT in stream_actions), so that
-    // concurrent outputs arriving on the I/O thread (including a stream reset) are queued into pending_responses[sid]
-    // behind the batch we are dispatching rather than overtaking it or releasing action while we still hold it
-    // (qore#8513).  Only once pending_responses[sid] is empty under stream_lock do we publish action to
-    // stream_actions (or finalize it if end_stream was already dispatched).
-    while (true) {
-        OwningHashBatch batch(xsink);
-        AbstractAsyncAction* old_completed_action = nullptr;
-        bool release_action_after_lock = false;
-        bool done = false;
-        {
-            AutoLocker al(stream_lock);
-
-            // a header that arrived before the registration (or during buffered drain) is reported now, under
-            // stream_lock, before any response is dispatched to action
-            reportPendingHeaderEventsLocked(sid, action);
-
-            if (dispatched_end) {
-                auto pr_it = pending_responses.find(sid);
-                if (pr_it != pending_responses.end()) {
-                    batch.items = std::move(pr_it->second);
-                    pending_responses.erase(pr_it);
-                }
-                pending_stream_ids.erase(sid);
-                pending_header_events.erase(sid);
-
-                ChannelAction* ch_action = dynamic_cast<ChannelAction*>(action);
-                if (ch_action && ch_action->isSseInstallEligible()) {
-                    auto completed_it = completed_channel_actions.find(sid);
-                    if (completed_it != completed_channel_actions.end()) {
-                        old_completed_action = completed_it->second;
-                    }
-                    completed_channel_actions[sid] = ch_action;
-                } else {
-                    release_action_after_lock = true;
-                }
-                done = true;
-            } else {
-                H3State cur_state = h3_state.load(std::memory_order_acquire);
-                if (cur_state != H3State::READING && cur_state != H3State::WAIT_READ) {
-                    // Connection died — clean up any buffered responses
-                    pending_stream_ids.erase(sid);
-                    auto pr_it = pending_responses.find(sid);
-                    if (pr_it != pending_responses.end()) {
-                        batch.items = std::move(pr_it->second);
-                        pending_responses.erase(pr_it);
-                    }
-                    pending_header_events.erase(sid);
-                    need_cancel = true;
-                    done = true;
-                } else {
-                    auto pr_it = pending_responses.find(sid);
-                    if (pr_it != pending_responses.end() && !pr_it->second.empty()) {
-                        batch.items = std::move(pr_it->second);
-                        pending_responses.erase(pr_it);
+            // Strong exception safety under stream_lock (qore#8220): perform all potentially-throwing
+            // map insertions before mutating active_stream_count, pending_responses, or refcounts,
+            // and roll back stream_actions if buffered_dispatch.emplace throws std::bad_alloc.
+            // Register completion action — TAKE OWNERSHIP of the action's existing refcount (1).
+            auto [sa_it, sa_inserted] = stream_actions.emplace(sid, action);
+            AbstractAsyncAction* prev_action = nullptr;
+            if (!sa_inserted) {
+                prev_action = sa_it->second;
+                sa_it->second = action;
+            }
+            if (has_buffered) {
+                try {
+                    auto [bd_it, bd_inserted] = buffered_dispatch.emplace(
+                        std::piecewise_construct, std::forward_as_tuple(sid), std::forward_as_tuple());
+                    // Both queues are std::deque<QoreHashNode*>: swap is noexcept (zero allocations)
+                    bd_it->second.queue.swap(pr_it->second);
+                } catch (...) {
+                    if (sa_inserted) {
+                        stream_actions.erase(sa_it);
                     } else {
-                        if (pr_it != pending_responses.end()) {
-                            pending_responses.erase(pr_it);
-                        }
-                        pending_stream_ids.erase(sid);
-                        // Register completion action — TAKE OWNERSHIP of the action's existing
-                        // refcount (the caller created it with refcount 1 and is transferring
-                        // that ref here).
-                        stream_actions[sid] = action;
-                        ++active_stream_count;
-                        done = true;
+                        sa_it->second = prev_action;
                     }
+                    throw;
                 }
+                pending_responses.erase(pr_it);
+                // Take the drain owner's strong reference atomically under stream_lock so the action
+                // cannot be freed before dispatchBufferedResponses() runs (qore#8220)
+                action->ref();
+                dispatch_action = action;
             }
-        }
+            pending_stream_ids.erase(sid);
+            ++active_stream_count;
 
-        if (old_completed_action) {
-            old_completed_action->deref(xsink);
-        }
-
-        if (done) {
-            if (release_action_after_lock) {
-                action->deref(xsink);
-            }
-#ifdef DEBUG
-            if (dispatched_end) {
-                // reports that the dispatch of the end of the response is done with the request's action, as in
-                // handleReading(): the end of a response that arrived before its request was registered is dispatched
-                // here, by the thread that registered the request
-                qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndDispatched, *self);
-            }
-#endif
-            return;
-        }
-
-#ifdef DEBUG
-        // a test holds the registering thread here after taking a buffered batch and releasing stream_lock,
-        // so the I/O thread can receive a stream reset concurrently (qore#8513)
-        if (!dispatched_any) {
-            qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3BufferedDispatch);
-        }
-        dispatched_any = true;
-#endif
-
-        for (size_t i = 0; i < batch.items.size(); ++i) {
-            QoreHashNode* resp = batch.items[i];
-            if (!resp) {
-                continue;
-            }
-            if (dispatched_end) {
-                batch.items[i] = nullptr;
-                resp->deref(xsink);
-                continue;
-            }
-            bool is_end = resp->getKeyValue("end_stream").getAsBool();
-
-            // note: these values can be held in inline short string storage, which has no
-            // QoreStringNode, so the data helper must be used to read the bytes
-            QoreStringDataHelper err_str(resp->getKeyValue("err"));
-            QoreStringDataHelper desc_str(resp->getKeyValue("desc"));
-            if (err_str) {
-                std::string err_copy = err_str.c_str();
-                std::string desc_copy = desc_str ? desc_str.c_str() : "";
-                h3_dispatch_error(action, resp, err_copy.c_str(), desc_copy.c_str(), xsink);
-                batch.items[i] = nullptr;
-                resp->deref(xsink);
-            } else {
-                // Transfer batch.items[i]'s owning reference to action->execute()
-                batch.items[i] = nullptr;
-                action->execute(resp, xsink);
-            }
-            if (is_end) {
-                if (action->isStreaming()) {
-#ifdef DEBUG
-                    // the end of the stream is queued for its reader and the channel is not closed yet (qore#8145)
-                    qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndClose, *self);
-#endif
-                    action->complete(xsink);
-                } else {
-                    // the request is complete, so nothing sends on the stream any more; see handleReading()
-                    releaseStream(stream_id);
-                }
-                dispatched_end = true;
-            }
+            // a header that arrived before the registration is reported now, under the lock, so before the I/O thread or
+            // this thread (dispatchBufferedResponses()) can dispatch the response, which completes the request
+            reportPendingHeaderEventsLocked(sid, action);
         }
     }
+
+    for (auto* h : dead_responses) {
+        if (h) {
+            h->deref(xsink);
+        }
+    }
+
+    return dispatch_action;
 }
 
 int Http3ClientPollOperationPriv::setStreamStreaming(int64_t stream_id,
@@ -1418,13 +1448,18 @@ bool Http3ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
 
     // the buffered responses and the actions are taken under stream_lock, and completed and released after it, as
     // completing or releasing an action can run code that uses this operation again
-    std::vector<QoreHashNode*> old_responses;
+    std::deque<QoreHashNode*> old_responses;
+    std::deque<QoreHashNode*> old_dispatch_responses;
     ChannelAction* old_completed_action = nullptr;
     AbstractAsyncAction* action = nullptr;
+    // the request's responses are being dispatched by an active owner (registering thread or I/O thread)
+    bool in_dispatch = false;
     {
         AutoLocker al(stream_lock);
         pending_stream_ids.erase(sid);
         pending_header_events.erase(sid);
+        auto bd = buffered_dispatch.find(sid);
+        in_dispatch = bd != buffered_dispatch.end();
 
         auto pr_it = pending_responses.find(sid);
         if (pr_it != pending_responses.end()) {
@@ -1446,14 +1481,41 @@ bool Http3ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
             if (stream_blocked_waiters > 0) {
                 stream_capacity_cond.signal();
             }
+            if (in_dispatch) {
+                // the active dispatch owner delivers the cancel's error instead of any undispatched
+                // responses, or after the one it is delivering now: the request's result is delivered
+                // once, by one thread, and the action keeps its registration ref until then (qore#8214, qore#8220)
+                assert(!bd->second.cancelled_action);
+                bd->second.cancelled_action = action;
+                old_dispatch_responses.swap(bd->second.queue);
+            }
         }
     }
 
-    // Clean up buffered responses
+    // Clean up buffered responses outside stream_lock; if a dropped buffered response ended the
+    // stream, release the stream's records as handleReading() does (qore#8214 review)
+    bool had_dropped_end = false;
     for (auto* h : old_responses) {
         if (h) {
+            if (!had_dropped_end && h->getKeyValue("end_stream").getAsBool()) {
+                had_dropped_end = true;
+            }
             h->deref(xsink);
         }
+    }
+    for (auto* h : old_dispatch_responses) {
+        if (h) {
+            if (!had_dropped_end && h->getKeyValue("end_stream").getAsBool()) {
+                had_dropped_end = true;
+            }
+            h->deref(xsink);
+        }
+    }
+    if (had_dropped_end) {
+        releaseStream(stream_id);
+    }
+    if (action && in_dispatch) {
+        return true;
     }
     if (!action) {
         if (old_completed_action) {
@@ -1463,8 +1525,8 @@ bool Http3ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
         // streamed request whose response ended before its body did; the stream is then reset by the caller, as
         // otherwise it stays open and takes one of the peer's streams for the life of the connection, until no new
         // stream can be opened on it (qore#7443)
-        int64_t sid = session_id.load(std::memory_order_acquire);
-        return sock_obj && sid && qore_socket_object_private(sock_obj).isQuicBidiStreamOpen(sid, stream_id);
+        int64_t sid64 = session_id.load(std::memory_order_acquire);
+        return sock_obj && sid64 && qore_socket_object_private(sock_obj).isQuicBidiStreamOpen(sid64, stream_id);
     }
 
     // Notify the action of cancellation, then release
@@ -1473,13 +1535,8 @@ bool Http3ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
     return true;
 }
 
-bool Http3ClientPollOperationPriv::completeStream(int64_t stream_id, ExceptionSink* xsink) {
-    std::string sid = std::to_string(stream_id);
-
-    // the action whose reference is dropped is released after stream_lock (declared before the lock, it is destroyed
-    // after it), as releasing an action can run code that uses this operation again
-    ReferenceHolder<AbstractAsyncAction> released_action(xsink);
-    AutoLocker al(stream_lock);
+bool Http3ClientPollOperationPriv::completeStreamLocked(const std::string& sid,
+        ReferenceHolder<AbstractAsyncAction>& released_action) {
     pending_stream_ids.erase(sid);
     pending_header_events.erase(sid);
 
@@ -1490,11 +1547,12 @@ bool Http3ClientPollOperationPriv::completeStream(int64_t stream_id, ExceptionSi
 
     ChannelAction* ch_action = dynamic_cast<ChannelAction*>(it->second);
     if (ch_action && ch_action->isSseInstallEligible()) {
-        auto completed_it = completed_channel_actions.find(sid);
-        if (completed_it != completed_channel_actions.end()) {
+        // emplace before erasing stream_actions so std::bad_alloc leaves stream_actions intact
+        auto [completed_it, inserted] = completed_channel_actions.emplace(sid, ch_action);
+        if (!inserted) {
             released_action = completed_it->second;
+            completed_it->second = ch_action;
         }
-        completed_channel_actions[sid] = ch_action;
     } else {
         released_action = it->second;
     }
@@ -1508,6 +1566,321 @@ bool Http3ClientPollOperationPriv::completeStream(int64_t stream_id, ExceptionSi
         stream_capacity_cond.signal();
     }
     return true;
+}
+
+bool Http3ClientPollOperationPriv::completeStream(int64_t stream_id, ExceptionSink* xsink) {
+    std::string sid = std::to_string(stream_id);
+
+    // the action whose reference is dropped is released after stream_lock (declared before the lock, it is destroyed
+    // after it), as releasing an action can run code that uses this operation again
+    ReferenceHolder<AbstractAsyncAction> released_action(xsink);
+    AutoLocker al(stream_lock);
+    return completeStreamLocked(sid, released_action);
+}
+
+void Http3ClientPollOperationPriv::cleanupDispatchOnException(int64_t stream_id, const std::string& sid) {
+    // A callback raised an exception (*xsink set): stop delivering further chunks and perform
+    // exactly-once cleanup (erase buffered_dispatch[sid], remove from stream_actions, drop queued
+    // responses and action refs outside stream_lock with a clean ExceptionSink, release stream).
+    std::deque<QoreHashNode*> dropped_responses;
+    AbstractAsyncAction* released_action = nullptr;
+    AbstractAsyncAction* cancelled_action = nullptr;
+    {
+        AutoLocker al(stream_lock);
+        auto bd = buffered_dispatch.find(sid);
+        if (bd != buffered_dispatch.end()) {
+            dropped_responses.swap(bd->second.queue);
+            cancelled_action = bd->second.cancelled_action;
+            buffered_dispatch.erase(bd);
+        }
+        auto it = stream_actions.find(sid);
+        if (it != stream_actions.end()) {
+            released_action = it->second;
+            stream_actions.erase(it);
+            if (active_stream_count > 0) {
+                --active_stream_count;
+            }
+            if (stream_blocked_waiters > 0) {
+                stream_capacity_cond.signal();
+            }
+        }
+    }
+
+    ExceptionSink clean_xsink;
+    for (auto* h : dropped_responses) {
+        if (h) {
+            h->deref(&clean_xsink);
+        }
+    }
+    if (released_action) {
+        released_action->deref(&clean_xsink);
+    }
+    if (cancelled_action) {
+        cancelled_action->deref(&clean_xsink);
+    }
+    clean_xsink.clear();
+    // Wake any registered stream listener (removes from notify_streams and queues in data_ready_streams)
+    wakeFailedStreamListeners({stream_id});
+    releaseStream(stream_id);
+}
+
+void Http3ClientPollOperationPriv::endIoPartialDispatch(int64_t stream_id, AbstractAsyncAction* action,
+        ExceptionSink* xsink) {
+    std::string sid = std::to_string(stream_id);
+    // Always hand back active dispatch ownership (never silently drop stream_actions on a callback
+    // exception): if the stream is still open it stays registered for subsequent responses/cancel/close;
+    // if cancelled or closed during execute(), deliver the deferred terminal error once.
+    AbstractAsyncAction* failed = nullptr;
+    AbstractAsyncAction* cancelled = nullptr;
+    {
+        AutoLocker al(stream_lock);
+        auto bd = buffered_dispatch.find(sid);
+        if (bd != buffered_dispatch.end()) {
+            assert(bd->second.queue.empty());
+            cancelled = bd->second.cancelled_action;
+            buffered_dispatch.erase(bd);
+        }
+        if (cancelled) {
+            assert(cancelled == action);
+        } else if (h3_state.load(std::memory_order_acquire) == H3State::CLOSED) {
+            auto it = stream_actions.find(sid);
+            if (it != stream_actions.end() && it->second == action) {
+                failed = it->second;
+                stream_actions.erase(it);
+                if (active_stream_count > 0) {
+                    --active_stream_count;
+                }
+                if (stream_blocked_waiters > 0) {
+                    stream_capacity_cond.signal();
+                }
+            }
+        }
+    }
+    if (cancelled) {
+        ExceptionSink err_xsink;
+        cancelled->executeError("HTTP3-CANCELLED", "request cancelled", *xsink ? &err_xsink : xsink);
+        ExceptionSink clean_xsink;
+        cancelled->deref(&clean_xsink);
+        clean_xsink.clear();
+        if (err_xsink) {
+            xsink->assimilate(err_xsink);
+        }
+        return;
+    }
+    if (!failed) {
+        return;
+    }
+    std::string err;
+    std::string desc;
+    if (!getStoredError(err, desc)) {
+        err = "HTTP3-CONNECTION-CLOSED";
+        desc = "connection closed before the response was received";
+    }
+    ExceptionSink err_xsink;
+    failed->executeError(err.c_str(), desc.c_str(), *xsink ? &err_xsink : xsink);
+    ExceptionSink clean_xsink;
+    failed->deref(&clean_xsink);
+    clean_xsink.clear();
+    if (err_xsink) {
+        xsink->assimilate(err_xsink);
+    }
+    wakeFailedStreamListeners({stream_id});
+}
+
+void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
+        AbstractAsyncAction* action, ExceptionSink* xsink) {
+    if (!action) {
+        return;
+    }
+
+    // Consumes the strong reference taken by registerStream() under stream_lock (qore#8220)
+    ReferenceHolder<AbstractAsyncAction> action_holder(action, xsink);
+
+#ifdef DEBUG
+    // a test holds the registering thread here, after registerStream() released stream_lock, so that a later
+    // response or a reset of the same stream can arrive on the I/O thread during buffered dispatch; the I/O thread
+    // queues it behind the buffered responses in buffered_dispatch (qore#8220, qore#8513)
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3BufferedDispatch, *self);
+#endif
+
+    std::string sid = std::to_string(stream_id);
+#ifdef DEBUG
+    bool dispatched_end = false;
+#endif
+
+    while (true) {
+        ReferenceHolder<QoreHashNode> resp(xsink);
+        ReferenceHolder<AbstractAsyncAction> released_action(xsink);
+        AbstractAsyncAction* cancelled_action = nullptr;
+        AbstractAsyncAction* failed_action = nullptr;
+        std::deque<QoreHashNode*> dropped_responses;
+        bool is_end = false;
+        bool done_draining = false;
+
+        {
+            AutoLocker al(stream_lock);
+            auto bd = buffered_dispatch.find(sid);
+            if (bd == buffered_dispatch.end()) {
+                done_draining = true;
+            } else if (bd->second.cancelled_action) {
+                // Cancelled during dispatch (qore#8214): take the cancelled action and any leftover
+                // queued responses, erase buffered_dispatch[sid], and deliver HTTP3-CANCELLED outside
+                // stream_lock.
+                cancelled_action = bd->second.cancelled_action;
+                dropped_responses.swap(bd->second.queue);
+                buffered_dispatch.erase(bd);
+                done_draining = true;
+            } else if (bd->second.queue.empty()) {
+                // All buffered and concurrently-arrived responses have been drained; atomically hand
+                // future responses back to the I/O thread.  If the connection closed during the
+                // dispatch, deliver the close's error now after the partial responses (qore#8200).
+                buffered_dispatch.erase(bd);
+                if (h3_state.load(std::memory_order_acquire) == H3State::CLOSED) {
+                    auto it = stream_actions.find(sid);
+                    if (it != stream_actions.end() && it->second == action) {
+                        failed_action = it->second;
+                        stream_actions.erase(it);
+                        if (active_stream_count > 0) {
+                            --active_stream_count;
+                        }
+                        if (stream_blocked_waiters > 0) {
+                            stream_capacity_cond.signal();
+                        }
+                    }
+                }
+                done_draining = true;
+            } else {
+                resp = bd->second.queue.front();
+                bd->second.queue.pop_front();
+                is_end = resp->getKeyValue("end_stream").getAsBool();
+                if (is_end) {
+                    // Atomically finalize stream ownership before releasing stream_lock: remove from
+                    // stream_actions (or move to completed_channel_actions) and erase buffered_dispatch[sid]
+                    // so no concurrent cancel/close can deliver a second terminal result (qore#8214, qore#8220).
+                    completeStreamLocked(sid, released_action);
+                    dropped_responses.swap(bd->second.queue);
+                    buffered_dispatch.erase(bd);
+                }
+            }
+        }
+
+        // Release any dropped responses and stream_actions ref outside stream_lock
+        bool had_dropped_end = false;
+        for (auto* h : dropped_responses) {
+            if (h) {
+                if (!had_dropped_end && h->getKeyValue("end_stream").getAsBool()) {
+                    had_dropped_end = true;
+                }
+                h->deref(xsink);
+            }
+        }
+        if (had_dropped_end) {
+            releaseStream(stream_id);
+        }
+        released_action = nullptr;
+
+        if (done_draining) {
+            if (cancelled_action) {
+                assert(cancelled_action == action);
+                cancelled_action->executeError("HTTP3-CANCELLED", "request cancelled", xsink);
+                if (*xsink) {
+                    ExceptionSink clean_xsink;
+                    cancelled_action->deref(&clean_xsink);
+                    clean_xsink.clear();
+                } else {
+                    cancelled_action->deref(xsink);
+                }
+            } else if (failed_action) {
+                std::string err;
+                std::string desc;
+                if (!getStoredError(err, desc)) {
+                    err = "HTTP3-CONNECTION-CLOSED";
+                    desc = "connection closed before the response was received";
+                }
+                failed_action->executeError(err.c_str(), desc.c_str(), xsink);
+                if (*xsink) {
+                    ExceptionSink clean_xsink;
+                    failed_action->deref(&clean_xsink);
+                    clean_xsink.clear();
+                } else {
+                    failed_action->deref(xsink);
+                }
+                wakeFailedStreamListeners({stream_id});
+            }
+            break;
+        }
+
+        // Dispatch this response outside stream_lock
+        // note: these values can be held in inline short string storage, which has no
+        // QoreStringNode, so the data helper must be used to read the bytes
+        QoreStringDataHelper err_str(resp->getKeyValue("err"));
+        QoreStringDataHelper desc_str(resp->getKeyValue("desc"));
+        if (err_str) {
+            std::string err_copy = err_str.c_str();
+            std::string desc_copy = desc_str ? desc_str.c_str() : "";
+            h3_dispatch_error(action, *resp, err_copy.c_str(), desc_copy.c_str(), xsink);
+            resp = nullptr;
+        } else {
+            action->execute(resp.release(), xsink);
+        }
+
+        if (*xsink) {
+            // Callback raised an exception: on end_stream, still close streaming actions unconditionally so
+            // channel readers see CHANNEL-CLOSED; otherwise stop delivering further chunks and perform
+            // exactly-once cleanup while preserving *xsink.
+            if (is_end) {
+                if (action->isStreaming()) {
+                    ExceptionSink complete_xsink;
+                    action->complete(&complete_xsink);
+                    xsink->assimilate(complete_xsink);
+                }
+                releaseStream(stream_id);
+#ifdef DEBUG
+                dispatched_end = true;
+#endif
+            } else {
+                cleanupDispatchOnException(stream_id, sid);
+            }
+            break;
+        }
+
+        if (is_end) {
+            if (action->isStreaming()) {
+#ifdef DEBUG
+                // the end of the stream is queued for its reader and the channel is not closed yet (qore#8145)
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndClose, *self);
+#endif
+                action->complete(xsink);
+                if (*xsink) {
+                    releaseStream(stream_id);
+                }
+            } else {
+                // the request is complete, so nothing sends on the stream any more; see handleReading()
+                releaseStream(stream_id);
+            }
+#ifdef DEBUG
+            dispatched_end = true;
+#endif
+            break;
+        }
+    }
+
+    if (*xsink) {
+        ExceptionSink clean_xsink;
+        action_holder.release()->deref(&clean_xsink);
+        clean_xsink.clear();
+    } else {
+        action_holder = nullptr;
+    }
+
+#ifdef DEBUG
+    if (dispatched_end) {
+        // reports that the dispatch of the end of the response is done with the request's action, as in
+        // handleReading(): the end of a response that arrived before its request was registered is dispatched here,
+        // by the thread that registered the request
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndDispatched, *self);
+    }
+#endif
 }
 
 void Http3ClientPollOperationPriv::waitStreamCapacity(int64_t timeout_ms) {
@@ -2393,12 +2766,17 @@ nothing Http3ClientPollOperationBase::setStreamStreaming(int stream_id) [flags=N
     QoreObject* promise_obj = const_cast<QoreObject*>(
         get_param_value(args, 1).get<const QoreObject>());
     ReferenceHolder<PromiseAction> action(new PromiseAction(*promise, promise_obj), xsink);
-    // Ownership contract: priv->registerStream takes the caller's refcount
-    // whenever !need_cancel (draining any buffered responses in FIFO order
-    // before publishing action to stream_actions).
-    priv->registerStream(stream_id, *action, need_cancel, xsink);
-    if (!need_cancel) {
+    // Ownership contract: priv->registerStream TAKES the caller's refcount
+    // on success (matches Http2ClientPollOperationPriv::submitRequest
+    // semantics).  If buffered responses exist, registerStream() also takes a
+    // second strong reference under stream_lock and returns it for
+    // dispatchBufferedResponses() to consume (qore#8220).
+    AbstractAsyncAction* dispatch_action = priv->registerStream(stream_id, *action, need_cancel, xsink);
+    if (!need_cancel && !*xsink) {
         action.release();
+    }
+    if (dispatch_action) {
+        priv->dispatchBufferedResponses(stream_id, dispatch_action, xsink);
     }
 
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
@@ -2435,11 +2813,14 @@ nothing Http3ClientPollOperationBase::setStreamStreaming(int stream_id) [flags=N
     if (!action) {
         return QoreValue();
     }
-    // Ownership: priv->registerStream takes the ref whenever !need_cancel; see
-    // registerStreamWithPromise for the rationale.
-    priv->registerStream(stream_id, *action, need_cancel, xsink);
-    if (!need_cancel) {
+    // Ownership: priv->registerStream takes the ref on success and returns a
+    // strong dispatch ref if buffered responses exist (qore#8220).
+    AbstractAsyncAction* dispatch_action = priv->registerStream(stream_id, *action, need_cancel, xsink);
+    if (!need_cancel && !*xsink) {
         action.release();
+    }
+    if (dispatch_action) {
+        priv->dispatchBufferedResponses(stream_id, dispatch_action, xsink);
     }
 
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
@@ -2494,11 +2875,14 @@ nothing Http3ClientPollOperationBase::setStreamStreaming(int stream_id) [flags=N
         clean_xsink.clear();
         return QoreValue();
     }
-    // Ownership: priv->registerStream takes the ref whenever !need_cancel; see
-    // registerStreamWithPromise for the rationale.
-    priv->registerStream(stream_id, *action, need_cancel, xsink);
-    if (!need_cancel) {
+    // Ownership: priv->registerStream takes the ref on success and returns a
+    // strong dispatch ref if buffered responses exist (qore#8220).
+    AbstractAsyncAction* dispatch_action = priv->registerStream(stream_id, *action, need_cancel, xsink);
+    if (!need_cancel && !*xsink) {
         action.release();
+    }
+    if (dispatch_action) {
+        priv->dispatchBufferedResponses(stream_id, dispatch_action, xsink);
     }
 
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
@@ -2540,14 +2924,22 @@ nothing Http3ClientPollOperationBase::setStreamStreaming(int stream_id) [flags=N
         clean_xsink.clear();
         return QoreValue();
     }
-    // Ownership: priv->registerStream takes the ref whenever !need_cancel; see
-    // registerStreamWithPromise for the rationale.
-    priv->registerStream(stream_id, *action, need_cancel, xsink);
+    // Ownership: priv->registerStream takes the ref on success and returns a
+    // strong dispatch ref if buffered responses exist (qore#8220).
+    AbstractAsyncAction* dispatch_action = priv->registerStream(stream_id, *action, need_cancel, xsink);
+    if (*xsink) {
+        if (dispatch_action) {
+            ExceptionSink clean_xsink;
+            dispatch_action->deref(&clean_xsink);
+            clean_xsink.clear();
+        }
+        return QoreValue();
+    }
     if (!need_cancel) {
         action.release();
     }
-    if (*xsink) {
-        return QoreValue();
+    if (dispatch_action) {
+        priv->dispatchBufferedResponses(stream_id, dispatch_action, xsink);
     }
 
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);

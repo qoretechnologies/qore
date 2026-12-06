@@ -30,7 +30,8 @@
 
     @since ml 1.0
 */
-qclass VarianceThreshold [arg=QoreVarianceThreshold* vt; ns=Qore::ML; vparent=AbstractMLTransformer];
+qclass VarianceThreshold [arg=QoreVarianceThreshold* vt; ns=Qore::ML; vparent=AbstractMLTransformer;
+    flags=noQoreValues];
 
 //! Creates a VarianceThreshold selector
 /** @param options optional hash with:

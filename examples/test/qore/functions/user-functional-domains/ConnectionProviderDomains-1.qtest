@@ -1,0 +1,25 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes of its own binary started without an execution mode, whose Programs set their own execution modes, as a module that a Program has loaded is not loaded again for the next one
+# test-platform: macos - module loading and AOT module images of library modules loaded by restricted Programs, and the sandbox file-system policy of their clients
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%include ConnectionProviderDomains.qc
+
+%exec-class ConnectionProviderDomainsPart1
+
+#! runs part 1 of 2 of the cases of ConnectionProviderDomainsBase: ConnectionProvider from its source (qore#6954)
+class ConnectionProviderDomainsPart1 inherits ConnectionProviderDomainsBase {
+    constructor() : ConnectionProviderDomainsBase("ConnectionProviderDomainsPart1", 1) {
+    }
+}

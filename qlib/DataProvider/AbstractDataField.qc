@@ -420,7 +420,13 @@ public class AbstractDataField inherits Qore::Serializable {
             }
             return;
         }
-        shared_object = True;
+        # a field that a process-wide registration accepted before it was frozen (with the graph of another value) is
+        # frozen in an update scope, as its reader can be restricted (qore#7882)
+        if (SandboxManager::isRegisteredObject(self)) {
+            SandboxManager::updateSharedObject(self, sub () { shared_object = True; });
+        } else {
+            shared_object = True;
+        }
         # marked before its type, so that a type that holds the field is not frozen again through it; a field frozen
         # where it could not be marked is marked, with its type, when code that may share objects freezes it again
         # (qore#7735)

@@ -578,9 +578,11 @@ class SampleOracle:
         self.obj = obj
 
     def demangle(self, names):
+        # the ELF names have no platform underscore: -n keeps a c++filt that strips one by default from leaving them
+        # mangled
         names = [n for n in names if n not in self.demangled]
         if names:
-            out = subprocess.run(["c++filt"] + names, stdout=subprocess.PIPE, universal_newlines=True,
+            out = subprocess.run(["c++filt", "-n"] + names, stdout=subprocess.PIPE, universal_newlines=True,
                 check=True).stdout
             for n, d in zip(names, out.splitlines()):
                 self.demangled[n] = d.replace("(anonymous namespace)", "{anonymous}")

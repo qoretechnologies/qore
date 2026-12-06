@@ -34,6 +34,13 @@
     (HttpWebSocketPollOperation, also with a done callback set after its end) and the HttpServer submitter for the
     end of a multiplexed WebSocket stream.  Each
     releases the work in its worker, inside its active count, and still runs it, once, when the pool is stopped.
+
+    qore#7989: the after_send callback of a response, and what it captures, is released in the handler-pool task that
+    calls it, inside its active count, also when the connection's information, the result, the deferral of the result
+    or the watch of a multiplexed response's transmission still holds it: for an HTTP/1.1 response of the handler
+    pool, of an inline request, of a prepared request and of a deferred one, for an HTTP/2 and an HTTP/3 response, for
+    the after_send callback of an HttpServer handler's response on each protocol, and for an HTTP/1.1 response whose
+    send the stop of the controller ends, which is reported as not sent.
 */
 
 %modern
@@ -43,6 +50,7 @@
 %requires QUnit
 %requires HttpServerAsyncIo
 %requires HttpServer
+%requires HttpClientIo
 %requires AsyncSocketIo
 
 %exec-class HandlerPoolWorkItemReleaseTest
@@ -125,6 +133,10 @@ class ReleaseProbe {
 */
 class HoldingController inherits HttpAsyncSocketIoController {
     public {
+        #! if True, only the submission made after \c armed was set is held (qore#7989)
+        bool hold_armed_only = False;
+        #! set for the next submission to be held, with \c hold_armed_only
+        *bool armed;
         #! the active count of the handler pool
         *Counter active;
         #! decremented by the body when it runs
@@ -165,9 +177,13 @@ class HoldingController inherits HttpAsyncSocketIoController {
         # the pool's active count (Priv::HttpHandlerPool::active)
         auto p = pool;
         active = p.active;
+        # the submissions before the one that is armed (the dispatch of the request) are not held
+        bool hold = !hold_armed_only || (remove armed ?? False);
         HttpAsyncSocketIoController::submitHandlerTask(pool, remove task, cancel_data);
-        assertWait(body_ran, "the body has run");
-        assertWait(active, "the worker has ended its task");
+        if (hold) {
+            assertWait(body_ran, "the body has run");
+            assertWait(active, "the worker has ended its task");
+        }
     }
 
     private static assertWait(Counter c, string what) {
@@ -177,11 +193,210 @@ class HoldingController inherits HttpAsyncSocketIoController {
     }
 }
 
+#! A target whose response has an after_send callback with a probe (qore#7989)
+/** The report of the response's transmission result is the submission that the controller holds: the target arms it
+    when it makes the response
+*/
+class AfterSendTarget inherits TestTarget {
+    public {
+        #! the size of the body of a response that the client does not read
+        const LargeSize = 32 * 1024 * 1024;
+
+        #! the transmission results reported to the callback
+        Queue sent();
+    }
+
+    private {
+        HoldingController ctl;
+        Queue q;
+        #! the path of the response: "h1", "inline", "prepared", "deferred", "h1-stop", "h2" or "h3"
+        string path;
+    }
+
+    constructor(HoldingController ctl, Queue q, string path) {
+        self.ctl = ctl;
+        self.q = q;
+        self.path = path;
+    }
+
+    #! returns an after_send callback whose only reference to its probe is its own
+    static code<nothing(bool)> getCallback(HoldingController ctl, Queue q, Queue sent) {
+        ReleaseProbe probe(ctl, q);
+        return sub (bool s) {
+            # the probe is part of the callback until the callback is released
+            ReleaseProbe p = probe;
+            sent.push(s);
+            ctl.bodyRan();
+        };
+    }
+
+    #! returns a response with an after_send callback, and arms the hold of the report of its result
+    private hash<HttpRequestResultInfo> getResult() {
+        ctl.armed = True;
+        return <HttpRequestResultInfo>{
+            "code": 200,
+            "body": path == "h1-stop" ? strmul("x", LargeSize) : "ok",
+            "hdr": {"Content-Type": "text/plain"},
+            "return_to_idle": True,
+            "after_send": AfterSendTarget::getCallback(ctl, q, sent),
+        };
+    }
+
+    *hash<HttpRequestResultInfo> tryInlineRequest(hash<HttpConnectionInfo> info) {
+        return path == "inline" ? getResult() : NOTHING;
+    }
+
+    *hash<HttpRequestResultInfo> prepareHttpRequest(hash<HttpConnectionInfo> info) {
+        switch (path) {
+            case "prepared":
+                return getResult();
+            case "deferred": {
+                # the result is handled when its delay has passed, by a timer of the controller
+                hash<HttpRequestResultInfo> result = getResult();
+                result.response_delay = 1ms;
+                return result;
+            }
+        }
+        return NOTHING;
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        if (path == "h2" || path == "h3") {
+            # the transmission of a multiplexed response is watched with the closure of the request
+            ctl.armed = True;
+            info.header_info.watch_response_send(AfterSendTarget::getCallback(ctl, q, sent));
+            return <HttpRequestResultInfo>{
+                "code": 200,
+                "body": "ok",
+                "hdr": {"Content-Type": "text/plain"},
+            };
+        }
+        return getResult();
+    }
+}
+
+#! A server whose async I/O controller is the test's (qore#7989)
+class HoldingServer inherits HttpServer::HttpServer {
+    constructor(HoldingController ctl) : HttpServer::HttpServer(<HttpServerOptionInfo>{}) {
+        # the server's own controller is replaced by the test's, which the test stops
+        asyncIo.stop();
+        asyncIo = ctl;
+    }
+
+    destructor() {
+        stop();
+        asyncIo = NOTHING;
+    }
+}
+
+#! A handler whose response has an after_send callback with a probe (HttpResponseInfo::after_send, qore#7989)
+class AfterSendHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the transmission results reported to the callback
+        Queue sent();
+    }
+
+    private {
+        HoldingController ctl;
+        Queue q;
+    }
+
+    constructor(HoldingController ctl, Queue q) {
+        self.ctl = ctl;
+        self.q = q;
+    }
+
+    #! returns an after_send callback whose only reference to its probe is its own
+    static code<nothing(hash<auto>, bool)> getCallback(HoldingController ctl, Queue q, Queue sent) {
+        ReleaseProbe probe(ctl, q);
+        return sub (hash<auto> cx, bool s) {
+            # the probe is part of the callback until the callback is released
+            ReleaseProbe p = probe;
+            sent.push(s);
+            ctl.bodyRan();
+        };
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        # the report of the response's transmission result is the submission that the controller holds
+        ctl.armed = True;
+        return <HttpResponseInfo>{
+            "code": 200,
+            "body": "ok",
+            "after_send": AfterSendHandler::getCallback(ctl, q, sent),
+        };
+    }
+}
+
+#! The HTTP listener that the QUIC listener of the HTTP/3 case is registered for
+class QuietListener inherits HttpServer::HttpListenerInterface {
+    log(string fmt, ...) {
+    }
+    logError(string fmt, ...) {
+    }
+    addUserThreadContext(hash<auto> uctx) {
+    }
+    auto removeUserThreadContext(*string k) {
+    }
+}
+
 #! A handler-pool body is released in its worker, inside the worker's active count (qore#7792)
 class HandlerPoolWorkItemReleaseTest inherits QUnit::Test {
     public {
         #! the paths of the submitters that run the work elsewhere when the pool does not take it (qore#7986)
         const Paths = ("api", "websocket", "websocket-completed", "server", "sse", "persistent");
+
+        #! the paths of the responses with an after_send callback (qore#7989)
+        const AfterSendPaths = ("h1", "inline", "prepared", "deferred", "h2", "h3", "server-h1", "server-h2",
+            "server-h3");
+
+        const CertPem = "-----BEGIN CERTIFICATE-----
+MIIDCTCCAfGgAwIBAgIUahuuRGDlubXWYmiPhjVeT66vtNYwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MDIyMjE5MjIwMVoXDTM2MDIy
+MDE5MjIwMVowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEAjZNfLFUyyo02MjZjouaR11FybkZNwDWBG/bhkpTVyj/x
+QKlwKf20LbGSCmMIYHaFnODMg6u6E6sfRJVk+ofwVHBN/Ug+mvoL1zlNJanMdXLH
+7oUsUILY6bVUDPm1ACZmFJsAc9jfHfkluJ6vfYG+DOJbyB0nsMfO9/fvrwndQPUQ
+k9eMq2VfDohni4ijk5BWD/P9UmrciZUNOaNISay469Le5ZrtfGt9An1+Ye3TckJC
+tTF4q7+V+GC88w5QtLd1AMQGf/1ax5cwqQv9SSFvhnwj9o3V3Wkz1dq4XA/9rSA1
+ecPHh/tJeGuvbD11Hyr9LTYjQ+DIel0DV0ZDHdc5vwIDAQABo1MwUTAdBgNVHQ4E
+FgQUYBBsVylVinbbAzTbUt0jRM6mJvwwHwYDVR0jBBgwFoAUYBBsVylVinbbAzTb
+Ut0jRM6mJvwwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAfIAE
+EPvLO+gOnm366xJabLr2Sw3hfmvCq/zSTlPcrB9jdBlOLpMmKcdGiOOCNmzg9+BX
+YNX+I6+MNOGp0j3afWlVwEjiMD66ydSMPEQw0FTzvpIjFN3fHo/MJzFbingRLrk8
+LCo94GmjMBYG+50M8MCKE6EzqfmoYT9fiMJcyJwwdptOWf0URNYKKrG1wRlX4+o8
+uNjQ3VwynI95fAw9WcR/ZtP0pkmCor/hKaYgVRsSGjD78Fu0Uuhm/pCAOuObpEHj
+5eoTlaWC3pZzGA67piqlEDOWiRi9Mo2CzG0t5fmQ83KB51ImauKdYB21whxjkZ+5
+BjwMC4hqSD+bzO2B+A==
+-----END CERTIFICATE-----";
+        const KeyPem = "-----BEGIN PRIVATE KEY-----
+MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQCNk18sVTLKjTYy
+NmOi5pHXUXJuRk3ANYEb9uGSlNXKP/FAqXAp/bQtsZIKYwhgdoWc4MyDq7oTqx9E
+lWT6h/BUcE39SD6a+gvXOU0lqcx1csfuhSxQgtjptVQM+bUAJmYUmwBz2N8d+SW4
+nq99gb4M4lvIHSewx8739++vCd1A9RCT14yrZV8OiGeLiKOTkFYP8/1SatyJlQ05
+o0hJrLjr0t7lmu18a30CfX5h7dNyQkK1MXirv5X4YLzzDlC0t3UAxAZ//VrHlzCp
+C/1JIW+GfCP2jdXdaTPV2rhcD/2tIDV5w8eH+0l4a69sPXUfKv0tNiND4Mh6XQNX
+RkMd1zm/AgMBAAECggEAATo1WYTgPK75DiS4PBR5UDS7DryvoN/LNOsGLUdQC9b+
+aEaacSrAvKKs9vJr2KuTtfahn0SbsjRKFZtL9aYRuHxZbhLfGWiF4MGflcOBQRq+
+eVFl6clwnaS+S/cq5rZD1/WODUhkisslqhI/cubvNwe2rvyduE510LgxYkLuIZ7a
++SCQz1XyPyhb8eVrWIZiprufjqXvDy01MC74l3ZYqaq1hr1oKi0ZDHI95Os7gtwQ
+4HQ3qdJsmYfbaf1223REp8gybnshsxkyjhKRU3nG7ZvgrRRMFkJvfHZ8VcS3cvsK
+ccKBJg7376+VDtc+RHUcBMyVZ881y4Rq2t6ssYVJVQKBgQDFq+N7ZGKOtQChSIXn
+ju/gP5WzSKJFaZhdkSggHi1K+PkuCZ1SXzKD3CPibreSUx9hzoZAAmTjzOfwhVZ7
+5HDqhrKfkWNeThAdXlglhNX5LVKhhmBsNGawANO8Pmq+pueWhK/76XgiGcOknyt6
+NH1ZE/QZpFeZB2binEhf6leYGwKBgQC3WgF2eaj2c4pugq13oZ9BHms5nsbYQgj8
+1H2C1wsgJNiz4tq6xFdvjiaw+r1OrCFrl9nz7npFc7uohtrRxXr7sq5nwMPO3QAP
+VxzyZ/TFP/FI70Avz6x+xX7HIlptpQ1mWacsdrvtoIG1c8veEJTyA4JgjoMhdDer
+JuPze+ZHLQKBgAzuLIhCzcul/W+Pberyx7A0mJdMtgiyWpwsRaKsNqxD0xD24gqk
+XYqQmOxT78Arnc7pEpEXVwArxDRQlJKwI87DluWnPgfKNXWmWT/DC7gsBc65Go+Z
+ceorc65JqvPjuRx4e4aQBCK+6rRXESICUvzDuGEBBhXljQ5fyMA1dRtnAoGAQSFH
+w74Ttvf0BK2G0SgoWglkLWOpXsiWSLlynDenTBPKppu+9vkn1gi41cU72eZrOL0I
+Pw5HgMRLtOGyeTGdLiuaqGBhLepzSv+22KT03dyI6U+TjWhH7gBZuIMLfEdVKzZN
+nA3RU+fgK4SmtotNXWrBtWrqScfuvm1iK+unMUECgYBrwc1rU/GI9tH4MWvBX99n
+pmFneeIUuXJajOsh7jUyTxcrHl+4kkgHDExuFMNPHfrIG8xCj43fjzxD/spz3xRS
++Ki3i3lYOFNhTUCREt5Xx23hkksK6j7SYlfY0IV2UruWt/UubpsfEqxC1Uk07NTo
+l50Xb2GWQesIt9k5jF5IOw==
+-----END PRIVATE KEY-----";
     }
 
     constructor() : Test("HandlerPoolWorkItemReleaseTest", "1.0") {
@@ -196,7 +411,175 @@ class HandlerPoolWorkItemReleaseTest inherits QUnit::Test {
             addTestCase(sprintf("%s: work that cannot be submitted still runs once", path), \failedPathTest(),
                 path);
         }
+        foreach string path in (AfterSendPaths) {
+            addTestCase(sprintf("after_send %s: the callback is released in its worker", path), \afterSendTest(),
+                path);
+        }
+        addTestCase("after_send: the callback of a response whose send the stop ends is called and released in its "
+            "worker", \afterSendStopTest());
         set_return_value(main());
+    }
+
+    #! the after_send callback of a response is released in the handler-pool task that calls it (qore#7989)
+    /** The report of the result is held until the task that calls the callback has ended: the callback is released in
+        the worker only if nothing else (the connection's information, the result, its deferral, the watch of a
+        multiplexed response) holds it then
+    */
+    afterSendTest(string path) {
+        AsyncSocketIoController aio();
+        HoldingController ctl(aio, {"max_handler_threads": 1});
+        ctl.hold_armed_only = True;
+        ctl.start();
+        on_exit ctl.stop();
+        Queue q();
+        # the transmission results reported to the callback
+        Queue sent;
+        # the connections, which stay open until the callback was released
+        list<object> conns = ();
+        on_exit {
+            # the clients first
+            while (conns) {
+                object o = pop conns;
+                if (o instanceof Socket) {
+                    cast<Socket>(o).close();
+                } else {
+                    delete o;
+                }
+            }
+        }
+
+        if (path =~ /^server-/) {
+            # the user's callback of HttpServer (HttpResponseInfo::after_send)
+            HoldingServer server(ctl);
+            on_exit delete server;
+            AfterSendHandler handler(ctl, q);
+            sent = handler.sent;
+            server.setDefaultHandler("after-send", handler);
+            hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+            if (path != "server-h1") {
+                opts += {
+                    "cert": new SSLCertificate(CertPem),
+                    "key": new SSLPrivateKey(KeyPem),
+                    "enable_h3": path == "server-h3",
+                };
+            }
+            int port = server.addListener(opts).port;
+            if (path == "server-h1") {
+                requestH1(port, \conns);
+            } else {
+                requestMultiplexed(port, path == "server-h3" ? "h3" : "h2", \conns);
+            }
+            checkAfterSendRelease(ctl, q, sent);
+            return;
+        }
+
+        AfterSendTarget target(ctl, q, path);
+        sent = target.sent;
+        switch (path) {
+            case "h2": {
+                Socket server();
+                server.bind("127.0.0.1:0");
+                server.listen();
+                push conns, server;
+                ctl.addListener(server, target, True, CertPem, KeyPem);
+                requestMultiplexed(server.getSocketInfo().port, "h2", \conns);
+                break;
+            }
+            case "h3": {
+                Socket server();
+                server.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+                push conns, server;
+                # the certificate of the QUIC sessions, as HttpServer::addQuicListener() sets it
+                server.setCertificate(CertPem);
+                server.setPrivateKey(KeyPem);
+                ctl.addQuicListener(server, target, CertPem, KeyPem, new QuietListener());
+                requestMultiplexed(server.getSocketInfo(False).port, "h3", \conns);
+                break;
+            }
+            default: {
+                Socket server();
+                server.bind("127.0.0.1:0");
+                server.listen();
+                push conns, server;
+                ctl.addListener(server, target);
+                requestH1(server.getSocketInfo().port, \conns);
+                break;
+            }
+        }
+        checkAfterSendRelease(ctl, q, sent);
+    }
+
+    #! checks that the callback was called once, with True, and released in its worker, inside its active count
+    private checkAfterSendRelease(HoldingController ctl, Queue q, Queue sent) {
+        # the result was reported: the callback was released, in the worker or in another thread
+        hash<auto> r = q.get(HangGuard);
+        assertEq(True, sent.get(HangGuard), "the response is reported as sent");
+        assertEq(0, sent.size(), "the callback is called once");
+        assertEq(0, q.size(), "the callback was released once");
+        assertEq(1, ctl.ran.size(), "the callback ran once");
+        assertNeq(gettid(), ctl.worker_tid, "the callback ran in a worker");
+        assertEq(ctl.worker_tid, r.tid, "the callback is released in its worker");
+        assertEq(1, r.active, "the callback is released before the worker drops its active count");
+    }
+
+    #! sends an HTTP/1.1 request to the given port and checks its response; the connection is kept in \a conns
+    private requestH1(int port, reference<list<object>> conns) {
+        Socket client();
+        push conns, client;
+        client.connect("127.0.0.1:" + port, HangGuard);
+        client.send("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assertEq(200, client.readHTTPHeader(HangGuard).status_code, "the response is received");
+    }
+
+    #! sends a request over HTTP/2 or HTTP/3 to the given port and checks its response; the client is kept in
+    #! \a conns
+    private requestMultiplexed(int port, string protocol, reference<list<object>> conns) {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+        push conns, mgr;
+        hash<auto> resp = mgr.request("https://127.0.0.1:" + port, "GET", "/");
+        assertEq(200, resp.status_code, "the response is received");
+    }
+
+    #! the after_send callback of a response whose send the stop of the controller ends is called with False and
+    #! released in its worker (qore#7989)
+    /** The client reads only the header of a response that is too large for the buffers of the connection, so its send
+        is still in progress when the controller stops
+    */
+    afterSendStopTest() {
+        AsyncSocketIoController aio();
+        HoldingController ctl(aio, {"max_handler_threads": 1});
+        ctl.hold_armed_only = True;
+        ctl.start();
+        on_exit ctl.stop();
+        Queue q();
+        AfterSendTarget target(ctl, q, "h1-stop");
+
+        Socket server();
+        server.bind("127.0.0.1:0");
+        server.listen();
+        on_exit server.close();
+        ctl.addListener(server, target);
+        Socket client();
+        client.connect("127.0.0.1:" + server.getSocketInfo().port, HangGuard);
+        on_exit client.close();
+        client.send("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assertEq(200, client.readHTTPHeader(HangGuard).status_code, "the response is being sent");
+
+        # the stop ends the send, and reports its result on the handler pool before the pool stops
+        ctl.stop();
+        assertEq(1, target.sent.size(), "the callback is called once");
+        assertEq(False, target.sent.get(), "the response is reported as not sent");
+        assertEq(1, q.size(), "the callback was released once");
+        hash<auto> r = q.get();
+        assertEq(1, ctl.ran.size(), "the callback ran once");
+        assertNeq(gettid(), ctl.worker_tid, "the callback ran in a worker");
+        assertEq(ctl.worker_tid, r.tid, "the callback is released in its worker");
+        assertEq(1, r.active, "the callback is released before the worker drops its active count");
     }
 
     #! returns a body whose only reference to its probe is its own

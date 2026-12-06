@@ -46,6 +46,7 @@
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/PollStateCloseHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
+#include "qore/intern/qore_url_authority.h"
 
 // Forward declarations for QPP type references
 extern QoreClass* QC_ABSTRACTHTTPPOLLCONNECTION;
@@ -464,10 +465,11 @@ QoreHashNode* Http1ClientPollOperationPriv::handleProxySslUpgrade(ExceptionSink*
 }
 
 void Http1ClientPollOperationPriv::startProxyConnect(ExceptionSink* xsink) {
-    // Build CONNECT request: "CONNECT host:port HTTP/1.1\r\nHost: host:port\r\n\r\n"
+    // Build CONNECT request: "CONNECT host:port HTTP/1.1\r\nHost: host:port\r\n\r\n"; an IPv6 address literal is
+    // given in brackets (RFC 9110 sections 7.2 and 9.3.6; qore#8645)
+    std::string authority = qore_url_authority(target_host, target_port);
     QoreStringNode* connect_req = new QoreStringNode();
-    connect_req->sprintf("CONNECT %s:%d HTTP/1.1\r\nHost: %s:%d\r\n",
-        target_host.c_str(), target_port, target_host.c_str(), target_port);
+    connect_req->sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n", authority.c_str(), authority.c_str());
     // the credentials for the proxy are sent to the proxy only
     if (!proxy_authorization.empty()) {
         connect_req->sprintf("Proxy-Authorization: %s\r\n", proxy_authorization.c_str());
@@ -3858,9 +3860,10 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
         }
         host_str = encoded_path.c_str();
     } else if (target_port == default_port) {
-        host_str = target_host;
+        // an IPv6 address literal is given in brackets (RFC 9110 section 7.2; qore#8645)
+        host_str = qore_url_host(target_host);
     } else {
-        host_str = target_host + ":" + std::to_string(target_port);
+        host_str = qore_url_authority(target_host, target_port);
     }
 
     bool has_host_header = false;

@@ -2945,8 +2945,8 @@ bool qore_test_thread_pool_wait_worker_start_failures(ThreadPool[ThreadPool] poo
 
 //! Test support (not documented as API): waits for the threads that wait for the stop of a thread pool
 /** In a debug build, the call waits until \a count threads that stop or delete a pool with a task cancel callback
-    (ThreadPool::setTaskCancelCallback()) wait for its own thread to run the cancel callbacks of its canceled tasks,
-    or until \a ms has passed (qore#7784)
+    (ThreadPool::setTaskCancelCallback()) or a task error callback (ThreadPool::setTaskErrorCallback()) wait for its
+    own thread to run the cancel callbacks of its canceled tasks, or until \a ms has passed (qore#7784, qore#8116)
 
     Waiting for the stops of a pool controls its threads: code that may not control threads (\c THREAD_CONTROL) cannot
     reference it

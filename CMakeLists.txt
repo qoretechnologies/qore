@@ -1710,7 +1710,7 @@ qore_check_funcs(
     access alarm atoll bzero chown clock_gettime doprnt epoll_pwait2 exp2 floor fork fsync getaddrinfo getegid geteuid
     getgid getgrgid_r getgrnam_r getgroups gethostbyaddr gethostbyname gethostname getifaddrs getnameinfo getppid
     getpwnam_r getpwuid_r getrlimit getsockopt gettimeofday getuid glob gmtime_r inet_ntop inet_pton isblank kill lchown
-    localtime_r link_ntoa lstat memmem memmove memrchr memset mkfifo mkfifo nanosleep poll ppoll posix_spawn
+    localtime_r link_ntoa lstat memmem memmove memrchr memset mkfifo mkfifo nanosleep pipe2 poll ppoll posix_spawn
     pthread_attr_getstack pthread_attr_getstacksize pthread_getcpuclockid
     pthread_get_name_np pthread_get_stacksize_np pthread_getname_np putenv random
     readlink realloc realpath regcomp round select setegid setegid setenv

@@ -338,7 +338,9 @@ public class QdrantVectorStore inherits QoreRagUtils::AbstractVectorStore {
     #! Builds a \c RestClientIo for the given config
     /** Honors \c options.restclient (passed through unchanged),
         \c options.restclient_options (forwarded to the constructor),
-        and \c url.
+        and \c url; a new client verifies the server's TLS certificate and host name unless
+        \c options.restclient_options opts out (see
+        @ref RestClient::rest_service_tls_options() "rest_service_tls_options()").
     */
     private:internal static RestClientIo::RestClientIo makeRestClient(hash<QoreRagUtils::VectorStoreConfig> config) {
         if (config.options.restclient) {
@@ -349,9 +351,11 @@ public class QdrantVectorStore inherits QoreRagUtils::AbstractVectorStore {
                 "QdrantVectorStore requires either 'url' or "
                 "'options.restclient' in VectorStoreConfig";
         }
-        hash<auto> opts = config.options.restclient_options ?? {};
+        # the caller's options may be narrowed (ex: hash<string, bool>), and the URL is added
+        hash<auto!> opts = config.options.restclient_options ?? {};
         opts.url = config.url;
-        return new RestClientIo::RestClientIo(opts);
+        # the server's TLS certificate and host name are verified unless restclient_options opts out
+        return new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));
     }
 
     #! Returns the points endpoint for the configured collection with an optional suffix
