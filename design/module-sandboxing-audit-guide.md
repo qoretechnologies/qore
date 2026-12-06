@@ -931,7 +931,8 @@ Further rules of the generic path:
     their own (`values_m`; the pattern's `m`), not with the lock that their setters hold while Qore code runs: a setter
     writes the internal member that holds a new value first (which marks the value if the object is registered), then
     changes the field with that lock held, calling no Qore code and releasing nothing with it held (displaced values
-    are released after it); in debug builds `Qore::Logger::dbg_logger_values_busy()` makes one refuse as busy, for
+    are released after it); a pattern has no internal member, as it holds plain data only (strings, numbers and hashes
+    of them), which needs no mark; in debug builds `Qore::Logger::dbg_logger_values_busy()` makes one refuse as busy, for
     the tests of the walks.  `File` does not refuse: its visitor reads the event argument with a small lock of its
     own (`qore_qf_private::event_m`), taken only briefly and never across I/O, not with the lock that a read holds
     while it blocks; it also gives the values that its event queue holds, which only the file reaches (qore#7848),

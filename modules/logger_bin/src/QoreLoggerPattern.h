@@ -3,7 +3,7 @@
 /*
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -114,7 +114,9 @@ protected:
     //! reads (qore#8061)
     /** Innermost: taken only to change or reference them; no Qore code runs, nothing is freed and no other lock is
         taken with it held.  format() formats the pattern that it references when it starts, so that code that it calls
-        (a resolveField() override) can set the pattern meanwhile
+        (a resolveField() override) can set the pattern meanwhile.  Unlike the other logger classes, setPattern() writes
+        no internal member and marks nothing: the pattern holds plain data only (strings, numbers and hashes of them),
+        which the registration walk needs no mark for
     */
     mutable QoreThreadLock m;
 

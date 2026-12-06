@@ -958,41 +958,46 @@ int sub decision_of(code c) {
         assertTrue(SandboxManager::isRegisteredObject(o), name);
     }
 
-    #! checks that host stores of \a o are made while the lock that the setters of \a o take is held, by another thread
-    #! and by the current one, and that the values that \a o holds (\a held) are marked (qore#8061)
-    /** The visitor of \a o waits only for the lock of the fields that it reads, which no thread holds while Qore code
-        runs
+    #! checks that a host store of the object that \a make returns is made while the lock that its setters take is
+    #! held, by another thread and by the thread that holds it, and that the store registers it (qore#8061)
+    /** \a make returns a hash with the object (\c o) and the objects that it holds (\c held); each store is made with
+        objects of its own, which are not registered before it, so that the walk reads the object with the lock held.
+        The visitor of the object waits only for the lock of the fields that it reads, which no thread holds while Qore
+        code runs; with the lock held by the thread of the store, a visitor that took or tried the lock of the setters
+        would deadlock or refuse the store.  The held objects are also held by internal members, through which the
+        walk marks them too: their marks show that the store completed the walk, not what the visitor read
     */
-    private loggerLockedCheck(string name, object o, list<object> held) {
-        HostHolder h();
-        h.v = 1;
-        set_app_registry(key("logger-locked-" + name), h);
-        HostHolder h2();
-        h2.v = 1;
-        set_app_registry(key("logger-locked-self-" + name), h2);
-        *hash<ExceptionInfo> err;
-        *hash<ExceptionInfo> err2;
-        call_function("Qore::Logger::dbg_logger_with_lock", o, sub () {
-            runInThread(sub () {
+    private loggerLockedCheck(string name, code make) {
+        foreach bool other in ((True, False)) {
+            hash<auto> t = make();
+            object o = t.o;
+            list<object> held = t.held;
+            string what = name + (other ? ": made by another thread" : ": made by the thread that holds the lock");
+            assertFalse(SandboxManager::isRegisteredObject(o), what + ": not registered before the store");
+            HostHolder h();
+            h.v = 1;
+            set_app_registry(key("logger-locked-" + (other ? "other-" : "self-") + name), h);
+            *hash<ExceptionInfo> err;
+            code store = sub () {
                 try {
                     h.v = o;
                 } catch (hash<ExceptionInfo> ex) {
                     err = ex;
                 }
+            };
+            call_function("Qore::Logger::dbg_logger_with_lock", o, sub () {
+                if (other) {
+                    runInThread(store);
+                } else {
+                    store();
+                }
             });
-            try {
-                h2.v = o;
-            } catch (hash<ExceptionInfo> ex) {
-                err2 = ex;
+            assertNothing(err, what);
+            assertTrue(h.v == o, what + ": stored");
+            assertTrue(SandboxManager::isRegisteredObject(o), what + ": registered");
+            foreach object v in (held) {
+                assertTrue(SandboxManager::isRegisteredObject(v), what + ": " + v.className() + " marked");
             }
-        });
-        assertNothing(err, name + ": made by another thread");
-        assertNothing(err2, name + ": made by the thread that holds the lock");
-        assertTrue(h.v == o, name + ": stored");
-        assertTrue(h2.v == o, name + ": stored by the thread that holds the lock");
-        assertTrue(SandboxManager::isRegisteredObject(o), name);
-        foreach object v in (held) {
-            assertTrue(SandboxManager::isRegisteredObject(v), name + ": " + v.className() + " marked");
         }
     }
 
@@ -1009,7 +1014,7 @@ int sub decision_of(code c) {
             "message"));
 
         # a logger with a parent and an appender, whose layout and queue are marked through it
-        {
+        loggerLockedCheck("Logger", hash<auto> sub () {
             Logger parent("locked-parent");
             LoggerLayoutPattern lp("%m");
             LoggerAppenderQueue aq();
@@ -1019,24 +1024,24 @@ int sub decision_of(code c) {
             Logger lg("locked");
             lg.setParent(parent);
             lg.addAppender(app);
-            loggerLockedCheck("Logger", lg, (parent, app, lp, aq));
-        }
+            return {"o": lg, "held": (parent, app, lp, aq)};
+        });
         # an appender with a layout and a queue
-        {
+        loggerLockedCheck("LoggerAppenderFile", hash<auto> sub () {
             LoggerLayoutPattern lp("%m");
             LoggerAppenderQueue aq();
             LoggerAppenderFile app("locked", lp, "/dev/null");
             app.setQueue(aq);
-            loggerLockedCheck("LoggerAppenderFile", app, (lp, aq));
-        }
+            return {"o": app, "held": (lp, aq)};
+        });
         # an event with its level object made (the field that changes after the event is made; a LoggerLevel holds no
         # values, so the walk does not mark it) and an object in its arguments
-        {
+        loggerLockedCheck("LoggerEvent", hash<auto> sub () {
             HostBox arg();
             LoggerEvent ev("fqcn", "category", LoggerLevel::getLevel("INFO"), "message %y", (arg,));
             assertEq("INFO", ev.getLevel().getStr());
-            loggerLockedCheck("LoggerEvent", ev, (arg,));
-        }
+            return {"o": ev, "held": (arg,)};
+        });
         # a pattern has no lock that Qore code runs with
         assertThrows("DEBUG-ERROR", \call_function(), ("Qore::Logger::dbg_logger_with_lock",
             new LoggerLayoutPattern("%m"), sub () {}));
