@@ -631,6 +631,10 @@ void ResolvedCallReferenceNodeIntern::captureCreatorParseOptions() {
     creator_po = qore_current_creator_parse_options(td, pgm);
     has_creator_po = true;
     creator_non_module = pgm && !qore_program_is_module_inline(pgm);
+    // a carried record is checked first (creatorContextIsCurrentCarried())
+    if (context_check != CCC_CARRIED) {
+        context_check = creator_non_module ? CCC_NON_MODULE_CREATOR : CCC_MODULE_CREATOR;
+    }
     // the run-time call reference classes call this from their constructors, when the reference is complete: a
     // reference to library module code records the restrictions of the code that creates it (qore#6520)
     qore_capture_call_reference_origin(this, getOriginCodeProgram());
@@ -644,8 +648,24 @@ bool ResolvedCallReferenceNodeIntern::creatorContextIsCurrent(const QoreProgram*
     return creatorContextIsCurrent(qore_get_thread_data(), pgm);
 }
 
-bool ResolvedCallReferenceNodeIntern::creatorContextIsCurrent(ThreadData* td, const QoreProgram* pgm,
-        bool carried_lent_applied) const {
+// the predicate after the provenance check: the common reference tests one byte, \c context_check, which also tells
+// a reference that carries the record of a lent Program call, checked out of line (qore#8690)
+template <bool carried_applied>
+QORE_INTERN_ALWAYS_INLINE bool ResolvedCallReferenceNodeIntern::creatorContextIsCurrentIntern(ThreadData* td,
+        const QoreProgram* pgm) const {
+    unsigned char check = context_check;
+    // a reference that its own code calls in place applies no creator context
+    if (check == CCC_NONE) {
+        return true;
+    }
+    // the kind of the creator's Program is the value of the byte; a carried record never matches it
+    if (check == static_cast<unsigned char>(pgm && !qore_program_is_module_inline(pgm))) {
+        return creator_po == qore_current_creator_parse_options(td, pgm);
+    }
+    return check == CCC_CARRIED && creatorContextIsCurrentCarried(td, pgm, carried_applied);
+}
+
+bool ResolvedCallReferenceNodeIntern::creatorContextIsCurrent(ThreadData* td, const QoreProgram* pgm) const {
     assert(td == qore_get_thread_data() && pgm == runtime_get_program(td));
     // the sandbox provenance and the origin restrictions recorded for the reference, which a call applies
     // (QoreSandboxProvenanceHelper); a reference has them from its construction on, or never; tested first, so that a
@@ -655,14 +675,29 @@ bool ResolvedCallReferenceNodeIntern::creatorContextIsCurrent(ThreadData* td, co
         context->deref();
         return false;
     }
-    // the record of a lent Program call that the reference carries, which its dispatch pushes for each call
-    // (qore#8690): only a call path that applies it itself may skip the dispatch (the runtime's fast call through a
-    // reference that it holds the Program of, qore_rt_try_call_function_reference_held())
-    if (carries_lent_call && !carried_lent_applied
-            && !qore_carried_lent_call_applied(td, static_cast<const ResolvedCallReferenceNodeIntern*>(this))) {
+    return creatorContextIsCurrentIntern<false>(td, pgm);
+}
+
+bool ResolvedCallReferenceNodeIntern::creatorContextIsCurrentCarriedApplied(ThreadData* td,
+        const QoreProgram* pgm) const {
+    assert(td == qore_get_thread_data() && pgm == runtime_get_program(td));
+    // see creatorContextIsCurrent()
+    if (QoreSandboxContext* context = qore_get_call_reference_provenance(this)) {
+        context->deref();
         return false;
     }
-    // a reference that its own code calls in place applies no creator context
+    return creatorContextIsCurrentIntern<true>(td, pgm);
+}
+
+// the record of a lent Program call that the reference carries, which its dispatch pushes for each call (qore#8690):
+// only a call path that applies it itself may skip the dispatch (the runtime's fast call through a reference that it
+// holds the Program of, qore_rt_try_call_function_reference_held(), and the admission of the fast call that the
+// record was applied for, qore_carried_lent_call_applied())
+QORE_INTERN_NOINLINE bool ResolvedCallReferenceNodeIntern::creatorContextIsCurrentCarried(ThreadData* td,
+        const QoreProgram* pgm, bool applied) const {
+    if (!applied && !qore_carried_lent_call_applied(td, this)) {
+        return false;
+    }
     if (!has_creator_po) {
         return true;
     }
@@ -4112,7 +4147,7 @@ void qore_call_reference_set_lent_program(QoreValue v) {
 QoreValue FunctionCallReferenceNode::dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const {
     // a reference that a Program object gave records the call as the object's methods do (qore#7678); out of line,
     // so that the other references pay one test
-    if (__builtin_expect(lent_program || carried_lent, 0)) {
+    if (__builtin_expect(lent_dispatch, 0)) {
         return dispatchValueLent(args, xsink);
     }
     return dispatchValueImpl(args, xsink);
@@ -4132,7 +4167,7 @@ QORE_INTERN_NOINLINE QoreValue FunctionCallReferenceNode::dispatchValueLent(cons
 QoreValue FunctionCallReferenceNode::execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const {
     // a reference that a Program object gave records the call as the object's methods do (qore#7678); out of line,
     // so that the other references pay one test
-    if (__builtin_expect(lent_program || carried_lent, 0)) {
+    if (__builtin_expect(lent_dispatch, 0)) {
         return execValueTmpArgsLent(args, xsink);
     }
     return execValueTmpArgsImpl(args, xsink);
@@ -4152,7 +4187,7 @@ QORE_INTERN_NOINLINE QoreValue FunctionCallReferenceNode::execValueTmpArgsLent(Q
 QoreValue FunctionCallReferenceNode::dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names, LexicalSemanticPolicy policy, ExceptionSink* xsink) const {
     // a reference that a Program object gave records the call as the object's methods do (qore#7678); out of line,
     // so that the other references pay one test
-    if (__builtin_expect(lent_program || carried_lent, 0)) {
+    if (__builtin_expect(lent_dispatch, 0)) {
         return dispatchNamedLent(args, arg_names, policy, xsink);
     }
     return dispatchNamedImpl(args, arg_names, policy, xsink);
@@ -4172,7 +4207,7 @@ QORE_INTERN_NOINLINE QoreValue FunctionCallReferenceNode::dispatchNamedLent(cons
 QoreValue FunctionCallReferenceNode::dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink, const LexicalSemanticPolicy& policy) const {
     // a reference that a Program object gave records the call as the object's methods do (qore#7678); out of line,
     // so that the other references pay one test
-    if (__builtin_expect(lent_program || carried_lent, 0)) {
+    if (__builtin_expect(lent_dispatch, 0)) {
         return dispatchLexicalValueLent(args, xsink, policy);
     }
     return dispatchLexicalValueImpl(args, xsink, policy);
@@ -4192,7 +4227,7 @@ QORE_INTERN_NOINLINE QoreValue FunctionCallReferenceNode::dispatchLexicalValueLe
 QoreValue StaticMethodCallReferenceNode::dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const {
     // a reference that a Program object gave records the call as the object's methods do (qore#7678); out of line,
     // so that the other references pay one test
-    if (__builtin_expect(lent_program || carried_lent, 0)) {
+    if (__builtin_expect(lent_dispatch, 0)) {
         return dispatchValueLent(args, xsink);
     }
     return dispatchValueImpl(args, xsink);
@@ -4212,7 +4247,7 @@ QORE_INTERN_NOINLINE QoreValue StaticMethodCallReferenceNode::dispatchValueLent(
 QoreValue StaticMethodCallReferenceNode::execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const {
     // a reference that a Program object gave records the call as the object's methods do (qore#7678); out of line,
     // so that the other references pay one test
-    if (__builtin_expect(lent_program || carried_lent, 0)) {
+    if (__builtin_expect(lent_dispatch, 0)) {
         return execValueTmpArgsLent(args, xsink);
     }
     return execValueTmpArgsImpl(args, xsink);
@@ -4232,7 +4267,7 @@ QORE_INTERN_NOINLINE QoreValue StaticMethodCallReferenceNode::execValueTmpArgsLe
 QoreValue StaticMethodCallReferenceNode::dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names, LexicalSemanticPolicy policy, ExceptionSink* xsink) const {
     // a reference that a Program object gave records the call as the object's methods do (qore#7678); out of line,
     // so that the other references pay one test
-    if (__builtin_expect(lent_program || carried_lent, 0)) {
+    if (__builtin_expect(lent_dispatch, 0)) {
         return dispatchNamedLent(args, arg_names, policy, xsink);
     }
     return dispatchNamedImpl(args, arg_names, policy, xsink);
@@ -4252,7 +4287,7 @@ QORE_INTERN_NOINLINE QoreValue StaticMethodCallReferenceNode::dispatchNamedLent(
 QoreValue StaticMethodCallReferenceNode::dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink, const LexicalSemanticPolicy& policy) const {
     // a reference that a Program object gave records the call as the object's methods do (qore#7678); out of line,
     // so that the other references pay one test
-    if (__builtin_expect(lent_program || carried_lent, 0)) {
+    if (__builtin_expect(lent_dispatch, 0)) {
         return dispatchLexicalValueLent(args, xsink, policy);
     }
     return dispatchLexicalValueImpl(args, xsink, policy);

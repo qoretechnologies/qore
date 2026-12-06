@@ -17723,7 +17723,8 @@ static void qore_rt_dbg_note_code_read(const UserVariantBase* uvb) {
     return ref_pgm == uvb->pgm
         && !(uvb->pgm_module_lifetime.load(std::memory_order_acquire) && qore_module_lifetime_active())
         // the call with the hold applies the record of a lent Program call that the reference carries (qore#8690)
-        && ref->creatorContextIsCurrent(td, caller_pgm, true) && runtime_call_context_is_plain(td, caller_pgm);
+        && ref->creatorContextIsCurrentCarriedApplied(td, caller_pgm)
+        && runtime_call_context_is_plain(td, caller_pgm);
 }
 
 //! the admission of a call through a reference to a user function without the generic call path (qore#5578)
