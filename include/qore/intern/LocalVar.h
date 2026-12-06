@@ -1023,7 +1023,7 @@ public:
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE void instantiateBlockLocal() {
         QoreValue nval;
         if (!closure_use) {
-            LocalVarValue* val = thread_instantiate_lvar(nval);
+            LocalVarValue* val = thread_instantiate_lvar(nval, this);
             val->setInline(name.c_str(), this, typeInfo, nval, false, false);
         } else {
             thread_instantiate_closure_var(this, nullptr, nval, false);
@@ -1040,7 +1040,7 @@ public:
     */
     DLLLOCAL void instantiateHidden(QoreValue nval) {
         assert(!closure_use);
-        LocalVarValue* val = thread_instantiate_lvar(nval);
+        LocalVarValue* val = thread_instantiate_lvar(nval, this);
         val->set(name.c_str(), this, typeInfo, nval, true, false);
         val->hidden = true;
     }
@@ -1059,7 +1059,7 @@ public:
         }
         if (!closure_use) {
             const QoreTypeInfo* ti = runtimeTypeInfo ? runtimeTypeInfo : typeInfo;
-            LocalVarValue* val = thread_instantiate_lvar(nval);
+            LocalVarValue* val = thread_instantiate_lvar(nval, this);
             val->set(name.c_str(), this, ti, nval, assign, false);
         } else {
             // Closure/thread-safe storage must retain the lvalue-only auto! marker. Without it,
@@ -1093,7 +1093,7 @@ public:
     DLLLOCAL int instantiateSelf(QoreObject* value, ExceptionSink* xsink) const {
         printd(5, "LocalVar::instantiateSelf(%p) this: %p '%s'\n", value, this, name.c_str());
         if (!closure_use) {
-            LocalVarValue* val = thread_try_instantiate_lvar();
+            LocalVarValue* val = thread_try_instantiate_lvar(this);
             if (__builtin_expect(!val, 0)) {
                 return thread_fail_self_instantiation(xsink);
             }

@@ -1,0 +1,256 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%new-style
+%require-types
+%strict-args
+
+%requires QUnit
+
+%exec-class LocalLookupCacheTest
+
+#! The lookup of a local variable gives its newest instance on the stack of the thread (#7936)
+/** The runtime looks up a local variable that it does not keep in native storage on the local variable stack of the
+    thread, through a cache of the entries found (ThreadLocalVariableData::findMaybe()); each case reads and writes
+    locals whose entries the cache can hold while the stack changes under them: recursion that instantiates the same
+    variables again, more locals than a block of the stack holds, exceptions that unwind frames, on_exit code, closures
+    and references, and other threads.  A debug build checks every hit of the cache against a search of the stack.
+*/
+class LocalLookupCacheTest inherits QUnit::Test {
+    constructor() : Test("LocalLookupCacheTest", "1.0", \ARGV) {
+        addTestCase("recursion", \recursion());
+        addTestCase("deep recursion across stack blocks", \deepRecursion());
+        addTestCase("locals in the previous stack block", \previousBlock());
+        addTestCase("references to shadowed locals", \references());
+        addTestCase("exceptions unwinding frames", \exceptions());
+        addTestCase("on_exit", \onExit());
+        addTestCase("closures capturing loop locals", \closures());
+        addTestCase("threads", \threads());
+        set_return_value(main());
+    }
+
+    #! Each level reads its own locals before and after the recursive call, which instantiates them again
+    static int rec(int n) {
+        int a = n;
+        string s = sprintf("%d", n);
+        if (n > 0) {
+            int sub_result = LocalLookupCacheTest::rec(n - 1);
+            # the locals of this level, not those of the level that returned
+            if (a != n || s != sprintf("%d", n)) {
+                throw "BAD-LOCAL", sprintf("level %d: a: %d s: %y", n, a, s);
+            }
+            a += sub_result;
+        }
+        return a;
+    }
+
+    recursion() {
+        # n + (n - 1) + ... + 0
+        for (int n = 0; n < 12; ++n) {
+            assertEq(n * (n + 1) / 2, LocalLookupCacheTest::rec(n));
+        }
+    }
+
+    #! A frame with more locals than a block of the stack holds (64), recursively
+    static int wide(int n) {
+        int v0 = n; int v1 = n + 1; int v2 = n + 2; int v3 = n + 3; int v4 = n + 4; int v5 = n + 5; int v6 = n + 6;
+        int v7 = n + 7; int v8 = n + 8; int v9 = n + 9; int v10 = n + 10; int v11 = n + 11; int v12 = n + 12;
+        int v13 = n + 13; int v14 = n + 14; int v15 = n + 15; int v16 = n + 16; int v17 = n + 17; int v18 = n + 18;
+        int v19 = n + 19; int v20 = n + 20; int v21 = n + 21; int v22 = n + 22; int v23 = n + 23; int v24 = n + 24;
+        int v25 = n + 25; int v26 = n + 26; int v27 = n + 27; int v28 = n + 28; int v29 = n + 29;
+        int total = 0;
+        if (n > 0) {
+            total = LocalLookupCacheTest::wide(n - 1);
+        }
+        list<int> l = (v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19,
+            v20, v21, v22, v23, v24, v25, v26, v27, v28, v29);
+        for (int i = 0; i < l.size(); ++i) {
+            if (l[i] != n + i) {
+                throw "BAD-LOCAL", sprintf("level %d: v%d: %d", n, i, l[i]);
+            }
+        }
+        return total + v0 + v29;
+    }
+
+    deepRecursion() {
+        # sum of (2 * k + 29) for k in 0..n
+        for (int n = 0; n < 40; n += 7) {
+            assertEq((n + 1) * (n + 29), LocalLookupCacheTest::wide(n));
+        }
+    }
+
+    #! Calls wide() below \a pad frames of one local each, so that the block boundaries of the stack fall in turn at
+    #! each position of its frames
+    static int padded(int pad, int n) {
+        int p = pad;
+        if (pad > 0) {
+            int rv = LocalLookupCacheTest::padded(pad - 1, n);
+            if (p != pad) {
+                throw "BAD-LOCAL", sprintf("pad %d: p: %d", pad, p);
+            }
+            return rv;
+        }
+        return LocalLookupCacheTest::wide(n);
+    }
+
+    #! The locals of a frame whose entries are in the block before the current one, which the cache holds as well
+    previousBlock() {
+        for (int pad = 0; pad < 70; ++pad) {
+            for (int n = 0; n < 4; ++n) {
+                assertEq((n + 1) * (n + 29), LocalLookupCacheTest::padded(pad, n), sprintf("pad %d n %d", pad, n));
+            }
+        }
+    }
+
+    static inc(reference<int> r, int n) {
+        int local_n = n;
+        r += local_n;
+        if (n > 0) {
+            int inner = 0;
+            LocalLookupCacheTest::inc(\inner, n - 1);
+            r += inner;
+        }
+    }
+
+    references() {
+        int x = 0;
+        LocalLookupCacheTest::inc(\x, 5);
+        # 5 + 4 + ... + 0
+        assertEq(15, x);
+        # the reference is to the local of this frame, which the levels of the recursion shadow with their own
+        int inner = 100;
+        LocalLookupCacheTest::inc(\inner, 3);
+        assertEq(106, inner);
+    }
+
+    static throwAt(int n) {
+        int level = n;
+        if (n == 0) {
+            throw "UNWIND", "bottom";
+        }
+        LocalLookupCacheTest::throwAt(n - 1);
+        # not reached
+        level = -1;
+    }
+
+    static int catchAt(int n, int depth) {
+        int mine = n * 10;
+        try {
+            LocalLookupCacheTest::throwAt(depth);
+        } catch (hash<ExceptionInfo> ex) {
+            # the frames of throwAt() were unwound; the locals of this frame are the ones looked up
+            if (ex.err != "UNWIND") {
+                rethrow;
+            }
+        }
+        mine += 1;
+        if (n > 0) {
+            return mine + LocalLookupCacheTest::catchAt(n - 1, depth);
+        }
+        return mine;
+    }
+
+    exceptions() {
+        for (int depth = 0; depth < 70; depth += 23) {
+            # (n * 10 + 1) for n in 0..4
+            assertEq(105, LocalLookupCacheTest::catchAt(4, depth), "depth " + depth);
+        }
+        # exceptions in loops: the locals of each iteration are instantiated again
+        int ok = 0;
+        for (int i = 0; i < 20; ++i) {
+            int iteration = i;
+            try {
+                LocalLookupCacheTest::throwAt(i);
+            } catch (hash<ExceptionInfo> ex) {
+                if (iteration == i) {
+                    ++ok;
+                }
+            }
+        }
+        assertEq(20, ok);
+    }
+
+    static int exitRec(int n, reference<list<int>> log) {
+        int v = n;
+        on_exit {
+            # the locals of this frame, after the frames of the recursion below it returned
+            log += v;
+        }
+        if (n > 0) {
+            int below = LocalLookupCacheTest::exitRec(n - 1, \log);
+            v += below;
+        }
+        return v;
+    }
+
+    static int exitThrow(int n, reference<list<int>> log) {
+        int v = n;
+        on_exit {
+            log += v;
+        }
+        if (n == 0) {
+            throw "UNWIND";
+        }
+        return LocalLookupCacheTest::exitThrow(n - 1, \log);
+    }
+
+    onExit() {
+        list<int> log = ();
+        assertEq(10, LocalLookupCacheTest::exitRec(4, \log));
+        assertEq((0, 1, 3, 6, 10), log);
+
+        log = ();
+        try {
+            LocalLookupCacheTest::exitThrow(5, \log);
+            assertTrue(False);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("UNWIND", ex.err);
+        }
+        assertEq((0, 1, 2, 3, 4, 5), log);
+    }
+
+    closures() {
+        list<code> l = ();
+        for (int i = 0; i < 10; ++i) {
+            # one captured local and one that is not, in each iteration
+            int captured = i * 2;
+            int plain = i * 3;
+            l += int sub () { return captured; };
+            assertEq(i * 3, plain);
+        }
+        for (int i = 0; i < 10; ++i) {
+            int plain = i;
+            assertEq(i * 2, l[i]());
+            assertEq(i, plain);
+        }
+
+        # a closure that recurses through a function with locals of its own
+        code f = int sub (int n) {
+            int base = n;
+            return LocalLookupCacheTest::rec(n) + base;
+        };
+        assertEq(15 + 5, f(5));
+    }
+
+    threads() {
+        Counter c();
+        list<int> results = ();
+        Mutex m();
+        for (int t = 0; t < 8; ++t) {
+            c.inc();
+            background sub (int n) {
+                on_exit c.dec();
+                int mine = n;
+                int r = LocalLookupCacheTest::rec(10 + mine) + LocalLookupCacheTest::wide(mine);
+                m.lock();
+                on_exit m.unlock();
+                results += r - (mine + 1) * (mine + 29);
+            }(t);
+        }
+        c.waitForZero();
+        assertEq(8, results.size());
+        assertEq((55, 66, 78, 91, 105, 120, 136, 153), sort(results));
+    }
+}
