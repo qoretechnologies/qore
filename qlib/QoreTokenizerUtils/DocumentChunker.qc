@@ -86,10 +86,9 @@ public class DocumentChunker {
         - \c tokenizer_runtime_config (hash): optional parsed <tt>tokenizer_config.json</tt>
           companion settings to load into the tokenizer
 
-        @throw DOCUMENT-CHUNKER-ERROR if \c chunk_size <= 0, \c chunk_overlap < 0, \c chunk_size is not greater than
-        the number of special tokens added by the tokenizer when \c add_special_tokens is \c True, or
+        @throw DOCUMENT-CHUNKER-ERROR if \c chunk_size <= 0, \c chunk_overlap < 0, or
         \c chunk_overlap >= the effective window size (\c chunk_size minus special tokens when \c add_special_tokens
-        is \c True)
+        is \c True; this also rejects \c chunk_size <= special tokens since \c chunk_overlap >= 0)
     */
     constructor(hash<auto> tokenizer_config, *hash<auto> options) {
         tokenizer = new Tokenizer::HFTokenizer(tokenizer_config);
@@ -108,15 +107,8 @@ public class DocumentChunker {
             throw "DOCUMENT-CHUNKER-ERROR",
                 sprintf("chunk_overlap must be >= 0; got %d", chunk_overlap);
         }
-        int num_special = add_special_tokens
-            ? tokenizer.encodeAdvanced("", {"add_special_tokens": True}).input_ids.size()
-            : 0;
+        int num_special = add_special_tokens ? tokenizer.numAddedTokens(False) : 0;
         int effective_window = chunk_size - num_special;
-        if (effective_window <= 0) {
-            throw "DOCUMENT-CHUNKER-ERROR",
-                sprintf("chunk_size (%d) must be greater than the number of special tokens (%d) when "
-                    "add_special_tokens is True", chunk_size, num_special);
-        }
         if (chunk_overlap >= effective_window) {
             throw "DOCUMENT-CHUNKER-ERROR",
                 sprintf("chunk_overlap (%d) must be less than the effective window size (%d = chunk_size %d - %d "

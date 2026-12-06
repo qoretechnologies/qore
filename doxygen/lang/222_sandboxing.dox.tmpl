@@ -1405,9 +1405,17 @@ authenticate();
     keeps its descriptor table this way while sandboxed code runs: native code of the host (an embedding application or
     a binary module) that no longer needs a standard descriptor makes it refer to the null device (for example with
     \c dup2()) instead of closing it.  Should it close one all the same, the sockets that %Qore creates and the pipes
-    and files that restricted code opens (see @ref Qore::File "File") still never take the number, but the descriptors
-    that binary modules create themselves can (<a href="https://github.com/qoretechnologies/qore/issues/8347">issue
-    8347</a>, <a href="https://github.com/qoretechnologies/qore/issues/8533">issue 8533</a>).
+    and files that restricted code opens (see @ref Qore::File "File") still never take the number.  Nor do the
+    descriptors that %Qore creates for its own use (wakeup channels, event notifiers and loops, the pipes of commands,
+    the resolver's sockets, and the files and directories that it reads while it works), whether a sandbox was
+    activated or not, so that none of them can hold a closed standard number across the activation and free it
+    afterwards; binary modules apply the same rule to their own descriptors with \c q_move_from_standard_descriptor()
+    (see @ref interruptible_io_descriptors).  Once a sandbox was activated, the standard descriptor that such a
+    descriptor would have taken is opened on the null device again, as at the activation.  The descriptors that the C library and third-party libraries create
+    inside their own code can still take the number
+    (<a href="https://github.com/qoretechnologies/qore/issues/8347">issue 8347</a>,
+    <a href="https://github.com/qoretechnologies/qore/issues/8533">issue 8533</a>,
+    <a href="https://github.com/qoretechnologies/qore/issues/8540">issue 8540</a>).
 
     @anchor sandbox_lent_object_private_access
     The same rules apply, without a sandbox, to the code of a class that code restricted from a functional domain that a

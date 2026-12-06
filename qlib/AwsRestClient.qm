@@ -1938,6 +1938,13 @@ hash<RestClient::RestResponseInfo> response = future.get();
     */
     AwsSignedEventStream startEncodedEventStream(string method, string path, *data body,
             *hash<auto> hdr, bool bidirectional = False) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         if (bidirectional && exists body) {
             throw "AWS-EVENT-STREAM-ERROR", "bidirectional uploads must use sendEvent()";
         }
@@ -2061,6 +2068,13 @@ hash<RestClient::RestResponseInfo> response = future.get();
             *hash<auto> hdr, *string assume_content_type, *bool raw_body, *bool path_is_encoded, *timeout timeout_ms,
             *hash<RestClient::RestRequestContext> request_context,
             *code<code<nothing()>(code<nothing()>)> register_cancel) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         *int deadline_us;
         if (exists timeout_ms) {
             int started = requestNow();
@@ -2276,6 +2290,13 @@ public class AwsSignedEventStream {
         @note A decoding, transport, or timeout error closes the stream; requests are not replayed.
     */
     *hash<AwsEventStream::AwsEventStreamFrame> readFrame(*timeout timeout_ms) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = owner.maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         AutoLock al(read_lock);
         try {
             while (True) {
@@ -2320,6 +2341,13 @@ public class AwsSignedEventStream {
         @since AwsRestClient 1.4
     */
     hash<auto> waitForResponse(*timeout timeout_ms) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = owner.maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         AutoLock al(read_lock);
         try {
             while (!checked_response) {
@@ -2393,6 +2421,13 @@ public class AwsSignedEventStream {
         @throw AWS-EVENT-STREAM-FORMAT-ERROR invalid event encoding
     */
     sendEvent(hash<string, auto> headers, binary payload) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = owner.maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         AutoLock al(write_lock);
         checkWritable();
         sendSignedPayload(AwsEventStream::AwsEventStreamEncoder::encode(headers, payload));
@@ -2403,6 +2438,13 @@ public class AwsSignedEventStream {
         @throw AWS-EVENT-STREAM-CLOSED the session is closed or response-only
     */
     writesDone() {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = owner.maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         AutoLock al(write_lock);
         if (writes_done) {
             return;

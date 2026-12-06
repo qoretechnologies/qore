@@ -51,7 +51,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
-#include <fstream>
+#include <sstream>
 #include <qore/Qore.h>
 #include <qore/QoreSocket.h>
 #include <qore/QoreSocketObject.h>
@@ -7609,10 +7609,13 @@ static bool qore_is_localhost_name(const std::string& name) {
 */
 static void qore_hosts_file_addresses(const std::string& path, const std::string& name,
         std::vector<QoreHostsFileAddress>& addrs) {
-    std::ifstream f(path);
-    if (!f) {
+    // read with a descriptor that never takes a standard descriptor number: this runs on the async I/O threads,
+    // whatever code started the lookup (qore#8540)
+    std::string contents;
+    if (!qore_read_file_internal(path.c_str(), contents)) {
         return;
     }
+    std::istringstream f(contents);
     static constexpr char blanks[] = " \t\r\v\f";
     std::string line;
     while (std::getline(f, line)) {
@@ -7926,10 +7929,10 @@ ares_socket_t QoreCaresSockets::asocket(int domain, int type, int protocol, void
     } else
 #endif
     {
-        // close-on-exec atomically where the platform supports it, so that a program that another thread starts
-        // meanwhile does not inherit the socket (qore#8641), and never on a standard descriptor number (qore#8533,
-        // qore_socket_cloexec() moves it); the flag is set again below for the test transport
-        fd = qore_socket_cloexec(domain, type, protocol);
+        // close-on-exec when it is created, so that a program that another thread starts meanwhile does not
+        // inherit it (qore#8641), and never on a standard descriptor number, whether a sandbox was activated or not:
+        // the resolver's socket is the library's own (qore#8533, qore#8540)
+        fd = qore_socket_cloexec_internal(domain, type, protocol);
     }
     if (fd < 0) {
         return ARES_SOCKET_BAD;
@@ -15661,7 +15664,7 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
         // the socket file is opened without following a link (O_PATH opens no file)
         int fd;
         do {
-            fd = openat(pin.dirfd, pin.leaf.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC);
+            fd = qore_move_internal_descriptor(openat(pin.dirfd, pin.leaf.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC));
         } while (fd < 0 && errno == EINTR);
         if (fd < 0) {
             int e = errno;
@@ -15937,7 +15940,7 @@ static bool qore_socket_ipv4_port_used(int socktype, uint32_t address, int port,
     if (!qore_socket_bind_check_allowed(sandbox_manager, sin, socktype)) {
         return false;
     }
-    int fd = qore_socket_cloexec(AF_INET, socktype, 0);
+    int fd = qore_socket_cloexec_internal(AF_INET, socktype, 0);
     if (fd == QORE_INVALID_SOCKET) {
         return false;
     }
@@ -15999,7 +16002,7 @@ static int qore_socket_bind_ipv4_free_port(int sock, const struct sockaddr* addr
         }
     } holders;
     for (unsigned n = 0; n < QORE_BIND_RESERVATION_MAX_PORTS; ++n) {
-        int fd = qore_socket_cloexec(AF_INET, socktype, 0);
+        int fd = qore_socket_cloexec_internal(AF_INET, socktype, 0);
         if (fd == QORE_INVALID_SOCKET) {
             break;
         }
@@ -16751,7 +16754,7 @@ static int qore_socket_hold_port_by_connection(int lfd, int family, const struct
     if (::listen(lfd, 1) == QORE_SOCKET_ERROR) {
         return -1;
     }
-    int cfd = qore_socket_cloexec(family, SOCK_STREAM, 0);
+    int cfd = qore_socket_cloexec_internal(family, SOCK_STREAM, 0);
     if (cfd == QORE_INVALID_SOCKET) {
         return -1;
     }
@@ -16781,7 +16784,7 @@ static int qore_socket_hold_port_by_connection(int lfd, int family, const struct
     }
     // reserved before the accept, so that adding the descriptors cannot fail (the caller reserves it in advance)
     held.reserve(held.size() + 2);
-    int afd = qore_accept_cloexec(lfd, nullptr, nullptr);
+    int afd = qore_accept_cloexec_internal(lfd, nullptr, nullptr);
     if (afd == QORE_INVALID_SOCKET) {
         return -1;
     }
@@ -16801,7 +16804,7 @@ static int qore_socket_hold_port_by_connection(int lfd, int family, const struct
 */
 static int qore_socket_bind_reservation(const SocketResolvedAddrInfo& ai, const struct sockaddr_storage& addr,
         int& err) {
-    int fd = qore_socket_cloexec(ai.family, ai.socktype, ai.protocol);
+    int fd = qore_socket_cloexec_internal(ai.family, ai.socktype, ai.protocol);
     if (fd == QORE_INVALID_SOCKET) {
         err = sock_get_raw_error();
         return QORE_INVALID_SOCKET;
