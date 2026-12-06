@@ -3332,8 +3332,11 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             background controllerStopThread(l, reason);
         } catch (hash<ExceptionInfo> ex) {
             controller_stop_threads.dec();
-            logError("listener %d (%y) could not be stopped after the async I/O controller stopped accepting on it: "
-                "%s: %s", l.getID(), l.getName(), ex.err, ex.desc);
+            try {
+                logError("listener %d (%y) could not be stopped after the async I/O controller stopped accepting on "
+                    "it: %s: %s", l.getID(), l.getName(), ex.err, ex.desc);
+            } catch () {
+            }
         }
     }
     #! @endcond
@@ -3411,8 +3414,13 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             *Counter in_progress;
             sl = reserveListenerStopUnlocked(id, \in_progress, True);
         }
-        log("listener %d (%y) is stopped: the async I/O controller stopped accepting on it: %s", id, l.getName(),
-            reason);
+        # the stop has been reserved: a logger that fails does not keep it from being started, which ends the
+        # reservation (qore#8699)
+        try {
+            log("listener %d (%y) is stopped: the async I/O controller stopped accepting on it: %s", id, l.getName(),
+                reason);
+        } catch () {
+        }
         if (sl) {
             # the background thread does not hold the server, as with stopListenerIDNoWait(); the reservation ends in
             # listenerStopped()
@@ -3421,7 +3429,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             } catch (hash<ExceptionInfo> ex) {
                 # no thread was started: the reservation ends here
                 endListenerStopReservation(id);
-                logError("listener %d (%y) could not be stopped: %s: %s", id, l.getName(), ex.err, ex.desc);
+                try {
+                    logError("listener %d (%y) could not be stopped: %s: %s", id, l.getName(), ex.err, ex.desc);
+                } catch () {
+                }
             }
         }
     }
