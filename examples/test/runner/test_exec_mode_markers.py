@@ -474,6 +474,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/misc/module-init-frames.qtest",
                                  "examples/test/qore/misc/library-module-trust/library-module-trust.qtest",
                                  "examples/test/qore/misc/command-line/long-options.qtest",
+                                 "examples/test/qore/misc/backquote-closed-std-descriptors.qtest",
                                  "examples/test/qore/misc/teardown-statics-at-exit/teardown-statics-at-exit.qtest",
                                  "examples/test/qore/stack/ir-lowering-stack-per-level/ir-lowering-stack-per-level.qtest",
                                  "examples/test/qlib/DataProvider/DpqlActionSessionConnection.qtest"]),

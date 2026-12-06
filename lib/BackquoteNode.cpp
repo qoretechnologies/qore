@@ -55,12 +55,43 @@ extern char **environ;
 #endif
 #ifndef _Q_WINDOWS
 #include <pthread.h>
+#include <fcntl.h>
 #endif
 #ifdef DARWIN
 #include <libproc.h>
 #include <sys/event.h>
 #include <set>
 #include <vector>
+#endif
+
+#if defined(QORE_BACKQUOTE_POSIX_SPAWN) || (defined(HAVE_FORK) && defined(HAVE_SIGNAL_HANDLING) && defined(HAVE_POLL))
+// Creates the pipe that the output of a command is read from (qore#8661).  A standard descriptor that the host or a
+// module closed after the library was initialized is the lowest free number, which pipe() takes: the child makes its
+// standard output from the write end and then closes both ends, so an end numbered 1 would close the child's standard
+// output (the write end numbered 1, or the read end numbered 1 after the write end was copied onto it), and the
+// command's output would be lost.  An end numbered 0, 1 or 2 is therefore moved above 2 (close-on-exec: the child
+// gets its standard output from the copy that it makes, which does not keep the flag).  Returns 0 on success, -1 with
+// errno set and no descriptor left open on failure
+static int backquote_pipe(int (&fds)[2]) {
+    if (pipe(fds)) {
+        return -1;
+    }
+    for (int& fd : fds) {
+        if (static_cast<unsigned>(fd) <= 2u) {
+            int moved = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+            if (moved < 0) {
+                int err = errno;
+                close(fds[0]);
+                close(fds[1]);
+                errno = err;
+                return -1;
+            }
+            close(fd);
+            fd = moved;
+        }
+    }
+    return 0;
+}
 #endif
 
 BackquoteNode::BackquoteNode(const QoreProgramLocation* loc, char *c_str) : ParseNode(loc, NT_BACKQUOTE), str(c_str) {
@@ -417,7 +448,7 @@ QoreStringNode* backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink) {
 #ifdef QORE_BACKQUOTE_POSIX_SPAWN
     {
         int pipefd[2];
-        if (pipe(pipefd)) {
+        if (backquote_pipe(pipefd)) {
             xsink->raiseException("BACKQUOTE-ERROR", q_strerror(errno));
             return nullptr;
         }
@@ -556,7 +587,7 @@ QoreStringNode* backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink) {
 #if !defined(QORE_BACKQUOTE_POSIX_SPAWN) && defined(HAVE_FORK) && defined(HAVE_SIGNAL_HANDLING) && defined(HAVE_POLL)
     {
         int pipefd[2];
-        if (pipe(pipefd)) {
+        if (backquote_pipe(pipefd)) {
             xsink->raiseException("BACKQUOTE-ERROR", q_strerror(errno));
             return nullptr;
         }

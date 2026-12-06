@@ -3606,6 +3606,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - the @ref backquote_operator "backquote operator" and @ref Qore::backquote() "backquote()" no longer lose the
+      output of the command when a host or a module closed the standard descriptors of the process after %Qore was
+      initialized (<a href="https://github.com/qoretechnologies/qore/issues/8661">issue 8661</a>)
+
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
       rejected (<a href="https://github.com/qoretechnologies/qore/issues/8610">issue 8610</a>)
