@@ -773,6 +773,41 @@ DLLEXPORT int qore_dbi_check_connect_address(Datasource* ds, const char* hostnam
 */
 DLLEXPORT bool qore_dbi_connect_restricted(Datasource* ds);
 
+//! defined if qore_dbi_check_reconnect() is available
+/** @since %Qore 3.0
+*/
+#define QORE_HAS_DBI_CHECK_RECONNECT 1
+
+//! checks a reconnect of an open connection that the driver makes itself, as Datasource::open() checks a connection
+/** A driver calls it before it connects again without Datasource::open() (a reset of the connection of its client
+    library after the server closed it, for example), while its thread holds the connection.  The reconnect is decided
+    with the policies in force now, as an open of the connection would be decided:
+    - the code that chose the connection target must still be allowed to choose one (the raw datasource policy of its
+      sandbox, see @ref sandbox_raw_datasources), or \c DATASOURCE-ACCESS-DENIED is raised
+    - every destination that was checked when the connection was opened (Datasource::getCheckedConnectTargets()) is
+      checked again against the network and filesystem policy of every sandbox that governed the code that chose the
+      connection, without resolving a host name again: the driver reconnects to the checked addresses only; a denial
+      raises \c NETWORK-ACCESS-DENIED or \c FILESYSTEM-ACCESS-DENIED
+    - a connection that was opened while no such sandbox restricted it, which a sandbox restricts now, cannot
+      reconnect (\c NETWORK-ACCESS-DENIED): its destinations were never checked; it must be reopened
+
+    A connection that no sandbox restricts now, and a connection of a driver that declares @ref DBI_CAP_LOCAL_ONLY
+    (which checks its local resources itself), may reconnect.  When the record of the code that chose the connection
+    cannot be read, the reconnect is refused.
+
+    When the function refuses the reconnect, the driver does not connect, raises the exception for the operation that
+    needed the reconnect, and calls Datasource::connectionAborted(), so that the next use of the datasource reopens it
+    with Datasource::open(), which checks the connection again.
+
+    @param ds the datasource whose connection the driver reconnects
+    @param xsink a denial is raised here
+
+    @return 0 if the driver may reconnect, -1 if an exception was raised
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_dbi_check_reconnect(Datasource* ds, ExceptionSink* xsink);
+
 //! numeric/decimal/number values converted to optimal Qore type (either int or number)
 #define DBI_OPT_NUMBER_OPT "optimal-numbers"
 //! numeric/decimal/number values converted to Qore strings (original solution)

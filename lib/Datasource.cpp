@@ -1042,6 +1042,105 @@ int qore_ds_private::checkConnectTargets(ExceptionSink* xsink) {
     return 0;
 }
 
+//! checks a TCP destination checked at open again for a reconnect, against the policies in force now (qore#8669)
+/** Each address that the connection was given is checked with the host name, so that a host pattern of a policy
+    still applies; the host name is not resolved again, as the driver reconnects to these addresses only
+*/
+static int qore_dbi_recheck_tcp_target(const char* driver, const QoreHashNode& t,
+        const QoreDsRestrictingManagers& managers, ExceptionSink* xsink) {
+    QoreValue host = t.getKeyValue("host");
+    QoreValue port = t.getKeyValue("port");
+    QoreValue addresses = t.getKeyValue("addresses");
+    if (host.getType() != NT_STRING || port.getType() != NT_INT || addresses.getType() != NT_LIST) {
+        xsink->raiseException("NETWORK-ACCESS-DENIED", "a destination of the %s connection that was checked when it "
+            "was opened cannot be read, so its reconnect cannot be checked against the sandbox", driver);
+        return -1;
+    }
+    QoreStringNodeValueHelper h(host);
+    QoreString service;
+    service.sprintf(QLLD, port.getAsBigInt());
+    ConstListIterator i(addresses.get<const QoreListNode>());
+    while (i.next()) {
+        QoreValue a = i.getValue();
+        struct addrinfo hints = {};
+        hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV;
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = SOCK_STREAM;
+        struct addrinfo* res = nullptr;
+        if (a.getType() != NT_STRING
+                || getaddrinfo(QoreStringNodeValueHelper(a)->c_str(), service.c_str(), &hints, &res) || !res) {
+            if (res) {
+                freeaddrinfo(res);
+            }
+            xsink->raiseException("NETWORK-ACCESS-DENIED", "an address of the host '%s' of the %s connection that "
+                "was checked when it was opened cannot be read, so its reconnect cannot be checked against the "
+                "sandbox", h->c_str(), driver);
+            return -1;
+        }
+        std::unique_ptr<struct addrinfo, decltype(&freeaddrinfo)> holder(res, &freeaddrinfo);
+        for (QoreSandboxManager* sm : managers.get()) {
+            if (!sm->checkNetworkAccess(h->c_str(), res->ai_addr, (socklen_t)res->ai_addrlen, QSEC_NET_TCP, xsink)) {
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
+int qore_ds_private::checkReconnect(ExceptionSink* xsink) const {
+    // the code that chose the target may still choose one (qore#8320): a reconnect is decided as open() decides
+    if (checkRawDatasourceChoosers(xsink)) {
+        return -1;
+    }
+    // the sandboxes that restrict the connection now, with the policies in force now; a record that cannot be read
+    // refuses the reconnect
+    QoreDsRestrictingManagers managers;
+    if (getRestrictingManagers(managers, xsink)) {
+        return -1;
+    }
+    if (managers.empty()) {
+        return 0;
+    }
+    const qore_dbi_private* drv = qore_dbi_private::get(*dsl);
+    // a driver that reaches local resources only checks them itself (qore_dbi_check_connect_path())
+    if (drv->caps & DBI_CAP_LOCAL_ONLY) {
+        return 0;
+    }
+    if (!checked_targets) {
+        // opened while no sandbox restricted it: the driver would resolve and reach destinations never checked
+        xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s connection was opened while no sandbox restricted it, "
+            "and a sandbox restricts it now: it cannot reconnect, and must be reopened, so that its destinations are "
+            "checked", drv->name);
+        return -1;
+    }
+    ConstListIterator i(checked_targets);
+    while (i.next()) {
+        // note: safe; checkConnectTargets() made the list of hashes
+        const QoreHashNode* t = i.getValue().get<const QoreHashNode>();
+        QoreValue socket = t->getKeyValue("socket");
+        if (socket.getType() == NT_STRING) {
+#ifdef _Q_WINDOWS
+            // checkConnectTargets() refuses a UNIX socket on Windows, so this is not reached; refused all the same
+            xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s connection uses a UNIX socket, which cannot be "
+                "checked against the sandbox on this platform", drv->name);
+            return -1;
+#else
+            for (QoreSandboxManager* sm : managers.get()) {
+                if (qore_socket_check_unix_sandbox_rules(*sm, QoreStringNodeValueHelper(socket)->c_str(), false,
+                        xsink)) {
+                    return -1;
+                }
+            }
+#endif
+            continue;
+        }
+        if (qore_dbi_recheck_tcp_target(drv->name, *t, managers, xsink)) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 struct QoreDbiPinnedPath {
     //! the pinned path, if any (dirfd >= 0)
     QoreSandboxPinnedPath pin;
@@ -1244,6 +1343,16 @@ int qore_dbi_check_connect_address(Datasource* ds, const char* hostname, const s
         }
     }
     return 0;
+}
+
+int qore_dbi_check_reconnect(Datasource* ds, ExceptionSink* xsink) {
+    assert(ds && xsink);
+    try {
+        return qore_ds_private::get(*ds)->checkReconnect(xsink);
+    } catch (const std::bad_alloc&) {
+        xsink->outOfMemory();
+        return -1;
+    }
 }
 
 bool qore_dbi_connect_restricted(Datasource* ds) {

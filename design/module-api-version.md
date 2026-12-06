@@ -121,6 +121,11 @@ module; dropping those private exports requires no API bump.
 API 2.4 (#7858): a binary module that creates classes on demand for any Program (the jni module) records itself as
 their owner; its deleted `operator new` (it is stack-only) adds no symbol.
 
+`qore_dbi_check_reconnect()` (with the feature macro `QORE_HAS_DBI_CHECK_RECONNECT`, qore/DBI.h) adds an exported
+function under API 2.4 (#8669): a DBI driver checks a reconnect that it makes on its own with it; no existing declaration
+or layout changes, and a driver built with the previous headers does not use it (it reconnects to the checked addresses
+without checking them again).
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that
