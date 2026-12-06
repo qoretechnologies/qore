@@ -617,8 +617,9 @@ void QoreAsciiCompatStringHelper::setupSlow(const qore_string_private& str) {
     enc = QCS_UTF8;
 }
 
-// skips a byte order mark at the start of text in a generic Unicode encoding created on the fly (ex: "UTF-32") and
-// sets the encoding to the one of the byte order found (ex: "UTF-32LE"); text without one is big-endian
+// skips a byte order mark at the start of text in a generic Unicode encoding (the built-in "UTF-16", and one created
+// on the fly, ex: "UTF-32") and sets the encoding to the one of the byte order found (ex: "UTF-32LE"); text without
+// one is big-endian
 static void q_skip_generic_bom(const char*& p, size_t& size, const QoreEncoding*& enc) {
     const qore_encoding_private* ep = qore_encoding_private::get(*enc);
     if (ep->iconv_source_code.empty()) {
@@ -676,24 +677,17 @@ void QoreAsciiCompatStringHelper::decodeToUtf8(const QoreEncoding* enc, const ch
     assert(!enc->isAsciiCompat());
     assert(out.getEncoding() == QCS_UTF8);
     {
+        // the built-in generic "UTF-16" encoding is decoded with its character functions, as the explicit UTF-16
+        // encodings are (qore#6604), in the byte order of a byte order mark at the start of the text
         const qore_encoding_private* ep = qore_encoding_private::get(*enc);
-        if (!ep->get_unicode || !ep->iconv_target_code.empty()) {
+        if (!ep->get_unicode || (!ep->iconv_target_code.empty() && enc != QCS_UTF16)) {
             decode_to_utf8_iconv(enc, p, size, out);
             return;
         }
     }
-    const char* end = p + size;
     // a byte order mark gives the byte order of a string in the generic "UTF-16" encoding (big-endian by default)
-    if (enc == QCS_UTF16 && size >= 2) {
-        unsigned char b0 = static_cast<unsigned char>(p[0]);
-        unsigned char b1 = static_cast<unsigned char>(p[1]);
-        if (b0 == 0xff && b1 == 0xfe) {
-            enc = QCS_UTF16LE;
-            p += 2;
-        } else if (b0 == 0xfe && b1 == 0xff) {
-            p += 2;
-        }
-    }
+    q_skip_generic_bom(p, size, enc);
+    const char* end = p + size;
     const qore_encoding_private* ep = qore_encoding_private::get(*enc);
     qore_string_private* op = qore_string_private::get(out);
     // most characters in a string to be parsed are ASCII and need one byte each
@@ -1071,8 +1065,9 @@ int qore_string_private::convert_encoding_intern(const char* src, size_t src_len
 
     //printd(5, "qore_string_private::convert_getEncoding()_intern() %s -> %s len: " QSD " src='%s'\n", from->getCode(), nccs->getCode(), src_len, src);
 
-    // text in a generic Unicode encoding (ex: "UTF-32") can start with a byte order mark in either byte order, which
-    // gives its byte order; iconv converts it with the explicit name of the byte order (see IconvHelper::getIconvCode())
+    // text in a generic Unicode encoding (ex: "UTF-16", "UTF-32") can start with a byte order mark in either byte
+    // order, which gives its byte order and is not converted; iconv converts the text with the explicit name of the
+    // byte order (see IconvHelper::getIconvCode())
     size_t bom_len = src_len;
     q_skip_generic_bom(src, src_len, from);
     // the offsets of the errors are those in the text given, with its byte order mark
@@ -1199,8 +1194,9 @@ int qore_string_private::convert_encoding_intern(const char* src, size_t src_len
         }
     }
 
-    // note: no byte order mark handling is needed here; IconvHelper requests "UTF-16BE" explicitly
-    // for QCS_UTF16, so iconv never emits a BOM and never emits native-endian code units
+    // note: no byte order mark is written to a generic Unicode encoding (ex: "UTF-16", "UTF-32"): IconvHelper
+    // requests its explicit big-endian name (ex: "UTF-16BE"), so iconv never writes a byte order mark or
+    // native-endian code units
     return 0;
 }
 

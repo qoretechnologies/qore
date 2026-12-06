@@ -65,17 +65,18 @@ struct qore_encoding_private {
 
     //! the name passed to iconv to convert text to this encoding; empty if it is the code of the encoding
     /** Set for an encoding created on the fly whose iconv conversion writes a byte order mark at the start of the
-        output (ex: \c "UTF-32"); the character functions of the encoding decode text in the byte order of the
-        characters that iconv writes, without a byte order mark, so text converted to the encoding is requested in
-        that byte order explicitly (ex: \c "UTF-32BE"), as for \c QCS_UTF16
+        output (ex: \c "UTF-32"), and for the built-in generic \c QCS_UTF16 (\c "UTF-16BE"); the character functions
+        of the encoding decode text in the byte order of the characters that iconv writes, without a byte order mark,
+        so text converted to the encoding is requested in that byte order explicitly (ex: \c "UTF-32BE")
     */
     std::string iconv_target_code;
 
     //! the name passed to iconv to convert text from this encoding; empty if it is the code of the encoding
-    /** Set for a generic Unicode encoding created on the fly (ex: \c "UTF-32"), whose text without a byte order mark
-        is big-endian on every platform: it is converted from with the explicit big-endian name (ex: \c "UTF-32BE"),
-        as iconv implementations disagree on the byte order of such text; a byte order mark at the start of the text
-        is found with getBomEncoding() before the conversion
+    /** Set for a generic Unicode encoding (ex: \c "UTF-32" created on the fly, and the built-in \c QCS_UTF16), whose
+        text without a byte order mark is big-endian on every platform: it is converted from with the explicit
+        big-endian name (ex: \c "UTF-32BE"), as iconv implementations disagree on the byte order of such text; a byte
+        order mark in either byte order at the start of the text is found with getBomEncoding() before the conversion
+        (qore#8686)
     */
     std::string iconv_source_code;
 
@@ -84,13 +85,14 @@ struct qore_encoding_private {
     bool unicode_complete = false;
 
     //! the byte order mark in the byte order of an encoding created on the fly with the characters of a Unicode form
-    /** Empty for any other encoding; the byte order mark of the built-in UTF-16 encodings is handled with them
+    /** Also set for the built-in generic \c QCS_UTF16; empty for any other encoding (the byte order mark of the
+        built-in \c QCS_UTF16BE and \c QCS_UTF16LE is handled with them)
     */
     std::string bom;
 
     //! the byte order mark in the other byte order, for an encoding created on the fly with a byte order mark
-    /** Set when \c iconv_target_code is set (ex: for \c "UTF-32"): text in the encoding can start with a byte order
-        mark in either byte order, which gives the byte order of the text
+    /** Set when \c iconv_target_code is set (ex: for \c "UTF-32" and \c "UTF-16"): text in the encoding can start
+        with a byte order mark in either byte order, which gives the byte order of the text
     */
     std::string swapped_bom;
 

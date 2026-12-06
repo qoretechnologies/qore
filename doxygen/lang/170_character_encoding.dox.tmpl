@@ -288,6 +288,15 @@ while (i.next()) {
     the BOM (\c "UTF-16BE" or \c "UTF-16LE") instead.  This is performed by @ref Qore::binary_to_string() and by
     the classes listed below.
 
+    A string tagged with the byte-order-neutral \c "UTF-16" encoding that starts with a BOM all the same (ex: one
+    made with @ref Qore::force_encoding() "force_encoding()" from bytes read without an encoding) is converted in the
+    byte order given by the BOM, and the BOM is not converted: @ref Qore::convert_encoding() "convert_encoding()",
+    the concatenation of the string to a string in another encoding, and every other conversion of the string to
+    another encoding (ex: for parsing) give its characters without the BOM; without a BOM, the string is
+    big-endian.  The generic \c "UTF-32" encoding behaves the same way: text in it is big-endian with no BOM, a BOM
+    in either byte order at its start gives its byte order and is not converted, and no BOM is written when text is
+    converted to it.
+
     The following classes support parsing UTF-16 data by converting it to UTF-8 and processing the UTF-8 data:
     - @ref Qore::DataLineIterator
     - @ref Qore::FileLineIterator
