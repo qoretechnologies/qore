@@ -300,7 +300,8 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
         assertRegex("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
         assertEq(1, cap.submit_stops.size(), "the controller logs the stop once");
-        assertRegex("ASYNC-IO-ERROR: cannot submit task", cap.submit_stops.get(HangGuard), "with the error of the submission");
+        assertRegex("ASYNC-IO-ERROR: cannot submit task", cap.submit_stops.get(HangGuard),
+            "with the error of the submission");
         assertEq(0, cap.controller_stops.size(), "no object of the listener was deleted");
         assertEq(0, cap.server_stops.size(), "the server logs the stop once");
 
@@ -678,7 +679,8 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
                 app_stopped.push(ex);
             }
         }();
-        assertEq(True, app_stopped.get(HangGuard), "stopListenerID() completes without hanging after reservation release");
+        assertEq(True, app_stopped.get(HangGuard),
+            "stopListenerID() completes without hanging after reservation release");
         assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
         assertRegex("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
         # no APPENDER-ERROR escaped stopListenerStoppedByController() into controllerStopThread()'s catch
