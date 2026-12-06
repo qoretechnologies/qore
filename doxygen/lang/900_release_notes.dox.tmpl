@@ -3635,6 +3635,10 @@
       (relative paths), \c OracleSqlUtilBase (database links), \c PgsqlSqlUtilBase (trigger sources), and
       \c MysqlSqlUtil / \c Sqlite3SqlUtil / \c XdbcFirebirdSqlUtilBase (non-ASCII string defaults and MySQL column
       comments kept their closing quote) (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
+    - security fix: @ref ConnectionProvider::AbstractConnection "AbstractConnection" now redacts credential header
+      values in \c headers and \c ping_headers in connection information and ping results for all HTTP-based and
+      header-declaring connections while still sending them on requests
+      (<a href="https://github.com/qoretechnologies/qore/issues/8619">issue 8619</a>)
 
     - security fix: @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" and
       @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()" on an established TLS connection now
