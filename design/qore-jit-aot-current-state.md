@@ -1230,6 +1230,24 @@ iteration of a loop. An incoming value with no cleanup slot of its own gives the
 reference of its own. In the IR interpreter every Phi's slot owns its value, so every Phi is a
 temporary. `CallArgumentReleaseOrder.qtest`.
 
+A Phi whose every incoming value is a constant, another such Phi, or a read of a plain local
+(`qore_ir_is_plain_local_read()`: not closure-bound, top-level or of a reference type) that is not
+in `overwritten_local_reads` and whose local is neither weak-assigned nor an IR-only `foreach`
+element, is a borrowing Phi in native code (`borrowing_phis`, #5578) when it is not a loop header's
+Phi nor among its own incoming values, no use consumes or releases its value (a call argument,
+`CopyCallArg`, `Decref`, also through a guard), and any Phi that uses it is a borrowing Phi too: it
+is neither consumable nor owning, so it has no cleanup slot and is a plain LLVM PHI of the borrowed
+values, as the receiver of `a.m()` is the borrowed read itself, and `(c ? a : b).m()` in a loop no
+longer takes and releases a reference at each evaluation. The values stay valid until the Phi's last
+use: a write between a read and a use of the Phi (also through a closure, or in a function that
+creates a reference, any call) makes the read a reference of its own, which excludes the Phi; a read
+through a reference that the local holds owns its value in its read slot. A weak-assigned or element
+local is excluded because the hold of a weak reference's object during a call is set up only for a
+read that is itself the receiver. A Phi given to a call keeps its consumable slot, as does a Phi used
+by one that is not borrowing, so that the outer Phi of `g(x ? f() : (y ? a : b))` releases the value
+of `f()` when `g()` returns (qore#8312). A function with opaque AST local access has no borrowing
+Phis; `QORE_DISABLE_JIT_BORROWING_PHIS` disables them. `PhiBorrowedReceiver.qtest`.
+
 When an exception leaves an expression, the AST interpreter unwinds its evaluation: the arguments
 of each call (and the elements of each list or hash literal) evaluated before the exception are
 released with their argument list, first argument first, the innermost call's first, and an
