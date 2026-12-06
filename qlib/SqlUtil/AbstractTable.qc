@@ -13163,7 +13163,7 @@ list<auto> l = table.getAlignSql(table2);
         return list<auto> sub () { return alignTable(t, opt, prepared); };
     }
 
-    private list<auto> alignTable(AbstractTable t, *hash<auto> opt,
+    private:internal list<auto> alignTable(AbstractTable t, *hash<auto> opt,
             *hash<string, code<list<auto>(AbstractTable, AbstractColumn)>> prepared) {
         if (self.className() != t.className())
             throw "ALIGN-TABLE-ERROR", sprintf("cannot align %s of class %y with %s of class %y", getDesc(),
@@ -13214,7 +13214,8 @@ list<auto> l = table.getAlignSql(table2);
     }
 
     #! Checks populated timestamp changes under the catalog names before a callback can execute any DDL
-    private hash<string, code<list<auto>(AbstractTable, AbstractColumn)>> prepareTimestampAlignments(AbstractTable target, *hash<auto> opt) {
+    private:internal hash<string, code<list<auto>(AbstractTable, AbstractColumn)>> prepareTimestampAlignments(
+            AbstractTable target, *hash<auto> opt) {
         hash<string, code<list<auto>(AbstractTable, AbstractColumn)>> plans = {};
         Columns desired = target.describe();
         foreach AbstractColumn current in (describe().iterator()) {
