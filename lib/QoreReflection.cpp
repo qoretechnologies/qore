@@ -860,7 +860,7 @@ int qore_class_check_deleted_owner(const QoreClass& cls, int64 domain, Exception
     const qore_class_private* qc = qore_class_private::get(cls);
     // as qore_class_private::getMethodForEval(): no source Program, not released by one, and the namespace that
     // declared the class destroyed with the namespace tree of the Program that owned it
-    if (qc->spgm.load() || qc->released_spgm_id.load() || qc->hasNamespace() || !qc->namespaceIsDeleted()) {
+    if (!qc->ownerDeleted()) {
         return 0;
     }
     xsink->raiseException("PROGRAM-ERROR", "cannot call code of class '%s'; the Program object that owns the class "

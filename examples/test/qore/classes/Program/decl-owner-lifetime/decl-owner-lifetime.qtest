@@ -175,7 +175,9 @@ public class DeclOwnerLifetimeTest inherits QUnit::Test {
         return auto sub () { return call_function("dbg_class_find_callable_static_method", o, "sm"); };
     }
 
-    #! a lookup that has entered the Program is waited for by its deletion, and finds the method
+    #! a lookup that has entered the Program is waited for by its deletion; it reads the namespace of the class again
+    #! once it has the read lock of the runtime namespace, which the deletion has cleared before it waits: the class
+    #! of a deleted Program has no methods to find then (qore#8592)
     enteredLookupTest() {
         skipIfNoDebugging();
         foreach string kind in ("callable", "static", "callable-static") {
@@ -205,7 +207,7 @@ public class DeclOwnerLifetimeTest inherits QUnit::Test {
             hash<auto> info = call_function("dbg_decl_ns_loaded_info");
             assertEq("thread-wait", info.released_by, kind);
             assertNothing(rv.ex, sprintf("%s: %y", kind, rv.ex));
-            assertTrue(rv.value, kind);
+            assertFalse(rv.value, kind);
         }
     }
 

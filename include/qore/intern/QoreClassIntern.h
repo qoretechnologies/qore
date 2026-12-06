@@ -5926,6 +5926,13 @@ public:
         return ns_deleted.load(std::memory_order_relaxed);
     }
 
+    //! Returns true if the Program that owned the class through its namespace has been deleted: the class has no
+    //! source Program, was not released by one, and the namespace that declared it has been destroyed with the
+    //! namespace tree of that Program; its methods are not found and its code does not run (qore#8592)
+    DLLLOCAL bool ownerDeleted() const {
+        return !spgm.load() && !released_spgm_id.load() && !hasNamespace() && namespaceIsDeleted();
+    }
+
     //! resolves the copies of the base classes and of the classes in the method lists after all namespaces and classes
     //! of a Program have been copied
     /** The copies of the base classes are resolved first, then the base classes and the list of ancestors of this

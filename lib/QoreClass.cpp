@@ -1144,7 +1144,7 @@ int qore_check_method_deleted_owner(const QoreMethod& m, ExceptionSink* xsink) {
     const qore_class_private* c = qore_class_private::get(*m.getClass());
     assert(c);
     // only a class whose owning Program has been deleted (see qore_class_check_deleted_owner()) needs the domains
-    if (c->spgm.load() || c->released_spgm_id.load() || c->hasNamespace() || !c->namespaceIsDeleted()) {
+    if (!c->ownerDeleted()) {
         return 0;
     }
     // the variant is selected for the arguments: refused if any variant has a functional domain
@@ -7603,6 +7603,10 @@ const QoreMethod* QoreClass::findStaticMethod(const char* nme) const {
     // the namespace is used while the thread is in the Program that owns it (qore#8155)
     QoreNamespaceEntry ns_pgm_helper;
     const qore_ns_private* n = priv->enterNamespace(ns_pgm_helper);
+    // a class whose Program has been deleted has no methods to find (qore#8592)
+    if (!n && priv->ownerDeleted()) {
+        return nullptr;
+    }
     ns_pgm_helper.lockRootOf(n);
     ClassAccess access;
     return priv->runtimeFindCommittedStaticMethod(nme, access, class_ctx);
@@ -7616,6 +7620,10 @@ const QoreMethod* QoreClass::findStaticMethod(const char* nme, ClassAccess& acce
     // the namespace is used while the thread is in the Program that owns it (qore#8155)
     QoreNamespaceEntry ns_pgm_helper;
     const qore_ns_private* n = priv->enterNamespace(ns_pgm_helper);
+    // a class whose Program has been deleted has no methods to find (qore#8592)
+    if (!n && priv->ownerDeleted()) {
+        return nullptr;
+    }
     ns_pgm_helper.lockRootOf(n);
     return priv->runtimeFindCommittedStaticMethod(nme, access, class_ctx);
 }
@@ -12507,6 +12515,10 @@ const QoreMethod* qore_class_private::runtimeFindCallableStaticMethod(const char
         // the namespace is used while the thread is in the Program that owns it (qore#8155)
         QoreNamespaceEntry ns_pgm_helper;
         const qore_ns_private* n = enterNamespace(ns_pgm_helper);
+        // a class whose Program has been deleted has no methods to find (qore#8592)
+        if (!n && ownerDeleted()) {
+            return nullptr;
+        }
         ns_pgm_helper.lockRootOf(n);
         w = runtimeFindCommittedStaticMethod(nme, access, class_ctx);
         if (!w) {
@@ -12542,6 +12554,10 @@ bool qore_class_private::runtimeHasCallableMethod(const char* m, int mask) const
     // the namespace is used while the thread is in the Program that owns it (qore#8155)
     QoreNamespaceEntry ns_pgm_helper;
     const qore_ns_private* n = enterNamespace(ns_pgm_helper);
+    // a class whose Program has been deleted has no methods to find (qore#8592)
+    if (!n && ownerDeleted()) {
+        return false;
+    }
     ns_pgm_helper.lockRootOf(n);
 
     if (mask & QCCM_NORMAL) {
