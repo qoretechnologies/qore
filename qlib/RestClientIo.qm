@@ -3950,7 +3950,14 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 mgr.checkTlsCredentialOrigin(base_url_str);
                 token_mgr = mgr;
             }
-            RestClientIo token_client({"url": base_url_str}, token_mgr);
+            # the token endpoint is reached with the TLS verification and trust options of this client; without them,
+            # the process-wide TLS verification mode applies (qore#8721); a shared manager has its own settings
+            hash<auto!> token_opts = {"url": base_url_str};
+            if (!token_mgr) {
+                token_opts += map {$1: saved_opts{$1}}, ("ssl_verify_cert", "ssl_verify_mode", "accept_all_certs",
+                    "ssl_ca_file", "ssl_ca_path", "ssl_trust_store"), exists saved_opts{$1};
+            }
+            RestClientIo token_client(token_opts, token_mgr);
             if (token_mgr) {
                 token_client.setConnectionManagerOwner(mgr_owner);
             }

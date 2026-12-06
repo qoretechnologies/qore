@@ -65,6 +65,7 @@ class SocketShutdownWriteTest inherits QUnit::Test {
 
         Socket client();
         if (tls) {
+            client.setSslVerifyMode(SSL_VERIFY_NONE);
             client.connectSSL("127.0.0.1:" + port, Timeout);
         } else {
             client.connect("127.0.0.1:" + port, Timeout);

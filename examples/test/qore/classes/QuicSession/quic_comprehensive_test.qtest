@@ -191,6 +191,8 @@ class QuicComprehensiveTest inherits QUnit::Test {
         Socket client_sock();
         client_sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
 
+        client_sock.setSslVerifyMode(SSL_VERIFY_NONE);
+
         return {
             "server_sock": server_sock,
             "client_sock": client_sock,
@@ -817,6 +819,8 @@ class QuicComprehensiveTest inherits QUnit::Test {
                     Socket cli();
                     cli.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
 
+                    cli.setSslVerifyMode(SSL_VERIFY_NONE);
+
                     AsyncSocketIo::AsyncSocketIoController ctrl =
                         AsyncSocketIo::getGlobalAsyncIoController();
                     string owner_server = srv.uniqueHash() + "-server";
@@ -962,6 +966,8 @@ class QuicComprehensiveTest inherits QUnit::Test {
 
         Socket client_sock();
         client_sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+
+        client_sock.setSslVerifyMode(SSL_VERIFY_NONE);
 
         AsyncSocketIo::AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
         string owner = client_sock.uniqueHash() + "-timeout";

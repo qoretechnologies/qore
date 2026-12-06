@@ -80,7 +80,7 @@ public class ImapPingPollOperation inherits Qore::PollPipeline {
 
         @throw IMAP-POLL-ERROR the server returned an error response
     */
-    constructor(ImapClient imap, bool send_noop = True) : PollPipeline(new Socket()) {
+    constructor(ImapClient imap, bool send_noop = True) : PollPipeline(imap.createSocket()) {
         setup(imap, send_noop);
     }
 
@@ -92,6 +92,7 @@ public class ImapPingPollOperation inherits Qore::PollPipeline {
         @throw IMAP-POLL-ERROR the server returned an error response
     */
     constructor(ImapClient imap, Socket sock, bool send_noop = True) : PollPipeline(sock) {
+        imap.applySslVerifyCert(sock);
         setup(imap, send_noop);
     }
 

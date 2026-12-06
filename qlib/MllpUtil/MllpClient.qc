@@ -40,6 +40,8 @@ public namespace MllpUtil {
             string encoding = "UTF-8";
             *auto cert;
             *auto key;
+            # the TLS verification setting; NOTHING = the process-wide TLS verification mode applies (qore#8721)
+            *bool ssl_verify_cert;
         }
 
         #! Creates a client from an options hash
@@ -50,6 +52,9 @@ public namespace MllpUtil {
             - \c tls: use TLS; implied by \c mllps://
             - \c cert: optional client certificate
             - \c key: optional client private key
+            - \c ssl_verify_cert: @ref True "True": verify the certificate chain and the host name of the server in
+              TLS connections; @ref False "False": do not verify the server; if not given, the process-wide TLS
+              verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default
             - \c connect_timeout: connect timeout; default 30 seconds
             - \c timeout: read/write timeout; default 30 seconds
             - \c max_frame_size: maximum inbound frame size in bytes
@@ -259,6 +264,14 @@ public namespace MllpUtil {
             }
             if (opts.key) {
                 key = opts.key;
+            }
+            if (exists opts.ssl_verify_cert) {
+                if (opts.ssl_verify_cert.typeCode() != NT_BOOLEAN) {
+                    throw "MLLP-OPTION-ERROR", sprintf("the ssl_verify_cert option must be a boolean; got type %y",
+                        opts.ssl_verify_cert.type());
+                }
+                ssl_verify_cert = opts.ssl_verify_cert;
+                sock.setSslVerifyMode(ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
             }
             validateHost(host);
         }
