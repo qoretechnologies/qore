@@ -1664,7 +1664,7 @@ getHandlerNames
     static *code<bool(string, bool)> getConnectionFilter() {
         # the filter is not handed to code that a sandbox governs, that is restricted or that may not set it
         # (qore#8802)
-        if (SandboxManager::isSandboxed() || SandboxManager::isRestricted()
+        if (!SandboxManager::isProcessWideRegistrationAllowed() || SandboxManager::isRestricted()
             || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             return;
         }
