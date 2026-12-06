@@ -35,51 +35,62 @@ public class FileLocationHandlerEnvFilterTest inherits QUnit::Test {
     }
 
     trustedTest() {
-        hash<string, bool> rv = runChild("trusted", "conn-a" + PathSep + "conn-b");
+        # whitespace around a name is not part of it
+        hash<string, bool> rv = runChild("trusted", " conn-a " + PathSep + "conn-b");
         assertHostFilter(rv, "host-");
     }
 
     emptyListTest() {
         hash<string, bool> rv = runChild("trusted", PathSep + " " + PathSep);
-        assertFalse(rv."host-a", "a list with no names allows no connection");
-        assertFalse(rv."host-c");
-        assertTrue(rv."host-getter");
-        assertFalse(rv."host-getter-a");
-        assertTrue(rv."host-getter-clean");
+        assertFalse(result(rv, "host-a"), "a list with no names allows no connection");
+        assertFalse(result(rv, "host-c"));
+        assertTrue(result(rv, "host-getter"));
+        assertFalse(result(rv, "host-getter-a"));
+        assertTrue(result(rv, "host-getter-clean"));
+        assertFalse(result(rv, "host-space"), "a blank entry is not a connection name");
     }
 
     replacedTest() {
         hash<string, bool> rv = runChild("replaced", "conn-a");
         assertHostFilter(rv, "env-");
         # the filter set in code replaces the list
-        assertTrue(rv."set-a");
-        assertFalse(rv."set-a-write");
-        assertTrue(rv."set-c");
-        assertTrue(rv."set-getter");
-        assertTrue(rv."set-getter-c");
+        assertTrue(result(rv, "set-a"));
+        assertFalse(result(rv, "set-a-write"));
+        assertTrue(result(rv, "set-c"));
+        assertTrue(result(rv, "set-getter"));
+        assertTrue(result(rv, "set-getter-c"));
         # with no filter, every connection is allowed: the list of the environment is not used again
-        assertTrue(rv."removed-a");
-        assertTrue(rv."removed-c");
-        assertFalse(rv."removed-getter");
+        assertTrue(result(rv, "removed-a"));
+        assertTrue(result(rv, "removed-c"));
+        assertFalse(result(rv, "removed-getter"));
     }
 
     #! Checks the results of a run whose first caller was code that a sandbox governs
     private governedTest(string mode) {
         hash<string, bool> rv = runChild(mode, "conn-a" + PathSep + "conn-b");
-        assertTrue(rv."tenant-a", "the tenant gets the filter of the environment");
-        assertFalse(rv."tenant-c", "the tenant gets the filter of the environment");
+        assertTrue(result(rv, "tenant-a"), "the tenant gets the filter of the environment");
+        assertFalse(result(rv, "tenant-c"), "the tenant gets the filter of the environment");
         assertHostFilter(rv, "host-");
     }
 
     #! Checks that the host's code sees the filter of the list "conn-a:conn-b"
     private assertHostFilter(hash<string, bool> rv, string prefix) {
-        assertTrue(rv{prefix + "a"});
-        assertTrue(rv{prefix + "a-write"});
-        assertFalse(rv{prefix + "c"});
-        assertTrue(rv{prefix + "getter"});
-        assertTrue(rv{prefix + "getter-a"});
-        assertFalse(rv{prefix + "getter-c"});
-        assertTrue(rv{prefix + "getter-clean"}, "the filter records no caller's sandbox");
+        assertTrue(result(rv, prefix + "a"));
+        assertTrue(result(rv, prefix + "a-write"));
+        assertFalse(result(rv, prefix + "c"));
+        assertTrue(result(rv, prefix + "getter"));
+        assertTrue(result(rv, prefix + "getter-a"));
+        assertFalse(result(rv, prefix + "getter-c"));
+        assertTrue(result(rv, prefix + "getter-clean"), "the filter records no caller's sandbox");
+    }
+
+    #! Returns the result of a check of the child, which must have reported it
+    private bool result(hash<string, bool> rv, string key) {
+        if (!rv.hasKey(key)) {
+            fail(sprintf("the child did not report %y; it reported: %y", key, keys rv));
+            return False;
+        }
+        return rv{key};
     }
 
     #! Runs the child script with the given list of connections in the environment and returns its results

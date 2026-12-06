@@ -41,6 +41,7 @@ sub report_host(string prefix) {
     report(prefix + "a", FileLocationHandler::connectionAllowed("conn-a", False));
     report(prefix + "a-write", FileLocationHandler::connectionAllowed("conn-a", True));
     report(prefix + "c", FileLocationHandler::connectionAllowed("conn-c", False));
+    report(prefix + "space", FileLocationHandler::connectionAllowed(" ", False));
     *code<bool(string, bool)> filter = FileLocationHandler::getConnectionFilter();
     report(prefix + "getter", exists filter);
     if (filter) {

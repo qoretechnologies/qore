@@ -1641,9 +1641,11 @@ getHandlerNames
         Named-connection locations widen what a location string can reach; location strings are frequently derived
         from user or partner data.  Applications that accept untrusted location strings should set a filter here.
 
-        If no filter is set, the \c QORE_FILE_LOCATION_CONNECTIONS environment variable is used instead; when set, it
-        provides a list of allowed connection names separated by @ref Qore::PathSep "PathSep" characters.  If neither
-        is set, all connections are allowed.
+        If this method has not been called, the \c QORE_FILE_LOCATION_CONNECTIONS environment variable is used
+        instead; when set, it provides a list of allowed connection names separated by @ref Qore::PathSep "PathSep"
+        characters, without the whitespace around each name.  If neither is set, all connections are allowed.  A
+        filter set or removed with this method replaces the list of the environment variable for good: after the
+        filter is removed (with @ref nothing), all connections are allowed.
 
         @since FileLocationHandler 3.0
     */
@@ -1725,7 +1727,8 @@ getHandlerNames
 
         # the list is data: no code is created for the caller that initializes it, which can be code that a sandbox
         # governs (qore#8808)
-        env_allowed_connections = map {$1: True}, allowed.split(PathSep), $1.val();
+        # names are trimmed: a blank entry names no connection
+        env_allowed_connections = map {$1: True}, (map trim($1), allowed.split(PathSep)), $1.val();
     }
 
     #! Returns a filter that allows the given connections, for the caller of getConnectionFilter()
