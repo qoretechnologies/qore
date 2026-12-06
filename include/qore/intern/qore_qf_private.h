@@ -272,8 +272,12 @@ struct qore_qf_private {
     bool event_data = false;
     bool in_non_block = false;
     //! true once data has been read from the descriptor opened: the start of the text of a file that is not a
-    //! regular file is behind (see getTextEncoding()); set with the lock held
-    mutable bool data_read = false;
+    //! regular file is behind (see atTextStart())
+    /** Set by every read of the descriptor (noteReadResult()), also by the reads made without the lock
+        (ReadOnlyFile::read() through readData(), FileInputStream), so it is atomic; it guards no other data, so its
+        accesses are relaxed.  Cleared with the lock held when the descriptor changes (open(), redirect())
+    */
+    mutable std::atomic<bool> data_read{false};
     //! true once a read of the descriptor, a named pipe on Darwin, has returned the end of the pipe
     /** select(2), the wait that reports the end of a named pipe on Darwin (see QorePollCompat.h), reports it only
         until a read has returned it, while read(2) returns the end again as long as the pipe has no writer; while
@@ -363,6 +367,14 @@ struct qore_qf_private {
         return fd >= 0 && !fstat(fd, &sbuf) && S_ISREG(sbuf.st_mode);
     }
 
+    //! returns true if the current position of the file is the start of its text; the lock must be held
+    /** The start is the offset 0 of a regular file, and for any other file (ex: a pipe, a FIFO or stdin), the point
+        before the first byte was read from the descriptor, by any read (qore#8686)
+    */
+    DLLLOCAL bool atTextStart() const {
+        return isRegularFile() ? !lseek(fd, 0, SEEK_CUR) : !data_read.load(std::memory_order_relaxed);
+    }
+
     //! returns the encoding of text read at the current position of the file; the lock must be held
     /** A byte order mark is resolved only at the start of a text: text in a generic Unicode encoding (ex:
         \c "UTF-16") read after the start of the file is in the byte order given by a byte order mark at the start
@@ -373,10 +385,7 @@ struct qore_qf_private {
     DLLLOCAL const QoreEncoding* getTextEncoding() const {
         const qore_encoding_private* ep = qore_encoding_private::get(*charset);
         const QoreEncoding* frag = ep->getFragmentEncoding(charset);
-        if (frag == charset) {
-            return charset;
-        }
-        if (isRegularFile() ? !lseek(fd, 0, SEEK_CUR) : !data_read) {
+        if (frag == charset || atTextStart()) {
             return charset;
         }
         // the byte order given by a byte order mark at the start of the file (qore#8689)
@@ -662,7 +671,9 @@ struct qore_qf_private {
         unnamed = file.unnamed;
         unnamed_policy = file.unnamed_policy;
         unnamed_dir = file.unnamed_dir;
-        // text from the new target starts in the initial shift state, and in the byte order of its start
+        // text from the new target starts in the initial shift state, and in the byte order of its start, which a
+        // read of the new target then finds again (see atTextStart())
+        data_read.store(false, std::memory_order_relaxed);
         resetText();
 
         // the file now shares the open file description of the target; when a standard stream is on either side (also a
@@ -711,7 +722,7 @@ struct qore_qf_private {
         if (cs)
             charset = cs;
         is_open = true;
-        data_read = false;
+        data_read.store(false, std::memory_order_relaxed);
         resetText();
         // takes a new, unique sequence number for the descriptor (fifo_since; see qore_fifo_seq_set()): this File
         // takes only an end of a named pipe whose read in another File returned after this point, or returned just
@@ -1244,8 +1255,6 @@ struct qore_qf_private {
         noteReadResult(rc, bs, seq);
 
         if (rc > 0) {
-            // the start of the text of a file that is not a regular file is behind (see getTextEncoding())
-            data_read = true;
             do_read_event_unlocked(rc, rc, bs);
         }
 
@@ -1269,6 +1278,10 @@ struct qore_qf_private {
         forgets (see clearFifoEndRead())
     */
     DLLLOCAL void noteReadResult(ssize_t rc, size_t limit, uint64_t seq) const {
+        if (rc > 0) {
+            // the start of the text of a file that is not a regular file is behind (see atTextStart())
+            data_read.store(true, std::memory_order_relaxed);
+        }
 #ifdef DARWIN
         if (rc > 0) {
             clearFifoEndRead(seq);
@@ -1729,7 +1742,8 @@ struct qore_qf_private {
             // text read after the start of the file is not the start of a text, which can start with a byte order
             // mark (qore#8686)
             enc = getTextEncoding();
-            at_start = (enc == charset);
+            // a byte order mark is removed only at the start of the text, in every encoding that has one
+            at_start = !q_get_bom_max_len(charset) || atTextStart();
             mode = encoding_errors;
             regular = isRegularFile();
         }

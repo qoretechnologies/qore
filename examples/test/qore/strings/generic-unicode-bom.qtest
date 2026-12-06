@@ -73,6 +73,7 @@ class GenericUnicodeBomTest inherits QUnit::Test {
         addTestCase("stream reads", \testStreamReads());
         addTestCase("later stream text", \testLaterStreamText());
         addTestCase("later file text", \testLaterFileText());
+        addTestCase("later pipe text", \testLaterPipeText());
         addTestCase("writes", \testWrites());
         addTestCase("parse_xml", \testParseXml());
         set_return_value(main());
@@ -426,6 +427,107 @@ class GenericUnicodeBomTest inherits QUnit::Test {
                     file.close();
                 }
             }
+        }
+    }
+
+    #! reads the bytes from a FIFO with File::read(2) and then File::read(-1)
+    /** The writer writes \a first, waits until the first read has returned, and then writes \a rest, so that the
+        second read starts with the bytes of \a rest; \a first is written in two writes when \a split is given, the
+        byte order mark alone first
+
+        @return the two strings read, in UTF-8, as binary values
+    */
+    private list<binary> readPipe(string path, string enc, binary first, binary rest, *int split) {
+        if (mkfifo(path)) {
+            throw "MKFIFO-ERROR", sprintf("mkfifo(%y): %s", path, strerror());
+        }
+        on_exit {
+            unlink(path);
+        }
+        # the reader's first read has returned
+        Counter first_read(1);
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            File w();
+            try {
+                w.open2(path, O_WRONLY);
+            } catch (hash<ExceptionInfo> ex) {
+                # the reader's open waits for a writer: an open for reading and writing is one
+                File u();
+                u.open2(path, O_RDWR);
+                u.close();
+                rethrow;
+            }
+            if (split) {
+                w.write(first.substr(0, split));
+                w.write(first.substr(split));
+            } else {
+                w.write(first);
+            }
+            # the test fails, rather than hangs, if the first read does not return
+            first_read.waitForZero(30s);
+            w.write(rest);
+            w.close();
+        }();
+        bool opened;
+        bool released;
+        on_exit {
+            # the writer's open waits for a reader: an open for reading and writing is one
+            if (!opened) {
+                File u();
+                u.open2(path, O_RDWR);
+            }
+            if (!released) {
+                first_read.dec();
+            }
+            done.waitForZero();
+        }
+        File f();
+        f.open2(path, O_RDONLY, 0, enc);
+        opened = True;
+        string s1 = f.read(2);
+        first_read.dec();
+        released = True;
+        *string s2 = f.read(-1);
+        return (binary(convert_encoding(s1, "UTF-8")), binary(convert_encoding(s2 ?? "", "UTF-8")));
+    }
+
+    #! text read from a pipe after the first read keeps a leading U+FEFF or U+FFFE as a character
+    /** The start of the text of a pipe is the point before its first byte was read; File::read() reads through the
+        reads made without the lock of the file, which mark it too (qore#8686 fix-up 2)
+    */
+    testLaterPipeText() {
+        if (Platform.Windows) {
+            testSkip("no named pipes on Windows");
+        }
+        TmpDir tmp("qore-generic-unicode-bom-");
+        int n = 0;
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            foreach string lead in ("", "LE", "BE") {
+                foreach bool fffe in (False, True) {
+                    hash<auto> inp = getLaterInput(f, lead, fffe);
+                    string order = lead == "LE" ? f.le : f.be;
+                    binary bom = lead == "LE" ? f.bom_le : (lead == "BE" ? f.bom_be : binary());
+                    binary first = bom + binary(convert_encoding("a\n", order));
+                    binary rest = getMark(f, order, fffe) + binary(convert_encoding("b\n", order));
+                    # the byte order mark in a write of its own, and with the text
+                    list<auto> splits = lead ? (bom.size(), NOTHING) : (NOTHING,);
+                    foreach *int split in (splits) {
+                        string label = inp.label + (split ? " (BOM written alone)" : "");
+                        list<binary> l = readPipe(tmp.path + DirSep + sprintf("p%d", ++n), f.enc, first, rest,
+                            split);
+                        assertEq(<610a>, l[0], label + " pipe read(2)");
+                        assertEq(inp.line2 + <0a>, l[1], label + " pipe read(-1)");
+                    }
+                }
+            }
+        }
+        # UTF-8: a byte order mark, U+FEFF or U+FFFE at the start of a later chunk is a character
+        foreach binary mark in (<efbbbf>, <efbfbe>) {
+            list<binary> l = readPipe(tmp.path + DirSep + sprintf("p%d", ++n), "UTF-8", <610a>, mark + <620a>);
+            assertEq(<610a>, l[0], "UTF-8 pipe read(2), mark " + mark.toHex());
+            assertEq(mark + <620a>, l[1], "UTF-8 pipe read(-1), mark " + mark.toHex());
         }
     }
 
