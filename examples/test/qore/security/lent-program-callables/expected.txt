@@ -8,8 +8,15 @@ nested lent call ref: INVALID-FUNCTION-ACCESS
 reference made by name by hp's code in a lent call: INVALID-FUNCTION-ACCESS
 by-name ref to a method of an object: CALL-REFERENCE-ERROR
 by-name ref to a static method through an object: CALL-REFERENCE-ERROR
-by-name ref to a method of an object of a builtin class: 1
-by-name ref to a method of an object of the caller's class: the caller's method
+by-name ref to a method of an object of a builtin class: CALL-REFERENCE-ERROR
+by-name ref to a method of an object of the caller's class: the caller's method: INVALID-FUNCTION-ACCESS
+by-name ref to a static method of the caller's class through its object: the caller's method: INVALID-FUNCTION-ACCESS
+by-name ref to a method of the caller's class, called on another thread: the caller's method: INVALID-FUNCTION-ACCESS
+by-name ref to a method of the caller's class with a builtin parent class: CALL-REFERENCE-ERROR
+by-name ref to a method of an imported class: CALL-REFERENCE-ERROR
+by-name ref to a method of the caller's class with an imported parent class: CALL-REFERENCE-ERROR
+by-name ref to a host static method through an object of a builtin class: CALL-REFERENCE-ERROR
+by-name ref to a host static method through an object of the caller's class: CALL-REFERENCE-ERROR
 Program::getCallReference() ref: INVALID-FUNCTION-ACCESS
 create_object() of a host class: CREATE-OBJECT-ERROR
 create_object_args() of a host class: CREATE-OBJECT-ERROR
