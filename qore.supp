@@ -75,6 +75,144 @@
 }
 
 # ============================================================================
+# Libraries unloaded by glibc's __libc_freeres() at exit: ONNX Runtime 1.24.1
+# (ml module) and libgomp (ocr module, via tesseract) -- qore#8693
+# ============================================================================
+# Not leaks: valgrind calls glibc's __libc_freeres() at exit (its default
+# --run-libc-freeres=yes), and that unloads the libraries that dlopen() loaded
+# as dependencies of a binary module, which the process still uses; the
+# allocations that their ELF constructors stored in their own static data are
+# then reported as definitely lost (with what they point to as indirectly lost).
+# Without valgrind, __libc_freeres() never runs and nothing is unloaded (Qore
+# never dlclose()s a binary module): LD_DEBUG=files shows no "destroying link
+# map" for these libraries in a native run, and shows it after the "calling
+# fini" lines of the exit under valgrind.
+#
+# In glibc 2.39, __libc_freeres() (malloc/set-freeres.c) first frees the
+# dependency list (l_initfini) of every loaded object (__dl_libc_freemem(),
+# elf/dl-libc.c), and then __gconv_dl_freemem() (iconv/gconv_dl.c) dlclose()s
+# the iconv (gconv) modules that are still loaded.  _dl_close_worker()
+# (elf/dl-close.c) keeps an object that dlopen() loaded only if it was opened
+# directly, is NODELETE, has thread_local destructors, or is in the l_initfini
+# list of a kept object, so with the lists gone, every dependency of a
+# dlopen()ed module is unloaded, while the modules themselves stay mapped.  So
+# the reports appear only in a process that loaded such a module and also has
+# a gconv module loaded at exit: after any conversion to or from an encoding
+# that glibc implements in a gconv module (ISO-8859-1 or UTF-16, ex:
+# convert_encoding(), HTTP), not because of the child processes of system() or
+# backquote(), which were thought to cause it.
+#
+# Evidence (aarch64 Ubuntu 24.04, glibc 2.39, valgrind 3.22.0, ONNX Runtime
+# 1.24.1, libgomp1 14):
+# - examples/test/valgrind-repro/libc-freeres-module-deps/run.sh: a C program
+#   that dlopen()s a library linked to libonnxruntime.so.1 and libgomp and
+#   converts a string to ISO-8859-1 with iconv() reports the same blocks
+#   definitely lost (512 bytes in 6 blocks, 4,192 indirectly); without the
+#   conversion it reports none
+# - "%requires ml" with convert_encoding("abc", "ISO-8859-1") reports them;
+#   "%requires ml" with system() and backquote() of openssl commands does not
+# - --run-libc-freeres=no is no alternative: the dynamic linker's own memory
+#   is then reported (2,304 bytes possibly lost, allocated by
+#   _dl_find_object_update() in dlopen())
+#
+# The libraries are unloaded when the leak report is made, so their frames are
+# named only with --keep-debuginfo=yes; without it their object is unknown,
+# which valgrind matches as the object name "???" ("obj:???" matches no mapped
+# object, as every object name is a path).  Each report therefore has two
+# entries: one that names the library, and one with the frames of the unloaded
+# object; both require the exact frames of the library's constructor between
+# the allocation and glibc's ELF constructor call (_dl_init()).  Qore's own code
+# cannot match them: libqore and the binary modules stay mapped, so their frames
+# are never "???", and are not in these libraries.
+#
+# ONNX Runtime's constructors allocate three blocks under pthread_once() (16,
+# 160 and 160 bytes, the last pointing to 4,176 bytes) and one object with
+# operator new (72 bytes, pointing to 16); libgomp's constructor allocates two
+# blocks (8 and 96 bytes).  Another build of these libraries has other frames,
+# and its reports are not suppressed: check them the same way before adding
+# entries.  Seen in examples/test/qlib/RestClientIo/RequestTargets.qtest,
+# QoreRagUtils/SGLangReranker.qtest (ml) and
+# DataProviderML/ExtractionAction.qtest (ml and ocr).
+
+{
+   onnxruntime-1.24-ctor-pthread-once-calloc-unloaded-by-libc-freeres
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:calloc
+   obj:*/libonnxruntime.so.1*
+   fun:__pthread_once_slow
+   obj:*/libonnxruntime.so.1*
+   obj:*/libonnxruntime.so.1*
+   obj:*/libonnxruntime.so.1*
+   obj:*/libonnxruntime.so.1*
+   obj:*/libonnxruntime.so.1*
+   ...
+   fun:_dl_init
+}
+
+{
+   onnxruntime-1.24-ctor-pthread-once-calloc-unloaded-by-libc-freeres-anonymous
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:calloc
+   obj:???
+   fun:__pthread_once_slow
+   obj:???
+   obj:???
+   obj:???
+   obj:???
+   obj:???
+   ...
+   fun:_dl_init
+}
+
+{
+   onnxruntime-1.24-ctor-new-unloaded-by-libc-freeres
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:_Znwm
+   obj:*/libonnxruntime.so.1*
+   obj:*/libonnxruntime.so.1*
+   ...
+   fun:_dl_init
+}
+
+{
+   onnxruntime-1.24-ctor-new-unloaded-by-libc-freeres-anonymous
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:_Znwm
+   obj:???
+   obj:???
+   ...
+   fun:_dl_init
+}
+
+{
+   libgomp-1-ctor-unloaded-by-libc-freeres
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:*alloc
+   obj:*/libgomp.so.1*
+   obj:*/libgomp.so.1*
+   obj:*/libgomp.so.1*
+   ...
+   fun:_dl_init
+}
+
+{
+   libgomp-1-ctor-unloaded-by-libc-freeres-anonymous
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:*alloc
+   obj:???
+   obj:???
+   obj:???
+   ...
+   fun:_dl_init
+}
+
+# ============================================================================
 # PCRE2 JIT-generated code: not suppressed; disabled automatically under Valgrind
 # ============================================================================
 # Regular expressions are compiled with the PCRE2 just-in-time compiler (see
