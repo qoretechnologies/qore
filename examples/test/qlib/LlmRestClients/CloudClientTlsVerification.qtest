@@ -60,6 +60,7 @@
 %requires VoyageRestClient
 %requires WeaviateRestClient
 %requires QdrantDataProvider
+%requires GoogleRestClient
 %requires OpenSearchDataProvider
 %requires ../../ServiceTlsTestPki.qm
 
@@ -78,7 +79,7 @@ class CloudClientTlsVerificationTest inherits QUnit::Test {
             "MistralRestClient", "OllamaRestClient", "OpenAiRestClient", "PerplexityRestClient",
             "PineconeRestClient", "SGLangRestClient", "StabilityAiRestClient", "TavilyRestClient",
             "TogetherRestClient", "UnstructuredRestClient", "VertexAiRestClient", "VoyageRestClient",
-            "WeaviateRestClient", "QdrantDataProvider", "OpenSearchDataProvider",
+            "WeaviateRestClient", "QdrantDataProvider", "OpenSearchDataProvider", "GoogleRestClient",
         );
 
         #! AWS credentials of the tests: no request reaches AWS
@@ -127,6 +128,8 @@ class CloudClientTlsVerificationTest inherits QUnit::Test {
             row("SGLang", {"model": "m"}), row("BgeM3"), row("ElevenLabs"), row("Deepgram"), row("AssemblyAi"),
             row("Exa"), row("Tavily"), row("Firecrawl"), row("LlamaParse"), row("Unstructured"),
             row("StabilityAi", NOTHING, True),
+            row("Google", {"token": "t", "oauth2_client_id": "id", "oauth2_client_secret": "s",
+                "oauth2_refresh_token": "r"}),
             {"name": "GoogleDocumentAi", "sync": "GoogleDocumentAiRestClient", "io": "GoogleDocumentAiRestClientIo",
              "opts": hash<auto> sub (string url) { return {"url": url, "gcp_sa_json_path": sa_file}; }},
             {"name": "PineconeAdmin", "sync": "PineconeAdminRestClient", "io": "PineconeAdminRestClientIo",
@@ -371,6 +374,11 @@ class CloudClientTlsVerificationTest inherits QUnit::Test {
             assertEq(True, ConnectionSchemeCache::validateConnectionOptions("c", i.key, {}, False).ssl_verify_cert,
                 i.key);
         }
+        # the connection type of an OpenSearch connection is one of the schemes of its scheme
+        OpenSearchRestConnection osconn("c", "d", "https://localhost:1", {}, {});
+        assertTrue(ConnectionSchemeCache::getSchemeEx("osrests").schemes{osconn.getType()}, osconn.getType());
+        assertEq({"osrest": True, "osrests": True}, ConnectionSchemeCache::getSchemeEx("osrests").schemes);
+        assertEq("OpenSearchRestConnection", ConnectionSchemeCache::getSchemeEx("osrest").cls.getName());
         # the generic REST and HTTP connections keep their default
         assertEq(False, ConnectionSchemeCache::getSchemeEx("rests").options.ssl_verify_cert.default_value);
         assertEq(False, ConnectionSchemeCache::getSchemeEx("https").options.ssl_verify_cert.default_value);
@@ -438,6 +446,7 @@ class CloudClientTlsVerificationTest inherits QUnit::Test {
             {"name": "awsrests", "make": std("AwsRestConnection", AwsOpts - "aws_imds_disabled")},
             {"name": "qdrantrests", "make": std("QdrantRestConnection", {})},
             {"name": "osrests", "make": std("OpenSearchRestConnection", {})},
+            {"name": "grests", "make": std("GoogleRestConnection", {"token": "t"})},
         );
     }
 }

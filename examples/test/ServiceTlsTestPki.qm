@@ -178,9 +178,14 @@ public int sub add_loopback_listeners(HttpServer server, hash<auto> opts) {
         try {
             v6 = server.addListener(cast<hash<HttpListenerOptionInfo>>(opts + {"node": "::1", "service": 0}));
         } catch (hash<ExceptionInfo> ex) {
-            # without IPv6 on the loopback interface, no server can listen on ::1
-            return server.addListener(cast<hash<HttpListenerOptionInfo>>(opts + {"node": "127.0.0.1",
-                "service": 0})).port;
+            if (loopback_ipv6_unavailable(ex)) {
+                # without IPv6 on the loopback interface, no server can listen on ::1
+                return add_ipv4_loopback_listener(server, opts);
+            }
+            if (!loopback_address_in_use(ex) || attempt == 20) {
+                rethrow;
+            }
+            continue;
         }
         try {
             server.addListener(cast<hash<HttpListenerOptionInfo>>(opts + {"node": "127.0.0.1",
@@ -188,12 +193,67 @@ public int sub add_loopback_listeners(HttpServer server, hash<auto> opts) {
             return v6.port;
         } catch (hash<ExceptionInfo> ex) {
             server.stopListenerID(v6.id);
-            # the port number is in use on 127.0.0.1: another one is tried
-            if (ex.err != "SOCKET-BIND-ERROR" || attempt == 20) {
+            # the port number is in use on 127.0.0.1, for TCP or for the UDP of HTTP/3: another one is tried
+            if (!loopback_address_in_use(ex) || attempt == 20) {
                 rethrow;
             }
         }
     }
+}
+
+#! Adds a listener on 127.0.0.1 only, on a port that the system picks
+int sub add_ipv4_loopback_listener(HttpServer server, hash<auto> opts) {
+    for (int attempt = 1; ; ++attempt) {
+        try {
+            return server.addListener(cast<hash<HttpListenerOptionInfo>>(opts + {"node": "127.0.0.1",
+                "service": 0})).port;
+        } catch (hash<ExceptionInfo> ex) {
+            if (!loopback_address_in_use(ex) || attempt == 20) {
+                rethrow;
+            }
+        }
+    }
+}
+
+#! Returns the system error number of a bind failure, if the exception gives one
+*int sub loopback_bind_errno(hash<ExceptionInfo> ex) {
+    if (ex.arg.typeCode() == NT_INT) {
+        return ex.arg;
+    }
+    # HTTPSERVER-H3-BIND-ERROR gives the failures of its binds, each with its error number
+    if (ex.arg.typeCode() == NT_HASH && ex.arg.attempts.typeCode() == NT_LIST && ex.arg.attempts) {
+        *list<string> m = (ex.arg.attempts.last() =~ x/\(errno ([0-9]+)\)/);
+        if (m) {
+            return m[0].toInt();
+        }
+    }
+    *list<string> m = (ex.desc =~ x/\(errno ([0-9]+)\)/);
+    if (m) {
+        return m[0].toInt();
+    }
+}
+
+#! Returns True if a bind failed because the address and port are in use, for TCP or for the UDP of HTTP/3
+bool sub loopback_address_in_use(hash<ExceptionInfo> ex) {
+    if (ex.err != "SOCKET-BIND-ERROR" && ex.err != "HTTPSERVER-H3-BIND-ERROR") {
+        return False;
+    }
+    *int err = loopback_bind_errno(ex);
+    if (exists err) {
+        return err == EADDRINUSE;
+    }
+    return ex.desc =~ /address already in use/i;
+}
+
+#! Returns True if a bind on ::1 failed because the system has no IPv6 loopback address or no IPv6 support
+bool sub loopback_ipv6_unavailable(hash<ExceptionInfo> ex) {
+    *int err = loopback_bind_errno(ex);
+    if (exists err) {
+        return inlist(err, (EAFNOSUPPORT, EPROTONOSUPPORT, EADDRNOTAVAIL));
+    }
+    # the address cannot be resolved or used at all
+    return ex.err =~ /ADDRINFO/
+        || ex.desc =~ /(address family not supported|can.t assign requested address|cannot assign requested address)/i;
 }
 
 #! A local TLS endpoint that counts its requests and answers them

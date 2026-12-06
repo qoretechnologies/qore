@@ -100,6 +100,12 @@ class ServiceTlsPolicyTest inherits QUnit::Test {
         assertEq({"ssl_ca_path": "/own/ca", "ssl_verify_cert": True}, opts);
         opts = rest_service_tls_options({"ssl_trust_store": ts}, {"ssl_ca_file": "/src/ca.pem"});
         assertEq({"ssl_trust_store": ts, "ssl_verify_cert": True}, opts);
+        # a trust option without a value gives no trust: the source's trust is taken, only with its values
+        opts = rest_service_tls_options({"ssl_ca_file": NOTHING}, {"ssl_ca_path": "/src/ca",
+            "ssl_trust_store": NOTHING});
+        assertEq("/src/ca", opts.ssl_ca_path);
+        assertFalse(exists opts.ssl_ca_file);
+        assertFalse(opts.hasKey("ssl_trust_store"));
     }
 
     optOutTest() {
@@ -214,13 +220,14 @@ class ServiceTlsPolicyTest inherits QUnit::Test {
         if (!pki) {
             testSkip("no PKI");
         }
+        if (!Option::HAVE_HTTP3) {
+            testSkip("this build has no HTTP/3 support");
+        }
         int hits;
         *hash<ExceptionInfo> ex;
-        # the control: without verification, the request is made over HTTP/3 if this build and host support it
+        # the control: without verification, the request is made over HTTP/3
         (hits, ex) = requestH3(ep.unknown, {"ssl_verify_cert": False});
-        if (!hits) {
-            testSkip(sprintf("HTTP/3 is not available: %s", ex ? tls_error_text(ex) : "no request"));
-        }
+        assertEq(1, hits, ex ? tls_error_text(ex) : "no request");
         # an unknown issuer and a certificate for another host name are refused over QUIC too
         (hits, ex) = requestH3(ep.unknown, {"ssl_ca_file": pki.ca_file});
         assertEq(0, hits, ex ? tls_error_text(ex) : "accepted");
