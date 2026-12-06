@@ -1706,6 +1706,12 @@
     @ref Qore::Reflection::AbstractVariant::getDeprecationMessage() "getDeprecationMessage()"
     (<a href="https://github.com/qoretechnologies/qore/issues/96">issue 96</a>).
 
+    @par Hashdecls Created at Runtime from Field Metadata
+    @ref Qore::Reflection::TypedHash::create() "TypedHash::create()" builds an unnamed, sealed hashdecl from field
+    metadata for code that learns a record's shape only at runtime (SQL projections, SOAP types); create one for each
+    schema, not for each row
+    (<a href="https://github.com/qoretechnologies/qore/issues/2152">issue 2152</a>).
+
     @par Data Breakpoints
     A @ref debugging_data_breakpoints "data breakpoint" stops the thread that changes a global, local, closure-bound or
     \c thread_local variable, a member of an object or an element of its value, with conditions and hit conditions
