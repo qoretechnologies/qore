@@ -560,6 +560,18 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         }
         hash<auto> s = startServer(False, 2);
         TargetDroppingServer srv = s.server;
+        Queue stop_waits();
+        # Register the wait hook before on_exit srv.stop() so it stays active during cleanup if an earlier step
+        # throws; returning True when n != 0 skips the unbounded wait so regressions fail immediately instead of
+        # hanging the process (qore#8749).
+        call_static_method("HttpServer::HttpServer", "dbgSetControllerStopWaitHook",
+            *bool sub (HttpServer hs, int n) {
+                if (hs.uniqueHash() == srv.uniqueHash()) {
+                    stop_waits.push(n);
+                    return n != 0;
+                }
+            });
+        on_exit call_static_method("HttpServer::HttpServer", "dbgSetControllerStopWaitHook");
         bool server_stopped = False;
         on_exit {
             if (!server_stopped) {
@@ -569,14 +581,6 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         StopCapture cap = s.capture;
         int id = s.ids[0];
         assertEq("HTTP/1.1 200 OK", get(s.ports[0]), "the listener serves before simulated bg start failure");
-
-        Queue stop_waits();
-        call_static_method("HttpServer::HttpServer", "dbgSetControllerStopWaitHook", sub (HttpServer hs, int n) {
-            if (hs.uniqueHash() == srv.uniqueHash()) {
-                stop_waits.push(n);
-            }
-        });
-        on_exit call_static_method("HttpServer::HttpServer", "dbgSetControllerStopWaitHook");
 
         call_static_method("HttpServer::HttpServer", "dbgSetControllerStopBgFailHook",
             sub (HttpServer hs, int lid, string site) {
@@ -590,8 +594,12 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         cap.raise_on = "could not be stopped after the async I/O controller stopped accepting on it";
         # calling startControllerStop() directly must not propagate the logger's APPENDER-ERROR
         srv.triggerStartControllerStop(id, "simulated controller stop");
-        assertRegex(sprintf("listener %d .*THREAD-CREATION-FAILURE: simulated controllerStopThread background start "
-            "failure", id), cap.stop_errors.get(HangGuard), "the background start failure is logged");
+        string stop_err_msg = cap.stop_errors.get(HangGuard);
+        *list<*string> err_parts = (stop_err_msg =~ x/listener ([0-9]+) .*: ([A-Z0-9_-]+): (.+)$/);
+        assertEq(id, err_parts[0].toInt(), "the logged error names the listener ID");
+        assertEq("THREAD-CREATION-FAILURE", err_parts[1], "the logged error carries the injected error code");
+        assertEq("simulated controllerStopThread background start failure", err_parts[2],
+            "the logged error carries the injected description");
         cap.raise_on = NOTHING;
 
         # the listener was not stopped by the failed background start; the application can stop it cleanly
@@ -651,8 +659,12 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         srv.failAcceptAsDeleted(id);
         assertRegex(sprintf("listener %d .*: its listening socket was deleted", id), cap.server_stops.get(HangGuard),
             "the server logs the controller stop");
-        assertRegex(sprintf("listener %d .*THREAD-CREATION-FAILURE: simulated listener stop background start failure",
-            id), cap.listener_stop_errors.get(HangGuard), "the failed background sl.stop() is logged");
+        string lstop_err_msg = cap.listener_stop_errors.get(HangGuard);
+        *list<*string> lerr_parts = (lstop_err_msg =~ x/listener ([0-9]+) .* could not be stopped: ([A-Z0-9_-]+): (.+)$/);
+        assertEq(id, lerr_parts[0].toInt(), "the listener stop error names the listener ID");
+        assertEq("THREAD-CREATION-FAILURE", lerr_parts[1], "the listener stop error carries the injected error code");
+        assertEq("simulated listener stop background start failure", lerr_parts[2],
+            "the listener stop error carries the injected description");
         cap.raise_on = NOTHING;
 
         # the reservation must have been released; stopListenerID() must complete without hanging
