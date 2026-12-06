@@ -308,6 +308,8 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
             px.listener.close();
             px.done.waitForZero(5s);
         }
+        # the proxy's certificate is not verified: the test is not about peer verification (qore#8721)
+        sock.setSslVerifyMode(SSL_VERIFY_NONE);
         DummyHttpPollConnection conn();
         Http1ClientPollOperationBase op(sock, "127.0.0.1:" + px.port, "127.0.0.1", 443,
             True, True, False, conn, True);
@@ -329,6 +331,8 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
             px.listener.close();
             px.done.waitForZero(5s);
         }
+        # the proxy's certificate is not verified: the test is not about peer verification (qore#8721)
+        sock.setSslVerifyMode(SSL_VERIFY_NONE);
         DummyHttpPollConnection conn();
         Http1ClientPollOperationBase op(sock, "127.0.0.1:" + px.port, "127.0.0.1", 443,
             True, True, False, conn, True);
