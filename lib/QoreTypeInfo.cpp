@@ -3699,6 +3699,12 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
 //! which call it again
 static thread_local bool qore_type_retirement_freeing = false;
 
+#ifdef DEBUG
+bool qore_type_retirement_is_freeing() {
+    return qore_type_retirement_freeing;
+}
+#endif
+
 //! Returns true if the retired declaration \a o is kept only by the mortal derived types built on it, which can be
 //! freed with it as a group; the caller holds ctl (issue #6419)
 static bool type_owner_derived_group_ready(const QoreTypeOwner* o) {
@@ -13056,8 +13062,9 @@ static void qore_type_check_epoch_assert(const QoreTypeInfo* ti) {
             }
         }
         if (user) {
-            fprintf(stderr, "type check of '%s' in a thread that publishes no epoch of type retirement (issue #6419)\n",
-                QoreTypeInfo::getName(ti));
+            fprintf(stderr, "type check of '%s' in a thread that publishes no epoch of type retirement (issue #6419; "
+                "quiescent wait depth %u: a type check in a quiescent wait is a misuse, qore#8758)\n",
+                QoreTypeInfo::getName(ti), qore_quiescent_wait_depth());
             assert(false);
         }
     }

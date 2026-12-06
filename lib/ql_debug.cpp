@@ -1930,6 +1930,26 @@ static QoreValue f_dbg_type_wait_entries(const QoreListNode* params, RuntimeConf
 #endif
 }
 
+//! Arms (\a arm True: returns 0) or disarms (returns the number counted meanwhile) the count of the entries into Qore
+//! code in a quiescent wait or while retired declarations are freed, which are then counted instead of asserted
+//! (qore#8758); returns -1 in a release build, which checks nothing
+static QoreValue f_dbg_quiescent_wait_misuse(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return qore_dbg_quiescent_wait_misuse(get_param_value(params, 0).getAsBool());
+#else
+    return -1;
+#endif
+}
+
+//! Returns the number of quiescent waits that the calling thread is in (qore#8758); -1 in a release build
+static QoreValue f_dbg_quiescent_wait_depth(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return static_cast<int64>(qore_quiescent_wait_depth());
+#else
+    return -1;
+#endif
+}
+
 //! Returns the number of frames of the calling thread that hold a type read through a derived type (issue #6419)
 static QoreValue f_dbg_type_unsafe_frames(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return static_cast<int64>(qore_type_unsafe_frames());
@@ -51073,6 +51093,10 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_type_wait_entries", f_dbg_type_wait_entries, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_quiescent_wait_misuse", f_dbg_quiescent_wait_misuse, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "arm");
+    qns.addBuiltinVariant("dbg_quiescent_wait_depth", f_dbg_quiescent_wait_depth, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_trusted_build_hides_nothing", f_dbg_trusted_build_hides_nothing, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_class_owner_module_test", f_dbg_class_owner_module_test, QCF_NO_FLAGS,

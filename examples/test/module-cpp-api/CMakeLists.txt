@@ -601,10 +601,34 @@ if (UNIX)
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/teardownclassstatics")
 endif()
 
+# --- the module that blocks in waits of its own with and without QoreQuiescentWaitHelper -------------
+# (see quiescent-wait/quiescentwaitprobe-module.cpp and quiescent-wait/quiescent-wait.qtest; qore#8758)
+
+add_library(quiescentwaitprobe MODULE quiescent-wait/quiescentwaitprobe-module.cpp)
+add_dependencies(quiescentwaitprobe libqore)
+target_include_directories(quiescentwaitprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(quiescentwaitprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+find_package(Threads REQUIRED)
+target_link_libraries(quiescentwaitprobe PRIVATE Threads::Threads)
+set_target_properties(quiescentwaitprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/quiescentwaitprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(quiescentwaitprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
 # remove the files of these modules built for another module API (see qore_remove_stale_module_api_files())
 foreach(_cppapi_test_module cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe dsoptprobe dbitargetprobe
         restrictedbuiltinprobe callsiteprobe
         tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
-        ancestryprobe pendingprobe moddepbase moddepuser ${_isomod_modules})
+        ancestryprobe pendingprobe quiescentwaitprobe moddepbase moddepuser ${_isomod_modules})
     qore_remove_stale_module_api_files(${_cppapi_test_module})
 endforeach()

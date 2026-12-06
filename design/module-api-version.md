@@ -126,6 +126,13 @@ function under API 2.4 (#8669): a DBI driver checks a reconnect that it makes on
 declaration or layout changes, and a driver built with the previous headers does not use it (it reconnects to the
 checked addresses without checking them again).
 
+`QoreQuiescentWaitHelper` (with the feature macro `_QORE_HAS_QUIESCENT_WAIT_HELPER`, qore/qore_thread.h) adds an
+exported class under API 2.4 (#8758): a binary module makes its blocking waits quiescent points of the retirement of
+types with it (see derived-type-retirement.md "Quiescent waits (1c)"); its deleted `operator new` (it is stack-only) adds
+no symbol, and a module built with the previous headers does not use it (its waits hold back the free of retired
+declarations, as before).  As with every additive 2.4 export, a module built with the macro loads into an earlier 2.4
+library (modules are opened with lazy binding) and fails with a symbol lookup error at its first wait.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that
