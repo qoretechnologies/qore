@@ -1,0 +1,427 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - byte order of the generic UTF-16 and UTF-32 iconv encodings, which iconv implementations write and read differently
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# Text tagged with a generic Unicode encoding (the built-in "UTF-16" and its alias "UTF16", and "UTF-32" created on
+# the fly, with its alias "UTF32") is big-endian without a byte order mark; a byte order mark in either byte order at
+# its start gives its byte order and is not converted, by every API that converts or reads such text, and no byte
+# order mark is written when text is converted to such an encoding (qore#8686: a string tagged "UTF-16" that started
+# with a little-endian byte order mark was converted as big-endian text, and one with a big-endian byte order mark
+# kept it as a character)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../EncodingCapability.qm
+
+%try-module xml
+%define NoXml
+%endtry
+
+%exec-class GenericUnicodeBomTest
+
+#! a generic Unicode encoding, by one of its names, with its explicit forms
+hashdecl GenericUnicodeForm {
+    #! the name of the generic encoding
+    string enc;
+    #! the explicit big-endian encoding
+    string be;
+    #! the explicit little-endian encoding
+    string le;
+    #! the byte order mark in big-endian byte order
+    binary bom_be;
+    #! the byte order mark in little-endian byte order
+    binary bom_le;
+}
+
+#! the bytes of text in a generic encoding as given to the APIs: with a byte order mark in either byte order, or none
+hashdecl GenericUnicodeInput {
+    #! the label of the case
+    string label;
+    #! the bytes
+    binary bytes;
+    #! the explicit encoding of the byte order of the bytes
+    string order;
+}
+
+class GenericUnicodeBomTest inherits QUnit::Test {
+    public {
+        #! text with ASCII, BMP and non-BMP characters and a line break
+        const Text = "AB€😀\n中";
+
+        #! the generic encodings by every name
+        const Generic = (
+            ("UTF-16", "UTF-16BE", "UTF-16LE", <feff>, <fffe>),
+            ("UTF16", "UTF-16BE", "UTF-16LE", <feff>, <fffe>),
+            ("UTF-32", "UTF-32BE", "UTF-32LE", <0000feff>, <fffe0000>),
+            ("UTF32", "UTF-32BE", "UTF-32LE", <0000feff>, <fffe0000>),
+        );
+    }
+
+    constructor() : Test("GenericUnicodeBomTest", "1.0", \ARGV) {
+        addTestCase("convert_encoding", \testConvertEncoding());
+        addTestCase("implicit conversions", \testImplicitConversions());
+        addTestCase("binary_to_string", \testBinaryToString());
+        addTestCase("invalid text after a byte order mark", \testInvalidAfterBom());
+        addTestCase("file reads", \testFileReads());
+        addTestCase("stream reads", \testStreamReads());
+        addTestCase("later stream text", \testLaterStreamText());
+        addTestCase("later file text", \testLaterFileText());
+        addTestCase("writes", \testWrites());
+        addTestCase("parse_xml", \testParseXml());
+        set_return_value(main());
+    }
+
+    #! returns the generic encodings that the platform's iconv converts
+    private list<hash<GenericUnicodeForm>> getForms() {
+        list<hash<GenericUnicodeForm>> rv = ();
+        foreach list<auto> l in (Generic) {
+            *string reason = encoding_cannot_convert(l[0], Text);
+            if (reason) {
+                printf("skipping %s: %s\n", l[0], reason);
+                continue;
+            }
+            rv += <GenericUnicodeForm>{
+                "enc": l[0],
+                "be": l[1],
+                "le": l[2],
+                "bom_be": l[3],
+                "bom_le": l[4],
+            };
+        }
+        # the built-in "UTF-16" is always available
+        assertTrue((map $1.enc, rv).contains("UTF-16"));
+        return rv;
+    }
+
+    #! returns the inputs for text in a generic encoding: little-endian and big-endian byte order marks, and none
+    private static list<hash<GenericUnicodeInput>> getInputs(hash<GenericUnicodeForm> f, string text = Text) {
+        binary be = binary(convert_encoding(text, f.be));
+        binary le = binary(convert_encoding(text, f.le));
+        return (
+            <GenericUnicodeInput>{"label": f.enc + " LE BOM", "bytes": f.bom_le + le, "order": f.le},
+            <GenericUnicodeInput>{"label": f.enc + " BE BOM", "bytes": f.bom_be + be, "order": f.be},
+            <GenericUnicodeInput>{"label": f.enc + " no BOM", "bytes": be, "order": f.be},
+        );
+    }
+
+    #! returns a string tagged with the encoding with the bytes given, as read without an encoding
+    private static string tag(binary bytes, string enc) {
+        return force_encoding(bytes.toString(), enc);
+    }
+
+    testConvertEncoding() {
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            list<hash<GenericUnicodeInput>> latin = getInputs(f, "Grüße");
+            foreach hash<GenericUnicodeInput> i in (getInputs(f)) {
+                string s = tag(i.bytes, f.enc);
+                string utf8 = convert_encoding(s, "UTF-8");
+                assertEq(Text, utf8, i.label + " to UTF-8");
+                assertEq(binary(Text), binary(utf8), i.label + " to UTF-8 bytes");
+                # to an encoding that is not UTF-8, in each byte order
+                assertEq(binary(convert_encoding(Text, f.le)), binary(convert_encoding(s, f.le)), i.label + " to LE");
+                assertEq(binary(convert_encoding(Text, f.be)), binary(convert_encoding(s, f.be)), i.label + " to BE");
+                # to the other generic encodings, which are written big-endian without a byte order mark
+                foreach string other in ("UTF-16", "UTF-32") {
+                    # a string is not converted to its own encoding (ex: "UTF16" is "UTF-16")
+                    if (force_encoding("", other).encoding() == s.encoding()) {
+                        continue;
+                    }
+                    assertEq(binary(convert_encoding(Text, other + "BE")), binary(convert_encoding(s, other)),
+                        sprintf("%s to %s", i.label, other));
+                }
+                # to a single-byte encoding
+                assertEq(<4772fcdf65>, binary(convert_encoding(tag(latin[$#].bytes, f.enc), "ISO-8859-1")),
+                    i.label + " to ISO-8859-1");
+            }
+            # the byte order of text without a byte order mark is big-endian, not the platform's: little-endian text
+            # is other characters in UTF-16 and has no valid characters in UTF-32
+            binary le = binary(convert_encoding("AB", f.le));
+            if (f.enc =~ /16/) {
+                assertEq("䄀䈀", convert_encoding(tag(le, f.enc), "UTF-8"), f.enc + " LE without BOM");
+            } else {
+                assertThrows("ENCODING-CONVERSION-ERROR", \convert_encoding(), (tag(le, f.enc), "UTF-8"),
+                    f.enc + " LE without BOM");
+            }
+            # a byte order mark that is not at the start is a character (U+FEFF)
+            string mid = tag(binary(convert_encoding("A", f.be)) + f.bom_be + binary(convert_encoding("B", f.be)),
+                f.enc);
+            assertEq("A﻿B", convert_encoding(mid, "UTF-8"), f.enc + " BOM in the middle");
+            # a byte order mark alone is empty text
+            assertEq("", convert_encoding(tag(f.bom_le, f.enc), "UTF-8"), f.enc + " LE BOM alone");
+            assertEq("", convert_encoding(tag(f.bom_be, f.enc), "UTF-8"), f.enc + " BE BOM alone");
+        }
+    }
+
+    #! conversions of a string to the encoding of another string
+    testImplicitConversions() {
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            foreach hash<GenericUnicodeInput> i in (getInputs(f)) {
+                string s = tag(i.bytes, f.enc);
+                # concatenation to a UTF-8 string
+                string cat = "x" + s;
+                assertEq("UTF-8", cat.encoding(), i.label);
+                assertEq("x" + Text, cat, i.label + " concatenation");
+                string app = "y";
+                app += s;
+                assertEq("y" + Text, app, i.label + " append");
+                # formatting and interpolation
+                assertEq("<" + Text + ">", sprintf("<%s>", s), i.label + " sprintf");
+                assertEq("[" + Text + "]", "[" + s + "]", i.label + " interpolation");
+                # a string in an explicit encoding concatenated with it
+                string le = convert_encoding("z", f.le);
+                le += s;
+                assertEq("z" + Text, convert_encoding(le, "UTF-8"), i.label + " append to LE");
+                # a list joined to a UTF-8 string
+                assertEq("a," + Text, ("a", s).join(","), i.label + " join");
+            }
+        }
+    }
+
+    #! binary_to_string() removes the byte order mark and gives the byte order found
+    testBinaryToString() {
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            foreach hash<GenericUnicodeInput> i in (getInputs(f)) {
+                string s = binary_to_string(i.bytes, f.enc);
+                assertEq(Text, convert_encoding(s, "UTF-8"), i.label);
+                assertEq(i.label =~ /no BOM/ ? (f.enc =~ /16/ ? "UTF-16" : f.enc) : i.order, s.encoding(), i.label);
+            }
+        }
+    }
+
+    #! an invalid character after a byte order mark is reported at its offset in the text with the byte order mark
+    testInvalidAfterBom() {
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            # an unpaired low surrogate in UTF-16, a value above U+10FFFF in UTF-32
+            bool utf16 = f.enc =~ /16/;
+            binary le = utf16 ? <410000dc> : <4100000000001100>;
+            binary be = utf16 ? <0041dc00> : <0000004100110000>;
+            int offset = f.bom_le.size() * 2;
+            foreach list<auto> l in ((f.bom_le + le, "LE"), (f.bom_be + be, "BE")) {
+                string label = sprintf("%s %s BOM", f.enc, l[1]);
+                string s = tag(l[0], f.enc);
+                try {
+                    string utf8 = convert_encoding(s, "UTF-8");
+                    fail(sprintf("%s: no exception: %y", label, utf8));
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("ENCODING-CONVERSION-ERROR", ex.err, label);
+                    assertRegex("byte offset " + offset + "\\b", ex.desc, label);
+                }
+            }
+        }
+    }
+
+    testFileReads() {
+        TmpDir tmp("qore-generic-unicode-bom-");
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            foreach hash<GenericUnicodeInput> i in (getInputs(f)) {
+                string path = tmp.path + DirSep + "text";
+                {
+                    File out();
+                    out.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+                    out.write(i.bytes);
+                    out.close();
+                }
+
+                File file();
+                file.open2(path, O_RDONLY, 0, f.enc);
+                string s = file.read(-1);
+                assertEq(Text, convert_encoding(s, "UTF-8"), i.label + " File::read()");
+                file.close();
+
+                assertEq(Text, convert_encoding(ReadOnlyFile::readTextFile(path, f.enc), "UTF-8"),
+                    i.label + " ReadOnlyFile::readTextFile()");
+
+                FileLineIterator it(path, f.enc);
+                list<string> lines = map convert_encoding($1, "UTF-8"), it;
+                assertEq(Text.split("\n"), lines, i.label + " FileLineIterator");
+            }
+        }
+    }
+
+    testStreamReads() {
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            foreach hash<GenericUnicodeInput> i in (getInputs(f)) {
+                StreamReader sr(new BinaryInputStream(i.bytes), f.enc);
+                assertEq(Text, convert_encoding(sr.readString(), "UTF-8"), i.label + " StreamReader::readString()");
+
+                sr = new StreamReader(new BinaryInputStream(i.bytes), f.enc);
+                assertEq(Text.split("\n")[0], convert_encoding(sr.readLine(), "UTF-8"),
+                    i.label + " StreamReader::readLine()");
+                assertEq(Text.split("\n")[1], convert_encoding(sr.readLine(), "UTF-8"),
+                    i.label + " StreamReader::readLine() 2");
+
+                InputStreamLineIterator it(new BinaryInputStream(i.bytes), f.enc);
+                assertEq(Text.split("\n"), (map convert_encoding($1, "UTF-8"), it),
+                    i.label + " InputStreamLineIterator");
+
+                EncodingConversionInputStream ecis(new BinaryInputStream(i.bytes), f.enc, "UTF-8");
+                binary out = binary();
+                while (*binary b = ecis.read(3)) {
+                    out += b;
+                }
+                assertEq(binary(Text), out, i.label + " EncodingConversionInputStream");
+            }
+        }
+    }
+
+    #! returns U+FEFF (@p fffe False) or U+FFFE (@p fffe True) in the given explicit encoding
+    private static binary getMark(hash<GenericUnicodeForm> f, string order, bool fffe) {
+        binary be = fffe ? (f.enc =~ /16/ ? <fffe> : <0000fffe>) : f.bom_be;
+        if (order == f.be) {
+            return be;
+        }
+        # the bytes of the code unit in the other byte order
+        binary le = binary();
+        for (int i = be.size() - 1; i >= 0; --i) {
+            le += be.substr(i, 1);
+        }
+        return le;
+    }
+
+    #! returns the bytes of a stream of two lines whose second line starts with U+FEFF or U+FFFE
+    /** @param lead the byte order mark at the start of the stream: \c "LE", \c "BE", or \c "" for none
+    */
+    private static hash<auto> getLaterInput(hash<GenericUnicodeForm> f, string lead, bool fffe) {
+        string order = lead == "LE" ? f.le : f.be;
+        binary bom = lead == "LE" ? f.bom_le : (lead == "BE" ? f.bom_be : binary());
+        binary bytes = bom + binary(convert_encoding("a\n", order)) + getMark(f, order, fffe)
+            + binary(convert_encoding("b\n", order));
+        return {
+            "bytes": bytes,
+            # the second line in UTF-8, without its line end
+            "line2": (fffe ? <efbfbe> : <efbbbf>) + <62>,
+            "label": sprintf("%s %s lead, U+%s in line 2", f.enc, lead ?: "no", fffe ? "FFFE" : "FEFF"),
+        };
+    }
+
+    #! a line or a chunk of a stream after the first that starts with U+FEFF or U+FFFE keeps it as a character
+    /** A byte order mark is resolved only at the start of the text (qore#8686 fix-up 1)
+    */
+    testLaterStreamText() {
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            foreach string lead in ("", "LE", "BE") {
+                foreach bool fffe in (False, True) {
+                    hash<auto> inp = getLaterInput(f, lead, fffe);
+                    # lines
+                    StreamReader sr(new BinaryInputStream(inp.bytes), f.enc);
+                    assertEq(<61>, binary(convert_encoding(sr.readLine(), "UTF-8")), inp.label + " readLine() 1");
+                    string l2 = sr.readLine();
+                    assertEq(inp.line2, binary(convert_encoding(l2, "UTF-8")), inp.label + " readLine() 2");
+                    # chunks: the first two characters, then the rest
+                    sr = new StreamReader(new BinaryInputStream(inp.bytes), f.enc);
+                    assertEq(<610a>, binary(convert_encoding(sr.readString(2), "UTF-8")),
+                        inp.label + " readString(2)");
+                    assertEq(inp.line2 + <0a>, binary(convert_encoding(sr.readString(-1), "UTF-8")),
+                        inp.label + " readString(-1)");
+                    # a line iterator over the stream
+                    InputStreamLineIterator it(new BinaryInputStream(inp.bytes), f.enc);
+                    list<binary> lines = map binary(convert_encoding($1, "UTF-8")), it;
+                    assertEq((<61>, inp.line2), lines, inp.label + " InputStreamLineIterator");
+                    # a buffered reader
+                    BufferedStreamReader bsr(new BinaryInputStream(inp.bytes), f.enc);
+                    assertEq(<61>, binary(convert_encoding(bsr.readLine(), "UTF-8")), inp.label + " buffered 1");
+                    assertEq(inp.line2, binary(convert_encoding(bsr.readLine(), "UTF-8")), inp.label + " buffered 2");
+                }
+            }
+        }
+    }
+
+    #! text read from a file after its start that starts with U+FEFF or U+FFFE keeps it as a character
+    /** A byte order mark at the start of the file gives the byte order of the text read after it with readLine()
+        (qore#8689) and read(); getchar() returns the byte order mark as a character and does not resolve it, so it is
+        checked in files without one and with a big-endian one, the byte order of the generic encoding
+    */
+    testLaterFileText() {
+        TmpDir tmp("qore-generic-unicode-bom-");
+        string path = tmp.path + DirSep + "later";
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            foreach string lead in ("", "LE", "BE") {
+                foreach bool fffe in (False, True) {
+                    hash<auto> inp = getLaterInput(f, lead, fffe);
+                    {
+                        File out();
+                        out.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+                        out.write(inp.bytes);
+                        out.close();
+                    }
+                    File file();
+                    file.open2(path, O_RDONLY, 0, f.enc);
+                    string l1 = file.readLine(False);
+                    assertEq(<61>, binary(convert_encoding(l1, "UTF-8")), inp.label + " File::readLine() 1");
+                    assertEq(inp.line2, binary(convert_encoding(file.readLine(False), "UTF-8")),
+                        inp.label + " File::readLine() 2");
+                    file.close();
+
+                    file.open2(path, O_RDONLY, 0, f.enc);
+                    assertEq(<610a>, binary(convert_encoding(file.read(2), "UTF-8")), inp.label + " File::read(2)");
+                    assertEq(inp.line2 + <0a>, binary(convert_encoding(file.read(-1), "UTF-8")),
+                        inp.label + " File::read(-1)");
+                    file.close();
+
+                    if (lead == "LE") {
+                        continue;
+                    }
+                    file.open2(path, O_RDONLY, 0, f.enc);
+                    # the byte order mark at the start of the file, if any, then "a" and the line feed
+                    if (lead) {
+                        *string bom = file.getchar();
+                        assertEq(f.bom_be, binary(bom), inp.label + " getchar() BOM");
+                    }
+                    assertEq(<61>, binary(convert_encoding(file.getchar(), "UTF-8")), inp.label + " getchar() a");
+                    assertEq(<0a>, binary(convert_encoding(file.getchar(), "UTF-8")), inp.label + " getchar() LF");
+                    assertEq(inp.line2.substr(0, 3), binary(convert_encoding(file.getchar(), "UTF-8")),
+                        inp.label + " getchar() mark");
+                    file.close();
+                }
+            }
+        }
+    }
+
+    #! text converted to a generic encoding is big-endian without a byte order mark, as for "UTF-32"
+    testWrites() {
+        TmpDir tmp("qore-generic-unicode-bom-");
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            binary be = binary(convert_encoding(Text, f.be));
+            assertEq(be, binary(convert_encoding(Text, f.enc)), f.enc + " convert_encoding()");
+
+            string path = tmp.path + DirSep + "out";
+            {
+                File file();
+                file.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0644, f.enc);
+                file.write(Text);
+                file.close();
+            }
+            assertEq(be, ReadOnlyFile::readBinaryFile(path), f.enc + " File::write()");
+
+            BinaryOutputStream bos();
+            StreamWriter sw(bos, f.enc);
+            sw.print(Text);
+            assertEq(be, bos.getData(), f.enc + " StreamWriter");
+
+            bos = new BinaryOutputStream();
+            EncodingConversionOutputStream ecos(bos, "UTF-8", f.enc);
+            ecos.write(binary(Text));
+            ecos.close();
+            assertEq(be, bos.getData(), f.enc + " EncodingConversionOutputStream");
+
+        }
+    }
+
+    testParseXml() {
+%ifdef NoXml
+        testSkip("the xml module is not available");
+%else
+        string xml = "<?xml version=\"1.0\"?><a>" + Text + "</a>";
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            foreach hash<GenericUnicodeInput> i in (getInputs(f, xml)) {
+                assertEq({"a": Text}, parse_xml(tag(i.bytes, f.enc)), i.label + " parse_xml()");
+            }
+        }
+%endif
+    }
+}

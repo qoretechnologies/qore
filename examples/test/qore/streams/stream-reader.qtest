@@ -411,10 +411,10 @@ class StreamReaderTest inherits QUnit::Test {
         assertEq(2, sallbe.length());
         assertEq("hé", convert_encoding(sallbe, "UTF-8"));
 
-        # data with no byte order mark keeps the byte-order-neutral tag and is big-endian
+        # data with no byte order mark is big-endian, and is read in UTF-16BE (qore#8686)
         StreamReader nobom(new BinaryInputStream(<006800e9>), "UTF-16");
         string snobom = nobom.readString(-1);
-        assertEq("UTF-16", snobom.encoding());
+        assertEq("UTF-16BE", snobom.encoding());
         assertEq(2, snobom.length());
         assertEq("hé", convert_encoding(snobom, "UTF-8"));
     }
@@ -433,7 +433,8 @@ class StreamReaderTest inherits QUnit::Test {
             {"label": "UTF-16 with a little-endian mark", "data": <fffe> + le, "enc": "UTF-16",
                 "line_enc": "UTF-16LE"},
             {"label": "UTF-16 with a big-endian mark", "data": <feff> + be, "enc": "UTF-16", "line_enc": "UTF-16BE"},
-            {"label": "UTF-16 without a mark", "data": be, "enc": "UTF-16", "line_enc": "UTF-16"},
+            # without a mark, the lines are read in UTF-16BE, the byte order of the generic encoding (qore#8686)
+            {"label": "UTF-16 without a mark", "data": be, "enc": "UTF-16", "line_enc": "UTF-16BE"},
             {"label": "UTF-16LE with a mark", "data": <fffe> + le, "enc": "UTF-16LE", "line_enc": "UTF-16LE"},
             {"label": "UTF-16BE with a mark", "data": <feff> + be, "enc": "UTF-16BE", "line_enc": "UTF-16BE"},
             {"label": "UTF-16LE without a mark", "data": le, "enc": "UTF-16LE", "line_enc": "UTF-16LE"},
@@ -481,7 +482,9 @@ class StreamReaderTest inherits QUnit::Test {
         assertEq(NOTHING, sr.readLine());
         # a single byte is a code unit cut off by the end of the stream
         sr = new StreamReader(new BinaryInputStream(<ff>), "UTF-16");
-        assertThrows("INVALID-ENCODING", "not valid UTF-16: invalid byte sequence at byte offset 0$", \sr.readLine());
+        # without a byte order mark, the text is read in UTF-16BE (qore#8686)
+        assertThrows("INVALID-ENCODING", "not valid UTF-16BE: invalid byte sequence at byte offset 0$",
+            \sr.readLine());
         sr = new StreamReader(new BinaryInputStream(<ff>), "UTF-16", "keep");
         assertThrows("ENCODING-CONVERSION-ERROR", auto sub () { return convert_encoding(sr.readLine(), "UTF-8"); });
         sr = new StreamReader(new BinaryInputStream(binary()), "UTF-16");

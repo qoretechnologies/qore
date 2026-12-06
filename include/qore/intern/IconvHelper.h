@@ -539,36 +539,32 @@ private:
       return true;
    }
 
-   //! Returns the encoding name to pass to iconv_open() for the given %Qore encoding
-   /** %Qore's canonical form for a string tagged with the unsuffixed \c "UTF-16" encoding is
-       big-endian with no byte order mark; this is what the decoding handlers registered for
-       \c QCS_UTF16 in lib/charset.cpp expect, and it matches the Unicode default for a UTF-16
-       stream that carries no BOM.
+   //! Returns the encoding name to pass to iconv_open() to convert text from the given %Qore encoding
+   /** %Qore's canonical form for a string tagged with a generic Unicode encoding (the unsuffixed \c "UTF-16", and
+       \c "UTF-32" created on the fly) is big-endian with no byte order mark; this is what the character functions
+       of the encoding expect, and it matches the Unicode default for a UTF-16 or UTF-32 stream that carries no BOM.
 
-       iconv's \c "UTF-16" conversion does not produce that form: it emits a BOM followed by
-       native-endian code units, so on a little-endian host every character would come back
-       byte-swapped and the BOM would be decoded as U+FFFE.  \c "UTF-16BE" is therefore requested
-       explicitly, in both directions, so that the bytes always agree with the encoding tag on
-       the string.
+       iconv's \c "UTF-16" conversion does not produce that form: it emits a BOM followed by native-endian code units
+       with glibc, so on a little-endian host every character would come back byte-swapped and the BOM would be
+       decoded as U+FFFE.  The explicit big-endian name (\c "UTF-16BE", qore_encoding_private::iconv_source_code) is
+       therefore requested, in both directions, so that the bytes always agree with the encoding tag on the string.
 
-       Byte order marks in externally-supplied data are resolved separately by
-       q_remove_bom(), which strips the BOM and retags the string as \c QCS_UTF16BE or
-       \c QCS_UTF16LE according to the BOM found.
+       A byte order mark in either byte order at the start of text in a generic Unicode encoding is found by the
+       caller with qore_encoding_private::getBomEncoding() (q_skip_generic_bom() in lib/QoreString.cpp), which skips
+       it and converts the rest in the byte order found (qore#8686).
     */
    DLLLOCAL static const char* getIconvCode(const QoreEncoding* enc) {
-      return enc == QCS_UTF16 ? "UTF-16BE" : qore_encoding_private::get(*enc)->getIconvSourceCode();
+      return qore_encoding_private::get(*enc)->getIconvSourceCode();
    }
 
    //! Returns the encoding name to pass to iconv_open() to convert text to the given %Qore encoding
-   /** As getIconvCode(), and for an encoding created on the fly whose iconv conversion writes a byte order mark
-       (ex: \c "UTF-32"), the name of the encoding in the byte order of the characters without one (ex:
-       \c "UTF-32BE"), which is what the character functions of the encoding expect; see
-       qore_encoding_private::probe().  Text converted from a generic Unicode encoding (ex: \c "UTF-32") is converted
-       with the explicit big-endian name (see getIconvCode()); a byte order mark at the start of the input is found
-       by the caller with qore_encoding_private::getBomEncoding().
+   /** For a generic Unicode encoding (the built-in \c "UTF-16", and one created on the fly whose iconv conversion
+       writes a byte order mark, ex: \c "UTF-32"), the name of the encoding in the byte order of the characters
+       without one (ex: \c "UTF-16BE", \c "UTF-32BE"), which is what the character functions of the encoding expect,
+       so that no byte order mark is written; see qore_encoding_private::probe().
    */
    DLLLOCAL static const char* getIconvTargetCode(const QoreEncoding* enc) {
-      return enc == QCS_UTF16 ? "UTF-16BE" : qore_encoding_private::get(*enc)->getIconvTargetCode();
+      return qore_encoding_private::get(*enc)->getIconvTargetCode();
    }
 
    // needed for platforms where the input buffer is defined as "const char"
