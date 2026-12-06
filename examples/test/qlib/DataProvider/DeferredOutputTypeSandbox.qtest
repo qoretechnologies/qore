@@ -1,0 +1,605 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires DataProvider
+%requires ConnectionProvider
+
+%exec-class DeferredOutputTypeSandboxTest
+
+#! The registered output-type callbacks: what each call saw
+class Calls {
+    public {
+        #! Calls per app/action
+        static hash<string, int> count = {};
+
+        #! Whether a sandbox governed each call, per app/action, in call order
+        static hash<string, list<bool>> sandboxed = {};
+
+        #! The thread of each call, per app/action, in call order
+        static hash<string, list<int>> tids = {};
+    }
+
+    #! Returns the output-type callback of an action, which builds a new type on the thread that calls it
+    static code get(string app, string action) {
+        string key = app + "/" + action;
+        return AbstractDataProviderType sub () {
+            ++Calls::count{key};
+            Calls::sandboxed{key} += SandboxManager::isSandboxed();
+            Calls::tids{key} += gettid();
+            return new HashDataType();
+        };
+    }
+
+    #! Returns an output-type callback that fails
+    static code fail(string app, string action) {
+        string key = app + "/" + action;
+        return AbstractDataProviderType sub () {
+            ++Calls::count{key};
+            Calls::sandboxed{key} += SandboxManager::isSandboxed();
+            throw "OUTPUT-TYPE-TEST-ERROR", "the output type cannot be built";
+        };
+    }
+}
+
+#! Verifies that a reader that a sandbox governs does not run the output-type callback that trusted code registered
+/** The catalog worker runs it, and the type that it builds is published for every reader of the process-wide catalog
+    without the reader's sandbox (qore#8804)
+*/
+public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
+    private {
+        #! Distinguishes the fixtures of the test cases, which share the process-wide catalog
+        int fixture_id = 0;
+
+        #! The connection scheme of the fixture applications
+        const Scheme = "qore-test-deferred-output-type";
+    }
+
+    constructor() : Test("DataProvider deferred output types and sandboxed readers", "1.0") {
+        ConnectionSchemeCache::registerScheme(Scheme, <ConnectionSchemeInfo>{
+            "display_name": "Deferred Output Type",
+            "short_desc": "Deferred output type test scheme",
+            "desc": "Deferred output type test scheme",
+            "schemes": {
+                Scheme: True,
+            },
+            "base_scheme_map": {
+                Scheme: Scheme,
+            },
+            "cls": Class::forName("ConnectionProvider::HttpConnection"),
+            "options": {},
+        });
+
+        addTestCase("a trusted reader resolves and publishes the output type", \trustedTest());
+        addTestCase("a sandboxed reader of one action", \sandboxedActionTest());
+        addTestCase("a trusted governed reader of one action", \trustedGovernedActionTest());
+        addTestCase("a sandboxed reader of every action", \sandboxedAllActionsTest());
+        addTestCase("a sandboxed reader of the actions of an application", \sandboxedAppActionsTest());
+        addTestCase("a sandboxed reader of an action whose output type fails", \sandboxedFailureTest());
+        addTestCase("a sandboxed reader does not attempt a failed callback again", \sandboxedNoRetryTest());
+        addTestCase("a sandboxed reader of the other getters that resolve", \sandboxedOtherGettersTest());
+        addTestCase("a sandboxed reader that is loading a module", \sandboxedModuleLoadTest());
+        addTestCase("sandboxed readers of a callback that fails while they wait", \concurrentFailureTest());
+        addTestCase("sandboxed readers of a slow callback share one attempt", \concurrentSuccessTest());
+        addTestCase("a sandboxed reader whose job ends without attempting the callback another reader waits for",
+            \endedJobTest());
+        addTestCase("a sandboxed reader in the child of a fork() while the parent's worker runs the callback",
+            \forkTest());
+        addTestCase("a reader whose sandbox cannot be determined", \failClosedTest());
+        set_return_value(main());
+    }
+
+    trustedTest() {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        hash<DataProviderActionInfo> info = DataProviderActionCatalog::getAppActionEx(app, "act");
+        assertTrue(info.output_type instanceof HashDataType);
+        assertNothing(info.get_output_type);
+        assertEq((False,), Calls::sandboxed{app + "/act"});
+        assertTrue(hostOwned(info.output_type));
+    }
+
+    sandboxedActionTest() {
+        governedActionTest(False);
+    }
+
+    trustedGovernedActionTest() {
+        governedActionTest(True);
+    }
+
+    sandboxedAllActionsTest() {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        Program tenant = getTenant(False);
+        bool resolved = tenant.callFunction("all_actions_resolved", app);
+        assertTrue(resolved, "the tenant gets the output type in the list of every action");
+        assertPublishedByHost(app);
+    }
+
+    sandboxedAppActionsTest() {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        Program tenant = getTenant(False);
+        bool resolved = tenant.callFunction("app_actions_resolved", app);
+        assertTrue(resolved, "the tenant gets the output type in the actions of the application");
+        assertPublishedByHost(app);
+    }
+
+    sandboxedFailureTest() {
+        string app = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
+        registerApp(app);
+        registerAction(app, Calls::fail(app, "act"));
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        Program tenant = getTenant(False);
+        hash<auto> rv = tenant.callFunction("get_error", app);
+        assertEq("ACTION-OUTPUT-TYPE-ERROR", rv.err, "the tenant gets the failure of the callback");
+        assertEq(1, rv.failures, "the exception argument lists the failure");
+        assertEq((False,), Calls::sandboxed{app + "/act"}, "the callback ran where no sandbox governs");
+        # the action keeps its callback for the next caller
+        list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActionsNoInit(app);
+        assertTrue(exists actions[0].get_output_type);
+    }
+
+    sandboxedNoRetryTest() {
+        string app = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
+        registerApp(app);
+        registerAction(app, Calls::fail(app, "act"));
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string key = app + "/act";
+
+        Program tenant = getTenant(False);
+        assertEq("ACTION-OUTPUT-TYPE-ERROR", tenant.callFunction("get_error", app).err);
+        assertEq(1, Calls::count{key});
+        # the failure is retained: a sandboxed reader gets it without the callback being called again
+        hash<auto> rv = tenant.callFunction("get_error", app);
+        assertEq("ACTION-OUTPUT-TYPE-ERROR", rv.err, "a later sandboxed reader gets the retained failure");
+        assertEq(1, rv.failures);
+        rv = getTenant(True).callFunction("get_error", app);
+        assertEq("ACTION-OUTPUT-TYPE-ERROR", rv.err, "a trusted governed reader gets the retained failure");
+        assertEq(1, Calls::count{key}, "no sandboxed reader has the callback attempted again");
+        # a getter of every action does not throw and returns the action unresolved
+        assertTrue(tenant.callFunction("all_actions_unresolved", app));
+        assertEq(1, Calls::count{key});
+
+        # a reader that no sandbox governs attempts it again
+        assertThrows("ACTION-OUTPUT-TYPE-ERROR", \DataProviderActionCatalog::getAppActionEx(), (app, "act"));
+        assertEq(2, Calls::count{key});
+        assertEq((False, False), Calls::sandboxed{key});
+    }
+
+    sandboxedOtherGettersTest() {
+        foreach string getter in (("scheme_resolved", "hash_resolved", "search_resolved", "app_action_resolved")) {
+            string app = registerFixture();
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+            Program tenant = getTenant(False);
+            bool resolved = tenant.callFunction(getter, app);
+            assertTrue(resolved, getter);
+            assertPublishedByHost(app);
+        }
+    }
+
+    sandboxedModuleLoadTest() {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string key = app + "/act";
+
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string mod = join_paths(dir, "DeferredOutputTypeReader.qm");
+        File f();
+        f.open2(mod, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%requires DataProvider\n"
+            "module DeferredOutputTypeReader {\n"
+            "    version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"test\"; license = \"MIT\";\n"
+            "    init = sub () {\n"
+            "        # a getter of every action returns the action without its output type\n"
+            "        DeferredOutputTypeReader::all_unresolved = (map 1, DataProviderActionCatalog::getAllActions(),\n"
+            "            $1.app == \"" + app + "\" && !exists $1.output_type\n"
+            "            && exists $1.get_output_type).size() == 1;\n"
+            "        try {\n"
+            "            DataProviderActionCatalog::getAppActionEx(\"" + app + "\", \"act\");\n"
+            "            DeferredOutputTypeReader::result = \"resolved\";\n"
+            "        } catch (hash<ExceptionInfo> ex) {\n"
+            "            DeferredOutputTypeReader::result = ex.err;\n"
+            "        }\n"
+            "    };\n"
+            "}\n"
+            "public namespace DeferredOutputTypeReader {\n"
+            "    public our string result;\n"
+            "    public our bool all_unresolved;\n"
+            "}\n");
+        f.close();
+
+        Program loader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        SandboxManager sm();
+        # the sandboxed code may read the module file
+        sm.setFilesystemDefaultPolicy(True);
+        loader.setSandboxManager(sm);
+        loader.parse("%requires " + mod + "\n"
+            "string sub get_result() { return DeferredOutputTypeReader::result; }\n"
+            "bool sub get_all_unresolved() { return DeferredOutputTypeReader::all_unresolved; }\n",
+            "loader-deferred-output-type");
+        # the worker could need the module that the thread is loading: the reader is refused, and nothing is built
+        assertEq("DATA-PROVIDER-LAZY-INIT-ERROR", loader.callFunction("get_result"));
+        assertTrue(loader.callFunction("get_all_unresolved"), "getAllActions() returns the action unresolved");
+        assertEq(NOTHING, Calls::count{key});
+
+        # the action stays unresolved for the next reader
+        Program tenant = getTenant(False);
+        hash<auto> rv = tenant.callFunction("get_action", app);
+        assertTrue(rv.resolved);
+        assertPublishedByHost(app);
+    }
+
+    concurrentFailureTest() {
+        concurrentTest(True);
+    }
+
+    concurrentSuccessTest() {
+        concurrentTest(False);
+    }
+
+    endedJobTest() {
+%ifdef QoreDebug
+        string app = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
+        string key = app + "/act";
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        Queue entered();
+        Counter gate(1);
+        registerAction(app, AbstractDataProviderType sub () {
+            # the first call ends the worker's thread before it attempts the callback
+            if (++Calls::count{key} == 1) {
+                entered.push(True);
+                gate.waitForZero();
+                thread_exit;
+            }
+            Calls::sandboxed{key} += SandboxManager::isSandboxed();
+            return new HashDataType();
+        });
+
+        int waits = DataProviderActionCatalog::getOutputTypeWaits();
+        Queue results();
+        int started = 0;
+        on_exit {
+            if (gate.getCount()) {
+                gate.dec();
+            }
+            while (started--) {
+                results.get(60s);
+            }
+        }
+        list<Program> tenants = (getTenant(False), getTenant(False));
+        background results.push({"a": tenants[0].callFunction("get_error", app)});
+        ++started;
+        assertTrue(entered.get(60s));
+        background results.push({"b": tenants[1].callFunction("get_action", app)});
+        ++started;
+        # the second reader waits for the job of the first
+        assertTrue(DataProviderActionCatalog::waitForOutputTypeWaits(waits + 1, 60s));
+        gate.dec();
+
+        hash<auto> rv = results.get(60s) + results.get(60s);
+        started = 0;
+        assertEq("DATA-PROVIDER-LAZY-WORKER-STOPPED", rv.a.err, "the reader whose job ended is told");
+        # the reader that waited has the callback attempted, as the job it waited for did not attempt it
+        assertTrue(rv.b.resolved, "the reader that waited gets the output type");
+        assertEq(2, Calls::count{key});
+        assertEq((False,), Calls::sandboxed{key});
+%else
+        testSkip("the test needs the catalog worker's test hooks, which only debug builds have");
+%endif
+    }
+
+    forkTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        string app = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
+        string key = app + "/act";
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        int parent = getpid();
+        Queue entered();
+        Counter gate(1);
+        registerAction(app, AbstractDataProviderType sub () {
+            ++Calls::count{key};
+            # only the parent's worker blocks
+            if (getpid() == parent) {
+                entered.push(True);
+                gate.waitForZero();
+            }
+            return new HashDataType();
+        });
+
+        Queue results();
+        bool started;
+        on_exit {
+            if (gate.getCount()) {
+                gate.dec();
+            }
+            if (started) {
+                results.get(60s);
+            }
+        }
+        Program tenant = getTenant(False);
+        background results.push(tenant.callFunction("get_action", app));
+        started = True;
+        # the parent's worker runs the callback, and the action is marked as being resolved, when the process is copied
+        assertTrue(entered.get(60s));
+
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        int pid = fork();
+        if (!pid) {
+            # the child: no thread of the parent runs here, the job resolving the action included
+            string result;
+            try {
+                hash<auto> rv = getTenant(False).callFunction("get_action", app);
+                result = sprintf("resolved: %y", rv.resolved);
+            } catch (hash<ExceptionInfo> ex) {
+                result = ex.err + ": " + ex.desc;
+            }
+            Socket s();
+            s.connect("127.0.0.1:" + port);
+            s.send(result + "\n");
+            s.close();
+            exit(0);
+        }
+        bool reported;
+        # a child that does not report is ended
+        on_exit if (!reported) {
+            kill(pid, SIGKILL);
+        }
+        *Socket child = listener.accept(60s);
+        assertTrue(exists child, "the child reports");
+        reported = exists child;
+        # the child's reader does not wait for the parent's job: its own worker resolves the action
+        assertEq("resolved: True", trim(child.recv(-1, 60s)));
+
+        gate.dec();
+        hash<auto> rv = results.get(60s);
+        started = False;
+        assertTrue(rv.resolved);
+    }
+
+    #! Two sandboxed readers of an action whose callback blocks: the second waits for the job of the first
+    #! Checks that a reader whose sandbox cannot be determined has the worker resolve the output type (it fails closed)
+    /** SandboxManager::isSandboxed() reports such a reader as not governed; it may not change a process-wide registry
+        all the same (SandboxManager::isProcessWideRegistrationAllowed()), and the catalog follows that rule
+    */
+    failClosedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the forced sandbox resolution failure needs a debug build");
+        }
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        hash<DataProviderActionInfo> info;
+        bool sandboxed;
+        bool allowed;
+        {
+            # every resolution of a sandbox fails as if no memory could be allocated, also on the worker's thread
+            call_function("dbg_sandbox_fail_next_resolutions", 1000000);
+            on_exit call_function("dbg_sandbox_fail_next_resolutions", 0);
+            sandboxed = SandboxManager::isSandboxed();
+            allowed = SandboxManager::isProcessWideRegistrationAllowed();
+            info = DataProviderActionCatalog::getAppActionEx(app, "act");
+        }
+        # the two rules differ for this reader
+        assertFalse(sandboxed);
+        assertFalse(allowed);
+        assertTrue(info.output_type instanceof HashDataType, "the reader gets the output type");
+        assertNothing(info.get_output_type);
+        assertEq(1, Calls::tids{app + "/act"}.size());
+        assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the reader");
+        assertPublishedByHost(app);
+    }
+
+    private concurrentTest(bool fail) {
+%ifdef QoreDebug
+        string app = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
+        string key = app + "/act";
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        Queue entered();
+        Counter gate(1);
+        registerAction(app, AbstractDataProviderType sub () {
+            ++Calls::count{key};
+            Calls::sandboxed{key} += SandboxManager::isSandboxed();
+            entered.push(True);
+            gate.waitForZero();
+            if (fail) {
+                throw "OUTPUT-TYPE-TEST-ERROR", "the output type cannot be built";
+            }
+            return new HashDataType();
+        });
+
+        int waits = DataProviderActionCatalog::getOutputTypeWaits();
+        Queue results();
+        int started = 0;
+        # the callback and the readers end however the test ends
+        on_exit {
+            if (gate.getCount()) {
+                gate.dec();
+            }
+            while (started--) {
+                results.get(60s);
+            }
+        }
+        list<Program> tenants = (getTenant(False), getTenant(False));
+        background results.push(tenants[0].callFunction("get_error", app));
+        ++started;
+        # the first reader's job runs the callback
+        assertTrue(entered.get(60s));
+        background results.push(tenants[1].callFunction("get_error", app));
+        ++started;
+        # the second reader waits for the job of the first instead of queuing another one
+        assertTrue(DataProviderActionCatalog::waitForOutputTypeWaits(waits + 1, 60s));
+        gate.dec();
+
+        for (int i = 0; i < 2; ++i) {
+            hash<auto> rv = results.get(60s);
+            --started;
+            if (fail) {
+                assertEq("ACTION-OUTPUT-TYPE-ERROR", rv.err, "each reader gets the failure");
+                assertEq(1, rv.failures);
+            } else {
+                assertEq({}, rv, "each reader gets the output type");
+            }
+        }
+        assertEq(1, Calls::count{key}, "the callback was called once");
+        assertEq((False,), Calls::sandboxed{key});
+        if (!fail) {
+            assertPublishedByHost(app);
+        }
+%else
+        testSkip("the test needs the catalog worker's test hooks, which only debug builds have");
+%endif
+    }
+
+    #! Checks that code that a sandbox governs gets the output type that the host's thread built
+    private governedActionTest(bool trusted) {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        Program tenant = getTenant(trusted);
+        hash<auto> rv = tenant.callFunction("get_action", app);
+        assertTrue(rv.resolved, "the tenant gets the output type");
+        assertFalse(rv.callback, "the tenant gets no callback");
+        assertPublishedByHost(app);
+
+        # a later tenant gets the published type, without calling the callback again
+        rv = tenant.callFunction("get_action", app);
+        assertTrue(rv.resolved);
+        assertEq(1, Calls::count{app + "/act"});
+    }
+
+    #! Checks that the callback ran once where no sandbox governs, and that every reader gets the host's type
+    private assertPublishedByHost(string app) {
+        assertEq((False,), Calls::sandboxed{app + "/act"}, "the callback ran where no sandbox governs");
+        hash<DataProviderActionInfo> info = DataProviderActionCatalog::getAppActionEx(app, "act");
+        assertTrue(info.output_type instanceof HashDataType);
+        assertNothing(info.get_output_type);
+        assertTrue(hostOwned(info.output_type), "the published type records no sandbox");
+        assertEq(1, Calls::count{app + "/act"});
+    }
+
+    #! Returns True if trusted governed code may register the value: it records no sandbox
+    private bool hostOwned(auto value) {
+        Program checker = getTenant(True);
+        return checker.callFunction("registration_allowed_for", value);
+    }
+
+    #! Returns a Program that a sandbox governs, with the functions that read the catalog
+    private Program getTenant(bool trusted) {
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        tenant.parse("%requires DataProvider\n"
+            "hash<auto> sub get_action(string app) {\n"
+            "    hash<DataProviderActionInfo> info = DataProviderActionCatalog::getAppActionEx(app, \"act\");\n"
+            "    return {\"resolved\": exists info.output_type, \"callback\": exists info.get_output_type};\n"
+            "}\n"
+            "bool sub all_actions_resolved(string app) {\n"
+            "    list<hash<DataProviderActionInfo>> l = map $1, DataProviderActionCatalog::getAllActions(),\n"
+            "        $1.app == app;\n"
+            "    return l.size() == 1 && exists l[0].output_type;\n"
+            "}\n"
+            "bool sub app_actions_resolved(string app) {\n"
+            "    list<hash<DataProviderActionInfo>> l = DataProviderActionCatalog::getActionsEx(app);\n"
+            "    return l.size() == 1 && exists l[0].output_type;\n"
+            "}\n"
+            "bool sub all_actions_unresolved(string app) {\n"
+            "    list<hash<DataProviderActionInfo>> l = map $1, DataProviderActionCatalog::getAllActions(),\n"
+            "        $1.app == app;\n"
+            "    return l.size() == 1 && !exists l[0].output_type && exists l[0].get_output_type;\n"
+            "}\n"
+            "bool sub scheme_resolved(string app) {\n"
+            "    list<hash<DataProviderActionInfo>> l = map $1,\n"
+            "        DataProviderActionCatalog::getActionsForScheme(\"" + Scheme + "\"), $1.app == app;\n"
+            "    return l.size() == 1 && exists l[0].output_type;\n"
+            "}\n"
+            "bool sub hash_resolved(string app) {\n"
+            "    return exists DataProviderActionCatalog::getActionHashEx(app).act.output_type;\n"
+            "}\n"
+            "bool sub search_resolved(string app) {\n"
+            "    *list<hash<DataProviderActionInfo>> l = DataProviderActionCatalog::searchAppActionSubstrEx(app,\n"
+            "        \"fixture\");\n"
+            "    return l.size() == 1 && exists l[0].output_type;\n"
+            "}\n"
+            "bool sub app_action_resolved(string app) {\n"
+            "    return exists DataProviderActionCatalog::getAppAction(app, \"act\").output_type;\n"
+            "}\n"
+            "hash<auto> sub get_error(string app) {\n"
+            "    try {\n"
+            "        DataProviderActionCatalog::getAppActionEx(app, \"act\");\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {\"err\": ex.err, \"failures\": ex.arg.typeCode() == NT_LIST ? ex.arg.size() : -1};\n"
+            "    }\n"
+            "    return {};\n"
+            "}\n"
+            "bool sub registration_allowed_for(auto value) {\n"
+            "    return SandboxManager::isProcessWideRegistrationAllowedFor(value);\n"
+            "}\n", "tenant-deferred-output-type");
+        SandboxManager sm();
+        if (trusted) {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        tenant.setSandboxManager(sm);
+        return tenant;
+    }
+
+    #! Registers an application with one action, \c "act", whose output type is deferred
+    /** @return the application name
+    */
+    private string registerFixture() {
+        string app = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
+        registerApp(app);
+        registerAction(app, Calls::get(app, "act"));
+        return app;
+    }
+
+    #! Registers a dynamic application with the test scheme
+    static registerApp(string app) {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "Deferred output type fixture",
+            "desc": "Deferred output type fixture",
+            "groups": (AppGroup::DataTransformation,),
+            "scheme": Scheme,
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "deferred-output-type.svg",
+            "dynamic": True,
+        });
+    }
+
+    #! Registers the action \c "act" of an application with a deferred output type
+    static registerAction(string app, code get_output_type) {
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app,
+            "action": "act",
+            "path": "/act",
+            "display_name": "Action",
+            "short_desc": "Fixture action",
+            "desc": "Fixture action",
+            "action_code": DPAT_API,
+            "get_output_type": get_output_type,
+        });
+    }
+}

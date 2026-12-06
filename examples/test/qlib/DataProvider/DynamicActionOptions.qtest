@@ -90,6 +90,7 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         addTestCase("options are not published into an action replaced while they were built", \replacedTest());
         addTestCase("options are not published into an action registered again with the same call reference",
             \sameCallbackTest());
+        addTestCase("a caller whose sandbox cannot be determined gets the options for itself", \failClosedTest());
         set_return_value(main());
     }
 
@@ -154,6 +155,46 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
         assertEq("options of the replaced action", info.desc);
         assertPublished(app, "options of the replaced action");
+    }
+
+    #! Checks that a caller whose sandbox cannot be determined publishes nothing (it fails closed)
+    /** SandboxManager::isSandboxed() reports such a caller as not governed; it may not change a process-wide registry
+        all the same (SandboxManager::isProcessWideRegistrationAllowed()), and the catalog follows that rule (qore#8804)
+    */
+    failClosedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the forced sandbox resolution failure needs a debug build");
+        }
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        hash<DataProviderActionInfo> info;
+        bool sandboxed;
+        bool allowed;
+        {
+            # every resolution of this thread's sandbox fails as if no memory could be allocated
+            call_function("dbg_sandbox_fail_next_resolutions", 1000000);
+            on_exit call_function("dbg_sandbox_fail_next_resolutions", 0);
+            sandboxed = SandboxManager::isSandboxed();
+            allowed = SandboxManager::isProcessWideRegistrationAllowed();
+            info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
+        }
+        # the two rules differ for this caller
+        assertFalse(sandboxed);
+        assertFalse(allowed);
+        assertEq("options built for trusted code", info.desc, "the caller gets the options");
+        assertEq(1, Calls::count{app + "/act"});
+
+        # the catalog still has the action as it was registered
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "act");
+        assertEq(Registered, action.desc, "the options are not published");
+        assertTrue(exists action.get_dynamic_options, "the callback is kept for the next caller");
+        assertEq(Registered, getTopAction(app).desc);
+
+        # a caller whose sandbox is known builds and publishes its own
+        info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
+        assertEq(2, Calls::count{app + "/act"});
+        assertPublished(app, "options built for trusted code");
     }
 
     #! Checks that code that a sandbox governs gets the options and leaves the catalog unchanged
