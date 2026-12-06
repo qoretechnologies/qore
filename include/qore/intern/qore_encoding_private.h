@@ -297,6 +297,38 @@ struct qore_encoding_private {
     DLLLOCAL static const qore_encoding_private* get(const QoreEncoding& enc) {
         return enc.priv;
     }
+
+    //! returns true for a generic Unicode encoding (ex: \c "UTF-16", \c "UTF-32"), whose text can start with a byte
+    //! order mark in either byte order (see getBomEncoding())
+    DLLLOCAL bool isGenericUnicode() const {
+        return !iconv_source_code.empty();
+    }
+
+    //! returns true if text in this generic Unicode encoding starts with a byte order mark in either byte order
+    /** Such text is converted even to its own encoding, which resolves the byte order mark as a conversion from
+        another encoding does, so that the result is big-endian text without a byte order mark (qore#8709).  The
+        bytes are compared here rather than with memcmp(), as most text has no byte order mark, and its first or
+        second byte differs from both marks.
+
+        @pre isGenericUnicode()
+    */
+    DLLLOCAL bool startsWithBom(const char* p, size_t len) const {
+        assert(isGenericUnicode());
+        assert(!bom.empty() && bom.size() == swapped_bom.size());
+        size_t bl = bom.size();
+        if (len < bl) {
+            return false;
+        }
+        auto match = [p, bl](const std::string& mark) -> bool {
+            for (size_t i = 0; i < bl; ++i) {
+                if (p[i] != mark[i]) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        return match(bom) || match(swapped_bom);
+    }
 };
 
 //! Returns the encoding that a character encoding name from untrusted data selects, or nullptr (qore#6460)
