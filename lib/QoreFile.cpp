@@ -2220,15 +2220,31 @@ public:
             rec.dev[fd] = static_cast<int64>(sbuf.st_dev);
             rec.ino[fd] = static_cast<int64>(sbuf.st_ino);
         } else {
-            rec.state[fd] = QoreDbgStandardRefillRecord::Gone;
-            rec.dev[fd] = 0;
-            rec.ino[fd] = 0;
+            set(fd, QoreDbgStandardRefillRecord::Gone);
         }
+    }
+
+    //! records a descriptor found closed; no file is recorded for it
+    void closed(int fd) {
+        set(fd, QoreDbgStandardRefillRecord::Closed);
+    }
+
+    //! records a descriptor reopened on the null device; no file is recorded for it
+    void reopened(int fd) {
+        set(fd, QoreDbgStandardRefillRecord::Reopened);
     }
 
     QoreDbgStandardRefillRecord rec;
 
 private:
+    //! sets the state of a descriptor with no file, also when an earlier check of the number recorded one, as the
+    //! descriptors are checked again after a concurrent change (qore#8593)
+    void set(int fd, QoreDbgStandardRefillRecord::State state) {
+        rec.state[fd] = state;
+        rec.dev[fd] = 0;
+        rec.ino[fd] = 0;
+    }
+
     //! fstat() of the descriptor, or the failure of the debug plan; returns true if the descriptor was identified
     static bool identify(int fd, struct stat& sbuf) {
         QoreDbgStandardRefillPlan* plan = qore_dbg_standard_refill_plan;
@@ -2273,6 +2289,12 @@ void q_refill_race(int fd) {
     for (int i = 0; i < 3; ++i) {
         if (plan->race_close_mask & (1 << i)) {
             ::close(i);
+        }
+    }
+    for (int i = 0; i < plan->race_retake; ++i) {
+        int rfd = ::open(plan->race_path, O_RDONLY);
+        if (rfd >= 0 && rfd < 3) {
+            plan->race_retaken_mask |= (1 << rfd);
         }
     }
 #endif
@@ -2350,7 +2372,7 @@ int qore_refill_standard_descriptors(ExceptionSink* xsink) {
             return -1;
         }
 #ifdef DEBUG
-        record.rec.state[fd] = QoreDbgStandardRefillRecord::Closed;
+        record.closed(fd);
 #endif
         q_refill_race(fd);
         // an open takes the lowest free descriptor: fd, as the lower standard descriptors are open (checked or
@@ -2376,7 +2398,7 @@ int qore_refill_standard_descriptors(ExceptionSink* xsink) {
         // the null device is on a standard descriptor that was closed; standard descriptors are inherited by the
         // programs that the process starts (as at startup, qore_ensure_standard_fds())
 #ifdef DEBUG
-        record.rec.state[nfd] = QoreDbgStandardRefillRecord::Reopened;
+        record.reopened(nfd);
 #endif
         if (q_refill_clear_cloexec(nfd) < 0) {
             // the descriptor is left open (close-on-exec), so that the number stays taken

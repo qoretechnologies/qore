@@ -2274,6 +2274,11 @@ struct QoreDbgStandardRefillPlan {
     const char* race_path = nullptr;
     //! the standard descriptors that the simulated thread closes after its open
     int race_close_mask = 0;
+    //! the number of times that \c race_path is opened again after the closes, as when other threads take the
+    //! lowest free descriptors meanwhile (their descriptors are left open)
+    int race_retake = 0;
+    //! set to the standard descriptors that the opens of \c race_retake took (bit n: descriptor n)
+    int race_retaken_mask = 0;
     //! set to the descriptor that the simulated thread opened, or -1
     int race_opened_fd = -1;
     //! the identification of this standard descriptor by the record of the reopening fails (once), as when another

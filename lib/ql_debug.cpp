@@ -34233,10 +34233,10 @@ static QoreValue f_dbg_standard_refill_last(const QoreListNode* params, RuntimeC
 //! Runs qore_refill_standard_descriptors() with a plan of faults and concurrent changes of the descriptor table
 //! (qore#8347)
 /** The keys of \a plan are the members of QoreDbgStandardRefillPlan (\c open_fails, \c setfd_fails, \c getfd_eintr,
-    \c open_eintr, \c race_fd, \c race_path, \c race_close_mask, \c record_gone_fd, \c record_gone_skip).  Returns a
-    hash with \c rc, \c err and \c desc (the exception raised, if any; it is not raised), \c race_opened_fd, the
-    faults left unused (\c getfd_eintr, \c open_eintr, \c race_fd, \c record_gone_fd), and \c record (see
-    dbg_standard_refill_record_list())
+    \c open_eintr, \c race_fd, \c race_path, \c race_close_mask, \c race_retake, \c record_gone_fd,
+    \c record_gone_skip).  Returns a hash with \c rc, \c err and \c desc (the exception raised, if any; it is not
+    raised), \c race_opened_fd, \c race_retaken_mask, the faults left unused (\c getfd_eintr, \c open_eintr,
+    \c race_fd, \c record_gone_fd), and \c record (see dbg_standard_refill_record_list())
 */
 static QoreValue f_dbg_standard_refill_run(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     const QoreHashNode* h = get_param_value(params, 0).get<const QoreHashNode>();
@@ -34252,6 +34252,7 @@ static QoreValue f_dbg_standard_refill_run(const QoreListNode* params, RuntimeCo
         plan.race_path = race_path->c_str();
     }
     plan.race_close_mask = static_cast<int>(h->getKeyValue("race_close_mask").getAsBigInt());
+    plan.race_retake = static_cast<int>(h->getKeyValue("race_retake").getAsBigInt());
     QoreValue record_gone_fd = h->getKeyValue("record_gone_fd");
     plan.record_gone_fd = record_gone_fd.isNothing() ? -1 : static_cast<int>(record_gone_fd.getAsBigInt());
     plan.record_gone_skip = static_cast<int>(h->getKeyValue("record_gone_skip").getAsBigInt());
@@ -34271,6 +34272,7 @@ static QoreValue f_dbg_standard_refill_run(const QoreListNode* params, RuntimeCo
         refill_xsink.clear();
     }
     rv->setKeyValue("race_opened_fd", plan.race_opened_fd, xsink);
+    rv->setKeyValue("race_retaken_mask", plan.race_retaken_mask, xsink);
     rv->setKeyValue("record_gone_fd", plan.record_gone_fd, xsink);
     rv->setKeyValue("getfd_eintr", plan.getfd_eintr, xsink);
     rv->setKeyValue("open_eintr", plan.open_eintr, xsink);

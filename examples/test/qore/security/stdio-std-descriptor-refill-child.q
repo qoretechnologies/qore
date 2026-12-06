@@ -17,8 +17,9 @@
 # - cpp, cpp-xsink: as restricting, with the C++ API variants (debug builds)
 # - failure: the activation while reopening a standard descriptor fails, with the Qore API and both C++ API variants,
 #   then again without the failure (debug builds)
-# - branch-race, branch-restart, branch-eintr, branch-setfd, branch-gone: no activation; the reopening runs alone with a
-#   debug plan of a concurrent change of the descriptor table or of a fault (debug builds)
+# - branch-race, branch-restart, branch-restart-taken, branch-eintr, branch-setfd, branch-gone, branch-gone-taken: no
+#   activation; the reopening runs alone with a debug plan of a concurrent change of the descriptor table or of a fault
+#   (debug builds)
 # - unauthorized: the code of a sandboxed Program tries to replace the manager of another Program, which is refused
 # - transient: another thread of the host puts a file on the standard descriptor (which is not closed before), holds
 #   it across the activation of a restricting manager and closes it afterwards; the code of the Program then creates
@@ -240,6 +241,7 @@ list<string> sub run_branch(hash<auto> plan) {
         sprintf("branch err %s", r.err ?? "-"),
         sprintf("branch inheritable-msg %y", (r.desc ?? "") =~ /inheritable/),
         sprintf("branch race-opened %d", r.race_opened_fd),
+        sprintf("branch race-retaken %d", r.race_retaken_mask),
         sprintf("branch unused %d %d %d", r.getfd_eintr, r.open_eintr, r.race_fd),
         sprintf("branch gone-unused %d", r.record_gone_fd),
     );
@@ -254,7 +256,9 @@ list<string> sub run_branch(hash<auto> plan) {
 }
 
 #! returns the record of a reopening of the standard descriptors (dbg_standard_refill_last()) as result lines:
-#! "<prefix> <fd> <state>", where a descriptor found open is "open-null" (on the null device) or "open-other"
+#! "<prefix> <fd> <state>", where a descriptor found open is "open-null" (on the null device) or "open-other", and a
+#! descriptor in another state that has a file in the record (which only a descriptor found open has) is
+#! "<state>-file"
 list<string> sub record_lines(string prefix, list<hash<auto>> rec) {
     hash<StatInfo> null_info = hstat("/dev/null");
     list<string> rv;
@@ -262,6 +266,8 @@ list<string> sub record_lines(string prefix, list<hash<auto>> rec) {
         string state = h.state;
         if (state == "open") {
             state = (h.dev == null_info.dev && h.ino == null_info.inode) ? "open-null" : "open-other";
+        } else if (h.dev || h.ino) {
+            state += "-file";
         }
         rv += sprintf("%s %d %s", prefix, $#, state);
     }
@@ -287,12 +293,23 @@ try {
         case "branch-restart":
             lines += run_branch({"race_fd": 2, "race_path": race_path, "race_close_mask": 3});
             break;
+        # as branch-restart, and other threads then take descriptors 0 and 1: the open gets a number above 2, and the
+        # descriptors are not checked again
+        case "branch-restart-taken":
+            lines += run_branch({"race_fd": 2, "race_path": race_path, "race_close_mask": 3, "race_retake": 2});
+            break;
         # another thread takes descriptor 2 between its check and the open and closes descriptor 0, so the descriptors
         # are checked again; on the second check, descriptor 1 is found open but cannot be identified, as when another
         # thread's descriptor on it is closed between the check and the fstat() (qore#8593)
         case "branch-gone":
             lines += run_branch({"race_fd": 2, "race_path": race_path, "race_close_mask": 1, "record_gone_fd": 1,
                 "record_gone_skip": 1});
+            break;
+        # as branch-gone, and another thread then takes descriptor 0: the open gets a number above 2, and the
+        # descriptors are not checked again
+        case "branch-gone-taken":
+            lines += run_branch({"race_fd": 2, "race_path": race_path, "race_close_mask": 1, "race_retake": 1,
+                "record_gone_fd": 1, "record_gone_skip": 1});
             break;
         # the checks and the opens are interrupted
         case "branch-eintr":

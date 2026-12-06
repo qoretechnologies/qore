@@ -349,6 +349,9 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
         int race_ran;
         int restart_ran;
         int gone_ran;
+        # the runs in which other threads took the descriptors that the simulated thread closed, as the plan intends
+        int restart_taken_ran;
+        int gone_taken_ran;
         # the runs in which the interruptions and the fault of close-on-exec were met
         int eintr_ran;
         int setfd_ran;
@@ -382,13 +385,42 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
                 # neither of them, and they are still open on the null device that the child was started with; when it
                 # was started, it closed them whatever number its open got
                 bool own_null = r."branch race-opened".toInt() == -1;
+                # when other threads took both of them after the simulated thread's closes, the open got a number
+                # above 2 and the descriptors were not checked again: their records are those of their first check,
+                # on the child's own null device (see branch restart-taken)
+                bool not_checked_again = ran && r."record 0" == "open-null" && r."record 1" == "open-null";
+                if (not_checked_again) {
+                    assertEq("open-other", r."record 2", label + ": descriptor 2 is the simulated thread's");
+                }
                 foreach int fd in ((0, 1)) {
-                    if (reopened(r, "record", fd, label, own_null)) {
+                    if (!not_checked_again && reopened(r, "record", fd, label, own_null)) {
                         assertEq("null", r{"is " + fd}, sprintf("%s: descriptor %d is reopened", label, fd));
                         assertEq("True", r{"inherited " + fd}, sprintf("%s: descriptor %d is inherited", label, fd));
                     }
                 }
                 if (ran) {
+                    assertEq("race", r."is 2", label + ": descriptor 2 is still the other thread's");
+                }
+                assertEq("none", r."branch next", label + ": no descriptor is left open");
+            }
+            # as restart, and other threads then take descriptors 0 and 1 (simulated): the open gets a number above
+            # 2, which is closed, and the descriptors are not checked again, so the records of 0 and 1 are those of
+            # their first check, on the child's own null device
+            {
+                string label = sprintf("branch restart-taken/%s", mode);
+                hash<string, string> r = runChild("2", mode, "branch-restart-taken");
+                assertEq("0", r."branch rc", label + ": the reopening succeeds");
+                # other threads of the process can take the numbers too (qore#8533), and the simulated ones then get
+                # others
+                if (raceRan(r, 2, label) && r."branch race-retaken" == "3") {
+                    ++restart_taken_ran;
+                    foreach int fd in ((0, 1)) {
+                        assertEq("open-null", r{"record " + fd}, sprintf("%s: descriptor %d was checked once", label,
+                            fd));
+                        assertEq("race", r{"is " + fd}, sprintf("%s: descriptor %d is the other thread's", label,
+                            fd));
+                    }
+                    assertEq("open-other", r."record 2", label + ": descriptor 2 is the simulated thread's");
                     assertEq("race", r."is 2", label + ": descriptor 2 is still the other thread's");
                 }
                 assertEq("none", r."branch next", label + ": no descriptor is left open");
@@ -403,10 +435,13 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
                 if (raceRan(r, 2, label)) {
                     # another thread of the process can take descriptor 0 between the simulated thread's close and the
                     # open (qore#8533): the open then gets a number above 2, the descriptors are not checked again, and
-                    # descriptor 1 is identified once only
+                    # the records of 0 and 1 are those of their first check, on the child's own null device (see
+                    # branch gone-taken)
                     if (r."record 0" != "reopened") {
-                        assertForeign(r."record 0", label + ": descriptor 0 was reopened, or another thread's");
+                        assertEq("open-null", r."record 0", label + ": descriptor 0 was checked once");
+                        assertEq("open-null", r."record 1", label + ": descriptor 1 was checked once");
                         assertEq("1", r."branch gone-unused", label + ": descriptor 1 was identified once");
+                        assertEq("open-other", r."record 2", label + ": descriptor 2 is the simulated thread's");
                     } else {
                         ++gone_ran;
                         assertEq("-1", r."branch gone-unused", label + ": the second identification of 1 failed");
@@ -414,6 +449,25 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
                         assertTrue(foreign(r."record 1"), label + ": a gone descriptor is another thread's");
                         assertEq("open-other", r."record 2", label + ": descriptor 2 is the simulated thread's");
                     }
+                    assertEq("race", r."is 2", label + ": descriptor 2 is still the other thread's");
+                }
+                assertEq("none", r."branch next", label + ": no descriptor is left open");
+            }
+            # as gone, and another thread then takes descriptor 0 (simulated): the open gets a number above 2, which is
+            # closed, and the descriptors are not checked again, so the failing identification of descriptor 1 is not
+            # reached
+            {
+                string label = sprintf("branch gone-taken/%s", mode);
+                hash<string, string> r = runChild("2", mode, "branch-gone-taken");
+                assertEq("0", r."branch rc", label + ": the reopening succeeds");
+                if (raceRan(r, 2, label) && r."branch race-retaken" == "1") {
+                    ++gone_taken_ran;
+                    assertEq("open-null", r."record 0", label + ": descriptor 0 was checked once");
+                    assertEq("open-null", r."record 1", label + ": descriptor 1 was checked once");
+                    assertEq("1", r."branch gone-unused", label + ": descriptor 1 was identified once");
+                    assertEq("open-other", r."record 2", label + ": descriptor 2 is the simulated thread's");
+                    assertEq("race", r."is 0", label + ": descriptor 0 is the other thread's");
+                    assertEq("null", r."is 1", label + ": descriptor 1 is unchanged");
                     assertEq("race", r."is 2", label + ": descriptor 2 is still the other thread's");
                 }
                 assertEq("none", r."branch next", label + ": no descriptor is left open");
@@ -459,6 +513,8 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
         assertGt(0, race_ran, "branch race: the simulated thread took descriptor 0 in a run");
         assertGt(0, restart_ran, "branch restart: the simulated thread took descriptor 2 in a run");
         assertGt(0, gone_ran, "branch gone: the simulated thread took descriptor 2 in a run");
+        assertGt(0, restart_taken_ran, "branch restart-taken: the simulated threads took descriptors 0-2 in a run");
+        assertGt(0, gone_taken_ran, "branch gone-taken: the simulated threads took descriptors 0 and 2 in a run");
         assertGt(0, eintr_ran, "branch eintr: the interruptions were met in a run");
         assertGt(0, setfd_ran, "branch setfd: the fault of close-on-exec was met in a run");
     }
