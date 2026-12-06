@@ -7602,6 +7602,12 @@ sock.setSslVerifyMode(SSL_VERIFY_PEER|SSL_VERIFY_FAIL_IF_NO_PEER_CERT);
     If there is no SSL connection in place, then the mode is saved and will be used automatically
     for future SSL sessions automatically.
 
+    A mode set with this method, also @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE", is an explicit setting of the
+    socket, which takes precedence over the process-wide TLS verification mode (see set_global_tls_verify_mode()) in
+    the TLS client connections of the socket; a socket that does not set a mode follows the process-wide mode, which
+    verifies the certificate and host name of the server by default (since %Qore 3.0); see
+    @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()"
+
     @param mode the SSL verfication mode, see @ref ssl_mode_constants for more information
 
     @throw SOCKET-SSL-ERROR if an SSL connection is already established and the peer host name or CA verification
@@ -7615,11 +7621,65 @@ sock.setSslVerifyMode(SSL_VERIFY_PEER|SSL_VERIFY_FAIL_IF_NO_PEER_CERT);
     - @ref Qore::Socket::getAcceptAllCertificates() "Socket::getAcceptAllCertificates()"
     - @ref Qore::Socket::getSslVerifyMode() "Socket::getSslVerifyMode()"
     - @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()"
+    - @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()"
+    - set_global_tls_verify_mode()
 
     @since %Qore 0.8.13
 */
 Socket::setSslVerifyMode(int mode) [flags=NAMED_ARGS] {
+    if (mode < 0) {
+        xsink->raiseException("SOCKET-SSL-ERROR", "Socket::setSslVerifyMode(): invalid SSL verification mode %lld; "
+            "use Socket::resetSslVerifyMode() to follow the process-wide TLS verification mode", (long long)mode);
+        return QoreValue();
+    }
     qore_socket_object_private(s).setSslVerifyMode((int)mode, xsink);
+}
+
+//! Removes the SSL verification mode set on the socket, so that its TLS client connections follow the process-wide TLS verification mode
+/** @par Example:
+    @code{.py}
+sock.resetSslVerifyMode();
+    @endcode
+
+    A socket that does not set a verification mode with
+    @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" follows the process-wide TLS verification mode
+    (see set_global_tls_verify_mode()) in the TLS client connections that it sets up afterwards; a connection that is
+    already established is not affected.  The "accept all certificates" flag
+    (@ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()") is not changed.
+
+    @see
+    - @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()"
+    - @ref Qore::Socket::isSslVerifyModeSet() "Socket::isSslVerifyModeSet()"
+    - set_global_tls_verify_mode()
+
+    @since %Qore 3.0
+*/
+nothing Socket::resetSslVerifyMode() {
+    qore_socket_object_private(s).setSslVerifyMode(QORE_SSL_VERIFY_MODE_UNSET, xsink);
+}
+
+//! Returns @ref True if an SSL verification mode is set on the socket
+/** @par Example:
+    @code{.py}
+bool b = sock.isSslVerifyModeSet();
+    @endcode
+
+    @return @ref True if a verification mode was set with
+    @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()", @ref False if the TLS client connections of the
+    socket follow the process-wide TLS verification mode (see set_global_tls_verify_mode())
+
+    @see
+    - @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()"
+    - @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()"
+
+    @since %Qore 3.0
+*/
+bool Socket::isSslVerifyModeSet() [flags=CONSTANT] {
+    int rc = qore_socket_object_private(s).getSslVerifyModeSetting(xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return rc != QORE_SSL_VERIFY_MODE_UNSET;
 }
 
 //! returns the current SSL verification mode
@@ -7650,6 +7710,10 @@ sock.acceptAllCertificates();
     @endcode
 
     @param accept_all if @ref True "True", then self-signed certificates are accepted, if @ref False "False", then they are not
+
+    A socket that accepts all certificates does not fail on the certificate of the server in its TLS client
+    connections, whatever the process-wide TLS verification mode (see set_global_tls_verify_mode()); this is an
+    explicit opt-out from the verification of the server (since %Qore 3.0)
 
     @throw SOCKET-SSL-ERROR if an SSL connection is already established, \a accept_all is @ref False "False", and
     the peer host name or CA verification configuration cannot be applied; the session fails closed on any subsequent
@@ -7693,7 +7757,8 @@ bool Socket::getAcceptAllCertificates() [guard=none; flags=CONSTANT] {
 /** When set, the certificate of the peer is verified against the given CA certificates instead of the default CA
     certificates of the system in any TLS handshake started afterwards, so that, for example, a server with a
     certificate issued by a private CA can be verified; certificates are only verified if verification is enabled
-    with @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()"
+    with @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()", or, in a client connection of a socket
+    that sets no mode, by the process-wide TLS verification mode (see set_global_tls_verify_mode())
 
     @par Example:
     @code{.py}

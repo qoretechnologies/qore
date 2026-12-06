@@ -184,9 +184,10 @@ public:
         //! empty string means no proxy.  Parsed in the constructor.
         std::string proxy_url;
 
-        //! SSL certificate verification mode (SSL_VERIFY_NONE or SSL_VERIFY_PEER).
-        //! Default is SSL_VERIFY_NONE to match the legacy HTTPClient behavior.
-        int ssl_verify_mode = 0;  // SSL_VERIFY_NONE
+        //! SSL certificate verification mode (SSL_VERIFY_NONE or SSL_VERIFY_PEER), or
+        //! @ref QORE_SSL_VERIFY_MODE_UNSET (default): the connections follow the process-wide TLS verification mode
+        //! (set_global_tls_verify_mode(), qore#8721); an explicit SSL_VERIFY_NONE turns verification off.
+        int ssl_verify_mode = QORE_SSL_VERIFY_MODE_UNSET;
 
         //! If true, accept all SSL certificates including self-signed.
         bool accept_all_certs = false;

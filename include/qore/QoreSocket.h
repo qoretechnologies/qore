@@ -2316,14 +2316,19 @@ int MyPollable::holdPollableDescriptor(int fd, std::shared_ptr<void>& hold) cons
     //! sets the SSL verification mode
     /** If no SSL connection is in place, then the mode is saved for use with future SSL connections.
 
-        @param mode see the \c mode parameter of SSL_set_verify() for details
+        A mode set with this method is an explicit setting of the socket, which takes precedence over the
+        process-wide TLS verification mode (set_global_tls_verify_mode()) for client connections; a socket that does
+        not set a mode follows the process-wide mode (qore#8721).
+
+        @param mode see the \c mode parameter of SSL_set_verify() for details; @ref QORE_SSL_VERIFY_MODE_UNSET
+        returns the socket to the state of a socket that does not set a mode (since %Qore 3.0)
 
         @since %Qore 0.8.13
     */
     DLLEXPORT void setSslVerifyMode(int mode);
 
     //! returns the SSL verification mode
-    /** @return see the \c mode parameter of SSL_set_verify() for details
+    /** @return see the \c mode parameter of SSL_set_verify() for details; \c SSL_VERIFY_NONE if no mode is set
 
         @since %Qore 0.8.13
     */

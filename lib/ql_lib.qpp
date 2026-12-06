@@ -2279,6 +2279,82 @@ string get_global_http2_mode() {
     }
 }
 
+//! Sets the process-wide TLS verification mode of client connections that do not set verification themselves
+/** @par Example:
+    @code{.py}
+# restore the behavior of Qore before 3.0 for the connections that do not set verification themselves
+set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+    @endcode
+
+    @param mode the TLS verification mode:
+    - @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict" (default): the certificate chain and the host name of the peer
+      are verified, and a connection fails with an exception if they are not valid; a TLS client connection without
+      the name of a target host (such as over a UNIX domain socket) is refused
+    - @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant": the behavior of %Qore before 3.0; the peer is not verified
+      unless the connection asks for verification
+
+    The mode applies to every TLS client connection that does not set the verification of the peer itself: a
+    @ref Qore::Socket "Socket" (with @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" or
+    @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()"), an
+    @ref Qore::HTTPClient "HTTPClient" over HTTP/1, HTTP/2 or HTTP/3 (the \c ssl_verify_cert option), an
+    @ref Qore::FtpClient "FtpClient" (@ref Qore::FtpClient::setSslVerifyCert() "FtpClient::setSslVerifyCert()") and
+    the client classes of the user modules that take the \c ssl_verify_cert option.  An explicit setting of a
+    connection always takes precedence over the process-wide mode, in either direction.  Server connections are not
+    affected.
+
+    The mode is read when a connection is set up; it has no effect on connections that are already established.
+    The setting is atomic and can be changed and read in any thread.
+
+    @note This function requires @ref Qore::DOM_PROCESS_CONTROL "DOM_PROCESS_CONTROL" rights (not available with
+    @ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL")
+
+    @throw SET-GLOBAL-TLS-VERIFY-MODE-ERROR invalid mode value
+
+    @see
+    - get_global_tls_verify_mode()
+    - @ref Qore::Option::HAVE_GLOBAL_TLS_VERIFY_MODE "HAVE_GLOBAL_TLS_VERIFY_MODE"
+
+    @since %Qore 3.0
+
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
+*/
+nothing set_global_tls_verify_mode(enum<TlsVerifyMode> mode) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("set_global_tls_verify_mode", xsink)) {
+        return QoreValue();
+    }
+    int64 mode_val = mode.getAsBigInt();
+    if (mode_val != QORE_TLS_VERIFY_STRICT && mode_val != QORE_TLS_VERIFY_TOLERANT) {
+        xsink->raiseException("SET-GLOBAL-TLS-VERIFY-MODE-ERROR", "invalid TLS verification mode %lld; valid modes "
+            "are: TlsVerifyMode::Strict (0) and TlsVerifyMode::Tolerant (1)", (long long)mode_val);
+        return QoreValue();
+    }
+    qore_global_tls_verify_mode.store((int)mode_val, std::memory_order_relaxed);
+}
+
+//! Returns the process-wide TLS verification mode of client connections that do not set verification themselves
+/** @par Example:
+    @code{.py}
+if (get_global_tls_verify_mode() == TlsVerifyMode::Strict) {
+    printf("peers are verified unless a connection says otherwise\n");
+}
+    @endcode
+
+    @return the process-wide TLS verification mode; @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict" by default
+
+    @see set_global_tls_verify_mode()
+
+    @since %Qore 3.0
+*/
+enum<TlsVerifyMode> get_global_tls_verify_mode() [flags=CONSTANT] {
+    int mode = qore_global_tls_verify_mode.load(std::memory_order_relaxed);
+    assert(mode == QORE_TLS_VERIFY_STRICT || mode == QORE_TLS_VERIFY_TOLERANT);
+    // the member of the enum that the function declares, not its integer value (qore#8529)
+    const QoreEnumMember* member = enumTlsVerifyMode->findMemberByValue(static_cast<int64>(mode));
+    assert(member);
+    return QoreValue::makeEnum(member);
+}
+
 //! Adds the given module to the blacklist
 /** @param name the name of the module
     @param message the message that will be included in any exception when the module is attempted to be loaded

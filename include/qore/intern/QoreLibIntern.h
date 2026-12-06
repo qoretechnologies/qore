@@ -1886,6 +1886,19 @@ DLLLOCAL void qore_debug_check_freed_node_not_opaque_target(const AbstractQoreNo
 DLLLOCAL extern int qore_library_options;
 DLLLOCAL extern std::atomic<int> qore_global_http2_mode;
 
+//! The process-wide TLS verification modes; the values of the Qore::TlsVerifyMode enum (qore#8721)
+enum qore_tls_verify_mode_e : int {
+    //! client connections that do not set verification themselves verify the certificate and host name of the peer
+    QORE_TLS_VERIFY_STRICT = 0,
+    //! client connections that do not set verification themselves do not verify the peer (before %Qore 3.0)
+    QORE_TLS_VERIFY_TOLERANT = 1,
+};
+
+//! The TLS verification mode of client connections that do not set verification themselves (qore#8721)
+/** Read when a client connection is set up; see qore_socket_private::getClientSslVerifyMode()
+*/
+DLLLOCAL extern std::atomic<int> qore_global_tls_verify_mode;
+
 DLLLOCAL extern qore_license_t qore_license;
 
 #ifndef NET_BUFSIZE
