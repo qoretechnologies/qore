@@ -146,9 +146,7 @@ class HttpServerResponseSendProgressTest inherits QUnit::Test {
                 File w = fifo_guard.openForWrite();
                 on_exit w.close();
                 w.write(binary(strmul("a", ProgressHandler::PartSize)));
-                if (send_part2.waitForZero(30s) != 0) {
-                    return;
-                }
+                send_part2.waitForZero();
                 w.write(binary(strmul("b", ProgressHandler::PartSize)));
             } catch (hash<ExceptionInfo> ex) {
                 writer_errors.push(sprintf("%s: %s", ex.err, ex.desc));
