@@ -77,9 +77,35 @@ module OracleSqlUtil {
 
     @subsection oracle_timestamp_migration Migrating populated timestamp columns
 
-    Oracle refuses changing the time-zone semantics of a populated timestamp with @c ORA-01439. SqlUtil
-    reports the affected column and row count before alignment. Use a staged migration for the native and JDBC
-    drivers. Capture constraints, indexes, defaults, comments, grants, triggers and dependent objects first.
+    Supply @c timestamp_source_zones when aligning a populated timestamp, for example
+    <tt>{"timestamp_source_zones":{"orders":{"placed_at":"America/New_York"}}}</tt>. SqlUtil uses
+    @c SYS.DBMS_REDEFINITION on the native and JDBC Oracle paths. The table owner needs EXECUTE on the
+    package, privileges to create the interim table, materialized view and dependent objects in its schema,
+    and space for both copies. Online redefinition is available on Oracle Free and Enterprise Edition.
+    On an unsupported edition such as Standard Edition 2, or when the session or table is ineligible,
+    @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED reports the Oracle reason during preflight.
+    A migration administrator operating across schemas supplies the owner in the table name, for example
+    @c OracleTable(migration_ds,"sales.orders"); the option key is the table's unqualified name, @c orders.
+    See Oracle's <a href="https://docs.oracle.com/en/database/oracle/oracle-database/26/admin/managing-tables.html">online redefinition prerequisites</a>.
+
+    SqlUtil creates the interim table from the original metadata, converts the selected column, copies
+    dependent objects and comments, and asks Oracle to synchronize outstanding writes and switch the tables.
+    Keep concurrent schema and permission changes out of the migration window. Budget extra disk space
+    for the interim table, its indexes, and the materialized view log.
+
+    @par Recovery after an interruption
+    The next alignment raises @c TIMESTAMP-ZONE-ALIGNMENT-RECOVERY if the reserved interim name still
+    exists. Check the owner, both tables' definitions, and the operation in @c DBA_REDEFINITION_OBJECTS.
+    If another session is migrating the table, allow it to finish. If an abandoned operation has started
+    but has not switched tables, call @c DBMS_REDEFINITION.ABORT_REDEF_TABLE with the reported owner,
+    original table and interim table. After verifying the original data and identifying the interim
+    table as belonging to this operation, drop the interim and retry. If the switch already completed,
+    verify the new column, values and dependents before dropping the old copy under the interim name.
+    An existing unrelated object with that name requires a different resolution. SqlUtil never assumes
+    an object from an earlier operation is disposable.
+
+    @par Manual conversion when online redefinition is unavailable
+    Capture constraints, indexes, defaults, comments, grants, triggers and dependent objects first.
     Quiesce writes or use an online redefinition procedure that accounts for concurrent writes. Add a nullable
     shadow column of the desired type and precision. For example, to migrate wall-clock values written in
     New York to a @c TIMESTAMP @c WITH @c TIME @c ZONE column:
@@ -100,7 +126,6 @@ UPDATE orders SET placed_at_plain = CAST((placed_at_z AT TIME ZONE 'America/New_
     Verify NULL counts and instants, including daylight-saving boundaries. Swap column names and restore and
     validate the captured dependencies and permissions before resuming writers. Retain the old values until
     verification is complete. Oracle DDL commits implicitly; record each completed step for recovery.
-    Automatic Oracle redefinition is tracked by Qore issue 8685.
 
     @section oraclesqlutil_relnotes Release Notes
 

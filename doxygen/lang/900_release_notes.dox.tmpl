@@ -352,7 +352,8 @@
     Converting populated timestamps between wall time and instants now raises @c TIMESTAMP-ZONE-ALIGNMENT-ERROR
     with the table, column and non-NULL count. Supply @c timestamp_source_zones keyed by destination table and column,
     e.g. <tt>{"timestamp_source_zones":{"orders":{"placed_at":"+05:00"}}}</tt>. See @ref sqlutil_timestamp_alignment
-    for supported drivers and migration examples.
+    for supported drivers and migration examples. Oracle now uses @c DBMS_REDEFINITION for the opt-in on
+    eligible populated tables. See @ref oracle_timestamp_migration for privileges and recovery.
 
     @par Serialized SqlUtil Objects Keep No Datasource Credentials
     Serialized @ref sqlutilintro "SqlUtil" objects keep the connection name or the masked configuration of their

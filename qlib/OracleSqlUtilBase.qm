@@ -765,6 +765,25 @@ public class OracleColumn inherits SqlUtil::AbstractColumn {
         return NOTHING;
     }
 
+    bool changesTimestampZone(AbstractColumn target) {
+        if (AbstractColumn::changesTimestampZone(target)) {
+            return True;
+        }
+        return timestampHasZone() && cast<OracleColumn>(target).timestampHasZone()
+            && (native_type =~ / with local time zone$/i) != (target.native_type =~ / with local time zone$/i);
+    }
+
+    private bool supportsTimestampSourceZone(AbstractTable t, string zone) {
+        OracleTable table = t;
+        if (table.inDb() || table.checkExistence()) {
+            int rows = countTimestampValues(t);
+            if (rows) {
+                table.checkTimestampRedefinition(name, rows);
+            }
+        }
+        return True;
+    }
+
     public {
         #! the column uses character semantics
         bool char_used;
@@ -838,7 +857,11 @@ list<string> l = col.getModifySql(t, newcol);
 
         # get new native type declaration string
         string nts = c.getNativeTypeString();
-        if (getNativeTypeString() != nts) {
+        *string zone = opt.timestamp_source_zones{t.getName()}{c.name};
+        if (exists zone && changesTimestampZone(c)) {
+            OracleTable table = t;
+            l += table.getTimestampRedefinitionSql(ddl_name, native_type, nts, timestampHasZone(), zone);
+        } else if (getNativeTypeString() != nts) {
             sql += sprintf(" %s", nts);
             modified = True;
         }
@@ -4696,6 +4719,131 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     # (issue #6988)
     private string getDBString() {
         return ds.getMaskedDescription();
+    }
+
+    #! Reserved interim-table name, stable across process restarts and the final segment swap
+    private string timestampInterimTable() {
+        return "QORE_TZ_" + SHA256(name.upr()).substr(0, 22).upr();
+    }
+
+    checkAlignmentRecovery() {
+        if (!dblink && ds.selectRow("select 1 as found from all_objects where owner=%v and object_name=%v "
+                + "and rownum=1", schema.upr(), timestampInterimTable())) {
+            throw "TIMESTAMP-ZONE-ALIGNMENT-RECOVERY", sprintf("%s: inspect %s before resuming; see the Oracle "
+                + "timestamp migration recovery procedure", getSqlName(), timestampInterimTable());
+        }
+    }
+
+    #! Asks the package about this session and table before returning SQL or invoking DDL callbacks
+    checkTimestampRedefinition(string column, int rows) {
+        string reason;
+        if (dblink) {
+            reason = "a local Oracle table is required";
+        } else {
+            try {
+                ds.exec("declare m pls_integer; begin select case when count(*)=0 then 2 else 1 end into m "
+                    + "from all_constraints where owner=%v and table_name=%v and constraint_type='P' and "
+                    + "status='ENABLED'; sys.dbms_redefinition.can_redef_table(%v,%v,m); end;",
+                    schema.upr(), name.upr(), schema.upr(), name.upr());
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                reason = ex.desc;
+            }
+        }
+        throw "TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", sprintf("%s.%s has %d non-NULL timestamp row(s); "
+            + "online redefinition unavailable: %s; see the documented Oracle manual timestamp migration",
+            getSqlName(), column, rows, reason);
+    }
+
+    #! Builds a server-side online redefinition of one timestamp column
+    string getTimestampRedefinitionSql(string column, string source_type, string target_type, bool source_zoned,
+            string zone) {
+        string original = getSqlName();
+        string interim = timestampInterimTable();
+        string shadow = oracle_get_sql_identifier(schema) + "." + interim;
+        string value = source_zoned
+            ? sprintf("(%s at time zone %s)", column, getSqlValue(zone))
+            : sprintf("from_tz(%s,%s)", column, getSqlValue(zone));
+        string conversion = sprintf("cast(%s as %s)", value, target_type);
+        # Oracle folds unquoted identifiers to upper case and preserves the spelling between delimiters.
+        string catalog_column = column.startsWith("\"") ? column.substr(1, column.size() - 2) : column.upr();
+        string redefine = sprintf("declare
+    own constant varchar2(128) := %s;
+    src constant varchar2(128) := %s;
+    tmp constant varchar2(30) := %s;
+    target_col constant varchar2(128) := %s;
+    h number;
+    m number;
+    d number;
+    ddl clob;
+    mapping varchar2(32767);
+    col varchar2(300);
+    mode_ pls_integer;
+    errors pls_integer;
+    found_target boolean := false;
+begin
+    select case when count(*)=0 then sys.dbms_redefinition.cons_use_rowid
+           else sys.dbms_redefinition.cons_use_pk end into mode_
+      from all_constraints where owner=own and table_name=src and constraint_type='P' and status='ENABLED';
+    sys.dbms_redefinition.can_redef_table(own,src,mode_);
+    for r in (select column_name,data_type from all_tab_cols where owner=own and table_name=src
+              and user_generated='YES' and virtual_column='NO' order by internal_column_id) loop
+        col := sys.dbms_assert.enquote_name(r.column_name,false);
+        if mapping is not null then mapping := mapping || ','; end if;
+        if r.column_name=target_col then
+            if r.data_type <> %s then raise_application_error(-20002,'Source timestamp type changed'); end if;
+            found_target := true;
+            mapping := mapping || %s;
+        else
+            mapping := mapping || col;
+        end if;
+        mapping := mapping || ' ' || col;
+    end loop;
+    if not found_target then raise_application_error(-20002,'Source timestamp column changed'); end if;
+    h := sys.dbms_metadata.open('TABLE');
+    begin
+        sys.dbms_metadata.set_filter(h,'SCHEMA',own);
+        sys.dbms_metadata.set_filter(h,'NAME',src);
+        m := sys.dbms_metadata.add_transform(h,'MODIFY');
+        sys.dbms_metadata.set_remap_param(m,'REMAP_NAME',src,tmp,'TABLE');
+        d := sys.dbms_metadata.add_transform(h,'DDL');
+        sys.dbms_metadata.set_transform_param(d,'CONSTRAINTS',false);
+        sys.dbms_metadata.set_transform_param(d,'REF_CONSTRAINTS',false);
+        ddl := sys.dbms_metadata.fetch_clob(h);
+    exception when others then sys.dbms_metadata.close(h); raise;
+    end;
+    sys.dbms_metadata.close(h);
+    execute immediate ddl;
+    execute immediate %s;
+    sys.dbms_redefinition.start_redef_table(own,src,tmp,mapping,mode_);
+    sys.dbms_redefinition.copy_table_dependents(own,src,tmp,num_errors=>errors,copy_statistics=>true,copy_mvlog=>true);
+    if errors <> 0 then raise_application_error(-20001,'Oracle could not copy every table dependency'); end if;
+    for r in (select comments from all_tab_comments where owner=own and table_name=src and comments is not null) loop
+        execute immediate 'comment on table ' || %s || ' is ' || chr(39)
+            || replace(r.comments,chr(39),chr(39)||chr(39)) || chr(39);
+    end loop;
+    for r in (select column_name,comments from all_col_comments where owner=own and table_name=src
+              and comments is not null) loop
+        execute immediate 'comment on column ' || %s || '.' || sys.dbms_assert.enquote_name(r.column_name,false)
+            || ' is ' || chr(39) || replace(r.comments,chr(39),chr(39)||chr(39)) || chr(39);
+    end loop;
+    sys.dbms_redefinition.finish_redef_table(own,src,tmp);
+    -- Oracle leaves disabled copies of inbound foreign keys pointing at the old primary key.
+    -- An enabled reference still pointing there requires inspection before cleanup.
+    select count(*) into errors from all_constraints fk join all_constraints pk
+      on pk.owner=fk.r_owner and pk.constraint_name=fk.r_constraint_name
+      where pk.owner=own and pk.table_name=tmp and fk.status='ENABLED' and fk.constraint_type='R';
+    if errors <> 0 then raise_application_error(-20003,'Enabled reference to interim table after switch'); end if;
+    execute immediate %s;
+end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
+            getSqlValue(catalog_column), getSqlValue(source_type.upr()), getSqlValue(conversion),
+            getSqlValue(sprintf("alter table %s modify (%s %s)", shadow, column, target_type)),
+            getSqlValue(shadow), getSqlValue(shadow), getSqlValue("drop table " + shadow + " cascade constraints purge"));
+
+        # An empty column needs no package privilege. Compile the privileged branch only when it will run.
+        return sprintf("declare n number; begin select count(*) into n from %s where %s is not null and rownum=1; "
+            + "if n=0 then execute immediate %s; else execute immediate %s; end if; end;", original, column,
+            getSqlValue(sprintf("alter table %s modify (%s %s)", original, column, target_type)), getSqlValue(redefine));
     }
 
     #! returns the schema name
