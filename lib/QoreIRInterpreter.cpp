@@ -20885,7 +20885,8 @@ load_local_done:
                 }
                 // The iterator now owns its source or construction failed. End the borrow on either path:
                 // iterable is a named operand, so the generic operand loop cannot retire its slot. Only a plain
-                // value borrows from the cache. A read through a reference keeps its normal statement cleanup.
+                // value borrows from the cache. A read through a reference is left to the ReleasePlainLocalRead that
+                // follows, which keeps an observable value in its normal statement cleanup.
                 if (iter_inst->interpreter_ends_source_borrow && releaseBorrowedTemp(iter_inst->iterable.id)) {
                     ++ip;  // the adjacent ReleasePlainLocalRead has no owned source left to release
                 }

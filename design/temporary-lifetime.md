@@ -170,7 +170,9 @@ An expression evaluated for each element of a `map` keeps the value that it read
 temporary.
 
 The IR interpreter and native code keep the result of such a load in the temp scope of the statement until
-`DiscardTemps` (a load through a reference is owned: `qore_local_reference_eval()`, `LoadLocal`).  The AST
+`DiscardTemps` (a load through a reference is owned: `qore_local_reference_eval()`, `LoadLocal`), except a value whose
+lifetime cannot be observed (`QoreStatementTempScope::isObservable()`), which the AST interpreter does not hold and
+which `ReleasePlainLocalRead` can release earlier (qore#8702).  The AST
 interpreter holds it in the innermost `QoreStatementTempScope` (`VarRefNode::evalImpl()`,
 `SelfVarrefNode::evalImpl()`, `StaticClassVarRefNode::evalImpl()`, `QoreStatementTempScope::holdRead()`), which takes
 a reference of its own: the code that evaluated the variable keeps its reference, so a value that it keeps after the
@@ -429,9 +431,10 @@ interpreter releases it:
 
 - the operator's source read from a local is released after the operator, as a temporary source is
   (`FunctionalSourceRelease`): a plain read (`qore_ir_is_plain_local_read()`) holds a reference of the frame, while
-  the AST interpreter's operator borrows the variable's value; a read through a reference, or from a closure-bound or top-level
-  local, keeps its value until the statement ends. For a local that can hold a reference, the release distinguishes
-  a plain read from a read through a reference at that execution of the load (qore#5959);
+  the AST interpreter's operator borrows the variable's value; a read through a reference of a value whose lifetime
+  can be observed, or a read from a closure-bound or top-level local, keeps its value until the statement ends. For a
+  local that can hold a reference, the release (`ReleasePlainLocalRead`) distinguishes a plain read from a read
+  through a reference at that execution of the load (qore#5959, qore#8702);
   a local whose type holds no object (a scalar, or a list or hash of scalars) is not released early
   either, as its release cannot be observed and would only cost instructions; a source of a list type, or of a list or
   NOTHING, gives a new container or NOTHING, never the source's value; any other source, and every fold, gives the
