@@ -177,6 +177,16 @@ public:
         @param key the name of the member
         @param val the value to set for the member (must be already referenced for the assignment, 0 is OK too)
         @param xsink if an error occurs, the Qore-language exception information will be added here
+
+        @note If a process-wide registration accepted the object (qore_object_is_registered()), the whole graph of the
+        new value is marked as registered before it is stored, with no lock of this object held, by a walk that waits
+        for the locks of the objects that it reads, calls the private-data visitors of their classes and can release
+        the last reference of an object (which runs its destructor); if the graph cannot be marked in full,
+        \c SANDBOX-REGISTRATION-ERROR is raised and the member keeps its value (qore#7882).  This function,
+        setMemberValue() and the other member-write functions must therefore be called with no lock held that a thread
+        holding an object's lock, a private-data visitor or a destructor can wait for (the lock of the caller's own
+        private data, if one of its values can be reached from the new value), nor the lock of an object of the new
+        value (the walk cannot read that object, and the change is refused).
     */
     DLLEXPORT void setValue(const char* key, QoreValue val, ExceptionSink* xsink);
 

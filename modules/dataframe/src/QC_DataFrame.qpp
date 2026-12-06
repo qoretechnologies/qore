@@ -1384,6 +1384,8 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
     read as a string column.  Empty cells and recognized null strings ("NA", "N/A", "null", "NULL", "None" and the
     \c null_string option) are treated as null values and skipped during type inference; a column whose cells are all
     null defaults to float64.
+    A float whose magnitude is too small for a double is a float, and not a mismatch: it is read as the nearest
+    double, a subnormal value or 0 (ex: \c 5e-324, \c 1e-400).
 
     Quoted fields follow RFC 4180: a leading UTF-8 BOM (\c EF \c BB \c BF) at byte offset 0 is stripped before
     parsing; a field is quoted only when the quote character appears at the start of the field; doubled quote
@@ -1391,7 +1393,8 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
     are preserved verbatim.  Unquoted records may end with LF, CRLF, or bare CR.  Unexpected characters after a
     closing quote, an unterminated quoted field at end-of-file, a single field exceeding 64 MiB, or a single record
     exceeding 128 MiB (counting field bytes plus 32 bytes per field) raise \c DATAFRAME-IO-ERROR; invalid \c separator
-    or \c quote_char options (equal to each other, CR, or LF) raise \c DATAFRAME-OPTION-ERROR.
+    or \c quote_char options (equal to each other, CR, or LF) raise \c DATAFRAME-OPTION-ERROR before the file is
+    opened.
 
     @note For regular (seekable) files, readCSV() reads the input twice (inference uses O(columns) memory and exits
     early once all columns widen to string).  For non-seekable inputs (pipes, FIFOs, \c /dev/stdin), the entire pipe
@@ -1463,18 +1466,45 @@ static DataFrame DataFrame::readCSV(string path, *hash<CsvOptions> options) [dom
     df.writeCSV("output.tsv", options);
     @endcode
 
+    A regular file is replaced atomically: the data is written to a new temporary file in the directory of the file,
+    which is synced to the disk and then renamed over the file only when it was written completely.  On any error (an
+    exception, a failed write such as a full disk or a file size limit, a cancellation of the thread) the temporary
+    file is removed, a regular file that exists at the path is left unchanged, and no file is created.  Therefore:
+    - the directory of the file must be writable by the process, also to replace an existing file; an existing file
+      that the process cannot write is not replaced either
+    - the sandbox of the calling program must allow creating, writing and removing a file in the directory, and,
+      to replace an existing file, writing and deleting that file, as the rename removes it (as for
+      @ref Qore::rename() "rename()")
+    - the permission bits of an existing file are kept; its owner and group are not: the new file has the owner and
+      the group that the process gives a new file; a new file has the mode 0666 less the umask; another hard link to
+      an existing file keeps the old content, as the path then names a new file
+    - a file that the process can write but that another user owns, in a directory with the sticky bit set (such as
+      \c /tmp), is not replaced by an unprivileged process: the rename fails with \c EPERM
+      (\c DATAFRAME-IO-ERROR), as only the owner of a file (or a privileged process, such as one of \c root or
+      with \c CAP_FOWNER) may remove it from such a directory, and the file is left unchanged (it was overwritten
+      in place before)
+    - a symbolic link at the path is kept, and the file that it points to (at the end of its links, also a file that
+      does not exist yet) is replaced, in the directory of that file
+    - an existing path that is not a regular file (such as \c /dev/null or a FIFO) is written to directly, as it
+      cannot be replaced: a write error (ex: \c "Broken pipe" when the reader of a FIFO closes it) then leaves the
+      data written before the error in it
+    - the rename is not synced to the disk: after a crash of the system, the path has either the old or the new file
+
     @throw DATAFRAME-OPTION-ERROR if \c separator or \c quote_char is CR or LF, or if \c separator equals
     \c quote_char
-    @throw DATAFRAME-IO-ERROR if the path has a NUL character, the file cannot be opened for writing, or a column
-    that holds any value has a value of another type (a binary, a list, a hash, an object, ...); the values are
-    checked before the file is opened, so a file that exists at the path is then left as it was, and no file is
-    created
+    @throw DATAFRAME-IO-ERROR if the path has a NUL character, the file cannot be opened for writing, the temporary
+    file cannot be created in its directory, a write, the sync, the close or the rename fails (with the text of the
+    error of the system, ex: \c "No space left on device", \c "File too large"), or a column that holds any value has
+    a value of another type (a binary, a list, a hash, an object, ...); the values are checked before the file is
+    opened; a regular file that exists at the path is left unchanged, and no file is created, while a path that is
+    not a regular file keeps what was written to it before a write error
     @throw DATAFRAME-DATE-RANGE-ERROR if a date of a column that holds any value is outside of the range of a date
     cell; this is checked before the file is opened, as for DATAFRAME-IO-ERROR
     @throw DATAFRAME-ENCODING-ERROR if a string cannot be converted to the default character encoding; this is found
-    while the file is written, and the file is then removed, so no partial file is left, and a file that existed at
-    the path is lost
-    @throw FILESYSTEM-ACCESS-DENIED if the sandbox of the calling program does not allow the file to be written
+    while the file is written, and a regular file that exists at the path is then left unchanged, and no file is
+    created
+    @throw FILESYSTEM-ACCESS-DENIED if the sandbox of the calling program does not allow the file to be written, the
+    temporary file to be created, written and removed in its directory, or an existing file to be deleted
     @throw SANDBOX-PATH-ERROR if the sandbox of the calling program cannot resolve the path
 
 */
@@ -1850,10 +1880,31 @@ static DataFrame DataFrame::readParquet(string path, *hash<ParquetReadOptions> o
     df.writeParquet("/data/output.parquet", options);
     @endcode
 
+    A regular file is replaced atomically, as by @ref Qore::DataFrame::DataFrame::writeCSV() "DataFrame::writeCSV()":
+    the data is written to a new temporary file in the directory of the file, which is synced to the disk and then
+    renamed over the file only when it was written completely.  On any error (an exception, an error of Arrow or
+    Parquet, a failed write such as a full disk or a file size limit) the temporary file is removed, a regular file
+    that exists at the path is left unchanged, and no file is created.  The conditions of writeCSV() apply: the
+    directory of the file must be writable by the process, an existing file that the process cannot write is not
+    replaced, the sandbox must also allow creating, writing and removing a file in the directory and deleting an
+    existing file, the permission bits of an existing file are kept (but not its owner and group), a symbolic link is
+    kept and the file that it points to is replaced, a file of another owner in a directory with the sticky bit set
+    cannot be replaced by an unprivileged process, and an existing path that is not a regular file (such as
+    \c /dev/null) is written to directly, and keeps the data written to it before an error.
+
+    A cancellation of the thread is checked before the data is converted and the file is opened, and then leaves an
+    existing file unchanged; the conversion checks it every 100 columns, but the write of the table by Parquet is a
+    single call, which a cancellation does not interrupt.
+
     @throw DATAFRAME-IO-ERROR if the path has a NUL character, the compression codec is unrecognized or not available
-    in the linked Apache Arrow library, the file cannot be opened for writing, or a date or duration does not fit in
-    an int64 of the time unit of its column (a timestamp in nanoseconds after 2262 or before 1677, for example)
-    @throw FILESYSTEM-ACCESS-DENIED if the sandbox of the calling program does not allow the file to be written
+    in the linked Apache Arrow library, the file cannot be opened for writing, the temporary file cannot be created
+    in its directory, Arrow or Parquet cannot write the data (with the message of Arrow, for
+    example for a column type that Parquet cannot write), a write, the sync, the close or the rename fails (with the
+    text of the error of the system, ex: \c "No space left on device", \c "File too large"), or a date or duration
+    does not fit in an int64 of the time unit of its column (a timestamp in nanoseconds after 2262 or before 1677,
+    for example); a regular file that exists at the path is left unchanged, and no file is created
+    @throw FILESYSTEM-ACCESS-DENIED if the sandbox of the calling program does not allow the file to be written, the
+    temporary file to be created, written and removed in its directory, or an existing file to be deleted
     @throw SANDBOX-PATH-ERROR if the sandbox of the calling program cannot resolve the path
 */
 nothing DataFrame::writeParquet(string path, *hash<ParquetWriteOptions> options) [dom=FILESYSTEM] {

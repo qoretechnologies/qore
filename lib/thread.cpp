@@ -3614,7 +3614,8 @@ static int qore_cancel_wakeup_create() {
     return eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
 #else
     int fds[2];
-    if (pipe(fds)) {
+    // close-on-exec atomically where the system has pipe2() (q_pipe_cloexec(), qore#8641)
+    if (q_pipe_cloexec(fds)) {
         return -1;
     }
     if (qore_set_cloexec_nonblock(fds[0], true) || qore_set_cloexec_nonblock(fds[1], true)) {
@@ -12409,9 +12410,58 @@ void qore_thread_pop_foreign_code_entry(const QoreProgram* code_pgm) {
     assert(false);
 }
 
-bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker) {
+bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker, bool governed) {
     ThreadData* td = thread_data.get();
     if (!td) {
+        return false;
+    }
+    // any code that a sandbox governs, also trusted (governed) code, counts for the rule of registered objects
+    // (qore#7882); the same walk as below, with the governed classification
+    if (governed) {
+        auto sandboxed = [] (const QoreProgram* pgm) -> bool {
+            return pgm && qore_program_is_sandboxed(pgm);
+        };
+        if (td->sandboxed_caller && td->sandboxed_caller != marker.sandboxed_caller) {
+            return true;
+        }
+        if (sandboxed(td->current_pgm)) {
+            return true;
+        }
+        if (td->scope_class_frames_lost || td->scope_class_frames.size() < marker.class_frames) {
+            return true;
+        }
+        for (size_t i = marker.class_frames, e = td->scope_class_frames.size(); i < e; ++i) {
+            const qore_class_private* cls = td->scope_class_frames[i].cls;
+            if (cls->sandbox_ctx || cls->isSandboxedCode()) {
+                return true;
+            }
+        }
+        if ((td->sandbox_context != marker.sandbox_context && td->sandbox_context)
+                || (td->inherited_sandbox_context != marker.inherited_sandbox_context
+                    && td->inherited_sandbox_context)) {
+            return true;
+        }
+        const std::vector<const QoreProgram*>& entries = td->foreign_code_entries;
+        if (entries.size() < marker.foreign_entries) {
+            return true;
+        }
+        for (size_t i = marker.foreign_entries, e = entries.size(); i < e; ++i) {
+            if (sandboxed(entries[i])) {
+                return true;
+            }
+        }
+        if (td->runtime_po_state.code_pgm != marker.code_pgm && sandboxed(td->runtime_po_state.code_pgm)) {
+            return true;
+        }
+        for (const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx; ch != marker.ctx;
+                ch = ch->getOldContext()) {
+            if (!ch) {
+                return true;
+            }
+            if (ch->getOldContext() != marker.ctx && sandboxed(ch->getOldProgram())) {
+                return true;
+            }
+        }
         return false;
     }
     // only restricted code counts (qore#7737): code that a trusted (governed) sandbox governs changes shared objects
@@ -15539,6 +15589,72 @@ bool qore_sandbox_current_code_created(const QoreSandboxContext* creation, bool 
         // the sandboxes cannot be compared: fails closed
         return false;
     }
+}
+
+QoreSandboxCreatorMatcher::QoreSandboxCreatorMatcher(const QoreSandboxContext* code) {
+    if (!code) {
+        return;
+    }
+    try {
+        qore_add_sandbox_context_managers(*code, managers);
+        // sandboxed code that no manager governs: fails closed
+        if (managers.empty()) {
+            return;
+        }
+        // only the managers at the enforcement level of tenant isolation decide; code that only code-safety sandboxes
+        // govern owns every object, as trusted code does (see qore_sandbox_current_code_created())
+        managers.erase(std::remove_if(managers.begin(), managers.end(),
+            [](const QoreSandboxManager* sm) { return !qore_sandbox_owner_rules_apply(*sm); }), managers.end());
+        mode = managers.empty() ? MATCH_ALL : MATCH_MANAGERS;
+    } catch (std::bad_alloc&) {
+        // the sandboxes cannot be resolved: refuses every creation (fails closed)
+        managers.clear();
+        mode = MATCH_NONE;
+    }
+}
+
+QoreSandboxCreatorRelation QoreSandboxCreatorMatcher::match(const QoreSandboxContext* creation) const {
+    switch (mode) {
+        case MATCH_NONE:
+            return QoreSandboxCreatorRelation::Refuse;
+        case MATCH_ALL:
+            return QoreSandboxCreatorRelation::Same;
+        case MATCH_MANAGERS:
+            break;
+    }
+    // an object with no recorded creator cannot be compared: fails closed
+    if (!creation) {
+        return QoreSandboxCreatorRelation::Refuse;
+    }
+    try {
+        scratch.clear();
+        qore_add_sandbox_context_managers(*creation, scratch);
+    } catch (std::bad_alloc&) {
+        // the sandboxes cannot be compared: fails closed
+        return QoreSandboxCreatorRelation::Refuse;
+    }
+    // only the creation's managers at the enforcement level of tenant isolation are compared, as the publisher's
+    scratch.erase(std::remove_if(scratch.begin(), scratch.end(),
+        [](const QoreSandboxManager* sm) { return !qore_sandbox_owner_rules_apply(*sm); }), scratch.end());
+    // the publisher's managers among the creation's
+    size_t publisher_in_creation = 0;
+    for (const QoreSandboxManager* sm : managers) {
+        if (std::find(scratch.begin(), scratch.end(), sm) != scratch.end()) {
+            ++publisher_in_creation;
+        }
+    }
+    // the publisher's sandbox, or one nested in it, created the object (the owner rules decide the same way)
+    if (publisher_in_creation == managers.size()) {
+        return QoreSandboxCreatorRelation::Same;
+    }
+    // no sandbox in common: another tenant's object (or one that no tenant-isolation sandbox created)
+    if (!publisher_in_creation) {
+        return QoreSandboxCreatorRelation::Other;
+    }
+    // some sandboxes in common only, also where the publisher runs in a sandbox nested in the creator's: the managers
+    // cannot tell a sandbox that the creating tenant's own code nests (which must not keep its objects from being
+    // frozen) from other code that composes its sandbox with the creator's (which must not freeze them); fails closed
+    return QoreSandboxCreatorRelation::Refuse;
 }
 
 bool qore_caller_created_object(const QoreObject& obj) {
@@ -23322,8 +23438,9 @@ int64 q_get_cancel_sandbox_lookup_count() {
 }
 #endif
 
-// the check of qore_check_cancel() for the thread's data
-template <bool check_sandbox>
+// the check of qore_check_cancel() for the thread's data; \a check_limits: also the sandbox call budgets and memory
+// limits (qore_check_cancel_no_limits() leaves them out)
+template <bool check_sandbox, bool check_limits = check_sandbox>
 static bool qore_check_cancel_intern(ThreadData* td, ExceptionSink* xsink, const char* operation) {
     // a cleanup critical section must be able to complete on a cancelled or interrupted thread;
     // the pending request is deliberately left untouched here, so the first cancellation point
@@ -23338,7 +23455,7 @@ static bool qore_check_cancel_intern(ThreadData* td, ExceptionSink* xsink, const
     int tid = td ? td->tid : 0;
     unsigned bits = thread_list.getCancelBits(tid);
     // an expired sandbox call budget first: it cannot be cleared by the thread and ends the whole call
-    if (check_sandbox && (bits & QCR_SANDBOX_LIMIT) && td) {
+    if (check_limits && (bits & QCR_SANDBOX_LIMIT) && td) {
         // code of another tenant entered in a trusted build: it must not run (qore#6536)
         if (td->sandbox_budgets.isIsolationRefused()) {
             if (xsink) {
@@ -23405,11 +23522,12 @@ static bool qore_check_cancel_intern(ThreadData* td, ExceptionSink* xsink, const
 }
 
 //! the check of qore_check_cancel_impl() when a request may be pending: out of line, as its frame (the strings of the
-//! exceptions that it raises) is not needed by the check that finds none
-template <bool check_sandbox>
+//! exceptions that it raises) is not needed by the check that finds none; \a check_limits: also the sandbox call
+//! budgets and memory limits (qore_check_cancel_no_limits() leaves them out)
+template <bool check_sandbox, bool check_limits>
 static QORE_INTERN_NOINLINE bool qore_check_cancel_pending(ThreadData* td, ExceptionSink* xsink,
         const char* operation) {
-    if (!qore_check_cancel_intern<check_sandbox>(td, xsink, operation)) {
+    if (!qore_check_cancel_intern<check_sandbox, check_limits>(td, xsink, operation)) {
         return false;
     }
     if (td) {
@@ -23422,7 +23540,7 @@ static QORE_INTERN_NOINLINE bool qore_check_cancel_pending(ThreadData* td, Excep
     return true;
 }
 
-template <bool check_sandbox>
+template <bool check_sandbox, bool check_limits = check_sandbox>
 static bool qore_check_cancel_impl(ThreadData* td, ExceptionSink* xsink, const char* operation) {
 #ifdef DEBUG
     ++cancel_check_count;
@@ -23433,7 +23551,7 @@ static bool qore_check_cancel_impl(ThreadData* td, ExceptionSink* xsink, const c
             && (!check_sandbox || !qore_sandbox_interrupt_count.load(std::memory_order_seq_cst))) {
         return false;
     }
-    return qore_check_cancel_pending<check_sandbox>(td, xsink, operation);
+    return qore_check_cancel_pending<check_sandbox, check_limits>(td, xsink, operation);
 }
 
 bool qore_check_cancel(ExceptionSink* xsink, const char* operation) {
@@ -23442,6 +23560,10 @@ bool qore_check_cancel(ExceptionSink* xsink, const char* operation) {
 
 bool qore_check_thread_cancel(ExceptionSink& xsink, const char* operation) {
     return qore_check_cancel_impl<false>(thread_data.get(), &xsink, operation);
+}
+
+bool qore_check_cancel_no_limits(const char* operation) {
+    return qore_check_cancel_impl<true, false>(thread_data.get(), nullptr, operation);
 }
 
 // the inline poll of native code reads the words with 32-bit atomic loads (see "Inline polls of native code" in

@@ -41,7 +41,7 @@
 
     @since ml 1.0
 */
-qclass SelectKBest [arg=QoreSelectKBest* skb; ns=Qore::ML; vparent=AbstractMLTransformer];
+qclass SelectKBest [arg=QoreSelectKBest* skb; ns=Qore::ML; vparent=AbstractMLTransformer; flags=noQoreValues];
 
 //! Creates a SelectKBest selector
 /** @param options optional hash with:
