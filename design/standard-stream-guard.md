@@ -143,6 +143,10 @@ measures cover that case:
     left to it by the reopening (it is open), and free the number with the sandbox active.  A binary module applies the
     same rule to its own descriptors with the public `q_move_from_standard_descriptor()` (`include/qore/QoreLib.h`),
     which the modules of this repository use for their own sockets, files and directories (mongodb, krb5, ml, i18n).
+    The module API for pinned paths moves the descriptors that it creates the same way: the directory that
+    `qore_pin_path()` holds and each descriptor that `qore_pinned_path_open()` returns (qore#8548), so a module that
+    writes files through a pinned path, as the dataframe module's `writeCSV()` and `writeParquet()` do (the target, a
+    FIFO or device written directly, and the temporary file), gets no standard number for them.
 
   Code that the rule allows keeps the lowest free descriptor for its sockets and Files while no sandbox was activated
   in the process, as before.
@@ -187,12 +191,12 @@ and can be disabled.
   which opens no file: qore#8598), the files and sockets of dynamic loading, TLS libraries, the resolver library's own
   configuration reads, the JIT compiler, and the libraries that binary modules use (a database client library, for
   example; the vendored line editor of the linenoise module is one).  The files that the dataframe module (CSV
-  reading and writing) and the astparser module (reading a source file, writing a tree) open with the C++ standard
-  library's file streams (`std::ifstream`, `std::ofstream`) are in this class as well, as the descriptor of such a
-  stream can be neither reached nor moved; they are left for a planned change that opens them with a moved
-  descriptor.  Such a descriptor can still take a closed
-  standard number, and hold it across an activation; the reopening at activation and the host descriptor table rule
-  cover them.
+  reading) and the astparser module (reading a source file, writing a tree) open with the C++ standard library's
+  file streams (`std::ifstream`, `std::ofstream`) are in this class as well, as the descriptor of such a stream can
+  be neither reached nor moved; they are left for a planned change that opens them with a moved descriptor (the
+  dataframe module's writing opens its files through a pinned path, which moves them: see above).  Such a
+  descriptor can still take a closed standard number, and hold it across an activation; the reopening at activation
+  and the host descriptor table rule cover them.
 - The remaining direct opens of the library run only at process startup, before a sandbox can exist (the
   relocation check of the `qore` command, `qore_ensure_standard_fds()`, the `/etc/TIMEZONE` read on Solaris), or on
   Windows, or in debug test code (`lib/ql_debug.cpp`); the `popen()` fallback of `backquote()` is used only where
