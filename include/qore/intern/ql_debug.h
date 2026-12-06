@@ -691,6 +691,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! response (the response header or a part of its body) and released its lock, before it delivers it; armed for
     //! the operation's object (qore#8552)
     Http2IoDispatch,
+    //! a streamed request's action delivered its error to the request's Channel, which is closed with it, and has
+    //! not released its lock yet (the thread that delivered the error); armed for the Channel's object (qore#8675)
+    ChannelErrorDelivered,
     //! an HTTP/3 client poll operation read the end of a stream whose request has ended already (with an error or a
     //! cancellation), so that no action takes it, and released the stream (the polling thread, within its poll pass:
     //! dbg_http_hold_at() accepts only a release Counter of 0, so the point only reports it; qore#8527)

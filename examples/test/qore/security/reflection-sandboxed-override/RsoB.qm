@@ -1,0 +1,47 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+#! a library module without declared domains that the helper Program of RsoM loads (qore#8670)
+module RsoB {
+    version = "1.0";
+    desc = "a library module called through the helper Program of RsoM";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace RsoB {
+#! returns the result of a call of a builtin function of EXTERNAL_INFO resolved at run time, or the error
+public string sub cf() {
+    try {
+        return sprintf("uid %s", call_function("Qore::getuid").type());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! returns whether the runtime parse options of the code restrict EXTERNAL_INFO
+public string sub po() {
+    return sprintf("no-external-info: %y", boolean(get_parse_options() & PO_NO_EXTERNAL_INFO));
+}
+
+public class C {
+    public {
+        string r;
+    }
+
+    constructor() {
+        r = cf();
+    }
+
+    static string s() {
+        return cf();
+    }
+
+    string n() {
+        return cf();
+    }
+}
+}

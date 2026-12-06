@@ -947,7 +947,7 @@ static size_t q_linux_stack_guard_gap_from_cmdline(const char* cmdline, size_t p
 */
 static size_t q_linux_stack_guard_gap(size_t page_size, bool& known) {
     std::string cmdline;
-    FILE* f = fopen("/proc/cmdline", "re");
+    FILE* f = qore_fopen_internal("/proc/cmdline", "re");
     if (f) {
         ON_BLOCK_EXIT(fclose, f);
         char buf[1024];
@@ -1303,7 +1303,7 @@ static size_t q_get_primary_stack_top(size_t pos, size_t& size) {
     QoreStackMapping m;
     bool have_mapping = false;
     {
-        FILE* f = fopen("/proc/self/maps", "re");
+        FILE* f = qore_fopen_internal("/proc/self/maps", "re");
         if (f) {
             ON_BLOCK_EXIT(fclose, f);
             have_mapping = !q_find_stack_mapping(f, pos, m);
@@ -3577,7 +3577,7 @@ static QoreNeverDestroyed<std::map<int, int>> qore_cancel_wakeup_pipe_map_storag
 static std::map<int, int>& qore_cancel_wakeup_pipe_map = qore_cancel_wakeup_pipe_map_storage.value;
 #endif
 
-#ifndef __linux__
+#ifdef DARWIN
 static int qore_set_cloexec_nonblock(int fd, bool nonblock) {
     int fdflags = fcntl(fd, F_GETFD);
     if (fdflags < 0 || fcntl(fd, F_SETFD, fdflags | FD_CLOEXEC) < 0) {
@@ -3596,8 +3596,9 @@ static int qore_set_cloexec_nonblock(int fd, bool nonblock) {
 //! creates a wakeup channel and returns the descriptor to poll, or -1 with errno set; thread_list.lck is held
 static int qore_cancel_wakeup_create() {
 #ifdef DARWIN
-    // a kqueue is never inherited over fork(); close-on-exec covers exec()
-    int kq = kqueue();
+    // a kqueue is never inherited over fork(); close-on-exec covers exec(); never on a standard descriptor number
+    // (qore#8540)
+    int kq = qore_move_internal_descriptor(kqueue());
     if (kq < 0) {
         return -1;
     }
@@ -3611,18 +3612,13 @@ static int qore_cancel_wakeup_create() {
     }
     return kq;
 #elif defined(__linux__)
-    return eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    // never on a standard descriptor number (qore#8540)
+    return qore_move_internal_descriptor(eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC));
 #else
+    // close-on-exec when it is created where the system has pipe2() (qore#8568), never on a standard descriptor
+    // number (qore#8540)
     int fds[2];
-    // close-on-exec atomically where the system has pipe2() (q_pipe_cloexec(), qore#8641)
-    if (q_pipe_cloexec(fds)) {
-        return -1;
-    }
-    if (qore_set_cloexec_nonblock(fds[0], true) || qore_set_cloexec_nonblock(fds[1], true)) {
-        int err = errno;
-        close(fds[0]);
-        close(fds[1]);
-        errno = err;
+    if (qore_pipe_cloexec(fds, true)) {
         return -1;
     }
     try {
@@ -13107,7 +13103,7 @@ QoreParseOptions qore_get_caller_restricted_domains() {
     result is never less restricted than qore_get_calling_code_restrictions() (qore#7262)
 */
 static const QoreProgram* qore_get_nearest_non_module_program(ThreadData* td,
-        const ThreadData::ModuleInitBarrier* mib);
+        const ThreadData::ModuleInitBarrier* mib, bool call_ctx = true);
 
 //! returns the lent-to restrictions of the code that submitted the work that the thread runs for it (qore#6844)
 /** Work continued on another thread (QoreSandboxCaptureHelper) runs with the calling code's restrictions of its
@@ -13632,8 +13628,11 @@ bool qore_caller_may_receive_host_secrets() {
 //! returns the nearest Program on the call stack that is not a module's, as qore_get_caller_domain_restrictions()
 //! walks to it, or nullptr if there is none (only module code is on the stack, or the walk stops at the barrier of
 //! the initialization of library code, or of a trusted build)
+/** @param call_ctx if false, the thread's call Program context is not taken when no Program on the stack is found: it
+    can name the Program of an object whose builtin method runs (CodeContextHelperBase), whose code is not on the stack
+*/
 static const QoreProgram* qore_get_nearest_non_module_program(ThreadData* td,
-        const ThreadData::ModuleInitBarrier* mib) {
+        const ThreadData::ModuleInitBarrier* mib, bool call_ctx) {
     const QoreProgram* pgm = td->current_pgm;
     if (pgm && (!mib || mib->build || td->current_pgm_ctx != mib->ctx || pgm != mib->pgm)) {
         if (!qore_program_is_module_inline(pgm)) {
@@ -13649,7 +13648,7 @@ static const QoreProgram* qore_get_nearest_non_module_program(ThreadData* td,
             return old_pgm;
         }
     }
-    if (!mib && td->call_program_context && !qore_program_is_module_inline(td->call_program_context)) {
+    if (call_ctx && !mib && td->call_program_context && !qore_program_is_module_inline(td->call_program_context)) {
         return td->call_program_context;
     }
     return nullptr;
@@ -14012,7 +14011,16 @@ void QoreLentProgramInfoHelper::init(QoreProgram* target, ExceptionSink* xsink) 
     // recorded all the same, and gives no Program's information (fails closed)
     const QoreProgram* borrower = qore_get_information_calling_program();
     if (borrower && borrower == target) {
-        return;
+        // the code of the target calls it: no lent call.  Unless the borrower is the borrower of a lent call, the
+        // target's code must be on the stack: the call Program context alone names the Program of an object whose
+        // builtin method makes the call (a reflection object of the target, made in module code on a thread that it
+        // started, where no Program of the borrower is on the stack), which is not the target's code; the borrower
+        // is then not known, and the call is recorded without one (fails closed; qore#8670)
+        if (qore_lent_program_record(t) || qore_get_nearest_non_module_program(t,
+                qore_get_caller_module_init_barrier(t), false) == target) {
+            return;
+        }
+        borrower = nullptr;
     }
     try {
         t->lent_program_info.push_back({target, borrower});
@@ -18506,6 +18514,24 @@ void RuntimeParseOptionsOverrideHelper::set(ThreadData* td, const QoreCallParseO
     state->po = apply_runtime_po_override(td, state->po);
 }
 
+void RuntimeParseOptionsOverrideHelper::setReflectionCall(const QoreParseOptions& mask,
+        const QoreParseOptions& value) {
+    ThreadData* td = thread_data.get();
+    assert(!state);
+    state = &td->runtime_po_state;
+    old = *state;
+    state->override_mask = mask;
+    state->override_value = value;
+    // the code called is not the module's own: the module call state, which lifts the module's own options and its
+    // declared domains, is cleared; the state of a sandboxed caller (sandboxed, app_pgm_id, caller_restrictions and
+    // their generation, code_pgm) is kept, so that the module code that the called code calls in turn inherits the
+    // caller's restrictions as it does in a direct call (qore#8670)
+    state->override_replace = false;
+    state->module_pgm = nullptr;
+    state->override_pgm = nullptr;
+    state->po = apply_runtime_po_override(td, state->po);
+}
+
 void RuntimeParseOptionsOverrideHelper::setCleared() {
     setCleared(thread_data.get());
 }
@@ -18625,7 +18651,11 @@ QoreThreadRuntimeParseOptions QoreThreadRuntimeParseOptions::capture() {
     rv.override.value = td->runtime_po_state.override_value;
     rv.override.replace = td->runtime_po_state.override_replace
         ? QoreParseOptions(QORE_MODULE_OWN_ACCESS_OPTIONS) : QoreParseOptions();
-    rv.override.caller_restrictions = td->runtime_po_state.caller_restrictions;
+    // the caller restrictions of the override apply to the code of its module Program only: those that a reflection
+    // call keeps without one (RuntimeParseOptionsOverrideHelper::setReflectionCall(), qore#8670) are restrictions of
+    // the calling code, which caller_domain_restrictions below carries to the thread
+    rv.override.caller_restrictions = td->runtime_po_state.module_pgm
+        ? td->runtime_po_state.caller_restrictions : QoreParseOptions();
     rv.override.module_pgm = td->runtime_po_state.module_pgm;
     rv.override.app_pgm_id = td->runtime_po_state.app_pgm_id;
     rv.override.sandboxed = td->runtime_po_state.sandboxed;
@@ -18637,7 +18667,11 @@ QoreThreadRuntimeParseOptions QoreThreadRuntimeParseOptions::capture() {
     // the code that loads it; one that the code of an object or call reference that restricted code created starts
     // runs for that code (qore#6520); one that trusted code starts in a host grant does not run for the code that
     // established it in the lent domains
-    rv.caller_domain_restrictions = qore_get_calling_code_restrictions(td, false);
+    // the restrictions of a sandboxed caller that a reflection call keeps without a module Program (qore#8670) are not
+    // in the override above: they are counted here, with the rule of host grants that the checks of the calling code
+    // apply to them
+    rv.caller_domain_restrictions = qore_get_calling_code_restrictions(td,
+        !td->runtime_po_state.module_pgm && td->runtime_po_state.caller_restrictions);
     // and as the checks that a lent object's method does not lend see them: a thread that such a method starts runs
     // for the borrower there (qore#6844)
     rv.lent_to_domain_restrictions = qore_get_lent_to_restrictions(td);
@@ -19909,6 +19943,24 @@ public:
         mutex.lock();
     }
 
+#ifdef DEBUG
+    //! waits until every reaper that was started has named itself (debug builds, tests; qore#8598)
+    /** @return true if they have, false on timeout
+    */
+    bool dbgWaitNamed(int timeout_ms) {
+        int64 deadline_us = q_get_monotonic_us() + static_cast<int64>(timeout_ms) * 1000;
+        AutoLocker al(mutex);
+        while (dbg_named < dbg_started) {
+            int64 remaining_ms = (deadline_us - q_get_monotonic_us()) / 1000;
+            if (remaining_ms <= 0) {
+                return false;
+            }
+            dbg_named_cond.wait(mutex, static_cast<int>(std::min<int64>(remaining_ms, INT_MAX)));
+        }
+        return true;
+    }
+#endif
+
     //! releases the lock in the parent after fork()
     void forkParent() {
         mutex.unlock();
@@ -19931,6 +19983,10 @@ public:
         head = tail = nullptr;
         counted_head = counted_tail = nullptr;
         qore_condition_ops(condition).reinitAfterFork();
+#ifdef DEBUG
+        dbg_started = dbg_named = 0;
+        qore_condition_ops(dbg_named_cond).reinitAfterFork();
+#endif
         // held by this thread since forkPrepare(): released (issue #6817)
         mutex.unlock();
     }
@@ -19978,6 +20034,13 @@ private:
     //! true in a child process created with fork(), where the reaper of the parent does not exist
     bool forked = false;
     bool stopping = false;
+#ifdef DEBUG
+    //! the number of reapers started and the number that have named themselves (debug builds; qore#8598)
+    unsigned dbg_started = 0;
+    unsigned dbg_named = 0;
+    //! signalled when a reaper has named itself
+    QoreCondition dbg_named_cond;
+#endif
 
     static void* entry(void* arg) {
         static_cast<ExternalThreadReaper*>(arg)->run();
@@ -20014,9 +20077,10 @@ private:
             reapers.push_back(id);
             // the new reaper waits for threads to join as soon as it runs
             ++idle;
-#if defined(__linux__) && defined(QORE_HAVE_PTHREAD_SETNAME_NP_2)
-            // named here too, so that it has its name as soon as it exists (it names itself in run() as well)
-            pthread_setname_np(id, "qore-reaper");
+            // the reaper names itself in run(): naming another thread opens a file of the thread on Linux
+            // (/proc/self/task/<tid>/comm), a descriptor that could take a closed standard descriptor number (qore#8598)
+#ifdef DEBUG
+            ++dbg_started;
 #endif
         }
         return rc;
@@ -20061,6 +20125,10 @@ private:
         // its completion is published. This native worker has no Qore program/TID.
         // The reaper is counted in idle when it starts and after each join.
         SafeLocker lock(mutex);
+#ifdef DEBUG
+        ++dbg_named;
+        dbg_named_cond.broadcast();
+#endif
         while (true) {
             // a reaper that has ended is joined by another one, which is counted in idle meanwhile
             while (!ended.empty()) {
@@ -20147,6 +20215,12 @@ struct ExternalThreadReaperDestroyer {
 void qore_stop_external_thread_reaper() {
     external_thread_reaper.stop();
 }
+
+#ifdef DEBUG
+bool qore_dbg_wait_thread_reapers_named(int timeout_ms) {
+    return external_thread_reaper.dbgWaitNamed(timeout_ms);
+}
+#endif
 
 //! Leaves thread_counter for a thread that has released its TID, once its thread-local destructors have run
 /** The thread was marked as joined before it released its TID, so it was not detached: the reaper joins it and then

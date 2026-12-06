@@ -57,6 +57,30 @@ object belongs to, by the same rule the parser applies to a builtin named in sou
   allowed to make still executes with the target's privileges. Calls therefore also require Program access before
   dispatch, with the class-specific permission for imported public module classes described below.
 
+- A call that runs code of another Program is decided as the same call made with a call method of the Program
+  object (`Program::callFunction()` and the others, qore#8670):
+  - the entry into the Program (`QoreExternalProgramContextHelper`, which every reflection entry that runs code makes)
+    records the call as a lent Program call (`QoreLentProgramInfoHelper`, qore#7678) before it enters the Program,
+    in the library, so that a reflection module built without a record of its own, and any other binary module that
+    enters another Program with the helper, makes it; the record is decided in the caller's context, as
+    `Program::callFunction()` decides it, so the code of the target answers the questions of external information for
+    a restricted caller, also in its threads and timers (qore#7693);
+  - the call is not lent only when the code of the target itself makes it: on a thread or in a timer that module code
+    starts, no Program of the caller is on the stack, and the call Program context of the reflection object's method
+    names the target (the object's Program), which is not code of the target; the call is then recorded with a
+    borrower that is not known (fails closed), as the same call with `Program::callFunction()` is
+    (`QoreLentProgramInfoHelper::init()`);
+  - the override of `QoreReflectionCallCheckHelper` is set by `RuntimeParseOptionsOverrideHelper::setReflectionCall()`,
+    which keeps the state of a sandboxed caller on the thread (`sandboxed`, `app_pgm_id`, `caller_restrictions` and
+    their generation, `code_pgm`), so that the module code that the call runs inherits the caller's restrictions as
+    in a direct call, and clears the module call state (`module_pgm`, `override_pgm`, `override_replace`), so that
+    code that is not the calling module's gets neither the module's own options nor the relief of its declared
+    domains; the restrictions of the caller are then kept without a module Program, which
+    `QoreThreadRuntimeParseOptions::capture()` carries to a thread or timer as restrictions of the calling code
+    (`caller_domain_restrictions`), as `RuntimeParseOptionsOverrideHelper::set()` takes caller restrictions only with
+    a module Program.  A reflection call of the calling module's own Program keeps the module call override
+    (qore#8656).
+
 This is stricter than a pure "caller only" rule (it also enforces the target Program's restrictions), which was
 chosen (D1, David 2026-10-21) so that a call through reflection can never exceed either Program's restrictions while
 nothing a trusted caller legitimately does is newly refused.

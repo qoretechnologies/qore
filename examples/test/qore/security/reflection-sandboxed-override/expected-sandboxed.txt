@@ -1,0 +1,128 @@
+own-function: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+own-options: direct: no-external-info: True; reflection: no-external-info: True
+b-function: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+b-function-args: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+b-function-variant: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+b-options: direct: no-external-info: True; reflection: no-external-info: True
+b-static: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+b-static-args: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+b-new-object: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+b-new-object-args: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+b-call-constructor: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+b-constructor-method: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+b-via-helper-code: direct: uid integer; reflection: uid integer
+b-normal: direct: uid integer; reflection: REFLECTION-ACCESS-ERROR
+function: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+function-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+function-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+function-variant-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+static: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+static-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+static-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+static-variant-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+new-object: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+new-object-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+call-constructor: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+constructor-method: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+constructor-method-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+constructor-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+constructor-variant-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+member-default: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+normal: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+normal-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+normal-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+normal-variant-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+copy: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+copy-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
+destructor: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: SANDBOX-OBJECT-ACCESS-ERROR
+destructor-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: SANDBOX-OBJECT-ACCESS-ERROR
+typed-hash-cast: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: REFLECTION-ACCESS-ERROR
+typed-hash-cast-overrides: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: REFLECTION-ACCESS-ERROR
+typed-hash-cast-values: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: REFLECTION-ACCESS-ERROR
+typed-hash-cast-values-overrides: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: REFLECTION-ACCESS-ERROR
+thread-own-function: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+thread-own-options: direct: no-external-info: True; reflection: no-external-info: True
+thread-b-function: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+thread-b-function-args: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+thread-b-function-variant: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+thread-b-options: direct: no-external-info: True; reflection: no-external-info: True
+thread-b-static: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+thread-b-static-args: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+thread-b-new-object: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+thread-b-new-object-args: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+thread-b-call-constructor: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+thread-b-constructor-method: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+thread-b-via-helper-code: direct: uid integer; reflection: uid integer
+thread-b-normal: direct: uid integer; reflection: REFLECTION-ACCESS-ERROR
+thread-function: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-function-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-function-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-function-variant-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-static: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-static-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-static-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-static-variant-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-new-object: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-new-object-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-call-constructor: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-constructor-method: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-constructor-method-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-constructor-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-constructor-variant-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-member-default: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-normal: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-normal-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-normal-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-normal-variant-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-copy: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-copy-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+thread-destructor: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: SANDBOX-OBJECT-ACCESS-ERROR
+thread-destructor-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: SANDBOX-OBJECT-ACCESS-ERROR
+thread-typed-hash-cast: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: REFLECTION-ACCESS-ERROR
+thread-typed-hash-cast-overrides: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: REFLECTION-ACCESS-ERROR
+thread-typed-hash-cast-values: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: REFLECTION-ACCESS-ERROR
+thread-typed-hash-cast-values-overrides: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: REFLECTION-ACCESS-ERROR
+module-timer-own-function: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+module-timer-own-options: direct: no-external-info: True; reflection: no-external-info: True
+module-timer-b-function: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+module-timer-b-function-args: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+module-timer-b-function-variant: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+module-timer-b-options: direct: no-external-info: True; reflection: no-external-info: True
+module-timer-b-static: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+module-timer-b-static-args: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+module-timer-b-new-object: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+module-timer-b-new-object-args: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+module-timer-b-call-constructor: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+module-timer-b-constructor-method: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
+module-timer-b-via-helper-code: direct: uid integer; reflection: uid integer
+module-timer-b-normal: direct: uid integer; reflection: REFLECTION-ACCESS-ERROR
+module-timer-function: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-function-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-function-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-function-variant-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-static: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-static-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-static-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-static-variant-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-new-object: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-new-object-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-call-constructor: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-constructor-method: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-constructor-method-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-constructor-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-constructor-variant-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-member-default: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-normal: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-normal-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-normal-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-normal-variant-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-copy: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-copy-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
+module-timer-destructor: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: SANDBOX-OBJECT-ACCESS-ERROR
+module-timer-destructor-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: SANDBOX-OBJECT-ACCESS-ERROR
+module-timer-typed-hash-cast: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: REFLECTION-ACCESS-ERROR
+module-timer-typed-hash-cast-overrides: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: REFLECTION-ACCESS-ERROR
+module-timer-typed-hash-cast-values: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: REFLECTION-ACCESS-ERROR
+module-timer-typed-hash-cast-values-overrides: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: REFLECTION-ACCESS-ERROR
+timer-helper-code: direct: restricted True; may-read False; INVALID-FUNCTION-ACCESS; b uid integer; reflection: restricted True; may-read False; INVALID-FUNCTION-ACCESS; b uid integer
+timer-reflection: restricted True; may-read False; INVALID-FUNCTION-ACCESS; b uid integer
