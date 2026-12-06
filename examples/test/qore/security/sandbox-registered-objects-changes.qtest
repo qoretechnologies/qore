@@ -1,0 +1,1954 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Logger
+%requires ../../TestInterpreter.qm
+
+%exec-class SandboxRegisteredObjectChangesTest
+
+#! The changes of the objects that a process-wide registration accepted, by the kind of the change (qore#7882)
+/** A change that replaces or drops an object or code that a registered object holds detaches it, and is refused to
+    code that a sandbox governs unless the new value is a registered object; a registration of the host marks its
+    graph too; a registered object is not attached elsewhere if the registration check would refuse it; an update
+    scope of a host class is not the host's own change once governed code runs in it; a reference in a member of a
+    registered object leads out of it; host code that cannot mark what it adds changes nothing; what a refused
+    change would have added is not marked; and the member stores of compiled code follow the same rules.
+*/
+
+#! an object of the host
+class HostBox {
+    public {
+        *string data;
+    }
+}
+
+#! a host class whose members hold values that its caller gives it
+class HostHolder {
+    public {
+        auto v;
+        int n = 0;
+    }
+
+    setV(auto v) {
+        self.v = v;
+    }
+
+    setN(int n) {
+        self.n = n;
+    }
+}
+
+#! a host class with an update scope that runs code that its caller gives it
+class HostScoped {
+    public {
+        auto v;
+    }
+
+    #! an object of the class that trusted code creates is shared, so that its methods can open update scopes
+    constructor() {
+        if (SandboxManager::createsSharedObjects()) {
+            SandboxManager::shareObject(self);
+        }
+    }
+
+    run(code c) {
+        SandboxManager::updateSharedObject(self, sub () { c(); });
+    }
+
+    setV(auto v) {
+        self.v = v;
+    }
+}
+
+#! a host class with a member that holds a reference
+class HostRefHolder {
+    public {
+        *reference<auto> r;
+    }
+}
+
+#! an appender of the host
+class HostAppender inherits LoggerAppenderWithLayout {
+    constructor() : LoggerAppenderWithLayout("q7882", new LoggerLayoutPattern("%m%n")) {
+    }
+
+    processEventImpl(int type, auto params) {
+    }
+}
+
+HostBox sub host_new() {
+    return new HostBox();
+}
+
+#! True once the destructor of a HostDtorFlag ran
+our bool host_dtor_flag;
+
+#! an object of the host whose destructor sets host_dtor_flag
+class HostDtorFlag {
+    destructor() {
+        host_dtor_flag = True;
+    }
+}
+
+HostDtorFlag sub host_dtor_obj() {
+    host_dtor_flag = False;
+    return new HostDtorFlag();
+}
+
+bool sub host_dtor_ran() {
+    return host_dtor_flag;
+}
+
+#! an object of the host with no declared members, whose members merges add
+class HostDyn {
+}
+
+HostDyn sub host_dyn() {
+    return new HostDyn();
+}
+
+#! a class of the host with a private:internal member x, which a merge in its methods writes
+class HostIntBase {
+    private:internal {
+        auto x;
+    }
+
+    setInternal(auto v) {
+        x = v;
+    }
+
+    auto getInternal() {
+        return x;
+    }
+
+    mergeIn(hash<auto> h) {
+        self += h;
+    }
+}
+
+#! a class of the host with a public member x of its own
+class HostInt inherits HostIntBase {
+    public {
+        auto x;
+    }
+}
+
+HostInt sub host_int() {
+    return new HostInt();
+}
+
+HostHolder sub host_holder() {
+    return new HostHolder();
+}
+
+HostScoped sub host_scoped() {
+    return new HostScoped();
+}
+
+Queue sub host_queue() {
+    return new Queue();
+}
+
+LoggerAppenderQueue sub host_appender_queue() {
+    return new LoggerAppenderQueue();
+}
+
+LoggerAppender sub host_appender() {
+    return new HostAppender();
+}
+
+#! a logger with a file appender whose file is never opened
+Logger sub host_file_logger() {
+    Logger l("q7882-file");
+    l.addAppender(new LoggerAppenderFile(new LoggerLayoutPattern("%m%n"), "/dev/null"));
+    return l;
+}
+
+#! a lazy value whose host builder builds an object of the host when it is first read
+LazySharedValue sub host_lazy() {
+    return new LazySharedValue(HostBox sub () { return new HostBox(); });
+}
+
+auto sub host_registry_get(string key) {
+    return get_app_registry(key);
+}
+
+#! the host stores a value in a registered holder for its caller
+sub host_set_v(string key, auto v) {
+    HostHolder h = get_app_registry(key);
+    h.v = v;
+}
+
+#! a global variable whose merges the tests make
+our HostHolder merge_global;
+
+#! the contents hook of a debug build: code that the marking walk runs with each object that it marked, before it reads
+#! what the object holds
+sub host_set_contents_hook(*code c) {
+%ifdef QoreDebug
+    call_function("dbg_registration_contents_hook", c);
+%else
+    throw "DEBUG-BUILTIN-ERROR", "dbg_registration_contents_hook() is only available in debug builds";
+%endif
+}
+
+#! the registration hook of a debug build: code that runs between the walk of a registration and its mark
+sub host_set_mark_hook(*code c) {
+%ifdef QoreDebug
+    call_function("dbg_registration_mark_hook", c);
+%else
+    throw "DEBUG-BUILTIN-ERROR", "dbg_registration_mark_hook() is only available in debug builds";
+%endif
+}
+
+#! the code that the registration checks of the thread run with each object whose members they have read (debug
+#! builds)
+sub host_set_check_hook(*code c) {
+%ifdef QoreDebug
+    call_function("dbg_registration_check_hook", c);
+%else
+    throw "DEBUG-BUILTIN-ERROR", "dbg_registration_check_hook() is only available in debug builds";
+%endif
+}
+
+#! the code that the next governed registration check of the thread runs after its second walk (debug builds)
+sub host_set_second_walk_hook(*code c) {
+%ifdef QoreDebug
+    call_function("dbg_registration_second_walk_hook", c);
+%else
+    throw "DEBUG-BUILTIN-ERROR", "dbg_registration_second_walk_hook() is only available in debug builds";
+%endif
+}
+
+class SandboxRegisteredObjectChangesTest inherits QUnit::Test {
+    private {
+        #! the keys of the application registry that the test set
+        hash<string, bool> reg_keys;
+    }
+
+    public {
+        const TenantSource = "
+class TBox {}
+
+our hash<auto> kept;
+
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+auto sub detached(code c) {
+    return SandboxManager::callDetached(c);
+}
+
+string sub register(string key, string func) {
+    return run(sub () {
+        kept{key} = detached(sub () { return call_function(func); });
+        set_app_registry(key, kept{key});
+        return 'registered';
+    });
+}
+
+#! keeps a value of the host's registry, which the host registered
+string sub keep(string key) {
+    return run(sub () { kept{key} = host_registry_get(key); return 'kept'; });
+}
+
+string sub assign(string key, auto v) {
+    return run(sub () { kept{key}.v = v; return 'changed'; });
+}
+
+string sub assign_registered(string key, string other) {
+    return run(sub () { kept{key}.v = get_app_registry(other); return 'changed'; });
+}
+
+string sub assign_nothing(string key) {
+    return run(sub () { kept{key}.v = NOTHING; return 'changed'; });
+}
+
+string sub assign_own_object(string key) {
+    return run(sub () { kept{key}.v = new TBox(); return 'changed'; });
+}
+
+string sub assign_element(string key, string k, auto v) {
+    return run(sub () { kept{key}.v{k} = v; return 'changed'; });
+}
+
+string sub hash_minus(string key, string k) {
+    return run(sub () { kept{key}.v -= k; return 'changed'; });
+}
+
+string sub list_splice(string key, int offset, int len) {
+    return run(sub () { splice kept{key}.v, offset, len; return 'changed'; });
+}
+
+string sub list_extract(string key, int offset, int len) {
+    return run(sub () { extract kept{key}.v, offset, len; return 'changed'; });
+}
+
+string sub method_set(string key, auto v) {
+    return run(sub () { kept{key}.setV(v); return 'changed'; });
+}
+
+string sub method_set_own_object(string key) {
+    return run(sub () { kept{key}.setV(new TBox()); return 'changed'; });
+}
+
+#! a host object created by the tenant, with its provenance
+string sub create_holder(string key) {
+    return run(sub () { kept{key} = new HostHolder(); return 'created'; });
+}
+
+#! attaches the value of one registered holder to another
+#! the tenant attaches the object that it kept under \a other to the object that it kept under \a key
+string sub assign_kept(string key, string other) {
+    return run(sub () { kept{key}.v = kept{other}; return 'changed'; });
+}
+
+#! runs \a c, and returns the error and its description if it raises one
+string sub run_desc(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err + ': ' + ex.desc;
+    }
+}
+
+#! the tenant merges the object that member v holds into member n, and 1 into v
+string sub merge_partial(string key) {
+    return run_desc(sub () { auto x = kept{key}.v; kept{key} += {'v': 1, 'n': x}; return 'changed'; });
+}
+
+#! the tenant moves the object that member v holds to member w
+string sub merge_move(string key) {
+    return run_desc(sub () { auto x = kept{key}.v; kept{key} += {'v': 1, 'w': x}; return 'changed'; });
+}
+
+#! the tenant writes element 0 of the list that member w refers to weakly
+string sub weak_elem(string key) {
+    return run_desc(sub () { kept{key}.w[0] = 1; return 'changed'; });
+}
+
+#! the tenant pushes a value to the list that member w refers to weakly
+string sub weak_push(string key) {
+    return run_desc(sub () { push kept{key}.w, 3; return 'changed'; });
+}
+
+#! the tenant deletes element 0 of the list that member w refers to weakly
+string sub weak_delete(string key) {
+    return run_desc(sub () { delete kept{key}.w[0]; return 'changed'; });
+}
+
+#! the tenant extracts element 0 of the list that member w refers to weakly
+string sub weak_extract(string key) {
+    return run_desc(sub () { extract kept{key}.w, 0, 1; return 'changed'; });
+}
+
+#! a change through the reference \a r
+sub weak_set_ref(reference<auto> r) {
+    r = 1;
+}
+
+#! the tenant makes the change \a op through the weak list reference in member w, the weak hash reference in member
+#! hw, or the weak references in the hash in member nest
+string sub weak_op(string key, string op) {
+    return run_desc(sub () {
+        auto o = kept{key};
+        switch (op) {
+            case 'ref-param': weak_set_ref(\\o.w[0]); break;
+            case 'ref-var': { reference<auto> r = \\o.w[0]; r = 1; break; }
+            case 'nested-list': o.nest.x[0] = 1; break;
+            case 'nested-hash': o.nest.y.a = 1; break;
+            case 'elem': o.w[0] = 1; break;
+            case 'push': push o.w, 3; break;
+            case 'unshift': unshift o.w, 0; break;
+            case 'splice': splice o.w, 0, 1; break;
+            case 'extract': extract o.w, 0, 1; break;
+            case 'plus-equals': o.w += 5; break;
+            case 'increment': o.w[2]++; break;
+            case 'chomp': chomp o.w; break;
+            case 'trim': trim o.w; break;
+            case 'pop': pop o.w; break;
+            case 'shift': shift o.w; break;
+            case 'hash-key': o.hw.a = 1; break;
+            case 'hash-plus-equals': o.hw += {'z': 1}; break;
+            case 'hash-minus-equals': o.hw -= 'a'; break;
+            case 'hash-increment': o.hw.n++; break;
+            case 'hash-chomp': chomp o.hw; break;
+            case 'hash-trim': trim o.hw; break;
+            case 'hash-remove': remove o.hw.a; break;
+            case 'delete': delete o.w[0]; break;
+        }
+        return 'changed';
+    });
+}
+
+#! the tenant writes key a of the hash that member hw refers to weakly
+string sub weak_hash(string key) {
+    return run_desc(sub () { kept{key}.hw.a = 1; return 'changed'; });
+}
+
+#! the tenant merges the values that the members m0 .. m<n - 1> hold already
+string sub remerge(string key, int n) {
+    return run_desc(sub () { hash h; map h{'m' + $1} = kept{key}{'m' + $1}, xrange(n); kept{key} += h; return 'changed'; });
+}
+
+#! the tenant merges a hash into the object that it kept; returns the error and its description if refused
+string sub merge_into_desc(string key, hash<auto> h) {
+    return run_desc(sub () { kept{key} += h; return 'changed'; });
+}
+
+#! the tenant calls the merge method of the object that it kept
+string sub merge_in(string key, hash<auto> h) {
+    return run_desc(sub () { kept{key}.mergeIn(h); return 'changed'; });
+}
+
+#! the tenant merges a hash into the object that it kept
+string sub merge_into(string key, hash<auto> h) {
+    return run(sub () { kept{key} += h; return 'changed'; });
+}
+
+string sub move_value(string from, string to) {
+    return run(sub () { kept{to}.v = kept{from}.v; return 'changed'; });
+}
+
+#! runs code in the update scope of a registered object of a host class that sets its member through its method
+string sub scoped_set(string key) {
+    return run(sub () {
+        kept{key}.run(sub () { kept{key}.setV(new TBox()); });
+        return 'changed';
+    });
+}
+
+string sub write_through_reference(string key) {
+    return run(sub () { kept{key}.r = 7; return 'changed'; });
+}
+
+#! a registration whose value the tenant changes between the walk and the mark (with the hook of a debug build)
+#! the tenant attaches a detached object to the value after the first walk read it, and changes that object after the
+#! second walk read it
+string sub register_attached_late(string key) {
+    return run(sub () {
+        HostHolder w = detached(sub () { return host_holder(); });
+        HostHolder x = detached(sub () { return host_holder(); });
+        kept{key} = w;
+        kept{key + '-x'} = x;
+        host_set_mark_hook(sub () { w.v = x; });
+        host_set_second_walk_hook(sub () { x.v = new TBox(); });
+        on_exit {
+            host_set_mark_hook();
+            host_set_second_walk_hook();
+        }
+        set_app_registry(key, w);
+        return 'registered';
+    });
+}
+
+#! the tenant attaches a new detached object to the newest object of the value after each walk of the registration:
+#! returns the error and its description
+string sub register_growing(string key) {
+    HostHolder w = detached(sub () { return host_holder(); });
+    HostHolder x = detached(sub () { return host_holder(); });
+    kept{key} = w;
+    HostHolder tail = x;
+    host_set_mark_hook(sub () { w.v = x; });
+    host_set_second_walk_hook(sub () {
+        HostHolder o = detached(sub () { return host_holder(); });
+        tail.v = o;
+        tail = o;
+    });
+    on_exit {
+        host_set_mark_hook();
+        host_set_second_walk_hook();
+    }
+    try {
+        set_app_registry(key, w);
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
+#! the tenant publishes a lazy value of detached objects (w -> (a, c, b)); while the check of the published value
+#! reads it, the tenant replaces the hash that a holds once the check has read it (the check's copy is then its last
+#! reference), and stores a new hash with its own object in b, which the check reads after
+string sub lazy_replaced_value() {
+    TBox t();
+    HostHolder a = detached(sub () { return host_holder(); });
+    HostHolder b = detached(sub () { return host_holder(); });
+    HostHolder c = detached(sub () { return host_holder(); });
+    HostHolder w = detached(sub () { return host_holder(); });
+    a.v = detached(sub () { return host_dtor_obj(); });
+    w.v = (a, c, b);
+    LazySharedValue lv(auto sub () { return w; });
+    bool dtor_at_c;
+    host_set_check_hook(sub (object o) {
+        if (o == a) {
+            a.v = 2;
+        } else if (o == c) {
+            dtor_at_c = host_dtor_ran();
+            b.v = {'t': t};
+        }
+    });
+    on_exit host_set_check_hook();
+    string rv;
+    try {
+        auto r = lv.get();
+        rv = sprintf('published: %s', r.v[2].v.t.className());
+    } catch (hash<ExceptionInfo> ex) {
+        rv = ex.err;
+    }
+    return sprintf('%s; destroyed when the check read c: %y; destroyed after: %y', rv, dtor_at_c, host_dtor_ran());
+}
+
+#! the tenant registers a value
+string sub register_value(string key, auto v) {
+    return run(sub () { set_app_registry(key, v); return 'registered'; });
+}
+
+string sub register_changed_before_mark(string key) {
+    return run(sub () {
+        kept{key} = detached(sub () { return host_holder(); });
+        host_set_mark_hook(sub () { kept{key}.v = new TBox(); });
+        on_exit host_set_mark_hook();
+        set_app_registry(key, kept{key});
+        return 'registered';
+    });
+}
+
+# ---- the File, Logger, LazySharedValue and Queue mutators
+string sub file_call(string key, string m) {
+    return run(sub () {
+        File f = kept{key}.getAppenders()[0].getFile();
+        switch (m) {
+            case 'redirect': f.redirect(new File()); break;
+            case 'event-queue': f.setEventQueue(new Queue()); break;
+            case 'open': f.open('/dev/null'); break;
+            case 'open2': f.open2('/dev/null'); break;
+            case 'open-unnamed': f.openUnnamed('/tmp'); break;
+            case 'set-pos': f.setPos(0); break;
+            case 'charset': f.setCharset('UTF-8'); break;
+            default: throw 'UNKNOWN', m;
+        }
+        return 'changed';
+    });
+}
+
+string sub appender_file_markers(string key) {
+    return run(sub () { kept{key}.getAppenders()[0].setLifecycleMarkers(True); return 'changed'; });
+}
+
+string sub lazy_get(string key) {
+    return run(sub () { return kept{key}.get().className(); });
+}
+
+string sub appender_queue_push(string key, string app_key) {
+    return run(sub () { return kept{key}.push(host_registry_get(app_key), LoggerAppender::EVENT_LOG, 'data'); });
+}
+
+string sub appender_queue_push_unregistered(string key) {
+    return run(sub () {
+        return kept{key}.push(detached(sub () { return host_appender(); }), LoggerAppender::EVENT_LOG, 'data');
+    });
+}
+
+string sub queue_call(string key, string m) {
+    return run(sub () {
+        Queue q = host_registry_get(key);
+        switch (m) {
+            case 'insert': q.insert(1); break;
+            case 'set-error': q.setError('Q7882', 'closed'); break;
+            case 'clear-error': q.clearError(); break;
+            default: throw 'UNKNOWN', m;
+        }
+        return 'changed';
+    });
+}
+
+# ---- a tenant whose code changes a registered object concurrently with its registration
+string sub spam(string key, int n) {
+    int done = 0;
+    for (int i = 0; i < n; ++i) {
+        try {
+            kept{key}.v = new TBox();
+            ++done;
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+    return sprintf('%d', done);
+}
+
+string sub register_kept(string key) {
+    return run(sub () { set_app_registry(key, kept{key}); return 'registered'; });
+}
+
+#! a chain of objects of the tenant whose last object it keeps under the key with '-g' added
+string sub make_chain(string key) {
+    return run(sub () {
+        HostHolder parent();
+        HostHolder child();
+        HostHolder grand();
+        child.v = grand;
+        parent.v = child;
+        kept{key} = parent;
+        kept{key + '-g'} = grand;
+        return 'made';
+    });
+}
+
+#! a tenant class with a large member before the member that leads to an object that the tenant keeps
+class TBig {
+    public {
+        auto big;
+        auto next;
+    }
+}
+
+#! a chain of n objects of the tenant whose last object it keeps under the key with '-tail' added
+HostHolder sub make_long_chain(string key, int n) {
+    HostHolder head();
+    HostHolder cur = head;
+    for (int i = 0; i < n; ++i) {
+        HostHolder next();
+        cur.v = next;
+        cur = next;
+    }
+    kept{key + '-tail'} = cur;
+    return head;
+}
+
+#! an object of the tenant with a member of more than a million values before the member that leads to an object that
+#! the tenant keeps under the key with '-tail' added
+TBig sub make_big(string key) {
+    TBig b();
+    b.big = range(0, 1000000);
+    b.next = new HostHolder();
+    kept{key + '-tail'} = b.next;
+    return b;
+}
+
+string sub set_n(string key, int n) {
+    return run(sub () { kept{key}.n = n; return 'changed'; });
+}
+
+string sub make_kept(string key) {
+    return run(sub () { kept{key} = detached(sub () { return host_holder(); }); return 'made'; });
+}
+";
+
+        #! the top-level code of a tenant that stores members of a registered holder (direct scalar stores and the
+        #! stores of a method of the holder's class); run with the execution mode of the test, also with JIT
+        const TopLevelSource = "
+HostHolder h = host_registry_get(KEY);
+string scalar;
+try {
+    h.n = 5;
+    scalar = 'stored';
+} catch (hash<ExceptionInfo> ex) {
+    scalar = ex.err;
+}
+string method;
+try {
+    h.setN(6);
+    method = 'stored';
+} catch (hash<ExceptionInfo> ex) {
+    method = ex.err;
+}
+string object;
+try {
+    h.v = new HostBox();
+    object = 'stored';
+} catch (hash<ExceptionInfo> ex) {
+    object = ex.err;
+}
+result = (scalar, method, object);
+";
+
+        #! a module of the host that qcc compiles: member stores of compiled code
+        const CompiledModuleSource = "%modern
+module %s {
+    version = \"1.0\";
+    desc = \"compiled member stores\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace %s {
+    public class CompiledHolder {
+        public {
+            int n = 0;
+            auto v;
+        }
+
+        setN(int n) {
+            self.n = n;
+        }
+
+        setV(auto v) {
+            self.v = v;
+        }
+    }
+
+    public sub store_n(CompiledHolder h, int n) {
+        h.n = n;
+    }
+
+    public sub store_v(CompiledHolder h, auto v) {
+        h.v = v;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredObjectChangesTest", "1.0", \ARGV) {
+        addTestCase("a change that drops an object is an attach", \detachTest());
+        addTestCase("a change inside a container member", \containerTest());
+        addTestCase("a registration of the host marks its graph", \hostRegistrationTest());
+        addTestCase("a registered object is attached only if it is detached", \attachProvenanceTest());
+        addTestCase("an update scope that runs governed code", \updateScopeTest());
+        addTestCase("a reference in a member of a registered object", \referenceTest());
+        addTestCase("a change between the walk and the mark of a registration", \markRaceTest());
+        addTestCase("an object attached between the walks of a registration", \lateAttachTest());
+        addTestCase("a value that keeps changing while a registration checks it", \keepsChangingTest());
+        addTestCase("a value replaced while the registration check reads its object", \replacedValueTest());
+        addTestCase("the check of a registration is linear in the objects", \linearCheckTest());
+        addTestCase("a governed change of a member whose value shares its lists", \sharedListsChangeTest());
+        addTestCase("a governed merge is bounded in one check", \mergeBudgetTest());
+        addTestCase("a governed merge is checked once and stops at a checkpoint", \mergeLimitTest());
+        addTestCase("a governed merge that fails partway drops no object", \partialMergeTest());
+        addTestCase("a governed write through a weak container reference of a member", \weakContainerWriteTest());
+        addTestCase("governed in-place changes through a weak container reference of a member",
+            \weakContainerOpsTest());
+        addTestCase("weak container write: ref-param", \weakOpCase(), "ref-param");
+        addTestCase("weak container write: ref-var", \weakOpCase(), "ref-var");
+        addTestCase("weak container write: nested-list", \weakOpCase(), "nested-list");
+        addTestCase("weak container write: nested-hash", \weakOpCase(), "nested-hash");
+        addTestCase("weak container write: elem", \weakOpCase(), "elem");
+        addTestCase("weak container write: push", \weakOpCase(), "push");
+        addTestCase("weak container write: unshift", \weakOpCase(), "unshift");
+        addTestCase("weak container write: splice", \weakOpCase(), "splice");
+        addTestCase("weak container write: extract", \weakOpCase(), "extract");
+        addTestCase("weak container write: plus-equals", \weakOpCase(), "plus-equals");
+        addTestCase("weak container write: increment", \weakOpCase(), "increment");
+        addTestCase("weak container write: chomp", \weakOpCase(), "chomp");
+        addTestCase("weak container write: trim", \weakOpCase(), "trim");
+        addTestCase("weak container write: pop", \weakOpCase(), "pop");
+        addTestCase("weak container write: shift", \weakOpCase(), "shift");
+        addTestCase("weak container write: hash-key", \weakOpCase(), "hash-key");
+        addTestCase("weak container write: hash-plus-equals", \weakOpCase(), "hash-plus-equals");
+        addTestCase("weak container write: hash-minus-equals", \weakOpCase(), "hash-minus-equals");
+        addTestCase("weak container write: hash-increment", \weakOpCase(), "hash-increment");
+        addTestCase("weak container write: hash-chomp", \weakOpCase(), "hash-chomp");
+        addTestCase("weak container write: hash-trim", \weakOpCase(), "hash-trim");
+        addTestCase("weak container write (regression guard): hash-remove", \weakOpCase(), ("hash-remove", True));
+        addTestCase("weak container write (regression guard): delete", \weakOpCase(), ("delete", True));
+        addTestCase("a governed merge of members that share a list, and of a member near the bound",
+            \mergeSharedBoundTest());
+        addTestCase("the drop rule of a governed merge stops at a checkpoint", \mergeDropStopTest());
+        addTestCase("a governed merge of a private:internal member", \internalMergeTest());
+        addTestCase("a governed merge that moves an object between members", \mergeMoveTest());
+        addTestCase("a governed change that replaces a strong reference with a weak one", \weakSwapTest());
+        addTestCase("host code that cannot mark what it adds", \hostMarkFailureTest());
+        addTestCase("a refused change marks nothing", \overMarkTest());
+        addTestCase("host code attaches an object whose child another thread locks", \attachLockedChildTest());
+        addTestCase("governed code keeps an object that host code attaches", \attachKeptGrandchildTest());
+        addTestCase("host code merges into a registered object", \hostMergeTest());
+        addTestCase("host code attaches a chain deeper than the walk's former limit", \deepChainTest());
+        addTestCase("host code attaches an object with more values than the walk's former limit", \largeValueTest());
+        addTestCase("host code attaches a value that holds a reference", \referenceValueTest());
+        addTestCase("host code makes a change whose graph cannot be marked in full", \changeMadeTest());
+        addTestCase("governed code changes a value while host code attaches it", \attachWindowTest());
+        addTestCase("a merge that stores nothing marks nothing", \failedMergeTest());
+        addTestCase("a merge into an object registered meanwhile", \mergeRegisteredMeanwhileTest());
+        addTestCase("a governed merge whose member another thread changes before the merge", \governedMergeRaceTest());
+        addTestCase("the file of a registered appender", \fileTest());
+        addTestCase("the setters of a registered file appender", \appenderFileTest());
+        addTestCase("a lazy value built after the registration", \lazyTest());
+        addTestCase("the events of a registered appender queue", \appenderQueueTest());
+        addTestCase("the data changes of a registered queue", \queueTest());
+        addTestCase("governed code changes a value while it is registered", \concurrentTest());
+        addTestCase("the member stores of top-level code", \topLevelTest());
+        addTestCase("the member stores of compiled code", \compiledTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    private static SandboxManager manager(bool trusted) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        if (trusted) {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        return sm;
+    }
+
+    private static Program tenant(bool trusted = True, *int wall_time_ms) {
+        Program p(PO_NEW_STYLE);
+        foreach string f in (("host_new", "host_holder", "host_scoped", "host_queue", "host_appender_queue",
+                "host_appender", "host_file_logger", "host_lazy", "host_registry_get", "host_set_v",
+                "host_set_mark_hook", "host_set_second_walk_hook", "host_set_check_hook", "host_dtor_obj",
+                "host_dtor_ran", "host_dyn", "host_int")) {
+            p.importFunction(f);
+        }
+        p.importClass("HostHolder");
+        SandboxManager sm = manager(trusted);
+        if (wall_time_ms) {
+            sm.setWallTimeLimit(wall_time_ms);
+        }
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    private string key(string name) {
+        string k = sprintf("q7882c-%s-%d", name, getpid());
+        reg_keys{k} = True;
+        return k;
+    }
+
+    #! registers a value of \a func in the trusted tenant \a p under \a k
+    private registerIn(Program p, string k, string func) {
+        assertEq("\"registered\"", p.callFunction("register", k, func), k);
+        assertTrue(SandboxManager::isRegisteredObject(get_app_registry(k)), k + ": marked");
+    }
+
+    detachTest() {
+        Program p = tenant();
+        string k = key("detach");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        string b1 = key("detach-b1");
+        registerIn(p, b1, "host_new");
+        string b2 = key("detach-b2");
+        registerIn(p, b2, "host_new");
+
+        # plain -> plain: a data change
+        assertEq("\"changed\"", p.callFunction("assign", k, 1));
+        assertEq(1, h.v);
+        # plain -> registered object: allowed
+        assertEq("\"changed\"", p.callFunction("assign_registered", k, b1));
+        assertEq(get_app_registry(b1), h.v);
+        # object -> plain, object -> NOTHING: the object is detached; refused
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign", k, 2), "object -> plain");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_nothing", k), "object -> NOTHING");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("method_set", k, 3), "object -> plain (method)");
+        assertEq(get_app_registry(b1), h.v);
+        # object -> another registered object: the new value is registered; allowed
+        assertEq("\"changed\"", p.callFunction("assign_registered", k, b2));
+        assertEq(get_app_registry(b2), h.v);
+        # object -> an object that is not registered: refused
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_own_object", k));
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("method_set_own_object", k));
+        assertEq(get_app_registry(b2), h.v);
+        # a closure that the member holds is code: replacing it is refused too
+        h.v = sub () {};
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign", k, "data"), "code -> plain");
+        assertEq("closure", h.v.type());
+    }
+
+    containerTest() {
+        Program p = tenant();
+        string k = key("container");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        HostBox b();
+        # the host stores an object in a container member; it is marked
+        h.v = {"a": b, "b": 1};
+        assertTrue(SandboxManager::isRegisteredObject(b));
+
+        # a change that keeps the object
+        assertEq("\"changed\"", p.callFunction("assign_element", k, "b", 2));
+        assertEq(2, h.v.b);
+        # changes that drop it: refused
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_element", k, "a", 1), "element");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("hash_minus", k, "a"), "-=");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign", k, {}), "empty hash");
+        assertEq(b, h.v.a);
+
+        h.v = (1, b, 2);
+        # extract and splice of plain elements keep the object; of the object, drop it
+        assertEq("\"changed\"", p.callFunction("list_extract", k, 2, 1));
+        assertEq((1, b), h.v);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("list_splice", k, 1, 1), "splice");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("list_extract", k, 0, 2), "extract");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign", k, ()), "empty list");
+        assertEq((1, b), h.v);
+    }
+
+    hostRegistrationTest() {
+        Program p = tenant();
+        string k = key("host-reg");
+        # the tenant creates the object (it records the tenant's sandbox), and the host registers it
+        assertEq("\"created\"", p.callFunction("create_holder", k));
+        HostHolder h = p.getGlobalVariable("kept"){k};
+        set_app_registry(k, h);
+        assertTrue(SandboxManager::isRegisteredObject(h), "marked by the host's registration");
+        # the tenant's kept reference: data is value-checked, an attach is refused
+        assertEq("\"changed\"", p.callFunction("assign", k, "data"));
+        assertEq("data", h.v);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_own_object", k));
+        assertEq("data", h.v);
+        # what the host's registration holds is marked with it
+        string k2 = key("host-reg-graph");
+        HostHolder h2();
+        HostBox b();
+        h2.v = b;
+        set_app_registry(k2, h2);
+        assertTrue(SandboxManager::isRegisteredObject(b), "the graph of the host's registration");
+    }
+
+    attachProvenanceTest() {
+        Program p = tenant();
+        string from = key("prov-from");
+        registerIn(p, from, "host_holder");
+        string to = key("prov-to");
+        registerIn(p, to, "host_holder");
+        # the host stores an object that the tenant created (with the tenant's provenance) in a registered holder: it
+        # is marked as part of the host's graph
+        assertEq("\"created\"", p.callFunction("create_holder", "prov-obj"));
+        HostHolder governed = p.getGlobalVariable("kept"){"prov-obj"};
+        host_set_v(from, governed);
+        assertTrue(SandboxManager::isRegisteredObject(governed));
+        # the tenant cannot attach it to another registered object because it is registered
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("move_value", from, to));
+        assertNothing(cast<HostHolder>(get_app_registry(to)).v);
+    }
+
+    updateScopeTest() {
+        Program p = tenant();
+        string k = key("scope");
+        registerIn(p, k, "host_scoped");
+        HostScoped s = get_app_registry(k);
+        # the tenant's code runs in the update scope that the host class opens, and calls a method of the class that
+        # stores the tenant's object: the change is the tenant's, not the scope's
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("scoped_set", k));
+        assertNothing(s.v);
+        # the host's own change in the scope is allowed
+        s.run(sub () { s.setV(new HostBox()); });
+        assertEq("HostBox", s.v.className());
+    }
+
+    referenceTest() {
+        Program p = tenant();
+        string k = key("reference");
+        HostRefHolder h();
+        int target = 1;
+        h.r = \target;
+        set_app_registry(k, h);
+        assertTrue(SandboxManager::isRegisteredObject(h));
+        assertEq("\"kept\"", p.callFunction("keep", k));
+        # the tenant cannot write through the reference that the member holds
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("write_through_reference", k));
+        assertEq(1, target);
+        # the host writes through it
+        h.r = 2;
+        assertEq(2, target);
+        set_app_registry(k, NOTHING);
+    }
+
+    markRaceTest() {
+%ifndef QoreDebug
+        testSkip("the registration hook is only available in debug builds");
+%endif
+        Program p = tenant();
+        string k = key("mark-race");
+        # the tenant attaches its own object after the walk read the value and before the mark: the second walk sees
+        # it, and the registration is refused
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("register_changed_before_mark", k));
+        assertNothing(get_app_registry(k));
+        # the objects stay marked (fails closed): the tenant's later attaches are checked
+        HostHolder h = p.getGlobalVariable("kept"){k};
+        assertTrue(SandboxManager::isRegisteredObject(h));
+        # with their contents still to be read: h holds the tenant's object, which is not marked
+        assertTrue(call_function("dbg_registered_pending", h), "pending");
+        assertFalse(SandboxManager::isRegisteredObject(h.v), "the tenant's object is not marked");
+        # the tenant's own change of h reads it on demand with the tests of a governed registration: the tenant's
+        # object is not marked, the change is refused, and h stays pending
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("set_n", k, 1));
+        assertEq(0, h.n);
+        assertTrue(call_function("dbg_registered_pending", h), "still pending");
+        assertFalse(SandboxManager::isRegisteredObject(h.v), "the tenant's object is still not marked");
+        # the tenant cannot attach h to another registered object, as what it holds is not marked
+        string k2 = key("mark-race-other");
+        registerIn(p, k2, "host_holder");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_kept", k2, k));
+        assertNothing(cast<HostHolder>(get_app_registry(k2)).v);
+        # a host store that reaches h reads it, and marks the tenant's object that it holds
+        HostHolder r();
+        set_app_registry(key("mark-race-host"), r);
+        r.v = h;
+        assertTrue(SandboxManager::isRegisteredObject(h.v), "the tenant's object is marked");
+        assertFalse(call_function("dbg_registered_pending", h), "done");
+        # the tenant's later attaches to h are checked
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_own_object", k));
+    }
+
+    lateAttachTest() {
+%ifndef QoreDebug
+        testSkip("the registration hooks are only available in debug builds");
+%endif
+        Program p = tenant();
+        string k = key("late-attach");
+        # an object that the tenant attaches after the first walk read the value, and that it changes after the second
+        # walk read it: it was not marked when the second walk read it, so it is marked and the value walked again,
+        # which sees the change, and the registration is refused
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("register_attached_late", k));
+        assertNothing(get_app_registry(k));
+        HostHolder w = p.getGlobalVariable("kept"){k};
+        HostHolder x = p.getGlobalVariable("kept"){k + "-x"};
+        assertTrue(w.v == x);
+        assertEq("TBox", x.v.className());
+        assertTrue(call_function("dbg_registered_pending", w), "w pending");
+        assertTrue(call_function("dbg_registered_pending", x), "x pending");
+        assertFalse(SandboxManager::isRegisteredObject(x.v), "the tenant's object is not marked");
+        # the tenant cannot attach w or x to another registered object
+        string k2 = key("late-attach-other");
+        registerIn(p, k2, "host_holder");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_kept", k2, k));
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_kept", k2, k + "-x"));
+        assertNothing(cast<HostHolder>(get_app_registry(k2)).v);
+    }
+
+    replacedValueTest() {
+%ifndef QoreDebug
+        testSkip("the registration hooks are only available in debug builds");
+%endif
+        Program p = tenant();
+        # the check keeps its copy of each value that it read until it ends: the value that the tenant replaced is not
+        # released (destroyed) while the check runs, so no address that the check visited can be reused for a value
+        # stored meanwhile; the new hash with the tenant's object is checked and refused
+        assertEq("SHARED-INIT-ERROR; destroyed when the check read c: False; destroyed after: True",
+            p.callFunction("lazy_replaced_value"));
+    }
+
+    #! the shortest CPU time of the calling thread, in microseconds, of three governed registrations of \a n new
+    #! one-member objects
+    /** CPU time, not wall time: the check runs in the calling thread, whose CPU time does not grow when other
+        processes compete for the CPUs (tests run in parallel); the wall time does, by a different factor for each run
+    */
+    private float registrationTime(Program p, int n) {
+        *float rv;
+        for (int i = 0; i < 3; ++i) {
+            # new objects for each registration: each run marks them all, not only checks objects that an earlier run
+            # marked
+            list<HostHolder> l = map new HostHolder(), xrange(n);
+            int start = call_function("dbg_thread_cpu_time_ns");
+            assertEq("\"registered\"", p.callFunction("register_value", key("linear-check-" + n + "-" + i), l));
+            float d = (call_function("dbg_thread_cpu_time_ns") - start) / 1000.0;
+            if (!exists rv || d < rv) {
+                rv = d;
+            }
+        }
+        return rv;
+    }
+
+    linearCheckTest() {
+%ifndef QoreDebug
+        testSkip("the thread CPU clock is read with a debug hook, only available in debug builds");
+%endif
+        if (call_function("dbg_thread_cpu_time_ns") < 0) {
+            testSkip("this platform has no thread CPU clock");
+        }
+        Program p = tenant();
+        # the check of a registration visits each object once, at a constant cost: eight times the objects take about
+        # eight times as long (the ratio, not the time, is checked, so that a slow run, such as under valgrind, does not
+        # matter); a check whose cost grows with the square of the objects takes about sixty-four times as long
+        float small = registrationTime(p, 10000);
+        float large = registrationTime(p, 80000);
+        # linear: about 8; quadratic: about 64
+        assertLt(24.0, large / (small ?: 1.0), sprintf("the check is linear (%d us, %d us)", small, large));
+    }
+
+    mergeBudgetTest() {
+        Program p = tenant();
+        string k = key("merge-budget");
+        registerIn(p, k, "host_dyn");
+        object h = get_app_registry(k);
+        # a governed merge is checked in one check for all its values, bounded as the value of a registration is: 400
+        # members of 3,000 values each are too many together (one check for each member would pass each of them)
+        hash<auto> m = map {"m" + $1: map $1, xrange(3000)}, xrange(400);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("merge_into", k, m));
+        assertNothing(h.m0, "not merged");
+        # 400 members that share one list of 900,000 values: the list is checked once, and the merge is made
+        list<int> big = map $1, xrange(900000);
+        hash<auto> shared = map {"s" + $1: big}, xrange(400);
+        assertEq("\"changed\"", p.callFunction("merge_into", k, shared));
+        assertEq(900000, h.s399.size());
+    }
+
+    mergeLimitTest() {
+%ifndef QoreDebug
+        testSkip("the check hooks are only available in debug builds");
+%endif
+        Program p = tenant();
+        string k = key("merge-limit");
+        registerIn(p, k, "host_dyn");
+        object h = get_app_registry(k);
+        # one governed merge makes one check of its values
+        int count = call_function("dbg_registered_change_check_count");
+        assertEq("\"changed\"", p.callFunction("merge_into", k, {"a": 1, "b": (1, 2), "c": {"x": 1}}));
+        assertEq(count + 1, call_function("dbg_registered_change_check_count"), "one check");
+        # the check stops at the limits of the caller's sandbox and at a cancellation of its thread, at a checkpoint
+        # (every 4096 values), with their own error; the debug hook makes the next checkpoint stop it as a limit would:
+        # refused with the hook's error, which only the check raises, and not merged
+        hash<auto> m = map {"m" + $1: map $1, xrange(3000)}, xrange(300);
+        call_function("dbg_registered_change_check_stop");
+        assertEq("error: DEBUG-CHANGE-CHECK-STOP", p.callFunction("merge_into", k, m));
+        assertNothing(h.m0, "not merged");
+    }
+
+    mergeSharedBoundTest() {
+        Program p = tenant();
+        string k = key("merge-shared-bound");
+        registerIn(p, k, "host_dyn");
+        object h = get_app_registry(k);
+        # 300 members that share one list of 4,000 objects: merging the values that they hold already drops nothing
+        # (a member whose new value is its old value is unchanged), however many members share the list
+        # (an untyped list: a list with a complex type is copied when the tenant stores it in its untyped hash)
+        list l = map new HostBox(), xrange(4000);
+        map h{"m" + $1} = l, xrange(300);
+        assertEq("\"changed\"", p.callFunction("remerge", k, 300));
+        # a member whose value is just under the bound of a registration (900,000 values) can be changed: its old and
+        # its new value are bounded each as the value of a registration is
+        list big = map ($1 < 1000 ? new HostBox() : $1), xrange(900000);
+        h.big = big;
+        list nbig = big + (1,);
+        assertEq("\"changed\"", p.callFunction("merge_into_desc", k, {"big": nbig}));
+        assertEq(900001, h.big.size());
+    }
+
+    mergeDropStopTest() {
+%ifndef QoreDebug
+        testSkip("the check hooks are only available in debug builds");
+%endif
+        Program p = tenant();
+        string k = key("merge-drop-stop");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        list<HostBox> l = map new HostBox(), xrange(5000);
+        h.v = l;
+        # the new value has few values, the old value 5,000: the drop rule's collection of the old value reaches a
+        # checkpoint, which the debug hook stops as a limit would: refused with the hook's error, and not changed
+        call_function("dbg_registered_change_check_stop");
+        assertEq("error: DEBUG-CHANGE-CHECK-STOP", p.callFunction("merge_into", k, {"v": 1}));
+        assertEq(5000, h.v.size());
+        # without the hook, the change is refused as one that drops the objects
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("merge_into", k, {"v": 1}));
+    }
+
+    internalMergeTest() {
+        Program p = tenant();
+        string k = key("internal-merge");
+        registerIn(p, k, "host_int");
+        HostInt h = get_app_registry(k);
+        HostBox b();
+        h.setInternal(b);
+        # the public member of the same name holds a value too
+        h.x = 2;
+        # a merge in a method of the base class writes its private:internal member x, not the public x of the class:
+        # the old value checked is the internal member's, so dropping its object is refused
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: .*drops an object or code that the member held",
+            p.callFunction("merge_in", k, {"x": 1}));
+        assertTrue(h.getInternal() == b, "the internal member still holds the object");
+    }
+
+    #! a registered object whose members w and hw refer weakly to the list in v and the hash in hv, which hold \a b
+    private object weakSetup(Program p, string name, HostBox b) {
+        string k = key(name);
+        registerIn(p, k, "host_dyn");
+        object h = get_app_registry(k);
+        h.v = (b, 2);
+        h.w := h.v;
+        h.hv = {"a": b};
+        h.hw := h.hv;
+        return h;
+    }
+
+    weakContainerWriteTest() {
+        Program p = tenant();
+        # a governed write through a weak container reference that a member holds would change the target in place
+        # before the change is checked: refused before anything is written; each change on an object of its own
+        string re = "^error: SANDBOX-REGISTRATION-ERROR: .*a weak list or hash reference";
+        HostBox b();
+        object h = weakSetup(p, "weak-elem", b);
+        string rv = p.callFunction("weak_elem", key("weak-elem"));
+        assertTrue(h.v[0] == b, "element: the list still holds the object");
+        assertRegex(re, rv, "element");
+        # host code writes through the weak reference as before
+        h.w[1] = 5;
+        assertEq(5, h.v[1]);
+        h.hw.c = 3;
+        assertEq(3, h.hv.c);
+    }
+
+    #! a governed change through a weak container reference of a member, on an object of its own; \a guard: a case
+    #! that another rule refused before the fix too (a regression guard, not a fail-first case)
+    weakOpCase(string op, *bool guard) {
+        Program p = tenant();
+        HostBox b();
+        string name = "weak-op-" + op;
+        string k = key(name);
+        registerIn(p, k, "host_dyn");
+        object h = get_app_registry(k);
+        h.v = (b, " s \n", 2);
+        h.w := h.v;
+        h.hv = {"a": b, "s": " s \n", "n": 1};
+        h.hw := h.hv;
+        h.nest = {"x": NOTHING, "y": NOTHING};
+        h.nest.x := h.v;
+        h.nest.y := h.hv;
+        string rv = p.callFunction("weak_op", k, op);
+        # the containers are unchanged
+        assertEq(3, h.v.size(), op + ": the list's size");
+        assertTrue(h.v[0] == b, op + ": the list still holds the object");
+        assertEq(" s \n", h.v[1], op + ": the list's string");
+        assertEq(2, h.v[2], op + ": the list's number");
+        assertEq(3, h.hv.size(), op + ": the hash's size");
+        assertTrue(h.hv.a == b, op + ": the hash still holds the object");
+        assertEq(" s \n", h.hv.s, op + ": the hash's string");
+        assertEq(1, h.hv.n, op + ": the hash's number");
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", rv, op);
+        if (!guard) {
+            assertRegex("a weak list or hash reference|with a reference", rv, op + ": the refusal");
+        }
+    }
+
+    weakContainerOpsTest() {
+        Program p = tenant();
+        string re = "^error: SANDBOX-REGISTRATION-ERROR: .*a weak list or hash reference";
+        HostBox b();
+        object h = weakSetup(p, "weak-push", b);
+        string rv = p.callFunction("weak_push", key("weak-push"));
+        assertEq(2, h.v.size(), "push: nothing pushed");
+        assertRegex(re, rv, "push");
+        h = weakSetup(p, "weak-extract", b);
+        rv = p.callFunction("weak_extract", key("weak-extract"));
+        assertTrue(h.v[0] == b, "extract: the list still holds the object");
+        assertRegex(re, rv, "extract");
+        h = weakSetup(p, "weak-hash", b);
+        rv = p.callFunction("weak_hash", key("weak-hash"));
+        assertTrue(h.hv.a == b, "hash key: the hash still holds the object");
+        assertRegex(re, rv, "hash key");
+        # a delete is refused as a removal from a registered object, with nothing written
+        h = weakSetup(p, "weak-delete", b);
+        rv = p.callFunction("weak_delete", key("weak-delete"));
+        assertTrue(h.v[0] == b, "delete: the list still holds the object");
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", rv, "delete");
+    }
+
+    partialMergeTest() {
+        Program p = tenant();
+        string k = key("partial-merge");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        HostBox b();
+        h.v = b;
+        # the merge writes v first and then fails for n's type: v's object would be dropped by the member written; the
+        # drop rule compares each member with its own new value, and refuses it
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: .*drops an object or code that the member held",
+            p.callFunction("merge_partial", k));
+        assertTrue(h.v == b, "v still holds the object");
+        assertEq(0, h.n);
+    }
+
+    mergeMoveTest() {
+        Program p = tenant();
+        string k = key("merge-move");
+        registerIn(p, k, "host_dyn");
+        object h = get_app_registry(k);
+        HostBox b();
+        h.v = b;
+        # moving an object from one member to another drops it from the first member: refused
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: .*drops an object or code that the member held",
+            p.callFunction("merge_move", k));
+        assertTrue(h.v == b, "v still holds the object");
+        assertNothing(h.w);
+    }
+
+    weakSwapTest() {
+        # a tenant with weak references replaces the strong reference of a member to a registered object with a weak
+        # one: a weak reference does not hold the object, so the change drops it, and is refused
+        Program p(PO_NEW_STYLE | PO_ALLOW_WEAK_REFERENCES);
+        p.importFunction("host_holder");
+        p.setSandboxManager(manager(True));
+        p.parse("our hash<auto> kept;
+string sub register(string key) {
+    try {
+        kept{key} = SandboxManager::callDetached(sub () { return host_holder(); });
+        set_app_registry(key, kept{key});
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+string sub weak_swap(string key) {
+    try {
+        auto x = kept{key}.v;
+        kept{key}.v := x;
+        return 'changed';
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}", "weak-tenant");
+        string k = key("weak-swap");
+        assertEq("registered", p.callFunction("register", k));
+        HostHolder h = get_app_registry(k);
+        HostBox b();
+        h.v = b;
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("weak_swap", k));
+        remove b;
+        assertTrue(exists h.v, "the member still holds the object strongly");
+    }
+
+    sharedListsChangeTest() {
+        Program p = tenant();
+        string k = key("shared-lists-change");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        # a value of the host whose lists are shared: 2^40 paths through 40 lists; the tenant's change of the member
+        # compares what the old value held (nothing that it drops) visiting each list once
+        list<auto> v = (1,);
+        for (int i = 0; i < 40; ++i) {
+            v = (v, v);
+        }
+        h.v = v;
+        date start = now_us();
+        assertEq("\"changed\"", p.callFunction("assign", k, 1));
+        assertLt(45s, now_us() - start, "each list is visited once");
+        assertEq(1, h.v);
+    }
+
+    keepsChangingTest() {
+%ifndef QoreDebug
+        testSkip("the registration hooks are only available in debug builds");
+%endif
+        Program p = tenant();
+        string k = key("keeps-changing");
+        # each walk finds an object that the one before did not: after 8 more walks the registration is refused
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*kept changing while it was checked.*pending",
+            p.callFunction("register_growing", k));
+        assertNothing(get_app_registry(k));
+        HostHolder w = p.getGlobalVariable("kept"){k};
+        assertTrue(call_function("dbg_registered_pending", w), "w pending");
+        # the chain that the tenant attached: every object that a walk found is pending; the last one attached is not
+        # registered
+        int pending;
+        HostHolder o = w.v;
+        while (o.v) {
+            assertTrue(call_function("dbg_registered_pending", o));
+            ++pending;
+            o = o.v;
+        }
+        assertEq(9, pending, "one object for each walk after the first");
+        assertFalse(SandboxManager::isRegisteredObject(o), "the last object, which no walk found");
+    }
+
+    hostMarkFailureTest() {
+        Program p = tenant();
+        string k = key("host-mark-failure");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        # a value nested deeply: the walk before the store has no limit of depth, and marks the object at its bottom
+        list<auto> deep = (new HostBox(),);
+        for (int i = 0; i < 300; ++i) {
+            deep = (deep,);
+        }
+        h.v = deep;
+        {
+            auto bottom = h.v;
+            while (bottom.typeCode() == NT_LIST) {
+                bottom = bottom[0];
+            }
+            assertTrue(SandboxManager::isRegisteredObject(bottom), "the object at the bottom of the value stored");
+        }
+        h.v = NOTHING;
+        # a host registration marks the whole graph, with no limit of depth
+        string k2 = key("host-mark-failure-reg");
+        HostHolder h2();
+        h2.v = deep;
+        set_app_registry(k2, h2);
+        assertTrue(get_app_registry(k2) == h2);
+        auto inner = deep;
+        while (inner.typeCode() == NT_LIST) {
+            inner = inner[0];
+        }
+        assertTrue(SandboxManager::isRegisteredObject(inner), "the object at the bottom of the value is marked");
+    }
+
+    #! sets the integer of \a r, an lvalue reached through a reference, with the lock of its container held
+    private static setRef(reference<int> r, int v) {
+        r = v;
+    }
+
+    attachLockedChildTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the lvalue hold and the registration hook are only available in debug builds");
+        }
+        Program p = tenant();
+        string k = key("attach-locked");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        HostHolder parent();
+        HostHolder child();
+        HostBox grand();
+        child.v = grand;
+        parent.v = child;
+
+        # another thread holds the lock of the child: it is held while it assigns a member of the child through a
+        # reference
+        int hold_value = 7882001;
+        call_function("dbg_hold_reference_lvalue", hold_value);
+        Counter holder_done(1);
+        code holder = sub () {
+            on_exit holder_done.dec();
+            # a thread that was not held disarms the hold, which ends the wait for it below (runs before the count
+            # down above)
+            on_exit call_function("dbg_release_reference_lvalue_hold");
+            setRef(\child.n, hold_value);
+        };
+        background holder();
+        on_exit {
+            # the hold is disarmed and the held thread is let go in any state, also if an assertion fails or the
+            # thread reaches the hold only later
+            call_function("dbg_release_reference_lvalue_hold");
+            holder_done.waitForZero();
+        }
+        # no time limit: the wait ends when the thread is held or has ended without being held
+        assertTrue(call_function("dbg_wait_reference_lvalue_held", -1), "the child is locked");
+
+        # the host attaches the parent in a thread of its own; the contents hook runs with the child before its
+        # contents are read, with the lock that the held thread keeps (a build that refuses the change instead counts
+        # down here)
+        Counter child_reached(1);
+        Counter writer_done(1);
+        *hash<ExceptionInfo> err;
+        code writer = sub () {
+            on_exit writer_done.dec();
+            try {
+                host_set_contents_hook(sub (object o) {
+                    if (o == child && child_reached.getCount()) {
+                        child_reached.dec();
+                    }
+                });
+                on_exit host_set_contents_hook();
+                h.v = parent;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            if (child_reached.getCount()) {
+                child_reached.dec();
+            }
+        };
+        background writer();
+        child_reached.waitForZero();
+        assertNothing(err, "the change is not refused for the lock of another thread");
+        assertTrue(SandboxManager::isRegisteredObject(parent), "the parent is marked before the change is made");
+        assertTrue(SandboxManager::isRegisteredObject(child), "the child is marked before what it holds is read");
+        assertFalse(SandboxManager::isRegisteredObject(grand), "the grandchild is not reached yet");
+        # the walk waits for the lock of the child, which the held thread keeps, with the lock of the registered
+        # object released: the change is not made yet
+        assertEq(1, writer_done.getCount(), "the change waits for the lock of the child");
+        # (the value is not printed if the assertion fails: printing it would wait for the lock of the child)
+        assertFalse(h.v.typeCode() == NT_OBJECT, "the change is made once the whole value is marked");
+
+        call_function("dbg_continue_reference_lvalue", 10000);
+        holder_done.waitForZero();
+        writer_done.waitForZero();
+        assertNothing(err);
+        assertEq(hold_value, child.n);
+        assertTrue(h.v == parent, "the change was made");
+        assertTrue(SandboxManager::isRegisteredObject(child), "the child is marked");
+        assertTrue(SandboxManager::isRegisteredObject(grand), "the grandchild is marked once the walk is done");
+    }
+
+    attachKeptGrandchildTest() {
+        Program p = tenant();
+        string k = key("attach-kept");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        # the tenant creates a chain of objects and keeps its last object; the host attaches the chain
+        string c = key("attach-kept-chain");
+        assertEq("\"made\"", p.callFunction("make_chain", c));
+        HostHolder parent = p.getGlobalVariable("kept"){c};
+        h.v = parent;
+        assertTrue(SandboxManager::isRegisteredObject(p.getGlobalVariable("kept"){c + "-g"}), "the kept object");
+        # the next change of the kept object is checked: a data change passes, an attach of the tenant's object is
+        # refused
+        assertEq("\"changed\"", p.callFunction("assign", c + "-g", 1));
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_own_object", c + "-g"));
+        assertEq(1, p.getGlobalVariable("kept"){c + "-g"}.v);
+    }
+
+    hostMergeTest() {
+        Program p = tenant();
+        string k = key("host-merge");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        # a hash merged by the host: its objects, and what they hold, are marked
+        HostHolder child();
+        HostBox grand();
+        child.v = grand;
+        h += {"v": child};
+        assertTrue(h.v == child);
+        assertTrue(SandboxManager::isRegisteredObject(child), "hash merge: the object merged");
+        assertTrue(SandboxManager::isRegisteredObject(grand), "hash merge: what it holds");
+        # the members of another object merged by the host
+        HostHolder src();
+        HostHolder child2();
+        HostBox grand2();
+        child2.v = grand2;
+        src.v = child2;
+        h += src;
+        assertTrue(h.v == child2);
+        assertTrue(SandboxManager::isRegisteredObject(child2), "object merge: the object merged");
+        assertTrue(SandboxManager::isRegisteredObject(grand2), "object merge: what it holds");
+        assertFalse(SandboxManager::isRegisteredObject(src), "object merge: the source object is not merged");
+        # the merges that the lvalue makes after it has released its lock: a member, a global variable and a weak
+        # reference to the object
+        HostHolder outer();
+        outer.v = h;
+        HostHolder c3();
+        HostBox g3();
+        c3.v = g3;
+        outer.v += {"v": c3};
+        assertTrue(h.v == c3);
+        assertTrue(SandboxManager::isRegisteredObject(g3), "a merge into a member");
+        merge_global = h;
+        on_exit remove merge_global;
+        HostHolder c4();
+        HostBox g4();
+        c4.v = g4;
+        merge_global += {"v": c4};
+        assertTrue(h.v == c4);
+        assertTrue(SandboxManager::isRegisteredObject(g4), "a merge into a global variable");
+        HostHolder c5();
+        HostBox g5();
+        c5.v = g5;
+        call_function(sub () {
+            auto w := h;
+            w += {"v": c5};
+        });
+        assertTrue(h.v == c5);
+        assertTrue(SandboxManager::isRegisteredObject(g5), "a merge through a weak reference");
+    }
+
+    deepChainTest() {
+        Program p = tenant();
+        string k = key("deep-chain");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        string c = key("deep-chain-value");
+        HostHolder head = p.callFunction("make_long_chain", c, 300);
+        HostHolder tail = p.getGlobalVariable("kept"){c + "-tail"};
+        # the whole chain is marked before the store: the walk has no limit of depth
+        h.v = head;
+        assertTrue(h.v == head);
+        assertTrue(SandboxManager::isRegisteredObject(tail), "the last object");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_own_object", c + "-tail"));
+    }
+
+    largeValueTest() {
+        Program p = tenant();
+        string k = key("large-value");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        string c = key("large-value-value");
+        object big = p.callFunction("make_big", c);
+        # the object after a member of more than a million values is marked before the store: the walk has no limit of
+        # size
+        h.v = big;
+        assertTrue(h.v == big);
+        assertTrue(SandboxManager::isRegisteredObject(p.getGlobalVariable("kept"){c + "-tail"}), "the last object");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_own_object", c + "-tail"));
+    }
+
+    changeMadeTest() {
+%ifndef QoreDebug
+        testSkip("the contents hook is only available in debug builds");
+%endif
+        Program p = tenant();
+        string k = key("change-made");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        HostHolder parent();
+        HostHolder child();
+        parent.v = child;
+        # what the object attached holds cannot be read when the walk reaches it (the hook says so): the change is
+        # not made
+        host_set_contents_hook(bool sub (object o) { return o == parent; });
+        on_exit host_set_contents_hook();
+        *hash<ExceptionInfo> err;
+        try {
+            h.v = parent;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        host_set_contents_hook();
+        assertEq("SANDBOX-REGISTRATION-ERROR", err.err);
+        assertRegex("was not made.*HostHolder", err.desc);
+        assertNothing(h.v, "the change was not made");
+        # the object found was marked before it was read (over-marking); what it holds was not reached
+        assertTrue(SandboxManager::isRegisteredObject(parent));
+        assertFalse(SandboxManager::isRegisteredObject(child), "what the object holds was not read");
+        # the next store of the object reads what it holds
+        h.v = parent;
+        assertTrue(h.v == parent, "the change was made");
+        assertTrue(SandboxManager::isRegisteredObject(child), "a later walk reads what the object holds");
+    }
+
+    referenceValueTest() {
+        Program p = tenant();
+        string k = key("reference-value");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        int x = 1;
+        # a reference that host code stores is not followed (what it designates is not part of the graph); the rest of
+        # the value is marked
+        HostRefHolder rh();
+        rh.r = \x;
+        HostBox after();
+        HostHolder holder();
+        holder.v = (rh, after);
+        h.v = holder;
+        assertTrue(h.v == holder);
+        assertTrue(SandboxManager::isRegisteredObject(rh));
+        assertTrue(SandboxManager::isRegisteredObject(after), "the rest of the value is marked");
+    }
+
+    attachWindowTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the contents hook is only available in debug builds");
+        }
+        Program p = tenant();
+        string k = key("attach-window");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        string c = key("attach-window-chain");
+        assertEq("\"made\"", p.callFunction("make_chain", c));
+        HostHolder parent = p.getGlobalVariable("kept"){c};
+        # once the walk before the store has marked the first object of the value, and before it reads it, the tenant
+        # attaches an object of its own to the last object of the value, which is not marked yet; the first object is
+        # marked with its contents pending, so the tenant's change of its data reads it on demand first
+        string attached;
+        string parent_data;
+        host_set_contents_hook(bool sub (object o) {
+            if (o == parent && !attached) {
+                attached = p.callFunction("assign_own_object", c + "-g");
+                parent_data = p.callFunction("set_n", c, 5);
+            }
+            return False;
+        });
+        on_exit host_set_contents_hook();
+        h.v = parent;
+        host_set_contents_hook();
+        assertEq("\"changed\"", attached, "the last object is not marked when the tenant attaches to it");
+        # the first object is pending in the window: the tenant's change of its data reads it on demand first, with
+        # the tests of a governed registration, which refuse the tenant's object that the chain holds now: the change
+        # is refused, and nothing is marked by it
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", parent_data, "the first object is read on demand in the window");
+        assertEq(0, parent.n);
+        # once the host's walk has marked the chain, the change is made
+        assertEq("\"changed\"", p.callFunction("set_n", c, 6), "the first object is done after the walk");
+        assertEq(6, parent.n);
+        HostHolder grand = p.getGlobalVariable("kept"){c + "-g"};
+        assertTrue(SandboxManager::isRegisteredObject(grand));
+        assertTrue(SandboxManager::isRegisteredObject(grand.v), "what the tenant attached is marked");
+    }
+
+    failedMergeTest() {
+        HostHolder dead();
+        HostHolder alias = dead;
+        string k = key("failed-merge");
+        set_app_registry(k, dead);
+        # the object is deleted through another variable, so that the merge's lvalue still holds it
+        delete alias;
+        HostHolder child();
+        HostBox grand();
+        child.v = grand;
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { dead += {"v": child}; });
+        assertFalse(SandboxManager::isRegisteredObject(child), "a merge that stored nothing: the object");
+        assertFalse(SandboxManager::isRegisteredObject(grand), "a merge that stored nothing: what it holds");
+
+        # a merge that the type of a member refuses after the values merged were marked: they stay marked
+        # (over-marking), as for a store that fails after the walk
+        HostHolder typed();
+        set_app_registry(key("failed-merge-type"), typed);
+        HostBox b();
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { typed += {"n": "not an int", "v": b}; });
+        assertEq(0, typed.n);
+        assertNothing(typed.v, "not stored");
+        assertTrue(SandboxManager::isRegisteredObject(b), "marked before the merge was refused");
+    }
+
+    governedMergeRaceTest() {
+%ifndef QoreDebug
+        testSkip("the registration hook is only available in debug builds");
+%endif
+        Program p = tenant();
+        string k = key("governed-merge-race");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        h.v = 1;
+        HostBox b();
+        set_app_registry(key("governed-merge-race-b"), b);
+        # the tenant's merge replaces plain data when it is checked; another thread stores a registered object in the
+        # member after that check and before the merge takes the object's write lock: the merge is checked again then,
+        # and refused, as it would detach the object
+        host_set_mark_hook(sub () {
+            Counter c(1);
+            code thread_code = sub () {
+                on_exit c.dec();
+                h.v = b;
+            };
+            background thread_code();
+            c.waitForZero();
+        });
+        on_exit host_set_mark_hook();
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("merge_into", k, {"v": 2}));
+        assertTrue(h.v == b, "the registered object is not detached");
+    }
+
+    mergeRegisteredMeanwhileTest() {
+%ifndef QoreDebug
+        testSkip("the registration hook is only available in debug builds");
+%endif
+        HostHolder o();
+        string k = key("merge-meanwhile");
+        HostHolder child();
+        HostBox grand();
+        child.v = grand;
+        # the object is registered after the merge has tested it and before it takes the object's lock (the hook reads
+        # the object from another variable: the merge's lvalue holds the lock of the one that it changes)
+        list<HostHolder> targets = (o,);
+        host_set_mark_hook(sub () { set_app_registry(k, targets[0]); });
+        on_exit host_set_mark_hook();
+        o += {"v": child};
+        assertTrue(SandboxManager::isRegisteredObject(o), "the object was registered before the merge stored");
+        assertTrue(SandboxManager::isRegisteredObject(child), "the object merged");
+        assertTrue(SandboxManager::isRegisteredObject(grand), "what it holds");
+    }
+
+    overMarkTest() {
+        Program p = tenant();
+        string k = key("over-mark");
+        registerIn(p, k, "host_file_logger");
+        Logger l = get_app_registry(k);
+        LoggerAppender a = l.getAppenders()[0];
+        a.open();
+        # the queue of an open appender cannot be set: the queue is not marked
+        LoggerAppenderQueue q();
+        assertThrows("LOGGER-ERROR", sub () { a.setQueue(q); });
+        assertFalse(SandboxManager::isRegisteredObject(q), "queue of a refused setQueue()");
+        a.close();
+        # an appender that is in the list already is not added again, and an event's appender is not graph state
+        string qk = key("over-mark-queue");
+        registerIn(p, qk, "host_appender_queue");
+        LoggerAppenderQueue aq = get_app_registry(qk);
+        HostAppender other();
+        aq.push(other, LoggerAppender::EVENT_LOG, "data");
+        assertFalse(SandboxManager::isRegisteredObject(other), "the appender of an event");
+    }
+
+    fileTest() {
+        Program p = tenant();
+        Program rp = tenant(False);
+        string k = key("file");
+        registerIn(p, k, "host_file_logger");
+        assertTrue(SandboxManager::isRegisteredObject(cast<Logger>(get_app_registry(k)).getAppenders()[0].getFile()));
+        # attach-class changes: refused
+        foreach string m in (("redirect", "event-queue", "open", "open2", "open-unnamed")) {
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("file_call", k, m), m);
+        }
+        # data-class changes: allowed to trusted (governed) and to restricted code
+        assertEq("\"kept\"", rp.callFunction("keep", k));
+        foreach string m in (("set-pos", "charset")) {
+            assertEq("\"changed\"", p.callFunction("file_call", k, m), m);
+            assertEq("\"changed\"", rp.callFunction("file_call", k, m), m + ": restricted");
+        }
+        # an attach-class change of restricted code: refused
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", rp.callFunction("file_call", k, "event-queue"), "restricted");
+    }
+
+    appenderFileTest() {
+        Program p = tenant();
+        Program rp = tenant(False);
+        string k = key("appender-file");
+        registerIn(p, k, "host_file_logger");
+        assertEq("\"kept\"", rp.callFunction("keep", k));
+        assertEq("\"changed\"", p.callFunction("appender_file_markers", k));
+        assertTrue(cast<Logger>(get_app_registry(k)).getAppenders()[0].lifecycleMarkersEnabled());
+        assertEq("\"changed\"", rp.callFunction("appender_file_markers", k), "restricted");
+    }
+
+    lazyTest() {
+        Program p = tenant();
+        string k = key("lazy");
+        registerIn(p, k, "host_lazy");
+        assertEq("\"HostBox\"", p.callFunction("lazy_get", k));
+        # the value built after the registration is marked when it is handed out
+        assertTrue(SandboxManager::isRegisteredObject(cast<LazySharedValue>(get_app_registry(k)).get()));
+    }
+
+    appenderQueueTest() {
+        Program p = tenant();
+        Program rp = tenant(False);
+        string k = key("appender-queue");
+        registerIn(p, k, "host_appender_queue");
+        string ak = key("appender-queue-app");
+        registerIn(p, ak, "host_appender");
+        assertEq("\"kept\"", rp.callFunction("keep", k));
+        assertEq("True", p.callFunction("appender_queue_push", k, ak));
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("appender_queue_push_unregistered", k));
+        # restricted code: the registered appender and plain data pass
+        assertEq("True", rp.callFunction("appender_queue_push", k, ak));
+        assertEq(2, cast<LoggerAppenderQueue>(get_app_registry(k)).size());
+    }
+
+    queueTest() {
+        Program p = tenant();
+        Program rp = tenant(False);
+        string k = key("queue");
+        registerIn(p, k, "host_queue");
+        Queue q = get_app_registry(k);
+        assertEq("\"kept\"", rp.callFunction("keep", k));
+        # data changes: trusted (governed) and restricted code alike
+        foreach string m in (("insert", "set-error", "clear-error")) {
+            assertEq("\"changed\"", rp.callFunction("queue_call", k, m), m + ": restricted");
+            assertEq("\"changed\"", p.callFunction("queue_call", k, m), m);
+        }
+        # the error status that trusted (governed) code set cleared the queue
+        assertEq(0, q.size());
+    }
+
+    concurrentTest() {
+        Program p = tenant();
+        for (int round = 0; round < 10; ++round) {
+            string k = key("concurrent-" + round);
+            assertEq("\"made\"", p.callFunction("make_kept", k));
+            HostHolder h = p.getGlobalVariable("kept"){k};
+            # the tenant attaches its own objects in another thread while it registers the value
+            Counter started(1);
+            Counter done(1);
+            code spammer = sub () {
+                on_exit done.dec();
+                started.dec();
+                p.callFunction("spam", k, 2000);
+            };
+            background spammer();
+            started.waitForZero();
+            string rv = p.callFunction("register_kept", k);
+            done.waitForZero();
+            # whatever the order: a registered value never holds an object of the tenant's class, and once it is
+            # registered every attach of the tenant is refused
+            if (rv == "\"registered\"") {
+                assertTrue(SandboxManager::isRegisteredObject(h), "marked");
+                assertFalse(h.v.typeCode() == NT_OBJECT && h.v.className() == "TBox", "no tenant object");
+                assertEq("0", p.callFunction("spam", k, 10), "attaches after the registration");
+            } else {
+                assertEq("error: SANDBOX-REGISTRATION-ERROR", rv);
+                assertNothing(get_app_registry(k));
+            }
+        }
+    }
+
+    topLevelTest() {
+        string k = key("top-level");
+        HostHolder h();
+        set_app_registry(k, h);
+        # top-level code of the tenant in each execution mode (with JIT, top-level code is compiled before it runs)
+        foreach ExecMode mode in ((EM_AST, EM_IR, EM_JIT, EM_TIERED)) {
+            foreach bool trusted in ((True, False)) {
+                h.n = 0;
+                Program p(PO_NEW_STYLE);
+                p.importFunction("host_registry_get");
+                p.importClass("HostHolder");
+                p.importClass("HostBox");
+                p.setExecMode(mode);
+                p.setSandboxManager(manager(trusted));
+                p.parse("%modern\nour list<string> result;\n" + replace(TopLevelSource, "KEY", "'" + k + "'"), "top-level");
+                p.run();
+                list<string> result = p.getGlobalVariable("result");
+                string what = sprintf("%y %s", mode, trusted ? "trusted" : "restricted");
+                # plain data passes for trusted (governed) and restricted code; the tenant's object does not
+                assertEq(("stored", "stored", "SANDBOX-REGISTRATION-ERROR"), result, what);
+                assertEq(6, h.n, what);
+                assertNothing(h.v, what);
+            }
+        }
+    }
+
+    compiledTest() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin) {
+            testSkip("the in-tree qcc executable is not available; set QCC to test compiled code");
+        }
+        string name = sprintf("RegisteredStoresO%d", getpid());
+        TmpDir tmp("qore-registered-stores-");
+        string src = tmp.path + DirSep + name + ".qm";
+        File f();
+        f.open2(src, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf(CompiledModuleSource, name, name));
+        f.close();
+        string qmod = tmp.path + DirSep + name + ".qmod";
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s "
+            "--module -O2 --strip-source -o %s %s 2>&1", libqore_dir, libqore_dir, libqore_dir,
+            ENV.QORE_MODULE_DIR ?? "", qcc_bin, qmod, src));
+        if (!is_file(qmod)) {
+            throw "COMPILE-ERROR", out;
+        }
+        unlink(src);
+        # the host loads the compiled module: its member stores are compiled code, which the tenant calls
+        Program host(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        host.loadModule(qmod);
+        host.parse(sprintf("%%new-style\nobject sub make() { return new %s::CompiledHolder(); }\n"
+            "code sub get_store_n() { return \\%s::store_n(); }\n"
+            "code sub get_store_v() { return \\%s::store_v(); }\n", name, name, name), "host");
+        object h = host.callFunction("make");
+        string k = key("compiled");
+        set_app_registry(k, h);
+        assertTrue(SandboxManager::isRegisteredObject(h));
+        foreach bool trusted in ((True, False)) {
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(manager(trusted));
+            p.importFunction("host_registry_get");
+            p.parse("
+string sub try_it(code c) { try { c(); return 'stored'; } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+list<string> sub run(string k, code store_n, code store_v) {
+    object h = host_registry_get(k);
+    return (
+        try_it(sub () { store_n(h, 5); }),
+        try_it(sub () { h.setN(6); }),
+        try_it(sub () { store_v(h, new Mutex()); }),
+        try_it(sub () { h.setV(new Mutex()); }),
+    );
+}", "compiled-tenant");
+            list<string> result = p.callFunction("run", k, host.callFunction("get_store_n"),
+                host.callFunction("get_store_v"));
+            assertEq(("stored", "stored", "SANDBOX-REGISTRATION-ERROR", "SANDBOX-REGISTRATION-ERROR"), result,
+                trusted ? "trusted" : "restricted");
+            assertEq(6, h.n);
+            assertNothing(h.v);
+        }
+        set_app_registry(k, NOTHING);
+    }
+}

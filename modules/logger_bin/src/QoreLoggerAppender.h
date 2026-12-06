@@ -32,6 +32,9 @@
 
 #define _QORE_MODULE_LOGGER_LOGGERAPPENDER_H
 
+class QoreLoggerStoreMark;
+class QoreLoggerAppenderQueue;
+
 //! open event
 constexpr int EVENT_OPEN = 1;
 //! logging event
@@ -130,6 +133,27 @@ protected:
     // Read-write lock
     QoreRWLock lock;
 
+#ifdef DEBUG
+public:
+    //! Runs \a code with the lock that the visitor of the registration walks try-locks held for writing (tests,
+    //! qore#7882)
+    DLLLOCAL void dbgWithLock(const ResolvedCallReferenceNode* code, ExceptionSink* xsink) {
+        QoreAutoRWWriteLocker awl(lock);
+        code->execValue(nullptr, xsink).discard(xsink);
+    }
+
+    //! Returns true if the lock that the setters take is free now: the current thread does not hold it, nor does
+    //! another (tests: the code that a marking walk runs, qore#7882)
+    DLLLOCAL bool dbgLockFree() {
+        if (lock.trywrlock()) {
+            return false;
+        }
+        lock.unlock();
+        return true;
+    }
+protected:
+#endif
+
     // The appender's name
     SimpleRefHolder<QoreStringNode> name;
 
@@ -155,14 +179,31 @@ protected:
     }
 
     //! Sets the filters internal member to the given list and points to it; called with the lock held
-    /** The member is written first: a write that is refused (a shared object changed by restricted code) releases
-        the list and leaves the appender as it was (qore#7950); the list that the member held is kept in
-        \a displaced, so that the write releases nothing that runs code (the destructor of a filter), and the caller
-        releases it after the lock
+    /** The member is written first: a write that is refused (a shared or registered object changed by restricted
+        code, or a deleted object) releases the list and leaves the appender as it was (qore#7882, qore#7950); the
+        list that the member held is kept in \a displaced, so that the write releases nothing that runs code (the
+        destructor of a filter), and the caller releases it after the lock
 
         @return 0 if the filters were set, -1 if an exception was raised
     */
     DLLLOCAL int setFiltersLocked(ExceptionSink* xsink, QoreListNode* l, ReferenceHolder<QoreListNode>& displaced);
+
+    //! Sets the queue; called with the lock held, once the queue was marked (qore#7882); the queue object that the
+    //! member held is kept in \a displaced, which the caller releases after the lock (qore#7950)
+    DLLLOCAL void setQueueLocked(ExceptionSink* xsink, const QoreObject* queue,
+            ReferenceHolder<QoreLoggerAppenderQueue>& holder, ReferenceHolder<QoreObject>& displaced);
+
+    //! Adds the filter; called with the lock held, once the new filter list was marked (qore#7882); the list that
+    //! the member held is kept in \a displaced, which the caller releases after the lock (qore#7950)
+    DLLLOCAL void addFilterLocked(ExceptionSink* xsink, const QoreObject* filter, ReferenceHolder<QoreObject>& filt,
+            bool top, ReferenceHolder<QoreListNode>& displaced);
+
+    //! Returns true if the filter is in the filter list now
+    DLLLOCAL bool hasFilter(const QoreObject* filter);
+
+    //! Marks the filters that the filters internal member holds now with \a sm, before the lock is taken: a change
+    //! of the list stores them again (qore#7882)
+    DLLLOCAL int markFilters(QoreLoggerStoreMark& sm, ExceptionSink* xsink);
     QoreLoggerAppenderQueue* qqueue = nullptr;
 
     // Native implementation for the serializeImpl() call

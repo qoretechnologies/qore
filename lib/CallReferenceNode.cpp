@@ -52,11 +52,15 @@
 #include <shared_mutex>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace {
 struct CallReferenceProvenanceRegistry {
     std::shared_mutex mutex;
     std::unordered_map<const ResolvedCallReferenceNode*, QoreSandboxContext*> contexts;
+    //! the call references created in a detached call that left out the trusting sandboxes of their creator, and so
+    //! record no provenance (qore#7882; see qore_call_reference_created_detached())
+    std::unordered_set<const ResolvedCallReferenceNode*> detached;
 };
 
 // Process lifetime: call references can be released by other static destructors. Entries own only contexts,
@@ -67,10 +71,28 @@ CallReferenceProvenanceRegistry& call_reference_provenance_registry() {
 }
 
 std::atomic<size_t> call_reference_provenance_count{0};
+//! the size of CallReferenceProvenanceRegistry::detached, so that no lookup locks the registry while it is empty
+std::atomic<size_t> call_reference_detached_count{0};
 }
 
 void qore_capture_call_reference_provenance(const ResolvedCallReferenceNode* ref) {
-    std::unique_ptr<QoreSandboxContext> context(qore_capture_sandbox_provenance());
+    // in a detached call, the context that the creation would have recorded without it (qore#7882)
+    QoreSandboxContext* undetached = nullptr;
+    std::unique_ptr<QoreSandboxContext> context(qore_capture_sandbox_provenance(nullptr, false, nullptr,
+        &undetached));
+    if (undetached) {
+        undetached->deref();
+        // a reference created in a detached call records no provenance: it is marked as such, so that a walk of the
+        // host does not take the object that it is bound to as the host's own (qore#7882)
+        if (!context) {
+            auto& registry = call_reference_provenance_registry();
+            std::unique_lock<std::shared_mutex> lock(registry.mutex);
+            if (registry.detached.insert(ref).second) {
+                call_reference_detached_count.fetch_add(1, std::memory_order_relaxed);
+            }
+            return;
+        }
+    }
     if (!context) {
         return;
     }
@@ -139,6 +161,13 @@ void qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, co
 }
 
 void qore_release_call_reference_provenance(const ResolvedCallReferenceNode* ref) {
+    if (call_reference_detached_count.load(std::memory_order_relaxed)) {
+        auto& registry = call_reference_provenance_registry();
+        std::unique_lock<std::shared_mutex> lock(registry.mutex);
+        if (registry.detached.erase(ref)) {
+            call_reference_detached_count.fetch_sub(1, std::memory_order_relaxed);
+        }
+    }
     if (!call_reference_provenance_count.load(std::memory_order_relaxed)) {
         return;
     }
@@ -272,6 +301,15 @@ QoreParseOptions qore_callable_authored_restrictions_po(const QoreValue v) {
 
 int64 qore_callable_origin_restrictions(const QoreValue v) {
     return qore_callable_origin_restrictions_po(v).getLo();
+}
+
+bool qore_call_reference_created_detached(const ResolvedCallReferenceNode* ref) {
+    if (!call_reference_detached_count.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    auto& registry = call_reference_provenance_registry();
+    std::shared_lock<std::shared_mutex> lock(registry.mutex);
+    return registry.detached.count(ref) != 0;
 }
 
 bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode* ref) {

@@ -43,6 +43,7 @@
 #include "qore/AbstractPollState.h"
 #include "qore/intern/QorePollCompat.h"
 #include <qore/QoreSandboxManager.h>
+#include "qore/QoreSharedObject.h"
 
 #include <algorithm>
 #include <atomic>
@@ -256,6 +257,14 @@ struct qore_qf_private {
     //! object whose path derives from it), or empty (qore#7662)
     std::string cwd_base;
     mutable QoreThreadLock m;
+    //! protects event_queue and event_arg for the registration walks (qore#7882)
+    /** Taken only briefly, inside \c m when they are changed, and alone by getValuesForCheck(), which so reads them
+        also while \c m is held across I/O (a read that blocks); no blocking call is made and no value is released
+        while it is held, and the only lock taken with it held is the event queue's (by the visitor), which a queue
+        holds only briefly.  The code that reads them with \c m held needs no other lock, as every
+        change takes \c m too.
+    */
+    mutable QoreThreadLock event_m;
     Queue* event_queue = nullptr;
     //! argument for the event queue
     QoreValue event_arg{};
@@ -2345,35 +2354,60 @@ struct qore_qf_private {
         return h;
     }
 
-    DLLLOCAL void setEventQueue(ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data) {
-        AutoLocker al(m);
-        if (event_queue) {
-            if (event_arg) {
-                event_arg.discard(xsink);
+    //! Sets the event queue and its argument (\a q and \a arg referenced, taken over)
+    /** @param parent the object of the file, if the caller marked \a arg and the queue for a registration
+        (qore_registered_object_mark_store()) and must store them only if the object was not registered since; then
+        \a was_registered is whether it was registered before that
+        @return 0 if stored, 1 if \a parent was registered since the caller marked the values: nothing is stored or
+        taken over, and the caller marks them again (qore#7882)
+    */
+    DLLLOCAL int setEventQueue(ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data,
+            const QoreObject* parent = nullptr, bool was_registered = true) {
+        Queue* old_queue = nullptr;
+        QoreValue old_arg;
+        {
+            AutoLocker al(m);
+            AutoLocker el(event_m);
+            if (parent && !was_registered && qore_object_is_registered(parent)) {
+                return 1;
             }
-            event_queue->deref(xsink);
+            old_queue = event_queue;
+            old_arg = event_arg;
+            event_queue = q;
+            event_arg = arg;
+            event_data = with_data;
         }
-        event_queue = q;
-        event_arg = arg;
-        event_data = with_data;
+        // the values replaced are released with no lock held
+        if (old_queue) {
+            old_arg.discard(xsink);
+            old_queue->deref(xsink);
+        }
+        return 0;
     }
 
     DLLLOCAL void cleanup(ExceptionSink* xsink) {
-        AutoLocker al(m);
-        if (event_queue) {
-            // close the file before the delete message is put on the queue
-            // the file would be closed anyway in the destructor
-            close_intern();
+        Queue* old_queue = nullptr;
+        QoreValue old_arg;
+        {
+            AutoLocker al(m);
+            if (event_queue) {
+                // close the file before the delete message is put on the queue
+                // the file would be closed anyway in the destructor
+                close_intern();
 
-            event_queue->pushAndTakeRef(getEvent(QORE_EVENT_DELETED));
+                event_queue->pushAndTakeRef(getEvent(QORE_EVENT_DELETED));
 
-            // deref and remove event queue and arg
-            if (event_arg) {
-                event_arg.discard(xsink);
+                // remove the event queue and arg, which are released with no lock held
+                AutoLocker el(event_m);
+                old_queue = event_queue;
+                old_arg = event_arg;
                 event_arg.clear();
+                event_queue = nullptr;
             }
-            event_queue->deref(xsink);
-            event_queue = nullptr;
+        }
+        if (old_queue) {
+            old_arg.discard(xsink);
+            old_queue->deref(xsink);
         }
     }
 

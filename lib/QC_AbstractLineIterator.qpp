@@ -67,7 +67,8 @@ class DLLLOCAL AbstractLineIteratorPrivate : public AbstractPrivateData {
 
     @since %Qore 0.8.13
  */
-qclass AbstractLineIterator [arg=AbstractLineIteratorPrivate* i; ns=Qore; vparent=AbstractIterator<string>];
+qclass AbstractLineIterator [arg=AbstractLineIteratorPrivate* i; ns=Qore; vparent=AbstractIterator<string>;
+    flags=noQoreValues];
 
 //! Creates the object
 /** This constructor is run for each subclass implemented in %Qore; it gives the object the private data of this

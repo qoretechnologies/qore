@@ -82,7 +82,8 @@ printf("Anomaly score: %f, is anomaly: %y\n", result.anomaly_score, result.is_an
     of a feature whose values include an infinite value is drawn from the finite part of its range.
 
 */
-qclass IsolationForest [arg=QoreIsolationForest* iforest; ns=Qore::ML; vparent=AbstractMLAnomalyDetector];
+qclass IsolationForest [arg=QoreIsolationForest* iforest; ns=Qore::ML; vparent=AbstractMLAnomalyDetector;
+    flags=noQoreValues];
 
 //! Creates an IsolationForest with the given options
 /** @param options a hash with the following optional keys:

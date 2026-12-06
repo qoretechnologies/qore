@@ -363,7 +363,9 @@ int File::open(string path, softint flags = O_RDONLY, softint mode = 0666, *stri
    if (check_terminal_io(self, "File::open", xsink))
       return QoreValue();
 
-   if (check_standard_descriptor_change(self, *f, "File::open", xsink))
+   // the standard-descriptor check of qore#8347 and the attach-class check of a registered file (qore#7882)
+   if (check_standard_descriptor_change(self, *f, "File::open", xsink)
+       || check_system_object_attach(self, "File::open", xsink))
       return QoreValue();
 
    // a path with a NUL character names no file; the open fails with EINVAL before the sandbox check
@@ -413,7 +415,9 @@ nothing File::open2(string path, softint flags = O_RDONLY, softint mode = 0666, 
    if (check_terminal_io(self, "File::open2", xsink))
       return QoreValue();
 
-   if (check_standard_descriptor_change(self, *f, "File::open2", xsink))
+   // the standard-descriptor check of qore#8347 and the attach-class check of a registered file (qore#7882)
+   if (check_standard_descriptor_change(self, *f, "File::open2", xsink)
+       || check_system_object_attach(self, "File::open2", xsink))
       return QoreValue();
 
    if (q_check_path(*path, "FILE-OPEN2-ERROR", xsink)) {
@@ -482,8 +486,10 @@ nothing File::openUnnamed(string dir, softint mode = 0666, softint flags = O_WRO
    if (check_terminal_io(self, "File::openUnnamed", xsink))
       return QoreValue();
 
-   // it closes or replaces the object's own descriptor, as open() does (qore#8347)
-   if (check_standard_descriptor_change(self, *f, "File::openUnnamed", xsink))
+   // it closes or replaces the object's own descriptor, as open() does (qore#8347); it replaces the file the object
+   // writes to: an attach-class change of a registered File, as open() (qore#7882)
+   if (check_standard_descriptor_change(self, *f, "File::openUnnamed", xsink)
+       || check_system_object_attach(self, "File::openUnnamed", xsink))
       return QoreValue();
 
    if (q_check_path(*dir, "FILE-OPEN2-ERROR", xsink)) {
@@ -558,8 +564,10 @@ nothing File::linkUnnamed(string path) [flags=NAMED_ARGS] {
    if (check_terminal_io(self, "File::linkUnnamed", xsink))
       return QoreValue();
 
-   // it acts on the file behind the descriptor, as chown() does (qore#8338)
-   if (check_standard_stream_change(self, *f, "File::linkUnnamed", xsink))
+   // it acts on the file behind the descriptor, as chown() does (qore#8338); the registered-object check of qore#7882
+   // and the standard-stream check of qore#8338
+   if (check_system_object_change(self, "File::linkUnnamed", xsink)
+       || check_standard_stream_change(self, *f, "File::linkUnnamed", xsink))
       return QoreValue();
 
    if (q_check_path(*path, "FILE-LINK-ERROR", xsink)) {
@@ -609,8 +617,10 @@ nothing File::chmod(softint mode) [flags=NAMED_ARGS] {
    if (check_terminal_io(self, "File::chmod", xsink))
       return QoreValue();
 
-   // it acts on the file behind the descriptor, as chown() does (qore#8338)
-   if (check_standard_stream_change(self, *f, "File::chmod", xsink))
+   // it acts on the file behind the descriptor, as chown() does (qore#8338); the registered-object check of qore#7882
+   // and the standard-stream check of qore#8338
+   if (check_system_object_change(self, "File::chmod", xsink)
+       || check_standard_stream_change(self, *f, "File::chmod", xsink))
       return QoreValue();
 
    qore_qf_private::get(*f)->chmod((int)mode, xsink);
@@ -1371,7 +1381,9 @@ nothing File::setTerminalAttributes(softint action = TCSANOW, TermIOS[QoreTermIO
    if (check_terminal_io(self, "File::setTerminalAttributes", xsink))
       return QoreValue();
 
-   if (check_standard_stream_change(self, *f, "File::setTerminalAttributes", xsink))
+   if (check_system_object_change(self, "File::setTerminalAttributes", xsink)
+       // the registered-object check of qore#7882 and the standard-stream check of qore#8338
+       || check_standard_stream_change(self, *f, "File::setTerminalAttributes", xsink))
       return QoreValue();
 
    qore_file_ops(f).setTerminalAttributes(action, *termios, xsink);
@@ -1424,9 +1436,15 @@ nothing File::redirect(Qore::File[File] target_file) [flags=NAMED_ARGS] {
 
     // the standard I/O objects: the object and the target (a File redirected onto a standard stream would share its
     // open file description; qore#8338)
+    // the target is checked as a system object only: #7882's rule for it is check_registered_file_attach() below
     if (check_system_object_change(self, "File::redirect", xsink)
-        || check_system_object_change(obj_target_file, "File::redirect", xsink))
+        || check_system_object_only(obj_target_file, "File::redirect", xsink))
         return QoreValue();
+
+    // the target of a file that a process-wide registration accepted (qore#7882)
+    if (check_registered_file_attach(self, obj_target_file, "redirect", xsink)) {
+        return QoreValue();
+    }
 
     // a File whose own descriptor is a standard descriptor would replace the process's standard stream, and a target
     // that is or shares a standard stream would be shared (qore#8338, qore#8347): checked with both files locked

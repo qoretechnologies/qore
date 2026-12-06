@@ -1,0 +1,584 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-debugger
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxRegisteredWatchedMembersTest
+
+#! an object of the host
+class HostBox {
+}
+
+#! a host class whose member the tests watch
+class HostHolder {
+    public {
+        auto v;
+        int n = 0;
+    }
+}
+
+#! the watched objects of the tests, which the data breakpoints find through these global variables
+our HostHolder w_reg;
+our HostHolder w_late;
+our HostHolder w_shared;
+our HostHolder w_int;
+our HostHolder w_mark;
+
+#! the debugger, which records the stops and the reports as text
+class Recorder inherits DebugProgram {
+    public {
+        list<string> events = ();
+        Mutex m();
+    }
+
+    onAttach(ProgramControl p, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+    onDetach(ProgramControl p, reference rs, reference rts) {
+    }
+    onStep(ProgramControl p, int b, *int s, *int bp, reference flow, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+    onFunctionEnter(ProgramControl p, int s, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+    onFunctionExit(ProgramControl p, int s, reference result, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+    onException(ProgramControl p, int s, hash<auto> ex, reference dismiss, reference rs, reference rts) {
+    }
+    onExit(ProgramControl p, int s, reference result, reference rs, reference rts) {
+    }
+
+    onDataBreakpoint(ProgramControl p, int s, list<hash<DataBreakpointHit>> hits, reference rs, reference rts) {
+        rs = DebugStep;
+        add("stop", hits);
+    }
+
+    onDataBreakpointForeignChange(ProgramControl p, int s, list<hash<DataBreakpointHit>> hits) {
+        add("foreign", hits);
+    }
+
+    private add(string what, list<hash<DataBreakpointHit>> hits) {
+        m.lock();
+        on_exit m.unlock();
+        foreach hash<DataBreakpointHit> h in (hits) {
+            events += sprintf("%s %s.%s: %s -> %s", what, h.target.var, h.target.path[0], Recorder::fmt(h.old_value),
+                Recorder::fmt(h.new_value));
+        }
+    }
+
+    #! an object is shown by its class only
+    static string fmt(auto v) {
+        return v.typeCode() == NT_OBJECT ? "<" + v.className() + ">" : sprintf("%y", v);
+    }
+
+    list<string> take() {
+        m.lock();
+        on_exit m.unlock();
+        list<string> rv = events;
+        events = ();
+        return rv;
+    }
+}
+
+#! A data breakpoint of a member of an object that a process-wide registration accepted, or that is shared (qore#5565,
+#! qore#7882, qore#6843)
+/** The bits of a watched object, of a registered object and of a shared object are bits of one byte of the object
+    that every member write tests once: a write of a member of a registered or shared object that a data breakpoint
+    watches is noted and is decided by the rules of a registered or shared object, in either order of the watch and
+    the registration, and the end of the watch leaves the registration and the shared mark as they were.
+*/
+class SandboxRegisteredWatchedMembersTest inherits QUnit::Test {
+    public {
+        const TenantSource = "
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+string sub assign(string key, auto v) {
+    return run(sub () { object o = get_app_registry(key); o.v = v; return 'changed'; });
+}
+
+string sub merge(string key, auto v) {
+    return run(sub () { object o = get_app_registry(key); o += {'v': v}; return 'merged'; });
+}
+
+string sub remove_member(string key) {
+    return run(sub () { object o = get_app_registry(key); remove o.v; return 'removed'; });
+}
+
+string sub assign_obj(object o, auto v) {
+    return run(sub () { o.v = v; return 'changed'; });
+}
+
+string sub assign_n(string key, int v) {
+    return run(sub () { object o = get_app_registry(key); o.n = v; return 'changed'; });
+}
+
+class TenantBox {
+    public {
+        auto v;
+    }
+}
+
+string sub merge_obj(string key, auto v) {
+    return run(sub () { object o = get_app_registry(key); TenantBox t(); t.v = v; o += t; return 'merged'; });
+}
+
+our *object watched_obj;
+
+string sub watch_obj(object o) {
+    watched_obj = o;
+    return 'watched';
+}
+
+string sub set_watched_n(int v) {
+    return run(sub () { object o = watched_obj; o.n = v; return 'changed'; });
+}
+
+string sub merge_watched_n(int v) {
+    return run(sub () { object o = watched_obj; o += {'n': v}; return 'merged'; });
+}
+
+int sub tenant_steps() {
+    int n = 1;
+    n++;
+    return n;
+}
+
+string sub remove_slice(string key) {
+    return run(sub () { object o = get_app_registry(key); remove o{'v',}; return 'removed'; });
+}
+";
+    }
+
+    private {
+        Recorder dbg();
+        ProgramControl pgm = ProgramControl::getProgram();
+        #! the keys of the application registry that the test set
+        hash<string, bool> reg_keys;
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredWatchedMembersTest", "1.0", \ARGV) {
+        addTestCase("a watched member of a registered object", \registeredTest());
+        addTestCase("an object registered while a member is watched", \watchedThenRegisteredTest());
+        addTestCase("a watched member of a shared object", \sharedTest());
+        addTestCase("a watched typed member of a registered object", \typedMemberTest());
+        addTestCase("a debugger event in the marking walk of a C++ member write", \markWalkSetValueTest());
+        addTestCase("a debugger event in the marking walk of a hash merge", \markWalkHashMergeTest());
+        addTestCase("a debugger event in the marking walk of an object merge", \markWalkObjectMergeTest());
+        addTestCase("a debugger event after the marking walk of a merge", \markHookHashMergeTest());
+        addTestCase("a debugger event in the wait of the marking walk of an lvalue write", \markWaitLValueTest());
+        addTestCase("a debugger event in the read of a pending object for a governed write",
+            \governedPendingWriteTest());
+        addTestCase("a debugger event in the read of a pending object for a governed merge",
+            \governedPendingMergeTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dbg.addProgram(pgm);
+    }
+
+    #! drops the events of a test case that failed before it took them
+    setUp() {
+        dbg.take();
+    }
+
+    globalTearDown() {
+        dbg.removeProgram(pgm);
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    #! a tenant whose sandbox trusts it (trusted, governed, code: its changes of registered objects are value-checked)
+    #! or restricts it
+    private static Program tenant(bool trusted) {
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        if (trusted) {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    private string key(string name) {
+        string k = sprintf("q7882w-%s-%d", name, getpid());
+        reg_keys{k} = True;
+        return k;
+    }
+
+    #! the events since the last call; the statements before it are the debugger events that deliver the events of
+    #! the writes before them
+    private list<string> events() {
+        int n = 1;
+        n++;
+        return dbg.take();
+    }
+
+    registeredTest() {
+        Program trusted = tenant(True);
+        Program restricted = tenant(False);
+        string k = key("reg");
+        w_reg = new HostHolder();
+        # a registration of the host marks its graph
+        set_app_registry(k, w_reg);
+        assertTrue(SandboxManager::isRegisteredObject(w_reg), "registered");
+
+        int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "w_reg", "path": ("v",)});
+        assertTrue(SandboxManager::isRegisteredObject(w_reg), "still registered once watched");
+
+        # the host's write is noted and made
+        w_reg.v = 1;
+        assertEq(("stop w_reg.v: null -> 1",), events(), "host write");
+        # a plain change of trusted, governed, code is value-checked and allowed, and noted
+        assertEq("\"changed\"", trusted.callFunction("assign", k, 2));
+        assertEq(2, w_reg.v);
+        assertEq(("foreign w_reg.v: 1 -> 2",), events(), "governed plain write");
+        # a plain change of restricted code is value-checked as well
+        assertEq("\"changed\"", restricted.callFunction("assign_obj", w_reg, 3));
+        assertEq(3, w_reg.v);
+        assertEq(("foreign w_reg.v: 2 -> 3",), events(), "restricted plain write");
+
+        # the host attaches an object: marked, noted
+        HostBox b();
+        w_reg.v = b;
+        assertTrue(SandboxManager::isRegisteredObject(b), "attached object marked");
+        assertEq(("stop w_reg.v: 3 -> <HostBox>",), events(), "host attach");
+        # dropping the object is refused to trusted, governed, code: by assignment, merge and removal
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", trusted.callFunction("assign", k, 4), "assign");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", trusted.callFunction("merge", k, 4), "merge");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", trusted.callFunction("remove_member", k), "remove");
+        # and to restricted code
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", restricted.callFunction("assign_obj", w_reg, 4), "restricted");
+        assertEq(b, w_reg.v);
+        # a refused write changes nothing that the watch reports
+        assertEq((), events(), "refused drops");
+
+        # the host replaces it with plain data; a governed merge and removal of plain data are allowed and noted
+        w_reg.v = 5;
+        assertEq(("stop w_reg.v: <HostBox> -> 5",), events(), "host replace");
+        assertEq("\"merged\"", trusted.callFunction("merge", k, 6));
+        assertEq(6, w_reg.v);
+        assertEq(("foreign w_reg.v: 5 -> 6",), events(), "governed merge");
+        assertEq("\"removed\"", trusted.callFunction("remove_member", k));
+        assertEq(NOTHING, w_reg.v);
+        assertEq(("foreign w_reg.v: 6 -> null",), events(), "governed removal");
+
+        # a merge of the members of another object by the host is noted
+        HostHolder src();
+        src.v = 9;
+        w_reg += src;
+        assertEq(9, w_reg.v);
+        assertEq(("stop w_reg.v: null -> 9",), events(), "host object merge");
+        # governed code cannot merge another object into a registered object, as the new values are not checked
+        # there, even plain data; nothing is noted
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", trusted.callFunction("merge_obj", k, 10), "governed object merge");
+        assertEq(9, w_reg.v);
+        assertEq((), events(), "refused object merge");
+        # a governed slice removal that would drop an object is refused
+        w_reg.v = b;
+        assertEq(("stop w_reg.v: 9 -> <HostBox>",), events(), "host attach again");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", trusted.callFunction("remove_slice", k), "slice drop");
+        assertEq(b, w_reg.v);
+        assertEq((), events(), "refused slice removal");
+
+        # a removal of a slice, by the host and by governed code, is noted
+        remove w_reg{"v",};
+        assertEq(("stop w_reg.v: <HostBox> -> null",), events(), "host slice removal");
+        w_reg.v = 12;
+        assertEq(("stop w_reg.v: null -> 12",), events(), "host write before the slice removal");
+        assertEq("\"removed\"", trusted.callFunction("remove_slice", k));
+        assertEq(NOTHING, w_reg.v);
+        assertEq(("foreign w_reg.v: 12 -> null",), events(), "governed slice removal");
+
+        # the end of the watch leaves the registration: the rules still apply, and no write is noted
+        dbg.removeDataBreakpoint(pgm, id);
+        assertTrue(SandboxManager::isRegisteredObject(w_reg), "registered after the watch");
+        w_reg.v = b;
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", trusted.callFunction("assign", k, 7), "after the watch");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", restricted.callFunction("assign_obj", w_reg, 7),
+            "restricted after the watch");
+        assertEq(b, w_reg.v);
+        w_reg.v = 8;
+        assertEq((), events(), "not watched");
+    }
+
+    watchedThenRegisteredTest() {
+        Program trusted = tenant(True);
+        string k = key("late");
+        w_late = new HostHolder();
+        int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "w_late", "path": ("v",)});
+        # the test holds the objects: the old value that the debugger gets is a weak reference
+        HostBox b1();
+        w_late.v = b1;
+        assertEq(("stop w_late.v: null -> <HostBox>",), events(), "host write before the registration");
+        assertFalse(SandboxManager::isRegisteredObject(w_late), "not registered yet");
+
+        # the registration marks a watched object
+        set_app_registry(k, w_late);
+        assertTrue(SandboxManager::isRegisteredObject(w_late), "registered while watched");
+        assertTrue(SandboxManager::isRegisteredObject(w_late.v), "its object too");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", trusted.callFunction("assign", k, 1), "drop refused");
+        assertEq((), events(), "refused drop");
+
+        # the watch survives the registration: the host's writes and the allowed governed writes are still noted
+        int id_n = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "w_late", "path": ("n",)});
+        w_late.n = 2;
+        assertEq(("stop w_late.n: 0 -> 2",), events(), "host write after the registration");
+        assertEq("\"changed\"", trusted.callFunction("assign_n", k, 3));
+        assertEq(3, w_late.n);
+        assertEq(("foreign w_late.n: 2 -> 3",), events(), "governed write after the registration");
+        HostBox b2();
+        w_late.v = b2;
+        assertTrue(SandboxManager::isRegisteredObject(b2), "attached after the registration: marked");
+        assertEq(("stop w_late.v: <HostBox> -> <HostBox>",), events(), "host attach after the registration");
+
+        # the end of the watch leaves the registration
+        dbg.removeDataBreakpoint(pgm, id_n);
+        dbg.removeDataBreakpoint(pgm, id);
+        assertTrue(SandboxManager::isRegisteredObject(w_late), "registered after the watch");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", trusted.callFunction("assign", k, 1),
+            "drop refused after the watch");
+        assertEq("HostBox", w_late.v.className());
+    }
+
+    sharedTest() {
+        Program restricted = tenant(False);
+        w_shared = new HostHolder();
+        SandboxManager::shareObject(w_shared);
+        assertTrue(SandboxManager::isSharedObject(w_shared), "shared");
+
+        int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "w_shared", "path": ("v",)});
+        w_shared.v = 1;
+        assertEq(("stop w_shared.v: null -> 1",), events(), "host write");
+        assertEq("error: SHARED-OBJECT-ERROR", restricted.callFunction("assign_obj", w_shared, 2));
+        assertEq(1, w_shared.v);
+        assertEq((), events(), "refused write");
+
+        # the end of the watch leaves the shared mark
+        dbg.removeDataBreakpoint(pgm, id);
+        assertTrue(SandboxManager::isSharedObject(w_shared), "shared after the watch");
+        assertFalse(SandboxManager::isRegisteredObject(w_shared), "a shared object is not registered");
+        assertEq("error: SHARED-OBJECT-ERROR", restricted.callFunction("assign_obj", w_shared, 3),
+            "refused after the watch");
+        assertEq(1, w_shared.v);
+    }
+
+    #! a typed member, which compiled code may store as a scalar in place
+    typedMemberTest() {
+        Program trusted = tenant(True);
+        Program restricted = tenant(False);
+        string k = key("int");
+        w_int = new HostHolder();
+        set_app_registry(k, w_int);
+        int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "w_int", "path": ("n",)});
+        assertTrue(SandboxManager::isRegisteredObject(w_int), "registered once watched");
+
+        w_int.n = 1;
+        assertEq(("stop w_int.n: 0 -> 1",), events(), "host typed write");
+        HostHolder h = w_int;
+        h.n = 2;
+        assertEq(("stop w_int.n: 1 -> 2",), events(), "host typed write through a typed local");
+        assertEq("\"changed\"", trusted.callFunction("assign_n", k, 3));
+        assertEq(3, w_int.n);
+        assertEq(("foreign w_int.n: 2 -> 3",), events(), "governed typed write");
+
+        dbg.removeDataBreakpoint(pgm, id);
+        assertTrue(SandboxManager::isRegisteredObject(w_int), "registered after the watch");
+        h.n = 4;
+        assertEq("\"changed\"", trusted.callFunction("assign_n", k, 5));
+        assertEq(5, w_int.n);
+        assertEq((), events(), "not watched");
+        # the registration's rules still apply to the other member
+        w_int.v = new HostBox();
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", restricted.callFunction("assign_obj", w_int, 6),
+            "restricted drop after the watch");
+        assertEq("HostBox", w_int.v.className());
+    }
+
+    #! the marking walk of what the host stores in a registered object runs between the note of a watched write and
+    #! the store with no lock held; a debugger event of the writing thread there (here: code that the walk runs with
+    #! each object that it marks, or that a merge runs after the walk) consumes the note before the value is stored,
+    #! so the write is noted again after the walk.  The write of an lvalue walks with the object's lock held, where its
+    #! walk runs no code (it releases no value before the store); it runs code only while it waits for the lock of an
+    #! object that the walk reads, with the object's lock released, and notes the write again after the wait
+    markWalkSetValueTest() {
+        markWalkCase("setvalue", False, sub (HostBox b) {
+            # a member write with the C++ API (QoreObject::setValue(), setValueIntern())
+            HostHolder outer();
+            outer.v = w_mark;
+            call_function("dbg_object_set_value", (outer,), "v", "v", b);
+        });
+    }
+
+    markWalkHashMergeTest() {
+        markWalkCase("hmerge", False, sub (HostBox b) {
+            # a merge of a hash (merge(h) with the walk)
+            w_mark += {"v": b};
+        });
+    }
+
+    markWalkObjectMergeTest() {
+        markWalkCase("omerge", False, sub (HostBox b) {
+            # a merge of another object (merge(o) with the walk)
+            HostHolder src();
+            src.v = b;
+            w_mark += src;
+        });
+    }
+
+    #! the assignment of a member (an lvalue: LValueHelper) whose walk finds the lock of an object that it reads held
+    #! by another thread waits for it with the object's lock released; a debugger event of the writing thread in the
+    #! wait (here: a test's hook) consumes the note before the value is stored, so the write is noted again after it
+    markWaitLValueTest() {
+%ifdef QoreDebug
+        string k = key("mark-lvalue-wait");
+        w_mark = new HostHolder();
+        set_app_registry(k, w_mark);
+        int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "w_mark", "path": ("v",)});
+        on_exit dbg.removeDataBreakpoint(pgm, id);
+        int ran = 0;
+        # the walk takes the lock of the first object that it reads as held by another thread, once
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", sub () {
+            int n = 1;
+            n++;
+            ++ran;
+        });
+        on_exit call_function("dbg_registered_write_wait_hook");
+        # an object with members: the walk takes its lock to read them (an empty object has none to read); the test
+        # holds the object: the old value that the debugger gets is a weak reference
+        HostHolder b();
+        w_mark.v = b;
+        assertEq(1, ran, "the code ran in the wait");
+        assertEq(b, w_mark.v);
+        assertTrue(SandboxManager::isRegisteredObject(b), "marked");
+        assertEq(("stop w_mark.v: null -> <HostHolder>",), events(), "noted after the store");
+%else
+        testSkip("debug builds only (dbg_registration_walk_busy(), dbg_registered_write_wait_hook())");
+%endif
+    }
+
+    markHookHashMergeTest() {
+        markWalkCase("hook", True, sub (HostBox b) {
+            # code that a merge runs after its walk and before it takes the object's lock (a test's hook)
+            w_mark += {"v": b};
+        });
+    }
+
+    #! a watched member of a registered object written by \a write with code with debugger events in the window
+    #! between the note and the store: in the marking walk, or after it with \a after_walk
+    private markWalkCase(string name, bool after_walk, code write) {
+%ifdef QoreDebug
+        string k = key("mark-" + name);
+        w_mark = new HostHolder();
+        set_app_registry(k, w_mark);
+        int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "w_mark", "path": ("v",)});
+        on_exit dbg.removeDataBreakpoint(pgm, id);
+        int ran = 0;
+        if (after_walk) {
+            call_function("dbg_registration_mark_hook", sub () {
+                int n = 1;
+                n++;
+                ++ran;
+            });
+        } else {
+            # the objects stay readable
+            call_function("dbg_registration_contents_hook", bool sub (object o) {
+                int n = 1;
+                n++;
+                ++ran;
+                return False;
+            });
+        }
+        on_exit {
+            call_function("dbg_registration_contents_hook");
+            call_function("dbg_registration_mark_hook");
+        }
+        # the test holds the object: the old value that the debugger gets is a weak reference
+        HostBox b();
+        write(b);
+        assertEq(1, ran, "the code ran in the window");
+        assertEq(b, w_mark.v);
+        assertTrue(SandboxManager::isRegisteredObject(b), "marked");
+        assertEq(("stop w_mark.v: null -> <HostBox>",), events(), "noted after the store");
+%else
+        testSkip("debug builds only (dbg_registration_contents_hook(), dbg_registration_mark_hook())");
+%endif
+    }
+
+    #! a governed write of an object whose contents are still to be read (marked pending by a host store's walk that
+    #! has not read it yet) reads it first with no lock held, between the note and the store; a debugger event of the
+    #! writing tenant there consumes its note before the value is stored, so the write is noted again after the read
+    governedPendingWriteTest() {
+        governedPendingCase("set_watched_n", "\"changed\"");
+    }
+
+    governedPendingMergeTest() {
+        governedPendingCase("merge_watched_n", "\"merged\"");
+    }
+
+    private governedPendingCase(string func, string expected) {
+%ifdef QoreDebug
+        Program trusted = tenant(True);
+        ProgramControl tpgm = ProgramControl::resolveProgramId(trusted.getProgramId());
+        dbg.addProgram(tpgm);
+        on_exit dbg.removeProgram(tpgm);
+        HostHolder h();
+        set_app_registry(key("pending-" + func), h);
+        HostHolder parent();
+        # the tenant watches the member of the object that it will write
+        assertEq("watched", trusted.callFunction("watch_obj", parent));
+        int id = dbg.addDataBreakpoint(tpgm, <DataBreakpointTarget>{"var": "watched_obj", "path": ("n",)});
+        on_exit dbg.removeDataBreakpoint(tpgm, id);
+        dbg.take();
+
+        string result;
+        int reads;
+        bool pending;
+        call_function("dbg_registration_contents_hook", bool sub (object o) {
+            if (o != parent) {
+                return False;
+            }
+            if (!reads++) {
+                # the host's walk marked parent with its contents pending: the tenant writes it now, which reads it
+                # on demand first
+                pending = call_function("dbg_registered_pending", parent);
+                result = trusted.callFunction(func, 5);
+            } else {
+                # the read for the tenant's write: code of the tenant with debugger events
+                trusted.callFunction("tenant_steps");
+            }
+            return False;
+        });
+        on_exit call_function("dbg_registration_contents_hook");
+        h.v = parent;
+        call_function("dbg_registration_contents_hook");
+
+        assertTrue(pending, "pending when the tenant writes it");
+        assertEq(expected, result, "the governed change is allowed");
+        assertEq(2, reads, "the read for the tenant's write ran the code");
+        assertEq(5, parent.n);
+        assertEq(("stop watched_obj.n: 0 -> 5",), events(), "the tenant's stop after the store");
+%else
+        testSkip("debug builds only (dbg_registration_contents_hook())");
+%endif
+    }
+}
