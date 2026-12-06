@@ -1481,6 +1481,29 @@ class TokenizerTest inherits QUnit::Test {
         assertEq((1, 0, 0, 1, 0, 0), pair_enc.special_tokens_mask);
         assertEq((0, 0, 0, 0, 1, 1), pair_enc.token_type_ids);
 
+        # Trailing ByteLevel in Sequence([TemplateProcessing, ByteLevel]) must not clobber pair token_type_ids
+        hash<auto> trailing_bl_cfg = llama3_cfg + {
+            "post_processor": {
+                "type": "Sequence",
+                "processors": (
+                    llama3_cfg.post_processor.processors[1],
+                    llama3_cfg.post_processor.processors[0],
+                ),
+            },
+        };
+        Tokenizer::HFTokenizer trailing_bl(trailing_bl_cfg);
+        assertEq(1, trailing_bl.numAddedTokens(False));
+        assertEq(2, trailing_bl.numAddedTokens(True));
+        hash<auto> trailing_pair = trailing_bl.encodeAdvanced("w0 w1 w2", {
+            "text_pair": "w5 w6 w7",
+            "max_length": 6,
+            "truncation": "longest_first",
+            "add_special_tokens": True,
+        });
+        assertEq((0, 3, 4, 0, 8, 9), trailing_pair.input_ids);
+        assertEq((1, 0, 0, 1, 0, 0), trailing_pair.special_tokens_mask);
+        assertEq((0, 0, 0, 0, 1, 1), trailing_pair.token_type_ids);
+
         # encodeForModel uses the same Sequence numAddedTokens helper
         hash<auto> model_batch = llama3.encodeForModel(doc, {
             "max_length": 5,
@@ -1543,7 +1566,7 @@ class TokenizerTest inherits QUnit::Test {
                 },
             },
             "normalizer": {"type": "Prepend", "prepend": "▁"},
-            "pre_tokenizer": {"type": "Whitespace"},
+            "pre_tokenizer": {"type": "WhitespaceSplit"},
         };
         Tokenizer::HFTokenizer prepend_tok(prepend_cfg);
         assertEq(0, prepend_tok.numAddedTokens(False));

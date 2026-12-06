@@ -569,20 +569,9 @@ EncodingResult SequencePostProcessor::processWithOffsets(
         std::vector<std::string> empty_tokens;
         std::vector<std::pair<size_t, size_t>> empty_offsets;
         std::vector<int> empty_word_ids;
-        std::vector<int> prev_mask = result.special_tokens_mask;
         result = processors[i]->processWithOffsets(
             result.ids, empty_ids, result.tokens, empty_tokens,
             result.offsets, empty_offsets, result.word_ids, empty_word_ids, add_special);
-        // Preserve special-token marks from earlier processors for tokens passed through as sequence A
-        size_t prev_pos = 0;
-        for (size_t j = 0; j < result.special_tokens_mask.size(); ++j) {
-            if (result.special_tokens_mask[j] == 0) {
-                if (prev_pos < prev_mask.size() && prev_mask[prev_pos] == 1) {
-                    result.special_tokens_mask[j] = 1;
-                }
-                ++prev_pos;
-            }
-        }
     }
 
     return result;

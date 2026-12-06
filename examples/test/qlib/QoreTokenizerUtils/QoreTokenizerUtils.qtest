@@ -546,7 +546,7 @@ public class QoreTokenizerUtilsTest inherits QUnit::Test {
                 },
             },
             "normalizer": {"type": "Prepend", "prepend": "▁"},
-            "pre_tokenizer": {"type": "Whitespace"},
+            "pre_tokenizer": {"type": "WhitespaceSplit"},
         };
         {
             QoreTokenizerUtils::DocumentChunker c(prepend_cfg, {
