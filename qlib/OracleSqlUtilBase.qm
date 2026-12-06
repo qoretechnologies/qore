@@ -785,7 +785,7 @@ public class OracleColumn inherits SqlUtil::AbstractColumn {
                         + "%s to %s: Oracle rejects the interim column mapping (ORA-42016); see the Oracle manual "
                         + "timestamp migration", table.getSqlName(), name, rows, native_type, target.native_type);
                 }
-                table.checkTimestampRedefinition(name, rows);
+                table.checkTimestampRedefinition(name, rows, target.native_type);
             }
         }
         return True;
@@ -4732,6 +4732,55 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         return ds.getMaskedDescription();
     }
 
+    #! Runs the SQL of a change in the database
+    /** A failed online timestamp redefinition reports a materialized view log that it created and could not drop
+        with \c ORA-20014: Oracle keeps the table locked until the call that started the redefinition ends. The drop
+        is run here as a separate call, and the original error is then raised again; if the drop fails too, both
+        errors are reported. See @ref oracle_timestamp_migration.
+
+        @since OracleSqlUtilBase 1.7
+    */
+    private execSql(softlist lsql) {
+        try {
+            AbstractTable::execSql(lsql);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!timestampMvLogRemains(ex, lsql)) {
+                rethrow;
+            }
+            # The log belongs to this table: its name is not taken from the error text.
+            string sql = "drop materialized view log on " + getSqlName();
+            try {
+                ds.execRaw(sql);
+                ds.commit();
+            } catch (hash<ExceptionInfo> drop_ex) {
+                ds.rollback();
+                throw ex.err, sprintf("%s; running %s as a separate call also failed: %s: %s", ex.desc, sql,
+                    drop_ex.err, drop_ex.desc), ex.arg;
+            }
+            throw ex.err, sprintf("%s; SqlUtil dropped the materialized view log as a separate call (%s); no "
+                + "cleanup is left to do", ex.desc, sql), ex.arg;
+        }
+    }
+
+    #! True if \a ex is this table's online timestamp redefinition reporting a materialized view log it created
+    /** Only the plan's own report qualifies: the top-level error is ORA-20014 with the marker that names this
+        table's interim, so an ORA-20014 raised by other code (a trigger, for example) never drops a log.
+    */
+    private bool timestampMvLogRemains(hash<ExceptionInfo> ex, softlist lsql) {
+        string marker = "ORA-20014: QORE-TZ-MVLOG(" + timestampInterimTable() + "): ";
+        # The report must be the top-level error: the first Oracle error in the description.
+        int pos = ex.desc.find(marker);
+        if (pos < 0 || ex.desc.find("ORA-") != pos) {
+            return False;
+        }
+        foreach auto sql in (lsql) {
+            if (sql.typeCode() == NT_STRING && sql.find(timestampInterimTable()) >= 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+
     #! Reserved interim-table name, stable across process restarts and the final segment swap
     private string timestampInterimTable() {
         return "QORE_TZ_" + SHA256(name.upr()).substr(0, 22).upr();
@@ -4748,6 +4797,8 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     }
 
     # Shared by plan generation and execution: columns and indexes can change after the plan is saved.
+    # The caller declares own, src, target_col, target_tstz (the target type is TIMESTAMP WITH TIME ZONE) and mode_.
+    # Each restriction that DBMS_REDEFINITION reports only after it has started is refused here with its own code.
     private static string timestampEligibilitySql() {
         return "select case when count(*)=0 then sys.dbms_redefinition.cons_use_rowid
                else sys.dbms_redefinition.cons_use_pk end into mode_
@@ -4758,32 +4809,76 @@ public class OracleTable inherits SqlUtil::AbstractTable {
             raise_application_error(-20006,'Mapped identity column ' || r.column_name || ' requires manual migration');
         end loop;
         $end
+        -- START_REDEF_TABLE fails with ORA-42045 after creating the materialized view log.
+        for r in (select policy_name from all_policies where object_owner=own and object_name=src) loop
+            raise_application_error(-20008,'Row-level security (VPD) policy ' || r.policy_name
+                || ' requires manual migration');
+        end loop;
+        -- ORA-42008/ORA-12016 at START: the interim key cannot map the converted column.
+        for r in (select c.constraint_name from all_constraints c join all_cons_columns cc
+                  on cc.owner=c.owner and cc.constraint_name=c.constraint_name
+                  where c.owner=own and c.table_name=src and c.constraint_type='P' and cc.column_name=target_col) loop
+            raise_application_error(-20009,'Primary key ' || r.constraint_name || ' includes column ' || target_col);
+        end loop;
+        -- ORA-02329 while copying dependents: Oracle cannot enforce uniqueness on TIMESTAMP WITH TIME ZONE.
+        if target_tstz then
+            for r in (select c.constraint_name from all_constraints c join all_cons_columns cc
+                      on cc.owner=c.owner and cc.constraint_name=c.constraint_name
+                      where c.owner=own and c.table_name=src and c.constraint_type='U' and cc.column_name=target_col) loop
+                raise_application_error(-20010,'Unique constraint ' || r.constraint_name || ' on column ' || target_col
+                    || ' cannot be enforced on TIMESTAMP WITH TIME ZONE');
+            end loop;
+        end if;
+        -- ORA-00997 at START.
+        for r in (select column_name,data_type from all_tab_cols where owner=own and table_name=src
+                  and data_type in ('LONG','LONG RAW')) loop
+            raise_application_error(-20012,r.data_type || ' column ' || r.column_name || ' requires manual migration');
+        end loop;
+        -- ORA-00955 at interim creation: the interim's nested table storage name clashes with the original's.
+        for r in (select table_name from all_nested_tables where owner=own and parent_table_name=src) loop
+            raise_application_error(-20013,'Nested table storage ' || r.table_name || ' requires manual migration');
+        end loop;
         declare
             quoted_col varchar2(300) := sys.dbms_assert.enquote_name(target_col,false);
             expr varchar2(32767);
-            token varchar2(32767);
-            pos_ pls_integer;
+            -- Oracle quotes column identifiers in catalog expressions. Consume whole identifiers and string
+            -- literals. A qualifier or function name ends with a dot or opening parenthesis.
+            function uses_target(expr varchar2) return boolean is
+                token varchar2(32767);
+                pos_ pls_integer := 1;
+            begin
+                loop
+                    token := regexp_substr(expr,q'~\"[^\"]*\"([[:space:]]*[.(])?|'(''|[^'])*'~',1,pos_);
+                    exit when token is null;
+                    if token = quoted_col then return true; end if;
+                    pos_ := pos_ + 1;
+                end loop;
+                return false;
+            end;
         begin
             for r in (select index_name,column_expression from all_ind_expressions
                       where table_owner=own and table_name=src) loop
                 expr := r.column_expression;
                 -- Oracle represents a descending column as the bare quoted identifier. Its index is copyable.
-                if expr <> quoted_col then
-                    pos_ := 1;
-                    loop
-                        -- Oracle quotes column identifiers in catalog expressions. Consume whole identifiers
-                        -- and string literals. A qualifier or function name ends with a dot or opening parenthesis.
-                        token := regexp_substr(expr,q'~\"[^\"]*\"([[:space:]]*[.(])?|'(''|[^'])*'~',1,pos_);
-                        exit when token is null;
-                        if token = quoted_col then
-                            raise_application_error(-20007,'Unsupported function-based index ' || r.index_name
-                                || ' on column ' || target_col);
-                        end if;
-                        pos_ := pos_ + 1;
-                    end loop;
+                if expr <> quoted_col and uses_target(expr) then
+                    raise_application_error(-20007,'Unsupported function-based index ' || r.index_name
+                        || ' on column ' || target_col);
+                end if;
+            end loop;
+            -- ORA-54033 at the interim ALTER. Hidden virtual columns belong to function-based indexes (above).
+            for r in (select column_name,data_default from all_tab_cols where owner=own and table_name=src
+                      and virtual_column='YES' and user_generated='YES') loop
+                expr := r.data_default;
+                if uses_target(expr) then
+                    raise_application_error(-20011,'Virtual column ' || r.column_name || ' uses column ' || target_col);
                 end if;
             end loop;
         end;";
+    }
+
+    #! A PL/SQL boolean literal: true when the target type is TIMESTAMP WITH TIME ZONE (not LOCAL)
+    private static string timestampTargetZonedSql(string target_type) {
+        return (target_type =~ /\s+with\s+time\s+zone\s*$/i) ? "true" : "false";
     }
 
     private static string timestampCatalogColumn(string ddl_column) {
@@ -4791,17 +4886,22 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     }
 
     #! Asks the package about this session and table before returning SQL or invoking DDL callbacks
-    /** @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED the table or a dependent object cannot be redefined
+    /** @param column the column to convert
+        @param rows the number of its non-NULL values, for the message
+        @param target_type the column's native target type
+
+        @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED the table or a dependent object cannot be redefined
         @since OracleSqlUtilBase 1.7
     */
-    checkTimestampRedefinition(string column, int rows) {
+    checkTimestampRedefinition(string column, int rows, string target_type) {
         string reason;
         if (dblink) {
             reason = "a local Oracle table is required";
         } else {
             try {
                 ds.exec("declare own constant varchar2(128) := %v; src constant varchar2(128) := %v; "
-                    + "target_col constant varchar2(128) := %v; mode_ pls_integer; begin "
+                    + "target_col constant varchar2(128) := %v; target_tstz constant boolean := "
+                    + timestampTargetZonedSql(target_type) + "; mode_ pls_integer; begin "
                     + timestampEligibilitySql() + " end;", schema.upr(), name.upr(),
                     timestampCatalogColumn(oracle_get_sql_identifier(column)));
                 return;
@@ -4833,6 +4933,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     tmp constant varchar2(30) := %s;
     target_col constant varchar2(128) := %s;
     original_type constant varchar2(128) := %s;
+    target_tstz constant boolean := %s;
     h number;
     m number;
     d number;
@@ -4847,6 +4948,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     attempted_finish boolean := false;
     finished boolean := false;
     unchanged_source pls_integer := 1;
+    had_mvlog pls_integer;
     failure varchar2(1024);
 begin
     %s
@@ -4889,6 +4991,8 @@ begin
         execute immediate 'comment on column ' || %s || '.' || sys.dbms_assert.enquote_name(r.column_name,false)
             || ' is ' || chr(39) || replace(r.comments,chr(39),chr(39)||chr(39)) || chr(39);
     end loop;
+    -- START creates a materialized view log on the original table unless it has one. Remember which.
+    select count(*) into had_mvlog from all_mview_logs where log_owner=own and master=src;
     attempted_start := true;
     sys.dbms_redefinition.start_redef_table(own,src,tmp,mapping,mode_);
     sys.dbms_redefinition.copy_table_dependents(own,src,tmp,num_errors=>errors,copy_statistics=>true,copy_mvlog=>true);
@@ -4922,15 +5026,37 @@ exception when others then
                     end;
                 end if;
                 execute immediate %s;
+                -- A START that fails after creating the log (ORA-42045, for example) is not registered, so
+                -- ABORT_REDEF_TABLE leaves the log on the live table. Oracle keeps the table locked until the
+                -- call that ran START ends, so the drop fails here with ORA-04020: ORA-20014 names the drop
+                -- that must run as a separate call (OracleTable::execSql() runs it).
+                if attempted_start and had_mvlog=0 then
+                    for r in (select 1 from all_mview_logs where log_owner=own and master=src) loop
+                        begin
+                            execute immediate 'drop materialized view log on '
+                                || sys.dbms_assert.enquote_name(own,false) || '.'
+                                || sys.dbms_assert.enquote_name(src,false);
+                        exception when others then
+                            -- The marker identifies this operation's report to OracleTable::execSql().
+                            raise_application_error(-20014,substrb('QORE-TZ-MVLOG(' || tmp || '): ' || failure
+                                || '; the materialized view log that '
+                                || 'this operation created remains (' || sqlerrm || '); drop it with DROP '
+                                || 'MATERIALIZED VIEW LOG ON ' || sys.dbms_assert.enquote_name(own,false) || '.'
+                                || sys.dbms_assert.enquote_name(src,false),1,1800),true);
+                        end;
+                    end loop;
+                end if;
             end if;
         exception when others then
+            if sqlcode = -20014 then raise; end if;
             raise_application_error(-20005,substrb(failure || '; cleanup of ' || own || '.' || tmp ||
                 ' failed: ' || sqlerrm,1,1800),true);
         end;
     end if;
     raise;
 end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
-            getSqlValue(timestampCatalogColumn(column)), getSqlValue(source_type.upr()), timestampEligibilitySql(),
+            getSqlValue(timestampCatalogColumn(column)), getSqlValue(source_type.upr()),
+            timestampTargetZonedSql(target_type), timestampEligibilitySql(),
             getSqlValue(conversion),
             getSqlValue(sprintf("alter table %s modify (%s %s)", shadow, column, target_type)),
             getSqlValue(shadow), getSqlValue(shadow), getSqlValue("drop table " + shadow + " cascade constraints purge"),

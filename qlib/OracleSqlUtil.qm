@@ -79,9 +79,11 @@ module OracleSqlUtil {
 
     Supply @c timestamp_source_zones when aligning a populated timestamp, for example
     <tt>{"timestamp_source_zones":{"orders":{"placed_at":"America/New_York"}}}</tt>. SqlUtil uses
-    @c SYS.DBMS_REDEFINITION on the native and JDBC Oracle paths. The table owner needs EXECUTE on the
-    package, privileges to create the interim table, materialized view and dependent objects in its schema,
-    and space for both copies. Online redefinition is available on Oracle Free and Enterprise Edition.
+    @c SYS.DBMS_REDEFINITION on the native and JDBC Oracle paths. The user running the migration (the
+    datasource's user, not necessarily the table owner) needs EXECUTE on the package and the privileges to
+    create the interim table, materialized view log and dependent objects in the table's schema: for another
+    owner's table, the corresponding ANY privileges that Oracle's prerequisites list. The schema needs space
+    for both copies. Online redefinition is available on Oracle Free and Enterprise Edition.
     On an unsupported edition such as Standard Edition 2, or when the session or table is ineligible,
     @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED reports the Oracle reason during preflight.
     A migration administrator operating across schemas supplies the owner in the table name, for example
@@ -93,8 +95,17 @@ module OracleSqlUtil {
     Keep concurrent schema and permission changes out of the migration window. Budget extra disk space
     for the interim table, its indexes, and the materialized view log. Tables without an enabled primary
     key use Oracle's rowid mode, which can leave a hidden unused column after a successful switch.
-    Tables with an identity column or a function-based index that uses the converted column require manual
-    migration. A descending index on a wall timestamp or an expression index on another column can be copied.
+    The preflight refuses, with @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED and the reason, the tables that
+    online redefinition cannot convert; they require manual migration:
+    - an identity column;
+    - a row-level security (Virtual Private Database) policy on the table;
+    - a primary key that includes the converted column;
+    - a unique constraint on a column converted to TIMESTAMP WITH TIME ZONE (Oracle cannot enforce one);
+    - a function-based index or a virtual column that uses the converted column;
+    - a LONG or LONG RAW column;
+    - a nested table column.
+
+    A descending index on a wall timestamp or an expression index on another column can be copied.
     Oracle represents an index on a TIMESTAMP WITH TIME ZONE as a UTC extraction expression; the same
     restriction applies when converting that indexed column.
 
@@ -110,6 +121,13 @@ module OracleSqlUtil {
 
     @par Recovery after an interruption
     A conversion error before cutover aborts the operation and removes its own interim table. If the
+    operation created the materialized view log on the original table, it is removed too; when Oracle
+    fails the redefinition after creating the log, it keeps the table locked until the failed call ends,
+    so the plan cannot drop the log itself and raises ORA-20014 with the original error and the statement
+    to run: <tt>DROP MATERIALIZED VIEW LOG ON "OWNER"."TABLE"</tt>. When SqlUtil executes the change
+    itself (for example @ref SqlUtil::AbstractTable::modifyColumn() "modifyColumn()"), it runs that drop as a
+    separate call and raises the ORA-20014 error with a note that the log was dropped; run the drop yourself
+    after a saved plan fails this way. A log that existed before the operation is kept. If the
     final synchronization raises an error, SqlUtil checks the live column type before discarding the
     interim. An uncertain or completed switch leaves the old copy available for inspection.
     The next alignment raises @c TIMESTAMP-ZONE-ALIGNMENT-RECOVERY if the reserved interim name still
