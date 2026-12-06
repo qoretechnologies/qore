@@ -41,7 +41,9 @@
     create_object() or to Class::newObject()) that module code calls, and a module loaded by its path, which is not
     library code, are refused.  Reflection's Function::call() of a builtin function of the declared domain (and of
     create_object()) in the module code is relieved as well, while the caller's own reflection call and a reflection
-    Function of the caller's Program that the module code calls are refused (qore#8656).
+    Function of the caller's Program that the module code calls are refused (qore#8656).  A direct read of a builtin
+    constant of the declared domain in the module code, also on a thread that it starts, is decided as its read with
+    reflection is; the read of the module without the domain and the caller's own read are refused (qore#8712).
 
     Each case runs the same script with the source module and with the module AOT-compiled with \c -O0 and \c -O3, in
     the default execution mode and in every execution mode, with and without a SandboxManager, and expects the same
@@ -116,6 +118,11 @@ nodom_refl_fn_call: INVALID-FUNCTION-ACCESS: function 'getuid(...)'; functional 
 caller_call_mod_refl_fn: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
 caller_mod_refl_fn_to_mod_call: int
 caller_closure_mod_refl_fn: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
+const_read: string
+refl_const_read: string
+thread_const_read: string
+nodom_const_read: INVALID-CONSTANT-ACCESS: constant 'BuildHost' (functional domain: EXTERNAL_INFO
+caller_refl_const_read: REFLECTION-ACCESS-ERROR: constant 'BuildHost' (functional domain: EXTERNAL_INFO
 ";
 
         #! the output of the cases for a restricted caller without a SandboxManager (library modules run with their own
@@ -170,6 +177,11 @@ nodom_refl_fn_call: int
 caller_call_mod_refl_fn: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
 caller_mod_refl_fn_to_mod_call: int
 caller_closure_mod_refl_fn: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
+const_read: string
+refl_const_read: string
+thread_const_read: string
+nodom_const_read: string
+caller_refl_const_read: REFLECTION-ACCESS-ERROR: constant 'BuildHost' (functional domain: EXTERNAL_INFO
 ";
 
         #! the output of the cases of module code that a restricted tenant's code calls while it runs in a Program of
@@ -234,6 +246,11 @@ nodom_refl_fn_call: int
 caller_call_mod_refl_fn: int
 caller_mod_refl_fn_to_mod_call: int
 caller_closure_mod_refl_fn: int
+const_read: string
+refl_const_read: string
+thread_const_read: string
+nodom_const_read: string
+caller_refl_const_read: string
 ";
     }
 
@@ -516,6 +533,29 @@ public string sub refl_fn_call() {
 public auto sub refl_call_create() {
     return Function::forName(\"Qore::create_object\").call(\"InfoRelief::OwnProbe\").field;
 }
+
+# a direct read of a builtin constant of the declared domain in the module code (qore#8712)
+public string sub const_read() {
+    return Qore::BuildHost.typeCode() == NT_STRING ? \"string\" : \"not string\";
+}
+
+# the same read with reflection (qore#8712)
+public string sub refl_const_read() {
+    return Constant::forName(\"Qore::BuildHost\").getValue().typeCode() == NT_STRING ? \"string\" : \"not string\";
+}
+
+# a direct read of the constant on a thread that the module code starts (qore#8712)
+public string sub thread_const_read() {
+    Queue q();
+    background sub () {
+        try {
+            q.push(Qore::BuildHost.typeCode() == NT_STRING ? \"string\" : \"not string\");
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex.err);
+        }
+    }();
+    return q.get(60s);
+}
 }
 ";
     }
@@ -551,6 +591,11 @@ public auto sub refl_create_builtin() {
 # a reflection Function::call() of a builtin function of a domain that the module does not declare (qore#8656)
 public string sub refl_fn_call() {
     return Function::forName(\"Qore::getuid\").call().typeCode() == NT_INT ? \"int\" : \"not int\";
+}
+
+# a direct read of a builtin constant of a domain that the module does not declare (qore#8712)
+public string sub const_read() {
+    return Qore::BuildHost.typeCode() == NT_STRING ? \"string\" : \"not string\";
 }
 }
 ";
@@ -730,6 +775,14 @@ auto sub caller_refl_fn_call() {
 }
 auto sub refl_fn_undeclared() { return InfoRelief::refl_fn_undeclared(); }
 auto sub nodom_refl_fn_call() { return NoDomRelief::refl_fn_call(); }
+auto sub const_read() { return InfoRelief::const_read(); }
+auto sub refl_const_read() { return InfoRelief::refl_const_read(); }
+auto sub thread_const_read() { return InfoRelief::thread_const_read(); }
+auto sub nodom_const_read() { return NoDomRelief::const_read(); }
+# the caller's own read of the constant with reflection is checked against its own restrictions (qore#8712)
+auto sub caller_refl_const_read() {
+    return Constant::forName(\"Qore::BuildHost\").getValue().typeCode() == NT_STRING ? \"string\" : \"not string\";
+}
 auto sub caller_call_mod_refl_fn() {
     return InfoRelief::return_refl_fn().call().typeCode() == NT_INT ? \"int\" : \"not int\";
 }
@@ -807,7 +860,8 @@ foreach string f in ((\"fn_cf\", \"fn_ref\", \"mod_ret_ref\", \"mod_ret_cached_r
         \"caller_create_ref_to_mod_call\", \"mod_ret_create_ref\", \"refl_static_call\", \"refl_fn_call\",
         \"caller_refl_fn_call\", \"caller_refl_fn_to_mod_call\",
         \"refl_fn_undeclared\", \"nodom_refl_fn_call\", \"caller_call_mod_refl_fn\",
-        \"caller_mod_refl_fn_to_mod_call\", \"caller_closure_mod_refl_fn\")) {
+        \"caller_mod_refl_fn_to_mod_call\", \"caller_closure_mod_refl_fn\", \"const_read\", \"refl_const_read\",
+        \"thread_const_read\", \"nodom_const_read\", \"caller_refl_const_read\")) {
     try {
         printf(\"%%s: %%s\\n\", f, p.callFunction(f));
     } catch (hash<ExceptionInfo> ex) {
