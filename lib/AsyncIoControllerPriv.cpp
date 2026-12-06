@@ -2750,6 +2750,15 @@ AsyncIoSandboxContext capture_async_io_sandbox_context() {
             || ctx->caller_program_creation.carries()) {
         return ctx;
     }
+    // the origin of the capturing code's call chain, when it is clean (qore#8257): kept in a context that carries
+    // nothing else, so that the operation's steps run as they do without one (only once a host attestation exists;
+    // a context that is not kept leaves the work's origin unknown, which fails closed)
+    if (ctx->chain_origin.isClean() && !ctx->lent) {
+        std::shared_ptr<QoreSandboxContext> origin_ctx = std::make_shared<QoreSandboxContext>(false, false,
+            QoreSandboxContext::ModuleCleanupFlagsOnly::Flags);
+        origin_ctx->chain_origin = ctx->chain_origin;
+        return origin_ctx;
+    }
     return AsyncIoSandboxContext();
 }
 
@@ -4223,6 +4232,8 @@ void QoreCallDispatcher::waitForOwnerAppIdle(const std::string& owner, qore_prog
 }
 
 void QoreCallDispatcher::workerEntry(ExceptionSink* xsink, void* arg) {
+    // the worker's loop runs no Qore code below its work items: each item's captured origin decides (qore#8257)
+    qore_set_thread_worker_root();
     QoreCallDispatcher* self = static_cast<QoreCallDispatcher*>(arg);
     self->workerLoop(xsink);
     if (*xsink) {
@@ -4365,6 +4376,10 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
         // item (or a synchronous caller), which carries the flag itself (AsyncIoDeferredRelease::module_cleanup_delegate)
         QoreModuleCleanupDelegateHelper cleanup_delegate(async_item.sandbox_ctx
             && async_item.sandbox_ctx->module_cleanup_delegate);
+        // the origin of the call chain of the code that submitted the operation or added the timer, captured with it;
+        // restored after the item, so that nothing carries over to the next item of the worker (qore#8257)
+        QoreChainOriginScope chain_origin_scope(async_item.sandbox_ctx ? async_item.sandbox_ctx->chain_origin
+            : QoreChainOrigin());
         // the work of an operation that the cleanup canceled cannot start new asynchronous work (see
         // checkModuleCleanupNewWork(), qore#7027)
         ModuleCleanupAsyncCallbackHelper cleanup_callback(async_item.sandbox_ctx
@@ -5232,7 +5247,8 @@ std::vector<std::string> cgroup_dirs(const cgroup_mount& mount, const std::strin
 #ifdef __linux__
 //! reads a small file; returns false if it cannot be read
 bool cgroup_read_file(const std::string& path, std::string& contents) {
-    int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    // never on a standard descriptor number (qore#8540)
+    int fd = qore_move_internal_descriptor(open(path.c_str(), O_RDONLY | O_CLOEXEC));
     if (fd < 0) {
         return false;
     }
@@ -9613,6 +9629,8 @@ static size_t timeout_heap_capacity(const std::priority_queue<T, C, Cmp>& pq) {
 }
 
 void AsyncIoControllerPriv::ioThreadEntry(ExceptionSink* xsink, void* arg) {
+    // the I/O thread runs no Qore code of its own: outside a work item, nothing is attested on it (qore#8257)
+    qore_set_thread_worker_root();
     on_async_io_thread = true;
     IoThreadStartInfo* start_info = static_cast<IoThreadStartInfo*>(arg);
     AsyncIoControllerPriv* self = start_info->ctrl;

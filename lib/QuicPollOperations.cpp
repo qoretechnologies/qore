@@ -2155,8 +2155,9 @@ int SocketQuicClientPollOperation::migrateConnection(ExceptionSink* xsink, bool*
 #else
     int new_fd = ::socket(remote_addr_.ss_family, SOCK_DGRAM, 0);
 #endif
-    // never on a standard descriptor number (qore#8533)
-    new_fd = qore_move_from_standard_descriptor(new_fd);
+    // never on a standard descriptor number, whether a sandbox was activated or not: the library creates it for the
+    // connection, which no code asked for (qore#8533, qore#8540)
+    new_fd = qore_move_internal_descriptor(new_fd);
     if (new_fd < 0) {
         xsink->raiseErrnoException("QUIC-MIGRATION-ERROR", errno,
             "failed to create new UDP socket for migration");

@@ -172,7 +172,7 @@ std::string scan_acct_path() {
 
 void scan_acct_dump() {
     std::string path = scan_acct_path();
-    FILE* f = fopen(path.c_str(), "w");
+    FILE* f = qore_fopen_internal(path.c_str(), "w");
     if (!f) {
         return;
     }

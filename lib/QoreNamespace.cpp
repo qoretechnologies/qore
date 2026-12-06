@@ -85,6 +85,7 @@
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QC_FilePollOperation.h"
 #include "qore/intern/QC_SandboxManager.h"
+#include "qore/intern/QC_HostAttestation.h"
 #include "qore/intern/QC_QoreParseOptions.h"
 #include "qore/intern/QC_Channel.h"
 #include "qore/intern/QC_ChannelIterator.h"
@@ -2514,6 +2515,9 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     // to resolve circular dependencies: Program/Expression class, and SandboxManager, whose callGoverned() takes a
     // Program
     preinitProgramClass();
+    // the host attestation classes (qore#8257): before SandboxManager, whose createHostAttestation() returns one
+    qns.addSystemClass(initHostAttestationSnapshotClass(qns));
+    qns.addSystemClass(initHostAttestationClass(qns));
     qns.addSystemClass(initSandboxManagerClass(qns));  // must be before Program class
     qns.addSystemClass(initParseOptionsClass(qns));  // must be before Program class
     qns.addSystemClass(initExpressionClass(qns));

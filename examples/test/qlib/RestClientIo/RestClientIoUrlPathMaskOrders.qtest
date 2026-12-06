@@ -1,0 +1,401 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires HttpClientIo
+%requires Logger
+
+%exec-class RestClientIoUrlPathMaskOrdersTest
+
+# the URL path mask of a RestClientIo client is registered with its connection manager, which masks everything that it
+# logs with the masks of its clients (qore#8630): the logs are masked whatever the order of setLogger(),
+# setUrlPathMask() and copyWithUrl(), for a shared and for an explicitly given manager; only the owner sets a mask
+
+class CaptureLogAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params;
+        }
+    }
+
+    list<string> getMessages() {
+        AutoLock al(m);
+        return messages;
+    }
+
+    int size() {
+        AutoLock al(m);
+        return messages.size();
+    }
+}
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, '{"ok": true}', {"Content-Type": "application/json"});
+    }
+}
+
+public class RestClientIoUrlPathMaskOrdersTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        int port;
+        string sec;
+        string url;
+
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        const TenantCode = "%modern
+%requires Logger
+%requires HttpClientIo
+%requires RestClientIo
+string sub set_mask(object o) {
+    try {
+        o.setUrlPathMask(string sub (string t) { return t; });
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub add_log_mask(object mgr) {
+    try {
+        mgr.addLogMask(string sub (string t) { return t; });
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub own_client_mask(object mgr, string url) {
+    RestClientIo::RestClientIo rc({\"url\": url}, mgr);
+    try {
+        rc.setUrlPathMask(string sub (string t) { return t; });
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+bool sub has_get_logger(object mgr) {
+    return mgr.hasCallableMethod(\"getLogger\");
+}
+";
+    }
+
+    constructor() : Test("RestClientIoUrlPathMaskOrdersTest", "1.0") {
+        addTestCase("logger and mask orders", \ordersTest());
+        addTestCase("copies: independent registrations", \copyTest());
+        addTestCase("an explicitly given manager", \explicitManagerTest());
+        addTestCase("connections and streams created before the mask or the logger", \pooledTest());
+        addTestCase("a destroyed client removes its registration", \registrationLifetimeTest());
+        addTestCase("the log mask API of the manager", \managerApiTest());
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            addTestCase("only the owner sets a mask, " + m, sub () { sandboxTest(m); });
+        }
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger srv_logger("srv", LoggerLevel::getLevelError());
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": srv_logger});
+        server.setDefaultHandler("ok", new OkHandler());
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        sec = "ord-secret-" + get_random_string(12);
+        url = sprintf("http://127.0.0.1:%d/links/%s/api/v1", port, sec);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    code<string(string)> getMask() {
+        string s = sec;
+        return string sub (string t) {
+            return replace(t, s, "<masked>");
+        };
+    }
+
+    Logger getLogger(CaptureLogAppender app) {
+        Logger lg("mask-order", LoggerLevel::getLevelDebug());
+        lg.addAppender(app);
+        return lg;
+    }
+
+    #! sends a request with the client and checks the messages logged since @a from
+    checkRequest(string label, RestClientIo::RestClientIo rc, CaptureLogAppender app, bool masked = True) {
+        int from = app.size();
+        rc.restGet("ok");
+        string logs = app.getMessages()[from..].join("\n");
+        assertNeq(-1, logs.find("HttpClientConnectionManager:"), label + ": premise: the manager logged");
+        assertNeq(-1, logs.find("RestClientIo:"), label + ": premise: the client logged");
+        if (masked) {
+            assertEq(-1, logs.find(sec), label + ": the logs have no secret");
+            assertNeq(-1, logs.find("<masked>"), label + ": the logs have the masked path");
+        } else {
+            assertNeq(-1, logs.find(sec), label + ": premise: the logs of a client without a mask are not masked");
+        }
+    }
+
+    ordersTest() {
+        # the logger given to the constructor, then the mask
+        {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo rc({"url": url, "logger": getLogger(app)});
+            on_exit rc.close();
+            rc.setUrlPathMask(getMask());
+            checkRequest("constructor logger, then mask", rc, app);
+        }
+        # the mask, then setLogger()
+        {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo rc({"url": url});
+            on_exit rc.close();
+            rc.setUrlPathMask(getMask());
+            rc.setLogger(getLogger(app));
+            checkRequest("mask, then setLogger()", rc, app);
+        }
+        # setLogger(), then the mask
+        {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo rc({"url": url});
+            on_exit rc.close();
+            rc.setLogger(getLogger(app));
+            rc.setUrlPathMask(getMask());
+            checkRequest("setLogger(), then mask", rc, app);
+        }
+        # the logger of the manager set directly by its owner, after the mask
+        {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo rc({"url": url});
+            on_exit rc.close();
+            rc.setUrlPathMask(getMask());
+            rc.setLogger(getLogger(app));
+            CaptureLogAppender app2();
+            app2.open();
+            rc.getConnectionManager().setLogger(getLogger(app2));
+            int from = app2.size();
+            rc.restGet("ok");
+            string logs = app2.getMessages()[from..].join("\n");
+            assertNeq(-1, logs.find("HttpClientConnectionManager:"), "manager setLogger(): premise: logged");
+            assertEq(-1, logs.find(sec), "manager setLogger(): the logs have no secret");
+        }
+        # a logger cleared and set again
+        {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo rc({"url": url, "logger": getLogger(app)});
+            on_exit rc.close();
+            rc.setUrlPathMask(getMask());
+            rc.setLogger();
+            int from = app.size();
+            rc.restGet("ok");
+            assertEq(from, app.size(), "a cleared logger logs nothing");
+            CaptureLogAppender app2();
+            app2.open();
+            rc.setLogger(getLogger(app2));
+            checkRequest("logger set again", rc, app2);
+        }
+        # the mask cleared: the logs are not masked (premise of the checks above)
+        {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo rc({"url": url, "logger": getLogger(app)});
+            on_exit rc.close();
+            rc.setUrlPathMask(getMask());
+            rc.setUrlPathMask();
+            checkRequest("mask cleared", rc, app, False);
+        }
+        # the mask replaced
+        {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo rc({"url": url, "logger": getLogger(app)});
+            on_exit rc.close();
+            rc.setUrlPathMask(string sub (string t) { return t; });
+            rc.setUrlPathMask(getMask());
+            checkRequest("mask replaced", rc, app);
+        }
+    }
+
+    copyTest() {
+        # the copy clears its mask and sets a logger: the original's requests are masked (fu3 B3' 1)
+        {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo orig({"url": url, "logger": getLogger(app)});
+            on_exit orig.close();
+            orig.setUrlPathMask(getMask());
+            RestClientIo::RestClientIo copy = cast<RestClientIo::RestClientIo>(orig.copyWithUrl(url));
+            assertTrue(copy.getConnectionManager() == orig.getConnectionManager(), "premise: the manager is shared");
+            copy.setUrlPathMask();
+            CaptureLogAppender app2();
+            app2.open();
+            copy.setLogger(getLogger(app2));
+            int from = app2.size();
+            orig.restGet("ok");
+            string logs = app2.getMessages()[from..].join("\n");
+            assertNeq(-1, logs.find("HttpClientConnectionManager:"), "copy cleared: premise: the manager logged");
+            assertEq(-1, logs.find(sec), "copy cleared: the original's requests are masked");
+            assertEq(-1, app.getMessages().join("\n").find(sec), "copy cleared: the original's logger has no secret");
+        }
+        # a copy made before the mask, which sets its own: the copy's requests are masked (fu3 B3' 2)
+        {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo orig({"url": url, "logger": getLogger(app)});
+            on_exit orig.close();
+            RestClientIo::RestClientIo copy = cast<RestClientIo::RestClientIo>(orig.copyWithUrl(url));
+            copy.setUrlPathMask(getMask());
+            CaptureLogAppender app2();
+            app2.open();
+            copy.setLogger(getLogger(app2));
+            checkRequest("copy masks after the copy", copy, app2);
+        }
+        # the original clears its mask: the copy keeps its own
+        {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo orig({"url": url, "logger": getLogger(app)});
+            on_exit orig.close();
+            orig.setUrlPathMask(getMask());
+            RestClientIo::RestClientIo copy = cast<RestClientIo::RestClientIo>(orig.copyWithUrl(url));
+            orig.setUrlPathMask();
+            checkRequest("original cleared: the copy", copy, app);
+            assertEq("<masked>", copy.maskDiagnosticText(sec), "the copy has the mask");
+            assertEq(sec, orig.maskDiagnosticText(sec), "premise: the original has none");
+        }
+    }
+
+    explicitManagerTest() {
+        # setLogger(), then the mask (fu3 B3' 3), and the reverse
+        foreach bool logger_first in ((True, False)) {
+            string label = logger_first ? "explicit manager, logger first" : "explicit manager, mask first";
+            HttpClientIo::HttpClientConnectionManager mgr();
+            on_exit mgr.closeAll();
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo rc({"url": url}, mgr);
+            if (logger_first) {
+                rc.setLogger(getLogger(app));
+                rc.setUrlPathMask(getMask());
+            } else {
+                rc.setUrlPathMask(getMask());
+                rc.setLogger(getLogger(app));
+            }
+            checkRequest(label, rc, app);
+            # another client of the manager without a mask: the manager masks with the masks of all its clients
+            RestClientIo::RestClientIo other({"url": url}, mgr);
+            CaptureLogAppender app2();
+            app2.open();
+            other.setLogger(getLogger(app2));
+            int from = app2.size();
+            other.restGet("ok");
+            string mgr_logs = (map $1, app2.getMessages()[from..], $1 =~ /^HttpClientConnectionManager:/).join("\n");
+            assertNeq("", mgr_logs, label + ": other client: premise: the manager logged");
+            assertEq(-1, mgr_logs.find(sec), label + ": the manager's logs of another client are masked");
+        }
+    }
+
+    pooledTest() {
+        CaptureLogAppender app();
+        app.open();
+        RestClientIo::RestClientIo rc({"url": url, "logger": getLogger(app)});
+        on_exit rc.close();
+        # a connection is pooled before the mask is set
+        rc.restGet("ok");
+        rc.setUrlPathMask(getMask());
+        # the pooled connection is used again
+        checkRequest("pooled connection", rc, app);
+
+        # a connection pooled before the logger is set logs into it, masked
+        CaptureLogAppender app2();
+        app2.open();
+        RestClientIo::RestClientIo rc2({"url": url});
+        on_exit rc2.close();
+        rc2.setUrlPathMask(getMask());
+        rc2.restGet("ok");
+        rc2.setLogger(getLogger(app2));
+        checkRequest("logger after the connection", rc2, app2);
+    }
+
+    registrationLifetimeTest() {
+        CaptureLogAppender app();
+        app.open();
+        RestClientIo::RestClientIo orig({"url": url, "logger": getLogger(app)});
+        on_exit orig.close();
+        int calls = 0;
+        RestClientIo::RestClientIo copy = cast<RestClientIo::RestClientIo>(orig.copyWithUrl(url));
+        copy.setUrlPathMask(string sub (string t) {
+            ++calls;
+            return t;
+        });
+        orig.restGet("ok");
+        assertGt(0, calls, "premise: the copy's mask masks the manager's logs");
+        delete copy;
+        calls = 0;
+        orig.restGet("ok");
+        assertEq(0, calls, "the mask of a destroyed client is no longer registered");
+    }
+
+    managerApiTest() {
+        HttpClientIo::HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        string id = mgr.addLogMask(string sub (string t) { return t; });
+        assertRegex("^[0-9a-f]{32}$", id, "the registration ID is random");
+        string id2 = mgr.copyLogMask(id);
+        assertNeq(id, id2, "a copy is another registration");
+        assertTrue(mgr.removeLogMask(id), "removed");
+        assertFalse(mgr.removeLogMask(id), "removed once");
+        assertTrue(mgr.removeLogMask(id2), "the copy is removed independently");
+        assertThrows("HTTP-CLIENT-LOG-MASK-ERROR", \mgr.copyLogMask(), id);
+        # the manager gives its logger to no one (fu3 B4)
+        assertFalse(mgr.hasCallableMethod("getLogger"), "the manager has no public getLogger()");
+    }
+
+    sandboxTest(string mode) {
+        HttpClientIo::HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        RestClientIo::RestClientIo rc({"url": url}, mgr);
+        on_exit rc.close();
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setExecMode(Modes{mode});
+        p.setSandboxManager(new SandboxManager());
+        p.parse(TenantCode, "tenant");
+        # a tenant cannot set the mask of the host's client: a mask sees every diagnostic text (fu3 S15)
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("set_mask", rc), "the host's client, " + mode);
+        assertEq(sec, rc.maskDiagnosticText(sec), "the client has no mask after the refusal, " + mode);
+        # nor register a mask with the host's manager
+        assertEq("PERMISSION-DENIED", p.callFunction("add_log_mask", mgr), "the host's manager, " + mode);
+        # a client of the tenant on the host's manager cannot set a mask that would see the host's logs
+        assertEq("PERMISSION-DENIED", p.callFunction("own_client_mask", mgr, url),
+            "the tenant's client of the host's manager, " + mode);
+        assertFalse(p.callFunction("has_get_logger", mgr), "no getLogger() for the tenant, " + mode);
+        # the host still sets the mask
+        rc.setUrlPathMask(getMask());
+        assertEq("<masked>", rc.maskDiagnosticText(sec), "the host sets the mask, " + mode);
+    }
+}

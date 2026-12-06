@@ -437,6 +437,15 @@ public class AssemblyAiAudioUpload {
         @throw ASSEMBLYAI-CONFIG-ERROR invalid media type or missing PCM configuration
     */
     constructor(AssemblyAiRestClientIo client, hash<auto> config, string media_type, bool sync) {
+        # secret URL path segments are masked in every exception that leaves the opening of the upload, which uses
+        # the connection manager of the client directly (setUrlPathMask())
+        on_error {
+            # (the parameter: the member is not set before the configuration is checked)
+            *hash<ExceptionInfo> mex = client.maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         if (media_type != "audio/wav" && media_type != "audio/pcm") {
             throw "ASSEMBLYAI-CONFIG-ERROR", "audio media type must be audio/wav or audio/pcm";
         }

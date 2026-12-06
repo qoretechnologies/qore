@@ -35,7 +35,6 @@
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QoreDir.h"
 #include <sstream>
-#include <fstream>
 #include <map>
 
 #include "qore/intern/qore_qd_private.h"
@@ -95,10 +94,12 @@ std::string QoreDir::get_file_content(const QoreString& fullPath) {
       return "";
     }
 
-    std::ifstream file(fullPath.c_str());
-    std::stringstream buffer;
-    buffer << file.rdbuf();
-    return buffer.str();
+    // never on a standard descriptor number (qore#8540); a file that cannot be read gives no content
+    std::string contents;
+    if (!qore_read_file_internal(fullPath.c_str(), contents)) {
+        contents.clear();
+    }
+    return contents;
 }
 
 // checks the sandbox filesystem policy, if any, for the given access to the directory, if one is set

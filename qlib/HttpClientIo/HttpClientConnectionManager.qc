@@ -79,6 +79,61 @@ class AsyncRace {
     }
 }
 
+#! The masking logger of a connection manager (see HttpClientConnectionManager::addLogMask())
+/** The manager changes its logger and masks when its own caller checks allow it: a registration ID copies or removes a
+    mask with no caller check (HttpClientConnectionManager::copyLogMask(), HttpClientConnectionManager::removeLogMask()),
+    so these changes do not depend on the caller as those of MaskingLoggerWrapper do.  The connections, streams and poll
+    operations of the manager keep the object, so the setters require the key that the manager created it with, which
+    only the manager has.
+*/
+class HttpClientLogMasker inherits Logger::MaskingLoggerWrapper {
+    private:internal {
+        #! The key that the setters require
+        string key;
+    }
+
+    #! Creates the object with the key that its setters require
+    constructor(string key) : Logger::MaskingLoggerWrapper() {
+        self.key = key;
+    }
+
+    #! Refuses: the logger of the object is set only by the manager (setLoggerIntern())
+    /** @throw HTTP-CLIENT-LOG-MASK-ERROR always
+    */
+    setLogger(*LoggerInterface logger) {
+        throw "HTTP-CLIENT-LOG-MASK-ERROR", "the masking logger of a connection manager is changed only by the "
+            "manager";
+    }
+
+    #! Refuses: the masks of the object are set only by the manager (setMasksIntern())
+    /** @throw HTTP-CLIENT-LOG-MASK-ERROR always
+    */
+    setMasks(*list<code<string(string)>> masks) {
+        throw "HTTP-CLIENT-LOG-MASK-ERROR", "the masking logger of a connection manager is changed only by the "
+            "manager";
+    }
+
+    #! Sets the logger, without a caller check, if @a key is the key of the object
+    setLoggerIntern(string key, *LoggerInterface logger) {
+        checkKey(key);
+        self.logger = logger;
+    }
+
+    #! Sets the masks, without a caller check, if @a key is the key of the object
+    setMasksIntern(string key, *list<code<string(string)>> masks) {
+        checkKey(key);
+        self.masks = masks ?? ();
+    }
+
+    #! Throws an exception if @a key is not the key of the object
+    private:internal checkKey(string key) {
+        if (key != self.key) {
+            throw "HTTP-CLIENT-LOG-MASK-ERROR", "the masking logger of a connection manager is changed only by the "
+                "manager";
+        }
+    }
+}
+
 #! Unified connection pool manager with protocol auto-selection
 /** This class manages a pool of HTTP/1.1, HTTP/2, and HTTP/3 connections, providing:
 
@@ -210,6 +265,24 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         const AsyncHappyEyeballsRaceRecheckMs = 250;
     }
 
+    private:internal {
+        #! The key of @ref log_masker, which its setters require (set in initManager())
+        string log_masker_key;
+
+        #! Masks what the manager, its connections and its streams log with the registered log masks
+        /** Its logger is the logger given to the manager.  The connections and streams keep it, so that a logger set
+            later and every mask registered later apply to them too.  Created in initManager() with its key: an
+            initializer of a private:internal member that reads another one sees no value in an object of a subclass.
+        */
+        HttpClientLogMasker log_masker;
+
+        #! The log masks registered with the manager, by their registration IDs (see @ref addLogMask())
+        hash<string, code<string(string)>> log_masks = {};
+
+        #! Serializes changes of the logger and of the log masks
+        Mutex log_lock();
+    }
+
     private {
         #! Options for this manager
         hash<HttpClientConnectionManagerOptions> opts;
@@ -248,7 +321,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         #! AsyncSocketIoController for async operations
         AsyncSocketIo::AsyncSocketIoController controller;
 
-        #! Logger
+        #! The logger that the manager, its connections and its streams log into: @ref log_masker with a logger
+        /** See @ref setLogger() and @ref addLogMask().
+        */
         *LoggerInterface logger;
 
         #! Parsed proxy info (host, port, protocol, ssl)
@@ -546,13 +621,18 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     #! Initializes the manager once its creator was checked
     private:internal initManager(*hash<HttpClientConnectionManagerOptions> opts) {
         creator_checked = True;
+        log_masker_key = get_random_bytes(16).toHex();
+        log_masker = new HttpClientLogMasker(log_masker_key);
         self.opts = opts ?? <HttpClientConnectionManagerOptions>{};
         # a trust store verifies server certificates: it implies verification unless a verification mode is given, so
         # that it is not ignored (qoretechnologies/qore#7248)
         if (self.opts.ssl_trust_store && !exists self.opts.ssl_verify_mode) {
             self.opts.ssl_verify_mode = SSL_VERIFY_PEER;
         }
-        self.logger = self.opts.logger;
+        if (self.opts.logger) {
+            log_masker.setLoggerIntern(log_masker_key, self.opts.logger);
+            self.logger = log_masker;
+        }
         origin_tls_credentials = remove self.opts.origin_tls_credentials;
         if (origin_tls_credentials) {
             foreach string url in ((origin_tls_credentials.url,) + (origin_tls_credentials.additional_origins ?? ())) {
@@ -1742,6 +1822,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTP-CLIENT-UNKNOWN-PROTOCOL a redirect location has a scheme other than \c http or \c https
         @throw HTTPCLIENT-RECEIVE-ERROR the response could not be received
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
+        @throw ENCODING-ERROR the response's \c Content-Encoding header names an unsupported or malformed coding, or
+        stacks more than @ref HttpClientStreamHandle::MaxContentCodings codings (when \c decode is @ref True)
 
         @par Example:
         @code{.py}
@@ -1868,9 +1950,10 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                     # the connection is already closed
                 }
             }
-            keep = True;
-            return new HttpClientResponseStream(sh, resp, request_url,
+            HttpClientResponseStream stream = new HttpClientResponseStream(sh, resp, request_url,
                 rf.getRedirects(), pending, ended, o.decode);
+            keep = True;
+            return stream;
         }
     }
 
@@ -6467,7 +6550,12 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Sets the logger for this connection manager
-    /** @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
+    /** @note a connection that the manager created while it had no logger does not log, also after a logger is set:
+        without a logger, the manager gives its connections none, so that they do not format messages that nothing
+        logs; the connections created after the logger is set log into it (through the masks of the manager, see
+        @ref addLogMask())
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
         of a connection manager that its sandbox did not create (see
         @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()")
@@ -6477,7 +6565,89 @@ printf("%d connection(s) migrated\n", migrated);
         checkStateCaller("set the logger of");
         # the manager can be shared by the clients of several owners (issue 6842)
         SandboxManager::checkObjectOwnedByCaller(self, "change the logger of");
-        self.logger = logger;
+        AutoLock al(log_lock);
+        # the connections and streams that have the masking logger log into the new logger, masked
+        log_masker.setLoggerIntern(log_masker_key, logger);
+        self.logger = logger ? log_masker : NOTHING;
+    }
+
+    #! Registers a mask that the manager applies to everything that it, its connections and its streams log
+    /** The mask applies to every message logged after it is registered, whatever the logger of the manager is and
+        whenever it is set (see @ref setLogger()), through a @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper":
+        it masks the formatted message and the description and argument of a logged exception.  With several masks, a
+        message is masked by all of them, in the order of their registration.  The REST clients of the
+        @ref restclientiointro "RestClientIo" module register their URL path masks with their manager.
+
+        @param mask a callback that receives a text and returns it with what must not be logged masked; a callback
+        that raises an exception fails closed (\c "<masked>")
+
+        @return the ID of the registration, for @ref removeLogMask() and @ref copyLogMask(); the ID is random, and
+        only the code that has it can remove or copy the registration
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to register a mask
+        with a connection manager that its sandbox did not create (a mask receives everything that the manager logs)
+
+        @since HttpClientIo 1.0
+    */
+    string addLogMask(code<string(string)> mask) {
+        # restricted code that does not own the manager cannot reconfigure it (qore#7830)
+        checkStateCaller("register a log mask with");
+        # a mask receives every message that the manager logs, also for other clients (issue 6842)
+        SandboxManager::checkObjectOwnedByCaller(self, "register a log mask with");
+        return addLogMaskIntern(mask);
+    }
+
+    #! Registers a mask again, for another holder
+    /** Lets a copy of a client mask as the client does with no caller check: the ID of the registration proves that
+        the mask was registered by code allowed to.
+
+        @param id the ID of a registration of the mask (see @ref addLogMask())
+
+        @return the ID of the new registration, which is removed independently of @a id
+
+        @throw HTTP-CLIENT-LOG-MASK-ERROR @a id is not the ID of a registration with the manager
+
+        @since HttpClientIo 1.0
+    */
+    string copyLogMask(string id) {
+        *code<string(string)> mask;
+        {
+            AutoLock al(log_lock);
+            mask = log_masks{id};
+        }
+        if (!mask) {
+            throw "HTTP-CLIENT-LOG-MASK-ERROR", "the log mask registration is not known";
+        }
+        return addLogMaskIntern(mask);
+    }
+
+    #! Removes a mask registered with @ref addLogMask() or @ref copyLogMask()
+    /** The ID of the registration proves that the caller holds it, so there is no caller check.
+
+        @param id the ID of the registration
+
+        @return @ref True if the registration was removed, @ref False if it was not known
+
+        @since HttpClientIo 1.0
+    */
+    bool removeLogMask(string id) {
+        AutoLock al(log_lock);
+        if (!log_masks.hasKey(id)) {
+            return False;
+        }
+        remove log_masks{id};
+        log_masker.setMasksIntern(log_masker_key, log_masks.values());
+        return True;
+    }
+
+    #! Registers a mask
+    private:internal string addLogMaskIntern(code<string(string)> mask) {
+        string id = get_random_bytes(16).toHex();
+        AutoLock al(log_lock);
+        log_masks{id} = mask;
+        log_masker.setMasksIntern(log_masker_key, log_masks.values());
+        return id;
     }
 
     #! Sets the default connection timeout for NEW connections

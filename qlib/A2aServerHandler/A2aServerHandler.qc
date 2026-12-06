@@ -1327,14 +1327,8 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
     }
 
     private list<string> negotiateExtensions(hash<auto> hdr) {
-        *string value;
-        foreach string key in (keys hdr) {
-            if (key.lwr() == A2aExtensionsHeader.lwr()) {
-                value = hdr{key};
-                break;
-            }
-        }
-        list<string> requested = a2aParseExtensionsHeader(value);
+        # a list field: the values of several field lines are joined
+        list<string> requested = a2aParseExtensionsHeader(http_get_list_field(hdr, A2aExtensionsHeader.lwr()));
         if (!requested) {
             return ();
         }
@@ -1611,7 +1605,8 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
     }
 
     private static bool clientAcceptsSse(hash<auto> hdr) {
-        *string astr = hdr.accept;
+        # a list field: the values of several field lines are joined
+        *string astr = http_get_list_field(hdr, "accept");
         if (!astr.val()) {
             return False;
         }

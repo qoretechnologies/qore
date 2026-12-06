@@ -79,6 +79,15 @@ public class FirecrawlParseDataProvider inherits FirecrawlDataProviderBase {
 
     #! Performs the parse request as a multipart upload
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        # secret URL path segments of the client are masked in every exception that leaves this method, which sends
+        # its request through the connection manager rather than through the request methods of the client
+        # (qore#8799)
+        on_error {
+            *hash<ExceptionInfo> mex = rest ? rest.maskDiagnosticException($1) : NOTHING;
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         # Pull file out and treat the rest of req as the options JSON payload
         hash<auto> file = req.file;
         hash<auto> options = req - "file";
