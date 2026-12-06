@@ -1,0 +1,135 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# the "cppapiuser" test module is built into the build tree and never installed, so QORE_MODULE_DIR must include the
+# build tree (run_tests.sh does this)
+
+%modern
+
+%requires cppapiuser
+%requires reflection
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+
+%try-module xml
+%define NoXml
+%endtry
+
+%exec-class NestedNamespacePathTest
+
+namespace Outer {
+    namespace Mid {
+    }
+}
+
+#! a class that the classes that a module adds to the namespaces that it nests inherit
+class NsPathSer inherits Serializable {
+    public {
+        int x = 1;
+    }
+}
+
+#! A namespace that a binary module creates with a short name and adds to another one has the path of its location
+#! (qore#8785)
+/** A namespace created with a short name (<tt>new QoreNamespace("Option")</tt>) kept the path of that name when it
+    was added to another namespace: \c Qore::Xml::Option reported \c "Option", and the namespaces below it the paths
+    below that.  The path of an added namespace, and of the namespaces nested in it before it was added, is now computed
+    from the namespace that it is added to, and so are the paths that are derived from it: the namespace paths of the
+    classes and hashdecls in it, their reflection paths, and the hashdecl name in serialized data, which
+    deserialization finds the hashdecl by.
+*/
+class NestedNamespacePathTest inherits QUnit::Test {
+    constructor() : QUnit::Test("NestedNamespacePathTest", "1.0", \ARGV) {
+        addTestCase("the xml module's Xml::Option (the issue's reproducer)", \xmlTest());
+        addTestCase("a namespace added under a parsed namespace", \singleTest());
+        addTestCase("a chain of namespaces nested before it is added", \chainTest());
+        addTestCase("a chain added to the root namespace", \rootTest());
+        addTestCase("a class in a nested namespace", \classTest());
+        addTestCase("a hashdecl in a nested namespace: reflection and serialization", \hashDeclTest());
+        set_return_value(main());
+    }
+
+    xmlTest() {
+%ifdef NoXml
+        testSkip("the xml module is not available");
+%else
+        Namespace ns = Namespace::forName("Xml::Option");
+        assertEq("Option", ns.getName());
+        # the xml module adds its namespace Xml to Qore
+        assertEq("Qore::Xml::Option", ns.getPathName());
+        assertEq("Qore::Xml", ns.getParentNamespace().getPathName());
+%endif
+    }
+
+    singleTest() {
+        assertTrue(cpp_api_add_nested_namespaces("Outer", ("Single",)));
+        Namespace ns = Namespace::forName("Outer::Single");
+        assertEq("Single", ns.getName());
+        assertEq("Outer::Single", ns.getPathName());
+    }
+
+    chainTest() {
+        # a::b::c, each created with its short name and nested before a is added under Outer::Mid
+        assertTrue(cpp_api_add_nested_namespaces("Outer::Mid", ("a", "b", "c")));
+        hash<string, string> paths;
+        foreach string p in ("Outer::Mid::a", "Outer::Mid::a::b", "Outer::Mid::a::b::c") {
+            paths{p} = Namespace::forName(p).getPathName();
+        }
+        assertEq({
+            "Outer::Mid::a": "Outer::Mid::a",
+            "Outer::Mid::a::b": "Outer::Mid::a::b",
+            "Outer::Mid::a::b::c": "Outer::Mid::a::b::c",
+        }, paths);
+        # the namespaces reached from the parent have the same paths
+        Namespace a = Namespace::forName("Outer::Mid::a");
+        assertEq("Outer::Mid", a.getParentNamespace().getPathName());
+        list<Namespace> inner = a.getNamespaces();
+        assertEq(("b",), (map $1.getName(), inner));
+        assertEq("Outer::Mid::a::b", inner[0].getPathName());
+        list<Namespace> innermost = inner[0].getNamespaces();
+        assertEq(("Outer::Mid::a::b::c",), (map $1.getPathName(), innermost));
+    }
+
+    rootTest() {
+        assertTrue(cpp_api_add_nested_namespaces("", ("RootNs", "Inner")));
+        assertEq("RootNs", Namespace::forName("RootNs").getPathName());
+        assertEq("RootNs::Inner", Namespace::forName("RootNs::Inner").getPathName());
+    }
+
+    classTest() {
+        # a class that inherits NsPathSer in the innermost namespace of a chain nested under a parsed namespace
+        assertTrue(cpp_api_add_nested_namespaces("Outer", ("d", "e"), "NsPathSer", "NsPathSub"));
+        string cpath = "Outer::d::e::NsPathSub";
+        Class cls = Class::forName(cpath);
+        assertEq(cpath, cls.getPathName());
+        assertEq("Outer::d::e", cls.getNamespace().getPathName());
+        object o = create_object(cpath);
+        assertEq(cpath, get_class_path(o));
+        assertEq(1, o.x);
+    }
+
+    hashDeclTest() {
+        # a builtin hashdecl in the innermost namespace of a chain nested under a parsed namespace
+        assertTrue(cpp_api_add_nested_namespaces("Outer", ("f", "g"), NOTHING, NOTHING, "NsPathHash"));
+        string hpath = "Outer::f::g::NsPathHash";
+        TypedHash th = TypedHash::forName(hpath);
+        assertEq(hpath, th.getPathName());
+        hash<auto> h = th.doCast({"x": 2});
+
+        # the serialized data names the hashdecl by its path, by which deserialization finds it again
+        hash<SerializationInfo> data = Serializable::serializeToData(h);
+        assertEq(hpath, data."_index"."0"."_hash");
+        hash<auto> h2 = Serializable::deserialize(data);
+        assertEq(2, h2.x);
+        assertEq(hpath, Serializable::serializeToData(h2)."_index"."0"."_hash");
+        # the binary form too
+        assertEq(2, Serializable::deserialize(Serializable::serialize(h)).x);
+    }
+}
+
+#! returns the path of the class of an object
+string sub get_class_path(object o) {
+    return Class::getClass(o).getPathName();
+}

@@ -589,6 +589,15 @@ public:
 
     DLLLOCAL void updateDepthRecursive(unsigned ndepth);
 
+    //! sets the path of this namespace and of the namespaces below it from the path of its parent (qore#8785)
+    /** A namespace that a binary module creates with a short path (<tt>new QoreNamespace("Option")</tt>, path
+        \c "::Option") is at the path of the namespace that it is added to followed by its name, as a namespace created
+        with its full path is: each place that gives a namespace a parent calls this, so that the stored path of every
+        namespace is its location in its tree.  A path is written only if it changes; the namespaces below are visited
+        in any case, as one of them can have been given a parent while this namespace had another path.
+    */
+    DLLLOCAL void updatePathRecursive();
+
     DLLLOCAL int parseAddPendingClass(const QoreProgramLocation* loc, const NamedScope& n, QoreClass* oc);
     DLLLOCAL int parseAddPendingClass(const QoreProgramLocation* loc, QoreClass* oc);
 

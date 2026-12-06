@@ -3650,6 +3650,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a namespace that a binary module creates with a short name and adds to another one, and those below it, kept the
+      path of the short name: \c Qore::Xml::Option reported \c "Option" in
+      @ref Qore::Reflection::Namespace::getPathName() "Namespace::getPathName()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8785">issue 8785</a>)
+
     - Server-Sent Events streams are always sent in UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the
       \c Accept-Charset of the request; an HTTP/1.x stream whose event could not be converted to the socket's encoding
       ended without an error (see @ref httpserverasyncio_sse_encoding)

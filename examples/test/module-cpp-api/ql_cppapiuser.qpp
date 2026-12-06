@@ -3273,6 +3273,84 @@ bool cpp_api_add_class_copy(string name, string ns_name) {
     return true;
 }
 
+//! Adds a chain of namespaces created with short names under a namespace of the current Program (qore#8785)
+/** Creates a namespace for each name of \a chain with its short name (<tt>new QoreNamespace("b")</tt>, as the xml
+    module creates \c Xml::Option), adds each to the one before it (QoreNamespace::addInitialNamespace()) before the
+    first is attached, optionally adds a new class that inherits a class of the current Program (as
+    cpp_api_add_runtime_subclass() makes it) and a builtin hashdecl with an \c int member \c x (default @c 1) to the
+    last one, and then adds the first one to the namespace at \a parent_path of the current Program with
+    QoreNamespace::addNamespace(), holding the Program's parse lock, as a binary module does at runtime.
+
+    @param parent_path the path of a namespace of the current Program, created if it does not exist (\c "" for the root
+    namespace)
+    @param chain the names of the namespaces, outermost first
+    @param parent_class the path of a class of the current Program that a new class inherits, which is added to the
+    last namespace
+    @param class_name the name of the new class
+    @param hashdecl_name the name of the new hashdecl
+
+    @return @ref True "True" if the namespaces were added, @ref False "False" if the current Program could not be
+    owned for parsing because it is being deleted
+
+    @throw CLASS-NOT-FOUND the class does not exist
+*/
+bool cpp_api_add_nested_namespaces(string parent_path, list<string> chain, *string parent_class, *string class_name, *string hashdecl_name) {
+    if (chain->empty()) {
+        return true;
+    }
+    QoreProgram* pgm = getProgram();
+    CurrentProgramRuntimeExternalParseContextHelper pch;
+    if (!pch) {
+        return false;
+    }
+    QoreNamespace* parent = pgm->getRootNS();
+    if (!parent_path->empty()) {
+        parent = parent->findCreateNamespacePathAll(parent_path->c_str());
+    }
+    const QoreClass* pcls = nullptr;
+    if (parent_class && class_name) {
+        pcls = pgm->findClass(parent_class->c_str(), xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        if (!pcls) {
+            xsink->raiseException("CLASS-NOT-FOUND", "class '%s' does not exist", parent_class->c_str());
+            return QoreValue();
+        }
+    }
+    QoreClassHolder cls(pcls
+        ? new QoreClass(class_name->c_str(), ("::" + std::string(class_name->c_str())).c_str())
+        : nullptr);
+    if (pcls) {
+        static_cast<QoreClass*>(cls)->addBaseClass(const_cast<QoreClass*>(pcls), false);
+    }
+    // the chain is built while it is not attached: each namespace keeps the short path of its name until the first
+    // one is added to the Program
+    std::unique_ptr<QoreNamespace> first;
+    QoreNamespace* last = nullptr;
+    ConstListIterator i(*chain);
+    while (i.next()) {
+        QoreNamespace* ns = new QoreNamespace(i.getValue().get<const QoreStringNode>()->c_str());
+        if (last) {
+            last->addInitialNamespace(ns);
+        } else {
+            first.reset(ns);
+        }
+        last = ns;
+    }
+    if (cls) {
+        last->addSystemClass(cls.release());
+    }
+    if (hashdecl_name) {
+        TypedHashDeclHolder hd(new TypedHashDecl(hashdecl_name->c_str(),
+            ("::" + std::string(hashdecl_name->c_str())).c_str()));
+        (*hd)->addMember("x", bigIntTypeInfo, QoreValue(1));
+        last->addSystemHashDecl(hd.release());
+    }
+    parent->addNamespace(first.release());
+    return true;
+}
+
 //! Stores a value in the key-value data of the class that cpp_api_class_key_value_release() is releasing
 /** @param key the key
     @param value the value to store
