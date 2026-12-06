@@ -126,6 +126,36 @@ class TestDsHandler inherits DataStreamRequestHandler::AbstractDataStreamRequest
     }
 }
 
+#! Test stream handle whose cancel() closes the underlying stream and then throws (verifies catch guard)
+class ThrowingCancelStreamHandle inherits HttpClientIo::Http1ClientStreamHandle {
+    private {
+        HttpClientIo::HttpClientStreamHandle inner_pin;
+    }
+
+    constructor(HttpClientIo::HttpClientStreamHandle inner)
+            : Http1ClientStreamHandle(cast<HttpClientIo::Http1ClientConnection>(inner.getConnection())) {
+        inner_pin = inner;
+    }
+
+    nothing cancel() {
+        Http1ClientStreamHandle::cancel();
+        throw "TEST-CANCEL-ERROR", "simulated cancel() failure";
+    }
+}
+
+#! Test manager returning ThrowingCancelStreamHandle from acquireStream()
+class ThrowingCancelManager inherits HttpClientIo::HttpClientConnectionManager {
+    constructor(*hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    }
+
+    HttpClientIo::HttpClientStreamHandle acquireStream(string url, *bool non_blocking, *timeout timeout_ms,
+            *reference<bool> expired_before_wait) {
+        HttpClientIo::HttpClientStreamHandle h = HttpClientConnectionManager::acquireStream(
+            url, non_blocking, timeout_ms, \expired_before_wait);
+        return new ThrowingCancelStreamHandle(h);
+    }
+}
+
 class HttpClientStreamHandleContentEncodingTest inherits QUnit::Test {
     private {
         const Payload = "hello multi-coding world: café 1234567890";
@@ -528,7 +558,7 @@ class HttpClientStreamHandleContentEncodingTest inherits QUnit::Test {
                 "bound FileLocationHandlerHttp cancels stream on >5 codings ENCODING-ERROR");
         }
 
-        # 7. Sibling catch: bound FileLocationHandlerHttp with non-2xx error status and truncated error body
+        # 7. Bound FileLocationHandlerHttp with non-2xx error status and truncated error body (error_stream cleanup)
         {
             HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
             on_exit mgr.closeAll();
@@ -537,11 +567,44 @@ class HttpClientStreamHandleContentEncodingTest inherits QUnit::Test {
             Queue d = srv.servePartialKeepAlive(
                 "Content-Type: text/plain\r\n",
                 64 * 1024 + 1024, err_chunk, 10s, "500 Internal Server Error");
-            assertThrows("HTTP-CLIENT-RECEIVE-ERROR", sub () {
+            assertThrows("HTTP-CLIENT-RECEIVE-ERROR", "500", sub () {
                 h.getBinaryStream("http", "/ka-bound-500");
             });
             assertEq("SOCKET-CLOSED", d.get(HangGuard),
-                "bound FileLocationHandlerHttp cancels stream on non-2xx truncated error body");
+                "bound FileLocationHandlerHttp closes keep-alive socket on non-2xx truncated error body");
+        }
+
+        # 8. Bound FileLocationHandlerHttp when resp.stream.cancel() throws on ENCODING-ERROR (catch #2):
+        #    original ENCODING-ERROR is preserved and socket is closed
+        {
+            ThrowingCancelManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+            on_exit mgr.closeAll();
+            AbstractFileLocationHandler h = FileLocationHandler::getHttpHandlerForClient(mgr, base);
+            Queue d = srv.servePartialKeepAlive(
+                "Content-Type: text/plain\r\nContent-Encoding: gzip, bogus\r\n",
+                1024, partial, 10s);
+            assertThrows("ENCODING-ERROR", "unsupported Content-Encoding", sub () {
+                h.getBinaryStream("http", "/ka-bound-cancel-throws");
+            });
+            assertEq("SOCKET-CLOSED", d.get(HangGuard),
+                "bound FileLocationHandlerHttp preserves ENCODING-ERROR and closes socket when cancel() throws");
+        }
+
+        # 9. Bound FileLocationHandlerHttp when resp.stream.cancel() throws on non-2xx error status (catch #1):
+        #    original HTTP-CLIENT-RECEIVE-ERROR is preserved and socket is closed
+        {
+            ThrowingCancelManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+            on_exit mgr.closeAll();
+            AbstractFileLocationHandler h = FileLocationHandler::getHttpHandlerForClient(mgr, base);
+            binary err_chunk = binary(strmul("E", 64 * 1024));
+            Queue d = srv.servePartialKeepAlive(
+                "Content-Type: text/plain\r\n",
+                64 * 1024 + 1024, err_chunk, 10s, "500 Internal Server Error");
+            assertThrows("HTTP-CLIENT-RECEIVE-ERROR", "500", sub () {
+                h.getBinaryStream("http", "/ka-bound-500-cancel-throws");
+            });
+            assertEq("SOCKET-CLOSED", d.get(HangGuard),
+                "bound FileLocationHandlerHttp preserves HTTP-CLIENT-RECEIVE-ERROR and closes socket when cancel() throws");
         }
     }
 

@@ -513,7 +513,11 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             }
         } catch (hash<ExceptionInfo> ex) {
             if (resp.stream) {
-                resp.stream.cancel();
+                try {
+                    resp.stream.cancel();
+                } catch () {
+                    # ignore cleanup errors so the original exception and remaining cleanup are not masked
+                }
             }
             op.abort();
             if (!bound_mgr) {
@@ -526,7 +530,11 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             codings = HttpIoSupport::getContentCodings(resp.headers."content-encoding", info.encoding_passthru);
         } catch (hash<ExceptionInfo> ex) {
             if (resp.stream) {
-                resp.stream.cancel();
+                try {
+                    resp.stream.cancel();
+                } catch () {
+                    # ignore cleanup errors so the original exception and remaining cleanup are not masked
+                }
             }
             op.abort();
             if (!bound_mgr) {
