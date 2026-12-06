@@ -1,0 +1,116 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes whose caller Programs set their own execution modes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class ReflectionSandboxedAppTest
+
+#! Tests that module code that a call through the reflection API runs for a sandboxed caller runs for the caller's
+#! application, as with a call method of the Program object (qore#8682)
+/** The library module RsaM creates two helper Programs at load time, one that a sandbox of its own governs and one
+    without a sandbox, which load the library module RsaB, and calls the code of RsaB through them for a sandboxed
+    caller, with a call method of the Program object and with each entry of the reflection API that runs code, and
+    prints the application that the code reports (\c dbg_caller_app_id()): \c "caller" for the sandboxed caller,
+    \c "helper" for the helper Program (its own code runs for its own application in a sandboxed helper).
+
+    The reflection call keeps the sandboxed caller's application without the module call state (qore#8670); module
+    code that it runs directly (a function, a static method, the callback of a timer that it adds) ran for the
+    sandboxed helper Program's application instead, as the application was passed on only with that state.
+
+    Each case runs with the source modules and the modules AOT-compiled with -O0 and -O3, in the default and in every
+    execution mode, and the output must be reflection-sandboxed-app/expected.txt.  The application is read with a
+    hook of the debug library, so the test is skipped with a release library.
+*/
+class ReflectionSandboxedAppTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string qlib_dir;
+        #! the directory with the source modules, the script and the expected output
+        string src_dir;
+
+        #! holds the AOT modules
+        TmpDir tmp("qore-reflection-sandboxed-app-");
+
+        #! the directories with the AOT modules, by optimization level
+        hash<string, string> qmod_dirs;
+    }
+
+    constructor() : QUnit::Test("ReflectionSandboxedAppTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        src_dir = get_script_dir() + "/reflection-sandboxed-app";
+        foreach string opt in ("O0", "O3") {
+            qmod_dirs{opt} = tmp.path + "/qmod-" + opt;
+            mkdir(qmod_dirs{opt});
+        }
+
+        addTestCase("source modules", \appTest(), "source");
+        addTestCase("AOT modules -O0", \appTest(), "O0");
+        addTestCase("AOT modules -O3", \appTest(), "O3");
+        set_return_value(main());
+    }
+
+    #! runs the script in every mode with the given build of the modules
+    appTest(string build) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the application is read with a hook of the debug library");
+        }
+        string expected = ReadOnlyFile::readTextFile(src_dir + "/expected.txt");
+        string dir = src_dir;
+        if (build != "source") {
+            compileModules(build);
+            dir = qmod_dirs{build};
+        }
+        foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(dir, mode));
+            string desc = sprintf("%s modules, %s", build, mode);
+            assertEq(expected, r.stdout, sprintf("%s (stderr: %s)", desc, r.stderr));
+            assertEq("", r.stderr, desc + ": stderr");
+            assertEq((), r.loader_warnings, desc + ": loader warnings");
+            assertEq(0, r.rc, desc + ": exit code");
+        }
+    }
+
+    #! the module path of a child: \a dir with the modules, the repository's qlib and the module path of this test
+    private string modulePath(string dir) {
+        *string env_dir = ENV.QORE_MODULE_DIR;
+        return env_dir ? dir + ":" + qlib_dir + ":" + env_dir : dir + ":" + qlib_dir;
+    }
+
+    #! AOT-compiles the modules with the given optimization level
+    private compileModules(string opt) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string mod in (("RsaB", "RsaM")) {
+            string qmod = qmod_dirs{opt} + "/" + mod + ".qmod";
+            if (is_file(qmod)) {
+                continue;
+            }
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s --module -%s --output %s %s", libqore_dir,
+                libqore_dir, libqore_dir, modulePath(qmod_dirs{opt} + ":" + src_dir), qcc_bin, opt, qmod,
+                src_dir + "/" + mod + ".qm"));
+            assertEq(0, r.rc, sprintf("compiled %s.qmod -%s rc: %s", mod, opt, r.out));
+            assertTrue(is_file(qmod), sprintf("compiled %s.qmod -%s: %s", mod, opt, r.out));
+        }
+    }
+
+    #! the command that runs the script in \a mode (the default execution mode if \c "default") with the modules in
+    #! \a dir
+    private string command(string dir, string mode) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s -b --enable-debug "
+            "%s %s %s", libqore_dir, libqore_dir, libqore_dir, modulePath(dir), qore_bin,
+            mode == "default" ? "" : "--exec-mode=" + mode, src_dir + "/cases.q", mode);
+    }
+}

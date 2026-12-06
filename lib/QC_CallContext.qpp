@@ -89,7 +89,8 @@ bool qore_call_context_private::coversRestrictionsOf(const QoreThreadRuntimePars
     const QoreCallParseOptionsOverride& o = runtime_po.override;
     const QoreCallParseOptionsOverride& co = cur.override;
     return o.mask == co.mask && o.value == co.value && o.replace == co.replace && o.module_pgm == co.module_pgm
-        && o.app_pgm_id == co.app_pgm_id && o.sandboxed == co.sandboxed && o.override_pgm == co.override_pgm
+        && o.app_pgm_id == co.app_pgm_id && o.sandboxed == co.sandboxed && o.reflection_app == co.reflection_app
+        && o.override_pgm == co.override_pgm
         && o.code_pgm == co.code_pgm && runtime_po.lent == cur.lent && runtime_po.lent_target == cur.lent_target
         && runtime_po.lent_borrower == cur.lent_borrower;
 }

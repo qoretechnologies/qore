@@ -1,0 +1,142 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires reflection
+%requires RsaB
+
+/** The module calls the code of RsaB through its helper Programs with the call methods of the Program objects and
+    with the reflection API; the code must run for the same application in both, the sandboxed caller's when the
+    call method runs it for that caller (qore#8682)
+*/
+module RsaM {
+    version = "1.0";
+    desc = "a library module that calls into helper Programs with the reflection API";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () { RsaM::init(); };
+}
+
+public namespace RsaM {
+#! the helper Program that a sandbox of its own governs
+our Program sp;
+#! the helper Program without a sandbox
+our Program pp;
+
+#! the code of the helper Programs
+const HelperCode = "%modern
+%requires RsaB
+int sub via_b() { return RsaB::app(); }
+int sub mk_c() { return (new RsaB::C()).made; }
+auto sub thr() {
+    Queue q();
+    background sub () {
+        try {
+            q.push(RsaB::app());
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex.err);
+        }
+    }();
+    return q.get(60000);
+}
+code sub ref() { return \\RsaB::app(); }
+";
+
+sub init() {
+    SandboxManager mgr();
+    # the code of RsaB reads the application with an uncontrolled API of the debug library
+    mgr.setUncontrolledApiPolicy(True);
+    sp = new Program(PO_NEW_STYLE);
+    sp.setSandboxManager(mgr);
+    sp.parse(HelperCode, "rsa-sandboxed-helper");
+    pp = new Program(PO_NEW_STYLE);
+    pp.parse(HelperCode, "rsa-helper");
+}
+
+#! the application \a id: "caller" for the caller, "helper" for \a hp, "none" for no application
+string sub rel(int id, int caller, Program hp) {
+    if (id == caller) {
+        return "caller";
+    }
+    if (id == hp.getProgramId()) {
+        return "helper";
+    }
+    return id > 0 ? sprintf("Program %d", id) : "none";
+}
+
+#! runs \a c and returns the application that it reports, or the error
+string sub run(code c, int caller, Program hp) {
+    try {
+        auto v = c();
+        return v.typeCode() == NT_INT ? rel(v, caller, hp) : v;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! adds a timer with \a add and returns the application that its callback reports in \a q, or the error
+string sub timer(code add, Queue q) {
+    try {
+        auto unused = add();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return q.get(60000);
+}
+
+#! the cases: a call with a call method of the helper Program, and the same call through the reflection API
+/** No call method of a Program constructs an object: in \c b-new-object, the call method runs code of the helper
+    that constructs the object (as \c helper-code does), while the reflection API constructs it for the caller, as
+    \c b-static calls a static method of the class
+*/
+hash<string, list<code>> sub cases(Program hp) {
+    return {
+        "b-function": (auto sub () { return hp.callFunction("RsaB::app"); },
+            auto sub () { return Function::forName(hp, "RsaB::app").call(); }),
+        "b-function-args": (auto sub () { return hp.callFunctionArgs("RsaB::app", ()); },
+            auto sub () { return Function::forName(hp, "RsaB::app").callArgs(); }),
+        "b-static": (auto sub () { return hp.callStaticMethod("RsaB::C", "s"); },
+            auto sub () { return Class::forName(hp, "RsaB::C").getStaticMethod("s").call(); }),
+        "b-new-object": (auto sub () { return hp.callFunction("mk_c"); },
+            auto sub () { return Class::forName(hp, "RsaB::C").newObject().made; }),
+        "b-ref": (auto sub () { code r = hp.callFunction("RsaB::mkref"); return r(); },
+            auto sub () { code r = Function::forName(hp, "RsaB::mkref").call(); return r(); }),
+        "helper-code": (auto sub () { return hp.callFunction("via_b"); },
+            auto sub () { return Function::forName(hp, "via_b").call(); }),
+        "helper-ref": (auto sub () { code r = hp.callFunction("ref"); return r(); },
+            auto sub () { code r = Function::forName(hp, "ref").call(); return r(); }),
+        "helper-thread": (auto sub () { return hp.callFunction("thr"); },
+            auto sub () { return Function::forName(hp, "thr").call(); }),
+    };
+}
+
+#! prints the application of each case for the caller whose Program ID is \a caller
+public sub all(int caller) {
+    foreach hash<auto> h in ({"sandboxed-helper": sp, "helper": pp}.pairIterator()) {
+        Program hp = h.value;
+        foreach hash<auto> i in (cases(hp).pairIterator()) {
+            printf("%s %s: direct: %s; reflection: %s\n", h.key, i.key, run(i.value[0], caller, hp),
+                run(i.value[1], caller, hp));
+        }
+        # a timer that the call adds runs its callback, the code of RsaB, for the application of the call; the queue is
+        # filled by the callback, so each read takes the value of its own timer
+        Queue q();
+        code cb = RsaB::mkref();
+        code qcb = sub () {
+            try {
+                q.push(rel(cb(), caller, hp));
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        };
+        string direct = timer(auto sub () {
+            return hp.callStaticMethod("Qore::AsyncIoController", "addTimer", now_us(), qcb);
+        }, q);
+        string reflection = timer(auto sub () {
+            return Class::forName(hp, "Qore::AsyncIoController").getStaticMethod("addTimer").call(now_us(), qcb);
+        }, q);
+        printf("%s timer: direct: %s; reflection: %s\n", h.key, direct, reflection);
+    }
+}
+}

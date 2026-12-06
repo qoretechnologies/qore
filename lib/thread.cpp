@@ -1943,6 +1943,9 @@ public:
         //! the number of the thread's entries of code compiled in another Program than the one it runs in
         //! (foreign_code_entries) when the grant was established: those made since run inside it (qore#7202)
         size_t foreign_entries;
+        //! the number of QoreProgramContextHelper entries (programContextSaveCount()) when the grant was
+        //! established: only switches saved since belong inside the grant
+        size_t program_context_saves;
     };
     //! the snapshot of each active policy barrier, innermost last (with sandbox_policy_barrier_ctx)
     std::vector<GrantSnapshot> sandbox_policy_barrier_snapshots;
@@ -10930,7 +10933,8 @@ void ProgramThreadCountContextHelper::markCapability(const QoreObject* obj) {
     try {
         td->capability_frames.push_back({this, td->sandbox_provenance,
             {td->runtime_po_state.caller_restrictions_gen, td->thread_caller_restrictions_gen,
-            td->call_program_context, ++td->grant_seq, td->foreign_code_entries.size()}, td->current_pgm});
+            td->call_program_context, ++td->grant_seq, td->foreign_code_entries.size(),
+            td->programContextSaveCount()}, td->current_pgm});
         capability_marked = true;
     } catch (std::bad_alloc&) {
         // without the frame, the method runs for the code that calls it (fail closed)
@@ -17779,7 +17783,7 @@ int qore_push_sandbox_policy_barrier() {
     try {
         td->sandbox_policy_barrier_snapshots.push_back({td->runtime_po_state.caller_restrictions_gen,
             td->thread_caller_restrictions_gen, td->call_program_context, ++td->grant_seq,
-            td->foreign_code_entries.size()});
+            td->foreign_code_entries.size(), td->programContextSaveCount()});
     } catch (std::bad_alloc&) {
         td->sandbox_policy_barrier_ctx.pop_back();
         return -1;
@@ -22117,9 +22121,117 @@ bool qore_governed_call_owns_creation() {
     return td && td->governed_call_owns && qore_governed_app_applies(td, td->current_pgm);
 }
 
+//! returns true if \a caller_pgm (the Program making a call before entering the current target Program) is a trusted
+//! host Program acting under explicit system-policy elevation (qore#7148) or a SandboxManager::callGoverned*() call
+static bool qore_caller_is_elevated_or_governed_host(ThreadData* td, const QoreProgram* caller_pgm) {
+    if (!td || !caller_pgm || qore_program_is_module_inline(caller_pgm) || qore_program_is_sandboxed(caller_pgm)) {
+        return false;
+    }
+    if (td->governed_app_pgm_id && caller_pgm == td->governed_host_pgm) {
+        return true;
+    }
+    if (!td->sandbox_policy_barrier) {
+        return false;
+    }
+    // if an unmasked sandbox context is active inside the policy barrier, its policy governs the caller
+    const QoreSandboxContext* continued = (td->trusted_policy_depth
+        && td->sandbox_context == td->trusted_policy_context) ? nullptr : td->sandbox_context;
+    if (continued && continued->policy_manager) {
+        return false;
+    }
+    // check the caller and every enclosing Program up to the policy barrier (skipping the newly entered target
+    // td->current_pgm, which may itself be sandboxed)
+    const ProgramThreadCountContextHelper* barrier_ctx = td->sandbox_policy_barrier_ctx.back();
+    auto pgm_has_policy = [](const QoreProgram* p) -> bool {
+        if (!p) {
+            return false;
+        }
+        if (qore_program_is_sandboxed(p)) {
+            return true;
+        }
+        QoreSandboxManager* own_ptr = nullptr;
+        QoreSandboxManager* creator_ptr = nullptr;
+        QoreSandboxManager* pending_ptr = nullptr;
+        qore_program_private::get(const_cast<QoreProgram&>(*p))->getSandboxManagerRefs(own_ptr, creator_ptr, true,
+            nullptr, &pending_ptr);
+        ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
+        ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
+        ReferenceHolder<QoreSandboxManager> pending(pending_ptr, nullptr);
+        return own || creator || pending;
+    };
+    if (pgm_has_policy(caller_pgm)) {
+        return false;
+    }
+    // foreign code compiled in a sandboxed Program running inside the policy barrier governs the caller (qore#7202)
+    const ThreadData::ModuleInitBarrier* mib = (td->module_init_barriers.empty()
+        || td->module_init_barriers.back().lift) ? nullptr : &td->module_init_barriers.back();
+    const ThreadData::GrantSnapshot* foreign_grant = &td->sandbox_policy_barrier_snapshots.back();
+    if (td->runtime_po_state.code_pgm && !mib) {
+        const bool code_in_barrier = td->runtime_po_state.caller_restrictions_gen != foreign_grant->caller_restrictions_gen
+            || (!td->runtime_po_state.override_pgm && !td->runtime_po_state.reflection_app);
+        if (code_in_barrier && pgm_has_policy(td->runtime_po_state.code_pgm)) {
+            return false;
+        }
+    }
+    if (!td->foreign_code_entries.empty()) {
+        size_t from = mib ? mib->foreign_entries : 0;
+        if (foreign_grant->foreign_entries > from) {
+            from = foreign_grant->foreign_entries;
+        }
+        for (size_t i = td->foreign_code_entries.size(); i > from; --i) {
+            if (pgm_has_policy(td->foreign_code_entries[i - 1])) {
+                return false;
+            }
+        }
+    }
+    const size_t barrier_saves = foreign_grant->program_context_saves;
+    size_t save = td->programContextSaveCount();
+    for (const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx; ; ch = ch->getOldContext()) {
+        while (save > barrier_saves && td->programContextSave(save - 1).ctx == ch) {
+            if (pgm_has_policy(td->programContextSave(--save).pgm)) {
+                return false;
+            }
+        }
+        if (!ch || ch == barrier_ctx) {
+            break;
+        }
+        if (pgm_has_policy(ch->getOldProgram())) {
+            return false;
+        }
+    }
+    // check provenance policy (objects/closures created by sandboxed code inside the barrier), independent of
+    // td->current_pgm; fails closed on OOM
+    try {
+        ReferenceHolder<QoreSandboxManager> prov(find_thread_provenance_ref(true), nullptr);
+        return !prov;
+    } catch (std::bad_alloc&) {
+        return false;
+    }
+}
+
+//! returns true if \a caller_pgm is a sandboxed target Program entered by an elevated or governed trusted host
+//! (e.g. createSystemPolicyCall(\sp.callFunction())), which acts for its own application rather than an outer
+//! sandboxed module or reflection call's application (qore#7148)
+static bool qore_is_elevated_sandboxed_target_entry(ThreadData* td, const QoreProgram* caller_pgm) {
+    if (!caller_pgm || caller_pgm != td->current_pgm || !qore_program_is_sandboxed(caller_pgm)
+            || !td->current_pgm_ctx) {
+        return false;
+    }
+    const QoreProgram* old_pgm = td->current_pgm_ctx->getOldProgram();
+    // only treat a policy barrier as entering caller_pgm when current_pgm_ctx was pushed inside the barrier
+    // (not when caller_pgm was already current when the barrier was pushed)
+    const bool barrier_entered = td->sandbox_policy_barrier
+        && td->current_pgm_ctx != td->sandbox_policy_barrier_ctx.back();
+    return (barrier_entered || (td->governed_app_pgm_id && old_pgm == td->governed_host_pgm))
+        && qore_caller_is_elevated_or_governed_host(td, old_pgm);
+}
+
 qore_program_id_t runtime_get_module_call_app_id(const QoreProgram* caller_pgm) {
     ThreadData* td = thread_data.get();
-    if (td->runtime_po_state.module_pgm) {
+    // module code that runs for a sandboxed caller, also directly in a reflection call, which keeps the caller's
+    // application without the module call state (qore#8682)
+    if (!qore_is_elevated_sandboxed_target_entry(td, caller_pgm)
+            && (td->runtime_po_state.module_pgm || td->runtime_po_state.reflection_app)) {
         return td->runtime_po_state.app_pgm_id;
     }
     // the work of a SandboxManager::callGoverned() call belongs to the application of the governed Program
@@ -22232,21 +22344,140 @@ static bool qore_host_code_sandboxed_app_id_intern(qore_program_id_t& app_id, co
     return true;
 }
 
+//! returns the application ID of trusted host code after explicit policy elevation (qore#7148):
+//! its governed application if callGoverned() applies, otherwise its own Program ID (never an outer
+//! sandboxed module or reflection call's application)
+static qore_program_id_t runtime_get_elevated_host_app_id(ThreadData* td, const QoreProgram* host) {
+    if (qore_governed_app_applies(td, host)) {
+        return td->governed_app_pgm_id;
+    }
+    return host ? host->getProgramId() : 0;
+}
+
 qore_program_id_t qore_host_code_app_id(const QoreProgram* host, int sandboxed) {
+    ThreadData* td = thread_data.get();
     if (qore_sandbox_policy_elevated()) {
-        return runtime_get_module_call_app_id(host);
+        return runtime_get_elevated_host_app_id(td, host);
     }
     qore_program_id_t app_id;
     if (qore_host_code_sandboxed_app_id(app_id, host, qore_aio_callback_app_id(), sandboxed)) {
         return app_id;
     }
+    if (td && qore_governed_app_applies(td, host)) {
+        return td->governed_app_pgm_id;
+    }
     return runtime_get_module_call_app_id(host);
 }
 
+//! if module code is running directly for an elevated or governed trusted host (qore#7148), sets \a app_id to the
+//! host's or governed Program's application ID and returns true
+static bool qore_module_call_host_override_app_id(ThreadData* td, qore_program_id_t& app_id) {
+    if (td->governed_app_pgm_id) {
+        QoreProgram* caller;
+        qore_program_id_t caller_id;
+        if (!qore_find_caller_program(caller, caller_id) && caller == td->governed_host_pgm
+                && !qore_program_is_module_inline(caller) && !qore_program_is_sandboxed(caller)) {
+            app_id = td->governed_app_pgm_id;
+            return true;
+        }
+    }
+    if (!td->sandbox_policy_barrier || !qore_sandbox_policy_elevated()) {
+        return false;
+    }
+    // only accept a non-module, non-sandboxed host Program active inside (above) the innermost policy barrier;
+    // never cross barrier_ctx or read td->caller_scope, or a module's own callWithSystemPolicy() below an
+    // un-elevated host callback or helper Program would steal that outer Program's application ID
+    const ProgramThreadCountContextHelper* barrier_ctx = td->sandbox_policy_barrier_ctx.back();
+    const size_t barrier_saves = td->sandbox_policy_barrier_snapshots.back().program_context_saves;
+    const ThreadData::ModuleInitBarrier* mib = td->module_init_barriers.empty()
+        ? nullptr : &td->module_init_barriers.back();
+    if (mib && td->current_pgm_ctx == mib->ctx && td->current_pgm == mib->pgm) {
+        return false;
+    }
+    if (td->current_pgm && !qore_program_is_module_inline(td->current_pgm)) {
+        if (qore_program_is_sandboxed(td->current_pgm)) {
+            return false;
+        }
+        app_id = runtime_get_elevated_host_app_id(td, td->current_pgm);
+        return true;
+    }
+    size_t save = td->programContextSaveCount();
+    for (const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx; ; ch = ch->getOldContext()) {
+        while (save > barrier_saves && td->programContextSave(save - 1).ctx == ch) {
+            if (mib && ch == mib->ctx && save - 1 <= mib->pch_count) {
+                return false;
+            }
+            const QoreProgram* p = td->programContextSave(--save).pgm;
+            if (p && !qore_program_is_module_inline(p)) {
+                if (qore_program_is_sandboxed(p)) {
+                    return false;
+                }
+                app_id = runtime_get_elevated_host_app_id(td, p);
+                return true;
+            }
+        }
+        if (!ch || ch == barrier_ctx) {
+            break;
+        }
+        if (mib && (ch == mib->ctx || ch->getOldContext() == mib->ctx)) {
+            break;
+        }
+        const QoreProgram* p = ch->getOldProgram();
+        if (p && !qore_program_is_module_inline(p)) {
+            if (qore_program_is_sandboxed(p)) {
+                return false;
+            }
+            app_id = runtime_get_elevated_host_app_id(td, p);
+            return true;
+        }
+    }
+    return false;
+}
+
+qore_program_id_t qore_module_host_caller_app_id(const QoreProgram* caller) {
+    ThreadData* td = thread_data.get();
+    qore_program_id_t app_id;
+    if (td && td->sandbox_policy_barrier && qore_sandbox_policy_elevated()) {
+        // an outer host Program found via qore_find_caller_program() is only elevated if it is active inside (above)
+        // the innermost policy barrier; if module code itself pushed the policy barrier below an un-elevated host or
+        // helper Program, attribute that outer Program as un-elevated (qore#7148, qore#8682)
+        if (qore_module_call_host_override_app_id(td, app_id)) {
+            return app_id;
+        }
+        if (qore_host_code_sandboxed_app_id(app_id, caller, qore_aio_callback_app_id(), 1)) {
+            return app_id;
+        }
+        if (qore_governed_app_applies(td, caller)) {
+            return td->governed_app_pgm_id;
+        }
+        return runtime_get_module_call_app_id(caller);
+    }
+    return qore_host_code_app_id(caller, 1);
+}
+
 qore_program_id_t runtime_get_sandboxed_call_app_id(ThreadData* td, const QoreProgram* caller_pgm) {
-    // module code that calls module code for a sandboxed caller passes the caller's application on
+    // a SandboxManager::callGoverned() / callGovernedComposed() call made by host code acts for the governed
+    // Program's application, even if an outer module or reflection override is still on the thread
+    if (td->governed_app_pgm_id && caller_pgm && caller_pgm == td->governed_host_pgm) {
+        return td->governed_app_pgm_id;
+    }
+    // module code called by trusted host code after explicit system-policy elevation (callWithSystemPolicy() /
+    // createSystemPolicyCall(), including object method references and reflection onto module Programs) or inside
+    // callGoverned*() acts for the host's or governed Program's application, never an outer sandboxed caller's
+    // module/reflection override; only hosts active at or above barrier_ctx qualify (qore#7148, qore#8682)
+    qore_program_id_t host_app_id;
+    if (qore_module_call_host_override_app_id(td, host_app_id)) {
+        return host_app_id;
+    }
+    // a sandboxed target Program entered by an elevated or governed trusted host acts for its own application, even
+    // while an outer reflection_app override is active on the thread (qore#7148)
+    if (qore_is_elevated_sandboxed_target_entry(td, caller_pgm)) {
+        return caller_pgm->getProgramId();
+    }
+    // module code that calls module code for a sandboxed caller passes the caller's application on, and so does a
+    // reflection call for a sandboxed caller, which keeps it without the module call state (qore#8682)
     if (td->runtime_po_state.sandboxed && td->runtime_po_state.app_pgm_id
-            && td->runtime_po_state.override_pgm == caller_pgm) {
+            && (td->runtime_po_state.override_pgm == caller_pgm || td->runtime_po_state.reflection_app)) {
         return td->runtime_po_state.app_pgm_id;
     }
     // a module is no application: module code that calls module code for no recorded application (the callback of an
@@ -22255,23 +22486,13 @@ qore_program_id_t runtime_get_sandboxed_call_app_id(ThreadData* td, const QorePr
     if (caller_pgm && qore_program_is_module(caller_pgm) && !td->runtime_po_state.module_pgm) {
         return 0;
     }
-    // the module code that trusted code calls after it elevated explicitly acts for that code's own application
-    // (qore#7148): the caller of a call that a builtin makes in the elevation (a call reference given to
-    // SandboxManager::callWithSystemPolicy()) can be the sandboxed code that called the trusted code, but no sandboxed
-    // code runs inside the elevation (see qore_sandbox_policy_elevated()), so the trusted Program is the current one
-    if (qore_sandbox_policy_elevated()) {
-        const QoreProgram* trusted = (caller_pgm && !qore_program_is_sandboxed(caller_pgm)) ? caller_pgm
-            : td->current_pgm;
-        if (trusted && !qore_program_is_module(trusted) && !qore_program_is_sandboxed(trusted)) {
-            return runtime_get_module_call_app_id(trusted);
-        }
-    }
     // the host's code acts for the sandboxed code that it runs for, and so does the module code that it calls
     // (qore#7148)
     if (caller_pgm && !qore_program_is_module(caller_pgm) && !qore_program_is_sandboxed(caller_pgm)) {
         // called only where the caller's restrictions are inherited (runtime_module_call_inherits_caller_restrictions()),
-        // that is where a sandbox governs the code, so the full lookup of qore_caller_is_sandboxed() is not needed
-        return qore_host_code_app_id(caller_pgm, 1);
+        // that is where a sandbox governs the code, so the full lookup of qore_caller_is_sandboxed() is not needed;
+        // do not treat an outer host Program below a module's policy barrier as elevated (qore#7148, qore#8682)
+        return qore_module_host_caller_app_id(caller_pgm);
     }
     return runtime_get_module_call_app_id(caller_pgm);
 }
@@ -22305,11 +22526,25 @@ QoreWorkGenerationHelper::~QoreWorkGenerationHelper() {
 
 qore_program_id_t runtime_get_sandboxed_module_call_app_id() {
     ThreadData* td = thread_data.get();
-    if (!td || !td->runtime_po_state.sandboxed || !td->runtime_po_state.override_pgm
-            || td->runtime_po_state.override_pgm != td->current_pgm) {
+    if (!td || !td->runtime_po_state.sandboxed || !td->current_pgm || !qore_program_is_module_inline(td->current_pgm)) {
         return 0;
     }
-    return td->runtime_po_state.app_pgm_id;
+    // explicit system-policy elevation or a SandboxManager::callGoverned*() call by trusted host code (e.g.
+    // createSystemPolicyCall wrapping a reflection call onto a module Program's builtin) acts for the host/governed
+    // Program, not an outer sandboxed module caller (qore#7148)
+    qore_program_id_t host_app_id;
+    if (qore_module_call_host_override_app_id(td, host_app_id)) {
+        return host_app_id;
+    }
+    if (td->runtime_po_state.override_pgm && td->runtime_po_state.override_pgm == td->current_pgm) {
+        return td->runtime_po_state.app_pgm_id;
+    }
+    // a builtin called directly through reflection on a module Program keeps the sandboxed caller's application
+    // without the module call override (qore#8682)
+    if (td->runtime_po_state.reflection_app) {
+        return td->runtime_po_state.app_pgm_id;
+    }
+    return 0;
 }
 
 bool runtime_get_module_caller_app(qore_program_id_t& app_pgm_id) {
@@ -22586,18 +22821,31 @@ void RuntimeParseOptionsOverrideHelper::set(ThreadData* td, const QoreCallParseO
     state->module_pgm = o.module_pgm;
     state->app_pgm_id = o.app_pgm_id;
     state->sandboxed = o.sandboxed;
+    // the flag is only set for a sandboxed caller (setReflectionCall()); app_pgm_id may be 0 on a thread that
+    // module code started (captureForThread()), which keeps app 0 instead of falling back to a target Program's ID
+    assert(!o.reflection_app || o.sandboxed);
+    state->reflection_app = o.reflection_app;
     state->override_pgm = o.override_pgm;
     state->po = apply_runtime_po_override(td, state->po);
 }
 
 void RuntimeParseOptionsOverrideHelper::setReflectionCall(const QoreParseOptions& mask,
-        const QoreParseOptions& value) {
+        const QoreParseOptions& value, const QoreProgram* caller_pgm) {
     ThreadData* td = thread_data.get();
     assert(!state);
     state = &td->runtime_po_state;
     old = *state;
     state->override_mask = mask;
     state->override_value = value;
+    // explicit system-policy elevation or a SandboxManager::callGoverned*() call by a trusted host Program acts for
+    // the host/governed Program (or the reflection target if sandboxed), not an outer sandboxed caller's module
+    // override (qore#7148)
+    const bool host_override = qore_caller_is_elevated_or_governed_host(td, caller_pgm);
+    // the module code that the call runs runs for the sandboxed caller's recorded application (including 0 on a thread
+    // that module code started), as in a call with a call method of the Program object, which passes it on with the
+    // module call state cleared here (qore#8682)
+    const bool records_app = !host_override
+        && (state->module_pgm || (state->sandboxed && state->app_pgm_id) || state->reflection_app);
     // the code called is not the module's own: the module call state, which lifts the module's own options and its
     // declared domains, is cleared; the state of a sandboxed caller (sandboxed, app_pgm_id, caller_restrictions and
     // their generation, code_pgm) is kept, so that the module code that the called code calls in turn inherits the
@@ -22605,6 +22853,10 @@ void RuntimeParseOptionsOverrideHelper::setReflectionCall(const QoreParseOptions
     state->override_replace = false;
     state->module_pgm = nullptr;
     state->override_pgm = nullptr;
+    state->reflection_app = records_app;
+    if (!records_app) {
+        state->app_pgm_id = 0;
+    }
     state->po = apply_runtime_po_override(td, state->po);
 }
 
@@ -22689,6 +22941,8 @@ void QoreThreadRuntimeParseOptions::derefPrograms() {
 
 QoreThreadRuntimeParseOptions QoreThreadRuntimeParseOptions::captureForThread() {
     QoreThreadRuntimeParseOptions rv = capture();
+    // clear the application to 0 (no application), while keeping module_pgm/override_pgm/reflection_app so the
+    // thread keeps app 0 instead of falling back to a target Program's ID
     rv.override.app_pgm_id = 0;
     // the thread's work is its own (qore#7010)
     rv.work_gen = 0;
@@ -22708,6 +22962,7 @@ bool QoreThreadRuntimeParseOptions::currentRestrictsNothing() {
         && !td->runtime_po_state.module_pgm
         && !td->runtime_po_state.app_pgm_id
         && !td->runtime_po_state.sandboxed
+        && !td->runtime_po_state.reflection_app
         && !td->runtime_po_state.override_pgm
         && !td->runtime_po_state.code_pgm
         // the restrictions for the creation of Programs that the thread carries are carried to the threads and the
@@ -22735,6 +22990,9 @@ QoreThreadRuntimeParseOptions QoreThreadRuntimeParseOptions::capture() {
     rv.override.module_pgm = td->runtime_po_state.module_pgm;
     rv.override.app_pgm_id = td->runtime_po_state.app_pgm_id;
     rv.override.sandboxed = td->runtime_po_state.sandboxed;
+    // a callback that a reflection call registers runs for the sandboxed caller's application, as one that a call
+    // method of the Program object registers (qore#8682)
+    rv.override.reflection_app = td->runtime_po_state.reflection_app;
     rv.override.override_pgm = td->runtime_po_state.override_pgm;
     // code compiled in another Program than the one it runs in starts the thread as that Program's code (qore#7202)
     rv.override.code_pgm = td->runtime_po_state.code_pgm;
@@ -22982,6 +23240,7 @@ LoadTimeParseOptionsHelper::LoadTimeParseOptionsHelper(const QoreParseOptions& p
     old_module_pgm = td->runtime_po_state.module_pgm;
     old_app_pgm_id = td->runtime_po_state.app_pgm_id;
     old_sandboxed = td->runtime_po_state.sandboxed;
+    old_reflection_app = td->runtime_po_state.reflection_app;
     old_override_pgm = td->runtime_po_state.override_pgm;
     old_code_pgm = td->runtime_po_state.code_pgm;
     td->runtime_po_state.code_pgm = nullptr;
@@ -22993,6 +23252,7 @@ LoadTimeParseOptionsHelper::LoadTimeParseOptionsHelper(const QoreParseOptions& p
     td->runtime_po_state.module_pgm = nullptr;
     td->runtime_po_state.app_pgm_id = 0;
     td->runtime_po_state.sandboxed = false;
+    td->runtime_po_state.reflection_app = false;
     td->runtime_po_state.override_pgm = nullptr;
     td->runtime_po_state.po = po;
 }
@@ -23007,6 +23267,7 @@ LoadTimeParseOptionsHelper::~LoadTimeParseOptionsHelper() {
     td->runtime_po_state.module_pgm = old_module_pgm;
     td->runtime_po_state.app_pgm_id = old_app_pgm_id;
     td->runtime_po_state.sandboxed = old_sandboxed;
+    td->runtime_po_state.reflection_app = old_reflection_app;
     td->runtime_po_state.override_pgm = old_override_pgm;
     td->runtime_po_state.code_pgm = old_code_pgm;
     td->runtime_po_state.po = old_po;

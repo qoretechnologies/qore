@@ -79,7 +79,12 @@ object belongs to, by the same rule the parser applies to a builtin named in sou
     `QoreThreadRuntimeParseOptions::capture()` carries to a thread or timer as restrictions of the calling code
     (`caller_domain_restrictions`), as `RuntimeParseOptionsOverrideHelper::set()` takes caller restrictions only with
     a module Program.  A reflection call of the calling module's own Program keeps the module call override
-    (qore#8656).
+    (qore#8656);
+  - a reflection call of a sandboxed caller with an application marks the state
+    (`QoreRuntimePoState::reflection_app`), so that the module code that it runs directly (a function, a static
+    method, a constructor) and the callbacks that the builtin code it runs directly registers (a timer, captured with
+    the state) run for the caller's application as in a call with a call method of the Program object, whose override
+    keeps the module Program (qore#8682); module code that it enters sets an override of its own.
 
 This is stricter than a pure "caller only" rule (it also enforces the target Program's restrictions), which was
 chosen (D1, David 2026-10-21) so that a call through reflection can never exceed either Program's restrictions while

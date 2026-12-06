@@ -1067,8 +1067,10 @@ DLLLOCAL bool runtime_module_call_inherits_caller_restrictions(ThreadData* td, c
 DLLLOCAL QoreParseOptions runtime_get_effective_parse_options_for(ThreadData* td, const QoreProgram* pgm);
 
 //! returns the ID of the application Program that module code calling from \a caller_pgm runs for
-/** If module code already runs for an application with that application's restrictions, it is that application;
-    otherwise it is \a caller_pgm, or 0 if there is none
+/** If module code already runs for an application with that application's restrictions, or the code runs directly in
+    a reflection call of a sandboxed caller with a recorded application (including 0 on a module-started thread;
+    QoreRuntimePoState::reflection_app, qore#8682), it is that application; otherwise it is \a caller_pgm, or 0 if
+    there is none
 */
 DLLLOCAL qore_program_id_t runtime_get_module_call_app_id(const QoreProgram* caller_pgm);
 
@@ -1119,6 +1121,15 @@ DLLLOCAL bool qore_host_code_sandboxed_app_id(qore_program_id_t& app_id, const Q
 */
 DLLLOCAL qore_program_id_t qore_host_code_app_id(const QoreProgram* host, int sandboxed = -1);
 
+//! Returns the application that module code called by non-module trusted host \a caller acts for under a sandbox
+/** Like qore_host_code_app_id(caller, 1), except that when module code itself pushed a policy barrier
+    (SandboxManager::callWithSystemPolicy() or SandboxManager::createSystemPolicyCall()) below an un-elevated outer
+    host or helper Program, that outer Program is not treated as elevated (qore#7148, qore#8682)
+
+    @param caller the non-module, non-sandboxed caller Program found for the running module code
+*/
+DLLLOCAL qore_program_id_t qore_module_host_caller_app_id(const QoreProgram* caller);
+
 //! Returns the application of the operation whose callback runs on the thread, or nullptr if none runs (qore#7010)
 DLLLOCAL const qore_program_id_t* qore_aio_callback_app_id();
 
@@ -1140,7 +1151,8 @@ DLLLOCAL bool runtime_get_module_caller_app(qore_program_id_t& app_pgm_id);
 //! returns the ID of the application Program that module code runs for when a sandboxed caller called it, or 0
 /** The module code of a call by a sandboxed caller (see runtime_module_call_inherits_caller_restrictions()), also of
     one whose caller has no restrictions that the module does not have, records the application of its caller
-    (qore#7010); 0 if the code that runs is not such module code
+    (qore#7010), as does a builtin called directly through reflection on a module Program (QoreRuntimePoState::
+    reflection_app, qore#8682); 0 if the code that runs is not such code or runs for no application
 */
 DLLLOCAL qore_program_id_t runtime_get_sandboxed_module_call_app_id();
 
@@ -3369,6 +3381,7 @@ private:
     const QoreProgram* old_module_pgm;
     qore_program_id_t old_app_pgm_id;
     bool old_sandboxed;
+    bool old_reflection_app;
     const QoreProgram* old_override_pgm;
     const QoreProgram* old_code_pgm;
 };
@@ -3541,9 +3554,9 @@ struct QoreCallParseOptionsOverride {
     QoreParseOptions caller_restrictions;
     //! the Program of the module whose code inherits \a caller_restrictions, or nullptr
     const QoreProgram* module_pgm = nullptr;
-    //! the ID of the application Program that the module code runs for, if \a module_pgm is set
-    /** The application is the first Program in the chain of callers that is not a module: the Program whose
-        restrictions the module code inherits
+    //! the ID of the application Program that the module code (or reflection call) runs for, or 0 for no application
+    /** Recorded when \a module_pgm is set, when \a sandboxed and \a override_pgm are set, or when \a reflection_app
+        is set; 0 on a thread started by module code (QoreThreadRuntimeParseOptions::captureForThread())
     */
     qore_program_id_t app_pgm_id = 0;
     //! true if the module code runs for a sandboxed caller (see runtime_module_call_inherits_caller_restrictions())
@@ -3551,6 +3564,9 @@ struct QoreCallParseOptionsOverride {
         calls runs with the caller's restrictions in any case
     */
     bool sandboxed = false;
+    //! true if \a app_pgm_id is the application of a sandboxed caller that a call through the reflection API keeps
+    //! without the state of a call of module code (see QoreRuntimePoState::reflection_app; qore#8682)
+    bool reflection_app = false;
     //! the Program of the module whose code the override is for, or nullptr if it is not the override of a call of
     //! module code (see qore_get_module_call_runtime_po_override())
     /** A call of module code by code of the same module keeps the override, as it is the override that the call
@@ -3681,7 +3697,7 @@ struct QoreRuntimePoState {
     uint64_t caller_restrictions_gen;
     //! the Program of the module whose code runs with caller_restrictions, or nullptr
     const QoreProgram* module_pgm;
-    //! the ID of the application Program that the code of module_pgm runs for
+    //! the ID of the application Program that the module code or reflection call runs for (0 for no application)
     qore_program_id_t app_pgm_id;
     //! true while module code runs for a sandboxed caller; see QoreCallParseOptionsOverride::sandboxed
     bool sandboxed;
@@ -3691,6 +3707,16 @@ struct QoreRuntimePoState {
         stays small (tools/stack-usage-budgets.txt)
     */
     bool override_replace;
+    //! true while app_pgm_id is the application of a sandboxed caller that a call through the reflection API keeps
+    //! without the state of a call of module code (qore#8682)
+    /** A reflection call into another Program clears module_pgm and override_pgm, which lift the module's own options
+        and its declared domains, and keeps the caller's application (RuntimeParseOptionsOverrideHelper::
+        setReflectionCall(), qore#8670); the application is passed on to the module code that the call runs, as a
+        call method of the Program object passes it on with that state (runtime_get_module_call_app_id(),
+        runtime_get_sandboxed_call_app_id()).  Cleared by the call of any other code, as the rest of the state is;
+        kept in the space of the flags above (tools/stack-usage-budgets.txt)
+    */
+    bool reflection_app;
     //! the module Program whose code the override was set for; see QoreCallParseOptionsOverride::override_pgm
     const QoreProgram* override_pgm;
     //! the Program that compiled the nearest code on the stack that is not a module's, when that code runs in another
@@ -3713,7 +3739,8 @@ struct QoreRuntimePoState {
     //! returns true if no runtime parse options override or foreign-code state is active
     DLLLOCAL bool isCleared() const {
         return !override_mask && !override_value && !caller_restrictions && !caller_restrictions_gen
-            && !module_pgm && !app_pgm_id && !sandboxed && !override_replace && !override_pgm && !code_pgm;
+            && !module_pgm && !app_pgm_id && !sandboxed && !override_replace && !reflection_app && !override_pgm
+            && !code_pgm;
     }
 };
 
@@ -3760,8 +3787,14 @@ public:
         The restrictions of the caller are then kept without a module Program: they count as restrictions of the
         calling code (qore_get_calling_code_restrictions()), and the checks of the module's own code, which need the
         module Program, do not apply them.
+
+        The caller's recorded application (including 0 on a module-started thread) is kept for the code that the call
+        runs directly (QoreRuntimePoState::reflection_app), unless \a caller_pgm is a trusted host Program under
+        explicit system-policy elevation (qore#7148) or a SandboxManager::callGoverned*() call, as it is with the
+        module Program of a call with a call method of the Program object (qore#8682)
     */
-    DLLLOCAL void setReflectionCall(const QoreParseOptions& mask, const QoreParseOptions& value);
+    DLLLOCAL void setReflectionCall(const QoreParseOptions& mask, const QoreParseOptions& value,
+            const QoreProgram* caller_pgm = nullptr);
 
     //! clears the override of the caller for a call, as set() with an empty override does; may be called once
     DLLLOCAL void setCleared();
