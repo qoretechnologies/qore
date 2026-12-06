@@ -97,6 +97,22 @@ class HttpClientLogMasker inherits Logger::MaskingLoggerWrapper {
         self.key = key;
     }
 
+    #! Refuses: the logger of the object is set only by the manager (setLoggerIntern())
+    /** @throw HTTP-CLIENT-LOG-MASK-ERROR always
+    */
+    setLogger(*LoggerInterface logger) {
+        throw "HTTP-CLIENT-LOG-MASK-ERROR", "the masking logger of a connection manager is changed only by the "
+            "manager";
+    }
+
+    #! Refuses: the masks of the object are set only by the manager (setMasksIntern())
+    /** @throw HTTP-CLIENT-LOG-MASK-ERROR always
+    */
+    setMasks(*list<code<string(string)>> masks) {
+        throw "HTTP-CLIENT-LOG-MASK-ERROR", "the masking logger of a connection manager is changed only by the "
+            "manager";
+    }
+
     #! Sets the logger, without a caller check, if @a key is the key of the object
     setLoggerIntern(string key, *LoggerInterface logger) {
         checkKey(key);
@@ -6534,7 +6550,12 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Sets the logger for this connection manager
-    /** @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
+    /** @note a connection that the manager created while it had no logger does not log, also after a logger is set:
+        without a logger, the manager gives its connections none, so that they do not format messages that nothing
+        logs; the connections created after the logger is set log into it (through the masks of the manager, see
+        @ref addLogMask())
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
         of a connection manager that its sandbox did not create (see
         @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()")
