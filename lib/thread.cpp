@@ -78,6 +78,7 @@
 #include "qore/intern/QC_Condition.h"
 #include "qore/intern/QC_RWLock.h"
 #include "qore/intern/QC_Gate.h"
+#include "qore/QoreEmbedding.h"
 #include "qore/intern/QC_Sequence.h"
 #include "qore/intern/QC_Counter.h"
 #include "qore/intern/QC_LazySharedValue.h"
@@ -1596,6 +1597,15 @@ public:
         user call saves and restores
     */
     QoreParseOptions thread_caller_restrictions;
+    //! the origin of the chain below the thread's frames: the thread's root, narrowed by the captures applied
+    //! (QoreChainOriginScope); QCO_UNKNOWN unless set (qore#8257)
+    QoreChainOrigin chain_origin;
+    //! true once the thread entered the Program of Qore code (see ThreadProgramData::saveProgram()); never cleared
+    bool qore_code_entered = false;
+    //! the innermost QoreForeignRuntimeFrameHelper of the thread, or nullptr (qore#8257)
+    const QoreForeignRuntimeFrameHelper* foreign_runtime_frame = nullptr;
+    //! the number of stack locations of external modules on the thread's stack (see QoreExternalStackLocation)
+    unsigned external_stack_frames = 0;
     //! the innermost QoreCallerSandboxHelper of the thread that recorded caller restrictions, or nullptr (qore#7860)
     const QoreCallerSandboxHelper* restricted_caller = nullptr;
     //! the innermost QoreCallerSandboxHelper of the thread that switches to a target Program, or nullptr (qore#7860)
@@ -3865,6 +3875,8 @@ bool ThreadProgramData::saveProgram(bool runtime, bool* first_entry) {
     // uncounted entries)
     bool first = qore_program_private::setThreadVarData(pgm, this, td->tlpd, false);
     if (first) {
+        // the thread can no longer be marked clean by the embedding application (qore#8257)
+        td->qore_code_entered = true;
         try {
             AutoLocker al(pslock);
             assert(pgm_set.find(pgm) == pgm_set.end());
@@ -4357,6 +4369,8 @@ public:
     QoreThreadRuntimeParseOptions runtime_po = QoreThreadRuntimeParseOptions::captureForThreadWithLentCall();
     //! the caller Program of the starting code, which the code of the new thread has as its caller (qore#6852)
     std::unique_ptr<QoreCallerProgramCapture> caller{new QoreCallerProgramCapture};
+    //! the origin of the starting code's call chain, the root of the new thread (qore#8257)
+    QoreChainOrigin chain_origin = qore_capture_chain_origin();
     //! true if the starting thread runs the module cleanup or work that it handed over; the new thread is then part
     //! of the cleanup (see qore_module_cleanup_delegation())
     bool module_cleanup_delegate = qore_module_cleanup_delegation();
@@ -12075,6 +12089,20 @@ bool qore_calling_code_is_untrusted() {
     return td->current_pgm && qore_program_code_is_untrusted(td->current_pgm);
 }
 
+bool qore_calling_code_is_untrusted_besides(const QoreProgram* trusted) {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return false;
+    }
+    // the same tests as qore_calling_code_is_untrusted(), without testing the Program known to be trusted again
+    if (const QoreProgram* code_pgm = qore_foreign_calling_code_program()) {
+        if (code_pgm != trusted && qore_program_code_is_untrusted(code_pgm)) {
+            return true;
+        }
+    }
+    return td->current_pgm && td->current_pgm != trusted && qore_program_code_is_untrusted(td->current_pgm);
+}
+
 #ifdef DEBUG
 //! the number of sandbox resolutions in qore_caller_sandbox_state() that fail as if no memory could be allocated
 static std::atomic<int> dbg_fail_sandbox_resolutions{0};
@@ -13715,7 +13743,7 @@ bool qore_sandbox_context_is_untrusted(const QoreSandboxContext* ctx) {
         || ctx->capturer_sandboxed || !ctx->program_ids.empty() || ctx->manager || ctx->provenance_manager;
 }
 
-void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts) {
+void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts, bool with_restricted) {
     facts = QoreThreadOriginFacts();
     ThreadData* td = thread_data.get();
     if (!td) {
@@ -13735,6 +13763,10 @@ void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts) {
         }
         if (qore_sandbox_context_is_untrusted(ctx)) {
             facts.untrusted_context = true;
+            // and whether it is restricted as well, if requested (qore#8257)
+            if (with_restricted && qore_sandbox_context_is_restricted(ctx)) {
+                facts.restricted_context = true;
+            }
         }
     }
     QoreParseOptions restrictions = td->thread_caller_restrictions & restricting;
@@ -13945,6 +13977,332 @@ int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
         }
         info.trusted_frame = static_cast<int64>(n - k);
     }
+    return 0;
+}
+
+// qore#8257: fail-closed caller-provenance attestation for host services ------------------------------------------
+
+std::atomic<bool> qore_host_attestation_used{false};
+
+
+//! returns true if the code of a Program is library module code: neutral for the attestation's walk
+static bool qore_attestation_pgm_is_library(const QoreProgram* pgm) {
+    return qore_immediate_caller_is_module_pgm(pgm)
+        && qore_program_private::get(*const_cast<QoreProgram*>(pgm))->library_module;
+}
+
+namespace {
+//! the state of a walk of the call chain (qore#8257); allocation-free
+struct QoreChainWalk {
+    //! the AND of the attestation masks of the Programs on the chain (all bits for library code only)
+    uint64_t mask = ~static_cast<uint64_t>(0);
+    //! the first reason that the chain is not clean
+    QoreAttestationReason reason = QAR_OK;
+    //! true if the reason makes the chain untrusted (as opposed to unknown)
+    bool untrusted = false;
+
+    void fail(QoreAttestationReason r, bool u) {
+        if (reason == QAR_OK) {
+            reason = r;
+            untrusted = u;
+        }
+    }
+
+    //! counts the code of a Program on the chain
+    void frame(const QoreProgram* pgm) {
+        if (!pgm || reason != QAR_OK) {
+            return;
+        }
+        if (qore_attestation_pgm_is_library(pgm)) {
+            return;
+        }
+        if (qore_program_code_is_untrusted(pgm)) {
+            fail(QAR_UNTRUSTED_FRAME, true);
+            return;
+        }
+        mask &= qore_program_private::get(*const_cast<QoreProgram*>(pgm))->attestation_mask.load(
+            std::memory_order_acquire);
+    }
+};
+}
+
+//! walks the whole call chain of the thread: every frame, no boundary hides what is below it (qore#8257)
+/** Grants, capability frames, policy barriers and task scopes are transparent; module initialization and trusted
+    build barriers, broken nesting, lost records and unknown roots fail closed.  Allocates nothing
+*/
+static void qore_walk_call_chain(ThreadData* td, QoreChainWalk& w) {
+    if (!td) {
+        w.fail(QAR_UNKNOWN_ROOT, false);
+        return;
+    }
+    // barriers: the code below a module initialization or a trusted build is not known as the caller
+    if (!td->module_init_barriers.empty() || td->module_init_barrier_unrecorded || td->module_lifecycle_unrecorded
+            || !td->module_lifecycle_barrier_ctx.empty()) {
+        w.fail(QAR_BARRIER, false);
+        return;
+    }
+    // lost records fail closed
+    if (td->call_site_lost || td->lent_program_info_failed) {
+        w.fail(QAR_BROKEN_NESTING, false);
+        return;
+    }
+    // every Program switch: the program context helpers and the QoreProgramContextHelper switches made while each
+    // was current (as qore_get_immediate_caller() walks them)
+    size_t save = td->programContextSaveCount();
+    for (const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx; ; ch = ch->getOldContext()) {
+        while (save && td->programContextSave(save - 1).ctx == ch) {
+            w.frame(td->programContextSave(--save).pgm);
+        }
+        if (!ch) {
+            break;
+        }
+        w.frame(ch->getOldProgram());
+    }
+    if (save) {
+        // a switch made while no helper of the chain was current: broken nesting
+        w.fail(QAR_BROKEN_NESTING, false);
+        return;
+    }
+    w.frame(td->current_pgm);
+    w.frame(td->call_program_context);
+    w.frame(td->callback_caller_pgm);
+    for (const ThreadData::LentProgramInfo& lpi : td->lent_program_info) {
+        w.frame(lpi.target);
+        w.frame(lpi.borrower);
+    }
+    if (w.reason != QAR_OK) {
+        return;
+    }
+    // a sandboxed caller hidden by a switch, and the code of a class that restricted code declared
+    if (td->sandboxed_caller || qore_calling_class_is_restricted()) {
+        w.fail(QAR_UNTRUSTED_FRAME, true);
+        return;
+    }
+    // code compiled in another Program than the one it runs in (qore#7202): the code of the Program that compiled it
+    for (const QoreProgram* pgm : td->foreign_code_entries) {
+        if (qore_program_code_is_untrusted(pgm)) {
+            w.fail(QAR_FOREIGN_CODE, true);
+            return;
+        }
+        w.frame(pgm);
+    }
+    if (td->runtime_po_state.code_pgm) {
+        if (qore_program_code_is_untrusted(td->runtime_po_state.code_pgm)) {
+            w.fail(QAR_FOREIGN_CODE, true);
+            return;
+        }
+        w.frame(td->runtime_po_state.code_pgm);
+    }
+    // foreign-language code: the frames that the language modules mark, and their stack locations, which they push
+    // when their code calls Qore code
+    for (const QoreForeignRuntimeFrameHelper* f = td->foreign_runtime_frame; f; f = f->getPrevious()) {
+        if (!f->getDefiningProgram()) {
+            w.fail(QAR_FOREIGN_CODE, false);
+            return;
+        }
+        if (qore_program_code_is_untrusted(f->getDefiningProgram())) {
+            w.fail(QAR_FOREIGN_CODE, true);
+            return;
+        }
+        w.frame(f->getDefiningProgram());
+    }
+    if (td->external_stack_frames) {
+        w.fail(QAR_FOREIGN_CODE, false);
+        return;
+    }
+    // every provenance frame on the thread: the closures, call references and objects called with a recorded origin
+    for (const QoreSandboxProvenanceHelper* p = td->sandbox_provenance; p; p = p->getPrevious()) {
+        const QoreSandboxContext* ctx = p->getContext();
+        if (ctx && (ctx->attest_untrusted.load(std::memory_order_relaxed) || qore_sandbox_context_is_untrusted(ctx))) {
+            w.fail(QAR_TAINTED_PROVENANCE, true);
+            return;
+        }
+        // a reference that another Program created: a frame of that Program (0 if it no longer exists)
+        if (ctx && ctx->attest_creator_id) {
+            w.mask &= qore_program_private::getAttestationMaskById(ctx->attest_creator_id);
+        }
+        // and one created on a thread whose origin was not clean for every attestation of its code
+        if (ctx) {
+            w.mask &= ctx->attest_origin_mask;
+        }
+    }
+    // the thread's inherited state: the facts of the helper shared with qore_get_immediate_caller(), applied
+    // unconditionally (no library code exemption at any frame); a barrier fails closed
+    {
+        QoreThreadOriginFacts facts;
+        qore_get_thread_origin_facts(facts);
+        if (facts.under_barrier) {
+            w.fail(QAR_BARRIER, false);
+            return;
+        }
+        // the in-module domain only marks the Programs of modules
+        static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+            & ~QoreParseOptions(QDOM_IN_MODULE);
+        if (facts.untrusted_context || !!(facts.caller_restrictions & restricting)) {
+            w.fail(QAR_INHERITED_CONTEXT, true);
+            return;
+        }
+    }
+    // the root, narrowed by the captures applied
+    switch (td->chain_origin.state) {
+        case QCO_CLEAN:
+            w.mask &= td->chain_origin.mask;
+            break;
+        case QCO_UNTRUSTED:
+            w.fail(QAR_STARTER_CHAIN, true);
+            break;
+        default:
+            w.fail(QAR_UNKNOWN_ROOT, false);
+            break;
+    }
+}
+
+QoreChainOrigin qore_capture_chain_origin_intern() {
+    QoreChainWalk w;
+    qore_walk_call_chain(thread_data.get(), w);
+    QoreChainOrigin rv;
+    if (w.reason == QAR_OK) {
+        rv.state = QCO_CLEAN;
+        rv.mask = w.mask;
+    } else if (w.untrusted) {
+        rv.state = QCO_UNTRUSTED;
+    }
+    return rv;
+}
+
+QoreChainOriginScope::QoreChainOriginScope(const QoreChainOrigin& captured) : td(thread_data.get()) {
+    if (td) {
+        saved = td->chain_origin;
+#ifdef DEBUG
+        // a worker root has no Qore frame below the scope of its work
+        if (saved.state == QCO_WORKER) {
+            assert(!td->current_pgm_ctx);
+        }
+#endif
+        td->chain_origin = QoreChainOrigin::narrow(saved, captured);
+    }
+}
+
+QoreChainOriginScope::~QoreChainOriginScope() {
+    if (td) {
+        td->chain_origin = saved;
+    }
+}
+
+void qore_set_thread_worker_root() {
+    ThreadData* td = thread_data.get();
+    if (td) {
+        td->chain_origin = QoreChainOrigin::workerRoot();
+    }
+}
+
+QoreChainOrigin qore_thread_chain_origin() {
+    ThreadData* td = thread_data.get();
+    return td ? td->chain_origin : QoreChainOrigin();
+}
+
+bool qore_thread_chain_origin_not_clean() {
+    ThreadData* td = thread_data.get();
+    return !td || td->chain_origin.state != QCO_CLEAN;
+}
+
+ThreadData* qore_thread_external_frame_enter() {
+    ThreadData* td = thread_data.get();
+    if (td) {
+        ++td->external_stack_frames;
+    }
+    return td;
+}
+
+void qore_thread_external_frame_leave(ThreadData* td) {
+    if (!td) {
+        return;
+    }
+    // only the thread that counted the frame uncounts it: the count is not atomic and belongs to that thread, which may
+    // have ended; were the helper destroyed on another thread, the count would stay, which fails closed
+    assert(td == thread_data.get());
+    if (td != thread_data.get()) {
+        return;
+    }
+    assert(td->external_stack_frames);
+    --td->external_stack_frames;
+}
+
+QoreForeignRuntimeFrameHelper::QoreForeignRuntimeFrameHelper(const QoreProgram* defining_pgm) : pgm(defining_pgm) {
+    ThreadData* t = thread_data.get();
+    if (t) {
+        td = t;
+        prev = t->foreign_runtime_frame;
+        t->foreign_runtime_frame = this;
+    }
+}
+
+QoreForeignRuntimeFrameHelper::~QoreForeignRuntimeFrameHelper() {
+    if (td) {
+        ThreadData* t = static_cast<ThreadData*>(td);
+        assert(t->foreign_runtime_frame == this);
+        t->foreign_runtime_frame = prev;
+    }
+}
+
+int qore_check_call_chain_trusted(QoreAttestationReason* reason) {
+    QoreChainWalk w;
+    qore_walk_call_chain(thread_data.get(), w);
+    if (reason) {
+        *reason = w.reason;
+    }
+    return w.reason == QAR_OK ? 0 : -1;
+}
+
+int qore_attestation_check_intern(uint64_t bit, qore_program_id_t owner_id, QoreAttestationReason* reason) {
+    ThreadData* td = thread_data.get();
+    QoreChainWalk w;
+    // the code that asks: the current Program's, and not code compiled in another Program
+    if (!td || !td->current_pgm || td->current_pgm->getProgramId() != owner_id || td->runtime_po_state.code_pgm) {
+        w.fail(QAR_NOT_OWNER, false);
+    } else {
+        qore_walk_call_chain(td, w);
+        if (w.reason == QAR_OK && !(w.mask & bit)) {
+            w.fail(QAR_DISALLOWED_FRAME, false);
+        }
+    }
+    if (reason) {
+        *reason = w.reason;
+    }
+    return w.reason == QAR_OK ? 0 : -1;
+}
+
+QoreChainOrigin qore_attestation_snapshot_intern(uint64_t bit, qore_program_id_t owner_id) {
+    QoreChainOrigin rv;
+    if (!qore_attestation_check_intern(bit, owner_id, nullptr)) {
+        rv = qore_capture_chain_origin_intern();
+    }
+    return rv;
+}
+
+bool qore_attestation_caller_may_create(QoreProgram*& owner, QoreAttestationReason& reason) {
+    ThreadData* td = thread_data.get();
+    owner = td ? td->current_pgm : nullptr;
+    if (!owner || td->runtime_po_state.code_pgm || qore_program_is_module_inline(owner)
+            || qore_program_code_is_untrusted(owner) || qore_program_is_restricted(owner)) {
+        reason = QAR_NOT_OWNER;
+        return false;
+    }
+    return !qore_check_call_chain_trusted(&reason);
+}
+
+int qore_embedder_mark_thread_clean() {
+    ThreadData* td = thread_data.get();
+    // only on a registered foreign thread whose origin is not known (never on a thread that the library started, whose
+    // root is the origin of the code that started it, which may be untrusted), on which no Qore code has run, and that
+    // runs none now
+    if (!td || !td->foreign || td->chain_origin.state != QCO_UNKNOWN
+            || td->qore_code_entered || td->current_pgm || td->current_pgm_ctx || td->programContextSaveCount()
+            || td->current_stack_location.load(std::memory_order_relaxed) || td->external_stack_frames
+            || td->foreign_runtime_frame) {
+        return -1;
+    }
+    td->chain_origin = QoreChainOrigin::cleanRoot();
     return 0;
 }
 
@@ -14887,6 +15245,9 @@ QoreSandboxContext::QoreSandboxContext(bool capture_budgets) {
         }
         // and continues its work (qore#7010)
         work_gen = td->work_gen;
+        // and the origin of its call chain, once a host attestation exists (qore#8257); computed here, at the
+        // capture, never where the work runs
+        chain_origin = qore_capture_chain_origin();
     }
     // the capturing code is restricted or acts for restricted code (qore#7737): recorded, as the managers alone do not
     // tell it (the code of a trusted, governed, sandbox that runs for restricted code is restricted); looked up only
@@ -14934,6 +15295,11 @@ void QoreSandboxContext::copyGoverning(const QoreSandboxContext* src) {
     capturer_module = src->capturer_module;
     restricted = src->restricted;
     app_id = src->app_id;
+    // the chain origin and the attestation tag go with the work (qore#8257)
+    chain_origin = src->chain_origin;
+    attest_untrusted.store(src->attest_untrusted.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    attest_creator_id = src->attest_creator_id;
+    attest_origin_mask = src->attest_origin_mask;
     // copied first, as they can throw std::bad_alloc; the references below are taken only after that
     program_ids = src->program_ids;
     budgets = src->budgets;
@@ -19816,6 +20182,9 @@ struct ThreadArg {
     //! the caller Program of the starting code, which the new thread's code has as its caller unless it does not work
     //! on behalf of the starting code (\ref QTF_NO_SANDBOX_INHERIT), as with the sandbox (qore#6852)
     std::unique_ptr<QoreCallerProgramCapture> caller;
+    //! the origin of the starting code's call chain, the root of the new thread unless it does not work on behalf
+    //! of the starting code (\ref QTF_NO_SANDBOX_INHERIT): then QCO_UNKNOWN (qore#8257)
+    QoreChainOrigin chain_origin;
 
     DLLLOCAL ThreadArg(q_thread_t n_f, void* a, int n_tid, int n_flags = QTF_NONE,
             std::unique_ptr<QoreInheritedSandbox>&& n_sandbox = std::unique_ptr<QoreInheritedSandbox>())
@@ -19825,6 +20194,7 @@ struct ThreadArg {
             // the thread runs as part of the lent Program call that starts it, if any (qore#7693)
             runtime_po = QoreThreadRuntimeParseOptions::captureForThreadWithLentCall();
             caller.reset(new QoreCallerProgramCapture);
+            chain_origin = qore_capture_chain_origin();
         }
     }
 
@@ -20370,6 +20740,10 @@ namespace {
         qore_dbg_hold_thread_start();
 #endif
         register_thread(ta->tid, pthread_self(), 0, false, ta->flags);
+        // the root of the thread is the origin of the starting code's call chain (qore#8257)
+        if (ThreadData* td = thread_data.get()) {
+            td->chain_origin = ta->chain_origin;
+        }
         printd(5, "q_run_thread() ta: %p TID %d started\n", ta, ta->tid);
 
         set_tid_thread_name(ta->tid);
@@ -20479,6 +20853,10 @@ namespace {
         // register thread
         register_thread(btp->tid, pthread_self(), btp->pgm);
         printd(5, "op_background_thread() btp: %p TID %d started\n", btp, btp->tid);
+        // the root of the thread is the origin of the starting code's call chain (qore#8257)
+        if (ThreadData* td = thread_data.get()) {
+            td->chain_origin = btp->chain_origin;
+        }
 
         set_tid_thread_name(btp->tid);
 
@@ -21339,6 +21717,10 @@ void init_qore_threads() {
 
     // setup parent thread data
     thread_list.activate(initial_thread = get_thread_entry());
+    // the main thread is a clean root: nothing is below it (qore#8257)
+    if (ThreadData* td = thread_data.get()) {
+        td->chain_origin = QoreChainOrigin::cleanRoot();
+    }
     // mark the initial thread as joined so cleanup() does not call pthread_detach();
     // the main thread exits naturally with the process and must not be detached
     thread_list.setJoined(initial_thread);
