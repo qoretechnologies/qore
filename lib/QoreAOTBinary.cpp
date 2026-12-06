@@ -7595,6 +7595,13 @@ struct AOTSerializeState {
     //! qore#8648)
     /** The path from the root namespace through the parents of the namespace that holds the class, and its name; an
         empty string for a class found in more than one namespace; built when first needed
+
+        @note The table and its flag are \c mutable so that functions that take a const reference to the state can
+        build them on first use.  This is safe only because exactly one thread serializes an image: the state is a
+        local of the serialization of one image (see the serializer that declares \c AOTSerializeState state), and
+        concurrent serializations of other images each have their own state.  If an image is ever serialized by
+        more than one thread at a time, the table must be built eagerly before the threads start, or its lazy build
+        must be guarded (for example with \c std::call_once), since readers would otherwise race the build.
     */
     mutable std::unordered_map<std::string, std::string> class_locations;
     //! true once class_locations has been built

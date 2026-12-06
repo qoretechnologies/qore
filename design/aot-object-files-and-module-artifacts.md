@@ -996,7 +996,8 @@ namespaces found once per image, by class ID and name). The path is exact, so a
 class elsewhere cannot take its place. A class that is not found in the Program's
 namespaces, or is found in more than one, keeps its path if the path ends in its
 name, and is otherwise recorded at the path of its namespace. The class
-declaration row of the symbol index uses the same path.
+declaration row of the symbol index keeps the class's own path (the path it was
+given); only its declaration hash names the base classes by these locations.
 
 The loader accepts a base class only if its name is the last component of the
 recorded path: the last lookup of `resolveAOTClassRefInProgram()` in
