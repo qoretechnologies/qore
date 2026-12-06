@@ -538,10 +538,12 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
         # an error in the upgrade ends the operation with the error recorded, not raised: it is checked as a raised one
         if (!err && !op.isReady()) {
             *hash<auto> recorded = op.getError();
-            assertTrue(exists recorded, sprintf("count %d: the operation ended without an error and is not ready", n));
-            if (recorded) {
-                err = <ExceptionInfo>{"err": recorded.err, "desc": recorded.desc};
+            if (!exists recorded) {
+                # reported once; the sweep ends here
+                fail(sprintf("count %d: the operation ended without an error and is not ready", n));
+                return True;
             }
+            err = <ExceptionInfo>{"err": recorded.err, "desc": recorded.desc};
         }
         if (!err) {
             assertTrue(op.isReady(), sprintf("count %d: the upgrade is ready", n));
