@@ -490,7 +490,7 @@ log("started listener on %s", lh.desc);
       <a href="https://github.com/qoretechnologies/qore/issues/8627">issue 8627</a>)
     - @ref HttpServer::HttpServer::log() "HttpServer::log()", @ref HttpServer::HttpServer::logError() "logError()" and
       @ref HttpServer::HttpServer::isLogInfoEnabled() "isLogInfoEnabled()" drop the errors of the application's
-      logger, as the listeners' logging methods did already, so a failing logger no longer interrupts the server
+      logger, so a failing logger no longer interrupts the server
       (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
     - fixed a race where deleting an @ref HttpServer::HttpServer "HttpServer", @ref HttpServer::HttpListener "HttpListener",
       or internal helper object while another thread held a member lock or waited on a member \c Condition or \c WaitGroup
