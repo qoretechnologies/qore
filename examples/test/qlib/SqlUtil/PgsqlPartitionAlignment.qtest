@@ -1232,14 +1232,25 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         code cleanup = createWhenColumnsTable(ds);
         on_exit cleanup();
 
-        # the error of the expression itself, by SQLSTATE: 42601 syntax, 42703 column, 42883 function, 42804 type, and
-        # the data exceptions of class 22 that the server raises while it parses a constant: 22P02
+        # the error of the expression itself, by SQLSTATE: every code of pgsql_when_expression_error() has a template
+        # WHEN here that makes the server raise exactly that code (checked by the CREATE of the alignment SQL)
         hash<string, string> exprs = {
             "42601": "old.a is distinct from",
             "42703": "old.nocol is distinct from new.a",
             "42883": "nofunc(old.a) > 0",
             "42804": "new.a",
+            "42702": "id > 0",
+            "42725": "to_char('x', 'y') = 'q'",
+            "42846": "old.a::point is null",
+            "42P18": "old.a = any (array[])",
+            "42803": "pg_catalog.count(new.a) > 0",
+            "42P20": "count(*) over () > 0",
+            "42809": "abs(new.a) over () > 0",
+            "0A000": "new.a in (select 1)",
             "22P02": "old.a > 'a'::int",
+            "22003": "new.a > '99999999999'::int4",
+            "22007": "new.a > 0 and 'x'::date is null",
+            "22008": "new.a > 0 and '2020-13-45'::date is null",
         };
         map testInvalidWhen(ds, $1.key, $1.value), exprs.pairIterator();
 

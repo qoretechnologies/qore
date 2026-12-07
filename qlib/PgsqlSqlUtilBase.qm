@@ -1217,17 +1217,18 @@ string sub pgsql_normalize_trigger_clauses(string src) {
 
 # returns True if the SQLSTATE of a server error raised while a template's WHEN expression was deparsed means that the
 # expression itself is not valid against the table's current row type (qore#8788): undefined column (42703) or
-# function (42883), ambiguous column or function (42702, 42725), datatype mismatch (42804, 42846, 42P18), grouping or
-# windowing in the expression (42803, 42P20), a wrong kind of object (42809), syntax error (42601), an unsupported
-# construct such as a subquery (0A000), and the data exceptions that the server raises while it converts a constant of
-# the expression (22P02 invalid text representation, 22003 out of range, 22007 and 22008 date and time, 22018 invalid
-# character value for a cast, 22012 division by zero).  Any other SQLSTATE says nothing about the expression, so the
-# caller raises instead of treating the triggers as unequal: privilege 42501, read-only 25006, aborted transaction
+# function (42883), ambiguous column or function (42702, 42725), datatype mismatch or a cast that cannot be done
+# (42804, 42846), an indeterminate type (42P18), an aggregate or window function where it is not allowed (42803, 42P20),
+# a function used as the wrong kind of object (42809), syntax error (42601), an unsupported construct such as a
+# subquery (0A000), and the data exceptions that the server raises while it converts a constant of the expression
+# (22P02 invalid text representation, 22003 out of range, 22007 and 22008 date and time).  Each of them is produced by
+# a template WHEN in the test PgsqlPartitionAlignment.qtest.  Any other SQLSTATE says nothing about the expression, so
+# the caller raises instead of treating the triggers as unequal: privilege 42501, read-only 25006, aborted transaction
 # 25P02, lock timeout 55P03, resource and connection errors, and the other errors of the environment, including 42704
 # (a missing type, but also a missing tablespace) and the rest of class 22 (a setting, 22023)
 bool sub pgsql_when_expression_error(string sqlstate) {
     return inlist(sqlstate, ("42703", "42883", "42702", "42725", "42804", "42846", "42P18", "42803", "42P20",
-        "42809", "42601", "0A000", "22P02", "22003", "22007", "22008", "22018", "22012"));
+        "42809", "42601", "0A000", "22P02", "22003", "22007", "22008"));
 }
 
 # parses the WHEN (...) clause location, timing/event header, and orientation from a trigger source for server-side
