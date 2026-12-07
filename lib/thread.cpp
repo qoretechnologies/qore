@@ -21937,6 +21937,10 @@ bool q_active_exception() {
     return thread_data.get()->active_exceptions ? true : false;
 }
 
+unsigned q_active_exception_count() {
+    return thread_data.get()->active_exceptions;
+}
+
 void init_qore_threads() {
     QORE_TRACE("init_qore_threads()");
 

@@ -104,8 +104,11 @@ private:
         before it, which the stack filled before it grew past it (so that the entry is in memory of the stack), and
         an entry of \a local and no frame boundary; it is then the newest entry of \a local, as any later
         instantiation of \a local has replaced the cache entry (noteInstantiated()), and so the entry that the
-        search of the stack finds, which also does not stop at the frame boundary markers.  A cache entry that the stack left behind (its variable uninstantiated, its frame or
-        block released, its entry reused) fails one of these checks, and is a miss.
+        search of the stack finds, which also does not stop at the frame boundary markers.  A cache entry that the
+        stack left behind (its variable uninstantiated, its frame or block released, its entry reused) fails one of
+        these checks, and is a miss.  The store at instantiation is what makes the entry the newest one: a frame can
+        hold an entry of the same variable for each level of a recursion, as the IR interpreter's inline calls bind
+        parameters on the stack without a frame boundary of their own.
     */
     DLLLOCAL bool validCacheEntry(const LookupCacheEntry& e, const LocalVar* local) const {
         if (e.local != local) {
@@ -231,8 +234,9 @@ public:
     }
 
     //! returns the next entry of the stack, or nullptr if a new block cannot be allocated; the stack is then unchanged
-    /** For a variable that takes a value (thread_instantiate_lvar(QoreValue, const LocalVar*)), whose caller releases the value then
-        (failInstantiation(), qore#8324): the value is not prepared for the failure on the fast path
+    /** For a variable that takes a value (thread_instantiate_lvar(QoreValue, const LocalVar*)), whose caller
+        releases the value then (failInstantiation(), qore#8324): the value is not prepared for the failure on the
+        fast path
     */
     DLLLOCAL LocalVarValue* instantiateOrNull() noexcept {
         Block* b = curr;
