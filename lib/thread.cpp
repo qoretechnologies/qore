@@ -14115,10 +14115,11 @@ static void qore_walk_call_chain(ThreadData* td, QoreChainWalk& w) {
                             return;
                         }
                     } else {
-                        // by another thread (only addresses are compared above, it is not dereferenced): code of the
-                        // class runs with its Program referenced otherwise (qore#7202); fails closed, as
-                        // qore_class_private::isRestrictedCode() does for a source Program that is set but cannot be
-                        // referenced and is not the current one
+                        // by another thread (only addresses are compared above, it is not dereferenced): fails closed,
+                        // as qore_class_private::isRestrictedCode() does for a source Program that is set but cannot be
+                        // referenced and is not the current one; unlike isRestrictedCode(), the walk also refuses when
+                        // it is this thread's current Program (a thread of the Program while another thread deletes
+                        // it; that Program was judged as a frame above): more than needed in that case, never less
                         w.mask = 0;
                     }
                 } else if (id) {
