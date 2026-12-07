@@ -34,8 +34,8 @@ std::vector<std::string> QoreTextFeatures::tokenizeWhitespace(const std::string&
     std::vector<std::string> tokens;
     std::string token;
     for (char c : text) {
-        if (std::isalnum(static_cast<unsigned char>(c))) {
-            token += std::tolower(static_cast<unsigned char>(c));
+        if (qore_isalnum(c)) {
+            token += qore_tolower(c);
         } else if (!token.empty()) {
             tokens.push_back(token);
             token.clear();

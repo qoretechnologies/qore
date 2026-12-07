@@ -5,18 +5,22 @@
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires linenoise
 
 %exec-class StrictCtypeNonAsciiTest
 
-#! Exercises non-inlined library ctype call sites with non-ASCII bytes (>= 0x80) so UB on plain
-#! signed char aborts under LD_PRELOAD strict_ctype.so on unfixed builds (qore#8767).
+#! Exercises non-inlined library and module ctype call sites with non-ASCII bytes (>= 0x80) so UB on
+#! plain signed char aborts under LD_PRELOAD strict_ctype.so on unfixed builds (qore#8767).
 #! Note: GCC inlines isdigit() on Linux/glibc without importing a libc symbol, so isdigit-only sites
 #! (e.g. DBI.cpp, sprintf, parse_hex_string) are enforced statically by test_no_plain_char_ctype.py.
 class StrictCtypeNonAsciiTest inherits QUnit::Test {
     constructor() : Test("StrictCtypeNonAsciiTest", "1.0", \ARGV) {
-        addTestCase("date() with non-ASCII bytes (qore_date_private.cpp isalpha)", \testDateParsing());
-        addTestCase("scanner directive env var with non-ASCII bytes (scanner.lpp:449 isalnum)",
+        addTestCase("date() with non-ASCII bytes (isalpha)", \testDateParsing());
+        addTestCase("scanner directive env var with non-ASCII bytes (isalnum)",
             \testScannerEnvVarExpansion());
+        addTestCase("linenoise bind_key() with non-ASCII bytes (tolower)", \testLinenoiseBindKey());
+        addTestCase("HTTP/2 CONNECT response header lowercasing with non-ASCII bytes (tolower)",
+            \testHttp2ConnectResponseLowercase());
         set_return_value(main());
     }
 
@@ -28,9 +32,97 @@ class StrictCtypeNonAsciiTest inherits QUnit::Test {
     }
 
     testScannerEnvVarExpansion() {
-        # lib/scanner.lpp:449: qore_isalnum() while scanning $ENVVAR in %append-module-path
+        # lib/scanner.lpp: qore_isalnum() while scanning $ENVVAR in %append-module-path
         Program p(PO_NEW_STYLE);
         p.parse("%modern\n%append-module-path $aé\nint sub f() { return 7; }\n", "non-ascii-scanner");
         assertEq(7, p.callFunction("f"));
+    }
+
+    testLinenoiseBindKey() {
+        # modules/linenoise/src/linenoise-module.cpp: qore_tolower() on key spec
+        assertThrows("LINENOISE-KEY-SPEC-ERROR", sub () {
+            Linenoise::bind_key("ctrl-é", hash<auto> sub (hash<auto> info) { return {}; });
+        });
+    }
+
+    testHttp2ConnectResponseLowercase() {
+        # lib/Http2Session.cpp submitConnectResponse(): qore_tolower() on response header names
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+
+        Socket client();
+        client.connect("127.0.0.1:" + port, 5s);
+        Socket server = listener.accept(5s);
+        on_exit {
+            try { server.close(); } catch () {}
+            try { client.close(); } catch () {}
+            try { listener.close(); } catch () {}
+        }
+
+        AbstractPollOperation srv_op = server.startPollReadHttp2Request();
+        AbstractPollOperation cli_op = client.startPollHttp2ClientMultiplex();
+        cli_op.continuePoll();
+        srv_op.continuePoll();
+
+        int sid = client.submitHttp2Request({
+            ":method": "CONNECT",
+            ":path": "/",
+            ":scheme": "http",
+            ":authority": "127.0.0.1:" + port,
+            ":protocol": "websocket",
+        }, NOTHING, True);
+        assertTrue(sid > 0);
+
+        # Event-driven loopback pump until the server receives the CONNECT request
+        for (int step = 0; step < 64 && !srv_op.goalReached(); ++step) {
+            *hash<SocketPollInfo> cinfo = cli_op.continuePoll();
+            *hash<SocketPollInfo> sinfo = srv_op.continuePoll();
+            if (srv_op.goalReached()) {
+                break;
+            }
+            list<hash<SocketPollInfo>> polls = ();
+            if (cinfo) {
+                push polls, cinfo;
+            }
+            if (sinfo) {
+                push polls, sinfo;
+            }
+            if (polls) {
+                Socket::poll(polls, 5s);
+            }
+        }
+        assertTrue(srv_op.goalReached(), "server received HTTP/2 CONNECT request");
+
+        # Lowercases header names via qore_tolower() in submitConnectResponse() without UB;
+        # nghttp2 drops non-ASCII header names on the wire per RFC 9113, while "X-Mixed-Case"
+        # is lowercased to "x-mixed-case" and delivered to the client.
+        server.submitHttp2ConnectResponse(sid, 200, {"X-Non-Ascii-é": "1", "X-Mixed-Case": "ok"});
+
+        # Flush the server's CONNECT response and pump until the client receives it
+        AbstractPollOperation flush_op = server.startPollHttp2Flush();
+        *hash<auto> resp;
+        for (int step = 0; step < 64 && !resp; ++step) {
+            *hash<SocketPollInfo> finfo = flush_op.goalReached() ? NOTHING : flush_op.continuePoll();
+            *hash<SocketPollInfo> cinfo = cli_op.continuePoll();
+            resp = cli_op.getOutput();
+            if (resp) {
+                break;
+            }
+            list<hash<SocketPollInfo>> polls = ();
+            if (finfo) {
+                push polls, finfo;
+            }
+            if (cinfo) {
+                push polls, cinfo;
+            }
+            if (polls) {
+                Socket::poll(polls, 5s);
+            }
+        }
+        assertTrue(exists resp, "client received HTTP/2 CONNECT response");
+        assertEq(200, resp.status_code, "HTTP/2 CONNECT response status");
+        assertEq("ok", resp.headers."x-mixed-case", "client received lowercased response header");
     }
 }
