@@ -958,10 +958,18 @@ public hashdecl FileLocationRedirect {
         without a value is accepted), as the default that applies without it is the connection's setting as well.
         The \c conn:// location handler raises \c LOCATION-ERROR for any other value.
 
-        @ref ConnectionProvider::FtpConnection "FtpConnection" and @ref ConnectionProvider::HttpConnection
-        "HttpConnection" fix \c ssl_verify_cert in this way, so that a location cannot turn off the TLS verification
-        of the connection (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>,
-        <a href="https://github.com/qoretechnologies/qore/issues/8893">issue 8893</a>)
+        A connection names here every option of \c opts, and every option of the target scheme's handler, that
+        decides where its requests and credentials go, the identity that its client presents, or how the server is
+        authenticated: its proxy, its credentials, its client certificate and key, a pinned server certificate, its
+        TLS verification and similar options.  @ref ConnectionProvider::FtpConnection "FtpConnection" fixes
+        \c ssl_verify_cert (its credentials are part of \c location, which no location option can change), and
+        @ref ConnectionProvider::HttpConnection "HttpConnection" fixes the options of
+        @ref ConnectionProvider::HttpConnection::HttpFileLocationFixedOptions
+        "HttpConnection::HttpFileLocationFixedOptions" (\c proxy, \c ssl_cert_data, \c ssl_cert_path,
+        \c ssl_key_data, \c ssl_key_password, \c ssl_key_path, \c ssl_pinned_cert and \c ssl_verify_cert)
+        (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/8893">issue 8893</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
 
         @since ConnectionProvider 3.1
     */

@@ -43,9 +43,11 @@ conn://<connection-name>/<path>[{<options>}]
       reusing those handlers' blocking, streaming, and polling implementations unchanged; the options of the
       location take precedence over those of the redirect, except for those that the redirect names in its
       \c fixed_opts: a location option with one of these names that sets another value than the connection's raises
-      \c LOCATION-ERROR (an FTP or HTTP connection fixes \c ssl_verify_cert in this way;
+      \c LOCATION-ERROR, which does not give the value (an FTP connection fixes \c ssl_verify_cert in this way, and an
+      HTTP connection its proxy, client certificate and key, pinned server certificate and TLS verification;
       <a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>,
-      <a href="https://github.com/qoretechnologies/qore/issues/8893">issue 8893</a>)
+      <a href="https://github.com/qoretechnologies/qore/issues/8893">issue 8893</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
     - the connection provides a native handler object through
       \c ConnectionProvider::AbstractConnection::getFileLocationHandler()
 
@@ -281,8 +283,9 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
     #! The domains of the local files and locations that the caller names in its options (qore#7806)
     /** The connection's policy decides the location that it resolves to, with the options that it gives
         (FileLocationCallerExemption); an option that the caller adds and that names a local file or a location (such
-        as \c ssl_cert_path, which replaces the connection's own) is the caller's, so it is judged before the
-        connection is resolved, whatever the handler that the location resolves to, also by checkCallerLocation()
+        as \c ssl_cert_path) is the caller's, so it is judged before the connection is resolved, whatever the handler
+        that the location resolves to, also by checkCallerLocation(); a connection that fixes the option refuses
+        another value than its own after that (qore#8931)
     */
     private int getCallerDomainsImpl(string scheme, *hash<auto> opts) {
         return AbstractFileLocationHandler::getOptionCallerDomains(opts);

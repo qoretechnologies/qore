@@ -217,6 +217,30 @@ FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-09.csv", r
 string csv = FileLocationHandler::getTextFileFromLocation("conn://prod-sftp/orders.csv{encoding=ISO-8859-1}");
     @endcode
 
+    @section filelocationhandler_conn_fixed Options That a Connection Fixes
+
+    A connection that hands its locations to the handler of another scheme (the \c file, \c ftp, \c ftps,
+    \c http and \c https locations of the \c ConnectionProvider module's filesystem, FTP and HTTP connections) can
+    fix options of its locations: the options in braces of a location take precedence over those of the connection,
+    except for these, which a location may repeat but not change.  A location option that sets another value, also
+    a value where the connection has none, raises \c LOCATION-ERROR naming the connection and the option, but not
+    the value.  A connection fixes its security settings in this way, so that a location string cannot send the
+    connection's requests and credentials elsewhere or weaken how the server is authenticated:
+    - an FTP connection fixes \c ssl_verify_cert (its credentials are part of the location that it gives)
+    - an HTTP connection fixes \c proxy, \c ssl_cert_data, \c ssl_cert_path, \c ssl_key_data,
+      \c ssl_key_password, \c ssl_key_path, \c ssl_pinned_cert and \c ssl_verify_cert
+
+    @par Example: a location that repeats or leaves out a fixed option
+    @code{.py}
+# accepted: the connection "prod-web" verifies the server, and the location leaves the option out or repeats it
+string a = FileLocationHandler::getTextFileFromLocation("conn://prod-web/reports/a.csv");
+string b = FileLocationHandler::getTextFileFromLocation("conn://prod-web/reports/b.csv{ssl_verify_cert=true}");
+# refused with LOCATION-ERROR: another proxy than the connection's
+FileLocationHandler::getTextFileFromLocation("conn://prod-web/reports/c.csv{proxy=http://other-proxy:3128}");
+    @endcode
+
+    A location that needs other settings names a connection that has them.
+
     @section filelocationhandler_conn_filter Restricting Reachable Connections
 
     @note Location strings are frequently derived from user or partner data, and a named connection can reach any
@@ -244,11 +268,12 @@ FileLocationHandler::setConnectionFilter(bool sub (string name, bool write) {
     @ref FileLocationHandler::AbstractFileLocationHandler::getCallerDomains() "getCallerDomains()"): the handler that
     the connection gives the location to does not refuse the domains that it uses with the options of the connection.
     The options that the caller adds in braces are checked against the caller: a caller restricted from the file
-    system cannot add \c ssl_cert_path to a connection's \c https location, for example, also when the connection
-    gives a certificate file of its own, which the caller's option would replace, and a caller restricted from the
-    network cannot add a \c proxy.  The URL that an application's file API returns for a read (the second mechanism
-    above) is read with the restrictions of the code that calls the handler (not with those of the code that a lent
-    object was lent to, as the URL is the application's), as it can name any location, \c file locations included.
+    system cannot add \c ssl_cert_path to a connection's \c https location, for example, and a caller restricted
+    from the network cannot add a \c proxy; these checks come before the connection is resolved, so they apply also
+    where the connection fixes the option (see @ref filelocationhandler_conn_fixed).  The URL that an application's
+    file API returns for a read (the second mechanism above) is read with the restrictions of the code that calls the
+    handler (not with those of the code that a lent object was lent to, as the URL is the application's), as it can
+    name any location, \c file locations included.
 */
 /** @page filelocationhandler_nonblocking Non-Blocking Reads
 

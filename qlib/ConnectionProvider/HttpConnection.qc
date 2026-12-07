@@ -79,6 +79,12 @@ public namespace ConnectionProvider {
     SPNEGO retry exchange. If \c negotiate_auth is enabled, raw \c HttpConnection paths such as \c get(),
     \c startPollConnect(), and \c startPollRequest() raise \c HTTP-NEGOTIATE-AUTH-ERROR. Use
     \c RestConnection, \c RestClient, or \c RestClientIo for Kerberos/SPNEGO HTTP Negotiate authentication.
+
+    @note The options of a \c conn:// file location of this connection cannot change the connection's \c proxy,
+    \c ssl_cert_data, \c ssl_cert_path, \c ssl_key_data, \c ssl_key_password, \c ssl_key_path, \c ssl_pinned_cert or
+    \c ssl_verify_cert option (see @ref HttpFileLocationFixedOptions): such a location option is accepted only if it
+    repeats the connection's value, or if it gives no value where the connection has none, otherwise the location
+    raises \c LOCATION-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
 */
 public class HttpConnection inherits AbstractConnectionWithInfo {
     #! The connection's clients connect to a network host (qore#6981)
@@ -178,6 +184,25 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             "ssl_pinned_cert",
             "ssl_verify_cert",
             "timeout",
+        );
+
+        #! Connection options that the options of a \c "conn://" location cannot change
+        /** These options decide the server or proxy that the connection's requests and credentials go to, the
+            identity that the client presents, and how the server is authenticated; @ref getFileLocationRedirect()
+            returns them as the \c fixed_opts of its redirect, so a location option with one of these names is
+            accepted only if it repeats the connection's value (or gives no value where the connection has none)
+
+            @since ConnectionProvider 3.1
+        */
+        const list<string> HttpFileLocationFixedOptions = (
+            "proxy",
+            "ssl_cert_data",
+            "ssl_cert_path",
+            "ssl_key_data",
+            "ssl_key_password",
+            "ssl_key_path",
+            "ssl_pinned_cert",
+            "ssl_verify_cert",
         );
 
         #! Connection entry info
@@ -820,9 +845,10 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     /** @param path the path relative to any path in the connection URL
         @param write @ref True if the location will be written to
 
-        @return a @ref FileLocationRedirect hash for the connection's HTTP scheme; its \c fixed_opts names
-        \c ssl_verify_cert, so that the options of a \c conn:// location cannot set another TLS verification than the
-        connection's
+        @return a @ref FileLocationRedirect hash for the connection's HTTP scheme; its \c fixed_opts names the
+        options of @ref HttpFileLocationFixedOptions (the proxy, the client certificate and key, the pinned server
+        certificate and the TLS verification), so that the options of a \c conn:// location cannot set other values
+        for them than the connection's
 
         Connection options that the \c FileLocationHandler HTTP handler also understands are forwarded in the
         redirect so that TLS settings, timeouts, and any proxy configured on the connection are honored.
@@ -854,13 +880,13 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
 
         # forward only options that are actually set; a hash slice would include unset keys with no value, which
         # the target handler would then treat as explicitly-supplied values; without ssl_verify_cert, the
-        # process-wide TLS verification mode applies, and a location option cannot set another verification than
-        # the connection's (qore#8893)
+        # process-wide TLS verification mode applies; a location option cannot set another TLS verification, proxy,
+        # client certificate or key, or pinned certificate than the connection's (qore#8893, qore#8931)
         return <FileLocationRedirect>{
             "scheme": urlh.protocol.val() ? urlh.protocol : "http",
             "location": authority + file_path,
             "opts": (map {$1: opts{$1}}, HttpFileLocationOptions, exists opts{$1}),
-            "fixed_opts": ("ssl_verify_cert",),
+            "fixed_opts": HttpFileLocationFixedOptions,
         };
     }
 

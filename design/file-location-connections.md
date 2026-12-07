@@ -131,6 +131,23 @@ frequently derived from user or partner data. That is a real widening of what a 
 variable restrict which connections are reachable. A deployment that accepts externally-influenced
 location strings should set one of them.
 
+The options in braces of a `conn://` location take precedence over the options that a tier 1a redirect
+gives, except for the options that the redirect names in `FileLocationRedirect.fixed_opts`: a location
+may repeat the connection's value but not change it, and giving a value where the connection has none is
+a change too (`FileLocationHandlerConnection::passOptions()` compares the converted location value with
+the connection's and raises `LOCATION-ERROR` without the value). Every redirect fixes the options that
+decide where the connection's requests and credentials go, the identity its client presents and how the
+server is authenticated:
+
+|Connection|`fixed_opts`|Not fixed (handler options)|
+|---|---|---|
+|`FilesystemConnection`|none (the redirect gives no options; `readonly` is enforced before the redirect)|`encoding`, `max_file_len`, stream options, `append`, `file_permissions`|
+|`FtpConnection`|`ssl_verify_cert` (credentials are in the redirect's location, which no option changes)|`encoding`, `encoding_errors`|
+|`HttpConnection`|`HttpFileLocationFixedOptions`: `proxy`, `ssl_cert_data`, `ssl_cert_path`, `ssl_key_data`, `ssl_key_password`, `ssl_key_path`, `ssl_pinned_cert`, `ssl_verify_cert`|`connect_timeout`, `timeout`, `encoding`, `method`, `http_version` and the pass-through flags|
+
+A new connection type with a redirect, or a new option of a target handler, must be checked against this
+rule.
+
 ## Resource metadata
 
 `getResourceFromLocation()` and `getResourcePollerForLocation()` resolve `conn://` locations through the
