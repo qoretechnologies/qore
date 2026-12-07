@@ -2207,7 +2207,7 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
     }
     // checkImportClass() above found no class with the name, and the namespace cannot change meanwhile
     classList.addReserved(std::move(entry), nc);
-    if (qore_class_private::isUserPublic(*nc)) {
+    if (qore_class_private::isUserPublic(*nc) && isExportedClass(*nc)) {
         markMayHaveUserExports();
     }
     // the import copy of a builtin class is mortal (qore#7540): it references the binary module declarations and the
@@ -5760,7 +5760,7 @@ void qore_ns_private::scanMergeCommittedNamespace(const qore_ns_private& mns, Qo
     {
         ConstClassListIterator cli(mns.classList);
         while (cli.next()) {
-            if (!cli.isUserPublic()) {
+            if (!cli.isUserPublic() || !mns.isExportedClass(*cli.get())) {
                 continue;
             }
 
@@ -5900,6 +5900,12 @@ void qore_ns_private::scanMergeCommittedNamespace(const qore_ns_private& mns, Qo
     }
 }
 
+bool qore_ns_private::isExportedClass(const QoreClass& qc) const {
+    // the root namespace exports the classes injected into it, as before qore#8708: only the builtin namespaces
+    // below it did not export anything then
+    return root || !builtin || !qore_class_private::injected(qc);
+}
+
 bool qore_ns_private::hasUserExports() const {
     // a large namespace can hold many imported declarations and nothing exportable; when the check is cancelled,
     // the namespace is reported as exporting something, so the calling merge loop reaches its own cancellation check
@@ -5918,7 +5924,7 @@ bool qore_ns_private::hasUserExports() const {
     {
         ConstClassListIterator i(classList);
         while (i.next()) {
-            if (i.isUserPublic() || cancelled()) {
+            if ((i.isUserPublic() && isExportedClass(*i.get())) || cancelled()) {
                 return true;
             }
         }
@@ -6073,7 +6079,7 @@ void qore_ns_private::copyMergeCommittedNamespace(const qore_ns_private& mns, Qo
     constant.mergeUserPublic(mns.constant);
 
     // merge in source classes
-    classList.mergeUserPublic(mns.classList, this);
+    classList.mergeUserPublic(mns.classList, this, &mns);
 
     // merge in source hashdecls
     hashDeclList.mergeUserPublic(mns.hashDeclList, this);
