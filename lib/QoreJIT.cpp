@@ -2469,17 +2469,18 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
         assert(qore_jit_module_cost(*ref.module, k) <= qore_jit_module_cost(module, k, saved_max, slot_saved));
     }
 #endif
-    // each function of the reference module has the size of the lowered one with the instructions that its slots
-    // lost (qore#8317) and those that its step events saved, which are in the bounds that they record
+    // each function of the reference module has at least the size of the lowered one with the instructions that its
+    // slots lost (qore#8317), plus the instructions saved by step events and exact scalar stores (qore#8143),
+    // which are in the bounds that they record
 #ifdef DEBUG
-    const bool check_sizes = exact && !reductions.exact_scalar_stores;
+    const bool check_sizes = exact;
 #else
-    const bool check_sizes = exact && !reductions.exact_scalar_stores && check_reference;
+    const bool check_sizes = exact && check_reference;
 #endif
     if (check_sizes) {
         size_t functions = 0;
         size_t mismatches = 0;
-        size_t step_saved = 0;
+        size_t saved_total = 0;
         const bool timing = QORE_ENV_IS_SET("QORE_JIT_TIMING");
         for (const llvm::Function& f : *ref.module) {
             // not a cancellation point: bounded by the size of the module
@@ -2496,7 +2497,8 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
                 }
             }
             const size_t ref_size = static_cast<size_t>(f.getInstructionCount());
-            if (ref_size < size || (!reductions.step_events && ref_size != size)) {
+            if (ref_size < size
+                    || (!reductions.step_events && !reductions.exact_scalar_stores && ref_size != size)) {
                 ++mismatches;
                 if (timing) {
                     fprintf(stderr, "[JIT] size reference mismatch in '%s': function '%s' has %zu LLVM instructions "
@@ -2504,15 +2506,18 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
                         func_name.c_str(), f.getName().str().c_str(), ref_size, size);
                 }
             } else {
-                step_saved += ref_size - size;
+                saved_total += ref_size - size;
             }
         }
-        if (step_saved < reductions.step_saved_min || step_saved > reductions.step_saved_max) {
+        const size_t max_saved = reductions.exact_scalar_saved_max
+            > std::numeric_limits<size_t>::max() - reductions.step_saved_max
+            ? std::numeric_limits<size_t>::max()
+            : reductions.step_saved_max + reductions.exact_scalar_saved_max;
+        if (saved_total < reductions.step_saved_min || saved_total > max_saved) {
             ++mismatches;
             if (timing) {
-                fprintf(stderr, "[JIT] size reference mismatch in '%s': the step events saved %zu LLVM instructions, "
-                    "not %zu to %zu\n", func_name.c_str(), step_saved, reductions.step_saved_min,
-                    reductions.step_saved_max);
+                fprintf(stderr, "[JIT] size reference mismatch in '%s': saved %zu LLVM instructions, "
+                    "not %zu to %zu\n", func_name.c_str(), saved_total, reductions.step_saved_min, max_saved);
             }
         }
         assert(!mismatches);

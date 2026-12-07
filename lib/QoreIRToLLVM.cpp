@@ -26190,15 +26190,19 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     finalizeExitFrameSlots(llvm_func, fn_name);
 
     if (fn_exact_scalar_stores) {
-        // Conservative upper bound on the extra LLVM instructions and exit-cleanup PHI inputs that the exact scalar
-        // stores in this function add in size_reference_mode, so small functions and batches far below the JIT
-        // budget skip a full reference re-lowering (qore#8143).
-        size_t blocks = 0;
-        size_t edges = 0;
+        // Tight upper bound on the *delta* in LLVM instructions and exit-cleanup PHI inputs that the
+        // fn_exact_scalar_stores exact scalar stores in this function add in size_reference_mode, so small
+        // and mid-size functions below the JIT budget skip a full reference re-lowering (qore#8143).
+        size_t exit_blocks = 0;
+        size_t exit_preds = 0;
         for (llvm::BasicBlock& bb : *llvm_func) {
-            ++blocks;
-            if (const llvm::Instruction* term = qoreGetTerminator(bb)) {
-                edges += term->getNumSuccessors();
+            const llvm::Instruction* term = qoreGetTerminator(bb);
+            if (!term || llvm::isa<llvm::ReturnInst>(term) || llvm::isa<llvm::UnreachableInst>(term)) {
+                ++exit_blocks;
+                for (const llvm::BasicBlock* pred : llvm::predecessors(&bb)) {
+                    (void)pred;
+                    ++exit_preds;
+                }
             }
         }
         const size_t slots = invoke_result_allocas.size() + persistent_cleanup_allocas.size()
@@ -26209,14 +26213,16 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         auto sat_mul = [](size_t a, size_t b) -> size_t {
             return a && b > std::numeric_limits<size_t>::max() / a ? std::numeric_limits<size_t>::max() : a * b;
         };
-        // Per store: direct StoreLocal instructions (coercion, cleanup, exception check, cache clear, lifetime
-        // annotations), up to 2 new cleanup allocas released across existing blocks, plus quadratic exit_phi_inputs
-        // when the extra exception edges and cleanup allocas are released inline in reference mode.
-        size_t bound = sat_mul(64, fn_exact_scalar_stores);
-        bound = sat_add(bound, sat_mul(sat_mul(16, fn_exact_scalar_stores), sat_add(blocks, 1)));
-        const size_t ref_slots = sat_add(slots, sat_mul(2, fn_exact_scalar_stores));
-        const size_t ref_edges = sat_add(edges, sat_add(fn_exact_scalar_stores, 1));
-        bound = sat_add(bound, sat_mul(2, sat_mul(ref_slots, ref_edges)));
+        // Per store (K = fn_exact_scalar_stores):
+        // - direct StoreLocal coercion/cleanup/exception/cache instructions: <= 40 * K
+        // - 1 new invoke cleanup alloca released at exit/cleanup points: <= 8 * K * (exit_blocks + 2)
+        // - delta in exit-cleanup PHI inputs from K new allocas across existing exit_preds and K new
+        //   exception edges across (slots + K) allocas: <= 2 * K * (slots + exit_preds + K)
+        const size_t k = fn_exact_scalar_stores;
+        size_t bound = sat_mul(40, k);
+        bound = sat_add(bound, sat_mul(sat_mul(8, k), sat_add(exit_blocks, 2)));
+        const size_t delta_terms = sat_add(sat_add(slots, exit_preds), k);
+        bound = sat_add(bound, sat_mul(sat_mul(2, k), delta_terms));
         size_reductions.exact_scalar_saved_max = sat_add(size_reductions.exact_scalar_saved_max, bound);
     }
 
