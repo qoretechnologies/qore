@@ -107,8 +107,13 @@ DLLLOCAL void qore_class_ns_test_hook(const QoreClass* cls, int point);
 //! calls the test hook of the destruction of the root namespace of a Program (qore#8155); see
 //! qore_dbg_set_root_ns_hook()
 DLLLOCAL void qore_root_ns_test_hook(const QoreProgram* pgm, int point);
+//! calls the test hook of the destruction of the root namespace of a Program with point 9 if a reader holds the read
+//! lock \a rwl of its runtime namespace, which the root namespace waits for (qore#8591); see
+//! qore_dbg_set_root_ns_hook()
+DLLLOCAL void qore_root_ns_reader_test_hook(const QoreProgram* pgm, QoreRWLock& rwl);
 //! calls the test hook of the readers of the path of a hashdecl (point 9) or an enum (point 10) after they have read
-//! its namespace and before they use it (qore#8592); see qore_dbg_set_decl_path_hook()
+//! its namespace and before they use it (qore#8592), or of the walk of a namespace of a declaration in a Program
+//! (point 12, qore_program_find_namespace(), qore#8591); see qore_dbg_set_decl_path_hook()
 DLLLOCAL void qore_decl_path_test_hook(const char* name, int point);
 #endif
 
@@ -3126,6 +3131,7 @@ public:
             // be destroyed by that thread before the release
             assert(runtime_ns_lock->writer_tid.load(std::memory_order_acquire) != q_gettid());
 #ifdef DEBUG
+            qore_root_ns_reader_test_hook(pgm, runtime_ns_lock->rwl);
             qore_root_ns_test_hook(pgm, 6);
 #endif
             [[maybe_unused]] int rc = runtime_ns_lock->rwl.wrlock();

@@ -43347,10 +43347,10 @@ struct DeclNsLoadedHold {
     std::condition_variable cond;
     //! the Program whose readers are held; null if not armed; only compared, never dereferenced
     const QoreProgram* pgm = nullptr;
-    //! the point of the reader to hold: a point of qore_dbg_set_class_ns_hook() (1-5, 7), or 9 (hashdecl path) or 10
-    //! (enum path) of qore_dbg_set_decl_path_hook()
+    //! the point of the reader to hold: a point of qore_dbg_set_class_ns_hook() (1-5, 7), or 9 (hashdecl path), 10
+    //! (enum path) or 12 (the walk of the namespace of a declaration in a Program) of qore_dbg_set_decl_path_hook()
     int phase = 0;
-    //! the name of the hashdecl or enum whose path reader is held (points 9 and 10)
+    //! the name of the hashdecl or enum whose path reader is held (points 9 and 10), or of the namespace (point 12)
     std::string name;
     //! 1: released when the namespace of a class of the Program is destroyed
     int mode = 0;
@@ -43426,14 +43426,24 @@ void dbg_decl_path_point(const char* name, int point) {
 }
 
 //! the hook of qore_dbg_set_root_ns_hook(): point 6 is reached by the root namespace of a Program before it waits for
-//! the readers of the namespaces of its classes, after it has cleared them
+//! the readers of the namespaces of its classes, after it has cleared them, and point 9 before it if a reader holds the
+//! read lock of its runtime namespace
 void dbg_root_ns_point(const QoreProgram* pgm, int point) {
-    if (point != 6) {
+    if (point != 6 && point != 9) {
         return;
     }
     DeclNsLoadedHold& h = decl_ns_loaded_hold();
     std::lock_guard<std::mutex> l(h.m);
     if (!h.pgm || pgm != h.pgm) {
+        return;
+    }
+    if (point == 9) {
+        // a reader held at the walk of a namespace of the Program that holds the read lock of its runtime namespace
+        // (qore_program_find_decl_namespace()) is waited for by the root namespace, as one at point 4 is; one that
+        // holds nothing is released after the teardown by the test (qore#8591)
+        if (h.phase == 12) {
+            decl_ns_loaded_release(h, "thread-wait");
+        }
         return;
     }
     if (h.mode == 1) {
@@ -43470,7 +43480,8 @@ void decl_ns_teardown_point(QoreProgram* pgm, qore_program_private::DbgTeardownP
     if (point == qore_program_private::DbgTeardownPoint::WaitForThreads) {
         DeclNsLoadedHold& h = decl_ns_loaded_hold();
         std::lock_guard<std::mutex> l(h.m);
-        if (h.pgm && pgm == h.pgm) {
+        // a reader at point 12 is in another Program, which the teardown does not wait for (see dbg_root_ns_point())
+        if (h.pgm && pgm == h.pgm && h.phase != 12) {
             decl_ns_loaded_release(h, "thread-wait");
         }
     } else if (point == qore_program_private::DbgTeardownPoint::BeforeCleanupCallback) {
@@ -44510,10 +44521,12 @@ static void dbg_uninstall_unused_hooks() {
 /** @param obj an object of a class of the Program to hold the readers of
     @param phase the point: of qore_dbg_set_class_ns_hook() (1: QoreClass::getProgram(), 2: getNamespace(), 3:
     getNamespacePath(), 4: a reader outside the Program has the read lock of its runtime namespace, 7: before it takes
-    it, 5: a method call by name after the deleted owner is tested), or 9 (TypedHashDecl::getNamespacePath()) or 10
-    (QoreEnumDecl::getNamespacePath()) of qore_dbg_set_decl_path_hook(), with \a name
+    it, 5: a method call by name after the deleted owner is tested), or 9 (TypedHashDecl::getNamespacePath()), 10
+    (QoreEnumDecl::getNamespacePath()) or 12 (qore_program_find_namespace() before it walks the namespace of a
+    declaration of the Program reached in another one: released when the root namespace of the Program finds that a
+    reader holds the read lock of its runtime namespace) of qore_dbg_set_decl_path_hook(), with \a name
     @param mode 1: the reader is released when the root namespace of the Program waits for the readers of its classes
-    @param name the name of the hashdecl or enum for points 9 and 10
+    @param name the name of the hashdecl or enum for points 9 and 10, or of the namespace for point 12
 
     @throw DBG-ARGUMENT-ERROR a hold is armed, or the class of the object belongs to no Program
 */

@@ -869,6 +869,10 @@ int qore_class_check_deleted_owner(const QoreClass& cls, int64 domain, Exception
 }
 
 const QoreNamespace* qore_program_find_namespace(const QoreProgram& pgm, const QoreNamespace& ns) {
+#ifdef DEBUG
+    // the namespace is walked next (qore#8591)
+    qore_decl_path_test_hook(ns.getName(), 12);
+#endif
     const RootQoreNamespace* root = pgm.getRootNS();
     // a namespace in the Program's tree is its own
     const QoreNamespace* top = &ns;
