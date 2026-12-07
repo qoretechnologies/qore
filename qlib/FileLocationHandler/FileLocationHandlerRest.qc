@@ -155,6 +155,13 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
                 "type": "string",
                 "desc": "The password to the private key given with `ssl_key_path`",
             },
+            "ssl_pinned_cert": <FileHandlerOptionInfo>{
+                "type": "data",
+                "desc": "The X.509 certificate pinned for the server in PEM format (string) or in DER format "
+                    "(binary); if set, the server is accepted if and only if its certificate is this certificate, "
+                    "without verifying the certificate chain and the host name; the pin takes precedence over "
+                    "`ssl_verify_cert`",
+            },
             "ssl_verify_cert": <FileHandlerOptionInfo>{
                 "type": "bool",
                 "desc": "The server's certificate will only be accepted if it's verified",

@@ -69,6 +69,7 @@
 #include "qore/intern/QC_Http2PollOperationBase.h"
 #include "qore/intern/QC_Http1ClientPollOperationBase.h"
 #include "qore/intern/QuicSession.h"
+#include "qore/intern/QuicSessionTicketCache.h"
 #include "qore/intern/SocketSyncPoll.h"
 #include "qore/intern/QoreDatagramDispatcher.h"
 #include "qore/intern/QoreTimeZoneManager.h"
@@ -30719,6 +30720,17 @@ static QoreValue f_dbg_quic_query_abort_values(const QoreListNode* params, Runti
     return qore_socket_object_private(sock).dbgQuicQueryAbortValues(xsink);
 }
 
+/** The keys of the QUIC session tickets cached by the clients of the process (qore#8723).  DEBUG builds only.
+*/
+static QoreValue f_dbg_quic_ticket_cache_keys(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    std::vector<std::string> keys = QuicSessionTicketCache::instance().keys();
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), xsink);
+    for (const std::string& key : keys) {
+        rv->push(new QoreStringNode(key), xsink);
+    }
+    return rv.release();
+}
+
 namespace {
 //! the number of RST_STREAM submissions of ended HTTP/2 response bodies that fail, set by dbg_h2_fail_rst_submits()
 std::atomic<int64_t> dbg_h2_rst_submit_failures{0};
@@ -53527,6 +53539,43 @@ static QoreValue f_dbg_socket_invoke_ssl_verify_callback(const QoreListNode* par
         xsink);
     return h.release();
 }
+
+//! Debug-only: verifies the peer's certificate chain again with the current parameters of a live TLS Socket (qore#8721)
+/** Returns NOTHING if the peer gave no certificate, else a hash: \c ok: True if the chain is valid, \c code: the
+    X509 verification result (\c X509_V_OK = 0, \c X509_V_ERR_IP_ADDRESS_MISMATCH = 64, ...), \c desc: its
+    description from OpenSSL
+*/
+static QoreValue f_dbg_socket_reverify_peer(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    ReferenceHolder<QoreSocketObject> sock(static_cast<QoreSocketObject*>(obj->getReferencedPrivateData(CID_SOCKET,
+        xsink)), xsink);
+    if (!sock) {
+        if (!*xsink) {
+            xsink->raiseException("DEBUG-ERROR", "expected a Socket object");
+        }
+        return QoreValue();
+    }
+    qore_socket_object_private sp(sock);
+    AutoLocker al(sp.priv->m);
+    if (sp.priv->checkValid(xsink)) {
+        return QoreValue();
+    }
+    qore_socket_private::SslRef ssl = qore_socket_private::get(*sp.priv->socket)->getSsl();
+    if (!ssl) {
+        xsink->raiseException("SOCKET-SSL-ERROR", "socket does not have an active SSL session");
+        return QoreValue();
+    }
+    int verify_error = X509_V_OK;
+    int rv = ssl->dbgReverifyPeer(verify_error, xsink);
+    if (*xsink || rv < 0) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("ok", rv == 1, xsink);
+    h->setKeyValue("code", static_cast<int64>(verify_error), xsink);
+    h->setKeyValue("desc", new QoreStringNode(X509_verify_cert_error_string(verify_error)), xsink);
+    return h.release();
+}
 #endif
 
 void init_debug_functions(QoreNamespace& qns) {
@@ -54446,6 +54495,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_query_abort_values", f_dbg_quic_query_abort_values,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_quic_ticket_cache_keys", f_dbg_quic_ticket_cache_keys,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, listTypeInfo, 0);
     qns.addBuiltinVariant("dbg_detach_async_io_socket", f_dbg_detach_async_io_socket,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
@@ -55443,6 +55494,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_socket_invoke_ssl_verify_callback", f_dbg_socket_invoke_ssl_verify_callback,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "sock",
         boolTypeInfo, QoreValue(true), "preverify_ok");
+    qns.addBuiltinVariant("dbg_socket_reverify_peer", f_dbg_socket_reverify_peer, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashOrNothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "sock");
 #endif
 }
 
