@@ -1692,7 +1692,7 @@ struct qore_ftp_private {
         if (const char* nl = strrchr(p, '\n')) {
             p = nl + 1;
         }
-        if (strlen(p) >= 4 && isdigit(p[0]) && isdigit(p[1]) && isdigit(p[2]) && p[3] == ' ') {
+        if (strlen(p) >= 4 && qore_isdigit(p[0]) && qore_isdigit(p[1]) && qore_isdigit(p[2]) && p[3] == ' ') {
             p += 4;
         }
         while (*p == ' ') {
@@ -1700,8 +1700,8 @@ struct qore_ftp_private {
         }
         char* end = nullptr;
         errno = 0;
-        long long size = ((code / 100) == 2 && isdigit(*p)) ? strtoll(p, &end, 10) : -1;
-        if (size < 0 || errno || (end && *end && !isspace(*end))) {
+        long long size = ((code / 100) == 2 && qore_isdigit(*p)) ? strtoll(p, &end, 10) : -1;
+        if (size < 0 || errno || (end && *end && !qore_isspace(*end))) {
             xsink->raiseException("FTP-SIZE-ERROR", "cannot get the size of '%s': %s", remotepath,
                 resp ? resp->c_str() : "no response");
             return -1;

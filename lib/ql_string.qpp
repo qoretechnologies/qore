@@ -106,7 +106,7 @@ static int check_strict_num(const char* text, const QoreString& tmp, const QoreS
         ++p;
     }
     const char* digits = p;
-    while (p < end && isdigit(static_cast<unsigned char>(*p))) {
+    while (p < end && qore_isdigit(*p)) {
         ++p;
     }
     bool have_digits = p > digits;
@@ -114,7 +114,7 @@ static int check_strict_num(const char* text, const QoreString& tmp, const QoreS
         if (p < end && *p == '.') {
             ++p;
             const char* fraction = p;
-            while (p < end && isdigit(static_cast<unsigned char>(*p))) {
+            while (p < end && qore_isdigit(*p)) {
                 ++p;
             }
             have_digits = have_digits || p > fraction;
@@ -126,7 +126,7 @@ static int check_strict_num(const char* text, const QoreString& tmp, const QoreS
                 ++e;
             }
             const char* exp_digits = e;
-            while (e < end && isdigit(static_cast<unsigned char>(*e))) {
+            while (e < end && qore_isdigit(*e)) {
                 ++e;
             }
             if (e > exp_digits) {
@@ -185,7 +185,7 @@ static QoreStringNode* qore_regex_escape_string(const QoreStringNode* str, Excep
             return nullptr;
         }
 
-        if (!(cp < 128 && isalnum(static_cast<unsigned char>(cp)))) {
+        if (!(cp < 128 && qore_isalnum(cp))) {
             (*result)->concat('\\');
         }
         if ((*result)->concatUnicode(cp, xsink)) {
@@ -2014,7 +2014,7 @@ nothing check_unicode_byte_order(binary sample, string encoding) {
     std::string code;
     for (const char* p = encoding->c_str(); *p; ++p) {
         if (*p != '-' && *p != '_') {
-            code += static_cast<char>(toupper(static_cast<unsigned char>(*p)));
+            code += static_cast<char>(qore_toupper(*p));
         }
     }
     if (code.size() < 5 || code.compare(0, 3, "UTF") || (code.compare(3, 2, "16") && code.compare(3, 2, "32"))) {

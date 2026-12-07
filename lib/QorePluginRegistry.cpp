@@ -425,7 +425,7 @@ bool validExtensionId(const char* id) {
             need_label_char = true;
             continue;
         }
-        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_') {
+        if (!qore_isalnum(c) && c != '_') {
             return false;
         }
         need_label_char = false;
