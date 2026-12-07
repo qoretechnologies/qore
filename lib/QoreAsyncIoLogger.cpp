@@ -37,6 +37,7 @@
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/ModuleInfo.h"
+#include "qore/intern/qore_thread_intern.h"
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/syscall.h>
@@ -82,30 +83,38 @@ int qore_publish_async_io_logger(const char* what, QoreObject* logger_obj, Excep
         // frozen.  If the module is not loaded, no object of its classes exists, and only the logger is frozen
         // the binary module's own name (QoreModuleInfo::name), which the Logger user module reexports
         QoreAbstractModule* mod = QMM.findModule("logger_bin");
-        if (mod && mod->isBuiltin()) {
-            const QoreNamespace* ns = static_cast<QoreBuiltinModule*>(mod)->getModuleNamespace();
-            if (ns) {
-                for (const char* name : qore_logger_module_classes) {
-                    const QoreClass* cls = ns->findLocalClass(name);
-                    // every class of the list is a class of the module
-                    assert(cls);
-                    if (cls) {
-                        cids.push_back(cls->getID());
-                    }
+        if (mod) {
+            // a module of that name whose classes cannot be found (one that trusted code injected in its place) fails
+            // closed: the logger is not set, rather than set with what it reaches left unfrozen
+            const QoreNamespace* ns = mod->isBuiltin() ? static_cast<QoreBuiltinModule*>(mod)->getModuleNamespace()
+                : nullptr;
+            for (const char* name : qore_logger_module_classes) {
+                const QoreClass* cls = ns ? ns->findLocalClass(name) : nullptr;
+                if (!cls) {
+                    xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "%s: the logger cannot be published: class "
+                        "'%s' of module 'logger_bin' cannot be found in the module's namespace", what, name);
+                    return -1;
                 }
+                cids.push_back(cls->getID());
             }
         }
     } catch (std::bad_alloc&) {
         xsink->outOfMemory();
         return -1;
     }
+    // only a publication of code that no sandbox governs freezes the objects of the host that the logger reaches: one
+    // of code that a sandbox governs freezes only what its own sandbox created detached (qore#8574), so the logger is
+    // recorded as published only by the former, and is published in full when such code sets it (qore#8245)
+    bool governed = qore_caller_is_sandboxed();
     // the publication makes the admission of the caller (qore#7745), checks the logger's graph before it marks
     // anything, and marks nothing as shared if it is refused
     if (qore_freeze_published_objects_intern(registered, cids.data(), cids.size(), false, false, nullptr, xsink,
             what)) {
         return -1;
     }
-    qore_object_private::get(*logger_obj)->setLoggerPublished();
+    if (!governed) {
+        qore_object_private::get(*logger_obj)->setLoggerPublished();
+    }
     return 0;
 }
 

@@ -128,8 +128,9 @@ module AsyncSocketIo {
       (<a href="https://github.com/qoretechnologies/qore/issues/7325">issue 7325</a>)
     - the logger of the process-wide controller is frozen when it is set; a logger that cannot be published is used
       only by the object that it is given to, and
-      @ref AsyncSocketIo::AsyncSocketIoController::getControllerLoggerSkipReason() "getControllerLoggerSkipReason()"
-      gives the reason (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+      @ref AsyncSocketIo::AsyncSocketIoController::trySetControllerLogger() "trySetControllerLogger()" sets a logger
+      that may be set there and gives the reason for one that may not
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @subsection asyncsocketio_1_0 AsyncSocketIo 1.0
     - initial release

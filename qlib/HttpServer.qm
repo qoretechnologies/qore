@@ -1139,10 +1139,10 @@ public hashdecl HttpServerOptionInfo {
         one logger for the whole process: with more than one server running, it logs through the logger of the server
         created last of those created with a logger.  A logger that cannot be published (one that reaches an
         object that restricted code created) is used only by the server, not set on the controller (see
-        @ref AsyncSocketIo::AsyncSocketIoController::getControllerLoggerSkipReason()).  Set on the controller, the
-        logger and the appenders, layouts
-        and filters that it reaches are frozen for code that is restricted or acts for restricted code (see
-        @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"); the server cannot be created
+        @ref AsyncSocketIo::AsyncSocketIoController::trySetControllerLogger()).  Set on the controller, the logger and
+        the appenders, layouts and filters that it reaches are frozen for code that is restricted or acts for
+        restricted code (see @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"); the server
+        cannot be created
         (\c SANDBOX-REGISTRATION-BUSY) if another thread holds the lock of an object that the logger reaches then, as
         a logger written in %Qore that logs with its own lock held can: create the server before other code uses the
         logger.
@@ -5921,26 +5921,29 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         reaches an object that restricted code created, qore#8245): the controller's logger is process-wide (see
         @ref sandbox_process_wide_registries), and the server logs its own messages through its own logger anyway.
         The reason is logged through the server's logger at debug level (see
-        @ref AsyncSocketIo::AsyncSocketIoController::getControllerLoggerSkipReason()).
+        @ref AsyncSocketIo::AsyncSocketIoController::trySetControllerLogger()).
     */
     private:internal setControllerLogger() {
-        # the decision of AsyncSocketIoController's constructors: a logger that the caller may not register (qore#7745)
-        # or that cannot be published (qore#8245) is used only by the server
-        *string reason = AsyncSocketIo::AsyncSocketIoController::getControllerLoggerSkipReason(logger);
+        *string reason;
+        {
+            AutoLock al(controller_logger_lck);
+            *LoggerInterfaceBase prev = Qore::AsyncIoController::getLogger();
+            # the decision of AsyncSocketIoController's constructors: a logger that the caller may not register
+            # (qore#7745) or that cannot be published (qore#8245) is not set, and is used only by the server.  The
+            # logger is set (and so published, which can fail as busy) before the entry is recorded, so that a server
+            # whose logger was not set leaves no entry that a later restore would act on
+            reason = AsyncSocketIo::AsyncSocketIoController::trySetControllerLogger(logger);
+            if (!reason) {
+                controller_loggers += <Priv::ControllerLoggerInfo>{
+                    "owner": self.uniqueHash(),
+                    "logger": logger,
+                    "prev": prev,
+                };
+            }
+        }
         if (reason) {
             logger.debug("the server's logger is not set on the global async I/O controller: %s", reason);
-            return;
         }
-        AutoLock al(controller_logger_lck);
-        *LoggerInterfaceBase prev = Qore::AsyncIoController::getLogger();
-        # the logger is set (and so published, which can fail as busy: qore#8245) before the entry is recorded, so
-        # that a server whose logger was not set leaves no entry that a later restore would act on
-        Qore::AsyncIoController::setLogger(logger);
-        controller_loggers += <Priv::ControllerLoggerInfo>{
-            "owner": self.uniqueHash(),
-            "logger": logger,
-            "prev": prev,
-        };
     }
 
     #! Gives the global async I/O controller back the logger that this server replaced; see setControllerLogger()
@@ -5964,20 +5967,22 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 return;
             }
             info = controller_loggers[i];
-            if (i < (controller_loggers.size() - 1)) {
+            bool last = i == (controller_loggers.size() - 1);
+            if (!last && controller_loggers[i + 1].prev == info.logger) {
                 # a later server replaced this server's logger: that server restores the logger this server
                 # replaced
-                if (controller_loggers[i + 1].prev == info.logger) {
-                    controller_loggers[i + 1].prev = info.prev;
-                }
-            } else if (Qore::AsyncIoController::getLogger() == info.logger
+                controller_loggers[i + 1].prev = info.prev;
+            }
+            # the entry is removed before the logger is restored, so that a restore that raises an exception leaves
+            # no entry behind
+            splice controller_loggers, i, 1;
+            if (last && Qore::AsyncIoController::getLogger() == info.logger
                 && SandboxManager::isProcessWideRegistrationAllowedFor(info.prev)) {
                 # this server's logger is replaced only if nothing else has replaced it on the controller since; a
                 # stop by code that may not register the previous logger (qore#7745) cannot change the process-wide
                 # logger, so the controller keeps it until another server sets or restores its own
                 Qore::AsyncIoController::setLogger(info.prev);
             }
-            splice controller_loggers, i, 1;
         }
     }
 

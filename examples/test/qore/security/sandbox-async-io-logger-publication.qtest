@@ -106,6 +106,7 @@ list<string> sub messages_of(object l) { return l.getAppenders()[0].messages; }
         addTestCase("a logger that was set before is not published again", \republishTest());
         addTestCase("a logger with an appender of restricted code is refused", \restrictedAppenderTest());
         addTestCase("objects given a logger of restricted code use it only for themselves", \implicitSkipTest());
+        addTestCase("code that a sandbox governs freezes only what its sandbox created", \governedPublisherTest());
         set_return_value(main());
     }
 
@@ -261,6 +262,11 @@ list<string> sub messages_of(object l) { return l.getAppenders()[0].messages; }
         AsyncIoController::setLogger(logger);
         assertEq(logger, get_async_io_logger());
         assertEq(logger, AsyncIoController::getLogger());
+        # nor an object that sets it on the controller implicitly
+        AsyncSocketIoController ctrl(logger);
+        on_exit ctrl.stop();
+        assertTrue(ctrl.isLogger(logger));
+        assertEq(logger, AsyncIoController::getLogger());
         # the hook is still armed for the next publication: a logger not set before
         Logger other = newLogger("not published");
         assertThrows("SANDBOX-REGISTRATION-BUSY", \set_async_io_logger(), (other,));
@@ -275,6 +281,10 @@ list<string> sub messages_of(object l) { return l.getAppenders()[0].messages; }
         logger.addAppender(app);
         assertThrows("SANDBOX-REGISTRATION-ERROR", \set_async_io_logger(), (logger,));
         assertThrows("SANDBOX-REGISTRATION-ERROR", \AsyncIoController::setLogger(), (logger,));
+        AsyncSocketIoController ctrl();
+        on_exit ctrl.stop();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { ctrl.setLogger(logger); });
+        assertFalse(ctrl.isLogger(logger));
         assertNothing(get_async_io_logger());
         assertNothing(AsyncIoController::getLogger());
         # the refused publications marked nothing: the graph is checked before any mark (R4)
@@ -301,8 +311,9 @@ list<string> sub messages_of(object l) { return l.getAppenders()[0].messages; }
         Logger previous = newLogger("implicit previous");
         AsyncIoController::setLogger(previous);
         on_exit AsyncIoController::setLogger();
-        string reason = AsyncSocketIoController::getControllerLoggerSkipReason(tenant_logger);
+        string reason = AsyncSocketIoController::trySetControllerLogger(tenant_logger);
         assertRegex("sandbox", reason);
+        assertEq(previous, AsyncIoController::getLogger());
 
         # the object is created, uses the logger for itself, and logs why it is not set on the controller
         AsyncSocketIoController ctrl(tenant_logger);
@@ -329,6 +340,23 @@ list<string> sub messages_of(object l) { return l.getAppenders()[0].messages; }
             assertFalse(SandboxManager::isSharedObject(a));
             assertFalse(SandboxManager::isRegisteredObject(a));
         }
+    }
+
+    governedPublisherTest() {
+        Program p = tenant(True);
+        Logger logger = newLogger("governed");
+        assertEq("OK", p.callFunction("set_process_logger", logger));
+        on_exit set_async_io_logger();
+        assertEq(logger, get_async_io_logger());
+        # code that a sandbox governs registers the objects of the host, but does not freeze them (qore#8574)
+        assertTrue(SandboxManager::isRegisteredObject(logger));
+        assertFalse(SandboxManager::isSharedObject(logger));
+        foreach object a in (logger.getAppenders()) {
+            assertFalse(SandboxManager::isSharedObject(a), "appender " + a.getName());
+        }
+        # so the logger is not recorded as published: set by the host, it is frozen in full
+        set_async_io_logger(logger);
+        assertFrozen(logger, "logger set by the host after code that a sandbox governs");
     }
 
     #! asserts that restricted code can log through \a logger but cannot change it or what it reaches
@@ -362,11 +390,15 @@ list<string> sub messages_of(object l) { return l.getAppenders()[0].messages; }
         return logger;
     }
 
-    #! returns a tenant Program with a restricting manager
-    private static Program tenant() {
+    #! returns a tenant Program with a restricting manager, or with \a trusted a trusted manager, which governs the
+    #! tenant's code without restricting it
+    private static Program tenant(bool trusted = False) {
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
+        if (trusted) {
+            sm.setUncontrolledApiPolicy(True);
+        }
         Program p(PO_NEW_STYLE);
         p.setSandboxManager(sm);
         # the tenant creates objects of the Logger module's classes

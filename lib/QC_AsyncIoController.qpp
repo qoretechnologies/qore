@@ -1079,9 +1079,11 @@ static hash<auto> AsyncIoController::getInfo() [dom=NETWORK,THREAD_INFO] {
     or acts for restricted code and is given them can log through them, but cannot change, copy, serialize or delete
     them; other code still configures them.  An object of another class that the logger reaches (such as one that a
     user appender holds in a member) is registered process-wide (see @ref sandbox_process_wide_registries) but not
-    frozen.  A logger that is replaced stays frozen, and setting it again does not freeze it again: what other code
-    adds to it later is not frozen (see @ref Qore::SandboxManager::freezePublishedObjects()
-    "SandboxManager::freezePublishedObjects()")
+    frozen.  Code that a sandbox governs freezes only what its own sandbox created detached, and registers the
+    objects of the host (see @ref Qore::SandboxManager::freezePublishedObjects()
+    "SandboxManager::freezePublishedObjects()"); the logger is frozen in full when code that no sandbox governs sets
+    it.  A logger that is replaced stays frozen, and setting it again does not freeze it again: what other code adds to
+    it later is not frozen
 
     @note an \c HttpServer created with a logger sets it here while it runs and gives back the logger it replaced
     when it stops, unless the logger has been replaced since; a server created without a logger or by sandboxed code

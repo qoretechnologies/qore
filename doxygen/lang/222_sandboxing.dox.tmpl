@@ -1866,13 +1866,17 @@ authenticate();
     given the logger (or reaches it) logs through it, but cannot change its level, appenders, layouts or filters, nor
     copy, serialize or delete them.  The module's classes are found in the module's own namespace, which the
     declarations of a %Program cannot shadow.  An object of another class that the logger reaches (such as an object
-    that a user appender holds in a member) is registered, not frozen.  A logger that reaches an object or code that
+    that a user appender holds in a member) is registered, not frozen.  Code that a sandbox governs publishes the
+    logger as it publishes any value: it freezes only what its own sandbox created detached, and the objects of the
+    host are registered; the logger is frozen in full when code that no sandbox governs sets it.  A logger that
+    reaches an object or code that
     records the provenance of a sandbox (an appender that restricted code created, for example) cannot be published,
     whoever sets it: the setters refuse it with \c SANDBOX-REGISTRATION-ERROR, and the objects that set their logger
     on the controller as well (\c AsyncSocketIo::AsyncSocketIoController and \c HttpServer) use it only for
     themselves, as for a logger that the calling code may not register.  A logger is published only the first time that
-    it is set: a logger that is set again (a server that restores the logger that it replaced when it stops) is not
-    published again, so what other code attached to it since is not frozen.  As for any publication, a lock of an
+    code that no sandbox governs sets it: a logger that is set again (a server that restores the logger that it
+    replaced when it stops) is not published again, so what other code attached to it since is not frozen.  A refused
+    publication marks nothing as shared.  As for any publication, a lock of an
     object that the logger reaches that another thread holds refuses the setter with
     \c SANDBOX-REGISTRATION-BUSY, and the previous logger stays set: set a logger before other code uses it (a logger
     written in %Qore that holds its own lock while it logs makes the setter fail so while it logs).

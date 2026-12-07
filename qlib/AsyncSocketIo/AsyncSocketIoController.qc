@@ -86,8 +86,8 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         (see @ref sandbox_process_wide_registries)
         @param logger an optional logger for diagnostic output; it is also set as the logger of the process-wide
         async I/O controller, except for code that is restricted or acts for restricted code, and for a logger that
-        cannot be published (see getControllerLoggerSkipReason()): such a logger is used only by the object, and the
-        reason is logged through it at debug level
+        cannot be published (see trySetControllerLogger()): such a logger is used only by the object, and the reason
+        is logged through it at debug level
     */
     constructor(bool autostop, *LoggerInterface logger) : LoggerWrapper(logger) {
         # the autostop flag of the global controller is process-wide: a setting that stores no code (issue #6836,
@@ -103,8 +103,8 @@ public class AsyncSocketIoController inherits LoggerWrapper {
     #! Creates the object with autostop disabled by default
     /** @param logger an optional logger for diagnostic output; it is also set as the logger of the process-wide
         async I/O controller, except for code that is restricted or acts for restricted code, and for a logger that
-        cannot be published (see getControllerLoggerSkipReason()): such a logger is used only by the object, and the
-        reason is logged through it at debug level
+        cannot be published (see trySetControllerLogger()): such a logger is used only by the object, and the reason
+        is logged through it at debug level
     */
     constructor(*LoggerInterface logger) : LoggerWrapper(logger) {
         if (logger) {
@@ -118,41 +118,44 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         sandbox (qore#7745)
     */
     private:internal setControllerLogger(LoggerInterface logger) {
-        *string reason = getControllerLoggerSkipReason(logger);
+        *string reason = trySetControllerLogger(logger);
         if (reason) {
             LoggerWrapper::debug("the logger is not set on the global async I/O controller: %s", reason);
-            return;
         }
-        Qore::AsyncIoController::setLogger(logger: logger);
     }
 
-    #! Returns why a logger given to an object is not set on the global async I/O controller, or @ref nothing if it is
+    #! Sets a logger on the global async I/O controller if it may be set there, else returns why it was not set
     /** The objects that set the logger that they are given on the process-wide controller as well (the constructors of
-        this class, and \c HttpServer) skip a logger:
-        - that the calling code may not register process-wide: code that is restricted or acts for restricted code,
+        this class, and \c HttpServer) set it with this method, and use a logger that it does not set only for
+        themselves.  A logger is not set:
+        - if the calling code may not register it process-wide: code that is restricted or acts for restricted code,
           and code that a sandbox governs with a logger that records the provenance of a sandbox (qore#7745)
-        - that cannot be published (frozen) as the controller's logger: a logger that reaches an object or code that
+        - if it cannot be published (frozen) as the controller's logger: a logger that reaches an object or code that
           records the provenance of a sandbox, such as an appender that restricted code created, whoever sets it
           (qore#8245; see @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()")
 
-        The value is checked with @ref Qore::SandboxManager::checkPublication() "SandboxManager::checkPublication()",
-        which marks nothing.
+        The decision is that of the setter itself: the description of the \c SANDBOX-REGISTRATION-ERROR of
+        @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()" is returned, and a refused
+        publication marks nothing as shared.
 
-        @param logger the logger to check
+        @param logger the logger to set
 
-        @return the reason that the logger is skipped, or @ref nothing if it is set on the controller
+        @return @ref nothing if the logger was set on the controller, or the reason that it was not
 
-        @throw SANDBOX-REGISTRATION-BUSY another thread holds the lock of an object that the logger reaches (the check
-        waits for no lock): set a logger before other code uses it
+        @throw SANDBOX-REGISTRATION-BUSY another thread holds the lock of an object that the logger reaches (the
+        publication waits for no lock); the logger was not set: set a logger before other code uses it
 
         @since AsyncSocketIo 3.0
     */
-    static *string getControllerLoggerSkipReason(LoggerInterface logger) {
+    static *string trySetControllerLogger(LoggerInterface logger) [dom=PROCESS_CONTROL] {
+        # decided without an exception for code that may not register the logger (qore#7745)
         if (!SandboxManager::isProcessWideRegistrationAllowedFor(logger)) {
             return "the calling code may not register it process-wide";
         }
+        # the setter decides whether the logger can be published: no separate check, which another thread could make
+        # stale before the logger is set (qore#8245)
         try {
-            SandboxManager::checkPublication(logger);
+            Qore::AsyncIoController::setLogger(logger: logger);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SANDBOX-REGISTRATION-ERROR") {
                 return ex.desc;
@@ -517,8 +520,10 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         it
     */
     setLogger(*LoggerInterface logger) [dom=PROCESS_CONTROL] {
-        # checked before the logger is changed: the logger of the global controller is process-wide (qore#7745)
-        SandboxManager::checkProcessWideRegistrationOf("set the logger of the async I/O controller", logger);
+        # the calling code is checked before the logger is changed: the logger of the global controller is
+        # process-wide (qore#7745); the logger itself is checked by its publication below, which marks nothing as
+        # shared if it is refused (a registration of the logger here would mark its graph first: qore#8245)
+        SandboxManager::checkProcessWideRegistrationOf("set the logger of the async I/O controller", NOTHING);
         # restricted code may read the members of the wrapper that it gets, so it must never hold a logger (qore#8816)
         if (self == GlobalAsyncIoControllerHolder::restricted_controller) {
             throw "ASYNC-CONTROLLER-LOGGER-ERROR", "the process-wide async I/O controller wrapper of restricted "

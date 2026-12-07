@@ -69,12 +69,17 @@ DLLLOCAL void qore_set_async_io_logger(QoreObject* logger_obj, ExceptionSink* xs
     qore_freeze_published_objects(): the logger and the appenders, layouts and filters of the logger module
     (logger_bin) that it reaches are frozen, so that restricted code that is given them can log through them but
     cannot change, copy, serialize or delete them.  The classes of the logger module are resolved in the module's own
-    namespace (QoreModuleInfo::ns), which no Program's declarations can shadow; an object of another class that the
-    logger reaches is registered but not frozen.  Nothing is published for a null logger (the caller is checked
-    only), and a logger that was published here before is not published again (the caller is checked only; see
-    qore_object_private::WG_LOGGER_PUBLISHED).  The publication waits for no lock: a lock that another thread holds
-    raises \c SANDBOX-REGISTRATION-BUSY, and the logger is then not to be set.  It runs before the caller takes the
-    lock of the logger that it sets.
+    namespace (QoreModuleInfo::ns), which no Program's declarations can shadow; if the module is loaded and they
+    cannot be found there (another module injected in its place), \c SANDBOX-REGISTRATION-ERROR is raised.  An object
+    of another class that the logger reaches is registered but not frozen.  Code that a sandbox governs publishes as
+    qore_freeze_published_objects() does for it: only what its own sandbox created detached is frozen (qore#8574), and
+    the objects of the host are registered.  Nothing is published for a null logger (the caller is checked only), and
+    a logger that code that no sandbox governs published here before is not published again (the caller is checked
+    only; see qore_object_private::WG_LOGGER_PUBLISHED).  The publication waits for no lock: a lock that another
+    thread holds raises \c SANDBOX-REGISTRATION-BUSY, and the logger is then not to be set; two threads that set the
+    same logger for the first time at once can make each other's publication busy.  A publication that is refused
+    marks nothing as shared; one refused as busy while the graph is being registered can leave objects registered, as
+    qore_freeze_published_objects() can.  It runs before the caller takes the lock of the logger that it sets.
 
     @return 0 if the logger may be set, -1 if an exception was raised in \a xsink
 */

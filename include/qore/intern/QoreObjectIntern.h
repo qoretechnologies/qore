@@ -777,7 +777,7 @@ public:
     */
     static constexpr uint8_t WG_REGISTERED_PENDING = 16;
     //! write_gate: the object is a logger that a setter of a process-wide async I/O logger published, with the classes
-    //! of the logger module, and so froze (qore#8245); set once, never cleared
+    //! of the logger module, for code that no sandbox governs, and so froze (qore#8245); set once, never cleared
     /** A setter that is given the logger again does not publish it again (see qore_publish_async_io_logger()): what
         the logger reached when it was published stays frozen, as the marks are never cleared, and a logger that a
         server restores on its cleanup path so cannot fail as busy.  Not a bit of WG_MEMBER_WRITE: member writes do not
