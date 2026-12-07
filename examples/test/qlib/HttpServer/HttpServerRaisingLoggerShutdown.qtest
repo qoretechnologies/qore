@@ -23,7 +23,12 @@
       subclass whose isLogInfoEnabled() raises), nor the response to a request that no handler matches
     - a subclass whose log() or logError() raises does not keep a listener that could not be added registered and
       counted, nor fail the add of a listener whose start notification failed, nor keep the listeners that a failed
-      add started running
+      add started running, nor change the 500 response to the error of a handler into a closed connection, nor cut
+      off a request whose handler failed after it sent its response, a request of another handler that makes itself
+      persistent on the connection of a persistent session, or the session; nor does sendHttpError() raise its error
+    The server, its listeners and the controller call the overridable logging methods only through wrappers that drop
+    the error: an internal log, error log or check of the log level never cuts off a request, a stop, an add or a
+    cleanup.
 */
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -89,6 +94,61 @@ class RaisingCapture inherits LoggerAppenderWithLayout {
 class OkHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+#! a socket whose send of an HTTP response fails, with an error that is not a send error of the connection
+class FailingSendSocket inherits Socket {
+    bool isOpen() {
+        return True;
+    }
+
+    nothing sendHTTPResponse(softint status_code, string status_description, string http_version, hash<auto> headers,
+            string body, timeout timeout_ms = -1) {
+        throw "TEST-SEND-ERROR", "the send of the response fails";
+    }
+}
+
+#! does what the end of the path of the request says; otherwise answers with its name:
+#! - \c throw: raises an error
+#! - \c sent-throw: sends its response through the socket of the request, then raises an error
+#! - \c persist: makes the connection persistent
+#! - \c send-error: sends an error response with HttpServer::sendHttpError() on a socket whose send fails, and
+#!   answers with the error that the call raised, or \c "none"
+class ActionHandler inherits AbstractHttpRequestHandler {
+    private {
+        string name;
+        HttpServer server;
+    }
+
+    constructor(string name, HttpServer server) {
+        self.name = name;
+        self.server = server;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path =~ /sent-throw$/) {
+            s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": "text/plain"}, "sent by " + name);
+            throw "TEST-HANDLER-ERROR", "the handler fails after its response";
+        }
+        if (hdr.path =~ /throw$/) {
+            throw "TEST-HANDLER-ERROR", "the handler fails";
+        }
+        if (hdr.path =~ /persist$/) {
+            setPersistent(True);
+        }
+        if (hdr.path =~ /send-error$/) {
+            string res = "none";
+            try {
+                server.sendHttpError(listener, cx, new FailingSendSocket(), 500, "error", NOTHING, NOTHING, NOTHING,
+                    False);
+            } catch (hash<ExceptionInfo> ex) {
+                res = ex.err;
+            }
+            return <HttpResponseInfo>{"code": 200, "body": res};
+        }
+        return <HttpResponseInfo>{"code": 200, "body": name};
     }
 }
 
@@ -387,6 +447,14 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
             \serverInfoEnabledTest());
         addTestCase("a subclass whose isLogInfoEnabled() or log() fails does not change the response to a request "
             "that no handler matches", \noHandlerTest());
+        addTestCase("a logError() that fails on the error of a handler does not keep the error response from being "
+            "sent", \handlerErrorTest());
+        addTestCase("a logError() that fails on the error of a handler that sent its response does not cut off the "
+            "request", \handlerSentErrorTest());
+        addTestCase("a logError() that fails on the error of the send of an error response does not reach the caller "
+            "of sendHttpError()", \sendHttpErrorTest());
+        addTestCase("a log() that fails on the message of a persistence that is not granted does not cut off the "
+            "request or the persistent session", \persistenceNotGrantedTest());
         set_return_value(main());
     }
 
@@ -1052,6 +1120,106 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         assertEq(1, srv.raised.size(), "log() was called on the message of the request, and raised");
     }
 
+    #! a subclass whose logError() raises on the error of a handler: the request is answered with the 500 error
+    #! response, and the connections of the listener are answered after it (qore#8731)
+    handlerErrorTest() {
+        RaisingLogServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
+        on_exit {
+            remove srv.raise_pattern;
+            srv.stopImmediate();
+        }
+        srv.setDefaultHandler("action", new ActionHandler("action", srv));
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        srv.raise_pattern = "TEST-HANDLER-ERROR";
+        assertEq("HTTP/1.1 500 In", get(h.port, "/throw"), "the error of the handler is answered with 500");
+        assertEq(1, srv.raised.size(), "logError() was called on the error of the handler, and raised");
+        assertEq("HTTP/1.1 500 In", get(h.port, "/throw"), "the next error of the handler is answered with 500");
+        assertEq(2, srv.raised.size(), "logError() raised on the next error of the handler");
+        assertEq("HTTP/1.1 200 OK", get(h.port), "a request after them is answered");
+    }
+
+    #! a subclass whose logError() raises on the error of a handler that sent its response through the socket of its
+    #! HTTP/1.1 request: the client gets the handler's response, and the server closes the connection (qore#8731)
+    handlerSentErrorTest() {
+        RaisingLogServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
+        on_exit {
+            remove srv.raise_pattern;
+            srv.stopImmediate();
+        }
+        srv.setDefaultHandler("action", new ActionHandler("action", srv));
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        srv.raise_pattern = "TEST-HANDLER-ERROR";
+        Socket s();
+        s.connect(sprintf("127.0.0.1:%d", h.port), HangGuard);
+        on_exit s.close();
+        # a keep-alive request: the server closes the connection after the handler's response, as its handler failed
+        s.send("GET /sent-throw HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        # a closed connection ends the read (hang guard only)
+        string r = s.recv(-1, HangGuard);
+        assertRegex("^HTTP/1.1 200 OK", r, "the client gets the handler's response");
+        assertRegex("sent by action$", r, "the client gets the body of the handler's response, and nothing after it");
+        # the error is logged after the handler's response has been sent: the queue is the event (hang guard only)
+        assertRegex("TEST-HANDLER-ERROR", srv.raised.get(HangGuard),
+            "logError() was called on the error of the handler, and raised");
+        assertEq("HTTP/1.1 200 OK", get(h.port), "a request after it is answered");
+        assertEq(0, srv.raised.size(), "logError() raised once");
+    }
+
+    #! a subclass whose logError() raises on the error of the send of an error response: sendHttpError() does not
+    #! raise it (qore#8731)
+    sendHttpErrorTest() {
+        RaisingLogServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
+        on_exit {
+            remove srv.raise_pattern;
+            srv.stopImmediate();
+        }
+        srv.setDefaultHandler("action", new ActionHandler("action", srv));
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        assertEq("none", getBody(h.port, "/send-error"), "the error of the send is not raised");
+        srv.raise_pattern = "TEST-SEND-ERROR";
+        assertEq("none", getBody(h.port, "/send-error"), "the error of logError() is not raised");
+        assertEq(1, srv.raised.size(), "logError() was called on the error of the send, and raised");
+    }
+
+    #! a subclass whose log() raises on the message that the persistence of another handler is not granted on the
+    #! connection of a persistent session: the request is answered, and the session continues (qore#8731)
+    persistenceNotGrantedTest() {
+        RaisingLogServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
+        on_exit {
+            remove srv.raise_pattern;
+            srv.stopImmediate();
+        }
+        srv.setHandler("session", <HttpHandlerConfigInfo>{"path": "^session", "isregex": True,
+            "handler": new ActionHandler("session", srv)});
+        srv.setHandler("other", <HttpHandlerConfigInfo>{"path": "^other", "isregex": True,
+            "handler": new ActionHandler("other", srv)});
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        srv.raise_pattern = "cannot make the connection persistent";
+        HTTPClient client({"url": "http://127.0.0.1:" + h.port, "timeout": HangGuard});
+        on_exit client.disconnect();
+        hash<auto> info;
+        assertEq("session", client.send(NOTHING, "GET", "/session/persist", NOTHING, False, \info).body,
+            "the session's handler makes the connection persistent");
+        assertEq("other", client.send(NOTHING, "GET", "/other/persist", NOTHING, False, \info).body,
+            "the request of another handler that makes itself persistent is answered");
+        assertEq(200, info."response-headers".status_code, "the other handler's response is sent");
+        assertEq(1, srv.raised.size(), "log() was called on the message of the persistence, and raised");
+        assertEq("session", client.send(NOTHING, "GET", "/session/next", NOTHING, False, \info).body,
+            "the session continues");
+    }
+
     #! checks that a request to the given listener is answered and that its stop returns, with the listener removed
     private checkInfoLevelListener(HttpServer srv, hash<auto> h, *reference<Counter> raised) {
         assertEq("HTTP/1.1 200 OK", get(h.port), "the request is answered");
@@ -1141,14 +1309,24 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
     }
 
     #! returns the start of the response to a request, or the error of the connection
-    private string get(int port) {
+    private string get(int port, string path = "/") {
         Socket s();
         try {
             s.connect(sprintf("127.0.0.1:%d", port), HangGuard);
-            s.send("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+            s.send("GET " + path + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
             # a closed connection ends the read (hang guard only)
             string r = s.recv(-1, HangGuard);
             return r.substr(0, 15);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+    #! returns the body of the response to a GET request for the given path, or the error of the request
+    private string getBody(int port, string path) {
+        HTTPClient client({"url": "http://127.0.0.1:" + port, "timeout": HangGuard});
+        on_exit client.disconnect();
+        try {
+            return client.get(path);
         } catch (hash<ExceptionInfo> ex) {
             return ex.err;
         }

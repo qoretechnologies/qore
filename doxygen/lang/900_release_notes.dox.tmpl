@@ -2928,23 +2928,24 @@
         @ref HttpServer::HttpServerOptionInfo::request_query_log_masking "request_query_log_masking" selects
         (see @ref httpserverutil_query_log_masking;
         <a href="https://github.com/qoretechnologies/qore/issues/8627">issue 8627</a>)
-      - a logger that raises an exception no longer interrupts the server or its async I/O controller: the logging
-        helpers of the server (@ref HttpServer::HttpServer::log() "HttpServer::log()",
-        @ref HttpServer::HttpServer::logError() "HttpServer::logError()") and of the controller drop the logger's
-        errors, as those of the listeners did already, so that a failing logger no longer cuts off a drain, a stop of
-        the server or of a listener, or the handling of a connection that its client closed part-way (which left
-        accepts and timers running, connections registered and open, persistent sessions and delayed responses
-        pending, drains waiting for their timeout and listeners listed, and made \c stop() raise the logger's error),
-        and an error of the logger on the message that a listener was removed is no longer reported as an error of the
-        removal; a logger whose \c isEnabledFor() raises no longer cuts off the routing of a request to a persistent
-        session, nor, at the info level, a request (whose connection was closed without a response) or the stop of a
-        listener (which raised the logger's error), and
-        @ref HttpServer::HttpServer::isLogInfoEnabled() "HttpServer::isLogInfoEnabled()" no longer raises it; a
-        subclass whose \c isLogInfoEnabled() raises no longer cuts them off either, nor, with one whose \c log()
-        raises, changes the response to a request that no handler matches (501) into an error (500); and a subclass
-        whose \c log() or \c logError() raises no longer keeps a listener that could not be added registered and
-        counted, nor the listeners that a failed add started running, nor fails the add of a listener whose start
-        notification raised
+      - a logging failure no longer interrupts the server or its async I/O controller: the logging methods of the
+        server (@ref HttpServer::HttpServer::log() "HttpServer::log()",
+        @ref HttpServer::HttpServer::logError() "HttpServer::logError()",
+        @ref HttpServer::HttpServer::isLogInfoEnabled() "HttpServer::isLogInfoEnabled()") and of the controller drop
+        the errors of the application's logger, as those of the listeners did already, and the server, its listeners
+        and the controller call their logging methods, also those of a subclass that reimplements them and lets an
+        error escape, only through internal wrappers that drop the error, so that an internal log, error log or check
+        of the log level never cuts off a request, a stop, an add or a cleanup: a failing logger or logging method no
+        longer cut off a drain, a stop of the server or of a listener, or the handling of a connection that its client
+        closed (which left accepts and timers running, connections registered and open, persistent sessions and
+        delayed responses pending, drains waiting for their timeout and listeners listed, and made \c stop() raise
+        the logger's error), the routing of a request to a persistent session, a request (whose connection was closed
+        without a response instead of the 500 response to a handler's error, or got a 500 response instead of the 501
+        response to a request that no handler matches), the add of a listener (which kept a listener that could not be
+        started registered and counted, kept the listeners that a failed add started running, or failed the add of a
+        listener whose start notification raised), or \c sendHttpError() (which raised the error of the logging of a
+        failed send); an error of the logging of the message that a listener was removed is no longer reported as an
+        error of the removal
         (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
       - see @ref http1_7 for all changes
 
