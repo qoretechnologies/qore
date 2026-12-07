@@ -2016,6 +2016,11 @@ public:
     // See "Destructors" in design/cooperative-cancellation.md
     unsigned dtor_cancel_defer_count = 0;
 
+    // the number of destructors that the thread started (QoreDestructorCancelHelper: a class's destructor or system
+    // destructor); the teardown of a Program's constants compares it to tell that no code ran between two deletions
+    // (qore_program_private::deleteConstantOnlyObjects(), qore#8792).  Only the owning thread reads or writes it.
+    uint64_t dtor_runs = 0;
+
     // the cancellation scopes linked to the thread, outermost first (see qore_cancel_scope and "Cancellation scopes"
     // in design/cooperative-cancellation.md); each linked scope is referenced by the list.  Only the owning thread
     // reads or writes the list
@@ -23840,6 +23845,7 @@ QoreDestructorCancelHelper::QoreDestructorCancelHelper(bool sandboxed) : td(thre
     if (!td) {
         return;
     }
+    ++td->dtor_runs;
     if (!sandboxed) {
         ++td->dtor_cancel_defer_count;
         pushed = true;
@@ -23854,6 +23860,11 @@ QoreDestructorCancelHelper::QoreDestructorCancelHelper(bool sandboxed) : td(thre
     suspended = true;
     // a request that a cancellation point would deliver now: the destructor is skipped; the request stays pending
     skip_dtor = qore_check_cancel(nullptr, "destructor");
+}
+
+uint64_t qore_thread_destructor_runs() {
+    ThreadData* td = thread_data.get();
+    return td ? td->dtor_runs : 0;
 }
 
 QoreDestructorCancelHelper::~QoreDestructorCancelHelper() {

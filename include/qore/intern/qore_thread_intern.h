@@ -3400,6 +3400,14 @@ DLLLOCAL void delete_thread_local_data();
 */
 DLLLOCAL void end_thread_cancellation(bool terminating = false);
 
+//! Returns the number of destructors that the current thread started (QoreDestructorCancelHelper), 0 for a thread
+//! without thread data, which runs no destructor code (qore#8792)
+/** A destructor is counted when the destructor or the system destructor of a class of an object starts, before it
+    runs any code; deleting an object runs no other code, so an unchanged count after a deletion means that it ran
+    no code.
+*/
+DLLLOCAL uint64_t qore_thread_destructor_runs();
+
 //! Applies the cancellation rule for destructors to the destructor of one class in an object's class hierarchy
 /** Used around the code of each class's own destructor (not its base classes', which have their own helper); see
     "Destructors" in design/cooperative-cancellation.md:
@@ -3415,7 +3423,8 @@ DLLLOCAL void end_thread_cancellation(bool terminating = false);
       in scope, a program interrupt or a sandbox limit), skip() is true and the destructor is not run: the object's
       members and private data are released as when it is obliterated
 
-    Only the thread that creates the helper reads or writes the state it changes.
+    Only the thread that creates the helper reads or writes the state it changes.  Each helper counts a destructor
+    started by the thread (qore_thread_destructor_runs(), qore#8792).
 */
 class QoreDestructorCancelHelper {
 public:

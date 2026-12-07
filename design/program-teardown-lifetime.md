@@ -55,15 +55,21 @@ told:
   `PairOuter`).  The destructors that a deletion runs can store an object found with it elsewhere, such as in a
   variable, before it is deleted: an object whose reference count has risen since it was found is not deleted, and
   the next search looks at it again (`teardown.q`'s `HandA`).  The constants and the containers that they hold do
-  not change meanwhile, so the count is exact for an object that only they hold; a captured variable of a constant's
-  closure can change, and a destructor can move an object out of it into a variable, which leaves the object's count
-  as it was.  An object that a captured variable holds, directly or through other nodes, is therefore deleted only
-  before any destructor of the search has run, at most one per search (`teardown.q`'s `Mover`; qore#8792).  An object
-  being destroyed is not found, so that the searches end.  A pseudo-method call reference (`\l.size()`) holds its list
-  or hash, and is visited (`teardown.q`'s `SizeRef`; qore#8792).  An object that only the constants hold through a
-  holder that the finder does not visit (an opaque value) is destroyed when the constants are released, after the
-  variables; a method call reference (`\o.m()`) holds its object only weakly.  The destructor of a variable's object that reads an object that only a constant holds finds it
-  deleted (`OBJECT-ALREADY-DELETED`), where it could crash the process before qore#8590.
+  not change meanwhile: a constant is not an lvalue, and an lvalue that takes a copy of a constant's list or hash
+  shares it, so that a write to it copies it first; the count is therefore exact for an object that only they hold.
+  A captured variable of a constant's closure can change, and a destructor can move an object out of it into a
+  variable, which leaves the object's count as it was.  An object that a captured variable holds, directly or through
+  other nodes, is therefore deleted only while no destructor has run since the search (`teardown.q`'s `Mover`;
+  qore#8792): the thread counts the destructors that it starts (`qore_thread_destructor_runs()`), and deleting an
+  object runs no other code, so a search deletes all such objects whose deletions run no destructor, and the
+  teardown takes as many searches as the deletions that run one (`constant-teardown-scaling.qtest`).  An object
+  being destroyed is not found, so that the searches end.  A pseudo-method call reference (`\l.size()`) holds its
+  list or hash, and is visited (`teardown.q`'s `SizeRef`; qore#8792).  An object that only the constants hold through
+  a holder that the finder does not visit (an opaque value, or a reference to an lvalue) is destroyed when the
+  constants are released, after the variables; a method call reference (`\o.m()`) holds its object only weakly.  The
+  objects that a search finds are deleted in the order of their first visit.  The destructor of a variable's object
+  that reads an object that only a constant holds finds it deleted (`OBJECT-ALREADY-DELETED`), where it could
+  crash the process before qore#8590.
 The deleted objects stay in the constants until the constants are released.  `del()` keeps the same order for a
 Program that never ran `waitForTerminationAndClear()`.
 

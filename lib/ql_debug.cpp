@@ -44032,6 +44032,13 @@ static QoreValue f_dbg_count_batch_collection_refusals(const QoreListNode* param
     return QoreValue();
 }
 
+//! returns the number of rounds that the teardowns of Programs have made to delete the objects that only their
+//! constants hold (qore#8792)
+static QoreValue f_dbg_program_constant_only_rounds(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_program_constant_only_rounds();
+}
+
 //! returns the number of holds refused since dbg_count_batch_collection_refusals()
 static QoreValue f_dbg_get_batch_collection_refusals(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -53308,6 +53315,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_count_batch_collection_refusals", f_dbg_count_batch_collection_refusals,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "func");
     qns.addBuiltinVariant("dbg_get_batch_collection_refusals", f_dbg_get_batch_collection_refusals, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_program_constant_only_rounds", f_dbg_program_constant_only_rounds, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_jit_code_unit_count", f_dbg_get_jit_code_unit_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);

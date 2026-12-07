@@ -3558,10 +3558,13 @@ namespace {
     not count it.  A pseudo-method call reference (\\l.size()) holds its value, which is visited
     (qore_get_call_reference_scan_node(), as for the scan of recursive references; qore#8792).
 
-    The constants and the containers that they hold do not change while the objects are deleted, but the captured
-    variables of the closures do: a destructor can move an object out of one into a variable, which leaves its
-    reference count as it was.  The nodes that a captured variable holds, directly or through other nodes, are
-    therefore marked as changeable (qore#8792).
+    The constants and the containers that they hold do not change while the objects are deleted: a constant is not an
+    lvalue, and an lvalue that takes a copy of a constant's list or hash shares it (its reference count is more than
+    one), so that a write to it copies it first; a destructor can therefore only add references to an object that
+    they hold, which its reference count shows.  The captured variables of the closures can change: a destructor can
+    move an object out of one into a variable, which leaves its reference count as it was.  The nodes that a captured
+    variable holds, directly or through other nodes, are therefore marked as changeable, and are deleted only while
+    no destructor has run since they were found (qore_program_private::deleteConstantOnlyObjects(), qore#8792).
 */
 class QoreConstantOnlyObjectFinder {
 public:
@@ -3717,6 +3720,15 @@ private:
 };
 }
 
+#ifdef DEBUG
+//! the rounds of deleteConstantOnlyObjects() that found an object (qore_dbg_program_constant_only_rounds())
+static std::atomic<int64> dbg_constant_only_rounds{0};
+
+int64 qore_dbg_program_constant_only_rounds() {
+    return dbg_constant_only_rounds.load();
+}
+#endif
+
 bool qore_program_private::deleteConstantOnlyObjects(ExceptionSink* xsink) {
     // the objects with their reference counts when they were found
     std::vector<QoreConstantOnlyObjectFinder::Found> objs;
@@ -3737,6 +3749,12 @@ bool qore_program_private::deleteConstantOnlyObjects(ExceptionSink* xsink) {
     for (const QoreConstantOnlyObjectFinder::Found& i : objs) {
         i.obj->ref();
     }
+#ifdef DEBUG
+    ++dbg_constant_only_rounds;
+#endif
+    // the destructors that the thread has started: while it is unchanged, no code has run since the objects were
+    // found, so the graph is as it was then
+    const uint64_t dtor_runs = qore_thread_destructor_runs();
     bool deleted = false;
     for (const QoreConstantOnlyObjectFinder::Found& i : objs) {
         QoreObject* o = i.obj;
@@ -3744,15 +3762,17 @@ bool qore_program_private::deleteConstantOnlyObjects(ExceptionSink* xsink) {
         // variable (one more reference than it had when it was found, besides the one taken above): it is left to the
         // next call, which finds it again if only the constants still hold it; the count of an object that a
         // captured variable holds does not tell it, as a destructor can move the object out of the variable: such an
-        // object is deleted only before any destructor of the call has run (qore#8792)
-        if (o->isCurrent() && (i.changeable ? !deleted : o->reference_count() <= i.refs + 1)) {
+        // object is deleted only while no destructor of the call has run, which deletes all of them in one call when
+        // their deletions run no code (qore#8792)
+        if (o->isCurrent() && (i.changeable ? qore_thread_destructor_runs() == dtor_runs
+                : o->reference_count() <= i.refs + 1)) {
             o->doDelete(xsink);
             deleted = true;
         }
         o->deref(xsink);
     }
-    // the first object is always deleted, as no code runs before it: each call that finds an object deletes one,
-    // which is not found again
+    // the first object is always deleted, as no code runs before it: each call that finds an object deletes at least
+    // one, which is not found again
     return deleted;
 }
 

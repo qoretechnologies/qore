@@ -700,6 +700,9 @@ DLLLOCAL void qore_raise_module_programs_closed_current(ExceptionSink* xsink);
 DLLLOCAL const char* qore_module_programs_closed_desc();
 
 #ifdef DEBUG
+//! test hook: returns the number of rounds that the teardowns of Programs have made to delete the objects that only
+//! their constants hold (qore_program_private::deleteConstantOnlyObjects() calls that found an object; qore#8792)
+DLLLOCAL int64 qore_dbg_program_constant_only_rounds();
 DLLLOCAL void qore_dbg_program_plock_enter();
 DLLLOCAL void qore_dbg_program_plock_leave();
 
