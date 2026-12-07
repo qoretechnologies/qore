@@ -1186,8 +1186,11 @@ public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_u
     client, whether or not the client is pinned:
     - the client's trust options (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions")
     - \c ssl_verify_cert @ref True "True" if the client has a setting that turns verification on (a
-      \c ssl_verify_mode other than \c SSL_VERIFY_NONE, or a true \c ssl_verify_cert, also given as \c 1 or
-      \c "1", as for @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"); without one, the
+      \c ssl_verify_mode other than \c SSL_VERIFY_NONE, or a \c ssl_verify_cert that is true under Qore's boolean
+      conversion, as for @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" and
+      @ref Qore::HTTPClient "HTTPClient": any value other than @ref False "False", \c 0, @ref nothing "NOTHING" and
+      an empty string or \c "0", so that a non-empty string such as \c "false" or \c "no" turns verification on
+      and an option given as text fails closed); without one, the
       exchange follows the process-wide TLS verification mode (see set_global_tls_verify_mode())
     - never the pinned certificate, the client certificate and key, or a setting that turns verification off, which
       are those of the client's own server

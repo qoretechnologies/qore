@@ -192,7 +192,11 @@ public class AzureOpenAiRestClientBase {
         #! Immutable authentication and deployment configuration
         hash<auto> azure_options;
 
-        #! The trust options that verify the Entra token endpoint, if any
+        #! The TLS options of the Entra token exchange, if any
+        /** The options that @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" gives of
+            the client's options: the trust options (\c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path) and
+            \c ssl_verify_cert @ref True "True" for a setting that turns verification on
+        */
         *hash<auto> tls_trust;
 
         #! Default audience for this client's endpoint; recalculated when a client is copied to another URL

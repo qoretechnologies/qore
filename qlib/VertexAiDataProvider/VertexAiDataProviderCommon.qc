@@ -139,7 +139,10 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
 
     #! Returns the Authorization header with a fresh GCP access token
     private hash<auto> getAuthHeader() {
-        string token = GcpAuth::getAccessToken(sa_json_path, scopes);
+        # the token exchange carries credentials to another server: it takes the options of a credential exchange of
+        # the TLS options of the REST client, also of a client object given by the caller (qore#8724)
+        string token = GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING,
+            RestClient::rest_credential_tls_options(rest ? rest.getConstructorOptions() : NOTHING));
         return {"Authorization": "Bearer " + token};
     }
 

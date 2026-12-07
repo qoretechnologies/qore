@@ -61,7 +61,8 @@ public hashdecl GcsAuthContext {
 
     #! The TLS options that verify the TLS peers of the token and IAM endpoints
     /** The options that @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" gives of the
-        \c restclient_options option: the trust options (\c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path) and
+        options of the REST client (that of the \c restclient option, or the one created with
+        \c restclient_options): the trust options (\c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path) and
         \c ssl_verify_cert @ref True "True" for a setting that turns verification on; without trust options, the
         system's default CA certificates verify those endpoints
     */
@@ -213,8 +214,6 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
             "quota_project_id": copts.gcp_quota_project_id,
             "signer_email": copts.gcp_signer_email,
             "access_token": copts.gcp_access_token,
-            # the token and IAM exchanges carry credentials to other servers (qore#8724)
-            "tls_trust": RestClient::rest_credential_tls_options(copts.restclient_options),
         };
         # validate the access level now rather than at the first request
         GoogleCloudStorageRestClient::gcsScopes(auth.access);
@@ -225,6 +224,9 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
             rest = new GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo(
                 copts.restclient_options);
         }
+        # the token and IAM exchanges carry credentials to other servers: they take the options of a credential
+        # exchange of the client's TLS options, also of a client object given by the caller (qore#8724)
+        auth.tls_trust = RestClient::rest_credential_tls_options(rest.getConstructorOptions());
     }
 
     #! Returns the REST client object

@@ -341,7 +341,9 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
                 "url": GoogleCloudStorageRestClient::IamCredentialsUrl,
                 "data": "json",
             };
-            opts += auth.tls_trust;
+            # the context may have been given by the caller (the (rest, auth) constructor): only the options of a
+            # credential exchange are taken from it, never an opt-out, a pin or a client certificate
+            opts += RestClient::rest_credential_tls_options(auth.tls_trust);
             iam = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));
         }
         return iam;
