@@ -74,6 +74,7 @@ takeOther(A): rejected; takeOther(B): 200
         #! the output of the script of the module with the class and class constants below \c Qore, created at another
         #! path than where the class is
         const ExpectedQ2Output = "T: 700 sub: 700 S: builtin-s H: 21 K: builtin-s decoy: 998 decoy-S: decoy-s decoy-H: 99
+member: builtin-s 21 const: 21 builtin-s,21 default: builtin-s hash: 21 closure: builtin-s
 ";
 
         #! the output of the script with the reflection paths of the classes
@@ -423,6 +424,27 @@ public class Cls {
 
 public namespace SpnQ2Mod {
 public class Sub inherits Qore::SpnQOuter2::X::Cls {
+    public {
+        string ms = Qore::SpnQOuter2::X::Cls::S;
+        hash<auto> mh = Qore::SpnQOuter2::X::Cls::H;
+    }
+}
+
+public const KH = Qore::SpnQOuter2::X::Cls::H;
+public const KL = (Qore::SpnQOuter2::X::Cls::S, Qore::SpnQOuter2::X::Cls::H);
+
+public string sub withDefault(string s = Qore::SpnQOuter2::X::Cls::S) {
+    return s;
+}
+
+public hash<auto> sub getHash() {
+    return Qore::SpnQOuter2::X::Cls::H;
+}
+
+public code sub getClosure() {
+    return string sub () {
+        return Qore::SpnQOuter2::X::Cls::S;
+    };
 }
 
 public const K = Qore::SpnQOuter2::X::Cls::S;
@@ -438,8 +460,10 @@ public int sub getH() {
 public string sub run() {
     Qore::SpnQOuter2::X::Cls c();
     Sub s();
-    return sprintf(\"T: %d sub: %d S: %s H: %d K: %s decoy: %d decoy-S: %s decoy-H: %d\", c.t(), s.t(), getS(),
+    string r = sprintf(\"T: %d sub: %d S: %s H: %d K: %s decoy: %d decoy-S: %s decoy-H: %d\", c.t(), s.t(), getS(),
         getH(), K, (new ::SpnQOuter2::X::Cls()).t(), ::SpnQOuter2::X::Cls::S, ::SpnQOuter2::X::Cls::H.a);
+    return r + sprintf(\"\\nmember: %s %d const: %d %s,%d default: %s hash: %d closure: %s\", s.ms, s.mh.a, KH.a,
+        KL[0], KL[1].a, withDefault(), getHash().a, getClosure()());
 }
 }
 ";
