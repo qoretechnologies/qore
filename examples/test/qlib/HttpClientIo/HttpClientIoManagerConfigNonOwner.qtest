@@ -13,6 +13,10 @@
 %requires ConnectionProvider
 %requires HttpServer
 %requires HttpServerUtil
+%requires AwsRestClient
+%requires BedrockDataProvider
+
+%include ../../qore/classes/TestConnectProxy.qc
 
 %exec-class HttpClientIoManagerConfigNonOwnerTest
 
@@ -153,6 +157,48 @@ string sub getAsyncOf(AbstractConnection conn, string url) {
 }
 ";
 
+#! the code of a borrower of a pinned client that the host created with a proxy
+const BedrockBorrowerCode = "%modern
+%requires HttpClientIo
+%requires RestClientIo
+%requires AwsRestClient
+%requires BedrockDataProvider
+#! the AWS options of the borrower's own clients
+const AwsOpts = {\"aws_region\": \"us-east-1\", \"aws_service\": \"bedrock\", \"aws_keyid\": \"k\",
+    \"aws_secret\": \"s\", \"aws_imds_disabled\": True};
+#! takes the connection manager of the lent client through a data provider; returns it or the error
+auto sub getManager(AwsRestClient::AwsRestClientIo c) {
+    try {
+        BedrockDataProvider::BedrockDataProvider dp({\"restclient\": c});
+        return dp.getRestClient().getConnectionManager();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+#! a request to the target with a client of the borrower that uses the manager; returns what happened
+string sub direct(HttpClientConnectionManager m, string url) {
+    try {
+        RestClientIo::RestClientIo rc({\"url\": url}, m);
+        rc.restGet(\"/x\");
+        return \"done\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+#! a control-plane request to the target with a routing client of the borrower that uses the manager for its
+#! runtime; returns what happened
+string sub control(HttpClientConnectionManager m, string runtime_url, string url) {
+    try {
+        BedrockDataProvider::BedrockEndpointRestClientIo rc(AwsOpts + {\"url\": runtime_url,
+            \"bedrock_control_url\": url}, m);
+        rc.restGet(\"/foundation-models\");
+        return \"done\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
 #! answers each request with 200; a request for /hold waits until the test releases it
 class HoldHandler inherits AbstractHttpRequestHandler {
     public {
@@ -175,6 +221,7 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
         addTestCase("a restricted borrower that owns its manager uses them", \borrowerOwnerTest());
         addTestCase("the code that owns the manager uses them", \ownerTest());
         addTestCase("connections that the host lends give the borrower an async object", \connectionProviderTest());
+        addTestCase("a borrower does not reach other targets with a pinned client's manager", \pinnedRouteTest());
         set_return_value(main());
     }
 
@@ -223,6 +270,48 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
         p.setSandboxManager(sm);
         p.parse(BorrowerCode, "borrower-nn");
         return p;
+    }
+
+    pinnedRouteTest() {
+        # the proxy of the host, with the host's credentials
+        TestConnectProxy proxy();
+        on_exit proxy.shutdown();
+        int target_port = 9;
+        # the host's client: pinned, through its proxy
+        AwsRestClient::AwsRestClientIo c({
+            "url": "https://localhost:1",
+            "aws_region": "us-east-1",
+            "aws_service": "bedrock",
+            "aws_keyid": "k",
+            "aws_secret": "s",
+            "aws_imds_disabled": True,
+            "ssl_pinned_cert": CertPem,
+            "proxy": sprintf("http://user:secret@127.0.0.1:%d", proxy.getPort()),
+            "connect_timeout": HangGuard,
+            "timeout": HangGuard,
+        });
+        on_exit c.close();
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        sm.addNetworkAllowedPort(proxy.getPort());
+        sm.addNetworkAllowedPort(target_port);
+        p.setSandboxManager(sm);
+        p.parse(BedrockBorrowerCode, "bedrock-borrower");
+        auto m = p.callFunction("getManager", c);
+        assertTrue(m instanceof HttpClientConnectionManager, sprintf("the borrower gets the manager: %y", m));
+        string target = sprintf("https://127.0.0.1:%d", target_port);
+        # the manager is bound to the target of the host's client for the borrower
+        assertEq("PERMISSION-DENIED", p.callFunction("direct", m, target), "a client of the borrower");
+        # and a routing client of the borrower does not get a copy of it for another target
+        string result = p.callFunction("control", m, "https://localhost:1", target);
+        assertEq((), (map $1.line, proxy.getRequests()), "the proxy of the host was not used");
+        assertEq("PERMISSION-DENIED", result, "a control-plane client of the borrower");
+        # the host, which owns the manager, may copy it (the borrower's own call is refused, see refusedTest())
+        HttpClientConnectionManager copy = cast<HttpClientConnectionManager>(m).copyWithTlsOptions({});
+        on_exit copy.closeAll();
+        assertTrue(copy != m, "the host's copy");
     }
 
     refusedTest() {

@@ -26,6 +26,30 @@
 
 %exec-class SslPinnedCertSharedTest
 
+#! Records the messages logged
+class LogCapture inherits LoggerAppenderWithLayout {
+    private {
+        list<string> messages = ();
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(lck);
+            messages += params;
+        }
+    }
+
+    list<string> getMessages() {
+        AutoLock al(lck);
+        return messages;
+    }
+}
+
 #! Tests the ssl_pinned_cert option with shared connection managers, proxies, redirects and OAuth2 tokens (qore#8723)
 /** The endpoints answer:
     - \c /token with an OAuth2 token
@@ -51,6 +75,7 @@ class SslPinnedCertSharedTest inherits QUnit::Test {
         addTestCase("redirects are followed with the pin", \redirectTest());
         addTestCase("the pin applies to the target server through a CONNECT proxy", \proxyTest());
         addTestCase("a copy of a pinned manager for another server keeps its other options", \copyWithTlsOptionsTest());
+        addTestCase("a copy of a manager logs to its current logger with its masks", \copyLoggerTest());
         set_return_value(main());
     }
 
@@ -395,7 +420,11 @@ class SslPinnedCertSharedTest inherits QUnit::Test {
         }
         # a setting changed after the original was created is copied with its current value
         mgr.setRequestTimeout(9s);
-        assertEq(9000, mgr.copyWithTlsOptions({}).getRequestTimeout(), "the current request timeout");
+        {
+            HttpClientConnectionManager copy = mgr.copyWithTlsOptions({});
+            on_exit copy.closeAll();
+            assertEq(9000, copy.getRequestTimeout(), "the current request timeout");
+        }
 
         # the copy of a manager that pins the certificate of the "other" server reaches a server of another
         # certificate that its own TLS options verify, which the original refuses
@@ -413,6 +442,49 @@ class SslPinnedCertSharedTest inherits QUnit::Test {
         # and is verified: a server whose certificate does not match the host name is refused
         rc = new RestClientIo::RestClientIo({"url": ep.other.url}, copy);
         assertThrows("SOCKET-SSL-ERROR", \rc.restGet(), "/x");
+    }
+
+    copyLoggerTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        LogCapture a_capture();
+        Logger a("a", LoggerLevel::getLevelDebug());
+        a.addAppender(a_capture);
+        LogCapture b_capture();
+        Logger b("b", LoggerLevel::getLevelDebug());
+        b.addAppender(b_capture);
+        # the logger given to the constructor is replaced, and a mask is registered after the manager was created
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "ssl_pinned_cert": pki.other_cert,
+            "max_request_retries": 0,
+            "logger": a,
+        });
+        on_exit mgr.closeAll();
+        mgr.setLogger(b);
+        mgr.addLogMask(string sub (string text) {
+            return regex_subst(text, "secret-segment", "<masked>", RE_Global);
+        });
+        HttpClientConnectionManager copy = mgr.copyWithTlsOptions({"ssl_ca_file": pki.ca_file});
+        on_exit copy.closeAll();
+        int a_count = a_capture.getMessages().size();
+        int b_count = b_capture.getMessages().size();
+        RestClientIo::RestClientIo rc({"url": ep.trusted.url}, copy);
+        assertEq(200, rc.restGet("/secret-segment/x").status_code);
+        list<string> b_msgs = b_capture.getMessages()[b_count..];
+        assertTrue(b_msgs.size() > 0, "the copy logs to the current logger");
+        assertEq(a_count, a_capture.getMessages().size(), "not to the logger given to the constructor");
+        assertEq((), (select b_msgs, $1 =~ /secret-segment/), "the masks of the manager apply");
+        assertTrue((select b_msgs, $1 =~ /<masked>/).size() > 0, sprintf("the masked path is logged: %y", b_msgs));
+        # without a logger, the copy has none
+        mgr.setLogger();
+        b_count = b_capture.getMessages().size();
+        HttpClientConnectionManager copy2 = mgr.copyWithTlsOptions({"ssl_ca_file": pki.ca_file});
+        on_exit copy2.closeAll();
+        rc = new RestClientIo::RestClientIo({"url": ep.trusted.url}, copy2);
+        assertEq(200, rc.restGet("/secret-segment/y").status_code);
+        assertEq(b_count, b_capture.getMessages().size(), "no logger");
+        assertEq(a_count, a_capture.getMessages().size(), "no logger");
     }
 
     proxyTest() {
