@@ -24,5 +24,6 @@ helper timer: direct: caller; reflection: caller
 helper module-thread: direct: none; static: none; refl-func: none; refl-static: none; refl-new: none
 module-thread-direct: none
 module-builtin-refl: own: caller; own-thread: none
+nested-refl: caller
 sys-policy: builtin: host; module: host; refl-builtin: host; builtin-thread: host; module-thread: host; refl-builtin-thread: host
 call-context: app: caller; builtin: host; module: host; refl-app: caller; refl-builtin: host; refl-module: host

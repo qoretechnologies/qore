@@ -44,19 +44,20 @@ class RestrictedModuleElevatedCapabilityTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    #! runs the script in every mode
+    #! runs the script in every mode, and compares the results of all modes at once, so a failure shows every mode
     capabilityTest() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the application is read with a hook of the debug library");
         }
         string expected = ReadOnlyFile::readTextFile(src_dir + "/expected.txt");
+        hash<string, hash<auto>> want = {};
+        hash<string, hash<auto>> got = {};
         foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(mode));
-            assertEq(expected, r.stdout, sprintf("%s (stderr: %s)", mode, r.stderr));
-            assertEq("", r.stderr, mode + ": stderr");
-            assertEq((), r.loader_warnings, mode + ": loader warnings");
-            assertEq(0, r.rc, mode + ": exit code");
+            want{mode} = {"stdout": expected, "stderr": "", "loader_warnings": (), "rc": 0};
+            got{mode} = {"stdout": r.stdout, "stderr": r.stderr, "loader_warnings": r.loader_warnings, "rc": r.rc};
         }
+        assertEq(want, got);
     }
 
     #! the command that runs the script with a caller in \a mode (the default execution mode if \c "default")

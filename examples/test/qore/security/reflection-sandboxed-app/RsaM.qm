@@ -75,6 +75,12 @@ sub init() {
     mod_c_cap = SandboxManager::createSystemPolicyCall(\mod_c.instApp());
 }
 
+#! the application of the code that calls it, read with a call of a builtin by name (for the nested reflection case)
+public int sub reflApp() {
+    # debug-builtin-guard: only called when Option::HAVE_LIBRARY_DEBUGGING is set
+    return call_function("dbg_caller_app_id");
+}
+
 #! the application \a id: "caller" for the caller, "helper" for \a hp, "host" for \a host, "none" for no application
 string sub rel(int id, int caller, Program hp, int host = 0) {
     if (id == caller) {
@@ -221,6 +227,15 @@ public sub all(int caller, int host = 0, *code cap_builtin, *code cap_module, *c
         }
     }();
     printf("module-builtin-refl: own: %s; %s\n", own_c, rq.get(60000));
+    # a reflection call that module code makes in a reflection call of its own: the module call state is cleared by
+    # the outer call, so only reflection_app records the caller's application, which the inner call keeps
+    string nested = "skip";
+    if (Option::HAVE_LIBRARY_DEBUGGING) {
+        Function inner = Function::forName("RsaM::reflApp");
+        Function cf = Function::forName("Qore::call_function");
+        nested = run(auto sub () { return cf.call(\inner.call()); }, caller, sp, host);
+    }
+    printf("nested-refl: %s\n", nested);
     # trusted host system-policy capabilities keep host attribution when invoked from module code (qore#7148),
     # both on the caller thread and on a module-started thread
     if (cap_builtin && cap_module && cap_refl_builtin) {
