@@ -150,7 +150,12 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     #! Sets the URL path mask of the control-plane client of a copy of this client
     /** Code that may not register a mask with the control plane's connection manager (code that a sandbox restricts
         and that does not own it, which copies a client lent to it) leaves the control-plane client without it: its
-        exceptions are masked by the router, and the manager masks what it logs with the masks registered with it
+        exceptions are masked by the router.  That this is safe rests on two assumptions:
+        - in the cases refused, the control plane's manager is the shared manager of the host, with which the mask
+          of the copied client is registered already (RestClientIo::copyWithUrl() registers it for the copy without
+          a caller check), so that the manager masks what it logs
+        - the control-plane client (an AWS REST client) logs no request paths itself, at the client level, where
+          only its own mask would apply
     */
     private:internal setControlUrlPathMask(code<string(string)> mask) {
         if (!control) {

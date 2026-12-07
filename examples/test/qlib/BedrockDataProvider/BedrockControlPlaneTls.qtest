@@ -39,6 +39,7 @@
 
 #! The code of a sandboxed borrower that the host lends a routing client to
 const BorrowerCode = "%modern
+%requires RestClient
 %requires AwsRestClient
 #! makes a request with the lent client; returns what happened
 string sub req(AwsRestClient::AwsRestClientIo rc, string path) {
@@ -47,6 +48,16 @@ string sub req(AwsRestClient::AwsRestClientIo rc, string path) {
         return \"done\";
     } catch (hash<ExceptionInfo> ex) {
         return ex.err;
+    }
+}
+#! makes a request with a copy of the lent client; returns the error and the exception, or \"done\"
+string sub copyReq(AwsRestClient::AwsRestClientIo rc, string path) {
+    RestClient::AbstractRestClient copy = rc.copyWithUrl(rc.getUrl());
+    try {
+        copy.restGet(path);
+        return \"done\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + sprintf(\"%y\", ex);
     }
 }
 #! closes the lent client; returns what happened
@@ -143,6 +154,7 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
         addTestCase("the logger and the URL path mask of the router apply to the control plane", \routerLoggerTest());
         addTestCase("a copy of the router masks the control plane", \copyMaskTest());
         addTestCase("close() leaves a busy control-plane connection open", \busyCloseTest());
+        addTestCase("a copy of a lent router made by a borrower masks its control plane", \copyMaskBorrowerTest());
         set_return_value(main());
     }
 
@@ -555,7 +567,42 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
             string text = sprintf("%y", err);
             assertFalse(text =~ /secret-segment/, label + ": the path is masked in the exception");
             assertRegex("<masked>", text, label + ": the masked path");
+            # the control-plane client itself has the mask
+            assertEq("/foundation-models/<masked>/x", cast<BedrockRouterProbe>(i.firstValue()).controlClient()
+                .maskDiagnosticPath("/foundation-models/secret-segment/x"), label + ": the control-plane client's mask");
         }
+    }
+
+    copyMaskBorrowerTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # the host's masked router on a shared manager that the host owns, whose control plane uses that manager
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_trust_store": pki.trustStore(),
+        });
+        on_exit mgr.closeAll();
+        BedrockRouterProbe rc(AwsOpts + {"url": ep.trusted.url, "bedrock_control_url": ep.special.url}, mgr);
+        on_exit rc.close();
+        rc.setUrlPathMask(string sub (string text) {
+            return regex_subst(text, "secret-segment", "<masked>", RE_Global);
+        });
+        assertTrue(rc.controlClient().getConnectionManager() == mgr, "the control plane uses the host's manager");
+        # a sandboxed borrower copies the lent router: it may not register the mask with the host's manager for the
+        # copy's control-plane client, and the copy's control-plane exceptions are masked by the copy
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        sm.addNetworkAllowedIPRange("::1/128");
+        sm.addNetworkAllowedPort(ep.special.port);
+        sm.addNetworkAllowedPort(ep.trusted.port);
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "copying-borrower");
+        string result = p.callFunction("copyReq", rc, "/foundation-models/secret-segment/fail");
+        assertRegex("^REST-RESPONSE-ERROR", result, "the copy is made and its control plane fails the request");
+        assertFalse(result =~ /secret-segment/, "the path is masked in the exception of the copy");
+        assertRegex("<masked>", result, "the masked path");
     }
 
     busyCloseTest() {
@@ -572,9 +619,17 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
             result.push(err ? tls_error_text(err) : "ok");
         }();
         held.get(20s);
+        # the held request is released whatever happens below, once
+        bool released;
+        on_exit {
+            if (!released) {
+                release.push(True);
+            }
+        }
         # close() closes the idle connections only: the connection of the request in progress stays open
         rc.close();
         assertEq(1, cm.getStats().total_connections, "the busy connection is open");
+        released = True;
         release.push(True);
         assertEq("ok", result.get(20s), "the request in progress succeeds");
         rc.close();
