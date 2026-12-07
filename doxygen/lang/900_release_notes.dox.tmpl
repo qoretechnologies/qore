@@ -1424,6 +1424,12 @@
     value raises an error, both one that was taken as @ref False "False" (\c "", \c "ture") and one that was taken
     as True (\c " 1", \c "1.0", \c "1abc", \c "enable1"); see @ref connectionprovider_bool_options (issue #8857).
 
+    @par Boolean File Location Options Accept Only Boolean Values, Integers and Strings
+    A \c bool file location option accepts a \c bool, an \c int or a boolean string (such as \c "true", \c "no" or
+    \c "1"), and raises \c LOCATION-ERROR for a value of any other type (a list, a hash, a float, a number, a binary,
+    a date or @ref NULL), which was taken as @ref True "True" or @ref False "False"; see
+    @ref filelocationhandler_v3_0 (issue #8897).
+
     @par Character Encoding Changes
     @parblock
     - strings in stateful encodings (such as UTF-7 and ISO-2022-JP) are handled by their characters and are not
@@ -2970,6 +2976,10 @@
       - a \c bool location option given a string that is not a boolean value, including an empty string, raises
         \c LOCATION-ERROR instead of being taken as @ref False "False" (see @ref filelocationhandler_v3_0;
         <a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
+      - a \c bool location option given a value that is neither a \c bool, an \c int nor a string (such as a list,
+        a float, a date or @ref NULL) raises \c LOCATION-ERROR instead of being taken as @ref True "True" or
+        @ref False "False" (see @ref filelocationhandler_v3_0;
+        <a href="https://github.com/qoretechnologies/qore/issues/8897">issue 8897</a>)
       - see @ref filelocationhandler_v3_0 for all changes
 
     - @ref filepollerintro "FilePoller" module

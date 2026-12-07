@@ -1595,7 +1595,13 @@ getHandlerNames
         An option of type \c bool accepts a \c bool, an \c int (converted with @ref Qore::boolean() "boolean()") or a
         string, which is converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()"; a string that is
         not a boolean value, including an empty or whitespace-only string, and a value of any other type (such as a
-        list, a hash, a float, a binary or a date) raise \c LOCATION-ERROR
+        list, a hash, a float, a binary, a date or @ref NULL) raise \c LOCATION-ERROR, which names the option and the
+        type but not the value
+
+        Unlike a \c bool connection option of the ConnectionProvider module, which refuses an \c int, a \c bool
+        location option accepts an \c int, as the options of a location string are parsed with
+        @ref Util::parse_to_qore_value() "parse_to_qore_value()", which gives \c 1 and \c 0 as integers;
+        @ref NULL is a value of another type and raises, while an option that is left out takes its default value
 
         @throw LOCATION-ERROR unsupported option (only if \a validate_unknown is @ref True); missing required option;
         a \c bool option given a string that is not a boolean value or a value that is neither a \c bool, an \c int
@@ -1638,10 +1644,11 @@ getHandlerNames
                                 # verification of an ssl_verify_cert option (qore#8857)
                                 *bool b = parse_boolean_strict(opts{i.key});
                                 if (!exists b) {
-                                    throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with "
-                                        "string %y, which is not a boolean value; expecting for example \"true\", "
+                                    # the value is not given, as for a value of another type below
+                                    throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a "
+                                        "string that is not a boolean value; expecting for example \"true\", "
                                         "\"false\", \"yes\", \"no\", \"1\" or \"0\"", get_masked_url(location),
-                                        i.key, opts{i.key});
+                                        i.key);
                                 }
                                 opts{i.key} = b;
                                 break;

@@ -1063,8 +1063,7 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(),
             ("conn://ftps-verify/f.txt{ssl_verify_cert=verify}",));
         assertEq("LOCATION-ERROR", ex.err);
-        assertRegex("option \"ssl_verify_cert\" was passed with string \"verify\", which is not a boolean value",
-            ex.desc);
+        assertRegex("option \"ssl_verify_cert\" was passed with a string that is not a boolean value", ex.desc);
     }
 
     #! A bool option given a value that is neither a bool, an int nor a string is refused (qore#8897)
