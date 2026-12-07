@@ -161,7 +161,9 @@ DLLLOCAL QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* 
 
     Such an object (and what it holds) could not be registered for every caller of the process by trusted code
     (SandboxManager::isProcessWideRegistrationAllowedFor()), so trusted infrastructure that publishes what it builds
-    has trusted code build it instead.  Fails closed: a provenance that would record an unresolved restriction counts.
+    has trusted code build it instead.  Fails closed: a provenance that would record an unresolved restriction counts,
+    and so do the restrictions of the calling code for a value of other code (a %Program's own class or a closure),
+    whose provenance records less.
 
     @throw std::bad_alloc if the context of a detached call cannot be allocated
 

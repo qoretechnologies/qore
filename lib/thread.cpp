@@ -15908,12 +15908,16 @@ bool qore_creation_records_provenance() {
     // as qore_capture_sandbox_provenance() for an object of a module's class (code_pgm a module's Program, !spans):
     // the origin restrictions are those of the creating code, whatever Program's code creates it (see
     // qore_creation_origin_for())
-    ReferenceHolder<QoreSandboxManager> manager(qore_find_thread_sandbox_manager_ref(), nullptr);
     ThreadData* td = thread_data.get();
     const QoreParseOptions origin = td ? qore_get_creation_origin_restrictions(td) : QoreParseOptions();
-    const bool carried = qore_program_restrictions_seen.load(std::memory_order_relaxed) && !origin
+    // origin restrictions are always recorded, also in a detached call (see qore_capture_detached_provenance())
+    if (origin) {
+        return true;
+    }
+    ReferenceHolder<QoreSandboxManager> manager(qore_find_thread_sandbox_manager_ref(), nullptr);
+    const bool carried = qore_program_restrictions_seen.load(std::memory_order_relaxed)
         && qore_thread_carries_program_creation_seen();
-    if (!manager && !origin && !carried) {
+    if (!manager && !carried) {
         return false;
     }
     // in a detached call, the trusting managers that governed its caller are left out: nothing may be recorded then

@@ -1896,7 +1896,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       runs the deferred registrations, output types and dynamic options that other code registered, nor publishes what
       they build in the action catalog: the catalog worker does, as for code that a sandbox governs;
       such code that is loading a module is therefore refused with \c DATA-PROVIDER-LAZY-INIT-ERROR when it needs
-      them; the failure of a \c get_dynamic_options callback is retained for such code as for an output type
+      them; the failure of a \c get_dynamic_options callback is retained for such code as for an output type;
+      without a catalog worker, the failure of a callback that runs when its action is registered is retained and
+      reported as that of a deferred callback, also to such code, instead of being retried by the next reader
       (see @ref dataprovider_deferred_output_types)
       (<a href="https://github.com/qoretechnologies/qore/issues/8804">issue 8804</a>)
 

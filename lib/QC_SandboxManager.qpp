@@ -3151,8 +3151,9 @@ static bool SandboxManager::isProcessWideRegistrationAllowedFor(auto value) [fla
 
     It reveals only whether the calling code is restricted or governed, so it is not restricted itself.
 
-    @return @ref True if an object that the calling code creates now records a sandbox or restrictions of the code
-    that creates it, @ref False if it records nothing (the object is the host's)
+    @return @ref True if an object of a module's class that the calling code creates now records a sandbox or
+    restrictions of the code that creates it, @ref False if it records neither; this answers only for the provenance of
+    sandboxes and restrictions: a call reference can still be marked as untrusted for host attestation
 
     @par Example:
     @code{.py}

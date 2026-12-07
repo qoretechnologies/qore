@@ -2557,6 +2557,11 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         if (lck.lockOwner()) {
             return;
         }
+        # nothing changed since the last delivery, as after most sections: the revision only advances, and a thread
+        # that advances it delivers when it releases the lock
+        if (catalog_revision == notified_revision) {
+            return;
+        }
         # a thread that may not publish what it builds, as a thread that a sandbox governs or restricted code, leaves
         # the delivery to a worker, and takes no lock to request it, as a sandboxed thread cannot take one when its
         # sandbox is interrupted; a worker delivers its own changes; without a worker (see initLazyWorker()), there is
@@ -4492,6 +4497,16 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 }
                 DataProviderActionCatalog::clearSuccessfulInitializationState(
                     action.app, action.action);
+                # the failure of a callback of the registered action that ran again now is retained as for its first
+                # registration; if it did not fail now, its retained failure is gone, and it is resolved again when
+                # a reader needs it, so that no reader gets the action without its output type and without an error
+                if (output_type_failure || options_failure) {
+                    DataProviderActionCatalog::retainRegistrationFailures(act, output_type_failure, options_failure);
+                }
+                if (!output_type_failure && act.get_output_type
+                        && resolve_output_types{action.app}{action.action} === False) {
+                    resolve_output_types{action.app}{action.action} = True;
+                }
                 return;
             }
             list<string> diff = ();

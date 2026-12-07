@@ -1385,12 +1385,13 @@ reader.parse(\"%requires DataProvider\\nstring sub read(string app) { \"
     \"return 'no error'; }\\n\", \"reader\");
 printf(\"reader: %s %y\\n\", reader.callFunction(\"read\", app), calls);
 # callbacks that fail do not fail the registration: they are kept, and their failure is reported to the reader
-DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app, \"action\": \"bad\",
+hash<DataProviderActionInfo> bad_action = <DataProviderActionInfo>{\"app\": app, \"action\": \"bad\",
     \"path\": \"/bad\", \"display_name\": \"bad\", \"short_desc\": \"bad\", \"desc\": \"bad\",
     \"action_code\": DPAT_API,
     \"get_output_type\": AbstractDataProviderType sub () { throw \"BAD-TYPE\", \"type\"; },
     \"get_dynamic_options\": sub (reference<hash<DataProviderActionInfo>> info) { throw \"BAD-OPTIONS\", \"options\"; },
-});
+};
+DataProviderActionCatalog::registerAction(bad_action);
 hash<DataProviderActionInfo> bad = (map $1, DataProviderActionCatalog::getActionsNoInit(app), $1.action == \"bad\")[0];
 # a reader that may not build them gets the failure of the callback, not an error for the missing worker (qore#8804)
 printf(\"reader bad: %s\\n\", reader.callFunction(\"read_error\", app, \"bad\"));
@@ -1401,6 +1402,9 @@ try {
     err = ex.err;
 }
 printf(\"bad: %y %y %y %y\\n\", exists bad.output_type, exists bad.get_output_type, exists bad.get_dynamic_options, err);
+# the same registration again, as code that injects it does: its callbacks fail again, and their failure is retained
+DataProviderActionCatalog::registerAction(bad_action);
+printf(\"reader bad again: %s\\n\", reader.callFunction(\"read_error\", app, \"bad\"));
 # an action whose only callback fails: the reader gets the failure of its dynamic options
 DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app, \"action\": \"badopts\",
     \"path\": \"/badopts\", \"display_name\": \"badopts\", \"short_desc\": \"badopts\", \"desc\": \"badopts\",
@@ -1421,6 +1425,7 @@ printf(\"badopts: %y %y\\n\", exists badopts.get_dynamic_options, err);
         assertEq(0, r.rc, r.output);
         assertLines(("registered: [1, 2] True False \"built\" False", "reader: True \"built\" [1, 2]",
             "reader bad: ACTION-OUTPUT-TYPE-ERROR \"BAD-TYPE\"", "bad: False True True \"ACTION-OUTPUT-TYPE-ERROR\"",
+            "reader bad again: ACTION-OUTPUT-TYPE-ERROR \"BAD-TYPE\"",
             "reader badopts: BAD-OPTIONS NOTHING", "badopts: True \"BAD-OPTIONS\""), r.output);
     }
 
