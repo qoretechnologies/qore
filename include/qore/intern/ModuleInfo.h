@@ -1928,6 +1928,15 @@ protected:
     QoreNamespace* const module_ns;
 
     DLLLOCAL virtual void addToProgramImpl(QoreProgram* pgm, ExceptionSink& xsink) const override;
+
+public:
+    //! Returns the module's namespace with static storage duration (QoreModuleInfo::ns), or nullptr if it has none
+    /** The namespace from which the module's classes are copied into each Program: a class found in it has the
+        class ID of the module's class in every Program, and no Program's own declarations change what is found in it
+    */
+    DLLLOCAL const QoreNamespace* getModuleNamespace() const {
+        return module_ns;
+    }
 };
 
 class QoreUserModule : public QoreAbstractModule {

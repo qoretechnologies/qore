@@ -5,7 +5,7 @@ getter handed-out-live:f include/qore/intern/QC_LazySharedValue.h QoreLazyShared
 gate - include/qore/intern/qore_program_private.h qore_program_private::runTimeDefine
 gate - lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::callerAppId
 gate - lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::cancelRestriction
-getter handed-out-live:b+code lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::getLogger async-io-controller-logger
+getter frozen-on-publish+code lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::getLogger async-io-controller-logger
 gate - lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::submit
 gate - lib/CallReferenceNode.cpp qore_bind_sandbox_call_intern
 gate - lib/CallReferenceNode.cpp qore_create_system_thread_call
@@ -22,9 +22,9 @@ entry data-only lib/ModuleManager.cpp QoreModuleManager::mayChangeModulePath
 gate - lib/ModuleManager.cpp inherit_module_sandbox_manager
 gate - lib/ModuleManager.cpp qore_command_issuer_is_sandboxed
 gate - lib/ModuleManager.cpp qore_module_load_gets_own_options
-getter handed-out-live:b+code lib/QC_AsyncIoController.qpp AsyncIoController::getLogger async-io-controller-logger
+getter frozen-on-publish+code lib/QC_AsyncIoController.qpp AsyncIoController::getLogger async-io-controller-logger
 entry data-only lib/QC_AsyncIoController.qpp AsyncIoController::setAutostop async-io-controller-settings
-entry handed-out-live:b+code lib/QC_AsyncIoController.qpp AsyncIoController::setLogger async-io-controller-logger
+entry frozen-on-publish+code lib/QC_AsyncIoController.qpp AsyncIoController::setLogger async-io-controller-logger
 entry data-only lib/QC_AsyncIoController.qpp AsyncIoController::setMaxCallbackWorkers async-io-controller-settings
 entry data-only lib/QC_AsyncIoController.qpp AsyncIoController::setMaxIoThreads async-io-controller-settings
 entry never-handed-out+code lib/QC_AsyncIoController.qpp AsyncIoController::setTimerCallback async-io-timer-callback
@@ -39,7 +39,8 @@ gate - lib/QC_Program.qpp Program::setTempDir
 gate - lib/QC_Socket.qpp Socket::getServerAlias
 gate - lib/QC_Socket.qpp Socket::getServerSocket
 gate - lib/QC_Socket.qpp Socket::setServerOwned
-getter handed-out-live:b+code lib/QoreAsyncIoLogger.cpp qore_get_async_io_logger_object async-io-logger
+getter frozen-on-publish+code lib/QoreAsyncIoLogger.cpp qore_get_async_io_logger_object async-io-logger
+helper - lib/QoreAsyncIoLogger.cpp qore_publish_async_io_logger
 gate - lib/QoreFile.cpp qore_qf_private::callerRestrictedForStandardStreams
 gate - lib/QoreLazyShared.cpp QoreLazySharedBase::QoreLazySharedBase
 getter handed-out-live:f lib/QoreLazyShared.cpp QoreLazySharedMap::get lazy-shared
@@ -92,13 +93,13 @@ entry data-only lib/ql_lib.qpp setuid
 entry data-only lib/ql_lib.qpp srand
 entry data-only lib/ql_misc.qpp add_module_parse_option_mask module-parse-option-mask
 getter handed-out-live:c+code lib/ql_misc.qpp get_app_registry app-registry
-getter handed-out-live:b+code lib/ql_misc.qpp get_async_io_logger async-io-logger
+getter frozen-on-publish+code lib/ql_misc.qpp get_async_io_logger async-io-logger
 getter handed-out-live:c+code lib/ql_misc.qpp get_module_option module-options
 entry data-only lib/ql_misc.qpp load_module_masked module-parse-option-mask
 helper - lib/ql_misc.qpp q_check_module_parse_option_mask_caller
 entry never-handed-out+code lib/ql_misc.qpp remove_signal_handler signal-handlers
 entry handed-out-live:c+code lib/ql_misc.qpp set_app_registry app-registry
-entry handed-out-live:b+code lib/ql_misc.qpp set_async_io_logger async-io-logger
+entry frozen-on-publish+code lib/ql_misc.qpp set_async_io_logger async-io-logger
 entry handed-out-live:c+code lib/ql_misc.qpp set_module_option module-options
 entry data-only lib/ql_misc.qpp set_module_parse_option_mask module-parse-option-mask
 entry never-handed-out+code lib/ql_misc.qpp set_signal_handler signal-handlers
@@ -181,12 +182,13 @@ getter handed-out-live:f+code modules/sshutil/src/sshutil.cpp SshUtilRegistry::g
 entry never-handed-out+code qlib/AftershipDataProvider/AftershipDataProvider.qc AftershipDataProvider::registerChild
 entry never-handed-out+code qlib/AnthropicDataProvider/AnthropicDataProvider.qc AnthropicDataProvider::registerChild
 getter handed-out-live:a qlib/AsyncApiDataProvider/AsyncApiOperationDataProvider.qc AsyncApiOperationDataProvider::getRequestTypeImpl rest-schema-types
-entry handed-out-live:b+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::constructor
+entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::constructor
 gate - qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::copy
-getter handed-out-live:b+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::getLogger
-entry handed-out-live:b+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::isLogger
-entry handed-out-live:b+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::setControllerLogger
-entry handed-out-live:b+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::setLogger
+helper - qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::getControllerLoggerSkipReason
+getter frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::getLogger
+entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::isLogger
+entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::setControllerLogger
+entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::setLogger
 entry handed-out-live:f qlib/AsyncSocketIo/AsyncSocketIoController.qc GlobalAsyncIoControllerHolder::controller global-async-io-controller  # created once at module initialization
 getter handed-out-live:f qlib/AsyncSocketIo/AsyncSocketIoController.qc getGlobalAsyncIoController global-async-io-controller
 entry never-handed-out+code qlib/AwsS3DataProvider/AwsS3DataProvider.qc AwsS3DataProvider::registerChild
@@ -484,8 +486,8 @@ entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetListenerStopWai
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetRunStopEndHook
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetStopInProgressWaitHook
 gate - qlib/HttpServer.qm HttpServer::handleRequest
-entry handed-out-live:b+code qlib/HttpServer.qm HttpServer::restoreControllerLogger AsyncSocketIoController
-entry handed-out-live:b+code qlib/HttpServer.qm HttpServer::setControllerLogger AsyncSocketIoController
+entry frozen-on-publish+code qlib/HttpServer.qm HttpServer::restoreControllerLogger AsyncSocketIoController
+entry frozen-on-publish+code qlib/HttpServer.qm HttpServer::setControllerLogger AsyncSocketIoController
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetAcceptHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetConnectionSubmitHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetConnectionUpdateHook

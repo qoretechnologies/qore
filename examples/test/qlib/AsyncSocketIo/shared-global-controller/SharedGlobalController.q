@@ -204,11 +204,26 @@ printf("the wrapper that the tenant gets: %s\n", tenant.callFunction("own_wrappe
 # trusted code still sets the logger of the process-wide wrapper
 printf("trusted code sets and clears the logger: %s\n", (string sub () {
     try {
-        ctrl.setLogger(tenant_logger);
-        bool set = ctrl.isLogger(tenant_logger);
+        ctrl.setLogger(host_logger);
+        bool set = ctrl.isLogger(host_logger);
         ctrl.setLogger();
-        return sprintf("set: %y, cleared: %y", set, !ctrl.isLogger(tenant_logger));
+        return sprintf("set: %y, cleared: %y", set, !ctrl.isLogger(host_logger));
     } catch (hash<ExceptionInfo> ex) {
         return ex.err;
+    }
+})());
+
+# a logger that the tenant created cannot be published as the process-wide logger, which runs its code for every
+# caller and could not be frozen: trusted code is refused too, and the wrapper and the controller keep their logger
+# (qore#8245)
+printf("trusted code sets the tenant's logger: %s\n", (string sub () {
+    ctrl.setLogger(host_logger);
+    on_exit ctrl.setLogger();
+    try {
+        ctrl.setLogger(tenant_logger);
+        return "set";
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%s, the previous logger is kept: %y, by the controller: %y", ex.err,
+            ctrl.isLogger(host_logger), AsyncIoController::getLogger() == host_logger);
     }
 })());

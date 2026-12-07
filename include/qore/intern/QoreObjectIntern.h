@@ -776,6 +776,14 @@ public:
         Code that a sandbox governs cannot change an object with the bit.
     */
     static constexpr uint8_t WG_REGISTERED_PENDING = 16;
+    //! write_gate: the object is a logger that a setter of a process-wide async I/O logger published, with the classes
+    //! of the logger module, and so froze (qore#8245); set once, never cleared
+    /** A setter that is given the logger again does not publish it again (see qore_publish_async_io_logger()): what
+        the logger reached when it was published stays frozen, as the marks are never cleared, and a logger that a
+        server restores on its cleanup path so cannot fail as busy.  Not a bit of WG_MEMBER_WRITE: member writes do not
+        test it
+    */
+    static constexpr uint8_t WG_LOGGER_PUBLISHED = 32;
     //! write_gate: the bits for which a member write leaves its fast path (see hasMemberWriteGate()); a constant of
     //! the whole process is tested where its members are written (setValueIntern(), the lvalue paths)
     static constexpr uint8_t WG_MEMBER_WRITE = WG_SHARED | WG_WATCHED | WG_REGISTERED | WG_REGISTERED_PENDING;
@@ -785,9 +793,10 @@ public:
     // share the byte: each is a bit of its own, so that setting or clearing one never changes another (the sum of
     // the bits equals their union only if no two of them overlap)
     static_assert(WG_SHARED + WG_WATCHED + WG_PROCESS_CONSTANT + WG_REGISTERED + WG_REGISTERED_PENDING
-        == (WG_SHARED | WG_WATCHED | WG_PROCESS_CONSTANT | WG_REGISTERED | WG_REGISTERED_PENDING),
-        "the write_gate bits must not overlap");
-    static_assert((WG_MEMBER_WRITE & WG_PROCESS_CONSTANT) == 0 && (WG_SHARE_BITS & ~WG_MEMBER_WRITE) == 0,
+        + WG_LOGGER_PUBLISHED == (WG_SHARED | WG_WATCHED | WG_PROCESS_CONSTANT | WG_REGISTERED | WG_REGISTERED_PENDING
+        | WG_LOGGER_PUBLISHED), "the write_gate bits must not overlap");
+    static_assert((WG_MEMBER_WRITE & (WG_PROCESS_CONSTANT | WG_LOGGER_PUBLISHED)) == 0
+        && (WG_SHARE_BITS & ~WG_MEMBER_WRITE) == 0,
         "every share bit takes a member write off its fast path; a process constant is tested where it is written");
 
     QoreObject* obj;
@@ -857,6 +866,17 @@ public:
     //! Returns the WG_SHARED and WG_REGISTERED bits of the object (qore#7882)
     DLLLOCAL uint8_t getShareBits() const {
         return write_gate.load(std::memory_order_acquire) & WG_SHARE_BITS;
+    }
+
+    //! Marks the object as a logger that a setter of a process-wide async I/O logger published; see
+    //! WG_LOGGER_PUBLISHED
+    DLLLOCAL void setLoggerPublished() {
+        write_gate.fetch_or(WG_LOGGER_PUBLISHED, std::memory_order_release);
+    }
+
+    //! Returns true if a setter of a process-wide async I/O logger published the object; see WG_LOGGER_PUBLISHED
+    DLLLOCAL bool isLoggerPublished() const {
+        return write_gate.load(std::memory_order_acquire) & WG_LOGGER_PUBLISHED;
     }
 
     //! Returns true if a process-wide registration accepted the object; see WG_REGISTERED

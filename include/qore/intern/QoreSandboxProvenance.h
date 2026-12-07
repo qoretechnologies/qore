@@ -224,9 +224,11 @@ DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* des
     @param creator with \a governed_creator: the sandboxes that governed the creation of the lazy value (the context
     that its build is detached from), or of its builder, which decide which detached creations are its sandbox's;
     nullptr: a selected detached object refuses the commit (fails closed; see QoreSandboxCreatorMatcher)
+    @param what what the caller does, for the error messages ("cannot <what>: ...")
 */
 DLLLOCAL int qore_freeze_published_objects_intern(const QoreValue value, const qore_classid_t* cids, size_t count,
-        bool trusted_build, bool governed_creator, const QoreSandboxContext* creator, ExceptionSink* xsink);
+        bool trusted_build, bool governed_creator, const QoreSandboxContext* creator, ExceptionSink* xsink,
+        const char* what = "publish a value");
 
 //! The check of a publication that marks nothing (SandboxManager::checkPublication(); qore#6945, qore#6947)
 /** Makes the admission of the calling code and the walk of \a value that a publication of it

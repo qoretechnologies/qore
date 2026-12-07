@@ -1040,14 +1040,30 @@ set_async_io_logger(logger);
     logger, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs cannot set a
     logger that records the provenance of a sandbox (create it in @ref Qore::SandboxManager::callDetached()
     "SandboxManager::callDetached()")
+    @throw SANDBOX-REGISTRATION-ERROR the logger cannot be published: it reaches an object or code that records the
+    provenance of a sandbox (such as an appender that restricted code created), whoever sets it, as it would run the
+    code of that sandbox for every caller and cannot be frozen (see @ref sandbox_published_objects); the logger was
+    not set
+    @throw SANDBOX-REGISTRATION-BUSY the logger could not be frozen, as a lock of an object that it reaches is held by
+    another thread (the publication waits for no lock); the logger was not set: set a logger before other code uses
+    it (a logger written in %Qore that holds its own lock while it logs makes the setter fail so while it logs)
+
+    @note the logger's own configuration is frozen when it is first set (see @ref sandbox_published_objects): the
+    logger and the appenders, layouts and filters of the logger module that it reaches then.  Code that is restricted
+    or acts for restricted code and is given them can log through them, but cannot change, copy, serialize or delete
+    them; other code still configures them.  An object of another class that the logger reaches (such as one that a
+    user appender holds in a member) is registered process-wide (see @ref sandbox_process_wide_registries) but not
+    frozen.  A logger that is replaced stays frozen, and setting it again does not freeze it again: what other code
+    adds to it later is not frozen (see @ref Qore::SandboxManager::freezePublishedObjects()
+    "SandboxManager::freezePublishedObjects()")
 
     @since %Qore 3.0
 */
 nothing set_async_io_logger(*LoggerInterfaceBase logger) [dom=PROCESS;flags=NAMED_ARGS] {
     // the logger is process-wide: refused to restricted code (issue #6743, qore#7745)
-    // the logger is used for every later caller: it must not record the provenance of a sandbox (qore#7745)
-    QoreValue registered(const_cast<QoreObject*>(logger));
-    if (qore_check_process_wide_registration_of("set the async I/O logger", &registered, 1, xsink)) {
+    // the logger is used for every later caller: it must not record the provenance of a sandbox (qore#7745), and it
+    // is frozen before it is set, so that code that it is given to cannot change it (qore#8245)
+    if (qore_publish_async_io_logger("set the async I/O logger", const_cast<QoreObject*>(logger), xsink)) {
         return QoreValue();
     }
     qore_set_async_io_logger(const_cast<QoreObject*>(logger), xsink);

@@ -1,0 +1,382 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires AsyncSocketIo
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+
+%exec-class SandboxAsyncIoLoggerPublicationTest
+
+#! an appender with a layout that writes nothing
+class QuietAppender inherits LoggerAppenderWithLayout {
+    constructor(string name) : LoggerAppenderWithLayout(name, new LoggerLayoutPattern("%m%n")) {
+    }
+
+    private auto serializeImpl(LoggerEvent event) {
+    }
+
+    public processEventImpl(int type, auto params) {
+    }
+}
+
+#! The async I/O loggers are frozen when they are set (qore#8245, step 3b of the registry migration)
+/** set_async_io_logger(), AsyncIoController::setLogger() and AsyncSocketIoController::setLogger() set a logger that
+    every Program of the process uses: the logger, and the appenders, layouts and filters that it reaches, are frozen
+    when it is set, so that restricted code that a host gives the logger can log through it, but cannot change, copy,
+    serialize or delete it or what it reaches.  Trusted code still configures it.  The host's code is trusted; a tenant
+    Program with a restricting manager (no uncontrolled APIs) plays restricted code.
+*/
+class SandboxAsyncIoLoggerPublicationTest inherits QUnit::Test {
+    public {
+        #! the error of a change of a shared object by restricted code
+        const SharedError = "SHARED-OBJECT-ERROR";
+
+        #! the source of the tenant: each function returns "OK" or the error that the action raised
+        const TenantSource = "
+string sub attempt(code c) {
+    try {
+        c();
+        return \"OK\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub log_through(object l) { return attempt(sub () { l.info(\"logged by the tenant\"); }); }
+string sub set_level(object l) { return attempt(sub () { l.setLevel(l.getLevel()); }); }
+string sub copy_it(object l) { return attempt(sub () { l.copy(); }); }
+string sub serialize_it(object l) { return attempt(sub () { Serializable::serialize(l); }); }
+string sub delete_it(object l) { return attempt(sub () { delete l; }); }
+string sub remove_appenders(object l) {
+    return attempt(sub () { foreach object a in (l.getAppenders()) { l.removeAppender(a); } });
+}
+string sub change_layout(object l) {
+    return attempt(sub () { foreach object a in (l.getAppenders()) { a.setLayout(a.getLayout()); } });
+}
+string sub close_appenders(object l) {
+    return attempt(sub () { foreach object a in (l.getAppenders()) { a.close(); } });
+}
+string sub clear_filters(object l) {
+    return attempt(sub () { foreach object a in (l.getAppenders()) { a.removeAllFilters(); } });
+}
+string sub set_process_logger(object l) { return attempt(sub () { set_async_io_logger(l); }); }
+object sub new_appender() { return new LoggerAppenderNull(\"tenant\"); }
+class TenantAppender inherits LoggerAppenderNull {
+    public {
+        list<string> messages = ();
+    }
+    constructor() : LoggerAppenderNull(\"tenant\") {
+        open();
+    }
+    private auto serializeImpl(LoggerEvent event) {
+        return event.getMessage();
+    }
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            messages += params;
+        }
+    }
+}
+object sub new_logger() {
+    Logger l(\"tenant\", LoggerLevel::getLevelDebug());
+    l.addAppender(new TenantAppender());
+    return l;
+}
+list<string> sub messages_of(object l) { return l.getAppenders()[0].messages; }
+";
+    }
+
+    constructor() : QUnit::Test("SandboxAsyncIoLoggerPublication", "1.0", \ARGV) {
+        addTestCase("set_async_io_logger() freezes the logger", \asyncIoLoggerTest());
+        addTestCase("AsyncIoController::setLogger() freezes the logger", \controllerLoggerTest());
+        addTestCase("AsyncSocketIoController::setLogger() freezes the logger", \socketControllerLoggerTest());
+        addTestCase("trusted code configures a frozen logger", \trustedTest());
+        addTestCase("a busy publication leaves the previous logger", \busyTest());
+        addTestCase("restricted code cannot set the logger", \restrictedSetterTest());
+        addTestCase("a busy AsyncSocketIoController::setLogger() keeps both loggers", \socketControllerBusyTest());
+        addTestCase("a server whose logger is busy leaves the other servers' restore intact", \serverBusyTest());
+        addTestCase("a server restores the previous logger while publications are busy", \serverRestoreBusyTest());
+        addTestCase("a logger that was set before is not published again", \republishTest());
+        addTestCase("a logger with an appender of restricted code is refused", \restrictedAppenderTest());
+        addTestCase("objects given a logger of restricted code use it only for themselves", \implicitSkipTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        set_async_io_logger();
+        AsyncIoController::setLogger();
+    }
+
+    asyncIoLoggerTest() {
+        Logger logger = newLogger("process");
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        assertFrozen(logger, "set_async_io_logger()");
+    }
+
+    controllerLoggerTest() {
+        Logger logger = newLogger("controller");
+        AsyncIoController::setLogger(logger);
+        on_exit AsyncIoController::setLogger();
+        assertFrozen(logger, "AsyncIoController::setLogger()");
+    }
+
+    socketControllerLoggerTest() {
+        Logger logger = newLogger("socket controller");
+        AsyncSocketIoController ctrl();
+        on_exit ctrl.stop();
+        ctrl.setLogger(logger);
+        on_exit AsyncIoController::setLogger();
+        assertFrozen(logger, "AsyncSocketIoController::setLogger()");
+    }
+
+    trustedTest() {
+        Logger logger = newLogger("trusted");
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        assertTrue(SandboxManager::isSharedObject(logger));
+        # the host still configures the logger and what it reaches
+        logger.setLevel(LoggerLevel::getLevelDebug());
+        assertEq(LoggerLevel::DEBUG, logger.getLevel().getValue());
+        LoggerAppenderNull other("other");
+        logger.addAppender(other);
+        assertEq(2, logger.getAppenders().size());
+        logger.removeAppender(other);
+        assertEq(1, logger.getAppenders().size());
+        logger.debug("logged by the host");
+        assertEq(logger, get_async_io_logger());
+    }
+
+    busyTest() {
+        if (!debugBuild()) {
+            testSkip("needs a debug build");
+        }
+        Logger previous = newLogger("previous");
+        set_async_io_logger(previous);
+        on_exit set_async_io_logger();
+        Logger logger = newLogger("busy");
+        call_function("dbg_publication_busy_next", 1);
+        assertThrows("SANDBOX-REGISTRATION-BUSY", \set_async_io_logger(), (logger,));
+        # the logger was not set, nor frozen; the previous one stays
+        assertEq(previous, get_async_io_logger());
+        assertFalse(SandboxManager::isSharedObject(logger));
+
+        AsyncIoController::setLogger(previous);
+        on_exit AsyncIoController::setLogger();
+        call_function("dbg_publication_busy_next", 1);
+        assertThrows("SANDBOX-REGISTRATION-BUSY", \AsyncIoController::setLogger(), (logger,));
+        assertEq(previous, AsyncIoController::getLogger());
+        assertFalse(SandboxManager::isSharedObject(logger));
+    }
+
+    restrictedSetterTest() {
+        Program p = tenant();
+        Logger logger = newLogger("tenant setter");
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("set_process_logger", logger));
+        assertFalse(SandboxManager::isSharedObject(logger));
+        assertNothing(get_async_io_logger());
+    }
+
+    socketControllerBusyTest() {
+        if (!debugBuild()) {
+            testSkip("needs a debug build");
+        }
+        Logger previous = newLogger("socket previous");
+        AsyncSocketIoController ctrl();
+        on_exit ctrl.stop();
+        ctrl.setLogger(previous);
+        on_exit AsyncIoController::setLogger();
+        Logger logger = newLogger("socket busy");
+        call_function("dbg_publication_busy_next", 1);
+        assertThrows("SANDBOX-REGISTRATION-BUSY", sub () { ctrl.setLogger(logger); });
+        # neither the object nor the global controller took the logger (R1)
+        assertTrue(ctrl.isLogger(previous));
+        assertFalse(ctrl.isLogger(logger));
+        assertEq(previous, AsyncIoController::getLogger());
+        assertFalse(SandboxManager::isSharedObject(logger));
+    }
+
+    serverBusyTest() {
+        if (!debugBuild()) {
+            testSkip("needs a debug build");
+        }
+        Logger previous = newLogger("server previous");
+        AsyncIoController::setLogger(previous);
+        on_exit AsyncIoController::setLogger();
+        Logger running_logger = newLogger("running server");
+        HttpServer running(<HttpServerOptionInfo>{"logger": running_logger});
+        on_exit running.stop();
+        assertEq(running_logger, AsyncIoController::getLogger());
+        Logger busy = newLogger("busy server");
+        call_function("dbg_publication_busy_next", 1);
+        assertThrows("SANDBOX-REGISTRATION-BUSY", sub () {
+            HttpServer failed(<HttpServerOptionInfo>{"logger": busy});
+        });
+        assertEq(running_logger, AsyncIoController::getLogger());
+        assertFalse(SandboxManager::isSharedObject(busy));
+        # the server that could not set its logger left no entry: the running server restores the previous logger
+        running.stop();
+        assertEq(previous, AsyncIoController::getLogger());
+    }
+
+    serverRestoreBusyTest() {
+        if (!debugBuild()) {
+            testSkip("needs a debug build");
+        }
+        Logger previous = newLogger("restored");
+        AsyncIoController::setLogger(previous);
+        on_exit AsyncIoController::setLogger();
+        Logger server_logger = newLogger("restoring server");
+        HttpServer server(<HttpServerOptionInfo>{"logger": server_logger});
+        on_exit server.stop();
+        assertEq(server_logger, AsyncIoController::getLogger());
+        on_exit call_function("dbg_publication_busy_next", 0);
+        # the next publication of the thread fails as busy: the restore on the server's cleanup path does not publish
+        # the previous logger again (R3)
+        call_function("dbg_publication_busy_next", 1);
+        server.stop();
+        assertEq(previous, AsyncIoController::getLogger());
+        assertTrue(SandboxManager::isSharedObject(previous));
+    }
+
+    republishTest() {
+        if (!debugBuild()) {
+            testSkip("needs a debug build");
+        }
+        Logger logger = newLogger("republished");
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        on_exit AsyncIoController::setLogger();
+        on_exit call_function("dbg_publication_busy_next", 0);
+        call_function("dbg_publication_busy_next", 1);
+        # set again with either setter: not published again, so it cannot fail as busy
+        set_async_io_logger(logger);
+        AsyncIoController::setLogger(logger);
+        assertEq(logger, get_async_io_logger());
+        assertEq(logger, AsyncIoController::getLogger());
+        # the hook is still armed for the next publication: a logger not set before
+        Logger other = newLogger("not published");
+        assertThrows("SANDBOX-REGISTRATION-BUSY", \set_async_io_logger(), (other,));
+        assertEq(logger, get_async_io_logger());
+        assertFrozen(logger, "logger set again");
+    }
+
+    restrictedAppenderTest() {
+        Program p = tenant();
+        object app = p.callFunction("new_appender");
+        Logger logger = newLogger("tenant appender");
+        logger.addAppender(app);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \set_async_io_logger(), (logger,));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \AsyncIoController::setLogger(), (logger,));
+        assertNothing(get_async_io_logger());
+        assertNothing(AsyncIoController::getLogger());
+        # the refused publications marked nothing: the graph is checked before any mark (R4)
+        assertFalse(SandboxManager::isSharedObject(logger));
+        assertFalse(SandboxManager::isRegisteredObject(logger));
+        foreach object a in (logger.getAppenders()) {
+            assertFalse(SandboxManager::isSharedObject(a), "appender " + a.getName());
+            assertFalse(SandboxManager::isRegisteredObject(a), "appender " + a.getName());
+            if (a instanceof LoggerAppenderWithLayout) {
+                assertFalse(SandboxManager::isSharedObject(cast<LoggerAppenderWithLayout>(a).getLayout()),
+                    "layout of " + a.getName());
+            }
+        }
+        # once the tenant's appender is removed, the logger is published
+        logger.removeAppender(app);
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        assertFrozen(logger, "logger without the tenant's appender");
+    }
+
+    implicitSkipTest() {
+        Program p = tenant();
+        object tenant_logger = p.callFunction("new_logger");
+        Logger previous = newLogger("implicit previous");
+        AsyncIoController::setLogger(previous);
+        on_exit AsyncIoController::setLogger();
+        string reason = AsyncSocketIoController::getControllerLoggerSkipReason(tenant_logger);
+        assertRegex("sandbox", reason);
+
+        # the object is created, uses the logger for itself, and logs why it is not set on the controller
+        AsyncSocketIoController ctrl(tenant_logger);
+        on_exit ctrl.stop();
+        assertTrue(ctrl.isLogger(tenant_logger));
+        assertEq(previous, AsyncIoController::getLogger());
+        list<string> messages = p.callFunction("messages_of", tenant_logger);
+        assertEq(1, (map $1, messages, $1.find("not set on the global async I/O controller") >= 0).size());
+        assertTrue((map $1, messages, $1.find(reason) >= 0).size() > 0);
+
+        # the server is created and logs through the logger; the controller keeps its logger
+        HttpServer server(<HttpServerOptionInfo>{"logger": tenant_logger});
+        on_exit server.stop();
+        assertEq(previous, AsyncIoController::getLogger());
+        messages = p.callFunction("messages_of", tenant_logger);
+        assertEq(2, (map $1, messages, $1.find("not set on the global async I/O controller") >= 0).size());
+        server.stop();
+        assertEq(previous, AsyncIoController::getLogger());
+
+        # the checks marked nothing on the tenant's logger (R4)
+        assertFalse(SandboxManager::isSharedObject(tenant_logger));
+        assertFalse(SandboxManager::isRegisteredObject(tenant_logger));
+        foreach object a in (tenant_logger.getAppenders()) {
+            assertFalse(SandboxManager::isSharedObject(a));
+            assertFalse(SandboxManager::isRegisteredObject(a));
+        }
+    }
+
+    #! asserts that restricted code can log through \a logger but cannot change it or what it reaches
+    private assertFrozen(Logger logger, string what) {
+        Program p = tenant();
+        assertEq("OK", p.callFunction("log_through", logger), what + ": log");
+        foreach string action in (("set_level", "copy_it", "serialize_it", "delete_it", "remove_appenders",
+                "change_layout", "close_appenders", "clear_filters")) {
+            assertEq(SharedError, p.callFunction(action, logger), what + ": " + action);
+        }
+        # nothing changed
+        assertEq(1, logger.getAppenders().size(), what + ": appenders");
+        assertEq(1, logger.getAppenders()[0].getFilters().size(), what + ": filters");
+        # the logger and what it reaches are shared
+        assertTrue(SandboxManager::isSharedObject(logger), what + ": logger");
+        foreach object a in (logger.getAppenders()) {
+            assertTrue(SandboxManager::isSharedObject(a), what + ": appender " + a.getName());
+            assertTrue(SandboxManager::isSharedObject(a.getLayout()), what + ": layout");
+            foreach object f in (a.getFilters()) {
+                assertTrue(SandboxManager::isSharedObject(f), what + ": filter");
+            }
+        }
+    }
+
+    #! returns a new logger of the host with an appender, a layout and a filter
+    private static Logger newLogger(string name) {
+        Logger logger(name, LoggerLevel::getLevelInfo());
+        QuietAppender app(name);
+        app.addFilter(new LoggerFilterLevel(LoggerLevel::ALL, LoggerLevel::OFF));
+        logger.addAppender(app);
+        return logger;
+    }
+
+    #! returns a tenant Program with a restricting manager
+    private static Program tenant() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        # the tenant creates objects of the Logger module's classes
+        p.loadModule("Logger");
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! returns True if the library is a debug build, which has the debug functions of the test
+    private static bool debugBuild() {
+        return Option::HAVE_LIBRARY_DEBUGGING;
+    }
+}

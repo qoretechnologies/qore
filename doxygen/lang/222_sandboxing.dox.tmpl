@@ -1127,7 +1127,8 @@ authenticate();
     - exit hooks: @ref Qore::register_exit_hook() "register_exit_hook()", which raises \c EXIT-HOOK-ERROR
     - the async I/O loggers and callbacks: @ref Qore::set_async_io_logger() "set_async_io_logger()",
       @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()" and
-      @ref Qore::AsyncIoController::setTimerCallback() "AsyncIoController::setTimerCallback()"
+      @ref Qore::AsyncIoController::setTimerCallback() "AsyncIoController::setTimerCallback()"; the loggers are
+      published, which freezes their configuration (see @ref sandbox_published_objects)
     - the settings of the process-wide async I/O controller, which apply to the operations of every caller:
       @ref Qore::AsyncIoController::setAutostop() "AsyncIoController::setAutostop()",
       @ref Qore::AsyncIoController::setMaxCallbackWorkers() "AsyncIoController::setMaxCallbackWorkers()" and
@@ -1856,6 +1857,25 @@ authenticate();
     "LazySharedValue::setPublicationClasses()": the process-shared commit of its value is then a publication (see
     @ref sandbox_lazy_shared_values).  C++ code uses \c qore_freeze_published_objects()
     (<tt>qore/QoreSharedObject.h</tt>, \c QORE_HAVE_FREEZE_PUBLISHED_OBJECTS).
+
+    The setters of the process-wide async I/O loggers (@ref Qore::set_async_io_logger() "set_async_io_logger()" and
+    @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()", which
+    \c AsyncSocketIo::AsyncSocketIoController and \c HttpServer call) publish the logger that they are given, with the
+    classes \c LoggerInterfaceBase and the \c Logger module's \c LoggerAppender, \c LoggerLayout and
+    \c LoggerFilter, before they set it: the logger's own configuration is frozen, so that restricted code that is
+    given the logger (or reaches it) logs through it, but cannot change its level, appenders, layouts or filters, nor
+    copy, serialize or delete them.  The module's classes are found in the module's own namespace, which the
+    declarations of a %Program cannot shadow.  An object of another class that the logger reaches (such as an object
+    that a user appender holds in a member) is registered, not frozen.  A logger that reaches an object or code that
+    records the provenance of a sandbox (an appender that restricted code created, for example) cannot be published,
+    whoever sets it: the setters refuse it with \c SANDBOX-REGISTRATION-ERROR, and the objects that set their logger
+    on the controller as well (\c AsyncSocketIo::AsyncSocketIoController and \c HttpServer) use it only for
+    themselves, as for a logger that the calling code may not register.  A logger is published only the first time that
+    it is set: a logger that is set again (a server that restores the logger that it replaced when it stops) is not
+    published again, so what other code attached to it since is not frozen.  As for any publication, a lock of an
+    object that the logger reaches that another thread holds refuses the setter with
+    \c SANDBOX-REGISTRATION-BUSY, and the previous logger stays set: set a logger before other code uses it (a logger
+    written in %Qore that holds its own lock while it logs makes the setter fail so while it logs).
 
     @since %Qore 3.0
 
