@@ -990,7 +990,6 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
             \FileLocationHandler::getTextFileFromLocation(), "");
     }
 
-    #! Runs the given call and returns the exception it raises
     #! The options of a location cannot set another TLS verification than that of an ftps connection (qore#8744)
     fixedOptionTest() {
         # the spellings of another setting than the connection's, which is the default when it has none
@@ -1022,6 +1021,41 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
             assertRegex("connect", ex.err + ": " + ex.desc, loc);
         }
 
+        # options given as a hash: another value, also no value where the connection has one, is refused; no value
+        # where the connection has none is its own setting
+        string fixed_err = "^location \"conn://ftps-verify/f.txt\": connection \"ftps-verify\" sets the "
+            "\"ssl_verify_cert\" option of its locations";
+        foreach hash<auto> opts in ({"ssl_verify_cert": False}, {"ssl_verify_cert": NOTHING}) {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                ("conn://ftps-verify/f.txt", opts));
+            assertEq("LOCATION-ERROR", ex.err, sprintf("%y: %s", opts, ex.desc));
+            assertRegex(fixed_err, ex.desc, sprintf("%y", opts));
+        }
+        {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                ("conn://ftps-verify/f.txt", {"ssl_verify_cert": True}));
+            assertEq(-1, ex.desc.find("ssl_verify_cert"), "hash True: " + ex.err + ": " + ex.desc);
+            ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                ("conn://ftps-default/f.txt", {"ssl_verify_cert": NOTHING}));
+            assertEq(-1, ex.desc.find("ssl_verify_cert"), "default with no value: " + ex.err + ": " + ex.desc);
+        }
+
+        # the write path
+        {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::writeFileToLocation(),
+                ("conn://ftps-verify/f.txt{ssl_verify_cert=false}", "data"));
+            assertEq("LOCATION-ERROR", ex.err, "write: " + ex.desc);
+            assertRegex(fixed_err, ex.desc, "write");
+        }
+
+        # a poller: the location is refused when the poller is created, before any I/O
+        {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourcePollerForLocation(),
+                ("conn://ftps-verify/f.txt{ssl_verify_cert=false}",));
+            assertEq("LOCATION-ERROR", ex.err, "resource poller: " + ex.desc);
+            assertRegex(fixed_err, ex.desc, "resource poller");
+        }
+
         # a value that is not a boolean is refused as such
         hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(),
             ("conn://ftps-verify/f.txt{ssl_verify_cert=verify}",));
@@ -1030,6 +1064,7 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
             ex.desc);
     }
 
+    #! Runs the given call and returns the exception it raises
     private hash<ExceptionInfo> getError(code call, *softlist<auto> args) {
         try {
             call_function_args(call, args);
