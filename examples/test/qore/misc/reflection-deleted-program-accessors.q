@@ -13,12 +13,26 @@ public namespace N {
     public const C = 1;
     public class K {
         public const KC = 2;
-        public { int m; }
+        public {
+            int m = 1;
+            static int sm = 3;
+        }
         int meth() { return 1; }
     }
     public namespace M {}
     public enum E { A = 1 }
+    # a class without objects: its members are freed with the Program
+    public class K2 {
+        public {
+            int n = 1;
+        }
+    }
     public hashdecl H { int a; }
+}
+
+# returns a closure of this Program, which reads a value with a reflection object while the thread is in the Program
+public code sub get_reader() {
+    return auto sub (object r) { return r.getValue(); };
 }
 ";
 
@@ -41,6 +55,13 @@ Enum e = Enum::forName(p, "N::E");
 Enum e2 = Enum::forName(p, "N::E");
 Enum oe = Enum::forName(other, "OE");
 TypedHash th = TypedHash::forName(p, "N::H");
+StaticMember ksm = k.getStaticMember("sm");
+NormalMember knm = k.getNormalMember("m");
+NormalMember knm2 = Class::forName(p, "N::K2").getNormalMember("n");
+object ko = k.newObject();
+code reader = p.callFunction("get_reader");
+# the global variable's value, which GlobalVar::getValue() returns
+p.setGlobalVarValue("N::g", 5);
 
 #! the cases: each one calls an accessor that uses a namespace, class or symbol of the reflection object's Program
 /** Only the accessor is called: an exception after the Program is deleted comes from it, not from a method of what
@@ -68,6 +89,19 @@ hash<string, code> cases = {
     # the enum of the Program that lives on, compared with the enum of the deleted Program, both ways
     "Enum::isEqual() with another Program's enum": auto sub () { return e.isEqual(oe); },
     "Enum::isEqual() of another Program's enum": auto sub () { return oe.isEqual(e); },
+    # the value accessors hold the Program before their checks, which decide in the calling code's context, and then
+    # enter it (issue #8856)
+    "GlobalVar::getValue()": auto sub () { return gv.getValue(); },
+    "GlobalVar::setValue()": auto sub () { return gv.setValue(6); },
+    "Constant::getValue()": auto sub () { return c.getValue(); },
+    "StaticMember::getValue()": auto sub () { return ksm.getValue(); },
+    "StaticMember::setValue()": auto sub () { return ksm.setValue(4); },
+    "NormalMember::getValue()": auto sub () { return knm.getValue(ko); },
+    "NormalMember::setValue()": auto sub () { return knm.setValue(ko, 2); },
+    # the member of a class without objects, with an object of another class
+    "NormalMember::getValue() of a class without objects": auto sub () { return knm2.getValue(ko); },
+    # a value read while the thread is in the Program already, by its own code
+    "GlobalVar::getValue() in the Program": auto sub () { return reader(gv); },
 };
 
 #! runs the cases: before the deletion, the name of what each accessor returns is printed; after it, only whether it
@@ -91,4 +125,63 @@ run_cases(False);
 # its namespaces, classes and symbols are freed with it; the accessors raise PROGRAM-ERROR (issue #8836)
 delete p;
 run_cases(True);
+
+# the Program that the thread deletes while a value accessor holds it, and a static member of it
+our *Program tp;
+our *StaticMember hw;
+# the events of delete_during_hold(), in their order
+our list<string> events = ();
+
+#! records the value of Holder::w, or the exception that reading it raises
+sub record_w(string when) {
+    try {
+        events += sprintf("%s: Holder::w = %y", when, hw.getValue());
+    } catch (hash<ExceptionInfo> ex) {
+        events += sprintf("%s: Holder::w: %s", when, ex.err);
+    }
+}
+
+#! the thread deletes the Program while StaticMember::setValue() holds it: the old value's destructor deletes it,
+#! while the thread is in the Program, so the Program's data stays valid until the thread leaves it and releases it;
+#! the deletion is completed then, before setValue() returns
+sub delete_during_hold() {
+    tp = new Program(PO_NEW_STYLE);
+    tp.parse("
+public class Holder {
+    public {
+        static auto v;
+        static int w = 7;
+    }
+}
+# its destructor, which runs when Holder::v is set, calls the code that deletes the Program
+public class Victim {
+    public {
+        static *code del;
+    }
+    destructor() {
+        Victim::del();
+    }
+}
+public sub init(code del) {
+    Victim::del = del;
+    Holder::v = new Victim();
+}
+", "tp");
+    tp.callFunction("init", sub () {
+            delete tp;
+            record_w("deleted in the destructor");
+        });
+    Class holder = Class::forName(tp, "Holder");
+    StaticMember hv = holder.getStaticMember("v");
+    hw = holder.getStaticMember("w");
+    try {
+        hv.setValue(1);
+        events += "setValue() returned";
+    } catch (hash<ExceptionInfo> ex) {
+        events += sprintf("setValue(): %s: %s", ex.err, ex.desc);
+    }
+    record_w("after setValue()");
+    map printf("delete during hold: %s\n", $1), events;
+}
+delete_during_hold();
 printf("done\n");

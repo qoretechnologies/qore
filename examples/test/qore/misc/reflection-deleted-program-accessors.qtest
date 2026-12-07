@@ -22,6 +22,12 @@
     UNKNOWN-* errors from freed data.  Each accessor now enters the Program first and raises
     PROGRAM-ERROR, as the other accessors of the reflection objects do.
 
+    The value accessors of global variables, constants and members (issue #8856) make checks that decide in the
+    calling code's context before they enter the Program, and those checks read its declarations: they hold the
+    Program without entering it first (QoreExternalProgramHold), and StaticMember::getValue() no longer crashes.  A
+    hold taken while the thread is in the Program, and a deletion of the Program by the thread while it holds the
+    Program, whose teardown's exception the accessor raises, are checked as well.
+
     The driver (reflection-deleted-program-accessors.q) runs each case while the Program exists and after it is
     deleted, in a child process (a crash ends its output early); it runs in every execution mode and as a qcc
     executable.
@@ -50,6 +56,24 @@ class ReflectionDeletedProgramAccessorsTest inherits QUnit::Test {
             ("Enum::isEqual()", "True"),
             ("Enum::isEqual() with another Program's enum", "False"),
             ("Enum::isEqual() of another Program's enum", "False"),
+            ("GlobalVar::getValue()", "5"),
+            ("GlobalVar::setValue()", "null"),
+            ("Constant::getValue()", "1"),
+            ("StaticMember::getValue()", "3"),
+            ("StaticMember::setValue()", "null"),
+            ("NormalMember::getValue()", "1"),
+            ("NormalMember::setValue()", "null"),
+            ("NormalMember::getValue() of a class without objects", "MEMBER-ERROR (object is of class 'K' which is "
+                "not compatible with member 'n' of class 'K2')"),
+            ("GlobalVar::getValue() in the Program", "6"),
+        );
+
+        #! the events of the deletion of a Program by the thread while StaticMember::setValue() holds it: the Program's
+        #! data stays valid until the thread releases the Program, and the deletion is completed then
+        const DeleteDuringHold = (
+            "deleted in the destructor: Holder::w = 7",
+            "setValue() returned",
+            "after setValue(): Holder::w: PROGRAM-ERROR",
         );
     }
 
@@ -100,7 +124,7 @@ class ReflectionDeletedProgramAccessorsTest inherits QUnit::Test {
     }
 
     #! returns the output of the driver: each case succeeds before the Program is deleted and raises PROGRAM-ERROR
-    #! after it
+    #! after it; then the events of the deletion during a hold
     private static string getExpected() {
         string rv;
         foreach list<string> c in (Before) {
@@ -108,6 +132,9 @@ class ReflectionDeletedProgramAccessorsTest inherits QUnit::Test {
         }
         foreach list<string> c in (Before) {
             rv += sprintf("after %s: PROGRAM-ERROR\n", c[0]);
+        }
+        foreach string event in (DeleteDuringHold) {
+            rv += sprintf("delete during hold: %s\n", event);
         }
         return rv + "done\n";
     }

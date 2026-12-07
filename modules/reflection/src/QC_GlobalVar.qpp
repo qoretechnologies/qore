@@ -313,6 +313,12 @@ auto GlobalVar::getValue() [flags=RET_VALUE_ONLY] {
     if (reflection_check_program_access(caller, v->pgm, "read or write the values of", xsink)) {
         return QoreValue();
     }
+    // hold the Program without entering it: the checks below read its declarations, which it frees when it is
+    // deleted, and decide as the calling code, in its context (qore#8856)
+    QoreExternalProgramHold hold(xsink, v->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
     // a variable that a user module does not export cannot be used by a caller its export boundary applies to
     if (caller.checkModuleExport(caller.canSeeDeclaration(v->pgm, v->ns, reflection_exported(v->var)),
             "global variable", v->var->getName(), xsink)) {
@@ -355,6 +361,12 @@ nothing GlobalVar::setValue(auto val) {
     // the calling code's privileges apply (see @ref reflection_caller_privilege)
     QoreReflectionCaller caller;
     if (reflection_check_program_access(caller, v->pgm, "read or write the values of", xsink)) {
+        return QoreValue();
+    }
+    // hold the Program without entering it: the checks below read its declarations, which it frees when it is
+    // deleted, and decide as the calling code, in its context (qore#8856)
+    QoreExternalProgramHold hold(xsink, v->pgm);
+    if (*xsink) {
         return QoreValue();
     }
     // a variable that a user module does not export cannot be used by a caller its export boundary applies to
