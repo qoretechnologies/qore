@@ -343,6 +343,7 @@ const TypedHashDecl* hashdeclStatInfo,
 
 const QoreEnumDecl* enumHTTP2Mode;
 const QoreEnumDecl* enumHTTP3Mode;
+const QoreEnumDecl* enumTlsVerifyMode;
 const QoreEnumDecl* enumExecMode;
 const QoreEnumDecl* enumDateUnit;
 
@@ -350,6 +351,7 @@ DLLLOCAL void init_context_functions(QoreNamespace& ns);
 DLLLOCAL void init_RangeIterator_functions(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_HTTP2Mode(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_HTTP3Mode(QoreNamespace& ns);
+DLLLOCAL QoreEnumDecl* init_enum_TlsVerifyMode(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_ExecMode(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_DateUnit(QoreNamespace& ns);
 
@@ -2384,6 +2386,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
 
     enumHTTP2Mode = init_enum_HTTP2Mode(qns);
     enumHTTP3Mode = init_enum_HTTP3Mode(qns);
+    enumTlsVerifyMode = init_enum_TlsVerifyMode(qns);
     enumExecMode = init_enum_ExecMode(qns);
     enumDateUnit = init_enum_DateUnit(qns);
 

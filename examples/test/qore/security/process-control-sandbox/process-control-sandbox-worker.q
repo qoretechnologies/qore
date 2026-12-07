@@ -46,6 +46,8 @@ const Calls = {
     "qore_set_library_options": "qore_set_library_options(0)",
     "set_global_http2_mode": "set_global_http2_mode(\"auto\")",
     "set_global_http2_mode_enum": "set_global_http2_mode(HTTP2Mode::Auto)",
+    # the default mode: a call that is allowed changes nothing (qore#8721)
+    "set_global_tls_verify_mode": "set_global_tls_verify_mode(TlsVerifyMode::Strict)",
     "srand": "srand(1)",
 };
 
@@ -76,6 +78,7 @@ const HostCalls = {
     "qore_set_library_options": int sub (int pid) { return qore_set_library_options(0); },
     "set_global_http2_mode": sub (int pid) { set_global_http2_mode("auto"); },
     "set_global_http2_mode_enum": sub (int pid) { set_global_http2_mode(HTTP2Mode::Auto); },
+    "set_global_tls_verify_mode": sub (int pid) { set_global_tls_verify_mode(TlsVerifyMode::Strict); },
     "srand": sub (int pid) { srand(1); },
 };
 

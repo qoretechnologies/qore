@@ -81,10 +81,12 @@ class FileLocationHandlerFtpPollOperation inherits Qore::AbstractPollOperation<a
     #! Creates the operation; performs no I/O
     /** @param scheme the scheme being used ("ftp" or "ftps")
         @param location the location string without the scheme
+        @param ssl_verify_cert the TLS verification setting; @ref nothing: the process-wide TLS verification mode
+        applies
 
         @throw LOCATION-ERROR the location does not name a file
     */
-    constructor(string scheme, string location) {
+    constructor(string scheme, string location, *bool ssl_verify_cert) {
         url = scheme + "://" + location;
         hash<UrlInfo> url_info = parse_url(url);
         if (url_info.path.val()) {
@@ -97,8 +99,9 @@ class FileLocationHandlerFtpPollOperation inherits Qore::AbstractPollOperation<a
         bool secure = scheme == "ftps";
         # NOTE: positional arguments are required here; the named form fails with
         # NAMED-CALL-NOT-SUPPORTED, as the signature is not resolved at parse time
+        # without ssl_verify_cert, the process-wide TLS verification mode applies (qore#8721)
         op = new FtpClientIo::FtpClientPollOperation(url_info.host, url_info.port ?? DefaultFtpPort, secure,
-            secure, url_info.username, url_info.password);
+            secure, url_info.username, url_info.password, NOTHING, ssl_verify_cert);
     }
 
     #! Returns the goal of the operation
@@ -187,6 +190,11 @@ class FileLocationHandlerFtp inherits AbstractFileLocationHandler {
                 "type": "string",
                 "desc": "the encoding of the file's data (read / write)",
             },
+            "ssl_verify_cert": <FileHandlerOptionInfo>{
+                "type": "bool",
+                "desc": "the server's certificate will only be accepted if it's verified; if not set, the "
+                    "process-wide TLS verification mode applies (ftps:// locations; since FileLocationHandler 3.0)",
+            },
         };
 
         #! Valid FTP location read options
@@ -246,7 +254,7 @@ class FileLocationHandlerFtp inherits AbstractFileLocationHandler {
     */
     private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
             *hash<auto> opts) {
-        return new FileLocationHandlerFtpPollOperation(scheme, location);
+        return new FileLocationHandlerFtpPollOperation(scheme, location, opts.ssl_verify_cert);
     }
 
     #! Returns a stream reader for the file's data at the given location
@@ -368,6 +376,10 @@ class FileLocationHandlerFtp inherits AbstractFileLocationHandler {
             throw "LOCATION-ERROR", sprintf("FTP location %y missing file path", get_masked_url(location));
         }
         FtpClient f(url: location);
+        # without ssl_verify_cert, the process-wide TLS verification mode applies (qore#8721)
+        if (exists opts.ssl_verify_cert) {
+            f.setSslVerifyCert(opts.ssl_verify_cert.toBool());
+        }
         f.connect();
         string dir = dirname(url_info.path);
         if (dir) {

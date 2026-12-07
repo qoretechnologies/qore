@@ -128,6 +128,7 @@ class QuicE2ETest inherits QUnit::Test {
         # Client poll op
         Socket client_sock();
         client_sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        client_sock.setSslVerifyMode(SSL_VERIFY_NONE);
 
         int server_port = getSocketPort(server_sock);
         AbstractPollOperation client_op = client_sock.startPollQuicConnect("127.0.0.1", server_port);
@@ -155,6 +156,8 @@ class QuicE2ETest inherits QUnit::Test {
 
         Socket client_sock();
         client_sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+
+        client_sock.setSslVerifyMode(SSL_VERIFY_NONE);
 
         AbstractPollOperation client_op = client_sock.startPollQuicConnect("127.0.0.1", server_port);
         # The client starts in initializing until continuePoll() resolves the
@@ -185,6 +188,7 @@ class QuicE2ETest inherits QUnit::Test {
         # Create client socket (UDP) — needs to be bound for recvfrom
         Socket client_sock();
         client_sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        client_sock.setSslVerifyMode(SSL_VERIFY_NONE);
 
         # Start poll operations
         AbstractPollOperation server_op = server_sock.startPollQuicAccept();

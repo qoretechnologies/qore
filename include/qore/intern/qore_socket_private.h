@@ -2693,6 +2693,19 @@ struct qore_socket_private : public QoreReferenceCounter {
     int in_op = -1,
         ssl_verify_mode = SSL_VERIFY_NONE;
 
+    //! True if the verification mode was set explicitly with setSslVerifyMode()
+    /** A client connection of a socket that does not set the mode follows the process-wide TLS verification mode
+        (qore_global_tls_verify_mode, qore#8721); see getClientSslVerifyMode()
+    */
+    bool ssl_verify_mode_set = false;
+
+    //! The host name that the certificate of the peer of a client connection is verified for, if not the target host
+    /** Set by a client whose connection goes to an address other than the host that it verifies, such as the data
+        connections of an FTP client, which are verified for the host of the control connection; empty = the target
+        host of the connection (client_target)
+    */
+    std::string ssl_verify_host;
+
     //! Configured TCP_USER_TIMEOUT (ms); 0 = unset, applied at connect.
     /** Set via QoreSocket::setUserTimeout.  Re-applied at every successful
         TCP connect by applyTcpUserTimeout() so it survives disconnect/
@@ -6586,19 +6599,73 @@ public:
 
     DLLLOCAL int setSslVerifyMode(int mode, ExceptionSink* xsink = nullptr) {
         //printd(5, "qore_socket_private::setSslVerifyMode() this: %p mode: %d\n", this, mode);
+        if (mode == QORE_SSL_VERIFY_MODE_UNSET) {
+            // the socket follows the process-wide mode again in the connections that it sets up afterwards
+            ssl_verify_mode = SSL_VERIFY_NONE;
+            ssl_verify_mode_set = false;
+            return 0;
+        }
         ssl_verify_mode = mode;
+        ssl_verify_mode_set = true;
         if (SslRef s = getSsl()) {
             return s->applyVerifyMode(xsink, "setSslVerifyMode", ssl_verify_mode, ssl_accept_all_certs,
-                client_target);
+                getClientVerifyHost());
         }
         return 0;
+    }
+
+    //! Returns the verification mode set on the socket, or QORE_SSL_VERIFY_MODE_UNSET if none is set
+    DLLLOCAL int getSslVerifyModeSetting() const {
+        return ssl_verify_mode_set ? ssl_verify_mode : QORE_SSL_VERIFY_MODE_UNSET;
+    }
+
+    //! Copies the verification settings of another socket, keeping a mode that is not set unset
+    DLLLOCAL void copySslVerifySettings(const qore_socket_private& src) {
+        setSslVerifyMode(src.getSslVerifyModeSetting());
+        acceptAllCertificates(src.ssl_accept_all_certs);
+        ssl_verify_host = src.ssl_verify_host;
+    }
+
+    //! Sets the TLS verification settings of a client socket that is not yet in use (qore#8721)
+    /** @param mode the verification mode, or QORE_SSL_VERIFY_MODE_UNSET to follow the process-wide mode
+        @param verify_host the host name that the certificate of the peer is verified for, or nullptr for the target
+        host of the connection
+    */
+    DLLLOCAL void setClientSslVerify(int mode, const char* verify_host) {
+        setSslVerifyMode(mode);
+        ssl_verify_host = verify_host ? verify_host : "";
+    }
+
+    //! Returns the host name that the certificate of the peer of a client connection is verified for
+    DLLLOCAL const std::string& getClientVerifyHost() const {
+        return ssl_verify_host.empty() ? client_target : ssl_verify_host;
+    }
+
+    //! Returns the verification mode of a client connection set up now (qore#8721)
+    /** A mode set explicitly on the socket (setSslVerifyMode(), also \c SSL_VERIFY_NONE) takes precedence; a socket
+        that accepts all certificates (acceptAllCertificates()) does not fail on any certificate whatever the mode;
+        otherwise the process-wide mode decides: \c SSL_VERIFY_PEER with TlsVerifyMode::Strict, \c SSL_VERIFY_NONE
+        with TlsVerifyMode::Tolerant
+
+        @param from_global set to true if the mode is \c SSL_VERIFY_PEER because of the process-wide mode
+    */
+    DLLLOCAL int getClientSslVerifyMode(bool& from_global) const {
+        from_global = false;
+        if (ssl_verify_mode_set) {
+            return ssl_verify_mode;
+        }
+        if (qore_global_tls_verify_mode.load(std::memory_order_relaxed) == QORE_TLS_VERIFY_STRICT) {
+            from_global = !ssl_accept_all_certs;
+            return SSL_VERIFY_PEER;
+        }
+        return SSL_VERIFY_NONE;
     }
 
     DLLLOCAL int acceptAllCertificates(bool accept_all = true, ExceptionSink* xsink = nullptr) {
         ssl_accept_all_certs = accept_all;
         if (SslRef s = getSsl()) {
             return s->applyVerifyMode(xsink, "acceptAllCertificates", ssl_verify_mode, ssl_accept_all_certs,
-                client_target);
+                getClientVerifyHost());
         }
         return 0;
     }

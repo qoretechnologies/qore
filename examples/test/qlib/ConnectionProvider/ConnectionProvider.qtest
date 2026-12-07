@@ -145,6 +145,8 @@ public class ConnectionProviderTest inherits QUnit::Test {
             "ssl_cert_path": CertPath,
             "ssl_key_path": KeyPath,
             "ssl_key_password": KeyPassword,
+            # the server's certificate is self-signed: verification is enabled below explicitly (qore#8721)
+            "ssl_verify_cert": False,
         };
         hash<auto> attributes = {
             "monitor": True,

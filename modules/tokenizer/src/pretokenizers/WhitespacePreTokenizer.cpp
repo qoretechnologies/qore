@@ -60,45 +60,44 @@ int32_t WhitespacePreTokenizer::decodeUtf8Codepoint(const std::string& s, size_t
     return -1;
 }
 
-bool WhitespacePreTokenizer::isUnicodePunctuation(int32_t codepoint) {
+bool WhitespacePreTokenizer::isWordChar(int32_t codepoint) {
+    // defensive: the text given to a tokenizer is checked as UTF-8, so an incomplete sequence at the end of the input
+    // is not expected here; one counts as a word character, as before
     if (codepoint < 0) {
-        return false;
+        return true;
     }
-    utf8proc_category_t cat = utf8proc_category(codepoint);
-    switch (cat) {
+    switch (utf8proc_category(codepoint)) {
+        case UTF8PROC_CATEGORY_LU:
+        case UTF8PROC_CATEGORY_LL:
+        case UTF8PROC_CATEGORY_LT:
+        case UTF8PROC_CATEGORY_LM:
+        case UTF8PROC_CATEGORY_LO:
+        case UTF8PROC_CATEGORY_MN:
+        case UTF8PROC_CATEGORY_MC:
+        case UTF8PROC_CATEGORY_ME:
+        case UTF8PROC_CATEGORY_ND:
+        case UTF8PROC_CATEGORY_NL:
         case UTF8PROC_CATEGORY_PC:
-        case UTF8PROC_CATEGORY_PD:
-        case UTF8PROC_CATEGORY_PE:
-        case UTF8PROC_CATEGORY_PF:
-        case UTF8PROC_CATEGORY_PI:
-        case UTF8PROC_CATEGORY_PO:
-        case UTF8PROC_CATEGORY_PS:
             return true;
         default:
             break;
     }
-    // Also treat common ASCII symbol ranges as punctuation
-    if (codepoint >= 33 && codepoint <= 47) {
-        return true;
-    }
-    if (codepoint >= 58 && codepoint <= 64) {
-        return true;
-    }
-    if (codepoint >= 91 && codepoint <= 96) {
-        return true;
-    }
-    if (codepoint >= 123 && codepoint <= 126) {
-        return true;
-    }
-    return false;
+    // the word characters of other categories: the joiners ZWNJ and ZWJ (Join_Control) and the circled and squared
+    // Latin letters (symbols with the Alphabetic property)
+    return codepoint == 0x200C || codepoint == 0x200D
+        || (codepoint >= 0x24B6 && codepoint <= 0x24E9)
+        || (codepoint >= 0x1F130 && codepoint <= 0x1F149)
+        || (codepoint >= 0x1F150 && codepoint <= 0x1F169)
+        || (codepoint >= 0x1F170 && codepoint <= 0x1F189);
 }
 
 bool WhitespacePreTokenizer::isUnicodeWhitespace(int32_t codepoint) {
     if (codepoint < 0) {
         return false;
     }
-    if (codepoint == ' ' || codepoint == '\t' || codepoint == '\n'
-            || codepoint == '\r' || codepoint == '\f' || codepoint == '\v') {
+    // the ASCII whitespace controls (tab to carriage return) and NEL (U+0085), as in Rust's char::is_whitespace()
+    // and the \s of Oniguruma
+    if (codepoint == ' ' || (codepoint >= '\t' && codepoint <= '\r') || codepoint == 0x85) {
         return true;
     }
     utf8proc_category_t cat = utf8proc_category(codepoint);
@@ -145,8 +144,8 @@ std::vector<PreToken> WhitespacePreTokenizer::pretokenize(const std::string& inp
             result.push_back({input.substr(start, i - start), start, i});
         }
     } else {
-        // Whitespace mode: split on whitespace AND punctuation boundaries
-        // Whitespace is removed, punctuation chars become separate tokens
+        // Whitespace mode: the matches of Hugging Face's \w+|[^\w\s]+, runs of word characters and runs of the
+        // other characters that are not whitespace; whitespace is removed
         size_t i = 0;
         while (i < input.size()) {
             size_t char_len = utf8CharLen(input, i);
@@ -161,14 +160,8 @@ std::vector<PreToken> WhitespacePreTokenizer::pretokenize(const std::string& inp
                 continue;
             }
 
-            // Punctuation: each character is its own token
-            if (isUnicodePunctuation(cp)) {
-                result.push_back({input.substr(i, char_len), i, i + char_len});
-                i += char_len;
-                continue;
-            }
-
-            // Non-punctuation, non-whitespace: accumulate contiguous characters
+            // accumulate the following characters of the same class, word or not
+            bool word = isWordChar(cp);
             size_t start = i;
             i += char_len;
             while (i < input.size()) {
@@ -177,7 +170,7 @@ std::vector<PreToken> WhitespacePreTokenizer::pretokenize(const std::string& inp
                     break;
                 }
                 cp = decodeUtf8Codepoint(input, i, char_len);
-                if (isUnicodeWhitespace(cp) || isUnicodePunctuation(cp)) {
+                if (isUnicodeWhitespace(cp) || isWordChar(cp) != word) {
                     break;
                 }
                 i += char_len;
