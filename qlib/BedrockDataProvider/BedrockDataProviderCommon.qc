@@ -31,14 +31,21 @@ public namespace BedrockDataProvider {
     The control-plane client shares the connection manager of the runtime client unless the runtime's requests are
     checked with a pinned certificate (\c ssl_pinned_cert of the client or of its shared connection manager): the pin
     is that of the runtime server, so a control-plane endpoint of another origin gets a connection manager of its own
-    and the TLS options of @ref RestClientIo::RestClientIo::getTlsOptionsForUrl() "getTlsOptionsForUrl()", without the
-    pin and the opt-outs that rely on it (qore#8723).
+    (@ref HttpClientIo::HttpClientConnectionManager::copyWithTlsOptions() "copyWithTlsOptions()"), with the proxy,
+    timeouts, limits, redirect and other settings of the runtime's manager, and its TLS options without the pin and
+    the opt-outs that rely on it (see @ref RestClient::rest_tls_options_for_other_server()
+    "rest_tls_options_for_other_server()"); when the runtime's manager has no trust option, the control plane is
+    verified with the trust options of the client (see @ref RestClientIo::RestClientIo::getTlsOptionsForUrl()
+    "getTlsOptionsForUrl()") (qore#8723).
 */
 public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo {
     private {
         #! Control-plane client, which shares this client's connection manager unless the manager pins the runtime's
         #! certificate
         *AwsRestClient::AwsRestClientIo control;
+
+        #! The connection manager of the control-plane client when it does not share this client's manager
+        *HttpClientIo::HttpClientConnectionManager control_mgr;
 
         #! Retains the supplied manager's owner for this router and every child action using it
         *AwsRestClient::AwsRestClientIo source_client;
@@ -61,22 +68,40 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
             # the TLS options of the control-plane endpoint: a certificate pinned for the runtime server is not
             # given to a control-plane endpoint of another origin, nor are the opt-outs that rely on it (qore#8723)
             hash<auto> tls_opts = getTlsOptionsForUrl(control_url);
-            hash<auto> control_opts = (opts - "bedrock_control_url" - RestClient::ServiceTlsOptions) + tls_opts
-                + {"url": control_url};
+            hash<auto> control_opts = opts - "bedrock_control_url" + {"url": control_url};
             HttpClientIo::HttpClientConnectionManager mgr = getConnectionManager();
             if (mgr.getSslPinnedCertificate() && !exists tls_opts.ssl_pinned_cert) {
                 # the manager checks every server with its pin, so the control-plane client gets a manager of its
-                # own; it verifies with the trust store of a shared manager when the options have no trust option
-                if (control_opts{RestClient::ServiceTlsTrustOptions}.empty()) {
-                    *SSLTrustStore ts = mgr.getSslTrustStore();
-                    if (ts) {
-                        control_opts.ssl_trust_store = ts;
-                    }
+                # own: a copy of the runtime's manager, with its proxy, timeouts, limits and other settings, whose TLS
+                # options are those of the runtime's manager for another server; the trust options of the client
+                # apply when the manager has none
+                hash<auto> mgr_tls = mgr.getTlsOptions();
+                if (!mgr_tls{RestClient::ServiceTlsTrustOptions}.empty()) {
+                    tls_opts -= RestClient::ServiceTlsTrustOptions;
                 }
-                control = new AwsRestClient::AwsRestClientIo(control_opts);
+                control_mgr = mgr.copyWithTlsOptions(RestClient::rest_tls_options_for_other_server(tls_opts
+                    + mgr_tls));
+                # the TLS settings are those of the manager
+                control = new AwsRestClient::AwsRestClientIo(control_opts - RestClient::ServiceTlsOptions,
+                    control_mgr);
             } else {
-                control = new AwsRestClient::AwsRestClientIo(control_opts, mgr);
+                control = new AwsRestClient::AwsRestClientIo(control_opts - RestClient::ServiceTlsOptions
+                    + tls_opts, mgr);
             }
+        }
+    }
+
+    #! Closes all connections of this client and of its control-plane client
+    /** As with @ref RestClientIo::RestClientIo::close() "RestClientIo::close()", the connections of a shared
+        connection manager given to the constructor are not closed; those of the control plane's own connection
+        manager (see @ref BedrockDataProvider::BedrockEndpointRestClientIo "BedrockEndpointRestClientIo") are
+    */
+    close() {
+        AwsRestClient::AwsRestClientIo::close();
+        if (control_mgr) {
+            control_mgr.closeAll();
+        } else if (control) {
+            control.close();
         }
     }
 

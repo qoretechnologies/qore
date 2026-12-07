@@ -124,10 +124,12 @@ module BedrockDataProvider {
     and runtime calls are sent to the regional endpoint of the connection's AWS region with the same SigV4
     credentials. A certificate pinned with \c ssl_pinned_cert for the runtime endpoint (by the client or by its
     shared connection manager) is not applied to the control-plane endpoint, which is another server: control-plane
-    calls use a connection manager of their own then, and are verified with the trust options of the client (see
-    the TLS verification section of the BedrockRestClient module). Action names and descriptions are provided in
-    English, Czech, German, Spanish, French, Italian, Japanese, Korean, Polish, Slovak, Ukrainian, Traditional
-    Chinese, and Taiwanese Traditional Chinese.
+    calls then use a copy of the runtime's connection manager, with its proxy, timeouts, limits, redirect and other
+    settings, without the pin and the verification opt-outs given with it, which rely on the pin; they are verified
+    with the trust options of the runtime's connection manager or, when it has none, with those of the client, else
+    with the system's CA certificates (see the TLS verification section of the BedrockRestClient module). Action
+    names and descriptions are provided in English, Czech, German, Spanish, French, Italian, Japanese, Korean, Polish,
+    Slovak, Ukrainian, Traditional Chinese, and Taiwanese Traditional Chinese.
 
     @par Action families
 

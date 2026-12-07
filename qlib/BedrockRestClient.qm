@@ -171,8 +171,11 @@ hash<ChatResponse> r = p.chat((
     the control-plane actions of the %BedrockDataProvider module use, is another server: the pin is not applied to it,
     nor is an opt-out given with the pin, which relies on it (see
     @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"); it is verified with the trust options
-    of the client and the process-wide TLS verification mode.  The same holds for a runtime client whose shared
-    connection manager pins the certificate: its control-plane requests use a connection manager of their own.
+    of the client and the process-wide TLS verification mode (see
+    @ref BedrockRestClient::BedrockRestConnection::getControlPlaneOptions() "getControlPlaneOptions()").  The same
+    holds for a runtime client whose shared connection manager pins the certificate: in the %BedrockDataProvider
+    module, its control-plane requests use a copy of that manager without the pin, which keeps its other settings and
+    its trust options (or else takes those of the client).
 
     @section bedrockrestclientrelnotes Release Notes
 
@@ -678,6 +681,26 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
         return regex_subst(runtime_url, "bedrock-runtime\\.", "bedrock.");
     }
 
+    #! Returns the options of a client of the control-plane endpoint from the options of a runtime client
+    /** The control-plane endpoint is another server than the runtime endpoint: the certificate pinned with
+        \c ssl_pinned_cert, which is that of the runtime server, is not given to it, nor are the opt-outs given with
+        the pin, which rely on it; its TLS options are those of
+        @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()", and its other options are those of
+        the runtime client
+
+        @param opts the options of the runtime client (ex: the options of a connection)
+        @param runtime_url the URL of the runtime endpoint
+
+        @return the options of the control-plane client, with its URL (see @ref getControlPlaneUrl())
+
+        @since BedrockRestClient 1.2 (qore#8723)
+    */
+    static hash<auto> getControlPlaneOptions(hash<auto> opts, string runtime_url) {
+        string control_url = BedrockRestConnection::getControlPlaneUrl(runtime_url);
+        return (opts - RestClient::ServiceTlsOptions)
+            + RestClient::rest_tls_options_for_url(opts, runtime_url, control_url) + {"url": control_url};
+    }
+
     #! Normalizes a saved connection configuration
     private static hash<auto> getConfig(hash<auto> config) {
         hash<auto> opts = config.opts ?? {};
@@ -700,14 +723,9 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
 
         AbstractRestClient runtime = cast<AbstractRestClient>(getAsync());
         # for restricted code that was lent the connection, from its creator's file and location options (qore#7499)
-        hash<auto> conn_opts = getLentTargetSource().getConnectionOptions();
-        string control_url = BedrockRestConnection::getControlPlaneUrl(runtime.getUrl());
-        # the control-plane endpoint is another server: the certificate pinned with ssl_pinned_cert, which is that of
-        # the runtime server, is not given to it, nor are the opt-outs that rely on it (qore#8723)
-        AbstractRestClient control = new AwsRestClient::AwsRestClientIo((conn_opts - RestClient::ServiceTlsOptions)
-            + RestClient::rest_tls_options_for_url(conn_opts, runtime.getUrl(), control_url) + {
-                "url": control_url,
-            });
+        AbstractRestClient control = new AwsRestClient::AwsRestClientIo(
+            BedrockRestConnection::getControlPlaneOptions(getLentTargetSource().getConnectionOptions(),
+                runtime.getUrl()));
         try {
             hash<RestClient::RestResponseInfo> response = control.restGet("/foundation-models");
             if ((response.status_code / 100) != 2 || !exists response.body.modelSummaries) {
