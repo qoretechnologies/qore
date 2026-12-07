@@ -344,8 +344,8 @@
           "message": "私鑰檔案的位置"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.desc": {
-          "source": "if `True` then the server's certificate will only be accepted if it's verified",
-          "message": "若 `True` 則僅當伺服器憑證經過驗證時才接受"
+          "source": "If `True`, the certificate chain and the host name of the server are verified; if `False`, the server is not verified; if not set, the process-wide TLS verification mode applies, which verifies the server by default",
+          "message": "若為 `True`，會驗證伺服器的憑證鏈與主機名稱；若為 `False`，則不驗證伺服器；若未設定，則套用整個處理程序的 TLS 驗證模式，預設會驗證伺服器"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.display_name": {
           "source": "SSL verify certificate",

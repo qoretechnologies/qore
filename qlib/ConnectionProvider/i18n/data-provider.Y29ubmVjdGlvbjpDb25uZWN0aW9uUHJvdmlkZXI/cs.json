@@ -344,8 +344,8 @@
           "message": "Umístění souboru s privátním klíčem"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.desc": {
-          "source": "if `True` then the server's certificate will only be accepted if it's verified",
-          "message": "pokud `True` pak bude serverový certifikát přijat pouze v případě jeho ověření"
+          "source": "If `True`, the certificate chain and the host name of the server are verified; if `False`, the server is not verified; if not set, the process-wide TLS verification mode applies, which verifies the server by default",
+          "message": "Pokud `True`, ověří se řetězec certifikátů a název hostitele serveru; pokud `False`, server se neověřuje; pokud není nastaveno, použije se režim ověřování TLS pro celý proces, který ve výchozím nastavení server ověřuje"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.display_name": {
           "source": "SSL verify certificate",

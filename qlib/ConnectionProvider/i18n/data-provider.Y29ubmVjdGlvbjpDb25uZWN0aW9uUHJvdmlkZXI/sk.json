@@ -344,8 +344,8 @@
           "message": "Poloha súboru s privátnym kľúčom"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.desc": {
-          "source": "if `True` then the server's certificate will only be accepted if it's verified",
-          "message": "ak `True` potom bude serverový certifikát prijatý iba v prípade jeho overenia"
+          "source": "If `True`, the certificate chain and the host name of the server are verified; if `False`, the server is not verified; if not set, the process-wide TLS verification mode applies, which verifies the server by default",
+          "message": "Ak `True`, overí sa reťazec certifikátov a názov hostiteľa servera; ak `False`, server sa neoveruje; ak nie je nastavené, použije sa režim overovania TLS pre celý proces, ktorý v predvolenom nastavení server overuje"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.display_name": {
           "source": "SSL verify certificate",

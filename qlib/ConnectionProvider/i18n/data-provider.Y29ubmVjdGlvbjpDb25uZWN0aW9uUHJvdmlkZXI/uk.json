@@ -344,8 +344,8 @@
           "message": "Розташування файлу приватного ключа"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.desc": {
-          "source": "if `True` then the server's certificate will only be accepted if it's verified",
-          "message": "якщо `True`, то сертифікат сервера буде прийнятий лише у разі його перевірки"
+          "source": "If `True`, the certificate chain and the host name of the server are verified; if `False`, the server is not verified; if not set, the process-wide TLS verification mode applies, which verifies the server by default",
+          "message": "Якщо `True`, перевіряються ланцюжок сертифікатів та ім'я хоста сервера; якщо `False`, сервер не перевіряється; якщо параметр не задано, застосовується режим перевірки TLS для всього процесу, який типово перевіряє сервер"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.display_name": {
           "source": "SSL verify certificate",

@@ -378,7 +378,10 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                     "display_name": "SSL verify certificate",
                     "short_desc": "If true then server certificates will be verified",
                     "type": "bool",
-                    "desc": "if `True` then the server's certificate will only be accepted if it's verified",
+                    # the connection schemes of the protocol clients reuse this option (qore#8744)
+                    "desc": "If `True`, the certificate chain and the host name of the server are verified; if "
+                        "`False`, the server is not verified; if not set, the process-wide TLS verification mode "
+                        "applies, which verifies the server by default",
                 },
                 "timeout": <ConnectionOptionInfo>{
                     "display_name": "I/O timeout",
