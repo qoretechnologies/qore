@@ -1771,10 +1771,13 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         static *code<nothing(HttpServer, int)> dbg_controller_stop_hook;
         #! the test hook that a stop calls before it waits for the threads of startControllerStop() (see
         #! dbgSetControllerStopWaitHook())
-        static *code<nothing(HttpServer, int)> dbg_controller_stop_wait_hook;
+        static *code<*bool(HttpServer, int)> dbg_controller_stop_wait_hook;
         #! the test hook that a stop calls after it has waited for the threads of startControllerStop() (see
         #! dbgSetControllerStopWaitedHook())
         static *code<nothing(HttpServer, int)> dbg_controller_stop_waited_hook;
+        #! the test hook that startControllerStop() and stopListenerStoppedByController() call before starting a
+        #! background stop thread (see dbgSetControllerStopBgFailHook())
+        static *code<nothing(HttpServer, int, string)> dbg_controller_stop_bg_fail_hook;
         #! The capability of the server's dispatch to make the raw request of a request current (qore#6843)
         /** Claimed by the initialization of the module; without it, no raw request is current, and stream requests are
             refused (see AbstractHttpRequestHandler::claimServerDispatch())
@@ -3329,6 +3332,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             controller_stop_threads.inc();
         }
         try {
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_controller_stop_bg_fail_hook) {
+                dbg_controller_stop_bg_fail_hook(self, l.getID(), "controller_stop_thread");
+            }
             background controllerStopThread(l, reason);
         } catch (hash<ExceptionInfo> ex) {
             controller_stop_threads.dec();
@@ -3425,6 +3431,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             # the background thread does not hold the server, as with stopListenerIDNoWait(); the reservation ends in
             # listenerStopped()
             try {
+                if (Option::HAVE_LIBRARY_DEBUGGING && dbg_controller_stop_bg_fail_hook) {
+                    dbg_controller_stop_bg_fail_hook(self, id, "listener_stop");
+                }
                 background sl.stop();
             } catch (hash<ExceptionInfo> ex) {
                 # no thread was started: the reservation ends here
@@ -3727,13 +3736,18 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         {
             # pinned for the wait: see @ref httpserver_lock_pin
             Counter threads_pin = controller_stop_threads;
+            bool skip_wait = False;
             if (Option::HAVE_LIBRARY_DEBUGGING && dbg_controller_stop_wait_hook) {
                 try {
-                    dbg_controller_stop_wait_hook(self, threads_pin.getCount());
+                    if (dbg_controller_stop_wait_hook(self, threads_pin.getCount())) {
+                        skip_wait = True;
+                    }
                 } catch (hash<ExceptionInfo> ex) {
                 }
             }
-            threads_pin.waitForZero();
+            if (!skip_wait) {
+                threads_pin.waitForZero();
+            }
             if (Option::HAVE_LIBRARY_DEBUGGING && dbg_controller_stop_waited_hook) {
                 try {
                     dbg_controller_stop_waited_hook(self, threads_pin.getCount());
@@ -4219,9 +4233,11 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
     #! Sets the test hook that a stop of a server calls before it waits for the threads that stop the listeners whose
     #! accepts the async I/O controller stopped; a debug build of the library only
-    /** For tests (qore#8666): the hook is called in the thread of the stop with the server and the number of such
-        threads that are running.  It is process-wide (it is called for every server in the process), so only trusted
-        code with process control can set it, and the method exists only in a debug build of the library
+    /** For tests (qore#8666, qore#8749): the hook is called in the thread of the stop with the server and the number
+        of such threads that are running. If the hook returns @ref True, the wait is skipped (for tests that verify
+        the count is 0 and must fail instead of hanging on a regression, as in waitListenerStop()). It is process-wide
+        (it is called for every server in the process), so only trusted code with process control can set it, and the
+        method exists only in a debug build of the library
 
         @param hook the hook, or @ref nothing to remove it; an exception that it raises is ignored
 
@@ -4230,7 +4246,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
-    static dbgSetControllerStopWaitHook(*code<nothing(HttpServer, int)> hook) [dom=PROCESS_CONTROL] {
+    static dbgSetControllerStopWaitHook(*code<*bool(HttpServer, int)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the controller stop wait hook of HTTP servers", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
@@ -4242,10 +4258,11 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
     #! Sets the test hook that a stop of a server calls after it has waited for the threads that stop the listeners
     #! whose accepts the async I/O controller stopped; a debug build of the library only
-    /** For tests (qore#8666): the hook is called in the thread of the stop with the server and the number of such
-        threads that are still running, which is always 0.  It is process-wide (it is called for every server in the
-        process), so only trusted code with process control can set it, and the method exists only in a debug build of
-        the library
+    /** For tests (qore#8666, qore#8749): the hook is called in the thread of the stop with the server and the number
+        of such threads that are still running, which is 0 when the stop waited for them to finish, or the remaining
+        count when the hook set with @ref dbgSetControllerStopWaitHook() returned @ref True to skip the wait.  It is
+        process-wide (it is called for every server in the process), so only trusted code with process control can set
+        it, and the method exists only in a debug build of the library
 
         @param hook the hook, or @ref nothing to remove it; an exception that it raises is ignored
 
@@ -4262,6 +4279,33 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 "with restricted process control";
         }
         dbg_controller_stop_waited_hook = hook;
+    }
+
+    #! Sets the test hook that startControllerStop() and stopListenerStoppedByController() call before starting a
+    #! background stop thread; a debug build of the library only
+    /** For tests (qore#8749): the hook is called inside the @c try block immediately before each @c background stop
+        thread is started, with the server, the ID of the listener, and the site name (@c "controller_stop_thread" in
+        startControllerStop() or @c "listener_stop" in stopListenerStoppedByController()); an exception that it raises
+        exercises the failed-thread-start recovery path.  It is process-wide (it is called for every server in the
+        process), so only trusted code with process control can set it, and the method exists only in a debug build of
+        the library
+
+        @param hook the hook, or @ref nothing to remove it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetControllerStopBgFailHook(*code<nothing(HttpServer, int, string)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the controller stop background failure hook of HTTP "
+            "servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the controller stop background failure hook of HTTP servers from a "
+                "context with restricted process control";
+        }
+        dbg_controller_stop_bg_fail_hook = hook;
     }
     #! @endcond
 %endif
