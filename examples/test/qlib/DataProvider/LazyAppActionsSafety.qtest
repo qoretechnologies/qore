@@ -168,8 +168,12 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
             \listenerThreadTest());
         addTestCase("a reader restricted with PO_NO_UNCONTROLLED_APIS has a worker run trusted registrations",
             \restrictedWorkerTest());
+        addTestCase("a reader restricted with PO_NO_DATABASE has a worker run trusted registrations",
+            \otherDomainWorkerTest());
         addTestCase("without a worker, an action's callbacks run when it is registered", \noWorkerCallbacksTest());
         addTestCase("a change that restricted code makes is delivered by a worker", \restrictedChangeDeliveryTest());
+        addTestCase("a change that code restricted with PO_NO_DATABASE makes is delivered by a worker",
+            \otherDomainChangeDeliveryTest());
         addTestCase("a listener runs under no tenant's policy", \listenerPolicyTest());
         addTestCase("sandboxed code makes no catalog change", \governedChangeDeliveryTest());
         addTestCase("a worker's change is delivered when the reader stopped waiting", \interruptedReaderDeliveryTest());
@@ -1264,8 +1268,20 @@ printf(\"first reader: %y\\n\", result.get());
         record its restrictions (qore#8804)
     */
     restrictedWorkerTest() {
+        checkRestrictedWorker(PO_NO_UNCONTROLLED_APIS, "SafeRestrictedWorker");
+    }
+
+    #! A reader restricted with PO_NO_DATABASE, which no sandbox governs, is handled as a sandboxed reader
+    /** A restriction of any functional domain is recorded by what is created on the reader's thread (qore#8804)
+    */
+    otherDomainWorkerTest() {
+        checkRestrictedWorker(PO_NO_DATABASE, "SafeOtherDomainWorker");
+    }
+
+    #! Checks that a reader restricted with the given parse options runs no registration and calls no listener
+    private checkRestrictedWorker(int po, string name) {
 %ifdef QoreDebug
-        string app = registerApp("SafeRestrictedWorker");
+        string app = registerApp(name);
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
         Queue run_tids();
         DataProviderActionCatalog::registerPendingAppAction(app, "pending-a", sub () {
@@ -1275,7 +1291,7 @@ printf(\"first reader: %y\\n\", result.get());
         SafetyListener listener();
         int id = DataProviderActionCatalog::addCatalogChangeListener(listener);
         on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
-        Program reader(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        Program reader(PO_NEW_STYLE | po | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
         reader.parse("%requires DataProvider\n"
             "sub read(string app) { DataProviderActionCatalog::getActions(app, False); }\n", "restricted-reader");
         Counter done(1);
@@ -1304,12 +1320,24 @@ printf(\"first reader: %y\\n\", result.get());
     /** The listeners are trusted code, which would run for the restricted code on its thread (qore#8804)
     */
     restrictedChangeDeliveryTest() {
-        string app = registerApp("SafeRestrictedChange");
+        checkRestrictedChangeDelivery(PO_NO_UNCONTROLLED_APIS, "SafeRestrictedChange");
+    }
+
+    #! A catalog change that code restricted with PO_NO_DATABASE makes is delivered by a catalog worker
+    /** A restriction of any functional domain is recorded by what the listeners create on its thread (qore#8804)
+    */
+    otherDomainChangeDeliveryTest() {
+        checkRestrictedChangeDelivery(PO_NO_DATABASE, "SafeOtherDomainChange");
+    }
+
+    #! Checks that a catalog change that code restricted with the given parse options makes is delivered by a worker
+    private checkRestrictedChangeDelivery(int po, string name) {
+        string app = registerApp(name);
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
         QueueListener listener(get_script_path());
         int id = DataProviderActionCatalog::addCatalogChangeListener(listener);
         on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
-        Program writer(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        Program writer(PO_NEW_STYLE | po | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
         writer.parse("%requires DataProvider\n"
             "int sub reg(string app) {\n"
             "    DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app, \"action\": \"act\",\n"
@@ -1351,7 +1379,10 @@ Program reader(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS | PO_REQUIRE_TYPES | PO_ST
 reader.parse(\"%requires DataProvider\\nstring sub read(string app) { \"
     \"hash<DataProviderActionInfo> i = DataProviderActionCatalog::getAppActionEx(app, 'act'); \"
     \"hash<DataProviderActionInfo> o = DataProviderActionCatalog::checkAppActionOptions(app, 'act'); \"
-    \"return sprintf('%y %y', exists i.output_type, o.desc); }\\n\", \"reader\");
+    \"return sprintf('%y %y', exists i.output_type, o.desc); }\\n\"
+    \"string sub read_error(string app, string act) { try { DataProviderActionCatalog::checkAppActionOptions(app, \"
+    \"act); } catch (hash<ExceptionInfo> ex) { return sprintf('%s %y', ex.err, ex.arg ? ex.arg[0].error : NOTHING); } \"
+    \"return 'no error'; }\\n\", \"reader\");
 printf(\"reader: %s %y\\n\", reader.callFunction(\"read\", app), calls);
 # callbacks that fail do not fail the registration: they are kept, and their failure is reported to the reader
 DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app, \"action\": \"bad\",
@@ -1361,6 +1392,8 @@ DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app,
     \"get_dynamic_options\": sub (reference<hash<DataProviderActionInfo>> info) { throw \"BAD-OPTIONS\", \"options\"; },
 });
 hash<DataProviderActionInfo> bad = (map $1, DataProviderActionCatalog::getActionsNoInit(app), $1.action == \"bad\")[0];
+# a reader that may not build them gets the failure of the callback, not an error for the missing worker (qore#8804)
+printf(\"reader bad: %s\\n\", reader.callFunction(\"read_error\", app, \"bad\"));
 string err;
 try {
     DataProviderActionCatalog::checkAppActionOptions(app, \"bad\");
@@ -1376,6 +1409,7 @@ DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app,
 });
 hash<DataProviderActionInfo> badopts = (map $1, DataProviderActionCatalog::getActionsNoInit(app),
     $1.action == \"badopts\")[0];
+printf(\"reader badopts: %s\\n\", reader.callFunction(\"read_error\", app, \"badopts\"));
 remove err;
 try {
     DataProviderActionCatalog::checkAppActionOptions(app, \"badopts\");
@@ -1386,7 +1420,8 @@ printf(\"badopts: %y %y\\n\", exists badopts.get_dynamic_options, err);
 ");
         assertEq(0, r.rc, r.output);
         assertLines(("registered: [1, 2] True False \"built\" False", "reader: True \"built\" [1, 2]",
-            "bad: False True True \"ACTION-OUTPUT-TYPE-ERROR\"", "badopts: True \"BAD-OPTIONS\""), r.output);
+            "reader bad: ACTION-OUTPUT-TYPE-ERROR \"BAD-TYPE\"", "bad: False True True \"ACTION-OUTPUT-TYPE-ERROR\"",
+            "reader badopts: BAD-OPTIONS NOTHING", "badopts: True \"BAD-OPTIONS\""), r.output);
     }
 
     listenerPolicyTest() {

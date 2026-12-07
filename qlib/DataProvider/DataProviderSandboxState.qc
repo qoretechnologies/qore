@@ -125,10 +125,12 @@ class DataProviderSandboxState {
         caller.  It may not if:
         - a sandbox governs it, also through a policy barrier (Qore::SandboxManager::isSandboxed())
         - it may not change a process-wide registry (mayRegisterShared())
-        - it is restricted with @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS", or acts for code that is
-          (Qore::SandboxManager::isCallerRestricted()), with or without a sandbox: what it builds would record its
-          restrictions, and could not be registered for every caller
-          (Qore::SandboxManager::isProcessWideRegistrationAllowedFor()) (qore#8804)
+        - what it creates now records its provenance (Qore::SandboxManager::recordsCreationProvenance()): any
+          restriction of the creating code, of every functional domain, with or without a sandbox, including those of a
+          restricted %Program that calls code that is not restricted itself (a closure of the host's code that it is
+          given, for example), or the restrictions for the creation of Programs that the thread carries; what it builds
+          could not be registered for every caller (Qore::SandboxManager::isProcessWideRegistrationAllowedFor())
+          (qore#8804)
         - the process-wide registration of a value is refused to it
           (Qore::SandboxManager::isProcessWideRegistrationAllowedFor())
 
@@ -137,8 +139,7 @@ class DataProviderSandboxState {
     */
     static bool mayPublishShared() {
         return !SandboxManager::isSandboxed() && DataProviderSandboxState::mayRegisterShared()
-            && !(Program::getCallerCapabilityMask() & PO_NO_UNCONTROLLED_APIS)
-            && !SandboxManager::isCallerRestricted(DOM_UNCONTROLLED_API)
+            && !SandboxManager::recordsCreationProvenance()
             && SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING);
     }
 

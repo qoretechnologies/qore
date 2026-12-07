@@ -1889,9 +1889,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       into an action registered again meanwhile; the options built for code that a sandbox governs are no longer
       published
       (<a href="https://github.com/qoretechnologies/qore/issues/8803">issue 8803</a>)
-    - code restricted with @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS", or that acts for code that
-      is, no longer runs the deferred registrations, output types and dynamic options that other code registered, nor
-      publishes what they build in the action catalog: the catalog worker does, as for code that a sandbox governs;
+    - code whose creations record restrictions (of any functional domain, ex:
+      @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" or @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"),
+      also code that a restricted @ref Qore::Program "Program" calls, such as a closure of the host's code
+      (@ref Qore::SandboxManager::recordsCreationProvenance() "SandboxManager::recordsCreationProvenance()"), no longer
+      runs the deferred registrations, output types and dynamic options that other code registered, nor publishes what
+      they build in the action catalog: the catalog worker does, as for code that a sandbox governs;
       such code that is loading a module is therefore refused with \c DATA-PROVIDER-LAZY-INIT-ERROR when it needs
       them; the failure of a \c get_dynamic_options callback is retained for such code as for an output type
       (see @ref dataprovider_deferred_output_types)

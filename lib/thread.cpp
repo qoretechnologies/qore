@@ -15604,6 +15604,7 @@ bool QoreSandboxDetachHelper::omits(const QoreSandboxManager* sm) const {
 
 QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm, bool spans, bool* capability,
         QoreSandboxContext** undetached, bool builtin_class, bool* lent_state) {
+    // (qore_creation_records_provenance() decides as this function does for module code: keep the two in step)
     // no provenance is recorded where neither a sandbox nor restrictions of the creating code are found: restricted
     // code always has one of them (a restricting manager, or the context or frame that recorded it, which carries a
     // manager in practice), so restricted code is not looked up here, which would cost every unsandboxed creation a
@@ -15687,6 +15688,30 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
         qore_record_program_creation_restrictions(*ctx, !!code_pgm);
     }
     return ctx.release();
+}
+
+bool qore_creation_records_provenance() {
+    // as qore_capture_sandbox_provenance() for an object of a module's class (code_pgm a module's Program, !spans):
+    // the origin restrictions are those of the creating code, whatever Program's code creates it (see
+    // qore_creation_origin_for())
+    ReferenceHolder<QoreSandboxManager> manager(qore_find_thread_sandbox_manager_ref(), nullptr);
+    ThreadData* td = thread_data.get();
+    const QoreParseOptions origin = td ? qore_get_creation_origin_restrictions(td) : QoreParseOptions();
+    const bool carried = qore_program_restrictions_seen.load(std::memory_order_relaxed) && !origin
+        && qore_thread_carries_program_creation_seen();
+    if (!manager && !origin && !carried) {
+        return false;
+    }
+    // in a detached call, the trusting managers that governed its caller are left out: nothing may be recorded then
+    if (manager && td && td->sandbox_detach) {
+        QoreSandboxContext* ctx = qore_capture_detached_provenance(*td->sandbox_detach, origin, nullptr, true,
+            carried);
+        if (!ctx) {
+            return false;
+        }
+        ctx->deref();
+    }
+    return true;
 }
 
 //! sets \a rec to a record that was not made, with every restriction that a walk that leaves nothing out finds

@@ -119,6 +119,8 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
             \trustedGovernedTest());
         addTestCase("a caller restricted with PO_NO_UNCONTROLLED_APIS gets the options that the catalog worker built",
             \restrictedTest());
+        addTestCase("a caller restricted with PO_NO_DATABASE gets the options that the catalog worker built",
+            \otherDomainTest());
         addTestCase("a sandboxed caller that is loading a module is refused", \moduleLoadTest());
         addTestCase("options are not published into an action replaced while they were built", \replacedTest());
         addTestCase("options are not published into an action registered again with the same call reference",
@@ -168,6 +170,13 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
 
     restrictedTest() {
         workerTest(getReader(PO_NO_UNCONTROLLED_APIS));
+    }
+
+    #! Checks that a caller restricted in another functional domain gets the options that the catalog worker built
+    /** What the callback creates on the caller's thread would record the caller's restrictions (qore#8804)
+    */
+    otherDomainTest() {
+        workerTest(getReader(PO_NO_DATABASE));
     }
 
     #! Checks that a sandboxed caller that is loading a module is refused, and that nothing is built
