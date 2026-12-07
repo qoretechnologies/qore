@@ -1,0 +1,87 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FileLocationHandler
+
+%exec-class FileLocationHandlerBoolOptionStringsTest
+
+#! Location options of type bool given as strings (issue #8857)
+/** An empty string is treated as an absent option (the option takes its default value, if any), a boolean value in
+    any of its string forms is converted, and any other string raises LOCATION-ERROR instead of being taken as False,
+    which, for ssl_verify_cert, turned off the TLS verification that an absent option leaves to the process-wide mode
+*/
+class FileLocationHandlerBoolOptionStringsTest inherits QUnit::Test {
+    public {
+        const BoolStrings = {
+            "true": True,
+            "Yes": True,
+            "1": True,
+            "on": True,
+            "false": False,
+            "NO": False,
+            "0": False,
+            "off": False,
+        };
+
+        const BadStrings = (
+            "verify", " true", "true ", " ", "maybe", "1.0",
+        );
+    }
+
+    constructor() : Test("FileLocationHandlerBoolOptionStrings", "1.0", \ARGV) {
+        addTestCase("checkOptions with string bool options", \checkOptions());
+        addTestCase("bool options in the location string", \locationString());
+        set_return_value(main());
+    }
+
+    checkOptions() {
+        AbstractFileLocationHandler https = FileLocationHandler::getHandler("https");
+        string loc = "https://127.0.0.1:1/x";
+
+        # an empty string is treated as an absent option
+        *hash<auto> opts = FileLocationHandler::checkOptions(loc, https, {"ssl_verify_cert": ""}, True);
+        assertFalse(opts.hasKey("ssl_verify_cert"));
+
+        foreach hash<auto> i in (BoolStrings.pairIterator()) {
+            opts = FileLocationHandler::checkOptions(loc, https, {"ssl_verify_cert": i.key}, True);
+            assertEq("bool", opts.ssl_verify_cert.type(), sprintf("%y type", i.key));
+            assertEq(i.value, opts.ssl_verify_cert, sprintf("%y", i.key));
+        }
+        # a value of another type is converted as before
+        opts = FileLocationHandler::checkOptions(loc, https, {"ssl_verify_cert": 1}, True);
+        assertEq(True, opts.ssl_verify_cert);
+        opts = FileLocationHandler::checkOptions(loc, https, {"ssl_verify_cert": False}, True);
+        assertEq(False, opts.ssl_verify_cert);
+
+        foreach string str in (BadStrings) {
+            assertThrows("LOCATION-ERROR", "option \"ssl_verify_cert\" was passed with string .*not a boolean value",
+                \FileLocationHandler::checkOptions(), (loc, https, {"ssl_verify_cert": str}, True), sprintf("%y", str));
+        }
+
+        # an empty string for an option with a default value gives the default value
+        AbstractFileLocationHandler file = FileLocationHandler::getHandler("file");
+        opts = FileLocationHandler::checkOptions("file:///x", file, {"stream_nonblock_open": ""}, True);
+        assertEq("bool", opts.stream_nonblock_open.type());
+        assertEq(False, opts.stream_nonblock_open);
+        opts = FileLocationHandler::checkOptions("file:///x", file, {"stream_nonblock_open": "yes"}, True);
+        assertEq(True, opts.stream_nonblock_open);
+    }
+
+    locationString() {
+        # the value is refused before any connection is made
+        assertThrows("LOCATION-ERROR", "option \"ssl_verify_cert\" was passed with string \"maybe\"", sub () {
+            FileLocationHandler::getTextFileFromLocation("https://127.0.0.1:1/x{ssl_verify_cert=maybe}");
+        });
+        # the location string option is parsed: the value is a bool value
+        assertThrows("LOCATION-ERROR", "option \"ssl_verify_cert\" was passed with string \"verify\"", sub () {
+            FileLocationHandler::getTextFileFromLocation("https://127.0.0.1:1/x{ssl_verify_cert=verify}");
+        });
+    }
+}
