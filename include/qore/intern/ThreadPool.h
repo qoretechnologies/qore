@@ -114,6 +114,8 @@ public:
 #endif
         // declared before the Program is entered, which can be the Program of a module
         QoreModuleCleanupDelegateHelper delegate(sandbox_context.module_cleanup_delegate);
+        // the origin of the submitter's call chain, captured with the task (qore#8257)
+        QoreChainOriginScope origin_scope(sandbox_context.chain_origin);
         // the submitter's options, installed before the Program is entered, whose thread entry handler and
         // initialization run then (qore#6208)
         QoreThreadRuntimeParseOptionsHelper po_helper(&runtime_po);
@@ -157,6 +159,7 @@ public:
             return;
         }
         QoreModuleCleanupDelegateHelper delegate(sandbox_context.module_cleanup_delegate);
+        QoreChainOriginScope origin_scope(sandbox_context.chain_origin);
         QoreThreadRuntimeParseOptionsHelper po_helper(&runtime_po);
         SandboxScope sandbox_scope(sandbox_context);
         QoreCallerProgramScope caller_scope(&caller);

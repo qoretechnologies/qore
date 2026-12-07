@@ -2693,6 +2693,19 @@ struct qore_socket_private : public QoreReferenceCounter {
     int in_op = -1,
         ssl_verify_mode = SSL_VERIFY_NONE;
 
+    //! True if the verification mode was set explicitly with setSslVerifyMode()
+    /** A client connection of a socket that does not set the mode follows the process-wide TLS verification mode
+        (qore_global_tls_verify_mode, qore#8721); see getClientSslVerifyMode()
+    */
+    bool ssl_verify_mode_set = false;
+
+    //! The host name that the certificate of the peer of a client connection is verified for, if not the target host
+    /** Set by a client whose connection goes to an address other than the host that it verifies, such as the data
+        connections of an FTP client, which are verified for the host of the control connection; empty = the target
+        host of the connection (client_target)
+    */
+    std::string ssl_verify_host;
+
     //! Configured TCP_USER_TIMEOUT (ms); 0 = unset, applied at connect.
     /** Set via QoreSocket::setUserTimeout.  Re-applied at every successful
         TCP connect by applyTcpUserTimeout() so it survives disconnect/
@@ -4329,13 +4342,13 @@ public:
         SslRef s = getSsl();
         AutoLocker al(event_queue_m);
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_SSL_ESTABLISHED);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_SSL_ESTABLISHED), nullptr);
             // the connection is gone if another thread closed the socket
             if (s) {
                 h->setKeyValue("cipher", new QoreStringNode(s->getCipherName()), nullptr);
                 h->setKeyValue("cipher_version", new QoreStringNode(s->getCipherVersion()), nullptr);
             }
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
@@ -4343,20 +4356,20 @@ public:
             const char* service = nullptr, int prt = -1) {
         AutoLocker al(event_queue_m);
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_CONNECTING);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_CONNECTING), nullptr);
             QoreStringNode* str = q_addr_to_string2(addr);
             if (str) {
                 h->setKeyValue("address", str, nullptr);
             } else {
                 h->setKeyValue("error", q_strerror(sock_get_error()), nullptr);
             }
-            q_af_to_hash(af, *h, nullptr);
+            q_af_to_hash(af, **h, nullptr);
             h->setKeyValue("target", new QoreStringNode(target), nullptr);
             if (service)
                 h->setKeyValue("service", new QoreStringNode(service), nullptr);
             if (prt != -1)
                 h->setKeyValue("port", prt, nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
@@ -4412,33 +4425,33 @@ public:
     DLLLOCAL void do_chunked_read(int event, size_t bytes, size_t total_read, int source) {
         AutoLocker al(event_queue_m);
         if (event_queue) {
-            QoreHashNode* h = getEvent(event, source);
+            ReferenceHolder<QoreHashNode> h(getEvent(event, source), nullptr);
             if (event == QORE_EVENT_HTTP_CHUNKED_DATA_RECEIVED)
                 h->setKeyValue("read", bytes, nullptr);
             else
                 h->setKeyValue("size", bytes, nullptr);
             h->setKeyValue("total_read", total_read, nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
     DLLLOCAL void do_read_http_header(int event, const QoreHashNode* headers, int source) {
         AutoLocker al(event_queue_m);
         if (event_queue) {
-            QoreHashNode* h = getEvent(event, source);
+            ReferenceHolder<QoreHashNode> h(getEvent(event, source), nullptr);
             h->setKeyValue("headers", headers->hashRefSelf(), nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
     DLLLOCAL void do_send_http_message_event(const QoreString& str, const QoreHashNode* headers, int source) {
         AutoLocker al(event_queue_m);
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_HTTP_SEND_MESSAGE, source);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_HTTP_SEND_MESSAGE, source), nullptr);
             h->setKeyValue("message", new QoreStringNode(str), nullptr);
             //printd(5, "do_send_http_message_event() str='%s' headers: %p (%d %s)\n", str.c_str(), headers, headers->getType(), headers->getTypeName());
             h->setKeyValue("headers", headers->copy(), nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
@@ -4453,13 +4466,13 @@ public:
         // post bytes read on event queue, if any
         AutoLocker al(event_queue_m);
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_PACKET_READ, source);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_PACKET_READ, source), nullptr);
             h->setKeyValue("read", bytes_read, nullptr);
             h->setKeyValue("total_read", total_read, nullptr);
             // set total bytes to read and remaining bytes if bufsize > 0
             if (bufsize > 0)
                 h->setKeyValue("total_to_read", bufsize, nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
@@ -4467,11 +4480,11 @@ public:
         // post bytes sent on event queue, if any
         AutoLocker al(event_queue_m);
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_PACKET_SENT);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_PACKET_SENT), nullptr);
             h->setKeyValue("sent", bytes_sent, nullptr);
             h->setKeyValue("total_sent", total_sent, nullptr);
             h->setKeyValue("total_to_send", bufsize, nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
@@ -4479,12 +4492,12 @@ public:
         // post bytes sent on event queue, if any
         AutoLocker al(event_queue_m);
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_HOSTNAME_LOOKUP);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_HOSTNAME_LOOKUP), nullptr);
             if (host)
                 h->setKeyValue("name", new QoreStringNode(host), nullptr);
             if (service)
                 h->setKeyValue("service", new QoreStringNode(service), nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
@@ -4492,7 +4505,7 @@ public:
         // post bytes sent on event queue, if any
         AutoLocker al(event_queue_m);
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_HOSTNAME_RESOLVED);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_HOSTNAME_RESOLVED), nullptr);
             QoreStringNode* str = q_addr_to_string2(addr);
             if (str)
                 h->setKeyValue("address", str, nullptr);
@@ -4501,31 +4514,31 @@ public:
             int prt = q_get_port_from_addr(addr);
             if (prt > 0)
                 h->setKeyValue("port", prt, nullptr);
-            q_af_to_hash(addr->sa_family, *h, nullptr);
-            event_queue->pushAndTakeRef(h);
+            q_af_to_hash(addr->sa_family, **h, nullptr);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
     DLLLOCAL void do_content_length_event(size_t len, int source) {
         AutoLocker al(event_queue_m);
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_HTTP_CONTENT_LENGTH, source);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_HTTP_CONTENT_LENGTH, source), nullptr);
             h->setKeyValue("len", len, nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
     DLLLOCAL void do_redirect_event(const QoreStringNode* loc, const QoreStringNode* msg, int source) {
         AutoLocker al(event_queue_m);
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_HTTP_REDIRECT, source);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_HTTP_REDIRECT, source), nullptr);
             if (loc) {
                 h->setKeyValue("location", loc->refSelf(), nullptr);
             }
             if (msg) {
                 h->setKeyValue("status_message", msg->refSelf(), nullptr);
             }
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
@@ -6586,19 +6599,73 @@ public:
 
     DLLLOCAL int setSslVerifyMode(int mode, ExceptionSink* xsink = nullptr) {
         //printd(5, "qore_socket_private::setSslVerifyMode() this: %p mode: %d\n", this, mode);
+        if (mode == QORE_SSL_VERIFY_MODE_UNSET) {
+            // the socket follows the process-wide mode again in the connections that it sets up afterwards
+            ssl_verify_mode = SSL_VERIFY_NONE;
+            ssl_verify_mode_set = false;
+            return 0;
+        }
         ssl_verify_mode = mode;
+        ssl_verify_mode_set = true;
         if (SslRef s = getSsl()) {
             return s->applyVerifyMode(xsink, "setSslVerifyMode", ssl_verify_mode, ssl_accept_all_certs,
-                client_target);
+                getClientVerifyHost());
         }
         return 0;
+    }
+
+    //! Returns the verification mode set on the socket, or QORE_SSL_VERIFY_MODE_UNSET if none is set
+    DLLLOCAL int getSslVerifyModeSetting() const {
+        return ssl_verify_mode_set ? ssl_verify_mode : QORE_SSL_VERIFY_MODE_UNSET;
+    }
+
+    //! Copies the verification settings of another socket, keeping a mode that is not set unset
+    DLLLOCAL void copySslVerifySettings(const qore_socket_private& src) {
+        setSslVerifyMode(src.getSslVerifyModeSetting());
+        acceptAllCertificates(src.ssl_accept_all_certs);
+        ssl_verify_host = src.ssl_verify_host;
+    }
+
+    //! Sets the TLS verification settings of a client socket that is not yet in use (qore#8721)
+    /** @param mode the verification mode, or QORE_SSL_VERIFY_MODE_UNSET to follow the process-wide mode
+        @param verify_host the host name that the certificate of the peer is verified for, or nullptr for the target
+        host of the connection
+    */
+    DLLLOCAL void setClientSslVerify(int mode, const char* verify_host) {
+        setSslVerifyMode(mode);
+        ssl_verify_host = verify_host ? verify_host : "";
+    }
+
+    //! Returns the host name that the certificate of the peer of a client connection is verified for
+    DLLLOCAL const std::string& getClientVerifyHost() const {
+        return ssl_verify_host.empty() ? client_target : ssl_verify_host;
+    }
+
+    //! Returns the verification mode of a client connection set up now (qore#8721)
+    /** A mode set explicitly on the socket (setSslVerifyMode(), also \c SSL_VERIFY_NONE) takes precedence; a socket
+        that accepts all certificates (acceptAllCertificates()) does not fail on any certificate whatever the mode;
+        otherwise the process-wide mode decides: \c SSL_VERIFY_PEER with TlsVerifyMode::Strict, \c SSL_VERIFY_NONE
+        with TlsVerifyMode::Tolerant
+
+        @param from_global set to true if the mode is \c SSL_VERIFY_PEER because of the process-wide mode
+    */
+    DLLLOCAL int getClientSslVerifyMode(bool& from_global) const {
+        from_global = false;
+        if (ssl_verify_mode_set) {
+            return ssl_verify_mode;
+        }
+        if (qore_global_tls_verify_mode.load(std::memory_order_relaxed) == QORE_TLS_VERIFY_STRICT) {
+            from_global = !ssl_accept_all_certs;
+            return SSL_VERIFY_PEER;
+        }
+        return SSL_VERIFY_NONE;
     }
 
     DLLLOCAL int acceptAllCertificates(bool accept_all = true, ExceptionSink* xsink = nullptr) {
         ssl_accept_all_certs = accept_all;
         if (SslRef s = getSsl()) {
             return s->applyVerifyMode(xsink, "acceptAllCertificates", ssl_verify_mode, ssl_accept_all_certs,
-                client_target);
+                getClientVerifyHost());
         }
         return 0;
     }

@@ -85,6 +85,7 @@
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QC_FilePollOperation.h"
 #include "qore/intern/QC_SandboxManager.h"
+#include "qore/intern/QC_HostAttestation.h"
 #include "qore/intern/QC_QoreParseOptions.h"
 #include "qore/intern/QC_Channel.h"
 #include "qore/intern/QC_ChannelIterator.h"
@@ -342,6 +343,7 @@ const TypedHashDecl* hashdeclStatInfo,
 
 const QoreEnumDecl* enumHTTP2Mode;
 const QoreEnumDecl* enumHTTP3Mode;
+const QoreEnumDecl* enumTlsVerifyMode;
 const QoreEnumDecl* enumExecMode;
 const QoreEnumDecl* enumDateUnit;
 
@@ -349,6 +351,7 @@ DLLLOCAL void init_context_functions(QoreNamespace& ns);
 DLLLOCAL void init_RangeIterator_functions(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_HTTP2Mode(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_HTTP3Mode(QoreNamespace& ns);
+DLLLOCAL QoreEnumDecl* init_enum_TlsVerifyMode(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_ExecMode(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_DateUnit(QoreNamespace& ns);
 
@@ -2383,6 +2386,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
 
     enumHTTP2Mode = init_enum_HTTP2Mode(qns);
     enumHTTP3Mode = init_enum_HTTP3Mode(qns);
+    enumTlsVerifyMode = init_enum_TlsVerifyMode(qns);
     enumExecMode = init_enum_ExecMode(qns);
     enumDateUnit = init_enum_DateUnit(qns);
 
@@ -2511,6 +2515,9 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     // to resolve circular dependencies: Program/Expression class, and SandboxManager, whose callGoverned() takes a
     // Program
     preinitProgramClass();
+    // the host attestation classes (qore#8257): before SandboxManager, whose createHostAttestation() returns one
+    qns.addSystemClass(initHostAttestationSnapshotClass(qns));
+    qns.addSystemClass(initHostAttestationClass(qns));
     qns.addSystemClass(initSandboxManagerClass(qns));  // must be before Program class
     qns.addSystemClass(initParseOptionsClass(qns));  // must be before Program class
     qns.addSystemClass(initExpressionClass(qns));

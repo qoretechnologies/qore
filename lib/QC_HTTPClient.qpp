@@ -680,6 +680,10 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       and the environment is not consulted when a certificate is verified; it implies \c ssl_verify_cert unless that
       option is given as @ref False; a client with a trust store cannot be serialized (since %Qore 3.0)
     - \c ssl_verify_cert: if @ref True "True" then the server's certificate will only be accepted if it's verified
+      (the certificate chain and the host name); if @ref False "False", the server is not verified; if not given,
+      the process-wide TLS verification mode applies (see set_global_tls_verify_mode()), which verifies the server
+      by default (since %Qore 3.0: @ref False "False" was ignored before, and a client without the option did not
+      verify the server)
     - \c timeout: The timeout value in milliseconds (also can be a @ref relative_dates "relative date-time value" for
       clarity, ex: \c 5m)
     - \c url: A string giving the URL to connect to

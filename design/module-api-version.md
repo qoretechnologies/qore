@@ -139,6 +139,19 @@ function under API 2.4 (#8669): a DBI driver checks a reconnect that it makes on
 declaration or layout changes, and a driver built with the previous headers does not use it (it reconnects to the
 checked addresses without checking them again).
 
+`enumTlsVerifyMode` (qore/QoreEnumDecl.h), `QoreFtpClient::setSslVerifyMode()` and
+`QoreFtpClient::getSslVerifyMode()` add exported symbols, and `QORE_SSL_VERIFY_MODE_UNSET` (qore/common.h) a macro,
+under API 2.4 (#8721); the default of `HttpClientConnectionManagerBase::Options::ssl_verify_mode` changes from
+`SSL_VERIFY_NONE` to `QORE_SSL_VERIFY_MODE_UNSET` (the connections follow the process-wide TLS verification mode), with
+no layout change: a module built with the previous headers sets an explicit `SSL_VERIFY_NONE`, which turns
+verification off as before.
+
+`qore_pin_path()`, the `qore_pinned_path_*()` functions, the opaque type `QorePinnedPath`, the flag
+`QORE_PIN_RESOLVE_LEAF_LINK` and the inline holder `QorePinnedPathHolder` (feature macro `_QORE_HAS_PINNED_PATH`,
+qore/QoreSandboxManager.h) are added under API 2.4 (#8548): exported functions and a type that a module built with the
+previous headers does not use; the holder's inline code only calls the new functions, and no existing declaration or
+layout changes.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

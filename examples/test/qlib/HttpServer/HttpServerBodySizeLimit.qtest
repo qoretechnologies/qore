@@ -779,6 +779,7 @@ qiurSfIBhXYMDdqWsl9GD+c=
         # Use a raw socket to send the oversized WebSocket frame
         # WebSocketClient may not let us send oversized messages easily
         Socket s();
+        s.setSslVerifyMode(SSL_VERIFY_NONE);
         s.connectSSL("localhost:" + mAsyncSslPort);
 
         # Perform WebSocket upgrade handshake

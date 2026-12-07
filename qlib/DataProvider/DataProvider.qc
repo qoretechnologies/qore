@@ -2238,9 +2238,21 @@ if (action.data_provider_info) {
     }
 
     #! Shuts down background services related to data providers
-    /** @since DataProvider 3.0
+    /** Runs and removes every shutdown handler registered with registerShutdownHandler(); for the host's code, before
+        the process exits
+
+        @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs, also a trusted (governed) sandbox, cannot shut
+        down the services: they are shared by every caller of the process, and the handlers are the host's code
+        @throw DATA-PROVIDER-CALLBACK-ERROR code that is restricted or acts for restricted code and that no sandbox
+        governs (such as a method of a class that restricted code declared) cannot shut down the services
+
+        @since DataProvider 3.0
     */
-    static shutdown() {
+    static shutdown() [dom=PROCESS_CONTROL] {
+        # the services and the registry of their handlers are process-wide, and the handlers are the code of the host,
+        # which would run on the caller's thread (qore#8805)
+        SandboxManager::checkProcessWideRegistration("shut down data provider services");
+        DataProvider::checkNotRestricted("shut down data provider services", NOTHING);
         foreach hash<auto> i in ((remove smap).pairIterator()) {
             try {
                 i.value();

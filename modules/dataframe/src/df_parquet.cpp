@@ -3673,7 +3673,7 @@ void QoreDataFrame::writeParquet(const std::string& path, const QoreHashNode* op
     // the file is written to a temporary file that replaces the target only when it was written completely, so that
     // the target is left unchanged by any error (qore#8532)
     DataFrameAtomicFile out(".dataframe-parquet-tmp-");
-    if (out.open(path, smh.get(), xsink)) {
+    if (out.open(path, xsink)) {
         return;
     }
     if (writeParquetTable(*table, pool, out, row_group_size, properties_builder.build(),

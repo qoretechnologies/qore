@@ -331,6 +331,7 @@ class SocketTest inherits QUnit::Test {
 
         background sub () {
             Socket s0();
+            s0.setSslVerifyMode(SSL_VERIFY_NONE);
             s0.connectSSL("localhost:" + port);
             s0.send(str);
         }();
@@ -1336,6 +1337,7 @@ class SocketTest inherits QUnit::Test {
 
             Socket s1();
 
+            s1.setSslVerifyMode(SSL_VERIFY_NONE);
             s1.connectSSL("127.0.0.1:" + serverToClient.get(2s));
 
             binary b = get_random_bytes(BinarySize);
@@ -1671,6 +1673,7 @@ class SocketTest inherits QUnit::Test {
 
                 Socket sender();
                 port = q.get();
+                sender.setSslVerifyMode(SSL_VERIFY_NONE);
                 sender.connectSSL("localhost:" + port);
 
                 SocketPollOperation spop_send = sender.startPollSend(bigmsg);
@@ -1723,6 +1726,7 @@ class SocketTest inherits QUnit::Test {
                     });
                 }
 
+                s2.setSslVerifyMode(SSL_VERIFY_NONE);
                 spop = s2.startPollConnectSsl(target);
                 assertEq("connect-ssl", spop.getGoal());
                 assertEq("connecting", spop.getState());
@@ -1777,6 +1781,7 @@ class SocketTest inherits QUnit::Test {
                 int port3 = q.get();
 
                 target = "127.0.0.1:" + port3;
+                s2.setSslVerifyMode(SSL_VERIFY_NONE);
                 spop = s2.startPollConnectSsl(target);
                 assertEq("connect-ssl", spop.getGoal());
                 assertEq("connecting", spop.getState());
@@ -1827,6 +1832,7 @@ class SocketTest inherits QUnit::Test {
                 int port3 = q.get();
 
                 target = "127.0.0.1:" + port3;
+                s2.setSslVerifyMode(SSL_VERIFY_NONE);
                 spop = s2.startPollConnectSsl(target);
                 assertEq("connect-ssl", spop.getGoal());
                 assertEq("connecting", spop.getState());
@@ -1977,6 +1983,7 @@ class SocketTest inherits QUnit::Test {
         background doServ(q);
 
         Socket s1();
+        s1.setSslVerifyMode(SSL_VERIFY_NONE);
         s1.connectSSL("127.0.0.1:" + q.get());
 
         if (m_options.verbose > 2) {
@@ -2041,6 +2048,7 @@ class SocketTest inherits QUnit::Test {
         background sub () {
             on_exit done.dec();
             Socket c();
+            c.setSslVerifyMode(SSL_VERIFY_NONE);
             c.connectSSL("127.0.0.1:" + q.get(), 15s);
             # read until the server closes the connection
             try {
@@ -2086,6 +2094,7 @@ class SocketTest inherits QUnit::Test {
     sslReadDisconnect(Queue q) {
         Socket s();
         int port = q.get();
+        s.setSslVerifyMode(SSL_VERIFY_NONE);
         s.connectSSL("127.0.0.1:" + port);
 
         # get one byte
@@ -2100,6 +2109,7 @@ class SocketTest inherits QUnit::Test {
         Socket s();
         # wait for server to be listening and get port
         int port = q.get();
+        s.setSslVerifyMode(SSL_VERIFY_NONE);
         s.connectSSL("127.0.0.1:" + port);
         assertThrows("SOCKET-CLOSED", \s.readHTTPHeader());
     }
@@ -2164,6 +2174,7 @@ class SocketTest inherits QUnit::Test {
         bool secure;
         string ok;
         try {
+            client.setSslVerifyMode(SSL_VERIFY_NONE);
             client.upgradeClientToSSL(15s);
             secure = client.isSecure();
             client.upgradeClientToSSL(15s);
@@ -2359,6 +2370,7 @@ class SocketTest inherits QUnit::Test {
             *hash<ExceptionInfo> err;
             string ok;
             try {
+                client.setSslVerifyMode(SSL_VERIFY_NONE);
                 client.upgradeClientToSSL(15s);
                 SocketTest::heldFlightEvent(events, t0, "client: upgraded");
                 ok = client.recv(2, 15s);
@@ -2438,6 +2450,7 @@ class SocketTest inherits QUnit::Test {
         peer.setAlpnProtocols(("h2", "http/1.1"));
 
         SocketPollOperation server_op = peer.startPollUpgradeServerToSSL();
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
         SocketPollOperation client_op = client.startPollUpgradeClientToSSL();
 
         int deadline = clock_get_monotonic_us() + get_duration_microseconds(15s);
@@ -2538,6 +2551,7 @@ class SocketTest inherits QUnit::Test {
         }();
 
         Socket sender();
+        sender.setSslVerifyMode(SSL_VERIFY_NONE);
         sender.connectSSL("127.0.0.1:" + port);
 
         SocketPollOperation spop_send = sender.startPollSend(bigmsg);
@@ -2586,6 +2600,7 @@ class SocketTest inherits QUnit::Test {
         Socket client();
         # Set ALPN protocols on client - prefer h2
         client.setAlpnProtocols(("h2", "http/1.1"));
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
         client.connectSSL("127.0.0.1:" + port);
 
         # Check negotiated protocol on client side
@@ -3082,6 +3097,7 @@ class SocketTest inherits QUnit::Test {
                 }
                 if (strlen(m_options.clientkey))
                     s.setPrivateKey(m_options.clientkey);
+                s.setSslVerifyMode(SSL_VERIFY_NONE);
                 s.connectINETSSL(client_host, client_port, 15s, fam);
 
                 string str = s.verifyPeerCertificate();
@@ -3608,6 +3624,7 @@ class SocketTest inherits QUnit::Test {
 
         # Async SSL connect using poll operation
         Socket client();
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
         SocketPollOperation spop = client.startPollConnectSsl("localhost:" + port);
         assertEq("connect-ssl", spop.getGoal());
 

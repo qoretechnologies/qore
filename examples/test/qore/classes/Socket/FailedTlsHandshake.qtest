@@ -42,6 +42,7 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
         addTestCase("constructor alloc failure rolls back client TLS state", \constructorAllocFailureClientTest());
         addTestCase("constructor alloc failure rolls back server TLS state", \constructorAllocFailureServerTest());
         addTestCase("constructor alloc failure rolls back HTTP/1 SSL upgrade", \constructorAllocFailureHttp1Test());
+        addTestCase("every alloc failure of the HTTP/1 SSL upgrade", \allocFailureHttp1SweepTest());
         set_return_value(main());
     }
 
@@ -308,6 +309,8 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
             px.listener.close();
             px.done.waitForZero(5s);
         }
+        # the proxy's certificate is not verified: the test is not about peer verification (qore#8721)
+        sock.setSslVerifyMode(SSL_VERIFY_NONE);
         DummyHttpPollConnection conn();
         Http1ClientPollOperationBase op(sock, "127.0.0.1:" + px.port, "127.0.0.1", 443,
             True, True, False, conn, True);
@@ -329,6 +332,8 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
             px.listener.close();
             px.done.waitForZero(5s);
         }
+        # the proxy's certificate is not verified: the test is not about peer verification (qore#8721)
+        sock.setSslVerifyMode(SSL_VERIFY_NONE);
         DummyHttpPollConnection conn();
         Http1ClientPollOperationBase op(sock, "127.0.0.1:" + px.port, "127.0.0.1", 443,
             True, True, False, conn, True);
@@ -439,4 +444,125 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
         testSkip("requires debug build (dbg_fail_allocation)");
 %endif
     }
+
+    #! fails each creation of a hash member of the HTTP/1 SSL upgrade in turn, until the upgrade succeeds (qore#8743)
+    /** Each count either succeeds or fails with MEMORY-ALLOCATION-ERROR (raised, or recorded in the operation), and a
+        failure leaves the socket secure only when the TLS handshake was completed; the counts include the creation of
+        a member of a hashdecl hash (hash<SocketPollOperationInfo> in Socket::poll()), whose failure freed a hash that
+        still had members (qore#8743)
+    */
+    allocFailureHttp1SweepTest() {
+%ifdef QoreDebug
+        # the number of the counts depends on the poll iterations of the connect and on the execution mode; the
+        # upgrade succeeds after fewer than 100
+        int failed = 0;
+        for (int n = 1; n <= 1000; ++n) {
+            *bool ok = allocFailureHttp1Upgrade(n);
+            if (ok) {
+                assertGt(0, failed, "an allocation of the upgrade failed before it succeeded");
+                return;
+            }
+            ++failed;
+        }
+        fail("the HTTP/1 SSL upgrade never succeeded");
+%else
+        testSkip("requires debug build (dbg_fail_allocation)");
+%endif
+    }
+
+%ifdef QoreDebug
+    #! runs the HTTP/1 SSL upgrade with the \a n th creation of a hash member failing
+    /** @return True if the upgrade succeeded, False if it failed with MEMORY-ALLOCATION-ERROR (raised or recorded)
+    */
+    private bool allocFailureHttp1Upgrade(int n) {
+        Socket listener();
+        listener.setCertificate(TestCertificates::CertPem);
+        listener.setPrivateKey(TestCertificates::KeyPem);
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        # True if the server completed the TLS handshake
+        Queue server_q();
+        Queue stop_q();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            bool server_ok = False;
+            Socket srv;
+            try {
+                srv = listener.accept(5s);
+                srv.upgradeServerToSSL(5s);
+                server_ok = True;
+            } catch () {
+            }
+            server_q.push(server_ok);
+            if (srv) {
+                if (server_ok) {
+                    # kept open until the client has checked the connection
+                    stop_q.get(5s);
+                }
+                srv.close();
+            }
+        }();
+        Socket sock();
+        on_exit {
+            dbg_fail_allocation(0, -1);
+            stop_q.push(True);
+            sock.close();
+            listener.close();
+            done.waitForZero(5s);
+        }
+        # the server's self-signed certificate is not verified: the test is about allocation failures, not peer
+        # verification (qore#8721)
+        sock.setSslVerifyMode(SSL_VERIFY_NONE);
+        DummyHttpPollConnection conn();
+        Queue eq();
+        sock.setEventQueue(eq);
+        Http1ClientPollOperationBase op(sock, "127.0.0.1:" + port, "127.0.0.1", port,
+            True, False, False, conn, False);
+        *hash<ExceptionInfo> err;
+        dbg_fail_allocation(n, -1);
+        try {
+            while (!op.isReady()) {
+                *hash<SocketPollInfo> info = op.continuePoll();
+                if (!info) {
+                    break;
+                }
+                Socket::poll((info,), 5s);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            dbg_fail_allocation(0, -1);
+            err = ex;
+        }
+        dbg_fail_allocation(0, -1);
+        # an error in the upgrade ends the operation with the error recorded, not raised: it is checked as a raised one
+        if (!err && !op.isReady()) {
+            *hash<auto> recorded = op.getError();
+            if (!exists recorded) {
+                # reported once; the sweep ends here
+                fail(sprintf("count %d: the operation ended without an error and is not ready", n));
+                return True;
+            }
+            err = <ExceptionInfo>{"err": recorded.err, "desc": recorded.desc};
+        }
+        if (!err) {
+            assertTrue(op.isReady(), sprintf("count %d: the upgrade is ready", n));
+            assertTrue(sock.isSecure(), sprintf("count %d: the socket is secure", n));
+            return True;
+        }
+        assertEq("MEMORY-ALLOCATION-ERROR", err.err, sprintf("count %d: %s: %s", n, err.err, err.desc));
+        # releasing the operation rolls back a TLS handshake that it did not complete
+        remove op;
+        bool client_secure = sock.isSecure();
+        # the end of the connection ends a handshake that the server has not completed, and the listener an accept
+        # that has not been made
+        sock.close();
+        listener.close();
+        bool server_secure = server_q.get(5s);
+        if (client_secure) {
+            assertTrue(server_secure, sprintf("count %d: the socket is secure only after a complete handshake", n));
+        }
+        return False;
+    }
+%endif
 }
