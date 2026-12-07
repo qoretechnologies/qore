@@ -535,7 +535,7 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
             err = ex;
         }
         dbg_fail_allocation(0, -1);
-        # an error in the upgrade ends the operation with the error recorded, not raised
+        # an error that ended the operation without being raised would be recorded in the operation
         bool recorded_error;
         if (!err && !op.isReady()) {
             *hash<auto> recorded = op.getError();
@@ -556,8 +556,10 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
         }
         assertEq("MEMORY-ALLOCATION-ERROR", err.err, sprintf("count %d: %s: %s", n, err.err, err.desc));
         if (recorded_error) {
-            # a recorded error closes the connection when it is recorded (publishError() -> closeIo(), which clears
-            # the TLS state without raising): the socket is not secure when the poll ends, before the operation is
+            # a guard on every platform: an allocation failure in the upgrade is always raised, never recorded, so
+            # the current code never gets here; it checks that a regression that records the error instead also
+            # closes the connection when the error is recorded (publishError() -> closeIo(), which clears the TLS
+            # state without raising): the socket must not be secure when the poll ends, before the operation is
             # released
             assertFalse(sock.isSecure(), sprintf("count %d: the socket is not secure after a recorded error", n));
         }
