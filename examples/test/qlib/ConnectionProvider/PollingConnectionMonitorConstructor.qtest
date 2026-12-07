@@ -58,6 +58,9 @@ class PollingConnectionMonitorConstructorTest inherits QUnit::Test {
             \testTwoArgController());
         addTestCase("0-arg and logger-only PollingConnectionMonitor constructors still work",
             \testLoggerOnlyConstructors());
+        addTestCase("a controller of the exact AsyncSocketIoController class is the controller, not the logger",
+            \testExactClassController());
+        addTestCase("a plain LoggerWrapper is the logger", \testLoggerWrapper());
         set_return_value(main());
     }
 
@@ -160,5 +163,65 @@ class PollingConnectionMonitorConstructorTest inherits QUnit::Test {
             on_exit m.stop();
             assertTrue(m.getMonitorLogger() === l, "1-arg logger constructor preserves logger");
         }
+    }
+
+    testExactClassController() {
+        # an exact AsyncSocketIoController matches the controller variant exactly; the monitor's logger is checked
+        # with its public isLogger()
+        AsyncSocketIoController ctl();
+        on_exit ctl.stopClear();
+        {
+            PollingConnectionMonitor m(ctl);
+            on_exit m.stop();
+            assertFalse(m.isLogger(ctl), "the exact class is not the logger");
+        }
+        {
+            InspectableMonitor m(ctl);
+            on_exit m.stop();
+            assertNothing(m.getMonitorLogger(), "the exact class is not stored as the logger");
+        }
+        # the process-wide wrapper, which is of the exact class
+        {
+            AsyncSocketIoController g = getGlobalAsyncIoController();
+            PollingConnectionMonitor m(g);
+            on_exit m.stop();
+            assertFalse(m.isLogger(g), "the process-wide wrapper is not the logger");
+        }
+        # a subclass, also typed as LoggerInterface or untyped
+        ProbeController probe();
+        on_exit probe.stopClear();
+        LoggerInterface li = probe;
+        auto a = probe;
+        foreach auto c in ((probe, li, a)) {
+            PollingConnectionMonitor m(c);
+            on_exit m.stop();
+            assertFalse(m.isLogger(probe), sprintf("a subclass typed as %s is not the logger", c.className()));
+        }
+        # with a logger
+        Logger l("pcm-exact", LoggerLevel::getLevelInfo());
+        PollingConnectionMonitor m(ctl, l);
+        on_exit m.stop();
+        assertTrue(m.isLogger(l), "2-arg (ctl, logger) sets the logger");
+        assertFalse(m.isLogger(ctl));
+    }
+
+    testLoggerWrapper() {
+        Logger l("pcm-wrapper", LoggerLevel::getLevelInfo());
+        LoggerWrapper lw(l);
+        {
+            PollingConnectionMonitor m(lw);
+            on_exit m.stop();
+            assertTrue(m.isLogger(lw), "a LoggerWrapper that is not a controller is the logger");
+        }
+        {
+            InspectableMonitor m(lw);
+            on_exit m.stop();
+            assertTrue(m.getMonitorLogger() === lw, "a LoggerWrapper that is not a controller is the logger");
+        }
+        # also typed as LoggerInterface
+        LoggerInterface li = lw;
+        PollingConnectionMonitor m(li);
+        on_exit m.stop();
+        assertTrue(m.isLogger(lw), "a LoggerInterface-typed LoggerWrapper is the logger");
     }
 }
