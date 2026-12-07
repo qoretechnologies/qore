@@ -175,9 +175,9 @@
 
     @par HttpServer Answers Unsupported Request Content-Encoding With HTTP 415
     @ref HttpServer::HttpServer "HttpServer" and @ref RestHandler::RestHandler "RestHandler" now answer an unsupported
-    request \c Content-Encoding with HTTP 415 and an \c Accept-Encoding header listing the supported codings instead of
-    HTTP 500 (see @ref HttpServer::AbstractHttpRequestHandler::decodeRequestBody() "decodeRequestBody()";
-    <a href="https://github.com/qoretechnologies/qore/issues/8745">issue 8745</a>).
+    request \c Content-Encoding with HTTP 415 and \c Accept-Encoding instead of HTTP 500, and match coding names
+    case-insensitively (e.g. \c "GZIP" now returns 200 instead of 500 as in 2.x; also in
+    @ref DataStreamUtil::ds_get_content_decode() "ds_get_content_decode()"; issues 8745, 8826).
 
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended
@@ -2726,6 +2726,11 @@
     Projects that build user modules with the %Qore CMake macros can give the \c qcc compile of each module an
     environment and dependencies of its own (@ref aot_module_compile_env;
     <a href="https://github.com/qoretechnologies/qore/issues/8654">issue 8654</a>).
+
+    @par Active Exception Count of the Current Thread
+    @ref Qore::active_exception_count() "active_exception_count()" returns the number of exceptions active on the
+    current thread, so that a scope guard can tell a new exception leaving its scope from one that was already active
+    when it was created (<a href="https://github.com/qoretechnologies/qore/issues/8823">issue 8823</a>).
 
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
