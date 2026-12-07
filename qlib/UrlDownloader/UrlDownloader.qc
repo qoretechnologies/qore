@@ -704,14 +704,14 @@ public class UrlDownloader {
     private:internal static string getConnectionUrl(string name) {
         (*string conn_name, *string path) = (name =~ x/^([^\/]+)(\/.*)?$/);
         if (!conn_name) {
-            throw "DOWNLOAD-URL-ERROR", sprintf("%y is not a URL or a connection name", name);
+            throw "DOWNLOAD-URL-ERROR", sprintf("%y is not a URL or a connection name", get_masked_url(name));
         }
         AbstractConnection conn;
         try {
             conn = get_connection(conn_name);
         } catch (hash<ExceptionInfo> ex) {
             throw "DOWNLOAD-URL-ERROR", sprintf("%y is not a URL, and no connection with this name can be found: "
-                "%s", name, ex.desc);
+                "%s", get_masked_url(name), ex.desc);
         }
         string url = conn.getRealUrl(conn.url, conn.getConnectionSchemeInfo(), "");
         if (path) {

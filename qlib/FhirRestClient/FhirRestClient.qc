@@ -1011,7 +1011,7 @@ hash<auto> oauth2_options = FhirRestClient::FhirRestClient::makeSmartBackendOAut
             if (link.protocol.lwr() != base.protocol.lwr() || link.host.lwr() != base.host.lwr()
                     || getUrlPort(link) != getUrlPort(base)) {
                 throw "FHIR-PAGINATION-ERROR",
-                    sprintf("FHIR Bundle pagination link targets a different endpoint: %y", url);
+                    sprintf("FHIR Bundle pagination link targets a different endpoint: %y", get_masked_url(url));
             }
 
             path = link.path;

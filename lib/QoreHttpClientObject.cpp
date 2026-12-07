@@ -2480,7 +2480,11 @@ struct qore_httpclient_priv {
     DLLLOCAL int setRedirectOriginUnlocked(const char* str, con_info& connection, ExceptionSink* xsink) {
         QoreURL url(str);
         if (!url.isValid() || !url.getHost()) {
-            xsink->raiseException("HTTP-CLIENT-URL-ERROR", "redirect location origin '%s' cannot be parsed", str);
+            // the origin is not given: it is built from the authority of a reference without its user information,
+            // so the text of a password that the parser does not read as one (ex: after a raw '#') can be in its
+            // host, where q_mask_url_password() cannot find it; the caller appends the reference with its password
+            // masked (qore#8912)
+            xsink->raiseException("HTTP-CLIENT-URL-ERROR", "the origin of the URL cannot be parsed");
             return -1;
         }
 
@@ -2668,8 +2672,9 @@ struct qore_httpclient_priv {
 
         std::string request_url = get_request_url(conn, target);
 
-        QoreStringMaker what("redirect location '%s' from '%s' (code %d)", loc->c_str(), request_url.c_str(),
-            code);
+        // the location is given with any password masked, as it is in every error of the redirect (qore#8912)
+        QoreStringMaker what("redirect location '%s' from '%s' (code %d)",
+            q_mask_url_password(std::string(loc->c_str(), loc->size())).c_str(), request_url.c_str(), code);
         if (resolveRequestTargetUnlocked(xsink, "HTTP-CLIENT-REDIRECT-ERROR", what.c_str(), loc->c_str(),
                 loc->size(), conn, target, next.conn, next.target)) {
             return -1;
@@ -2751,8 +2756,16 @@ struct qore_httpclient_priv {
         if (tmp) {
             prot_map_t::const_iterator i = prot_map.find(tmp->c_str());
             if (i == prot_map.end()) {
-                xsink->raiseException("HTTP-CLIENT-UNKNOWN-PROTOCOL", "protocol '%s' is not supported",
-                    tmp->c_str());
+                // the protocol is the text before the first "://", which can be in the path or the query of a URL
+                // without a scheme, so that it holds the user information; it is given only if it is a scheme
+                // (qore#8912)
+                if (QoreUriReference::isValidScheme(tmp->c_str(), tmp->size())) {
+                    xsink->raiseException("HTTP-CLIENT-UNKNOWN-PROTOCOL", "protocol '%s' is not supported",
+                        tmp->c_str());
+                } else {
+                    xsink->raiseException("HTTP-CLIENT-UNKNOWN-PROTOCOL", "the protocol of the URL is not a "
+                        "valid scheme");
+                }
                 return -1;
             }
 
@@ -2807,8 +2820,14 @@ struct qore_httpclient_priv {
         const QoreString *tmp = url.getProtocol();
         if (tmp) {
             if (strcasecmp(tmp->c_str(), "http") && strcasecmp(tmp->c_str(), "https")) {
-                xsink->raiseException("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "protocol '%s' is not supported for "
-                    "proxies, only 'http' and 'https'", tmp->c_str());
+                // the protocol is given only if it is a scheme: it can hold the user information (qore#8912)
+                if (QoreUriReference::isValidScheme(tmp->c_str(), tmp->size())) {
+                    xsink->raiseException("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "protocol '%s' is not supported for "
+                        "proxies, only 'http' and 'https'", tmp->c_str());
+                } else {
+                    xsink->raiseException("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "the protocol of the proxy URL is not "
+                        "a valid scheme; only 'http' and 'https' are supported for proxies");
+                }
                 return -1;
             }
 
@@ -3940,7 +3959,8 @@ void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client, QoreSSL
             return;
         }
         QoreStringDataHelper value(it.getValue());
-        if (q_check_no_nul(value.c_str(), value.size(), "credential origin", "HTTP client credentials",
+        // the origin is a URL, which can have a password: it is not given (qore#8912)
+        if (q_check_secret_no_nul(value.c_str(), value.size(), "credential origin", "HTTP client credentials",
                 "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", xsink)) {
             return;
         }
@@ -7738,9 +7758,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         if (!location) {
             location = "<no location>";
         }
+        // the location is given with any password masked (qore#8912)
         xsink->raiseException("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED",
             "maximum redirections (%d) exceeded; redirect code %d to '%s' ignored (message: '%s')",
-            max_redirects, code, location, msg);
+            max_redirects, code, q_mask_url_password(location).c_str(), msg);
         return nullptr;
     }
 
@@ -9527,9 +9548,11 @@ public:
             return -1;
         }
         if (request->chain.count >= request->max_redirects) {
+            // the location is given with any password masked (qore#8912)
             xsink->raiseException("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED",
                 "maximum redirections (%d) exceeded; redirect code %d to '%s' ignored (message: '%s')",
-                request->max_redirects, code, loc->c_str(), msg);
+                request->max_redirects, code, q_mask_url_password(std::string(loc->c_str(), loc->size())).c_str(),
+                msg);
             return -1;
         }
 

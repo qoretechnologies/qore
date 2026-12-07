@@ -2257,8 +2257,9 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
 
     #! Logs a redirect that is about to be followed
     private logRedirect(HttpRedirectFollower rf, int status_code, *hash<auto> resp_headers) {
+        # the location is given with any password masked (qore#8912)
         log(LoggerLevel::DEBUG, "redirect %d/%d: %d -> %s", rf.getRedirects().size() + 1, rf.getMaxRedirects(),
-            status_code, resp_headers.location);
+            status_code, get_masked_url(resp_headers.location.toString()));
     }
 
     #! Returns request headers with the default headers of the manager added
@@ -2537,7 +2538,8 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                 if (ex.err == "HTTPCLIENT-CONNECT-ERROR" && !proxy_connect_retried
                         && processProxyConnectFailureIntern(url, ex.arg)) {
                     proxy_connect_retried = True;
-                    log(LoggerLevel::DEBUG, "answering the authentication challenge of the proxy for %s", url);
+                    log(LoggerLevel::DEBUG, "answering the authentication challenge of the proxy for %s",
+                        get_masked_url(url));
                     evictDeadConnections(url);
                     retried_error = ex;
                     retried_stream = stream;

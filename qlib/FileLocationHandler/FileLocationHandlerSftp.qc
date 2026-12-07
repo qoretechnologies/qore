@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file FileLocationHandlerSftp.qc module for returning file data from a URL-like location string
 
-/*  FileLocationHandlerSftp Copyright 2021 - 2024 Qore Technologies, s.r.o.
+/*  FileLocationHandlerSftp Copyright 2021 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -268,7 +268,7 @@ class FileLocationHandlerSftp inherits AbstractFileLocationHandler {
             load_module("ssh2");
         } catch (hash<ExceptionInfo> ex) {
             throw ex.err, sprintf("cannot retrieve %y with SFTP; the ssh2 module cannot be "
-                "loaded: %s", location, ex.desc), ex.arg;
+                "loaded: %s", get_masked_url(location), ex.desc), ex.arg;
         }
         object sftp = create_object("SFTPClient", location);
         if (opts.ssh2_private_key) {

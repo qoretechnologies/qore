@@ -956,28 +956,28 @@ public class PineconeVectorStore inherits AbstractVectorStore {
         if (h =~ /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//) {
             if (h !~ /^https:\/\//) {
                 throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which names a "
-                    "scheme other than \"https\"; refusing to send the API key over it", host);
+                    "scheme other than \"https\"; refusing to send the API key over it", get_masked_url(host));
             }
             h = replace(h, "https://", "");
         }
         # credentials in the authority would send the key to whoever the response names
         if (h =~ /@/) {
             throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which carries "
-                "credentials; refusing to use it", host);
+                "credentials; refusing to use it", get_masked_url(host));
         }
         # drop any path and port, leaving the bare host
         h = (h =~ x/^([^\/]*)/)[0] ?? "";
         h = (h =~ x/^([^:]*)/)[0] ?? "";
         if (!h.val()) {
             throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which names no "
-                "host", host);
+                "host", get_masked_url(host));
         }
         # matched label by label: "pinecone.io" admits a subdomain of it and nothing else, so
         # "evil-pinecone.io" is refused where a plain string-suffix test would accept it
         if (h != AllowedHostSuffix
             && h.substr(-(AllowedHostSuffix.size() + 1)) != "." + AllowedHostSuffix) {
             throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which is not %y or "
-                "a subdomain of it; refusing to send the API key to it", host, AllowedHostSuffix);
+                "a subdomain of it; refusing to send the API key to it", get_masked_url(host), AllowedHostSuffix);
         }
         return h;
     }

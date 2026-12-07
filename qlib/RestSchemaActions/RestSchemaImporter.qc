@@ -357,7 +357,7 @@ public class RestSchemaImporter {
     */
     static hash<RestSchemaImportResultInfo> import(hash<RestSchemaImportInfo> doc, *hash<auto> opts) {
         on_error rethrow $1.err, sprintf("%s (while importing the %s schema from %y)", $1.desc, doc.name,
-            doc.source);
+            get_masked_url(doc.source));
 
         hash<RestSchemaSourceInfo> src = RestSchemaImporter::fetch(doc.source);
 
@@ -581,18 +581,18 @@ public class RestSchemaImporter {
 
         auto parsed;
         {
-            on_error rethrow $1.err, sprintf("%s (while parsing %y as %s)", $1.desc, source,
+            on_error rethrow $1.err, sprintf("%s (while parsing %y as %s)", $1.desc, get_masked_url(source),
                 json ? "JSON" : "YAML");
             parsed = json ? parse_json(text) : RestSchemaImporter::parseYamlDocument(text);
         }
         if (parsed.typeCode() != NT_HASH) {
-            throw "REST-SCHEMA-IMPORT-ERROR", sprintf("%y parsed as %s, not as a schema document", source,
-                parsed.type());
+            throw "REST-SCHEMA-IMPORT-ERROR", sprintf("%y parsed as %s, not as a schema document",
+                get_masked_url(source), parsed.type());
         }
         hash<auto> schema = parsed;
         if (!schema.paths) {
             throw "REST-SCHEMA-IMPORT-ERROR", sprintf("%y declares no paths, so it is not a usable REST "
-                "schema; top-level members: %y", source, keys schema);
+                "schema; top-level members: %y", get_masked_url(source), keys schema);
         }
 
         int operations = 0;
@@ -782,7 +782,7 @@ public class RestSchemaImporter {
             }
             if (!found) {
                 throw "REST-SCHEMA-IMPORT-ERROR", sprintf("operation %s %s does not declare server %y",
-                    op.method, op.path, server_url);
+                    op.method, op.path, get_masked_url(server_url));
             }
             remove rv.paths{op.path}{method}.servers;
             remove rv.paths{op.path}.servers;
