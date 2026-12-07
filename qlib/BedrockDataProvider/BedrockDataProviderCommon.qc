@@ -36,7 +36,10 @@ public namespace BedrockDataProvider {
     the opt-outs that rely on it (see @ref RestClient::rest_tls_options_for_other_server()
     "rest_tls_options_for_other_server()"); when the runtime's manager has no trust option, the control plane is
     verified with the trust options of the client (see @ref RestClientIo::RestClientIo::getTlsOptionsForUrl()
-    "getTlsOptionsForUrl()") (qore#8723).
+    "getTlsOptionsForUrl()") (qore#8723).  Code that may not copy the runtime's manager (code that a sandbox restricts
+    and that does not own it, or for which the manager is bound to the runtime's target) does not get such a copy:
+    its control-plane requests use the runtime's manager, which checks them with the runtime's pin and binding.  After
+    @ref close(), the next control-plane request creates the control plane's manager again.
 */
 public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo {
     private {
@@ -46,6 +49,15 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
 
         #! The connection manager of the control-plane client when it does not share this client's manager
         *HttpClientIo::HttpClientConnectionManager control_mgr;
+
+        #! The options of the control-plane client, without its TLS options, if the control plane is another server
+        *hash<auto> control_opts;
+
+        #! True if the connections of the control plane's own manager were closed by close()
+        bool control_closed = False;
+
+        #! Serializes the creation of the control-plane client
+        Mutex control_lock();
 
         #! Retains the supplied manager's owner for this router and every child action using it
         *AwsRestClient::AwsRestClientIo source_client;
@@ -65,44 +77,26 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         string control_url = opts.bedrock_control_url
             ?? BedrockRestClient::BedrockRestConnection::getControlPlaneUrl(getUrl());
         if (control_url != getUrl()) {
-            # the TLS options of the control-plane endpoint: a certificate pinned for the runtime server is not
-            # given to a control-plane endpoint of another origin, nor are the opt-outs that rely on it (qore#8723)
-            hash<auto> tls_opts = getTlsOptionsForUrl(control_url);
-            hash<auto> control_opts = opts - "bedrock_control_url" + {"url": control_url};
-            HttpClientIo::HttpClientConnectionManager mgr = getConnectionManager();
-            if (mgr.getSslPinnedCertificate() && !exists tls_opts.ssl_pinned_cert) {
-                # the manager checks every server with its pin, so the control-plane client gets a manager of its
-                # own: a copy of the runtime's manager, with its proxy, timeouts, limits and other settings, whose TLS
-                # options are those of the runtime's manager for another server; the trust options of the client
-                # apply when the manager has none
-                hash<auto> mgr_tls = mgr.getTlsOptions();
-                if (!mgr_tls{RestClient::ServiceTlsTrustOptions}.empty()) {
-                    tls_opts -= RestClient::ServiceTlsTrustOptions;
-                }
-                control_mgr = mgr.copyWithTlsOptions(RestClient::rest_tls_options_for_other_server(tls_opts
-                    + mgr_tls));
-                # the TLS settings are those of the manager
-                control = new AwsRestClient::AwsRestClientIo(control_opts - RestClient::ServiceTlsOptions,
-                    control_mgr);
-            } else {
-                control = new AwsRestClient::AwsRestClientIo(control_opts - RestClient::ServiceTlsOptions
-                    + tls_opts, mgr);
-            }
+            control_opts = opts - "bedrock_control_url" - RestClient::ServiceTlsOptions + {"url": control_url};
+            createControl();
         }
     }
 
     #! Closes all connections of this client and of its control-plane client
     /** As with @ref RestClientIo::RestClientIo::close() "RestClientIo::close()", the connections of a shared
         connection manager given to the constructor are not closed; those of the control plane's own connection
-        manager (see @ref BedrockDataProvider::BedrockEndpointRestClientIo "BedrockEndpointRestClientIo") are
+        manager (see @ref BedrockDataProvider::BedrockEndpointRestClientIo "BedrockEndpointRestClientIo") are, and the
+        next control-plane request creates a new one
     */
     close() {
-        AwsRestClient::AwsRestClientIo::close();
-        if (control_mgr) {
-            control_mgr.closeAll();
-        } else if (control) {
-            control.close();
+        on_exit {
+            AutoLock al(control_lock);
+            if (control_mgr && !control_closed) {
+                control_mgr.closeAll();
+                control_closed = True;
+            }
         }
+        AwsRestClient::AwsRestClientIo::close();
     }
 
     #! Sends a request to the endpoint owning its path
@@ -114,8 +108,9 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     */
     hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body,
             *hash<auto> hdr) {
-        return control && !BedrockEndpointRestClientIo::isRuntimePath(path)
-            ? control.restDoRequest(method, path, body, hdr)
+        *AwsRestClient::AwsRestClientIo c = getControl(path);
+        return c
+            ? c.restDoRequest(method, path, body, hdr)
             : AwsRestClient::AwsRestClientIo::restDoRequest(method, path, body, hdr);
     }
 
@@ -128,8 +123,9 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     */
     hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body,
             *hash<auto> hdr) {
-        return control && !BedrockEndpointRestClientIo::isRuntimePath(path)
-            ? control.restDoEncodedRawRequest(method, path, body, hdr)
+        *AwsRestClient::AwsRestClientIo c = getControl(path);
+        return c
+            ? c.restDoEncodedRawRequest(method, path, body, hdr)
             : AwsRestClient::AwsRestClientIo::restDoEncodedRawRequest(method, path, body, hdr);
     }
 
@@ -137,8 +133,9 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     /** @copydoc RestClient::AbstractRestClient::restDoRequestTarget() */
     hash<RestClient::RestResponseInfo> restDoRequestTarget(string method,
             hash<RestClient::RestRequestTarget> target, auto body, *hash<auto> hdr) {
-        return control && !BedrockEndpointRestClientIo::isRuntimePath(target.path)
-            ? control.restDoRequestTarget(method, target, body, hdr)
+        *AwsRestClient::AwsRestClientIo c = getControl(target.path);
+        return c
+            ? c.restDoRequestTarget(method, target, body, hdr)
             : AwsRestClient::AwsRestClientIo::restDoRequestTarget(method, target, body, hdr);
     }
 
@@ -146,9 +143,63 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     /** @copydoc RestClient::AbstractRestClient::restDoRawRequestTarget() */
     hash<RestClient::RestResponseInfo> restDoRawRequestTarget(string method,
             hash<RestClient::RestRequestTarget> target, *data body, *hash<auto> hdr) {
-        return control && !BedrockEndpointRestClientIo::isRuntimePath(target.path)
-            ? control.restDoEncodedRawRequestTarget(method, target, body, hdr)
+        *AwsRestClient::AwsRestClientIo c = getControl(target.path);
+        return c
+            ? c.restDoEncodedRawRequestTarget(method, target, body, hdr)
             : AwsRestClient::AwsRestClientIo::restDoEncodedRawRequestTarget(method, target, body, hdr);
+    }
+
+    #! Returns the control-plane client for a path of the control plane, or @ref nothing for a runtime path
+    /** The control-plane client is created again after close() closed the connections of its own manager
+    */
+    private:internal *AwsRestClient::AwsRestClientIo getControl(string path) {
+        if (!control_opts || BedrockEndpointRestClientIo::isRuntimePath(path)) {
+            return;
+        }
+        AutoLock al(control_lock);
+        if (control_closed) {
+            createControl();
+            control_closed = False;
+        }
+        return control;
+    }
+
+    #! Creates the control-plane client
+    /** Called in the constructor, and with @ref control_lock held
+    */
+    private:internal createControl() {
+        # the TLS options of the control-plane endpoint: a certificate pinned for the runtime server is not given to
+        # a control-plane endpoint of another origin, nor are the opt-outs that rely on it (qore#8723)
+        hash<auto> tls_opts = getTlsOptionsForUrl(control_opts.url);
+        HttpClientIo::HttpClientConnectionManager mgr = getConnectionManager();
+        if (!mgr.getSslPinnedCertificate() || exists tls_opts.ssl_pinned_cert) {
+            control_mgr = NOTHING;
+            control = new AwsRestClient::AwsRestClientIo(control_opts + tls_opts, mgr);
+            return;
+        }
+        # the manager checks every server with its pin, so the control-plane client gets a manager of its own: a
+        # copy of the runtime's manager, with its proxy, timeouts, limits and other settings, whose TLS options are
+        # those of the runtime's manager for another server; the trust options of the client apply when the manager
+        # has none
+        hash<auto> mgr_tls = mgr.getTlsOptions();
+        if (!mgr_tls{RestClient::ServiceTlsTrustOptions}.empty()) {
+            tls_opts -= RestClient::ServiceTlsTrustOptions;
+        }
+        try {
+            control_mgr = mgr.copyWithTlsOptions(RestClient::rest_tls_options_for_other_server(tls_opts + mgr_tls));
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "PERMISSION-DENIED") {
+                rethrow;
+            }
+            # the calling code may not copy the runtime's manager (code that it is lent to, for which it is bound to
+            # the runtime's target): the control plane uses the runtime's manager, as the code may use it, which
+            # checks the control-plane server with the pin and the binding of the runtime (fail closed)
+            control_mgr = NOTHING;
+            control = new AwsRestClient::AwsRestClientIo(control_opts, mgr);
+            return;
+        }
+        # the TLS settings are those of the manager
+        control = new AwsRestClient::AwsRestClientIo(control_opts, control_mgr);
     }
 
     #! Returns true for paths belonging to the Bedrock Runtime service

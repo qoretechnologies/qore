@@ -335,6 +335,11 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
         assertEq(1, cm.getStats().total_connections, label + ": the control plane's connection");
         rc.close();
         assertEq(0, cm.getStats().total_connections, label + ": closed");
+        # the next control-plane request has a new manager for the control plane
+        assertEq(NOTHING, request(rc, ControlPath), label + ": the control plane is reached after close()");
+        assertTrue(rc.controlClient().getConnectionManager() != cm, label + ": a new manager after close()");
+        assertEq(NOTHING, rc.controlClient().getConnectionManager().getSslPinnedCertificate(),
+            label + ": the new manager has no pin");
     }
 
     connectionOptionsTest() {

@@ -127,9 +127,11 @@ module BedrockDataProvider {
     calls then use a copy of the runtime's connection manager, with its proxy, timeouts, limits, redirect and other
     settings, without the pin and the verification opt-outs given with it, which rely on the pin; they are verified
     with the trust options of the runtime's connection manager or, when it has none, with those of the client, else
-    with the system's CA certificates (see the TLS verification section of the BedrockRestClient module). Action
-    names and descriptions are provided in English, Czech, German, Spanish, French, Italian, Japanese, Korean, Polish,
-    Slovak, Ukrainian, Traditional Chinese, and Taiwanese Traditional Chinese.
+    with the system's CA certificates (see the TLS verification section of the BedrockRestClient module); code that
+    may not copy the runtime's connection manager, such as code that a sandbox restricts and that the client was lent
+    to, has its control-plane calls checked with the runtime's manager instead. Action names and descriptions are
+    provided in English, Czech, German, Spanish, French, Italian, Japanese, Korean, Polish, Slovak, Ukrainian,
+    Traditional Chinese, and Taiwanese Traditional Chinese.
 
     @par Action families
 
