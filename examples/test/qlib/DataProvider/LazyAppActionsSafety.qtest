@@ -1402,8 +1402,11 @@ try {
     err = ex.err;
 }
 printf(\"bad: %y %y %y %y\\n\", exists bad.output_type, exists bad.get_output_type, exists bad.get_dynamic_options, err);
-# the same registration again, as code that injects it does: its callbacks fail again, and their failure is retained
+# the same registration again, as code that injects it does: its callbacks fail again, and their failure is retained,
+# without a new catalog revision, as they failed the same way
+int revision = DataProviderActionCatalog::getCatalogRevision();
 DataProviderActionCatalog::registerAction(bad_action);
+printf(\"bad again: %y\\n\", DataProviderActionCatalog::getCatalogRevision() - revision);
 printf(\"reader bad again: %s\\n\", reader.callFunction(\"read_error\", app, \"bad\"));
 # an action whose only callback fails: the reader gets the failure of its dynamic options
 DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app, \"action\": \"badopts\",
@@ -1425,7 +1428,7 @@ printf(\"badopts: %y %y\\n\", exists badopts.get_dynamic_options, err);
         assertEq(0, r.rc, r.output);
         assertLines(("registered: [1, 2] True False \"built\" False", "reader: True \"built\" [1, 2]",
             "reader bad: ACTION-OUTPUT-TYPE-ERROR \"BAD-TYPE\"", "bad: False True True \"ACTION-OUTPUT-TYPE-ERROR\"",
-            "reader bad again: ACTION-OUTPUT-TYPE-ERROR \"BAD-TYPE\"",
+            "bad again: 0", "reader bad again: ACTION-OUTPUT-TYPE-ERROR \"BAD-TYPE\"",
             "reader badopts: BAD-OPTIONS null", "badopts: True \"BAD-OPTIONS\""), r.output);
     }
 
