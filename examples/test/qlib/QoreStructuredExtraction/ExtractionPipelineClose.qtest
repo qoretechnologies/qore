@@ -1,0 +1,324 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - extraction threads, their admission and the wait of the calling thread
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires QoreStructuredExtraction
+
+%exec-class ExtractionPipelineCloseTest
+
+#! a hang guard only, never a timing assertion: a broken close fails the case instead of hanging the test
+const HangGuard = 30s;
+
+#! A host of the close contract of producers: records registrations, requests and completions in its log
+class TestHost {
+    public {
+        #! the events, in order; the clients' events are pushed here too
+        Queue log();
+        #! refuses registrations once set
+        bool closing = False;
+        #! calls the request inside the registration, as a host that closes while the registration is made can
+        bool request_in_register = False;
+    }
+
+    private {
+        Mutex m();
+        int seq = 0;
+        hash<string, code> requests = {};
+        hash<string, int> completions = {};
+    }
+
+    #! the capability: registers a close request; returns the completion
+    code register(code<nothing()> request) {
+        int id;
+        {
+            AutoLock al(m);
+            if (closing) {
+                throw "LOCK-ERROR", "cannot register a producer for a service that is unloading";
+            }
+            id = ++seq;
+            requests{id} = request;
+        }
+        log.push("registered " + id);
+        if (request_in_register) {
+            request();
+            log.push("requested in registration " + id);
+        }
+        TestHost host = self;
+        return sub () {
+            host.complete(id);
+        };
+    }
+
+    complete(int id) {
+        {
+            AutoLock al(m);
+            ++completions{id};
+        }
+        log.push("completed " + id);
+    }
+
+    #! closes: refuses new registrations and calls every request
+    closeAll() {
+        hash<string, code> reqs;
+        {
+            AutoLock al(m);
+            closing = True;
+            reqs = requests;
+        }
+        map $1(), reqs.iterator();
+        log.push("close returned");
+    }
+
+    #! calls the request of one registration
+    request(int id) {
+        code r;
+        {
+            AutoLock al(m);
+            r = requests{id};
+        }
+        r();
+    }
+
+    int completed(int id) {
+        AutoLock al(m);
+        return completions{id} ?? 0;
+    }
+
+    hash<auto> caps() {
+        return {"register_producer_close": \register()};
+    }
+}
+
+#! An LLM backend that logs each extraction in the host's log and can hold it on a gate until it is released
+/** The user prompt is the text (template \c "{text}"); a text starting with \c "bad" raises \c TEST-ERROR
+*/
+class GateLlmBackend inherits QoreLlmUtils::LlmBackend {
+    public {
+        TestHost host;
+        *Counter release;
+    }
+
+    constructor(TestHost host, *Counter release)
+            : LlmBackend(<LlmBackendConfig>{"mode": "callback", "api_callback": hash<auto> sub (string m, string p,
+                hash<auto> b) { return {}; }}) {
+        self.host = host;
+        self.release = release;
+    }
+
+    hash<ChatResponse> chat(list<hash<ChatMessage>> messages, *list<hash<ToolDefinition>> tools,
+            *hash<LlmRequestOptions> opts) {
+        string text = messages[messages.size() - 1].content;
+        host.log.push("extract " + text);
+        if (release) {
+            release.waitForZero(HangGuard);
+        }
+        host.log.push("returned " + text);
+        if (text =~ /^bad/) {
+            throw "TEST-ERROR", text;
+        }
+        return <ChatResponse>{
+            "stop_reason": "tool_use",
+            "tool_calls": (<ChatToolCall>{
+                "id": "tc_" + text,
+                "name": tools[0].name,
+                "arguments": {"value": text},
+            },),
+            "usage": {"total_tokens": 1},
+        };
+    }
+}
+
+#! Tests of the close contract of ExtractionPipeline (qore#8815)
+/** No sleeps and no polling: the cases hand off between threads with Queues and Counter gates
+*/
+class ExtractionPipelineCloseTest inherits QUnit::Test {
+    public {
+        const Schema = <ExtractionSchemaInfo>{
+            "name": "extract_value",
+            "description": "extracts a value",
+            "fields": (
+                <ExtractionFieldDef>{
+                    "name": "value",
+                    "type": "string",
+                    "description": "the value",
+                    "required": True,
+                },
+            ),
+        };
+    }
+
+    constructor() : QUnit::Test("ExtractionPipelineClose", "1.0") {
+        addTestCase("a host's close request during the extractions ends the batch; the run completes after them",
+            \inFlightTest());
+        addTestCase("a host that is closing refuses the batch with its own error", \hostClosingTest());
+        addTestCase("the error of an extraction of a parallel batch is raised; no other batch is started",
+            \workerErrorTest());
+        addTestCase("a progress callback that closes its pipeline ends a sequential batch", \closeFromProgressTest());
+        addTestCase("close() waits for the extractions in progress", \closeWaitsTest());
+        addTestCase("a closed pipeline refuses a batch", \closedRefusesTest());
+        addTestCase("each batch is a run: a late request of a run does not stop the next one", \restartTest());
+        set_return_value(main());
+    }
+
+    private ExtractionPipeline makePipeline(TestHost host, GateLlmBackend backend, int parallel = 2) {
+        ThreadCapabilityScope scope(host.caps());
+        return new ExtractionPipeline(backend, Schema, <ExtractionPipelineOptions>{
+            "batch_parallel": parallel,
+            "user_prompt_template": "{text}",
+            "max_retries": 0,
+        });
+    }
+
+    #! releases the extractions held on a gate
+    static openGate(Counter gate) {
+        if (gate.getCount() > 0) {
+            gate.dec();
+        }
+    }
+
+    #! runs a batch in a background thread, which logs the result or the error; the counter is decremented at its end
+    private Counter batchInBackground(TestHost host, ExtractionPipeline pipeline, list<string> texts) {
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                list<hash<ExtractionResult>> results = pipeline.extractBatch(texts);
+                host.log.push("batch returned " + (map $1.extracted.value, results).join(","));
+            } catch (hash<ExceptionInfo> ex) {
+                host.log.push("batch raised " + ex.err);
+            }
+        }();
+        return done;
+    }
+
+    #! gets n entries of the log, sorted
+    private list<string> getSorted(TestHost host, int n) {
+        list<string> l = ();
+        for (int i = 0; i < n; ++i) {
+            l += host.log.get(HangGuard);
+        }
+        return sort(l);
+    }
+
+    inFlightTest() {
+        TestHost host();
+        Counter release(1);
+        on_exit ExtractionPipelineCloseTest::openGate(release);
+        GateLlmBackend backend(host, release);
+        ExtractionPipeline pipeline = makePipeline(host, backend);
+        Counter done = batchInBackground(host, pipeline, ("t0", "t1", "t2"));
+        on_exit done.waitForZero(HangGuard);
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq(("extract t0", "extract t1"), getSorted(host, 2));
+        # the host closes while the extractions run: its request returns at once, and the batch ends without waiting
+        # for them
+        host.closeAll();
+        assertEq(("batch raised EXTRACTION-PIPELINE-CLOSED", "close returned"), getSorted(host, 2));
+        assertEq(0, host.completed(1), "the extractions in progress hold the run");
+        ExtractionPipelineCloseTest::openGate(release);
+        assertEq(("returned t0", "returned t1"), getSorted(host, 2));
+        assertEq("completed 1", host.log.get(HangGuard), "the run completes when the extractions have ended");
+        assertEq(1, host.completed(1));
+        assertEq(0, host.log.size(), "the extraction of the next batch was not started");
+    }
+
+    hostClosingTest() {
+        TestHost host();
+        GateLlmBackend backend(host);
+        ExtractionPipeline pipeline = makePipeline(host, backend);
+        host.closing = True;
+        assertThrows("LOCK-ERROR", "cannot register a producer for a service that is unloading",
+            \pipeline.extractBatch(), (("t0", "t1"),));
+        ExtractionPipeline seq = makePipeline(host, backend, 1);
+        assertThrows("LOCK-ERROR", \seq.extractBatch(), (("t0",),));
+        assertEq(0, host.log.size(), "no extraction was made");
+    }
+
+    workerErrorTest() {
+        TestHost host();
+        GateLlmBackend backend(host);
+        ExtractionPipeline pipeline = makePipeline(host, backend);
+        assertThrows("TEST-ERROR", "bad1", \pipeline.extractBatch(), (("t0", "bad1", "t2"),));
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq(("extract bad1", "extract t0", "returned bad1", "returned t0"), getSorted(host, 4));
+        assertEq("completed 1", host.log.get(HangGuard));
+        assertEq(0, host.log.size(), "the next batch was not started");
+    }
+
+    closeFromProgressTest() {
+        TestHost host();
+        GateLlmBackend backend(host);
+        ExtractionPipeline pipeline = makePipeline(host, backend, 1);
+        code progress = sub (int done, int total) {
+            # a close from a progress callback does not wait for the batch
+            pipeline.close();
+            host.log.push(sprintf("closed at %d/%d", done, total));
+        };
+        assertThrows("EXTRACTION-PIPELINE-CLOSED", \pipeline.extractBatch(), (("t0", "t1"), progress));
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq("extract t0", host.log.get(HangGuard));
+        assertEq("returned t0", host.log.get(HangGuard));
+        assertEq("closed at 1/2", host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard));
+        assertEq(0, host.log.size(), "the second extraction was not made");
+        assertTrue(pipeline.isClosed());
+    }
+
+    closeWaitsTest() {
+        TestHost host();
+        Counter release(1);
+        on_exit ExtractionPipelineCloseTest::openGate(release);
+        GateLlmBackend backend(host, release);
+        ExtractionPipeline pipeline = makePipeline(host, backend);
+        Counter done = batchInBackground(host, pipeline, ("t0", "t1"));
+        on_exit done.waitForZero(HangGuard);
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq(("extract t0", "extract t1"), getSorted(host, 2));
+        Counter closed(1);
+        background sub () {
+            on_exit closed.dec();
+            pipeline.close();
+            host.log.push("close() returned");
+        }();
+        on_exit closed.waitForZero(HangGuard);
+        assertEq("batch raised EXTRACTION-PIPELINE-CLOSED", host.log.get(HangGuard));
+        ExtractionPipelineCloseTest::openGate(release);
+        assertEq(("returned t0", "returned t1"), getSorted(host, 2), "close() did not return before the extractions");
+        assertEq(("close() returned", "completed 1"), getSorted(host, 2));
+    }
+
+    closedRefusesTest() {
+        TestHost host();
+        GateLlmBackend backend(host);
+        ExtractionPipeline pipeline = makePipeline(host, backend);
+        pipeline.close();
+        assertTrue(pipeline.isClosed());
+        assertThrows("EXTRACTION-PIPELINE-CLOSED", \pipeline.extractBatch(), (("t0", "t1"),));
+        assertEq(0, host.log.size(), "nothing was registered or extracted");
+    }
+
+    restartTest() {
+        TestHost host();
+        GateLlmBackend backend(host);
+        ExtractionPipeline pipeline = makePipeline(host, backend);
+        list<hash<ExtractionResult>> results = pipeline.extractBatch(("t0", "t1"));
+        assertEq(("t0", "t1"), map $1.extracted.value, results);
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq(("extract t0", "extract t1", "returned t0", "returned t1"), getSorted(host, 4));
+        assertEq("completed 1", host.log.get(HangGuard));
+        # the late request of the first run stops nothing
+        host.request(1);
+        results = pipeline.extractBatch(("t2", "t3"));
+        assertEq(("t2", "t3"), map $1.extracted.value, results);
+        assertEq("registered 2", host.log.get(HangGuard));
+        assertEq(("extract t2", "extract t3", "returned t2", "returned t3"), getSorted(host, 4));
+        assertEq("completed 2", host.log.get(HangGuard));
+        assertEq(0, host.log.size());
+    }
+}
