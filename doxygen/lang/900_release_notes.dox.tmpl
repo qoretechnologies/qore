@@ -1717,10 +1717,10 @@
 
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
-    @ref Qore::FtpClient::setSslVerifyCert() "FtpClient::setSslVerifyCert()", the \c ssl_verify_cert option of the
-    Pop3Client, ImapClient, RedisClient, MemcachedClient, MllpClient and FtpClientIo clients, and
-    @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()" set the verification of the server (see
-    @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"; <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
+    @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
+    "FtpClient::setSslVerifyCert()" and the \c ssl_verify_cert option of the POP3, IMAP, Redis, Memcached, MLLP and FTP
+    clients, connections and pollers set the verification of the server (see @ref Qore::set_global_tls_verify_mode()
+    "set_global_tls_verify_mode()"; <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
 
     @par Pinned Paths for Binary Modules
     Binary modules can pin a path checked with the sandbox filesystem policy and create, write, rename and remove files

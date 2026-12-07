@@ -53314,6 +53314,43 @@ static QoreValue f_dbg_socket_invoke_ssl_verify_callback(const QoreListNode* par
         xsink);
     return h.release();
 }
+
+//! Debug-only: verifies the peer's certificate chain again with the current parameters of a live TLS Socket (qore#8721)
+/** Returns NOTHING if the peer gave no certificate, else a hash: \c ok: True if the chain is valid, \c code: the
+    X509 verification result (\c X509_V_OK = 0, \c X509_V_ERR_IP_ADDRESS_MISMATCH = 64, ...), \c desc: its
+    description from OpenSSL
+*/
+static QoreValue f_dbg_socket_reverify_peer(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    ReferenceHolder<QoreSocketObject> sock(static_cast<QoreSocketObject*>(obj->getReferencedPrivateData(CID_SOCKET,
+        xsink)), xsink);
+    if (!sock) {
+        if (!*xsink) {
+            xsink->raiseException("DEBUG-ERROR", "expected a Socket object");
+        }
+        return QoreValue();
+    }
+    qore_socket_object_private sp(sock);
+    AutoLocker al(sp.priv->m);
+    if (sp.priv->checkValid(xsink)) {
+        return QoreValue();
+    }
+    qore_socket_private::SslRef ssl = qore_socket_private::get(*sp.priv->socket)->getSsl();
+    if (!ssl) {
+        xsink->raiseException("SOCKET-SSL-ERROR", "socket does not have an active SSL session");
+        return QoreValue();
+    }
+    int verify_error = X509_V_OK;
+    int rv = ssl->dbgReverifyPeer(verify_error, xsink);
+    if (*xsink || rv < 0) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("ok", rv == 1, xsink);
+    h->setKeyValue("code", static_cast<int64>(verify_error), xsink);
+    h->setKeyValue("desc", new QoreStringNode(X509_verify_cert_error_string(verify_error)), xsink);
+    return h.release();
+}
 #endif
 
 void init_debug_functions(QoreNamespace& qns) {
@@ -55217,6 +55254,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_socket_invoke_ssl_verify_callback", f_dbg_socket_invoke_ssl_verify_callback,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "sock",
         boolTypeInfo, QoreValue(true), "preverify_ok");
+    qns.addBuiltinVariant("dbg_socket_reverify_peer", f_dbg_socket_reverify_peer, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashOrNothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "sock");
 #endif
 }
 

@@ -89,6 +89,7 @@ string sub try_poller(object conn, *hash<auto> opts) {
         addTestCase("a URL that names another target is refused", \otherUrlTest());
         addTestCase("a login that is not the connection's is refused", \otherLoginTest());
         addTestCase("target options that are not strings are refused", \nonStringTest());
+        addTestCase("the TLS verification is the connection's", \tlsVerifyTest());
         addTestCase("the other poller options are the caller's", \otherOptionsTest());
         addTestCase("the subtype's option info is unchanged", \optionInfoTest());
         addTestCase("a subdirectory of the polled directory is not a file", \subdirectoryTest());
@@ -216,6 +217,21 @@ string sub try_poller(object conn, *hash<auto> opts) {
         # the URL of a connection that has its credentials in its options may give them
         conn = getConnection(getUrl(dir, False), {"username": "user", "password": Password});
         checkPolls(conn.getDataProvider("ftppoller", getOptions({"url": getUrl()})), "credentials in options");
+    }
+
+    tlsVerifyTest() {
+        # a connection without a setting: the poller cannot set one (qore#8744)
+        FtpConnection conn = getConnection();
+        foreach auto v in (False, True, "false", 0) {
+            string err = tryPoller(conn, {"ssl_verify_cert": v});
+            assertRegex("^DATA-PROVIDER-ERROR: ", err, sprintf("%y", v));
+            assertRegex("TLS verification of the connection", err, sprintf("%y", v));
+        }
+
+        # the connection's own setting is accepted, another one is refused
+        conn = getConnection(getUrl(dir, False), {"username": "user", "password": Password, "ssl_verify_cert": False});
+        checkPolls(conn.getDataProvider("ftppoller", getOptions({"ssl_verify_cert": False})), "the connection's");
+        assertRegex("^DATA-PROVIDER-ERROR: ", tryPoller(conn, {"ssl_verify_cert": True}), "another one");
     }
 
     sameLoginTest() {

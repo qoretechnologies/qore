@@ -88,7 +88,9 @@ module FtpPoller {
                     "required": True,
                 },
             ) + DataProviderActionCatalog::getActionOptionFromFields(
-                FtpPollerDataProviderBase::ConstructorOptions - ("mask", "url", "username", "password")
+                # the connection gives the server, the login and the TLS verification (qore#8744)
+                FtpPollerDataProviderBase::ConstructorOptions - ("mask", "url", "username", "password",
+                    "ssl_verify_cert")
             ),
         });
     };
@@ -259,6 +261,9 @@ poller.waitStop();
     @section ftppollerrelnotes FtpPoller Module Release Notes
 
     @section ftppollerv2_2 Version 2.2
+    - the new \c ssl_verify_cert option of @ref FtpPoller::FtpPoller::constructor(hash<auto>) "FtpPoller::constructor()"
+      and of the data providers sets the verification of an \c ftps server; without it, the process-wide TLS
+      verification mode applies (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
     - a host can close a poller and know when its last file event has returned: each start is registered with the
       host's \c "register_producer_close" capability (see @ref ftppoller_close;
       <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
@@ -828,12 +833,17 @@ public class FtpPoller {
         - \c sort_type: the sort of the files of each poll, in which they are given to the event methods:
           @ref FtpPoller::SortNone "SortNone" (the default: the order of the server's listing),
           @ref FtpPoller::SortName "SortName" or @ref FtpPoller::SortDate "SortDate" (by last modification time)
+        - \c ssl_verify_cert: (\c "ftps" only) @ref True "True": verify the certificate chain and the host name of
+          the server; @ref False "False": do not verify the server; if not given, the process-wide TLS verification
+          mode applies (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies
+          the server by default (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
         - \c tempfile_template: (used when \c local_dir and \c atomic_transfer are set) the temporary filename prefix
           to use when transferring files to the local directory specified by \c local_dir; use \c "%s" as the
           placeholder for the target filename
         - \c user: the username to use for the connection
 
         @throw FTPPOLLER-CONSTRUCTOR-ARG-ERROR missing required key, invalid port, poll_interval, or protocol given
+        @throw FTPPOLLER-CONSTRUCTOR-ERROR the \c ssl_verify_cert option is not a boolean
         @throw FTPCLIENT-PARAMETER-ERROR empty hostname passed
         @throw SOCKET-CONNECT-ERROR error establishing socket connection (no listener, port blocked, etc)
         @throw FTPCLIENT-CONNECT-ERROR error initializing ftp session or getting remote path
@@ -861,6 +871,14 @@ public class FtpPoller {
             throw "FTPPOLLER-CONSTRUCTOR-ERROR", sprintf("invalid URL scheme %y; expecting \"ftp\" or \"ftps\"",
                 conf.protocol);
         }
+
+        # the TLS verification of the client; without it, the process-wide TLS verification mode applies
+        # (qore#8744)
+        if (exists nconf.ssl_verify_cert && nconf.ssl_verify_cert.typeCode() != NT_BOOLEAN) {
+            throw "FTPPOLLER-CONSTRUCTOR-ERROR", sprintf("the ssl_verify_cert option must be a boolean; got type %y",
+                nconf.ssl_verify_cert.type());
+        }
+        *bool ssl_verify_cert = nconf.ssl_verify_cert;
 
         if (exists conf.local_dir) {
             # the local directory is the creator's input (qore#7806)
@@ -922,6 +940,9 @@ public class FtpPoller {
         # create FtpClient object
         # an IPv6 address literal is given in brackets (qore#8645)
         ftp = new FtpClient(sprintf("%s://%s:%d", protocol, format_url_host(host), port));
+        if (exists ssl_verify_cert) {
+            ftp.setSslVerifyCert(ssl_verify_cert);
+        }
         if (user) {
             ftp.setUserName(user);
         }
@@ -2313,6 +2334,15 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
                 "short_desc": "Field to sort files on",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Either `name` or `date` for the data to use for sorting",
+            },
+
+            "ssl_verify_cert": <DataProviderOptionInfo>{
+                "display_name": "SSL verify certificate",
+                "short_desc": "If true then the server certificate will be verified",
+                "type": AbstractDataProviderTypeMap."bool",
+                "desc": "If `true`, the certificate chain and the host name of an `ftps` server are verified; if "
+                    "`false`, the server is not verified; if not set, the process-wide TLS verification mode applies, "
+                    "which verifies the server by default",
             },
 
             "tempfile_template":  <DataProviderOptionInfo>{
