@@ -242,6 +242,26 @@ string sub try_poller(object conn, *hash<auto> opts) {
             assertRegex("TLS verification of the connection", err, sprintf("%y", v));
         }
 
+        # an int is converted as that of a bool location option is: 0 is the connection's setting False, 1 another one
+        # (qore#8897)
+        checkPolls(conn.getDataProvider("ftppoller", getOptions({"ssl_verify_cert": 0})), "0");
+        {
+            string err = tryPoller(conn, {"ssl_verify_cert": 1});
+            assertRegex("^DATA-PROVIDER-ERROR: ", err, "1");
+            assertRegex("TLS verification of the connection", err, "1");
+        }
+        # ... and 1 is the setting True of a connection that verifies: the poller is not refused as setting another
+        # one; it connects with TLS verification, which the plain FTP server here cannot pass
+        {
+            FtpConnection vconn = getConnection(getUrl(dir, False), {"username": "user", "password": Password,
+                "ssl_verify_cert": True});
+            string err = tryPoller(vconn, {"ssl_verify_cert": 1});
+            assertFalse(err =~ /^DATA-PROVIDER-ERROR: /, "1 with connection setting True: " + err);
+            err = tryPoller(vconn, {"ssl_verify_cert": 0});
+            assertRegex("^DATA-PROVIDER-ERROR: ", err, "0 with connection setting True");
+            assertRegex("TLS verification of the connection", err, "0 with connection setting True");
+        }
+
         # a string that is not a boolean value, including an empty or whitespace-only one, raises the error of a bool
         # connection option, which names the option and the value (qore#8744, qore#8857)
         hash<string, FtpConnection> conns = {"no setting": getConnection(), "False": conn};
