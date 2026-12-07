@@ -110,6 +110,8 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
         addTestCase("the explicit opt-out disables verification", \optOutTest());
         addTestCase("the clients of fixed endpoints follow the process-wide TLS verification mode", \fixedEndpointTest());
         addTestCase("a pinned certificate is not given to a client for another server", \pinnedOtherOriginTest());
+        addTestCase("a re-created Document AI client keeps the connection manager of the supplied client open",
+            \documentAiManagerLifetimeTest());
         set_return_value(main());
     }
 
@@ -512,5 +514,32 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
             "ssl_verify_mode": SSL_VERIFY_PEER, "ssl_verify_cert": False}, "https://a.example.com",
             "https://b.example.com"), "pinned, another host: the verification mode that verifies");
         assertEq({}, rest_tls_options_for_url(NOTHING, "https://a.example.com", "https://b.example.com"), "none");
+    }
+
+    #! Returns a Document AI provider that re-creates a supplied client, which owns its connection manager and is
+    #! not referenced once this method returns
+    private DocumentAiProbe documentAiProvider() {
+        GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo given({"url": ep.trusted.url, "gcp_region": "us",
+            "gcp_sa_json_path": sa_files.trusted, "ssl_ca_file": pki.ca_file});
+        return new DocumentAiProbe({"restclient": given, "gcp_project_id": "p", "gcp_quota_project_id": "q"});
+    }
+
+    documentAiManagerLifetimeTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # the re-created client shares the manager of the supplied client, which the provider keeps open: without
+        # the supplied client, its manager would be shut down when the client is released, and the requests of the
+        # provider's client would fail with HTTPCLIENT-SHUTDOWN (qore#8723)
+        DocumentAiProbe dp = documentAiProvider();
+        int hits = ep.trusted.getHits();
+        *string err;
+        try {
+            dp.client().restPost("/v1/projects/p/locations/us/processors/x:process", {});
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err + ": " + ex.desc;
+        }
+        assertNothing(err, "the request of the provider's client succeeds");
+        assertTrue(ep.trusted.getHits() > hits, "the request reached the server");
     }
 }

@@ -148,7 +148,10 @@ public class GoogleDocumentAiDataProviderCommon inherits DataProvider::AbstractD
     /** The new client shares the connection manager of the supplied client, which checks its servers with the TLS
         settings of the manager: without it, a client whose shared manager pins the server's certificate would be
         re-created with a manager of its own without the pin, and with the client's verification opt-outs, which rely
-        on the pin (qore#8723)
+        on the pin (qore#8723).  The supplied client is kept, so that a manager that it owns stays open while the
+        provider uses the new client; as with @ref RestClientIo::RestClientIo::copyWithUrl() "copyWithUrl()", closing
+        the supplied client (@ref RestClientIo::RestClientIo::close() "close()") closes the shared manager, and with
+        it the provider's client
 
         @param rest the supplied client
         @param opts the options that replace those of the supplied client
