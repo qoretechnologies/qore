@@ -813,6 +813,10 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         @throw NETWORK-ACCESS-DENIED the @ref sandboxing "sandbox" denies the connection or the bind of its socket;
         the denial is raised as it is and is not retried
         @throw FILESYSTEM-ACCESS-DENIED the @ref sandboxing "sandbox" denies the file of a UNIX domain socket
+        @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
+        request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited; the wait is a
+        cancellation point
+        @throw PROGRAM-INTERRUPTED the program was interrupted while it waited
     */
     bool waitForReady(timeout timeout_ms = 30s) {
         log(LoggerLevel::DEBUG, "waitForReady() timeout=%y", timeout_ms);

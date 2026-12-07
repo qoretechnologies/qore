@@ -13117,8 +13117,9 @@ void QoreFunction::parseCommit() {
 
     for (vlist_t::iterator i = vlist.begin(), e = vlist.end(); i != e; ++i) {
         if ((*i)->isUser()) {
-            if (!has_pub && (*i)->isModulePublic()) {
+            if ((*i)->isModulePublic()) {
                 has_pub = true;
+                has_user_pub = true;
                 if (all_priv) {
                     all_priv = false;
                 }

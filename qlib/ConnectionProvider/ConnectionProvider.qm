@@ -381,7 +381,14 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       subclasses and for code that serves a sandboxed caller on a thread that no sandbox governs; the module requires
       DataProvider 3.12
     - added @ref ConnectionProvider::PollingConnectionMonitor::startPollConnect() "PollingConnectionMonitor::startPollConnect()",
-      which a subclass can override to decide how the monitor opens the connection of a ping
+      which a subclass can override to decide how the monitor opens the connection of a ping; the start of a ping
+      runs in a cancellation scope that the ping timeout bounds and that stopping the monitor or removing or
+      replacing the connection cancels (see @ref pcm_start_contract)
+    - added @ref ConnectionProvider::PollingConnectionMonitor::stop(timeout) "PollingConnectionMonitor::stop(timeout)"
+      and @ref ConnectionProvider::PollingConnectionMonitor::stopClear(timeout) "PollingConnectionMonitor::stopClear(timeout)",
+      which wait for the ping tasks of the monitor only until a timeout and report the tasks still running in a
+      @ref ConnectionProvider::PollingConnectionMonitorStopInfo "PollingConnectionMonitorStopInfo" hash
+      (<a href="https://github.com/qoretechnologies/qore/issues/8842">issue 8842</a>)
     - added source-owned connection presentation and catalogs for shared scheme options and setup messages;
       see @ref connectionprovider_presentation
     - the errors of invalid connections, of connection URLs with control characters and of inaccessible filesystem
