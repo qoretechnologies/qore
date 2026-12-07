@@ -208,6 +208,16 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     HTTP proxies and basic proxy authentication are supported by setting the proxy constructor hash key to the proxy
     URL (with a proxy username and password if required) or by calling the HTTPClient::setProxyURL() method.
 
+    @anchor httpclient_url_port
+    The port of a URL or proxy URL is from \c 1 to \c 65535.  A URL whose host is only a decimal number, such as
+    \c "8080", gives that port on \c localhost.  A URL with an explicit port \c 0 (ex: \c "http://host:0"), or
+    whose host reads as a number that is not such a port (ex: \c "0", \c "70000", \c "-1", \c "+80" or
+    \c " 80"), is refused with \c HTTP-CLIENT-URL-ERROR by the constructor, HTTPClient::setURL() and
+    HTTPClient::setProxyURL(); before %Qore 3.0, such a port was accepted, cut to an integer or read as no port, and
+    the error came only with a request (issue #8710).  A URL that is refused does not change the URL or the proxy URL
+    of the client.  The \c Location of a redirect response with such a port fails the request with
+    \c HTTP-CLIENT-URL-ERROR, and such a credential origin is refused with \c HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR.
+
     @anchor httpclient_proxy_connect
     An HTTPS server is reached through a proxy with a \c CONNECT tunnel, which is made when the final response of the
     proxy to the \c CONNECT request has a \c 2xx status (RFC 9110 section 9.3.6).  Interim responses of the proxy
@@ -693,6 +703,8 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
     @throw HTTP-CLIENT-OPTION-ERROR invalid or unknown option passed in option hash, or the \c username, \c password, \c default_path or \c http_version option or a name or value of the \c headers option contains a NUL or another control character than horizontal tab (since %Qore 3.0); passwords, paths and header values are not shown in the exception
     @throw HTTP-CLIENT-URL-ERROR invalid URL string, or the URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password
     @throw HTTP-CLIENT-UNKNOWN-PROTOCOL unknown protocol passed in URL
+    @throw HTTP-CLIENT-URL-ERROR the \c url or \c proxy option gives a port that is not from 1 to 65535 (since
+    %Qore 3.0); see @ref httpclient_url_port
     @throw ILLEGAL-FILESYSTEM-ACCESS if the current Program or a caller is restricted from filesystem access
     and supplies \c ssl_cert_path, \c ssl_key_path, \c ssl_ca_file or \c ssl_ca_path (see
     @ref Qore::PO_NO_FILESYSTEM); the code that calls the method of a lent object counts as a caller (see
@@ -796,7 +808,8 @@ HTTPClient::constructor(hash<auto> options, *SSLCertificate[QoreSSLCertificate] 
     @param private_key client key omitted from configuration exports
     @param additional_origins absolute HTTP(S) URLs fixed by the credential owner at construction.
     The scheme, host and effective port identify each permitted origin.
-    @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR an origin is invalid or a request selects an unconfigured origin
+    @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR an origin is invalid, including an origin with a port that is not
+    from 1 to 65535 (see @ref httpclient_url_port), or a request selects an unconfigured origin
     @since %Qore 3.0
 */
 HTTPClient::constructor(hash<auto> options, *SSLCertificate[QoreSSLCertificate] certificate,
@@ -3284,6 +3297,8 @@ httpclient.setURL("https://user:password@hostname:8080/path");
     @throw HTTP-CLIENT-URL-ERROR the URL host (for example a decoded UNIX socket path) contains a NUL character;
     see @ref path_nul_characters
 
+    @throw HTTP-CLIENT-URL-ERROR the URL gives a port that is not from 1 to 65535 (since %Qore 3.0); see
+    @ref httpclient_url_port
     @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR the new URL changes the origin of connection-owned TLS credentials
 
     @see HTTPClient::getURL()
@@ -3360,6 +3375,10 @@ httpclient.setProxyURL("http://user:password@proxy_host:8080/path");
 
     @throw HTTP-CLIENT-URL-ERROR invalid proxy URL string; invalid authorization credentials in proxy URL (username without password or vice-versa), or the proxy URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password
     @throw HTTP-CLIENT-PROXY-PROTOCOL-ERROR unknown protocol passed in URL
+    @throw HTTP-CLIENT-URL-ERROR the proxy URL gives a port that is not from 1 to 65535 (since %Qore 3.0); see
+    @ref httpclient_url_port
+
+    @note a proxy URL that is refused does not change the proxy URL of the client
 
     @note URLs with UNIX sockets are generally supported in Qore with the following syntax: <tt><b>scheme://socket=</b></tt><i>url_encoded_path</i><tt><b>/path</b></tt>, where <i>url_encoded_path</i> is a path with URL-encoding as performed by @ref encode_url() "encode_url(string, True)"; for example: \c "http://socket=%2ftmp%socket-dir%2fsocket-file-1/url/path"; this allows a filesystem path to be used in the host portion of the URL and for the URL to include a URL path as well.
  */

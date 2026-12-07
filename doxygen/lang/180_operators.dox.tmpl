@@ -185,6 +185,12 @@ string str = foldl $1 + ", " + $2, (map $1.desc, get_iterator(), $1.type == Exte
     @par Synopsis
     Executes the shell command in a separate process and returns the stdout as a string. To perform the same action using a %Qore expression, see the backquote() function.
 
+    The output is read from a pipe whose descriptors are never numbered 0, 1 or 2: a host or a module can close the
+    standard descriptors of the process after %Qore was initialized, and the command's standard output is still the
+    pipe; its standard input and error are those of the process: a closed one stays closed, except after a sandbox was
+    activated, when the number that an end of the pipe was moved off is left open on /dev/null, which the command then
+    gets (issue 8661).
+
     @par Syntax
     <tt>`</tt><em>shell_command</em><tt>`</tt>
 

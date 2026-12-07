@@ -468,6 +468,11 @@ DLLLOCAL QoreValue background_check_value_capture(QoreValue v, ExceptionSink* xs
 // updates the active exception count
 DLLLOCAL void inc_active_exceptions(int diff);
 
+//! returns the number of exceptions active on the current thread (the count that backs q_active_exception())
+/** q_active_exception() is true exactly when this count is greater than 0; used by active_exception_count()
+*/
+DLLLOCAL unsigned q_active_exception_count();
+
 // returns 0 if the last mark has been cleared, -1 if there are more marks to check
 DLLLOCAL int purge_thread_resources_to_mark(ExceptionSink* xsink);
 DLLLOCAL void purge_thread_resources(ExceptionSink* xsink);
@@ -5169,18 +5174,23 @@ DLLLOCAL void advance_on_block_exit();
 
 //! returns the next entry of the current thread's local variable stack, for a variable that takes no value it owns
 //! (self, LocalVar::instantiateSelf()), or nullptr if the stack cannot grow; it is then unchanged (qore#8470)
-/** A variable that takes a value uses thread_instantiate_lvar(QoreValue), which releases the value if the stack cannot
+/** A variable that takes a value uses thread_instantiate_lvar(QoreValue, const LocalVar*), which releases the value if the stack cannot
     grow.  The debug hook of dbg_fail_local_var_instantiation() makes it fail as well
+
+    @param local the variable that the entry is for, which the lookup cache of the stack records (#7936)
 */
-DLLLOCAL LocalVarValue* thread_try_instantiate_lvar() noexcept;
+DLLLOCAL LocalVarValue* thread_try_instantiate_lvar(const LocalVar* local) noexcept;
 //! raises MEMORY-ALLOCATION-ERROR for a self variable that could not be instantiated (LocalVar::instantiateSelf(),
 //! qore#8470) and returns -1
 DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD int thread_fail_self_instantiation(ExceptionSink* xsink) noexcept;
 //! returns the next entry of the current thread's local variable stack for a variable that takes \a nval
 /** @throw std::bad_alloc if the stack cannot grow; it is then unchanged, and \a nval is released
     (thread_discard_unbound_value(), qore#8324)
+
+    @param nval the value of the variable
+    @param local the variable that the entry is for, which the lookup cache of the stack records (#7936)
 */
-DLLLOCAL LocalVarValue* thread_instantiate_lvar(QoreValue nval);
+DLLLOCAL LocalVarValue* thread_instantiate_lvar(QoreValue nval, const LocalVar* local);
 //! releases the value of a local variable whose instantiation failed, which the variable took (qore#8324)
 /** A local variable takes its value also when its instantiation fails with std::bad_alloc (LocalVar::instantiate()):
     the value is released then, so that it is not lost while the exception propagates.  A destructor that this runs
@@ -7646,6 +7656,18 @@ DLLLOCAL void q_set_thread_name(const char* name);
 DLLLOCAL void q_get_thread_name(QoreString& str);
 //! Gets the name of the active thread with the given ID; returns -1 if there is no such thread
 DLLLOCAL int q_get_thread_name(int tid, QoreString& str);
+#if defined(__linux__) && defined(DEBUG)
+//! Test hook: reads the name of a thread; while the descriptor of the read of another thread's name is open, runs a
+//! child with the arguments given and reads its standard output and error (qore#8692)
+/** @param fd set to the descriptor of the read, or -1 if no descriptor was opened (the calling thread's own name)
+    @param cloexec set to true if that descriptor is close-on-exec
+    @param out set to the output of the child, or the error of its start
+
+    @return as q_get_thread_name(int, QoreString&)
+*/
+DLLLOCAL int qore_dbg_thread_name_query_child(int tid, const char* const* argv, QoreString& name, int& fd,
+        bool& cloexec, std::string& out);
+#endif
 //! as q_get_thread_name(), for a thread that the calling code may see (qore#6750)
 DLLLOCAL int q_get_visible_thread_name(int tid, QoreString& str, const QoreThreadVisibility& vis);
 #ifdef DEBUG

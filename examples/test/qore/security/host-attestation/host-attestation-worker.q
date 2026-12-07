@@ -157,6 +157,65 @@ Program sub tenant(int po, *SandboxManager sm, string mode) {
     return p;
 }
 
+#! an application object of the host that registers a callback bound to itself (qore#7882)
+class HostRegApp {
+    sig() {
+    }
+}
+
+#! the number of the keys of reg_bound()
+our int reg_count = 0;
+
+#! the host registers a method reference bound to a new object of its own in the application registry on the calling
+#! thread: "host" if the object stays the host's (not marked registered, qore#7882), "marked" otherwise; a reference
+#! that the host creates on a thread that a tenant started has the host attestation's tag (qore#8257), which is no
+#! provenance for the registration
+string sub reg_bound() {
+    string k = sprintf("host-attestation-reg-%d", ++reg_count);
+    HostRegApp app();
+    set_app_registry(k, \app.sig());
+    string rv = SandboxManager::isRegisteredObject(app) ? "marked" : "host";
+    set_app_registry(k, NOTHING);
+    return rv;
+}
+
+#! creates a method reference bound to a new object of the host on the calling thread, to register later
+hash<auto> sub reg_make() {
+    HostRegApp app();
+    return {"app": app, "ref": \app.sig()};
+}
+
+#! the host registers a reference that reg_make() created: as reg_bound()
+string sub reg_made(hash<auto> h) {
+    string k = sprintf("host-attestation-reg-%d", ++reg_count);
+    set_app_registry(k, h.ref);
+    string rv = SandboxManager::isRegisteredObject(h.app) ? "marked" : "host";
+    set_app_registry(k, NOTHING);
+    return rv;
+}
+
+#! the registration rows of reg_bound() on the main thread and on the threads of tenants that are restricted by their
+#! options only and that are unrestricted but outside the attestations' allowed sets, before and after the attestation
+#! exists
+sub reg_rows(reference<hash<string, auto>> results, string stage, Program restricted, Program unrestricted) {
+    results{"registration-main-" + stage} = reg_bound();
+    results{"registration-restricted-thread-" + stage} = restricted.callFunction("t_thread", \reg_bound());
+    results{"registration-unrestricted-thread-" + stage} = unrestricted.callFunction("t_thread", \reg_bound());
+}
+
+#! an object of a library class that the host created
+our AttLib::NetProbe net_probe();
+
+#! the host calls a method of its library object: True if the method runs for code restricted from the network
+bool sub net_probe_call() {
+    return net_probe.restricted();
+}
+
+#! creates a reference to net_probe_call() on the calling thread
+code sub net_probe_make() {
+    return \net_probe_call();
+}
+
 #! a trusting sandbox (code safety: uncontrolled APIs allowed)
 SandboxManager sub trusting() {
     SandboxManager sm();
@@ -197,6 +256,14 @@ code governed_closure;
 }
 %endif
 
+# the host's registration of a callback bound to its own object (qore#7882), before the attestation exists
+Program reg_restricted = tenant(PO_NO_NETWORK, NOTHING, mode);
+Program reg_unrestricted = tenant(0, NOTHING, mode);
+reg_rows(\results, "before", reg_restricted, reg_unrestricted);
+# references that the host creates on the tenants' threads before the attestation exists, registered after it
+hash<auto> reg_restricted_early = reg_restricted.callFunction("t_thread", \reg_make());
+hash<auto> reg_unrestricted_early = reg_unrestricted.callFunction("t_thread", \reg_make());
+
 # library code creates an attestation before the host does
 string module_create_before = AttLib::create_attestation();
 
@@ -209,6 +276,26 @@ results."early-thread" = early_done.get();
 results."early-thread-create" = early_done.get();
 results."early-thread-child" = early_done.get();
 results."early-ref-replay" = early_ref();
+# the registration after the attestation exists
+reg_rows(\results, "after", reg_restricted, reg_unrestricted);
+results."registration-restricted-thread-early" = reg_made(reg_restricted_early);
+results."registration-unrestricted-thread-early" = reg_made(reg_unrestricted_early);
+remove reg_restricted_early;
+remove reg_unrestricted_early;
+# a reference to library code that restricted code created calls a host reference whose code calls a method of the
+# host's library object: the method runs for the restricted code, also when the host reference has only the
+# attestation's tag (created on a thread that a tenant started), which is no provenance for the decision (qore#8257)
+{
+    Program lp(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_NETWORK, True);
+    lp.setExecMode(Modes{mode});
+    lp.parse("%modern
+%requires AttLib
+auto sub t_modref(code c) { code m = \\AttLib::call(); return m(c); }
+", "lent-tenant");
+    results."lent-modref-clean-ref" = lp.callFunction("t_modref", \net_probe_call());
+    results."lent-modref-tagged-ref" = lp.callFunction("t_modref",
+        reg_unrestricted.callFunction("t_thread", \net_probe_make()));
+}
 
 # the positive cases: the host's own code
 results."host-direct" = svc();
@@ -503,6 +590,22 @@ results."foreign-runtime-frame-unknown" = call_function("dbg_attest_call_with_fo
     Program p = tenant(0, new SandboxManager(), mode);
     results."sandboxed-caller-hidden" = call_function("dbg_call_with_sandboxed_caller_record", p, \svc());
 }
+# the code of a class that restricted code committed, with no frame of the restricted Program in the chain (the
+# calling class of the attestation's check: qore_calling_class_is_restricted()); a class of the host: attested
+{
+    Program p = tenant(PO_NO_NETWORK, NOTHING, mode);
+    results."class-restricted" = call_function("dbg_call_in_class_context", p, "TenantDtor", \A.checkReason());
+}
+{
+    Program p = tenant(0, new SandboxManager(), mode);
+    results."class-sandboxed" = call_function("dbg_call_in_class_context", p, "TenantDtor", \A.checkReason());
+}
+# a class of an unrestricted Program that is not in the attestation's allowed set: its Program's mask counts
+{
+    Program p = tenant(0, NOTHING, mode);
+    results."class-unlisted" = call_function("dbg_call_in_class_context", p, "TenantDtor", \A.checkReason());
+}
+results."class-host" = call_function("dbg_call_in_class_context", NOTHING, "HostJob", \A.checkReason());
 # the governed host closure made before the attestation: refused, and its provenance entry is tagged
 results."governed-closure-tagged" = sprintf("%s,tagged:%y", governed_closure(),
     call_function("dbg_attest_publication_state", governed_closure).tagged);

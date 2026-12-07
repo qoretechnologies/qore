@@ -9,6 +9,7 @@
 %requires FcxLib
 %requires YamlTagHandler
 %requires AsyncSocketIo
+%requires Logger
 
 #! the code of the child Programs
 const ChildCode = "%modern
@@ -128,6 +129,7 @@ foreach hash<auto> i in ({"TS": ts, "TR": tr}.pairIterator()) {
 const LibraryChecks = "%modern
 %requires YamlTagHandler
 %requires AsyncSocketIo
+%requires Logger
 string sub yaml_handlers() { return sprintf(\"%y\", YamlTagHandler::get_yaml_tag_handlers()); }
 string sub yaml_registry() {
     try {
@@ -137,9 +139,14 @@ string sub yaml_registry() {
         return ex.err;
     }
 }
+# the logger that the host set on the process-wide async I/O controller wrapper, which the wrapper hides from code
+# that is sandboxed or acts for sandboxed code (qore#8816: every caller gets the same wrapper)
+our *Logger async_logger;
+sub set_async_logger(Logger l) {
+    async_logger = l;
+}
 string sub async_controller() {
-    return AsyncSocketIo::getGlobalAsyncIoController() == AsyncSocketIo::getGlobalAsyncIoController()
-        ? \"global\" : \"own\";
+    return AsyncSocketIo::getGlobalAsyncIoController().isLogger(async_logger) ? \"logger\" : \"no logger\";
 }
 code sub mk(string which) {
     switch (which) {
@@ -154,8 +161,13 @@ lts.setSandboxManager(new SandboxManager());
 lts.parse(LibraryChecks, "TS-library");
 Program ltr(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL | PO_NO_DATABASE | PO_NO_TERMINAL_IO);
 ltr.parse(LibraryChecks, "TR-library");
+Logger async_logger("host");
+AsyncSocketIo::AsyncSocketIoController async_ctrl = AsyncSocketIo::getGlobalAsyncIoController();
+async_ctrl.setLogger(async_logger);
+on_exit async_ctrl.setLogger();
 foreach hash<auto> i in ({"TS": lts, "TR": ltr}.pairIterator()) {
     Program p = i.value;
+    p.callFunction("set_async_logger", async_logger);
     foreach string which in (("yaml-handlers", "yaml-registry", "async-controller")) {
         string fn = replace(which, "-", "_");
         printf("%s-lib-%s: %s\n", i.key, which, p.callFunction(fn));

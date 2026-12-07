@@ -6108,6 +6108,7 @@ static void qore_set_module_option_intern(std::string mod, std::string opt, Qore
     }
 }
 
+// process-wide registry getter (qore#8245)
 QoreValue qore_get_module_option(std::string mod, std::string opt) {
     AutoLocker al(mod_opt_lock);
     mod_opt_map_t::const_iterator i = mod_opt_map.find(mod);
@@ -6142,6 +6143,7 @@ void qore_set_app_registry(std::string key, QoreValue val) {
     old.discard(&xsink);
 }
 
+// process-wide registry getter (qore#8245)
 QoreValue qore_get_app_registry(std::string key) {
     AutoLocker al(app_reg_lock);
     app_reg_map_t::const_iterator i = app_reg_map.find(key);

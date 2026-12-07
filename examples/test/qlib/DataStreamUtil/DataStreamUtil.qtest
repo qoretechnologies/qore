@@ -157,6 +157,29 @@ class DataStreamUtilTest inherits QUnit::Test {
         # Test with no encoding
         *code no_decode = ds_get_content_decode();
         assertEq(NOTHING, no_decode);
+
+        # Case-insensitive matching per RFC 9110 section 8.4.1 (qore#8826)
+        string sample = "case-insensitive DataStream payload";
+        hash<string, binary> cases = {
+            "GZIP": gzip(sample),
+            "Gzip": gzip(sample),
+            "X-GZIP": gzip(sample),
+            "DEFLATE": compress(sample),
+            "X-Deflate": compress(sample),
+            "BZIP2": bzip2(sample),
+            "X-BZIP2": bzip2(sample),
+            "BR": brotli(sample),
+            "ZSTD": zstd(sample),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            *code dec = ds_get_content_decode(i.key);
+            assertTrue(exists dec && dec.callp(), sprintf("ds_get_content_decode(%y) returns callable", i.key));
+            assertEq(sample, dec(i.value), sprintf("ds_get_content_decode(%y) decodes payload", i.key));
+        }
+        assertEq(NOTHING, ds_get_content_decode("IDENTITY"), "ds_get_content_decode(\"IDENTITY\") returns NOTHING");
+        assertEq(NOTHING, ds_get_content_decode("Identity"), "ds_get_content_decode(\"Identity\") returns NOTHING");
+        assertThrows("DESERIALIZATION-ERROR", \ds_get_content_decode(), ("",));
+        assertThrows("DESERIALIZATION-ERROR", \ds_get_content_decode(), ("UNKNOWN",));
     }
 
     testHeaderSetup() {

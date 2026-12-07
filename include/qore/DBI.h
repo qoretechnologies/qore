@@ -138,8 +138,9 @@ static constexpr int my_caps = DBI_CAP_TRANSACTION_MANAGEMENT
     option registered with qore_dbi_method_list::registerOption(const char*, const char*, const QoreTypeInfo*) without
     option flags, which makes no decision about its sensitivity, are treated as sensitive there.  Registering an option
     with option flags and without this flag is how a driver lets the value of the option be shown; the value of an
-    option whose name has \c "pass", \c "pwd", \c "secret", \c "token", \c "key", \c "cred", \c "conn", \c "url",
-    \c "dsn" or \c "auth" in it, without case, is masked whatever the flags.
+    option whose name can name a credential or a connection string or URL (such as \c "password", \c "api-key",
+    \c "access_token" or \c "conn", but not \c "connect-timeout" or \c "keyspace"; the option name rule of the
+    masked forms of a datasource in the %Qore language reference) is masked whatever the flags.
 
     @since %Qore 3.0 (qore#7070)
 */
@@ -908,9 +909,8 @@ public:
 
         This variant is a decision about the sensitivity of the option: an option registered with it without
         @ref QDBI_OPT_SENSITIVE is the only kind whose value %Qore shows in the masked forms of a datasource, and only
-        as a string that a datasource string can show; the value of an option whose name has \c "pass", \c "pwd",
-        \c "secret", \c "token", \c "key", \c "cred", \c "conn", \c "url", \c "dsn" or \c "auth" in it, without
-        case, is masked whatever the flags.
+        as a string that a datasource string can show; the value of an option whose name can name a credential or a
+        connection string or URL (see @ref QDBI_OPT_SENSITIVE) is masked whatever the flags.
 
         A driver that can be built with an older %Qore library uses this variant only if
         @ref QORE_HAVE_DBI_SENSITIVE_OPTIONS is defined.
