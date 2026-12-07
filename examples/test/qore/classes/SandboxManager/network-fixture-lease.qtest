@@ -213,7 +213,7 @@ bool sub active() {
 
     globalSetUp() {
         listener = new Socket();
-        listener.bind("localhost:0", True);
+        listener.bind("127.0.0.1:0", True);
         hash<auto> info = listener.getSocketInfo();
         address = info.address;
         port = info.port;
