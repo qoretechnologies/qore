@@ -182,6 +182,9 @@ qore_enum_decl_private::qore_enum_decl_private(const qore_enum_decl_private& old
 
 qore_enum_decl_private::~qore_enum_decl_private() {
     assert(!refs.reference_count());
+    // the original that it held without a reference as a member of a group is referenced again, as it is released
+    // below (qore#8817)
+    qore_type_owner_destroying(&type_owner);
     // the next enum allocated can reuse these addresses
     qore_purge_derived_types(nullptr, typeInfo, orNothingTypeInfo);
     delete typeInfo;
