@@ -10,6 +10,9 @@
 
 %modern
 
+%prepend-module-path "${SCRIPT_DIR}"
+%requires LentImportsModule
+
 const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
 
 string kind = ARGV[0] ?? "restricted";
@@ -59,6 +62,9 @@ string sub own_calls_import() { return trusted_info(); }
 string sub own_import_own() { return own() + \", \" + trusted_info() + \", \" + own(); }
 string sub own_calls_static() { return TrustedInfo::staticInfo(); }
 string sub own_calls_method() { TrustedInfo t(); return t.info(); }
+# the host Program's own code makes references to the imported function by name in the call
+string sub own_ref_import() { return get_call_reference(\"trusted_info\")(); }
+string sub own_calls_module_import() { return module_info(); }
 ";
 
 #! the borrower's code: each case through a method of the host Program's object
@@ -86,6 +92,16 @@ hash<auto> sub run(Program hp) {
     rv.\"a reference to the imported function from Program::getCallReference()\" = t(string sub () {
         return hp.getCallReference(\"trusted_info\")();
     });
+    rv.\"a reference to the imported function from get_call_reference() in the host Program's code\" = t(
+        string sub () { return hp.callFunction(\"own_ref_import\"); });
+    rv.\"a reference to the imported function from get_call_reference() called by the borrower\" = t(
+        string sub () { return hp.callFunction(\"get_call_reference\", \"trusted_info\")(); });
+    rv.\"a function imported from a module, called directly\" = t(string sub () {
+        return hp.callFunction(\"module_info\");
+    });
+    rv.\"a function imported from a module, called by the host Program's code\" = t(string sub () {
+        return hp.callFunction(\"own_calls_module_import\");
+    });
     return rv;
 }
 ";
@@ -96,6 +112,7 @@ if (Modes{mode}) {
 }
 hp.importFunction("trusted_info");
 hp.importClass("TrustedInfo");
+LentImportsModule::importInto(hp);
 hp.parse(HostCode, "hp");
 
 Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
@@ -110,6 +127,7 @@ p.parse(CallerCode, "caller");
 # the host's own calls: no lent call
 printf("host, the host Program's own code: %s\n", hp.callFunction("own"));
 printf("host, the imported function: %s\n", hp.callFunction("trusted_info"));
+printf("host, the function imported from a module: %s\n", hp.callFunction("module_info"));
 hash<auto> rv = p.callFunction("run", hp);
 foreach hash<auto> i in (rv.pairIterator()) {
     printf("borrower, %s: %s\n", i.key, i.value);

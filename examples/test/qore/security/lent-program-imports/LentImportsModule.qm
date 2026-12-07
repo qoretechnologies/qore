@@ -1,0 +1,34 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# module code that a host Program imports, for ../lent-program-imports.qtest (qore#8782): module code acts for the
+# Program that calls it, so in a lent Program call it answers as the borrower, unlike code imported from a Program
+# that is not a module's
+
+%modern
+
+module LentImportsModule {
+    version = "1.0";
+    desc = "a module for lent-program-imports.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace LentImportsModule {
+    #! the answers of the running code to the requests of information of the host
+    public string sub moduleInfo() {
+        string h;
+        try {
+            h = gethostname().type();
+        } catch (hash<ExceptionInfo> ex) {
+            h = ex.err;
+        }
+        return sprintf("module %y %s", SandboxManager::callerMayReadExternalInfo(), h);
+    }
+
+    #! imports moduleInfo() from this module's Program into the given Program as \c module_info()
+    public sub importInto(Program hp) {
+        hp.importFunction("LentImportsModule::moduleInfo", "module_info");
+    }
+}
