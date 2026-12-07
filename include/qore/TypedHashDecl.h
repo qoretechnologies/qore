@@ -48,6 +48,9 @@ class QoreNamespace;
 //! defined if TypedHashDecl::createRuntime(), addRuntimeMember(), sealRuntime(), isRuntime() and getRuntimeCount() are available (qore#2152)
 #define _QORE_HAS_RUNTIME_HASHDECL 1
 
+//! defined if TypedHashDecl::getProgramDepRef() is available (qore#8591)
+#define _QORE_HAS_TYPED_HASH_DECL_PROGRAM_DEP_REF 1
+
 //! typed hash declaration
 /** @since %Qore 0.8.13
  */
@@ -270,6 +273,33 @@ public:
         @since %Qore 3.0
     */
     DLLEXPORT QoreProgram* getProgram() const;
+
+    //! Returns the Program owning this declaration's namespace with a dependency reference for the caller
+    /** Unlike getProgram(), the returned %Program is retained: its object stays allocated until the caller releases
+        the reference with QoreProgram::depDeref(), also when the %Program is deleted in another thread meanwhile.  The
+        reference is taken under the lock that is held while the namespace is destroyed, so the %Program cannot be
+        freed between the lookup and the reference.
+
+        @return the owning %Program with a dependency reference that the caller must release with
+        QoreProgram::depDeref(), or @c nullptr (and no reference) for a declaration in the static system namespace,
+        one not yet assigned to a namespace, or one that outlived its namespace
+
+        @note A dependency reference keeps the %Program object allocated, not its namespaces or declarations: to read
+        them, enter the %Program (QoreExternalProgramContextHelper), which fails if the %Program is being deleted.
+
+        @par Example
+        @code{.cpp}
+QoreProgram* pgm = hashdecl->getProgramDepRef();
+if (pgm) {
+    // the Program object is safe to use here, also if it is deleted in another thread
+    bool in_module = pgm->getParseOptions().hasAny(QoreParseOptions(PO_IN_MODULE));
+    pgm->depDeref();
+}
+        @endcode
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT QoreProgram* getProgramDepRef() const;
 
     //! returns the full namespace path of the class
     /** @param anchored if true then the path will always be prefixed by "::" for the unnamed root namespace

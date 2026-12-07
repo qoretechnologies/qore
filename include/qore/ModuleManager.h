@@ -113,7 +113,10 @@
     qore/QoreEmbedding.h with qore_embedder_mark_thread_clean() and its feature macro
     _QORE_HAS_EMBEDDER_MARK_THREAD_CLEAN, for applications that embed the library (#8257);
     QoreExternalProgramHold, whose constructor and destructor are exported, with its feature macro
-    _QORE_HAS_EXTERNAL_PROGRAM_HOLD, which holds a Program against its deletion without entering it (#8856)
+    _QORE_HAS_EXTERNAL_PROGRAM_HOLD, which holds a Program against its deletion without entering it (#8856);
+    the three overloads of qore_program_find_decl_namespace() (for a class, a typed hash and an enum), and
+    TypedHashDecl::getProgramDepRef() with its feature macro _QORE_HAS_TYPED_HASH_DECL_PROGRAM_DEP_REF, for reflection
+    of declarations whose Program can be deleted in another thread (#8591)
 */
 #define QORE_MODULE_API_MINOR 4
 

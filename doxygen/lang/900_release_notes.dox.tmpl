@@ -4051,9 +4051,9 @@
       namespace once it is destroyed, the static methods of a class of a destroyed Program are no longer found, and its
       code is restricted for @ref Qore::SandboxManager::isCodeFromRestrictedProgram() "isCodeFromRestrictedProgram()"
       (<a href="https://github.com/qoretechnologies/qore/issues/8565">issue 8565</a>, <a href="https://github.com/qoretechnologies/qore/issues/8592">issue 8592</a>)
-    - the paths of hashdecls and enums, the C++ API's \c getProgram() and \c getNamespace() of their declarations,
-      and the \c getNamespace() methods of the reflection objects of classes, hashdecls and enums no longer read a
-      namespace that the @ref Qore::Program "Program" that owns it destroys in another thread
+    - hashdecl and enum paths, their declarations' C++ \c getProgram() and \c getNamespace(), reflection
+      \c getNamespace() and typed hash casts no longer read a namespace or Program destroyed in another thread, and
+      \c TypedHash::getNamespace() and \c Enum::getNamespace() throw \c PROGRAM-ERROR once their Program is deleted
       (<a href="https://github.com/qoretechnologies/qore/issues/8591">issue 8591</a>)
     - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
       path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)

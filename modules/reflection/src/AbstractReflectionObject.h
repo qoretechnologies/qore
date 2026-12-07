@@ -59,6 +59,31 @@ enum qore_modifier_t {
 
 DLLLOCAL int get_access(ClassAccess access);
 
+//! Releases a dependency reference to a Program, such as one returned by TypedHashDecl::getProgramDepRef()
+class ReflectionProgramDepRefHolder {
+public:
+    //! takes over the dependency reference of \a pgm, if not @c nullptr
+    DLLLOCAL explicit ReflectionProgramDepRefHolder(QoreProgram* pgm) : pgm(pgm) {
+    }
+
+    DLLLOCAL ~ReflectionProgramDepRefHolder() {
+        if (pgm) {
+            pgm->depDeref();
+        }
+    }
+
+    ReflectionProgramDepRefHolder(const ReflectionProgramDepRefHolder&) = delete;
+    ReflectionProgramDepRefHolder& operator=(const ReflectionProgramDepRefHolder&) = delete;
+
+    //! returns the Program, or @c nullptr
+    DLLLOCAL QoreProgram* operator*() const {
+        return pgm;
+    }
+
+private:
+    QoreProgram* pgm;
+};
+
 //! Checks that the caller may read or write values in the Program of a reflection object
 /** See QoreReflectionCaller::checkProgramAccess() and design/reflection-caller-privilege.md
 

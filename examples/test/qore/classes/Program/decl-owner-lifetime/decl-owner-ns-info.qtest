@@ -62,6 +62,9 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
             \heldCrossProgramLookupTest());
         addTestCase("the namespace info of declarations added at run time", \runtimeAttachTest());
         addTestCase("the visibility of the namespaces of declarations", \visibilityTest());
+        addTestCase("a reflection namespace lookup in its own Program holds the runtime namespace lock",
+            \lockedOwnLookupTest());
+        addTestCase("a typed hash cast whose declaring Program is deleted in another thread", \heldTypedHashCastTest());
         set_return_value(main());
     }
 
@@ -358,9 +361,9 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
                 ("enum", "DbgNsA::DbgRtEnum", "DbgNsA"),
                 ("class", "DbgNsE::DbgRtOne", "DbgNsE"),
                 ("class", "DbgNsL::DbgRtLate", "DbgNsL"),
-                # a namespace made with its name alone and added to another one keeps the path of its name (a
-                # separate issue)
-                ("class", "DbgNsO::DbgNsI::DbgRtClass", "DbgNsI"),
+                # a namespace made with its name alone and added to another one has the path of its location
+                # (qore#8785)
+                ("class", "DbgNsO::DbgNsI::DbgRtClass", "DbgNsO::DbgNsI"),
                 ("class", "DbgNsM::DbgRtM", "DbgNsM"),
             )) {
             hash<auto> info = call_function("dbg_decl_ns_info", decl[0], p, decl[1]);
@@ -392,5 +395,105 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         delete p;
         # the class has no namespace after the teardown
         assertNothing(call_function("dbg_decl_ns_info", "object", d, ""));
+    }
+
+    #! the walk of the namespace of a declaration in the Program that declares it (qore_program_find_decl_namespace()
+    #! through the getNamespace() methods of reflection objects) holds the read lock of the runtime namespace of the
+    #! Program's root namespace, so that a runtime merge into the Program, which adds to the containers that the walk
+    #! reads, waits for it
+    /** The reader is held at point 12 of the walk while the main thread tests whether the lock is held; the test object
+        arms the hold (its Program is only compared; the reader is matched by the name of the namespace).
+    */
+    lockedOwnLookupTest() {
+        skipIfNoDebugging();
+        Program q(PO_NEW_STYLE);
+        q.parse(Source, "own-lookup");
+        hash<string, code> readers = {
+            "hashdecl": Namespace sub () { return TypedHash::forName(q, "DbgNsS::H").getNamespace(); },
+            "class": Namespace sub () { return Class::forName(q, "DbgNsS::C").getNamespace(); },
+            "enum": Namespace sub () { return Enum::forName(q, "DbgNsS::E").getNamespace(); },
+        };
+        foreach hash<auto> i in (readers.pairIterator()) {
+            string label = i.key;
+            code reader = i.value;
+            # no thread holds the lock before the walk
+            assertFalse(call_function("dbg_runtime_ns_lock_held", q), label);
+            call_function("dbg_hold_decl_ns_loaded", self, 12, 0, "DbgNsS");
+            # releases the reader if a check below fails
+            on_exit call_function("dbg_release_decl_ns_loaded");
+            hash<auto> rv;
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                try {
+                    rv.value = reader();
+                } catch (hash<ExceptionInfo> ex) {
+                    rv.ex = ex;
+                }
+            }();
+            assertTrue(call_function("dbg_wait_decl_ns_loaded_held", Timeout), label);
+            # the reader holds the lock while it walks the namespace
+            assertTrue(call_function("dbg_runtime_ns_lock_held", q), label);
+            assertTrue(call_function("dbg_release_decl_ns_loaded"), label);
+            done.waitForZero();
+            assertNothing(rv.ex, label);
+            assertEq("DbgNsS", rv.value.getPathName(), label);
+            # and releases it after the walk
+            assertFalse(call_function("dbg_runtime_ns_lock_held", q), label);
+        }
+    }
+
+    #! a typed hash cast through reflection by restricted code that cannot name the typed hash retains the Program that
+    #! declares the typed hash while it reads its options, also when the Program is deleted in another thread meanwhile
+    /** The restricted Program Q has a handle of its own for the hashdecl DbgRtNs::DbgRtHash of S (the type of a member
+        of its hashdecl DbgRtQH::DbgRtQHHash) and cannot name it, so the cast is decided on the Program that declares it
+        (reflection_check_typed_hash_init()).  The reader is held at point 13 after the last read of the Program of the
+        hashdecl (TypedHashDecl::getProgramDepRef()), counted in a run without a hold, while the main thread deletes S,
+        which nothing else retains; under valgrind, a Program read without being retained (TypedHashDecl::getProgram())
+        is freed by then and its options are read from freed memory.
+    */
+    heldTypedHashCastTest() {
+        skipIfNoDebugging();
+        # S declares the hashdecl in its own code (one that dbg_add_runtime_namespace() adds is a builtin one, which
+        # any code may use through reflection), and nothing else that Q names: a class of S would keep S
+        Program s(PO_NEW_STYLE);
+        s.parse("public namespace DbgRtNs { public hashdecl DbgRtHash { int a = 1; } }", "s");
+        # Q is restricted, and its own restrictions apply (not only those of its parent)
+        Program q(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_INHERIT_USER_HASHDECLS | PO_NO_PROCESS_CONTROL);
+        q.parse("%requires reflection\nauto sub cast_it(TypedHash th) { return th.doCast({}); }", "cast");
+        # Q keeps the hashdecl of S through the type of a member of its own hashdecl, but not S
+        call_function("dbg_add_runtime_naming", s, 13, q);
+        TypedHash th = TypedHash::forName(q, "DbgRtQH::DbgRtQHHash").getMember("h").getType().getTypedHash();
+        assertEq("DbgRtNs::DbgRtHash", th.getPathName());
+        code reader = auto sub () { return q.callFunction("cast_it", th); };
+        # the reads of the Program of the hashdecl in a cast, counted without holding any
+        call_function("dbg_hold_decl_ns_loaded", self, 13, 0, "DbgRtHash", MAXINT);
+        assertThrows("REFLECTION-ACCESS-ERROR", "typed hash 'DbgRtHash' is not visible", reader);
+        int reads = call_function("dbg_decl_ns_loaded_info").reached;
+        assertFalse(call_function("dbg_release_decl_ns_loaded"));
+        assertGt(0, reads);
+
+        # the last read is held while S is deleted
+        call_function("dbg_hold_decl_ns_loaded", self, 13, 0, "DbgRtHash", reads - 1);
+        on_exit call_function("dbg_release_decl_ns_loaded");
+        hash<auto> rv;
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                rv.value = reader();
+            } catch (hash<ExceptionInfo> ex) {
+                rv.ex = ex;
+            }
+        }();
+        assertTrue(call_function("dbg_wait_decl_ns_loaded_held", Timeout));
+        delete s;
+        assertTrue(call_function("dbg_release_decl_ns_loaded"));
+        done.waitForZero();
+        # the typed hash of a deleted Program that is not a module is not visible to the restricted caller
+        assertEq("REFLECTION-ACCESS-ERROR", rv.ex.err);
+        assertNothing(rv.value);
+        # and once the Program is deleted, the cast fails without a hold
+        assertThrows("REFLECTION-ACCESS-ERROR", "typed hash 'DbgRtHash' is not visible", reader);
     }
 }

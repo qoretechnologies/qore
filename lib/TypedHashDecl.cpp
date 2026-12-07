@@ -1613,6 +1613,32 @@ QoreProgram* TypedHashDecl::getProgram() const {
     priv->withNamespaceLocked([&pgm](const qore_ns_private& n) {
         pgm = n.getProgram();
     });
+#ifdef DEBUG
+    if (pgm) {
+        // the Program has been read and is not retained (qore#8591)
+        qore_decl_path_test_hook(getName(), 13);
+    }
+#endif
+    return pgm;
+}
+
+QoreProgram* TypedHashDecl::getProgramDepRef() const {
+    // the reference is taken under the lock that the namespace's destruction takes: a Program destroys its namespaces
+    // (qore_program_private::del()) before its last dependency reference can be released, so a Program found here has
+    // not been freed and cannot be until the caller releases the reference (qore#8591)
+    QoreProgram* pgm = nullptr;
+    priv->withNamespaceLocked([&pgm](const qore_ns_private& n) {
+        pgm = n.getProgram();
+        if (pgm) {
+            pgm->depRef();
+        }
+    });
+#ifdef DEBUG
+    if (pgm) {
+        // the Program has been read and is retained (qore#8591)
+        qore_decl_path_test_hook(getName(), 13);
+    }
+#endif
     return pgm;
 }
 

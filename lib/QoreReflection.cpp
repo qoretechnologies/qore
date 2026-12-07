@@ -899,7 +899,9 @@ const QoreNamespace* qore_program_find_namespace(const QoreProgram& pgm, const Q
 /** The read lock of the runtime namespace of the root namespace of \a n is taken first, unless \a ns_entry holds it
     already (a namespace of another Program), as the class callers in QoreClass.cpp do
     (QoreNamespaceEntry::lockRootOf()): a namespace of the current Program is otherwise not fenced against a runtime
-    merge in that Program, which deletes the namespaces that it merges
+    merge into that Program (a module loaded or declarations imported at run time, under RuntimeNamespaceMergeLocker),
+    which adds namespaces and declarations to the containers that the walk reads; a merge keeps the namespaces that it
+    merges into and deletes none of them
 */
 static const QoreNamespace* find_decl_namespace(const QoreProgram& pgm, QoreNamespaceEntry& ns_entry,
         const qore_ns_private* n, std::string& missing_path) {

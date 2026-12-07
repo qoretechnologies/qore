@@ -4452,6 +4452,22 @@ public:
         rns.rpriv->runtimeNamespaceWriteLock();
     }
 
+#ifdef DEBUG
+    //! Returns true if a thread holds the read or write lock of the runtime namespace of \a rns; tests only
+    //! (qore#8591)
+    /** The write lock is tried without waiting and released at once if it was free
+    */
+    DLLLOCAL static bool dbgRuntimeNamespaceLockHeld(const RootQoreNamespace& rns) {
+        QoreRWLock& rwl = rns.rpriv->runtime_ns_lock->rwl;
+        if (rwl.trywrlock()) {
+            return true;
+        }
+        [[maybe_unused]] int rc = rwl.unlock();
+        assert(!rc);
+        return false;
+    }
+#endif
+
     //! Releases the namespace write lock after a runtime parse/module mutation
     DLLLOCAL static void runtimeNamespaceWriteUnlock(RootQoreNamespace& rns) {
         rns.rpriv->runtimeNamespaceWriteUnlock();
