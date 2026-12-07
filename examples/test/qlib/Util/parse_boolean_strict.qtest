@@ -18,7 +18,12 @@ public class ParseBooleanStrictTest inherits QUnit::Test {
     public {
         const TrueValues = (
             "true", "TRUE", "True", "on", "ON", "yes", "Yes", "y", "Y", "enable", "enabled", "ENABLED", "1", "+1",
-            "-1", "42", "0001", "99999999999999999999999",
+            "-1", "42", "0001", "EnableD",
+        );
+
+        #! integers out of the range of the C library's atoi(), whose result parse_boolean() gives
+        const OutOfRangeTrueValues = (
+            "99999999999999999999999", "4294967296", "-4294967296",
         );
 
         const FalseValues = (
@@ -30,6 +35,8 @@ public class ParseBooleanStrictTest inherits QUnit::Test {
             "", " ", "  ", " true", "true ", " 1", "1 ", "\ttrue", "true\n", "false\n", "1\n", "0\n", "no\n",
             "verify", "maybe", "tru", "yess", "nope",
             "1.0", "0.0", "1e3", "0x1", "1abc", "0abc", "+", "-", "t", "f", "ja", "nein", "enabl", "disabl",
+            "enable\n", "enabled\n", "enable junk", "enable-x", "enable1", "disable\n", "disabled\n", "disable junk",
+            "disable_x", "disable0",
         );
     }
 
@@ -46,6 +53,10 @@ public class ParseBooleanStrictTest inherits QUnit::Test {
             assertEq(True, b, sprintf("%y", str));
             # a recognised value has the meaning that parse_boolean() gives it
             assertEq(parse_boolean(str), b, sprintf("parse_boolean(%y)", str));
+        }
+        # any integer other than zero is True, whatever atoi() makes of it
+        foreach string str in (OutOfRangeTrueValues) {
+            assertEq(True, parse_boolean_strict(str), sprintf("%y", str));
         }
     }
 

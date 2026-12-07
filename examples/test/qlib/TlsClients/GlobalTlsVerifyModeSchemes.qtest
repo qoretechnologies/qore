@@ -327,37 +327,37 @@ class GlobalTlsVerifyModeSchemesTest inherits QUnit::Test {
         # each factory makes the connection or client with the given options and connects
         hash<string, code> factories = {
             "Pop3Connection": sub (int port, hash<auto> opts) {
-                Pop3Connection conn("pop3", "", "pop3s://127.0.0.1:" + port, {"monitor": False},
+                Pop3Connection pop3c("pop3", "", "pop3s://127.0.0.1:" + port, {"monitor": False},
                     {"username": "u", "password": "p", "connect_timeout": 1000, "io_timeout": 1000} + opts);
-                conn.get();
+                pop3c.get();
             },
             "ImapConnection": sub (int port, hash<auto> opts) {
-                ImapConnection conn("imap", "", "imaps://127.0.0.1:" + port, {"monitor": False},
+                ImapConnection imapc("imap", "", "imaps://127.0.0.1:" + port, {"monitor": False},
                     {"username": "u", "password": "p", "connect_timeout": 1000, "io_timeout": 1000} + opts);
-                conn.get();
+                imapc.get();
             },
             "RedisConnection": sub (int port, hash<auto> opts) {
-                RedisConnection conn("redis", "", "rediss://127.0.0.1:" + port, {"monitor": False},
+                RedisConnection redisc("redis", "", "rediss://127.0.0.1:" + port, {"monitor": False},
                     {"connect_timeout": 1, "timeout": 1} + opts);
-                RedisClient redis = conn.get();
+                RedisClient redis = redisc.get();
                 redis.disconnect();
             },
             "MemcachedConnection": sub (int port, hash<auto> opts) {
-                MemcachedConnection conn("memcached", "", "memcacheds://127.0.0.1:" + port, {"monitor": False},
+                MemcachedConnection mcc("memcached", "", "memcacheds://127.0.0.1:" + port, {"monitor": False},
                     {"connect_timeout": 1000, "io_timeout": 1000} + opts);
-                MemcachedClient mc = conn.get();
+                MemcachedClient mc = mcc.get();
                 mc.disconnect();
             },
             "MllpConnection": sub (int port, hash<auto> opts) {
-                MllpConnection conn("mllp", "", "mllps://127.0.0.1:" + port, {"monitor": False},
+                MllpConnection mllpc("mllp", "", "mllps://127.0.0.1:" + port, {"monitor": False},
                     {"connect_timeout": 1000, "timeout": 1000} + opts);
-                MllpClient mllp = conn.get();
+                MllpClient mllp = mllpc.get();
                 mllp.disconnect();
             },
             "FtpConnection": sub (int port, hash<auto> opts) {
-                FtpConnection conn("ftp", "", "ftps://u:p@127.0.0.1:" + port, {"monitor": False},
+                FtpConnection ftpc("ftp", "", "ftps://u:p@127.0.0.1:" + port, {"monitor": False},
                     {"timeout": 1000} + opts);
-                conn.get();
+                ftpc.get();
             },
             "FtpPoller": sub (int port, hash<auto> opts) {
                 TestFtpPoller poller({"protocol": "ftps", "host": "127.0.0.1", "port": port, "user": "u",
