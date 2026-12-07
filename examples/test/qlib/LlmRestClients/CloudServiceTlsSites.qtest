@@ -109,6 +109,7 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
         addTestCase("the system trust is accepted", \systemTrustTest());
         addTestCase("the explicit opt-out disables verification", \optOutTest());
         addTestCase("the clients of fixed endpoints follow the process-wide TLS verification mode", \fixedEndpointTest());
+        addTestCase("a pinned certificate is not given to a client for another server", \pinnedOtherOriginTest());
         set_return_value(main());
     }
 
@@ -390,5 +391,66 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
             "restclient_options": {"ssl_ca_file": "/test/ca.pem"}});
         assertTrue(given == dai.client(), "the given client is used");
         assertFalse(dai.client().getConstructorOptions().hasKey("ssl_ca_file"));
+    }
+
+    pinnedOtherOriginTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # the certificate pinned for the Hub server is not that of the inference server, which is another server: the
+        # inference client gets neither the pin nor the Hub client's opt-outs, which rely on the pin, but gets its trust
+        # options and its settings that turn verification on (qore#8723)
+        foreach hash<auto> i in ({"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}, {}) {
+            HfInferenceProbe hf({"apikey": "k", "restclient_options": {"ssl_pinned_cert": pki.other_cert,
+                "ssl_ca_file": "/test/ca.pem"} + i});
+            hash<auto> hf_opts = hf.inference().getConstructorOptions();
+            string label = sprintf("pinned Hub client with %y", i);
+            assertEq(NOTHING, hf_opts.ssl_pinned_cert, label + ": no pin");
+            assertEq(NOTHING, hf_opts.ssl_verify_cert, label + ": no opt-out");
+            assertEq(NOTHING, hf_opts.accept_all_certs, label + ": no opt-out");
+            assertEq(NOTHING, hf_opts.ssl_verify_mode, label + ": no opt-out");
+            assertEq("/test/ca.pem", hf_opts.ssl_ca_file, label + ": the trust options");
+        }
+        HfInferenceProbe hf({"apikey": "k", "restclient_options": {"ssl_pinned_cert": pki.other_cert,
+            "ssl_verify_cert": True}});
+        assertTrue(hf.inference().getConstructorOptions().ssl_verify_cert, "pinned Hub client, ssl_verify_cert True");
+        hf = new HfInferenceProbe({"apikey": "k", "restclient_options": {"ssl_pinned_cert": pki.other_cert,
+            "ssl_verify_mode": SSL_VERIFY_PEER}});
+        assertEq(SSL_VERIFY_PEER, hf.inference().getConstructorOptions().ssl_verify_mode,
+            "pinned Hub client, ssl_verify_mode SSL_VERIFY_PEER");
+        # an unpinned Hub client's opt-out is its choice, and is given as before
+        hf = new HfInferenceProbe({"apikey": "k", "restclient_options": {"ssl_verify_cert": False}});
+        assertEq(False, hf.inference().getConstructorOptions().ssl_verify_cert, "unpinned Hub client, opt-out");
+
+        # the inference client of a pinned Hub client verifies the inference server under Strict: here a server of a
+        # certificate that the system does not trust, which the pin of the Hub client would have accepted
+        string ep_url = ep.other.url;
+        hf = new HfInferenceProbe({"apikey": "k", "restclient_options": {"ssl_pinned_cert": pki.other_cert,
+            "ssl_verify_cert": False}});
+        RestClientIo::RestClientIo inf = cast<RestClientIo::RestClientIo>(hf.inference().copyWithUrl(ep_url));
+        try {
+            inf.restDoRequest("GET", "/");
+            assertTrue(False, "the inference server is verified");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("verif", ex.desc, "the inference server is verified");
+            assertFalse(ex.desc =~ /pinned certificate/, "not a pinned certificate mismatch");
+        }
+
+        # rest_tls_options_for_url()
+        hash<auto> opts = {"ssl_pinned_cert": pki.other_cert, "ssl_verify_cert": False, "ssl_ca_file": "/test/ca.pem",
+            "url": "https://a.example.com"};
+        assertEq(opts - "url", rest_tls_options_for_url(opts, "https://a.example.com/api",
+            "https://A.example.com:443/token"), "same origin: all the TLS options");
+        assertEq({"ssl_ca_file": "/test/ca.pem"}, rest_tls_options_for_url(opts, "https://a.example.com/api",
+            "https://b.example.com/token"), "another host");
+        assertEq({"ssl_ca_file": "/test/ca.pem"}, rest_tls_options_for_url(opts, "https://a.example.com/api",
+            "https://a.example.com:8443/token"), "another port");
+        assertEq({"ssl_ca_file": "/test/ca.pem", "ssl_verify_cert": False}, rest_tls_options_for_url(
+            opts - "ssl_pinned_cert", "https://a.example.com", "https://b.example.com"), "unpinned: the opt-out");
+        assertEq({"ssl_verify_mode": SSL_VERIFY_PEER}, rest_tls_options_for_url({"ssl_pinned_cert": pki.other_cert,
+            "ssl_verify_mode": SSL_VERIFY_PEER, "ssl_verify_cert": False}, "https://a.example.com",
+            "https://b.example.com"), "pinned, another host: the verification mode that verifies");
+        assertEq({}, rest_tls_options_for_url(NOTHING, "https://a.example.com", "https://b.example.com"), "none");
     }
 }
