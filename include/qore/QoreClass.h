@@ -756,11 +756,11 @@ public:
           while they run) do not apply to its release, which happens in the same setting as the release of the
           object's member values; a module whose release of the private data could run code that is checked against
           the sandbox or could reach a thread cancellation point must not rely on that scope
-        - the private data of the class is no longer released before the private data of its base classes: it is
-          released after it, or together with it, in no defined order, when the destructor of a base class does not
-          run (when the base class has this flag too, when its destructor is skipped, or when the construction of the
-          object fails); the release of the class's private data must therefore not use the private data of its base
-          classes
+        - the private data of the class is not released before the private data of its base classes: it is released
+          after the data of each base class whose destructor runs, and together with the data of each base class
+          whose destructor does not run (the base class has this flag too, its destructor is skipped, or the
+          construction of the object fails), in no defined order; the release of the class's private data must
+          therefore not use the private data of its base classes
 
         @see the feature macro \c _QORE_HAS_RELEASE_PRIVATE_DATA_AFTER_DESTRUCTORS
 

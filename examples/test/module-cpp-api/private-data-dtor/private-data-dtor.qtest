@@ -286,6 +286,8 @@ class PrivateDataDtorTest inherits QUnit::Test {
         Counter deleted(1);
         Counter done(1);
         *string after;
+        # set once the other thread has been started: if it could not be started, nothing waits for it
+        bool started;
         # the other thread ends also if an assertion fails
         on_exit {
             # the other thread waits for the destructor; release it also if the destructor has not run
@@ -295,7 +297,9 @@ class PrivateDataDtorTest inherits QUnit::Test {
             if (deleted.getCount()) {
                 deleted.dec();
             }
-            done.waitForZero();
+            if (started) {
+                done.waitForZero();
+            }
             Handshake::reset();
         }
         background sub () {
@@ -316,6 +320,7 @@ class PrivateDataDtorTest inherits QUnit::Test {
                 after = ex.err;
             }
         }();
+        started = True;
         delete o;
         assertEq(("QHandshake destructor Kept", "DtorBase destructor: Kept"), Log::take());
         # the private data has been released, although the other thread still refers to the object
