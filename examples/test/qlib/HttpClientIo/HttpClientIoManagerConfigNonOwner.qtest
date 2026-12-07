@@ -102,6 +102,7 @@ string sub change(HttpClientConnectionManager mgr, string what) {
             case \"getProxyAuthenticator\": mgr.getProxyAuthenticator(); break;
             case \"processProxyConnectFailure\": mgr.processProxyConnectFailure(\"http://127.0.0.1\", {}); break;
             case \"copyWithTlsOptions\": mgr.copyWithTlsOptions({}); break;
+            case \"closeIdleConnections\": mgr.closeIdleConnections(); break;
             default: throw \"UNKNOWN\", what;
         }
         return \"done\";
@@ -133,6 +134,7 @@ string sub own(string url) {
         m.getProxyAuthenticator();
         m.processProxyConnectFailure(url, {});
         m.copyWithTlsOptions({}).closeAll();
+        m.closeIdleConnections();
         m.requestAsync(url, \"GET\", \"/ok\").get(20s);
         m.closeAll();
         return \"done\";
@@ -321,7 +323,8 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
         on_exit mgr.closeAll();
         Program p = getBorrower(srv.port);
         foreach string what in ("setLogger", "setFirstConnectionCallback", "setConnectTimeout", "setRequestTimeout",
-                "getCookieJar", "getProxyAuthenticator", "processProxyConnectFailure", "copyWithTlsOptions") {
+                "getCookieJar", "getProxyAuthenticator", "processProxyConnectFailure", "copyWithTlsOptions",
+                "closeIdleConnections") {
             assertEq("PERMISSION-DENIED", p.callFunction("change", mgr, what), what);
         }
         # the options of the host are unchanged
@@ -359,6 +362,14 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
         HttpClientStreamHandle sh = mgr.acquireStream(srv.url);
         assertEq(200, sh.submitAsync("GET", "/ok").future.get(HangGuard).status_code, "the owner's request");
         assertEq(1, called, "the owner's callback was called by the first connection");
+        # closeIdleConnections() closes the idle connections without shutting the manager down (qore#8723)
+        delete sh;
+        assertEq(1, mgr.getStats().total_connections, "the owner's connection");
+        mgr.closeIdleConnections();
+        assertEq(0, mgr.getStats().total_connections, "the idle connection is closed");
+        sh = mgr.acquireStream(srv.url);
+        assertEq(200, sh.submitAsync("GET", "/ok").future.get(HangGuard).status_code, "a request after it");
+        assertEq(1, mgr.getStats().total_connections, "a new connection");
     }
 
     connectionProviderTest() {

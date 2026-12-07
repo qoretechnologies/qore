@@ -3148,8 +3148,23 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         cleanupIdleConnectionsIntern();
     }
 
-    #! Removes idle connections older than the idle timeout; the manager does so for its own, whoever's code runs
-    private:internal cleanupIdleConnectionsIntern() {
+    #! Closes the connections that are not in use, without shutting the manager down
+    /** Unlike @ref closeAll(), which shuts the manager down for good, the manager can be used afterwards: the next
+        requests open new connections.  A connection that is leased or that has requests in progress is not closed;
+        it is closed when it is idle, by @ref cleanupIdleConnections() or by the next call of this method.
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
+
+        @since %HttpClientIo 1.0 (qore#8723)
+    */
+    closeIdleConnections() {
+        checkStateCaller("close the connections of");
+        cleanupIdleConnectionsIntern(True);
+    }
+
+    #! Removes idle connections older than the idle timeout, or all idle connections with @a all; the manager does
+    #! so for its own, whoever's code runs
+    private:internal cleanupIdleConnectionsIntern(bool all = False) {
         # monotonic, not wall clock — see isConnectionAlive() for why
         int now_mono_us = clock_get_monotonic_us();
         int idle_limit_us = opts.idle_timeout * 1000;
@@ -3169,9 +3184,11 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
                     # a leased connection is its session's, and a reserved one its request's: neither is closed
                     # for its idle time here; the write lock excludes new reservations (#6194)
                     if (!conn.isLeased() && conn.getOutstandingStreamCount() == 0
-                            && (now_mono_us - conn.getLastActivityMonotonicUs()) > idle_limit_us) {
+                            && (all || (now_mono_us - conn.getLastActivityMonotonicUs()) > idle_limit_us)) {
                         log(LoggerLevel::DEBUG, "closing idle connection to %s", key);
-                        recordClose(conn, "it was idle for longer than the idle timeout");
+                        recordClose(conn, all
+                            ? "the idle connections of the manager were closed"
+                            : "it was idle for longer than the idle timeout");
                         push to_close, conn;
                         continue;
                     }
