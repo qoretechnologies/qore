@@ -1,0 +1,154 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class ReflectionDeletedProgramAccessorsTest
+
+#! Regression test for issue #8836: the reflection accessors of a deleted Program raise PROGRAM-ERROR
+/** A reflection object keeps its Program object, but not the namespaces, classes and symbols of the Program, which
+    are freed when it is deleted.  The accessors that looked up or navigated them without entering the Program read
+    freed memory: GlobalVar::getNamespace(), Constant::getNamespace(), Class::getConstant() and the getClass() and
+    getMethod() accessors of methods, method variants and class members crashed, and the Namespace lookups raised
+    UNKNOWN-* errors from freed data.  Each accessor now enters the Program first and raises
+    PROGRAM-ERROR, as the other accessors of the reflection objects do.
+
+    The value accessors of global variables, constants and members and AbstractMember::getDefaultValue() (issue
+    #8856) make checks that decide in the calling code's context before they enter the Program, and those checks read
+    its declarations: they hold the Program without entering it first (QoreExternalProgramHold), and
+    StaticMember::getValue() no longer crashes.  A value read while the thread is in the Program, and a deletion of
+    the Program by the thread while an accessor holds it (the Program's data stays valid until the accessor releases
+    it, and the deletion is completed then), are checked as well.
+
+    The driver (reflection-deleted-program-accessors.q) runs each case while the Program exists and after it is
+    deleted, in a child process (a crash ends its output early); it runs in every execution mode and as a qcc
+    executable.
+*/
+class ReflectionDeletedProgramAccessorsTest inherits QUnit::Test {
+    public {
+        #! the result of each case of the driver while the Program exists (the name of the object returned), by case
+        const Before = (
+            ("GlobalVar::getNamespace()", "\"N\""),
+            ("Constant::getNamespace()", "\"N\""),
+            ("Enum::getNamespace()", "\"N\""),
+            ("TypedHash::getNamespace()", "\"N\""),
+            ("Namespace::getConstant()", "\"C\""),
+            ("Namespace::getNamespace()", "\"M\""),
+            ("Namespace::getClass()", "\"K\""),
+            ("Namespace::getGlobalVar()", "\"g\""),
+            ("Namespace::getTypedHash()", "\"H\""),
+            ("Namespace::getEnum()", "\"E\""),
+            ("Class::getConstant()", "\"KC\""),
+            ("Class::tryGetConstant()", "\"KC\""),
+            ("AbstractClassMember::getClass()", "\"K\""),
+            ("ClassConstant::getClass()", "\"K\""),
+            ("AbstractMethod::getClass()", "\"K\""),
+            ("AbstractMethodVariant::getClass()", "\"K\""),
+            ("AbstractMethodVariant::getMethod()", "\"meth\""),
+            ("Enum::isEqual()", "True"),
+            ("Enum::isEqual() with another Program's enum", "False"),
+            ("Enum::isEqual() of another Program's enum", "False"),
+            ("GlobalVar::getValue()", "5"),
+            ("GlobalVar::setValue()", "null"),
+            ("Constant::getValue()", "1"),
+            ("StaticMember::getValue()", "3"),
+            ("StaticMember::setValue()", "null"),
+            ("NormalMember::getValue()", "1"),
+            ("NormalMember::setValue()", "null"),
+            ("NormalMember::getValue() of a class without objects", "MEMBER-ERROR (object is of class 'K' which is "
+                "not compatible with member 'n' of class 'K2')"),
+            ("AbstractMember::getDefaultValue()", "1"),
+            ("AbstractMember::getDefaultValue() of a static member", "3"),
+            ("AbstractMember::getDefaultValue() of a class without objects", "1"),
+            ("Function::getVariants()", "1"),
+            ("Function::getVariant()", "\"FunctionVariant\""),
+            ("Function::getVariantArgs()", "\"FunctionVariant\""),
+            ("TypedHash::doCast()", "{a: 1}"),
+            ("TypedHash::doCastWithOverrides()", "{a: 2}"),
+            ("TypedHash::doCastValues()", "{x: {a: 1}}"),
+            ("TypedHash::doCastValuesWithOverrides()", "{x: {a: 2}}"),
+            ("Class serialization of a class without objects", "True"),
+            ("TypedHash serialization", "True"),
+            ("GlobalVar::getValue() in the Program", "6"),
+        );
+
+        #! the events of the deletion of a Program by the thread while StaticMember::setValue() holds it: the Program's
+        #! data stays valid until the thread releases the Program, and the deletion is completed then
+        const DeleteDuringHold = (
+            "deleted in the destructor: Holder::w = 7",
+            "setValue() returned",
+            "after setValue(): Holder::w: PROGRAM-ERROR",
+        );
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string driver;
+    }
+
+    constructor() : QUnit::Test("ReflectionDeletedProgramAccessorsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        driver = get_script_dir() + DirSep + "reflection-deleted-program-accessors.q";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase(sprintf("reflection accessors of a deleted Program in %s mode", mode), getModeTest(mode));
+        }
+        addTestCase("reflection accessors of a deleted Program on the IR tier", \runIrTier());
+        addTestCase("reflection accessors of a deleted Program in a qcc executable", \runAot());
+        set_return_value(main());
+    }
+
+    #! returns the test case of the given mode
+    private code getModeTest(string mode) {
+        return sub () { assertEq(getExpected(), ExecModeHarness::run(getCommand(mode)), mode); };
+    }
+
+    #! runs the driver with tiered execution on the IR tier
+    runIrTier() {
+        assertEq(getExpected(), ExecModeHarness::run_ir_tier(getCommand("tiered")), ExecModeHarness::IRTierName);
+    }
+
+    #! compiles the driver with qcc and runs the executable
+    runAot() {
+        TmpDir tmp("qore-reflection-deleted-program-accessors-");
+        string exe = tmp.path + DirSep + "reflection-deleted-program-accessors";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -o %s %s 2>&1", libqore_dir,
+            libqore_dir, qcc_bin, exe, driver));
+        assertTrue(is_file(exe), "compiled the executable: " + out);
+        assertEq(getExpected(), ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s",
+            libqore_dir, libqore_dir, exe)), "executable");
+    }
+
+    #! returns the command running the driver in the given mode
+    private string getCommand(string mode) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s", libqore_dir, libqore_dir,
+            qore_bin, mode, driver);
+    }
+
+    #! returns the output of the driver: each case succeeds before the Program is deleted and raises PROGRAM-ERROR
+    #! after it; then the events of the deletion during a hold
+    private static string getExpected() {
+        string rv;
+        foreach list<string> c in (Before) {
+            rv += sprintf("before %s: %s\n", c[0], c[1]);
+        }
+        foreach list<string> c in (Before) {
+            rv += sprintf("after %s: PROGRAM-ERROR\n", c[0]);
+        }
+        foreach string event in (DeleteDuringHold) {
+            rv += sprintf("delete during hold: %s\n", event);
+        }
+        return rv + "done\n";
+    }
+}

@@ -1418,6 +1418,12 @@
     @ref httpserverintro "HttpServer" module decodes only the resource path of a request, so a handler that splits
     the query string itself must decode its parameters.
 
+    @par Boolean Connection and Location Options Given Invalid Strings Raise Errors
+    A \c bool connection option, connection attribute (such as \c enabled), file location option or value read with
+    @ref ConnectionProvider::OptionHelper::getBool() "OptionHelper::getBool()" given a string that is not a boolean
+    value raises an error, both one that was taken as @ref False "False" (\c "", \c "ture") and one that was taken
+    as True (\c " 1", \c "1.0", \c "1abc", \c "enable1"); see @ref connectionprovider_bool_options (issue #8857).
+
     @par Character Encoding Changes
     @parblock
     - strings in stateful encodings (such as UTF-7 and ISO-2022-JP) are handled by their characters and are not
@@ -1722,10 +1728,16 @@
 
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
-    @ref Qore::FtpClient::setSslVerifyCert() "FtpClient::setSslVerifyCert()", the \c ssl_verify_cert option of the
-    Pop3Client, ImapClient, RedisClient, MemcachedClient, MllpClient and FtpClientIo clients, and
-    @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()" set the verification of the server (see
-    @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"; <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
+    @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
+    "FtpClient::setSslVerifyCert()" and the \c ssl_verify_cert option of the POP3, IMAP, Redis, Memcached, MLLP and FTP
+    clients, connections and pollers set the verification of the server (see @ref Qore::set_global_tls_verify_mode()
+    "set_global_tls_verify_mode()"; <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
+
+    @par TLS Certificate Pinning
+    @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate()" and the
+    \c ssl_pinned_cert option of @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" and of the HTTP, REST and
+    WebSocket clients and connections accept a TLS server only if its certificate is the pinned one
+    (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>).
 
     @par Pinned Paths for Binary Modules
     Binary modules can pin a path checked with the sandbox filesystem policy and create, write, rename and remove files
@@ -1900,6 +1912,12 @@
     Binary modules that write a data format append a float as \c "%.*g" writes it in the C locale, whatever numeric
     locale is set, with \c q_concat_float_g() (\c QORE_HAS_CONCAT_FLOAT_G;
     <a href="https://github.com/qoretechnologies/qore/issues/8421">issue 8421</a>).
+
+    @par Holding a Program Without Entering It in the C++ API
+    Binary modules keep a @ref Qore::Program "Program" from being deleted while they read its declarations in the
+    context of the calling code with the new \c QoreExternalProgramHold class (\c _QORE_HAS_EXTERNAL_PROGRAM_HOLD;
+    additive in module API 2.4;
+    <a href="https://github.com/qoretechnologies/qore/issues/8856">issue 8856</a>).
 
     @par Waiting in an Asynchronous I/O Callback
     @ref Qore::AsyncIoController::inCallback() "AsyncIoController::inCallback()" reports whether the caller is in a callback that a flush waits for, and
@@ -2832,6 +2850,12 @@
         clients, async clients, data providers, pings and poll operations of its FTP, HTTP and file system connections
         only by calling a connection that the host lent it, not through library code (see @ref sandbox_caller_domains;
         <a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
+      - a \c bool connection option or attribute given a string that is not a boolean value, including an empty
+        string, raises an error instead of being taken as @ref False "False" (see
+        @ref connectionprovider_bool_options; <a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
+      - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" bounds and cancels the start of
+        a ping and can be stopped with a timeout that reports the ping tasks still running (see
+        @ref pcm_start_contract; <a href="https://github.com/qoretechnologies/qore/issues/8842">issue 8842</a>)
       - see @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
@@ -2943,6 +2967,9 @@
       - text reads check the text in its encoding, with the \c encoding_errors read option (see
         @ref filelocationhandler_encoding_errors)
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
+      - a \c bool location option given a string that is not a boolean value, including an empty string, raises
+        \c LOCATION-ERROR instead of being taken as @ref False "False" (see @ref filelocationhandler_v3_0;
+        <a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
       - see @ref filelocationhandler_v3_0 for all changes
 
     - @ref filepollerintro "FilePoller" module
@@ -3051,6 +3078,10 @@
         @ref HttpServer::HttpServerOptionInfo::request_query_log_masking "request_query_log_masking" selects
         (see @ref httpserverutil_query_log_masking;
         <a href="https://github.com/qoretechnologies/qore/issues/8627">issue 8627</a>)
+      - @ref HttpServer::HttpServer::log() "HttpServer::log()", @ref HttpServer::HttpServer::logError() "logError()" and
+        @ref HttpServer::HttpServer::isLogInfoEnabled() "isLogInfoEnabled()" drop the logger's errors, so a failing
+        logger no longer interrupts the server
+        (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
       - see @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
@@ -3312,6 +3343,8 @@
     - @ref utilintro "Util" module
       - added @ref Util::format_url_host() "format_url_host()", which gives an IPv6 address literal in brackets for
         the authority of a URL (see @ref util_3_0)
+      - added @ref Util::parse_boolean_strict() "parse_boolean_strict()", which returns @ref nothing for a string that
+        is not a boolean value (see @ref util_3_0)
       - a %Program restricted from the network, the file system, external information, embedded logic or reflection
         can load the module first, as it declares those functional domains (see @ref util_3_0)
       - @ref Util::serialize_to_string() "serialize_to_string()" quotes the strings and hash keys that
@@ -3732,6 +3765,15 @@
       generic \c "UTF-16" or \c "UTF-32" encoding that starts with a byte order mark to its own encoding returned it
       unchanged, with the byte order mark and in its byte order (see @ref utf16_byte_order)
       (<a href="https://github.com/qoretechnologies/qore/issues/8709">issue 8709</a>)
+
+    - the @ref reflectionintro "reflection" accessors that look up, navigate or compare the namespaces, classes,
+      methods, constants, global variables, enums and typed hashes of a deleted @ref Qore::Program "Program" read freed
+      memory and could crash; they now raise \c PROGRAM-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8836">issue 8836</a>)
+
+    - serializing a @ref Qore::Reflection::Class "Class" object of a deleted @ref Qore::Program "Program" read the
+      freed class and could crash; it now raises \c PROGRAM-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8836">issue 8836</a>)
 
     - fixed @ref Qore::Socket::startPollConnectSsl() "Socket::startPollConnectSsl()" and
       @ref Qore::Socket::startPollUpgradeClientToSSL() "Socket::startPollUpgradeClientToSSL()" on a UNIX domain

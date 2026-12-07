@@ -2650,10 +2650,18 @@ public:
         IsHttp2,
         VerifyPeerCertificate,
         GetRemoteCertificate,
+        SetPinnedCert,
+        GetPinnedCert,
     };
 
     DLLLOCAL QoreSocketObjectTlsStatePollOperation(QoreSocketObject* sock, Action action)
             : sock(sock), action(action) {
+        sock->ref();
+    }
+
+    //! Sets or clears (with an empty string) the certificate pinned for TLS client connections (qore#8723)
+    DLLLOCAL QoreSocketObjectTlsStatePollOperation(QoreSocketObject* sock, std::string&& pinned_der)
+            : sock(sock), action(Action::SetPinnedCert), pinned_der(std::move(pinned_der)) {
         sock->ref();
     }
 
@@ -2786,6 +2794,20 @@ public:
                     output = sp->remote_cert;
                 }
                 break;
+
+            case Action::SetPinnedCert:
+                sp->setSslPinnedCert(std::move(pinned_der));
+                output = 0;
+                break;
+
+            case Action::GetPinnedCert:
+                // the DER bytes: the caller creates the certificate object in its own thread
+                if (sp->hasSslPinnedCert()) {
+                    SimpleRefHolder<BinaryNode> b(new BinaryNode);
+                    b->append(sp->ssl_pinned_cert_der.data(), sp->ssl_pinned_cert_der.size());
+                    output = b.release();
+                }
+                break;
         }
 
         done = true;
@@ -2812,7 +2834,9 @@ private:
             case Action::SetCaLocations:
             case Action::SetCaTrustStore:
             case Action::SetTrustStore:
+            case Action::SetPinnedCert:
                 return static_cast<int64>(-1);
+            case Action::GetPinnedCert:
             case Action::GetCipherName:
             case Action::GetCipherVersion:
             case Action::GetAlpnProtocol:
@@ -2848,6 +2872,8 @@ private:
     std::string ca_path;
     //! the trust store for Action::SetTrustStore; a reference is held
     QoreSSLTrustStore* trust_store = nullptr;
+    //! the DER bytes of the certificate for Action::SetPinnedCert
+    std::string pinned_der;
     bool done = false;
 };
 
@@ -5892,6 +5918,46 @@ void qore_socket_object_private::setSslCaTrustStore(QoreSSLTrustStore* ts, const
     ValueHolder rv(qore_socket_object_exec_poll_output(so, new QoreSocketObjectTlsStatePollOperation(so, ts,
         std::string(ca_file ? ca_file : ""), std::string(ca_path ? ca_path : "")),
         -1, "setSslCaLocations", "tls-state", xsink), xsink);
+}
+
+void qore_socket_object_private::setSslPinnedCert(std::string der, ExceptionSink* xsink) {
+    if (qore_on_async_io_thread() || qore_in_async_io_continue_poll_worker()) {
+        setSslPinnedCertForAsyncPoll(std::move(der), xsink);
+        return;
+    }
+
+    ValueHolder rv(qore_socket_object_exec_poll_output(so, new QoreSocketObjectTlsStatePollOperation(so,
+        std::move(der)), -1, "setSslPinnedCertificate", "tls-state", xsink), xsink);
+}
+
+void qore_socket_object_private::setSslPinnedCertForAsyncPoll(std::string der, ExceptionSink* xsink) {
+    AutoLocker al(priv->m);
+    if (priv->checkValid(xsink)) {
+        return;
+    }
+    qore_socket_private::get(*priv->socket)->setSslPinnedCert(std::move(der));
+}
+
+BinaryNode* qore_socket_object_private::getSslPinnedCertDer(ExceptionSink* xsink) const {
+    if (qore_on_async_io_thread() || qore_in_async_io_continue_poll_worker()) {
+        AutoLocker al(priv->m);
+        const qore_socket_private* sp = qore_socket_private::get(*priv->socket);
+        if (!sp->hasSslPinnedCert()) {
+            return nullptr;
+        }
+        SimpleRefHolder<BinaryNode> b(new BinaryNode);
+        b->append(sp->ssl_pinned_cert_der.data(), sp->ssl_pinned_cert_der.size());
+        return b.release();
+    }
+
+    ValueHolder rv(qore_socket_object_exec_poll_output(const_cast<QoreSocketObject*>(so),
+        new QoreSocketObjectTlsStatePollOperation(const_cast<QoreSocketObject*>(so),
+            QoreSocketObjectTlsStatePollOperation::Action::GetPinnedCert),
+        -1, "getSslPinnedCertificate", "tls-state", xsink), xsink);
+    if (*xsink || rv->getType() != NT_BINARY) {
+        return nullptr;
+    }
+    return rv->take<BinaryNode>();
 }
 
 void qore_socket_object_private::setSslTrustStoreForAsyncPoll(QoreSSLTrustStore* ts, ExceptionSink* xsink) {

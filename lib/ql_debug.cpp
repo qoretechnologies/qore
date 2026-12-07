@@ -69,6 +69,7 @@
 #include "qore/intern/QC_Http2PollOperationBase.h"
 #include "qore/intern/QC_Http1ClientPollOperationBase.h"
 #include "qore/intern/QuicSession.h"
+#include "qore/intern/QuicSessionTicketCache.h"
 #include "qore/intern/SocketSyncPoll.h"
 #include "qore/intern/QoreDatagramDispatcher.h"
 #include "qore/intern/QoreTimeZoneManager.h"
@@ -3352,6 +3353,80 @@ static void ut_qorefile_open_sandbox_policy(UnitTestCounters& c) {
     rmdir(inside_dir);
     rmdir(outside_dir);
 }
+
+#ifndef _Q_WINDOWS
+//! true if the descriptor is close-on-exec
+static bool ut_fd_is_cloexec(int fd) {
+    int flags = fcntl(fd, F_GETFD);
+    return flags != -1 && (flags & FD_CLOEXEC);
+}
+
+// the files that the library opens for itself (sources, hosts files, AOT labels, the QORE_SCAN_STATS file) are opened
+// through qore_open_internal(): close-on-exec and never on a standard descriptor number (qore#8540, qore#8732)
+static void ut_internal_open_cloexec(UnitTestCounters& c) {
+    char dir_template[] = "/tmp/qore-ut-internal-open-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    UT_ASSERT(c, dir, "the test directory is created");
+    if (!dir) {
+        return;
+    }
+    std::string dir_str(dir);
+    std::string path = dir_str + "/file.txt";
+    // the directory and its file are removed however the test ends
+    struct Cleanup {
+        const std::string& dir;
+        const std::string& path;
+        ~Cleanup() {
+            unlink(path.c_str());
+            rmdir(dir.c_str());
+        }
+    };
+    Cleanup cleanup{dir_str, path};
+
+    int fd = qore_open_internal(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    UT_ASSERT(c, fd > 2, "qore_open_internal() creates the file above the standard descriptors");
+    if (fd >= 0) {
+        UT_ASSERT(c, ut_fd_is_cloexec(fd), "qore_open_internal() creates the file close-on-exec");
+        UT_ASSERT_EQ(c, 5, (int)write(fd, "8732\n", 5), "the file is written");
+        close(fd);
+    }
+
+    fd = qore_open_internal(path.c_str(), O_RDONLY);
+    UT_ASSERT(c, fd > 2, "qore_open_internal() opens the file above the standard descriptors");
+    if (fd >= 0) {
+        UT_ASSERT(c, ut_fd_is_cloexec(fd), "qore_open_internal() opens the file close-on-exec");
+        close(fd);
+    }
+
+    {
+        std::unique_ptr<FILE, int (*)(FILE*)> f(qore_fopen_internal(path.c_str(), "r"), fclose);
+        UT_ASSERT(c, (bool)f, "qore_fopen_internal() opens the file");
+        if (f) {
+            UT_ASSERT(c, fileno(f.get()) > 2, "qore_fopen_internal() opens it above the standard descriptors");
+            UT_ASSERT(c, ut_fd_is_cloexec(fileno(f.get())), "qore_fopen_internal() opens the file close-on-exec");
+        }
+    }
+    {
+        std::unique_ptr<DIR, int (*)(DIR*)> d(qore_opendir_internal(dir_str.c_str()), closedir);
+        UT_ASSERT(c, (bool)d, "qore_opendir_internal() opens the directory");
+        if (d) {
+            UT_ASSERT(c, dirfd(d.get()) > 2, "qore_opendir_internal() opens it above the standard descriptors");
+            UT_ASSERT(c, ut_fd_is_cloexec(dirfd(d.get())), "qore_opendir_internal() opens it close-on-exec");
+        }
+    }
+
+    std::string contents;
+    UT_ASSERT(c, qore_read_file_internal(path.c_str(), contents), "qore_read_file_internal() reads the file");
+    UT_ASSERT(c, contents == "8732\n", "qore_read_file_internal() reads the whole file");
+
+    errno = 0;
+    std::string missing = dir_str + "/missing";
+    int missing_fd = qore_open_internal(missing.c_str(), O_RDONLY);
+    int missing_errno = errno;
+    UT_ASSERT_EQ(c, -1, missing_fd, "qore_open_internal() fails for a missing file");
+    UT_ASSERT_EQ(c, ENOENT, missing_errno, "qore_open_internal() sets errno");
+}
+#endif
 
 #ifndef _Q_WINDOWS
 // the sandbox filesystem policy is checked for the file actually opened, which can differ from the one that the name
@@ -30645,6 +30720,17 @@ static QoreValue f_dbg_quic_query_abort_values(const QoreListNode* params, Runti
     return qore_socket_object_private(sock).dbgQuicQueryAbortValues(xsink);
 }
 
+/** The keys of the QUIC session tickets cached by the clients of the process (qore#8723).  DEBUG builds only.
+*/
+static QoreValue f_dbg_quic_ticket_cache_keys(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    std::vector<std::string> keys = QuicSessionTicketCache::instance().keys();
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), xsink);
+    for (const std::string& key : keys) {
+        rv->push(new QoreStringNode(key), xsink);
+    }
+    return rv.release();
+}
+
 namespace {
 //! the number of RST_STREAM submissions of ended HTTP/2 response bodies that fail, set by dbg_h2_fail_rst_submits()
 std::atomic<int64_t> dbg_h2_rst_submit_failures{0};
@@ -39813,6 +39899,7 @@ static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfi
     ut_qorefile_open_sandbox_policy(c);
 #ifndef _Q_WINDOWS
     ut_opened_file_policy(c);
+    ut_internal_open_cloexec(c);
 #endif
     ut_rsection_try_notify_does_not_block_on_writer(c);
     ut_dgc_scan_generation(c);
@@ -41578,6 +41665,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_qorefile_open_sandbox_policy(c);
 #ifndef _Q_WINDOWS
     ut_opened_file_policy(c);
+    ut_internal_open_cloexec(c);
 #endif
     ut_rsection_try_notify_does_not_block_on_writer(c);
     ut_dgc_scan_generation(c);
@@ -53451,6 +53539,43 @@ static QoreValue f_dbg_socket_invoke_ssl_verify_callback(const QoreListNode* par
         xsink);
     return h.release();
 }
+
+//! Debug-only: verifies the peer's certificate chain again with the current parameters of a live TLS Socket (qore#8721)
+/** Returns NOTHING if the peer gave no certificate, else a hash: \c ok: True if the chain is valid, \c code: the
+    X509 verification result (\c X509_V_OK = 0, \c X509_V_ERR_IP_ADDRESS_MISMATCH = 64, ...), \c desc: its
+    description from OpenSSL
+*/
+static QoreValue f_dbg_socket_reverify_peer(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    ReferenceHolder<QoreSocketObject> sock(static_cast<QoreSocketObject*>(obj->getReferencedPrivateData(CID_SOCKET,
+        xsink)), xsink);
+    if (!sock) {
+        if (!*xsink) {
+            xsink->raiseException("DEBUG-ERROR", "expected a Socket object");
+        }
+        return QoreValue();
+    }
+    qore_socket_object_private sp(sock);
+    AutoLocker al(sp.priv->m);
+    if (sp.priv->checkValid(xsink)) {
+        return QoreValue();
+    }
+    qore_socket_private::SslRef ssl = qore_socket_private::get(*sp.priv->socket)->getSsl();
+    if (!ssl) {
+        xsink->raiseException("SOCKET-SSL-ERROR", "socket does not have an active SSL session");
+        return QoreValue();
+    }
+    int verify_error = X509_V_OK;
+    int rv = ssl->dbgReverifyPeer(verify_error, xsink);
+    if (*xsink || rv < 0) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("ok", rv == 1, xsink);
+    h->setKeyValue("code", static_cast<int64>(verify_error), xsink);
+    h->setKeyValue("desc", new QoreStringNode(X509_verify_cert_error_string(verify_error)), xsink);
+    return h.release();
+}
 #endif
 
 void init_debug_functions(QoreNamespace& qns) {
@@ -54370,6 +54495,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_query_abort_values", f_dbg_quic_query_abort_values,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_quic_ticket_cache_keys", f_dbg_quic_ticket_cache_keys,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, listTypeInfo, 0);
     qns.addBuiltinVariant("dbg_detach_async_io_socket", f_dbg_detach_async_io_socket,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
@@ -55367,6 +55494,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_socket_invoke_ssl_verify_callback", f_dbg_socket_invoke_ssl_verify_callback,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "sock",
         boolTypeInfo, QoreValue(true), "preverify_ok");
+    qns.addBuiltinVariant("dbg_socket_reverify_peer", f_dbg_socket_reverify_peer, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashOrNothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "sock");
 #endif
 }
 

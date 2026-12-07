@@ -72,7 +72,7 @@ int parseKeySpec(const char* spec, ExceptionSink* xsink) {
     std::string s(spec);
     // convert to lowercase for comparison
     for (auto& ch : s) {
-        ch = tolower(ch);
+        ch = qore_tolower(ch);
     }
 
     int modifiers = 0;

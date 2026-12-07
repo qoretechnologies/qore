@@ -343,9 +343,21 @@
           "source": "The location of the private key file",
           "message": "Umístění souboru s privátním klíčem"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.desc": {
+          "source": "The X.509 certificate pinned for the server in PEM format (string) or in DER format (binary); if set, the server is accepted if and only if its certificate is this certificate, without verifying the certificate chain and the host name; the pin takes precedence over `ssl_verify_cert`",
+          "message": "Certifikát X.509 připnutý pro server ve formátu PEM (řetězec) nebo ve formátu DER (binární data); je-li nastaven, server je přijat právě tehdy, když je jeho certifikát tímto certifikátem, bez ověření řetězce certifikátů a názvu hostitele; připnutí má přednost před `ssl_verify_cert`"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.display_name": {
+          "source": "Pinned server certificate",
+          "message": "Připnutý certifikát serveru"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.short_desc": {
+          "source": "The certificate pinned for the server",
+          "message": "Certifikát připnutý pro server"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.desc": {
-          "source": "if `True` then the server's certificate will only be accepted if it's verified",
-          "message": "pokud `True` pak bude serverový certifikát přijat pouze v případě jeho ověření"
+          "source": "If `True`, the certificate chain and the host name of the server are verified; if `False`, the server is not verified; if not set, the process-wide TLS verification mode applies, which verifies the server by default",
+          "message": "Pokud `True`, ověří se řetězec certifikátů a název hostitele serveru; pokud `False`, server se neověřuje; pokud není nastaveno, použije se režim ověřování TLS pro celý proces, který ve výchozím nastavení server ověřuje"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.display_name": {
           "source": "SSL verify certificate",

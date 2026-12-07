@@ -2904,7 +2904,7 @@ static unsigned is_prec(const char* str, size_t len) {
     }
 
     const char* p = str + 1;
-    while (isdigit(*p)) {
+    while (qore_isdigit(*p)) {
         ++p;
     }
     if (p == (str + 1) || *p != '}' || static_cast<size_t>(p - str + 1) != len) {

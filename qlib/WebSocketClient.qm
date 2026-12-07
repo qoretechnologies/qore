@@ -360,6 +360,8 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       (<a href="https://github.com/qoretechnologies/qore/issues/8735">issue 8735</a>)
     - the client honors \c ssl_verify_cert @ref True "True" (and \c ssl_verify_mode), \c ssl_ca_file,
       \c ssl_ca_path and \c ssl_trust_store on every protocol, as @ref restclientiointro "RestClientIo" does
+    - the client and the connection take the \c ssl_pinned_cert option, which pins the certificate of the server
+      (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>)
     - the connection information of
       @ref WebSocketClient::WebSocketClientDataProvider "WebSocketClientDataProvider" shows the URL of its client
       without its password
@@ -1914,7 +1916,11 @@ WebSocketClient ws(\event(), {
         (\c ssl_verify_mode, if given, takes precedence), with the CA certificates of \c ssl_ca_file, \c ssl_ca_path or
         \c ssl_trust_store (an @ref Qore::SSLTrustStore "SSLTrustStore") if given, else with the system's;
         \c ssl_verify_cert @ref False "False" accepts any certificate; without these options, the process-wide TLS
-        verification mode applies (see set_global_tls_verify_mode())
+        verification mode applies (see set_global_tls_verify_mode()); \c ssl_pinned_cert (an
+        @ref Qore::SSLCertificate "SSLCertificate" object or a certificate in PEM format) pins the certificate of the
+        server: the server is accepted if and only if its certificate is the pinned one, without verifying the
+        certificate chain and the host name, and the pin takes precedence over the other TLS options (see
+        @ref HttpClientIo::HttpClientConnectionManagerOptions::ssl_pinned_cert "HttpClientConnectionManagerOptions::ssl_pinned_cert")
         - \c asyncapi: the path or URL to an AsyncAPI schema file for message validation; only used if
           \a validator is not provided (see the @ref asyncapiintro "AsyncApi" module)
         - \c asyncapi_channel: the channel name to use for AsyncAPI validation; required if \a asyncapi or
