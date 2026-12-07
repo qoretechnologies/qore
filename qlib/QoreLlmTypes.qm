@@ -89,6 +89,30 @@ module QoreLlmTypes {
       @ref QoreLlmUtils::LlmThreadPoolExecutor "LlmThreadPoolExecutor", a simple implementation
     - @ref QoreLlmUtils::LlmAsyncSseRequest — a streamed request of an asynchronous call, for providers
 
+    Constants:
+
+    - @ref QoreLlmUtils::LlmTlsOptionTypes — the TLS options of
+      @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options"
+
+    @section qorellmtypestls TLS Options
+
+    The providers that create their REST clients themselves give the options of
+    @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options" to every client that they
+    create for their service: a private CA (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store), a client
+    certificate and key (\c ssl_cert_*, \c ssl_key_*), \c ssl_verify_cert and a pinned certificate
+    (\c ssl_pinned_cert), which takes precedence over the other verification settings.  A client for another server,
+    such as an OAuth2 token endpoint, takes only the trust options and always verifies its server.  Without the
+    options, the clients follow the process-wide TLS verification mode (see
+    @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies the server by default.
+
+    The options are checked when the provider is created (see
+    @ref QoreLlmUtils::AbstractLlmProvider::checkTlsOptions() "AbstractLlmProvider::checkTlsOptions()"): an unknown
+    option, a value of the wrong type, TLS options also given in
+    @ref QoreLlmUtils::LlmBackendConfig::provider_options "LlmBackendConfig::provider_options", or a provider that
+    creates no client of its own (@ref QoreLlmUtils::AbstractLlmProvider::supportsTlsOptions() "supportsTlsOptions()"
+    returns @ref False "False", ex: the \c "callback" mode) raises \c LLM-CONFIG-ERROR, so that TLS settings are never
+    ignored.
+
     @section qorellmtypesasync Asynchronous Calls
 
     @ref QoreLlmUtils::AbstractLlmProvider::chatAsync() "AbstractLlmProvider::chatAsync()" and
@@ -211,6 +235,63 @@ public hashdecl LlmBackendConfig {
           \c bedrock_invoke_fallback table
     */
     *hash<auto> provider_options;
+    #! TLS options of the clients that the provider creates for its service
+    /** The provider gives these options to every REST client that it creates for its service: the client of
+        non-streaming, streaming and asynchronous requests and of their retries.  The keys are the standard client TLS
+        options (see @ref QoreLlmUtils::LlmTlsOptionTypes "LlmTlsOptionTypes"):
+        |!Key|!Type|!Description
+        |\c ssl_verify_cert|\c bool|@ref False "False" turns the verification of the server's certificate off; \
+            @ref True "True" turns it on; without it, the client follows the process-wide TLS verification mode \
+            (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies the \
+            server by default
+        |\c ssl_ca_file|\c string|a file with the CA certificates that verify the server (a private CA)
+        |\c ssl_ca_path|\c string|a directory with the CA certificates that verify the server
+        |\c ssl_trust_store|@ref Qore::SSLTrustStore "SSLTrustStore"|an in-memory trust store that verifies the \
+            server; it takes precedence over \c ssl_ca_file and \c ssl_ca_path
+        |\c ssl_cert_path|\c string|the location of the client certificate (mutual TLS)
+        |\c ssl_cert_data|\c string or \c binary|the client certificate (PEM, or DER with \c ssl_cert_der)
+        |\c ssl_cert_der|\c bool|@ref True "True" if the client certificate is in DER format
+        |\c ssl_key_path|\c string|the location of the private key of the client certificate
+        |\c ssl_key_data|\c string or \c binary|the private key of the client certificate (PEM, or DER with \
+            \c ssl_key_der)
+        |\c ssl_key_der|\c bool|@ref True "True" if the private key is in DER format
+        |\c ssl_key_password|\c string|the password of the private key
+        |\c ssl_pinned_cert|@ref Qore::SSLCertificate "SSLCertificate", \c string or \c binary|the certificate \
+            pinned for the server (PEM string or DER binary): the server is accepted if and only if its \
+            certificate is this certificate; it takes precedence over the other verification settings, including \
+            \c ssl_verify_cert @ref False "False"
+
+        A client that a provider creates for another server, such as the OAuth2 token endpoint of a cloud
+        credential (Vertex AI, Azure OpenAI with Entra ID, the AWS STS \c AssumeRole exchange of Bedrock), takes
+        only the trust options (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store) and always verifies its
+        server: the pinned certificate, the client certificate and \c ssl_verify_cert @ref False "False" are those
+        of the provider's service.
+
+        When this field is not set (or is empty), the clients are created as before: with the TLS options that
+        a provider takes from @ref provider_options, if any, and otherwise under the process-wide TLS verification
+        mode.
+
+        @throw LLM-CONFIG-ERROR when the provider is created: a key is not one of the TLS options, a value has the
+        wrong type, @ref provider_options also gives a TLS option (a key beginning with \c "ssl_" or
+        \c accept_all_certs), or the provider creates no client of its own that could take them (ex: the
+        \c "callback" mode; see @ref QoreLlmUtils::AbstractLlmProvider::supportsTlsOptions() "supportsTlsOptions()")
+
+        @par Example
+        @code{.py}
+LlmBackend llm(<LlmBackendConfig>{
+    "mode": "http",
+    "url": "https://llm.internal.example.com/v1",
+    "api_key": api_key,
+    "model": "my-model",
+    "tls_options": {
+        "ssl_ca_file": "/etc/pki/internal-ca.pem",
+        "ssl_cert_path": "/etc/pki/client.pem",
+        "ssl_key_path": "/etc/pki/client.key",
+    },
+});
+        @endcode
+    */
+    *hash<auto> tls_options;
     #! Callback mode: a callable that performs the API call and returns
     #! the response hash in OpenAI-compatible format
     *code<hash<auto>(string, string, hash<auto>)> api_callback;
@@ -1090,6 +1171,27 @@ public class LlmProviderRegistry {
     }
 }
 
+#! The TLS options accepted in @ref LlmBackendConfig::tls_options, with the types of their values
+/** The keys are the standard client TLS options of @ref restclientiointro "RestClientIo" and
+    @ref RestClient::RestClient "RestClient"; each value lists the types that the option's value may have:
+    \c "bool", \c "string", \c "binary", \c "SSLTrustStore" (an @ref Qore::SSLTrustStore "SSLTrustStore"
+    object) or \c "SSLCertificate" (an @ref Qore::SSLCertificate "SSLCertificate" object)
+*/
+public const LlmTlsOptionTypes = {
+    "ssl_verify_cert": ("bool",),
+    "ssl_ca_file": ("string",),
+    "ssl_ca_path": ("string",),
+    "ssl_trust_store": ("SSLTrustStore",),
+    "ssl_cert_path": ("string",),
+    "ssl_cert_data": ("string", "binary"),
+    "ssl_cert_der": ("bool",),
+    "ssl_key_path": ("string",),
+    "ssl_key_data": ("string", "binary"),
+    "ssl_key_der": ("bool",),
+    "ssl_key_password": ("string",),
+    "ssl_pinned_cert": ("SSLCertificate", "string", "binary"),
+};
+
 #! Abstract base class for LLM providers
 /** Concrete subclasses translate the provider-neutral
     @ref QoreLlmUtils::LlmBackend "LlmBackend" interface (\c complete, \c chat, \c chatStream) into a
@@ -1132,9 +1234,92 @@ public class AbstractLlmProvider {
     /** Concrete subclasses call this from their own constructor (typically
         via <tt>:</tt> AbstractLlmProvider(config)) and then perform any
         provider-specific validation or REST client setup.
+
+        @throw LLM-CONFIG-ERROR @ref LlmBackendConfig::tls_options is invalid, conflicts with the TLS options of
+        @ref LlmBackendConfig::provider_options, or is given to a provider that does not support it (see
+        @ref supportsTlsOptions())
     */
     constructor(hash<LlmBackendConfig> config) {
+        if (config.tls_options) {
+            AbstractLlmProvider::checkTlsOptions(config.tls_options);
+            # a provider that creates no client of its own would ignore the options: the caller's TLS settings are
+            # never dropped silently
+            if (!supportsTlsOptions()) {
+                throw "LLM-CONFIG-ERROR", sprintf("the %y provider (class %s) does not support "
+                    "LlmBackendConfig::tls_options", config.mode, self.className());
+            }
+            # the TLS options are given in one place, so that neither source can take precedence over the other
+            # unnoticed
+            *list<string> legacy = select keys config.provider_options, $1 =~ /^ssl_/ || $1 == "accept_all_certs";
+            if (legacy) {
+                throw "LLM-CONFIG-ERROR", sprintf("LlmBackendConfig::tls_options cannot be combined with the TLS "
+                    "options of provider_options (%y); give all TLS options in tls_options", legacy);
+            }
+        }
         config_h = config;
+    }
+
+    #! Returns @ref True if the provider gives @ref LlmBackendConfig::tls_options to the clients that it creates
+    /** The default implementation returns @ref False: a provider that creates no client of its own (ex: a provider
+        that calls a callback) cannot apply the options, and creating it with them raises \c LLM-CONFIG-ERROR.  A
+        provider that creates its REST clients itself overrides this method to return @ref True and gives the
+        options of @ref getClientTlsOptions() to every client it creates for its service.
+
+        @return @ref True if the provider supports @ref LlmBackendConfig::tls_options
+    */
+    bool supportsTlsOptions() {
+        return False;
+    }
+
+    #! Checks the TLS options of @ref LlmBackendConfig::tls_options
+    /** @param tls_options the options to check
+
+        @throw LLM-CONFIG-ERROR a key is not one of @ref LlmTlsOptionTypes or its value has the wrong type
+    */
+    static checkTlsOptions(hash<auto> tls_options) {
+        foreach hash<auto> i in (tls_options.pairIterator()) {
+            *list<auto> types = LlmTlsOptionTypes{i.key};
+            if (!types) {
+                throw "LLM-CONFIG-ERROR", sprintf("unknown TLS option %y in LlmBackendConfig::tls_options; "
+                    "supported options: %y", i.key, keys LlmTlsOptionTypes);
+            }
+            bool ok;
+            foreach string t in (types) {
+                switch (t) {
+                    case "bool": ok = i.value.typeCode() == NT_BOOLEAN; break;
+                    case "string": ok = i.value.typeCode() == NT_STRING; break;
+                    case "binary": ok = i.value.typeCode() == NT_BINARY; break;
+                    case "SSLTrustStore": ok = i.value instanceof Qore::SSLTrustStore; break;
+                    case "SSLCertificate": ok = i.value instanceof Qore::SSLCertificate; break;
+                    default: @assert(False);
+                }
+                if (ok) {
+                    break;
+                }
+            }
+            if (!ok) {
+                throw "LLM-CONFIG-ERROR", sprintf("TLS option %y in LlmBackendConfig::tls_options has a value of "
+                    "type %y; expecting one of: %y", i.key, i.value.fullType(), types);
+            }
+        }
+    }
+
+    #! Returns the TLS options of the clients that the provider creates for its service
+    /** The options are those of @ref LlmBackendConfig::tls_options when it is set; otherwise they are \a legacy,
+        the TLS options that the provider takes from @ref LlmBackendConfig::provider_options, if any, so that a
+        configuration without @ref LlmBackendConfig::tls_options gives the clients the options that it gave them
+        before.
+
+        A client for another server (ex: an OAuth2 token endpoint) takes only the trust options of the result
+        (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store), never the pinned certificate, the client
+        certificate or a verification opt-out.
+
+        @param legacy the TLS options that the provider takes from @ref LlmBackendConfig::provider_options, if any
+
+        @return the TLS options to add to the options of the client, if any
+    */
+    private *hash<auto> getClientTlsOptions(*hash<auto> legacy) {
+        return config_h.tls_options ?* legacy;
     }
 
     #! Returns the mode string this provider services (e.g. \c "gemini")

@@ -161,9 +161,11 @@ hash<ChatResponse> r = p.chat((
     no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
     and \c SSL_CERT_DIR environment variables.
 
-    @ref BedrockRestClient::BedrockLlmProvider "BedrockLlmProvider" and
-    @ref BedrockRestClient::BedrockEmbedder "BedrockEmbedder" take the same TLS options from \c provider_options and
-    \c options.
+    @ref BedrockRestClient::BedrockLlmProvider "BedrockLlmProvider" gives its client the TLS options of
+    @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options", which include client
+    certificates and a pinned certificate, or else the same TLS options from \c provider_options;
+    @ref BedrockRestClient::BedrockEmbedder "BedrockEmbedder" takes them from \c options.  The STS \c AssumeRole
+    exchange takes only their trust options.
 
     @section bedrockrestclientrelnotes Release Notes
 
@@ -870,6 +872,11 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
 
     string getMode() {
         return "bedrock";
+    }
+
+    #! Returns @ref True: the provider gives @ref QoreLlmUtils::LlmBackendConfig::tls_options to its REST client
+    bool supportsTlsOptions() {
+        return True;
     }
 
     hash<QoreLlmUtils::LlmCompletionResult> complete(string system_prompt,
@@ -2138,15 +2145,18 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
                 opts.aws_region = region;
                 opts.aws_service = BedrockService;
                 # forward optional credential knobs from provider_options
-                # and the TLS options; the AWS client verifies its TLS peer unless they opt out
                 foreach string key in (("aws_keyid", "aws_secret", "aws_token",
                         "aws_role_arn", "aws_role_session_name",
                         "aws_external_id", "aws_imds_disabled",
-                        "aws_imds_url", "aws_sts_endpoint") + RestClient::ServiceTlsOptions) {
+                        "aws_imds_url", "aws_sts_endpoint")) {
                     if (exists getConfig().provider_options{key}) {
                         opts{key} = getConfig().provider_options{key};
                     }
                 }
+                # the TLS options of LlmBackendConfig::tls_options, or else those of provider_options; the AWS client
+                # verifies its TLS peer unless they opt out, and its STS AssumeRole exchange, another server, takes
+                # only their trust options and is always verified
+                opts += getClientTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions});
                 # the RestClientIo option for the response deadline is "timeout" (not the connection manager's
                 # "request_timeout"), as for the other LLM clients
                 opts.timeout = getConfig().timeout_ms;

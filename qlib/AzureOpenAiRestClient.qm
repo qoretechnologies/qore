@@ -145,7 +145,9 @@ hash<ChatResponse> r = p.chat((<ChatMessage>{"role": "user", "content": "hi"},))
     and \c SSL_CERT_DIR environment variables.
 
     The Microsoft Entra token exchange of the \c entra_client_credentials mode verifies the token endpoint with the
-    trust options of the client (or of the provider's \c provider_options); it has no opt-out.
+    trust options of the client (or of the provider's
+    @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options" or \c provider_options) only;
+    it has no opt-out, and it takes neither a pinned certificate nor a client certificate.
 
     @section azureopenairestclientrelnotes Release Notes
 
@@ -773,9 +775,12 @@ public class AzureOpenAiLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider
             case AzureOpenAiRestClient::AuthModeApiKey:
                 return {"api-key": getConfig().api_key};
             case AzureOpenAiRestClient::AuthModeEntraClientCredentials: {
+                # the Entra token endpoint, another server, is always verified, with the trust options of
+                # LlmBackendConfig::tls_options or else of provider_options, if any; the pinned certificate, the
+                # client certificate and a verification opt-out are those of the Azure OpenAI endpoint
+                *hash<auto> tls = getClientTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions});
                 string token = AzureAuth::getEntraTokenClientCredentials(
-                    tenant_id, client_id, client_secret, entra_scope, NOTHING,
-                    getConfig().provider_options{RestClient::ServiceTlsTrustOptions});
+                    tenant_id, client_id, client_secret, entra_scope, NOTHING, tls{RestClient::ServiceTlsTrustOptions});
                 return {"Authorization": "Bearer " + token};
             }
             case AzureOpenAiRestClient::AuthModeEntraManagedIdentity: {
