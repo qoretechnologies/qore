@@ -4714,7 +4714,7 @@ int qore_ns_private::checkPublicThreadLocalDecl(const Var& v) {
 void qore_ns_private::scanExportedThreadLocals(const qore_ns_private& mns, const std::string& path,
         std::string& list) {
     for (const auto& i : mns.var_list.vmap) {
-        if (i.second->isPublic() && i.second->isThreadLocal()) {
+        if (i.second->isUserPublic() && i.second->isThreadLocal()) {
             if (!list.empty()) {
                 list += ", ";
             }
@@ -4811,7 +4811,7 @@ bool qore_root_ns_private::parseResolveGlobalVarsAndClassHierarchiesIntern() {
         //printd(5, "qore_root_ns_private::parseResolveGlobalVarsAndClassHierarchiesIntern() resolved '%s::%s' "
         //    "('%s') %p ns\n", tns->name.c_str(), n.getIdentifier(), n.ostr, v);
         tns->var_list.parseAdd(v);
-        if (v->isPublic()) {
+        if (v->isUserPublic()) {
             tns->markMayHaveUserExports();
         }
         varmap.update(v->getName(), tns, v);
@@ -5172,7 +5172,7 @@ bool qore_ns_private::addGlobalVars(qore_root_ns_private& rns) {
         //printd(5, "qore_root_ns_private::addGlobalVars() resolved '%s::%s' ('%s') %p ns\n", name.c_str(),
         //  n.getIdentifier(), n.ostr, v);
         var_list.parseAdd(v);
-        if (v->isPublic()) {
+        if (v->isUserPublic()) {
             markMayHaveUserExports();
         }
         // track the new variable name for rollback support
@@ -5781,7 +5781,7 @@ void qore_ns_private::scanMergeCommittedNamespace(const qore_ns_private& mns, Qo
     // check user variables
     // NOTE: importing builtin global variables is not supported
     for (map_var_t::const_iterator i = mns.var_list.vmap.begin(), e = mns.var_list.vmap.end(); i != e; ++i) {
-        if (!i->second->isPublic()) {
+        if (!i->second->isUserPublic()) {
             continue;
         }
         if (var_list.vmap.find(i->first) != var_list.vmap.end()) {
@@ -5912,7 +5912,7 @@ bool qore_ns_private::hasUserExports() const {
         }
     }
     for (const auto& i : var_list.vmap) {
-        if (i.second->isPublic() || cancelled()) {
+        if (i.second->isUserPublic() || cancelled()) {
             return true;
         }
     }
