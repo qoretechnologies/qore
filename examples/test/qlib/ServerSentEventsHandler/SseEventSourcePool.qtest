@@ -804,7 +804,8 @@ class SseEventSourcePoolTest inherits QUnit::Test {
         s.sendHTTPMessage("HEAD", "/plain", "1.1", {"Host": "localhost"});
         hash<auto> resp = s.readHTTPHeader(HangTimeout);
         assertEq(200, resp.status_code);
-        assertEq(MimeTypeSse, resp."content-type");
+        # the header fields of the response to GET, whose stream declares UTF-8 (qore#8793)
+        assertEq(MimeTypeSse + ";charset=utf-8", resp."content-type");
         assertEq(0, ctx.sh.src.waitForRegistered(HangTimeout), "the source was registered");
         checkStopped(ctx, "after the HEAD response");
     }
