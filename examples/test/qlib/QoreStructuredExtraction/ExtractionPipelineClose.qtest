@@ -14,6 +14,8 @@
 
 #! a hang guard only, never a timing assertion: a broken close fails the case instead of hanging the test
 const HangGuard = 30s;
+#! the hang guard of the held work: longer than HangGuard, so that the work cannot end within an assertion's wait
+const GateHangGuard = 120s;
 
 #! A host of the close contract of producers: records registrations, requests and completions in its log
 class TestHost {
@@ -116,7 +118,7 @@ class GateLlmBackend inherits QoreLlmUtils::LlmBackend {
         string text = messages[messages.size() - 1].content;
         host.log.push("extract " + text);
         if (release) {
-            release.waitForZero(HangGuard);
+            release.waitForZero(GateHangGuard);
         }
         host.log.push("returned " + text);
         if (text =~ /^bad/) {

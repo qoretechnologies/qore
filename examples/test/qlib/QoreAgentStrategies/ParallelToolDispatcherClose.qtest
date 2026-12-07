@@ -14,6 +14,8 @@
 
 #! a hang guard only, never a timing assertion: a broken close fails the case instead of hanging the test
 const HangGuard = 30s;
+#! the hang guard of the held work: longer than HangGuard, so that the work cannot end within an assertion's wait
+const GateHangGuard = 120s;
 
 #! A host of the close contract of producers: records registrations, requests and completions in its log
 class TestHost {
@@ -123,7 +125,7 @@ class TestTools {
             hook(name);
         }
         if (release) {
-            release.waitForZero(HangGuard);
+            release.waitForZero(GateHangGuard);
         }
         host.log.push("returned " + name);
         return name;
