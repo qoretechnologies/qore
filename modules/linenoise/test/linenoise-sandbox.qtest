@@ -124,18 +124,20 @@ class LinenoiseSandboxTest inherits QUnit::Test {
     #! the line editor: one of its own Program is refused, also for a key binding, one that the host created is not
     governedCallbackTest() {
         host_key_cb = hash<auto> sub (hash<auto> info) { return {}; };
-        on_exit Linenoise::unbind_key("ctrl-x");
-        # the tenant's own callbacks
-        foreach string func in (("set_callback", "set_hints_callback", "set_syntax_callback", "bind_key")) {
+        on_exit {
+            Linenoise::unbind_key("ctrl-x");
+            remove host_key_cb;
+        }
+        # the tenant's own callbacks and history provider
+        foreach string func in (("set_callback", "set_hints_callback", "set_syntax_callback", "bind_key",
+            "set_history_provider")) {
             Program tenant = LinenoiseSandboxTest::tenant(func, Calls{func}, True);
             assertThrows("SANDBOX-REGISTRATION-ERROR", \tenant.callFunction(), ("t_" + func,), func);
         }
-        # a callback that the host created
+        # a callback that the host created: the tenant's call returns after binding the key
         Program tenant = LinenoiseSandboxTest::tenant("bind_host_key",
-            "Linenoise::bind_key(\"ctrl-x\", host_key_callback());", True);
-        tenant.callFunction("t_bind_host_key");
-        # the binding was made: the host replaces it without an error
-        Linenoise::bind_key("ctrl-x", host_key_cb);
+            "Linenoise::bind_key(\"ctrl-x\", host_key_callback()); return True;", True);
+        assertEq(True, tenant.callFunction("t_bind_host_key"));
     }
 
     #! Returns a sandboxed Program with one function
