@@ -1889,8 +1889,16 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       into an action registered again meanwhile; the options built for code that a sandbox governs are no longer
       published
       (<a href="https://github.com/qoretechnologies/qore/issues/8803">issue 8803</a>)
+    - code restricted with @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS", or that acts for code that
+      is, no longer runs the deferred registrations, output types and dynamic options that other code registered, nor
+      publishes what they build in the action catalog: the catalog worker does, as for code that a sandbox governs;
+      such code that is loading a module is therefore refused with \c DATA-PROVIDER-LAZY-INIT-ERROR when it needs
+      them; the failure of a \c get_dynamic_options callback is retained for such code as for an output type
+      (see @ref dataprovider_deferred_output_types)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8804">issue 8804</a>)
     - the static initializers (@ref DataProvider::DataProvider::checkStaticInit() "DataProvider::checkStaticInit()")
-      no longer run on the thread of a first caller that a sandbox governs: the catalog worker runs them; added
+      no longer run on the thread of a first caller that may not publish what it builds (a caller that a sandbox
+      governs, or that is restricted with \c PO_NO_UNCONTROLLED_APIS): the catalog worker runs them; added
       @ref DataProvider::DataProviderActionCatalog::runStaticInitOnWorker() "runStaticInitOnWorker()"; code that a
       sandbox governs cannot deregister a shutdown handler; loading a module that checks static initialization into a
       container that a sandbox governs, while initializers are pending, now raises \c DATA-PROVIDER-LAZY-INIT-ERROR
