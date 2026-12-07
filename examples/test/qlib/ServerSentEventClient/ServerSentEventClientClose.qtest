@@ -658,7 +658,8 @@ class ServerSentEventClientCloseTest inherits QUnit::Test {
     #! fails with the error of a closed client (qore#8815)
     requestInConnectTest() {
         TestHost host();
-        ServerSentEventClient client = makeClient(host);
+        # the client's timeout is longer than the hang guard: only the close request ends the held request
+        ServerSentEventClient client = makeClient(host, {"timeout": 1h});
         client.registerObserver(new LogObserver(host));
         Counter hold(1);
         handler.hold = hold;
@@ -684,7 +685,8 @@ class ServerSentEventClientCloseTest inherits QUnit::Test {
     #! fails with the error of a closed client
     disconnectInConnectTest() {
         TestHost host();
-        ServerSentEventClient client = makeClient(host);
+        # the client's timeout is longer than the hang guard: only the close request ends the held request
+        ServerSentEventClient client = makeClient(host, {"timeout": 1h});
         client.registerObserver(new LogObserver(host));
         Counter hold(1);
         handler.hold = hold;
@@ -708,7 +710,8 @@ class ServerSentEventClientCloseTest inherits QUnit::Test {
     #! completes without a connection
     requestInReconnectTest() {
         TestHost host();
-        ServerSentEventClient client = makeClient(host, {"reconnect": True});
+        # the client's timeout is longer than the hang guard: only the close request ends the held request
+        ServerSentEventClient client = makeClient(host, {"reconnect": True, "timeout": 1h});
         client.registerObserver(new LogObserver(host));
         Counter hold(1);
         on_exit {
