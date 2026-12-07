@@ -7990,6 +7990,16 @@ public:
     DLLLOCAL const QoreMethod* findLocalCommittedStaticMethod(const char* nme) const;
 
     DLLLOCAL void finalizeBuiltin(const char* nspath);
+
+    //! returns the namespace path of the path that the class was created with, if that path ends in the class's name
+    /** In the form of qore_ns_private::getPath() without the leading \c "::" that the class signature uses, as
+        QoreNamespace::addSystemClass() gives it to finalizeBuiltin(); empty for a path without a namespace.
+
+        @return true if the path ends in the class's name after a namespace path (\a nspath is set to it), false if
+        not (\a nspath is empty)
+    */
+    DLLLOCAL bool getCreatedNamespacePath(std::string& nspath) const;
+
     DLLLOCAL void generateBuiltinSignature(const char* nspath);
     DLLLOCAL void initializeBuiltin();
 

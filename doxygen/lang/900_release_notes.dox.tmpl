@@ -3779,6 +3779,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - the builtin classes of a binary module's namespace added to Programs at another path than it was created with
+      report their location in @ref Qore::Reflection::Class::getPathName() "Class::getPathName()" and
+      @ref Qore::Reflection::Class::getNamespace() "Class::getNamespace()", and same-named such classes are no
+      longer taken for one another (<a href="https://github.com/qoretechnologies/qore/issues/8665">issue 8665</a>)
+
     - @ref Qore::convert_encoding() "convert_encoding()" and @ref Qore::string() "string()" of a string in the
       generic \c "UTF-16" or \c "UTF-32" encoding that starts with a byte order mark to its own encoding returned it
       unchanged, with the byte order mark and in its byte order (see @ref utf16_byte_order)
