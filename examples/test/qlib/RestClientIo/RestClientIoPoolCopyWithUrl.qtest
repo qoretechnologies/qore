@@ -1,0 +1,145 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClientIo
+
+%exec-class RestClientIoPoolCopyWithUrlTest
+
+#! An HTTP server that answers every request with the request path
+class PathEndpoint inherits AbstractHttpRequestHandler {
+    public {
+        int port;
+    }
+
+    private {
+        HttpServer server;
+    }
+
+    constructor() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("pool-copy", LoggerLevel::getLevelInfo()),
+        });
+        server.setDefaultHandler("all", self);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+    }
+
+    destructor() {
+        delete server;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, make_json({"path": hdr.path}), {"Content-Type": MimeTypeJson});
+    }
+
+    string url(string path = "") {
+        return sprintf("http://127.0.0.1:%d%s", port, path);
+    }
+}
+
+#! A subclass of the pool, which a copy keeps
+class MyPool inherits RestClientIoPool {
+    constructor(hash<auto> client_opts, *hash<Qore::Thread::ConnectionPoolOptions> pool_opts,
+            *HttpClientIo::HttpClientConnectionManager shared_mgr) : RestClientIoPool(client_opts, pool_opts,
+            shared_mgr) {
+    }
+}
+
+#! RestClientIoPool::copyWithUrl() returns a pool for the new URL (issue #8876)
+/** The copy is a pool of the same class with the pool options of the original, and it shares the original's
+    connection manager; before, copyWithUrl() raised RUNTIME-OVERLOAD-ERROR, as the inherited copySelf() called the
+    (opts, shared_mgr) constructor of RestClientIo, while the pool's constructor is (opts, pool_opts, shared_mgr)
+*/
+class RestClientIoPoolCopyWithUrlTest inherits QUnit::Test {
+    public {
+        const PoolOpts = <ConnectionPoolOptions>{"min": 0, "max": 4, "timeout_ms": 5000, "idle_timeout_ms": 0};
+    }
+
+    private {
+        *PathEndpoint ep;
+    }
+
+    constructor() : QUnit::Test("RestClientIoPoolCopyWithUrl", "1.0") {
+        addTestCase("a pool that owns its connection manager", \ownedManager());
+        addTestCase("a pool with a shared connection manager", \sharedManager());
+        addTestCase("a pool without pool options", \noPoolOptions());
+        addTestCase("a subclass of the pool", \subclass());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        ep = new PathEndpoint();
+    }
+
+    globalTearDown() {
+        remove ep;
+    }
+
+    #! Checks a copy made for /b of a pool of /a
+    private RestClientIoPool checkCopy(RestClientIoPool pool, *hash<ConnectionPoolOptions> pool_opts,
+            string cls = "RestClientIoPool") {
+        assertEq(pool_opts, pool.getPoolOptions());
+        RestClientIo copy = cast<RestClientIo>(pool.copyWithUrl(ep.url("/b")));
+        assertTrue(copy instanceof RestClientIoPool);
+        RestClientIoPool copy_pool = cast<RestClientIoPool>(copy);
+        assertEq(cls, copy_pool.className());
+        assertEq(ep.url("/b"), copy_pool.getUrl());
+        assertEq(ep.url("/a"), pool.getUrl());
+        assertEq(pool_opts, copy_pool.getPoolOptions());
+        assertTrue(copy_pool.getConnectionManager() == pool.getConnectionManager());
+        # the pool API: the copy is its own client
+        assertTrue(copy_pool.acquire() == copy_pool);
+        copy_pool.release();
+        # requests go to the new URL; the original keeps its own
+        assertEq("/b/x", copy_pool.restGet("/x").body.path);
+        assertEq("/a/x", pool.restGet("/x").body.path);
+        return copy_pool;
+    }
+
+    ownedManager() {
+        RestClientIoPool pool({"url": ep.url("/a"), "data": "json"}, PoolOpts);
+        RestClientIoPool copy = checkCopy(pool, PoolOpts);
+        # the copy shares the lifetime owner of the manager, so it outlives the original
+        delete pool;
+        assertEq("/b/y", copy.restGet("/y").body.path);
+        copy.shutdown();
+    }
+
+    sharedManager() {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit mgr.closeAll();
+        RestClientIoPool pool({"url": ep.url("/a"), "data": "json"}, PoolOpts, mgr);
+        assertTrue(pool.getConnectionManager() == mgr);
+        RestClientIoPool copy = checkCopy(pool, PoolOpts);
+        assertTrue(copy.getConnectionManager() == mgr);
+        # a copy of a copy
+        RestClientIoPool copy2 = cast<RestClientIoPool>(copy.copyWithUrl(ep.url("/c")));
+        assertEq(PoolOpts, copy2.getPoolOptions());
+        assertTrue(copy2.getConnectionManager() == mgr);
+        assertEq("/c/z", copy2.restGet("/z").body.path);
+    }
+
+    noPoolOptions() {
+        RestClientIoPool pool({"url": ep.url("/a"), "data": "json"});
+        on_exit pool.shutdown();
+        checkCopy(pool, NOTHING);
+    }
+
+    subclass() {
+        MyPool pool({"url": ep.url("/a"), "data": "json"}, PoolOpts);
+        on_exit pool.shutdown();
+        checkCopy(pool, PoolOpts, "MyPool");
+    }
+}
