@@ -4282,7 +4282,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         A registration equal to the action already registered is ignored, also after the action's
         \c get_output_type or \c get_dynamic_options callback completed it: it is compared with the registration that
         the completed action came from; when the callbacks of a registration run at once (without a catalog worker),
-        they also run for a registration that is then ignored
+        they also run for a registration that is then ignored, and what they build is published into the action
+        registered if it still has the callbacks, which failed when it was registered, as when a reader has them
+        called, so that a failure retained for them is gone
 
         @param action the action to register
 
@@ -4553,7 +4555,26 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 if (output_type_failure || options_failure) {
                     DataProviderActionCatalog::retainRegistrationFailures(act, output_type_failure, options_failure);
                 }
-                if (!output_type_failure && act.get_output_type
+                # a callback that the registered action still carries completed this registration: what it built is
+                # published, as when a reader has it built, which drops the failure retained for it
+                if (completed_registration) {
+                    if (!output_type_failure && act.get_output_type && !action.get_output_type) {
+                        DataProviderActionCatalog::publishOutputType(action.app, action.action, act.get_output_type,
+                            action.output_type);
+                    }
+                    if (!options_failure && act.get_dynamic_options && !action.get_dynamic_options) {
+                        hash<DataProviderActionInfo> current_action = app_actionmap{action.app}{action.action};
+                        hash<DataProviderActionInfo> info = action;
+                        # the output type in the catalog, also one that a reader resolved before
+                        if (!current_action.get_output_type) {
+                            remove info.get_output_type;
+                            info.output_type = current_action.output_type;
+                        }
+                        DataProviderActionCatalog::publishDynamicOptions(action.app, action.action, current_action,
+                            info);
+                    }
+                }
+                if (!output_type_failure && app_actionmap{action.app}{action.action}.get_output_type
                         && resolve_output_types{action.app}{action.action} === False) {
                     resolve_output_types{action.app}{action.action} = True;
                 }
