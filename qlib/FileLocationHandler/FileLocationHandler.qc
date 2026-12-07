@@ -1592,7 +1592,12 @@ getHandlerNames
 
         @return the normalized options
 
-        @throw LOCATION-ERROR unsupported option (only if \a validate_unknown is @ref True); missing required option
+        An option of type \c bool given as a string is converted with
+        @ref Util::parse_boolean_strict() "parse_boolean_strict()"; a string that is not a boolean value, including an
+        empty or whitespace-only string, raises \c LOCATION-ERROR
+
+        @throw LOCATION-ERROR unsupported option (only if \a validate_unknown is @ref True); missing required option;
+        a \c bool option given a string that is not a boolean value
 
         @since FileLocationHandler 3.0
     */
@@ -1619,7 +1624,20 @@ getHandlerNames
                         opts{i.key} = opts{i.key}.toInt();
                         break;
                     case "bool":
-                        opts{i.key} = parse_boolean(opts{i.key});
+                        if (opts{i.key}.typeCode() == NT_STRING) {
+                            # only the spellings of a boolean value are accepted; any other string, including an
+                            # empty one, raises an error: taking it as False would, for example, turn off the TLS
+                            # verification of an ssl_verify_cert option (qore#8857)
+                            *bool b = parse_boolean_strict(opts{i.key});
+                            if (!exists b) {
+                                throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with string "
+                                    "%y, which is not a boolean value; expecting for example \"true\", \"false\", "
+                                    "\"yes\", \"no\", \"1\" or \"0\"", get_masked_url(location), i.key, opts{i.key});
+                            }
+                            opts{i.key} = b;
+                        } else {
+                            opts{i.key} = parse_boolean(opts{i.key});
+                        }
                         break;
                 }
             } else {

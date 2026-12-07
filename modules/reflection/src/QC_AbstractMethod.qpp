@@ -279,8 +279,16 @@ AbstractClass cls = m.getClass();
     @endcode
 
     @return the class for the method
+
+    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
  */
-AbstractClass AbstractMethod::getClass() [flags=CONSTANT] {
+AbstractClass AbstractMethod::getClass() [flags=RET_VALUE_ONLY] {
+    // get read access to program object; its classes and methods are freed when it is deleted (qore#8836)
+    QoreExternalProgramContextHelper tch(xsink, m->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
+
     return get_class_object(m->pgm, m->m->getClass());
 }
 

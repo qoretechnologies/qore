@@ -111,7 +111,9 @@
     qore_check_call_chain_trusted(), qore_check_host_attestation(), qore_get_host_attestation() and the new class
     QoreForeignRuntimeFrameHelper, whose constructor and destructor are exported) and the new header
     qore/QoreEmbedding.h with qore_embedder_mark_thread_clean() and its feature macro
-    _QORE_HAS_EMBEDDER_MARK_THREAD_CLEAN, for applications that embed the library (#8257)
+    _QORE_HAS_EMBEDDER_MARK_THREAD_CLEAN, for applications that embed the library (#8257);
+    QoreExternalProgramHold, whose constructor and destructor are exported, with its feature macro
+    _QORE_HAS_EXTERNAL_PROGRAM_HOLD, which holds a Program against its deletion without entering it (#8856)
 */
 #define QORE_MODULE_API_MINOR 4
 

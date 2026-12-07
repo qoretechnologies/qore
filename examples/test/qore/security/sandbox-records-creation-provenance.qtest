@@ -79,10 +79,10 @@ class SandboxRecordsCreationProvenanceTest inherits QUnit::Test {
 
     registrationCheckTest() {
         Program tenant = getProgram(0, getTrustedManager());
-        hash<auto> direct = tenant.callFunction("compare");
+        hash<auto> direct = tenant.callFunction("check_registration");
         assertTrue(direct.records);
         assertEq(!direct.records, direct.allowed, "created directly");
-        hash<auto> detached = tenant.callFunction("compare_detached");
+        hash<auto> detached = tenant.callFunction("check_registration_detached");
         assertFalse(detached.records);
         assertEq(!detached.records, detached.allowed, "created in callDetached()");
     }
@@ -108,11 +108,11 @@ class SandboxRecordsCreationProvenanceTest inherits QUnit::Test {
             "bool sub check_detached() {\n"
             "    return SandboxManager::callDetached(bool sub () { return SandboxManager::recordsCreationProvenance(); });\n"
             "}\n"
-            "hash<auto> sub compare() {\n"
+            "hash<auto> sub check_registration() {\n"
             "    return {\"records\": SandboxManager::recordsCreationProvenance(),\n"
             "        \"allowed\": SandboxManager::isProcessWideRegistrationAllowedFor(host_new())};\n"
             "}\n"
-            "hash<auto> sub compare_detached() {\n"
+            "hash<auto> sub check_registration_detached() {\n"
             "    return SandboxManager::callDetached(hash<auto> sub () {\n"
             "        return {\"records\": SandboxManager::recordsCreationProvenance(),\n"
             "            \"allowed\": SandboxManager::isProcessWideRegistrationAllowedFor(host_new())};\n"

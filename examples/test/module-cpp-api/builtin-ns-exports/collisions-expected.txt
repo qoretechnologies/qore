@@ -1,0 +1,13 @@
+private overload of builtin Qore::ExpProbeQ::f: PARSE-EXCEPTION
+exportprobe isolated after BnsPrivOverload: PARSE-TYPE-ERROR/2
+shared public function preserved after rejected overload: 41/42 PARSE-EXCEPTION PARSE-EXCEPTION 41/42
+user namespace ExpProbe collides with exportprobe: MODULE-LOAD-ERROR
+user enum ExpProbe collides with exportprobe: MODULE-LOAD-ERROR
+module enum BnsEnumCollide collides with exportprobe: MODULE-LOAD-ERROR
+shell member class Base collides with exportprobe: MODULE-LOAD-ERROR
+shell member const BUILTIN_CONST collides with exportprobe: MODULE-LOAD-ERROR
+shell user subnamespace BuiltinSub collides with exportprobe: MODULE-LOAD-ERROR
+nested shell member func BuiltinSub::subf collides with exportprobe: MODULE-LOAD-ERROR
+shell cross-kind class BuiltinInfo collides with builtin hashdecl: MODULE-LOAD-ERROR
+shell cross-kind class BuiltinEnum collides with builtin enum: MODULE-LOAD-ERROR
+shell member func Qore::ExpProbeQ::f collides with exportprobe: MODULE-LOAD-ERROR

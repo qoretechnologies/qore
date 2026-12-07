@@ -3204,6 +3204,7 @@ public:
         has_user(false),
         has_builtin(false),
         has_pub(false),
+        has_user_pub(false),
         inject(false),
         check_parse(false),
         has_priv(false),
@@ -3218,7 +3219,7 @@ public:
     }
 
     // copy constructor (used by method functions when copied)
-    DLLLOCAL QoreFunction(const QoreFunction& old, const QoreParseOptions& po = QoreParseOptions(), bool copy_all = false, bool n_inject = false)
+    DLLLOCAL QoreFunction(const QoreFunction& old, const QoreParseOptions& po = QoreParseOptions(), bool copy_all = false, bool n_inject = false, bool preserve_pub = false)
         : name(old.name),
             nn_count(old.nn_count),
             same_return_type(old.same_return_type),
@@ -3228,7 +3229,8 @@ public:
             parse_init_in_progress(false),
             has_user(old.has_user),
             has_builtin(old.has_builtin),
-            has_pub(false),
+            has_pub(preserve_pub ? old.has_pub : false),
+            has_user_pub(preserve_pub ? old.has_user_pub : false),
             inject(n_inject),
             check_parse(false),
             has_priv(old.has_priv),
@@ -3237,6 +3239,7 @@ public:
             from_module(old.from_module) {
         bool no_user = static_cast<bool>(po & PO_NO_INHERIT_USER_FUNC_VARIANTS);
         bool no_builtin = static_cast<bool>(po & PO_NO_SYSTEM_FUNC_VARIANTS);
+        assert(!preserve_pub || (copy_all && !no_user && !no_builtin));
 
         // copy variants by reference
         for (vlist_t::const_iterator i = old.vlist.begin(), e = old.vlist.end(); i != e; ++i) {
@@ -3960,7 +3963,7 @@ public:
     }
 
     DLLLOCAL bool hasUserPublic() const {
-        return has_pub && has_user;
+        return has_user_pub;
     }
 
     DLLLOCAL bool injected() const {
@@ -4014,7 +4017,8 @@ protected:
     bool parse_init_in_progress : 1;
     bool has_user : 1;                   // has at least 1 committed user variant
     bool has_builtin : 1;                // has at least 1 committed builtin variant
-    bool has_pub : 1;                    // has at least 1 committed user variant with public visibility
+    bool has_pub : 1;                    // has at least 1 committed public (user or builtin) variant
+    bool has_user_pub : 1;               // has at least 1 committed user variant with public visibility (qore#8708)
     bool inject : 1;
     bool check_parse : 1;
     bool has_priv : 1;                   // has at least 1 private variant

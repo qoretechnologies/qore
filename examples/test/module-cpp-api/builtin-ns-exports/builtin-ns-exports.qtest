@@ -1,0 +1,169 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes of every execution mode, which import the modules
+# test-platform: macos - AOT code generation and linking of qcc modules, and binary module loading
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The exportprobe test module (examples/test/module-cpp-api) is built into the build tree and never installed, so
+# QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class BuiltinNsExportsTest
+
+#! Tests that the public code that a user module declares in a builtin namespace is exported (qore#8708)
+/** The binary module exportprobe adds the builtin namespaces \c ExpProbe (with builtin class <tt>ExpProbe::Base</tt>,
+    builtin hashdecl <tt>ExpProbe::BuiltinInfo</tt>, builtin enum <tt>ExpProbe::BuiltinEnum</tt>, builtin constant
+    <tt>ExpProbe::BUILTIN_CONST</tt>, and nested builtin subnamespace <tt>ExpProbe::BuiltinSub</tt> with
+    <tt>ExpProbe::BuiltinSub::subf()</tt>) and <tt>Qore::ExpProbeQ</tt> (with builtin function
+    <tt>Qore::ExpProbeQ::f()</tt>).  The fixture user modules (\c BnsQore, \c BnsBin, \c BnsBinReexp, \c BnsBinChain,
+    \c BnsBinChainDup, \c BnsPrivOnly, \c BnsEmptySub, \c BnsPrivOverload, \c BnsEnumCollide, \c BnsRefl,
+    \c BnsScoped, and \c BnsNone) exercise public and private declarations of all kinds in \c Qore,
+    <tt>Qore::ExpProbeQ</tt>, \c ExpProbe, <tt>ExpProbe::BuiltinSub</tt>, and <tt>Qore::Reflection</tt>, including
+    reexport, chained shell extension, empty public subnamespaces, private-only additions, private overloads of
+    builtin functions, out-of-line scoped declarations, collision rejection in \c addModuleNamespace(),
+    \c PO_NO_INHERIT_SYSTEM_HASHDECLS, runtime \c importClass()/\c importHashDecl(), and public \c thread_local
+    rejection.
+
+    Each case runs \c cases.q (against \c expected.txt), \c isolated.q (against \c isolated-expected.txt), and
+    \c collisions.q (against \c collisions-expected.txt) with source modules and with AOT-compiled \c -O0 and \c -O3
+    modules in default and every execution mode; \c scoped.q (against \c scoped-expected.txt) runs in source mode
+    under \c default and \c ast (modes that allow non-\c %modern out-of-line declarations).
+*/
+class BuiltinNsExportsTest inherits QUnit::Test {
+    public {
+        #! the user modules compiled for AOT (in dependency order; BnsScoped uses out-of-line syntax forbidden by
+        #! qcc's PO_STRONG_ENCAPSULATION and is exercised in source mode via scoped.q)
+        const Modules = ("BnsQore", "BnsBin", "BnsBinReexp", "BnsBinChain", "BnsBinChainDup",
+            "BnsPrivOnly", "BnsEmptySub", "BnsEnumCollide", "BnsRefl", "BnsNone");
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string qlib_dir;
+        #! the directory with the source modules, the script and the expected output
+        string src_dir;
+
+        #! holds the AOT modules
+        TmpDir tmp("qore-builtin-ns-exports-");
+
+        #! the directories with the AOT modules, by optimization level
+        hash<string, string> qmod_dirs;
+    }
+
+    constructor() : QUnit::Test("BuiltinNsExportsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        src_dir = get_script_dir();
+        foreach string opt in ("O0", "O3") {
+            qmod_dirs{opt} = tmp.path + "/qmod-" + opt;
+            mkdir(qmod_dirs{opt});
+        }
+
+        addTestCase("source modules", \exportTest(), "source");
+        addTestCase("AOT modules -O0", \exportTest(), "O0");
+        addTestCase("AOT modules -O3", \exportTest(), "O3");
+        set_return_value(main());
+    }
+
+    #! runs the scripts in every mode with the given build of the modules
+    exportTest(string build) {
+        BuiltinNsExportsTest::checkProbeModule();
+        string expected = ReadOnlyFile::readTextFile(src_dir + "/expected.txt");
+        string iso_expected = ReadOnlyFile::readTextFile(src_dir + "/isolated-expected.txt");
+        string col_expected = ReadOnlyFile::readTextFile(src_dir + "/collisions-expected.txt");
+        string scoped_expected = ReadOnlyFile::readTextFile(src_dir + "/scoped-expected.txt");
+        string dir = src_dir;
+        if (build != "source") {
+            compileModules(build);
+            dir = qmod_dirs{build};
+        }
+        foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(dir, mode, "cases.q"));
+            string desc = sprintf("%s modules, %s", build, mode);
+            assertEq(expected, r.stdout, sprintf("%s (stderr: %s)", desc, r.stderr));
+            assertEq("", r.stderr, desc + ": stderr");
+            assertEq((), r.loader_warnings, desc + ": loader warnings");
+            assertEq(0, r.rc, desc + ": exit code");
+
+            hash<ExecModeHarness::ModeRunResult> ir = ExecModeHarness::run_command(command(dir, mode, "isolated.q"));
+            string idesc = sprintf("%s isolated, %s", build, mode);
+            assertEq(iso_expected, ir.stdout, sprintf("%s (stderr: %s)", idesc, ir.stderr));
+            assertEq("", ir.stderr, idesc + ": stderr");
+            assertEq((), ir.loader_warnings, idesc + ": loader warnings");
+            assertEq(0, ir.rc, idesc + ": exit code");
+
+            hash<ExecModeHarness::ModeRunResult> cr = ExecModeHarness::run_command(command(dir, mode, "collisions.q"));
+            string cdesc = sprintf("%s collisions, %s", build, mode);
+            assertEq(col_expected, cr.stdout, sprintf("%s (stderr: %s)", cdesc, cr.stderr));
+            assertEq("", cr.stderr, cdesc + ": stderr");
+            assertEq((), cr.loader_warnings, cdesc + ": loader warnings");
+            assertEq(0, cr.rc, cdesc + ": exit code");
+
+            # ir/jit/tiered require %modern (PO_STRONG_ENCAPSULATION), which forbids out-of-line scoped declarations
+            if (build == "source" && (mode == "default" || mode == "ast")) {
+                hash<ExecModeHarness::ModeRunResult> sr = ExecModeHarness::run_command(
+                    "QORE_OLD_STYLE_DEFAULT=1 " + command(dir, mode, "scoped.q"));
+                string sdesc = sprintf("source scoped, %s", mode);
+                assertEq(scoped_expected, sr.stdout, sprintf("%s (stderr: %s)", sdesc, sr.stderr));
+                assertEq("", sr.stderr, sdesc + ": stderr");
+                assertEq((), sr.loader_warnings, sdesc + ": loader warnings");
+                assertEq(0, sr.rc, sdesc + ": exit code");
+            }
+        }
+    }
+
+    #! the module path of a child: \a dir with the modules, the repository's qlib and the module path of this test
+    private string modulePath(string dir) {
+        *string env_dir = ENV.QORE_MODULE_DIR;
+        return env_dir ? dir + ":" + qlib_dir + ":" + env_dir : dir + ":" + qlib_dir;
+    }
+
+    #! AOT-compiles the modules with the given optimization level
+    private compileModules(string opt) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string mod in (Modules) {
+            string qmod = qmod_dirs{opt} + "/" + mod + ".qmod";
+            if (is_file(qmod)) {
+                continue;
+            }
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s --module -%s --output %s %s", libqore_dir,
+                libqore_dir, libqore_dir, modulePath(qmod_dirs{opt}), qcc_bin, opt, qmod,
+                src_dir + "/" + mod + ".qm"));
+            assertEq(0, r.rc, sprintf("compile %s.qmod -%s exit code: %s%s", mod, opt, r.stdout, r.stderr));
+            assertEq("", r.stderr, sprintf("compile %s.qmod -%s stderr", mod, opt));
+            assertEq((), r.loader_warnings, sprintf("compile %s.qmod -%s loader warnings", mod, opt));
+            assertTrue(is_file(qmod), sprintf("compiled %s.qmod -%s: %s%s", mod, opt, r.stdout, r.stderr));
+        }
+    }
+
+    #! the command that runs \a script in \a mode (the default execution mode if \c "default") with the modules in
+    #! \a dir
+    private string command(string dir, string mode, string script) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s -b --enable-debug "
+            "%s %s", libqore_dir, libqore_dir, libqore_dir, modulePath(dir), qore_bin,
+            mode == "default" ? "" : "--exec-mode=" + mode, src_dir + "/" + script);
+    }
+
+    #! fails the test if the exportprobe module is not in the module path
+    private static checkProbeModule() {
+        foreach string dir in ((ENV.QORE_MODULE_DIR ?? "").split(PathSep)) {
+            if (dir && glob(dir + DirSep + "exportprobe-api-*.qmod")) {
+                return;
+            }
+        }
+        throw "TEST-SETUP-ERROR", sprintf("the exportprobe test module is not in QORE_MODULE_DIR (%y); it is built "
+            "into the build tree (modules/exportprobe)", ENV.QORE_MODULE_DIR);
+    }
+}

@@ -63,6 +63,10 @@ public class Http2ClientConnection inherits HttpClientConnection {
             %HttpClientIo 1.0, qoretechnologies/qore#7248)
         @param offer_http11 if @ref True, TLS ALPN offers \c http/1.1 after \c h2 (for an automatic protocol
         selection that falls back to HTTP/1.1)
+        @param ssl_pinned_cert the certificate pinned for the server (since %HttpClientIo 1.0, qore#8723): the
+            connection accepts the server if and only if its leaf certificate is this certificate, without verifying
+            the certificate chain and the host name; see
+            @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate()"
         @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain, or from
         \c FILESYSTEM and CA certificate locations are given; checked at run time, when the object is created (see
         @ref httpclientio_caller_domains)
@@ -73,7 +77,7 @@ public class Http2ClientConnection inherits HttpClientConnection {
             *hash<auto> proxy_info,
             *SSLCertificate client_cert, *SSLPrivateKey client_pk, *string ssl_ca_file, *string ssl_ca_path,
             *SSLTrustStore ssl_trust_store,
-            bool offer_http11 = False)
+            bool offer_http11 = False, *SSLCertificate ssl_pinned_cert)
             : HttpClientConnection(url_info, connect_timeout, logger,
                     max_streams, proxy_info) {
         # the caller check comes first, before any code of a caller (such as the logger) runs (qore#6981)
@@ -89,7 +93,7 @@ public class Http2ClientConnection inherits HttpClientConnection {
         poll_op = new Http2ClientPollOperation(url_info, connect_timeout, logger,
             ssl_verify_mode, accept_all_certs, proxy_info, self, client_cert, client_pk, ssl_ca_file, ssl_ca_path,
             ssl_trust_store,
-            offer_http11);
+            offer_http11, ssl_pinned_cert);
     }
 
     #! Returns the protocol identifier
