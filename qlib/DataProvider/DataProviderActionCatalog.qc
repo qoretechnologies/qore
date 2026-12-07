@@ -4544,11 +4544,12 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                         ++catalog_revision;
                     }
                 }
-                DataProviderActionCatalog::clearSuccessfulInitializationState(
-                    action.app, action.action);
                 # the failure of a callback of the registered action that ran again now is retained as for its first
-                # registration; if it did not fail now, its retained failure is gone, and it is resolved again when
-                # a reader needs it, so that no reader gets the action without its output type and without an error
+                # registration, replacing the failure retained before, without a new catalog revision if it failed the
+                # same way; if it did not fail now, its retained failure is gone, and it is resolved again when a
+                # reader needs it, so that no reader gets the action without its output type and without an error
+                DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action,
+                    output_type_failure && act.get_output_type);
                 if (output_type_failure || options_failure) {
                     DataProviderActionCatalog::retainRegistrationFailures(act, output_type_failure, options_failure);
                 }
@@ -6941,8 +6942,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     }
 
     #! Clears retained failure and pending-declaration state after the same identity succeeds
+    /** @param app the application name
+        @param action the action name, if any
+        @param keep_failure keeps the failure retained for the action: a failure retained again replaces it, so that
+        a retry that fails the same way changes no catalog revision (see recordOutputTypeFailure())
+    */
     private:internal static clearSuccessfulInitializationState(string app,
-            *string action) {
+            *string action, bool keep_failure = False) {
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -6962,7 +6968,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             changed = True;
         }
-        if (exists initialization_failure_map{app}{failure_key}) {
+        if (!keep_failure && exists initialization_failure_map{app}{failure_key}) {
             remove initialization_failure_map{app}{failure_key};
             if (!initialization_failure_map{app}) {
                 remove initialization_failure_map{app};
