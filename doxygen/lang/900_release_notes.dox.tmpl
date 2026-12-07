@@ -1420,9 +1420,9 @@
 
     @par Boolean Connection and Location Options Given Invalid Strings Raise Errors
     A \c bool connection option, connection attribute (such as \c enabled), file location option or value read with
-    \c OptionHelper::getBool() given a string that is not a boolean value, including an empty string, raises an
-    error instead of being taken as @ref False "False", which turned off TLS verification for \c ssl_verify_cert;
-    see @ref connectionprovider_bool_options (issue #8857).
+    @ref ConnectionProvider::OptionHelper::getBool() "OptionHelper::getBool()" given a string that is not a boolean
+    value raises an error, both one that was taken as @ref False "False" (\c "", \c "ture") and one that was taken
+    as True (\c " 1", \c "1.0", \c "1abc", \c "enable1"); see @ref connectionprovider_bool_options (issue #8857).
 
     @par Character Encoding Changes
     @parblock
