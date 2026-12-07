@@ -112,6 +112,8 @@ hash<string, hash<auto>> sub ConnectionMap() {
     # Keep class names as configuration. Resolve them where the connection is requested: this helper can run
     # in an earlier module Program, whose reflection handles do not grant execution rights to another Program.
     string root = getenv("FLH_TEST_ROOT") ?? "/nonexistent-flh-test-root";
+    # the port of the test's HTTPS server; without it, the https-* connections go to a port on which nothing listens
+    string https_url = sprintf("https://webuser:webpass@127.0.0.1:%s/base", getenv("FLH_TEST_HTTPS_PORT") ?? "1");
     return {
         # a filesystem connection rooted at the test directory
         "files": {
@@ -167,6 +169,34 @@ hash<string, hash<auto>> sub ConnectionMap() {
                 "name": "ftps-default",
                 "desc": "test FTPS connection with the process-wide TLS verification mode",
                 "url": "ftps://ftpuser:ftppass@127.0.0.1:1/base",
+            },
+        },
+        # https connections to the test's HTTPS server, with each TLS verification setting; the options of their
+        # locations cannot set another one (qore#8893)
+        "https-verify": {
+            "class_name": "ConnectionProvider::HttpConnection",
+            "config": {
+                "name": "https-verify",
+                "desc": "test HTTPS connection that verifies the server",
+                "url": https_url,
+                "opts": {"ssl_verify_cert": True},
+            },
+        },
+        "https-noverify": {
+            "class_name": "ConnectionProvider::HttpConnection",
+            "config": {
+                "name": "https-noverify",
+                "desc": "test HTTPS connection that does not verify the server",
+                "url": https_url,
+                "opts": {"ssl_verify_cert": False},
+            },
+        },
+        "https-default": {
+            "class_name": "ConnectionProvider::HttpConnection",
+            "config": {
+                "name": "https-default",
+                "desc": "test HTTPS connection with the process-wide TLS verification mode",
+                "url": https_url,
             },
         },
         # an HTTPS connection to a port on which nothing listens; its locations go to the https handler (qore#6959)

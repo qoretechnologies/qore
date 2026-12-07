@@ -19,10 +19,51 @@
 %requires FileLocationLentReader
 %requires FsUtil
 %requires Util
+%requires HttpServer
+%requires ../../TestCertificates.qm
 %requires ../../TestInterpreter.qm
 %requires QUnit
 
 %exec-class FileLocationHandlerConnectionTest
+
+#! Serves the file of the https-* test connections and records the requests that reach it
+class TlsFileServer inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        #! the method and path of each request
+        list<string> requests;
+        #! the bodies of the write requests
+        list<string> writes;
+        string contents;
+    }
+
+    constructor(string contents) {
+        self.contents = contents;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        m.lock();
+        on_exit m.unlock();
+        push requests, sprintf("%s %s", hdr.method, cx.raw_path);
+        if (hdr.method == "GET") {
+            return makeResponse(200, contents, {"Content-Type": "text/plain"});
+        }
+        push writes, exists body ? body.toString() : "";
+        return makeResponse(200, "", {"Content-Type": "text/plain"});
+    }
+
+    list<string> getRequests() {
+        m.lock();
+        on_exit m.unlock();
+        return requests ?? ();
+    }
+
+    list<string> getWrites() {
+        m.lock();
+        on_exit m.unlock();
+        return writes ?? ();
+    }
+}
 
 public class FileLocationHandlerConnectionTest inherits QUnit::Test {
     private {
@@ -54,6 +95,7 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         addTestCase("connection filter", \connectionFilterTest());
         addTestCase("redirect construction", \redirectConstructionTest());
         addTestCase("options fixed by the connection", \fixedOptionTest());
+        addTestCase("options fixed by an https connection", \httpsFixedOptionTest());
         addTestCase("tier 2 data provider read", \tier2ReadTest());
         addTestCase("tier 2 data provider write", \tier2WriteTest());
         addTestCase("tier 2 url poller", \tier2UrlPollerTest());
@@ -290,9 +332,9 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         assertNeq(conn_refused, plain, "the connection's https location, network-restricted caller");
         assertRegex("^PERMISSION-DENIED: .*HTTP client", plain,
             "the connection's https location, network-restricted caller: refused by the HTTP client");
-        assertEq(conn_refused, np.callFunction("read", "conn://web/x{proxy=http://localhost:1}"),
+        assertEq(conn_refused, np.callFunction("read", "conn://web/x{proxy=http://127.0.0.1:1}"),
             "a proxy that the caller adds");
-        assertEq(conn_refused, np.callFunction("lent", lr, "conn://web/x{proxy=http://localhost:1}"),
+        assertEq(conn_refused, np.callFunction("lent", lr, "conn://web/x{proxy=http://127.0.0.1:1}"),
             "lent, a proxy that the caller adds");
 
         # the URL that an application's file API returns is read with the caller's own restrictions
@@ -529,6 +571,8 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         assertEq("www.example.com/api/docs/file.txt", r.location);
         assertEq(True, r.opts.ssl_verify_cert);
         assertTrue(exists r.opts.timeout);
+        # the TLS verification is the connection's (qore#8893)
+        assertEq(("ssl_verify_cert",), r.fixed_opts);
         # options that are not set must not be forwarded as no-value keys
         assertFalse(r.opts.hasKey("proxy"));
 
@@ -861,7 +905,7 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
     boundHandlerTest() {
         # a bound handler is what a connection returns from getFileLocationHandler(); binding a client here
         # directly is the same thing without needing a server to authenticate against
-        HTTPClient hc({"url": "http://localhost:1"});
+        HTTPClient hc({"url": "http://127.0.0.1:1"});
         AbstractFileLocationHandler http_handler = FileLocationHandler::getHttpHandlerForClient(hc);
         assertTrue(http_handler.isBound(), "the handler reports that it is bound");
 
@@ -877,7 +921,7 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         assertTrue(unbound.getReadOptions().hasKey("ssl_verify_cert"), "an unbound handler builds its own client");
 
         load_module("RestClient");
-        object rc = create_object("RestClient", {"url": "http://localhost:1", "data": "json"}, True);
+        object rc = create_object("RestClient", {"url": "http://127.0.0.1:1", "data": "json"}, True);
         AbstractFileLocationHandler rest_handler = FileLocationHandler::getRestHandlerForClient(rc);
         assertTrue(rest_handler.isBound());
         assertEq(("encoding", "encoding_errors", "headers", "method"), sort(keys rest_handler.getReadOptions()));
@@ -886,7 +930,7 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         # an unbound rest:// location cannot write to an output stream, but a bound one can, since it has a
         # client to send the buffered data to
         assertThrows("STREAM-WRITE-ERROR", "do not support writing with an output stream",
-            \FileLocationHandler::getOutputStreamForLocation(), "rest://localhost:1/x");
+            \FileLocationHandler::getOutputStreamForLocation(), "rest://127.0.0.1:1/x");
 
         OutputStreamWrapper bound_os = rest_handler.getOutputStream("rest", "/x", {});
         assertTrue(bound_os instanceof OutputStreamWrapper, "a bound REST handler supports output streams");
@@ -1064,6 +1108,127 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         assertEq("LOCATION-ERROR", ex.err);
         assertRegex("option \"ssl_verify_cert\" was passed with string \"verify\", which is not a boolean value",
             ex.desc);
+    }
+
+    #! The options of a location cannot set another TLS verification than that of an https connection (qore#8893)
+    /** The connections go to a local HTTPS server with a self-signed certificate, so that a location that turned
+        off the verification of a connection that verifies the server would read the file
+    */
+    httpsFixedOptionTest() {
+        TlsFileServer files(FileContents);
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("files", files);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+        setenv("FLH_TEST_HTTPS_PORT", port.toString());
+        on_exit unsetenv("FLH_TEST_HTTPS_PORT");
+
+        # the spellings of another setting than the connection's, which is the default when it has none
+        hash<string, list<string>> refused = {
+            "https-verify": ("false", "0", "no"),
+            "https-noverify": ("true", "1", "yes"),
+            "https-default": ("true", "false"),
+        };
+        foreach hash<auto> i in (refused.pairIterator()) {
+            foreach string v in (i.value) {
+                string loc = sprintf("conn://%s/f.txt{ssl_verify_cert=%s}", i.key, v);
+                hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(), (loc,));
+                assertEq("LOCATION-ERROR", ex.err, loc + ": " + ex.desc);
+                assertEq(sprintf("location \"conn://%s/f.txt\": connection %y sets the \"ssl_verify_cert\" option of "
+                    "its locations; the location's \"ssl_verify_cert\" option cannot set another value; use a "
+                    "connection with that setting instead", i.key, i.key), ex.desc, loc);
+                # the connection's password is not given
+                assertEq(-1, get_exception_string(ex).find("webpass"), loc);
+            }
+        }
+
+        # options given as a hash: another value, also no value where the connection has one, is refused
+        foreach list<auto> c in (("https-verify", {"ssl_verify_cert": False}),
+                ("https-verify", {"ssl_verify_cert": NOTHING}),
+                ("https-noverify", {"ssl_verify_cert": True}),
+                ("https-noverify", {"ssl_verify_cert": NOTHING}),
+                ("https-default", {"ssl_verify_cert": False})) {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                (sprintf("conn://%s/f.txt", c[0]), c[1]));
+            assertEq("LOCATION-ERROR", ex.err, sprintf("%s %y: %s", c[0], c[1], ex.desc));
+            assertRegex(sprintf("^location \"conn://%s/f.txt\": connection \"%s\" sets the \"ssl_verify_cert\" "
+                "option of its locations", c[0], c[0]), ex.desc, sprintf("%s %y", c[0], c[1]));
+        }
+
+        # the write path
+        string fixed_err = "^location \"conn://https-verify/f.txt\": connection \"https-verify\" sets the "
+            "\"ssl_verify_cert\" option of its locations";
+        {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::writeFileToLocation(),
+                ("conn://https-verify/f.txt{ssl_verify_cert=false}", "data"));
+            assertEq("LOCATION-ERROR", ex.err, "write: " + ex.desc);
+            assertRegex(fixed_err, ex.desc, "write");
+        }
+
+        # pollers: the location is refused when the poller is created, before any I/O
+        {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourcePollerForLocation(),
+                ("conn://https-verify/f.txt{ssl_verify_cert=false}",));
+            assertEq("LOCATION-ERROR", ex.err, "resource poller: " + ex.desc);
+            assertRegex(fixed_err, ex.desc, "resource poller");
+            ex = getError(\FileLocationHandler::getIoPollerForLocation(),
+                ("conn://https-verify/f.txt{ssl_verify_cert=false}",));
+            assertEq("LOCATION-ERROR", ex.err, "I/O poller: " + ex.desc);
+            assertRegex(fixed_err, ex.desc, "I/O poller");
+        }
+
+        # no refused location reached the server
+        assertEq((), files.getRequests());
+
+        # the connection's own setting is accepted: a connection that verifies the server refuses its self-signed
+        # certificate, and one that does not reads the file
+        foreach string loc in ("conn://https-verify/f.txt{ssl_verify_cert=yes}", "conn://https-verify/f.txt") {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(), (loc,));
+            assertEq(-1, ex.desc.find("ssl_verify_cert"), loc + ": " + ex.err + ": " + ex.desc);
+            assertVerifyError(ex, loc);
+        }
+        foreach string loc in ("conn://https-noverify/f.txt{ssl_verify_cert=false}", "conn://https-noverify/f.txt") {
+            assertEq(FileContents, FileLocationHandler::getTextFileFromLocation(loc), loc);
+        }
+        assertVerifyError(getError(\FileLocationHandler::getResourceFromLocation(),
+            ("conn://https-verify/f.txt", {"ssl_verify_cert": True})), "hash True");
+        assertEq(binary(FileContents), FileLocationHandler::getResourceFromLocation("conn://https-noverify/f.txt",
+            {"ssl_verify_cert": False}).data, "hash False");
+
+        # no value where the connection has none is its own setting: the process-wide TLS verification mode applies
+        foreach list<auto> c in (("conn://https-default/f.txt", NOTHING),
+                ("conn://https-default/f.txt", {"ssl_verify_cert": NOTHING})) {
+            if (get_global_tls_verify_mode() == TlsVerifyMode::Strict) {
+                assertVerifyError(getError(\FileLocationHandler::getResourceFromLocation(), c), sprintf("%y", c));
+            } else {
+                assertEq(binary(FileContents), FileLocationHandler::getResourceFromLocation(c[0], c[1]).data,
+                    sprintf("%y", c));
+            }
+        }
+
+        # the accepted setting on the write path and in pollers
+        FileLocationHandler::writeFileToLocation("conn://https-noverify/f.txt{ssl_verify_cert=false}", "data");
+        assertEq(("data",), files.getWrites());
+        hash<FileResourceResult> r = runPoller(FileLocationHandler::getResourcePollerForLocation(
+            "conn://https-noverify/f.txt{ssl_verify_cert=false}"));
+        assertEq(binary(FileContents), r.data, "resource poller");
+        assertEq(binary(FileContents), runPoller(FileLocationHandler::getIoPollerForLocation(
+            "conn://https-noverify/f.txt{ssl_verify_cert=false}")), "I/O poller");
+        assertVerifyError(getError(sub (string loc) {
+            runPoller(FileLocationHandler::getResourcePollerForLocation(loc));
+        }, ("conn://https-verify/f.txt{ssl_verify_cert=true}",)), "verifying resource poller");
+    }
+
+    #! Asserts that the given exception is the refusal of the self-signed certificate of the test's HTTPS server
+    private assertVerifyError(hash<ExceptionInfo> ex, string label) {
+        assertEq("SOCKET-SSL-ERROR", ex.err, label + ": " + ex.desc);
+        assertRegex("certificate verify failed", ex.desc, label);
     }
 
     #! Runs the given call and returns the exception it raises

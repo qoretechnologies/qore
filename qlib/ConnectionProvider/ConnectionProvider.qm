@@ -499,7 +499,8 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
     - the \c ssl_verify_cert option of @ref ConnectionProvider::FtpConnection "FtpConnection" applies to its clients,
       its \c ftps file locations and its \c "ftppoller" data provider; it was ignored; neither a \c conn:// location
       option nor an \c "ftppoller" option can set another verification than the connection's, which the new
-      \c fixed_opts member of @ref ConnectionProvider::FileLocationRedirect "FileLocationRedirect" declares
+      \c fixed_opts member of @ref ConnectionProvider::FileLocationRedirect "FileLocationRedirect" declares, as
+      for the \c conn:// locations of @ref ConnectionProvider::HttpConnection "HttpConnection"
       (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
 
     @section connectionprovider_2_0_1 ConnectionProvider 2.0.1
@@ -941,9 +942,10 @@ public hashdecl FileLocationRedirect {
         without a value is accepted), as the default that applies without it is the connection's setting as well.
         The \c conn:// location handler raises \c LOCATION-ERROR for any other value.
 
-        @ref ConnectionProvider::FtpConnection "FtpConnection" fixes \c ssl_verify_cert in this way, so that a
-        location cannot turn off the TLS verification of the connection
-        (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
+        @ref ConnectionProvider::FtpConnection "FtpConnection" and @ref ConnectionProvider::HttpConnection
+        "HttpConnection" fix \c ssl_verify_cert in this way, so that a location cannot turn off the TLS verification
+        of the connection (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/8893">issue 8893</a>)
 
         @since ConnectionProvider 3.1
     */
