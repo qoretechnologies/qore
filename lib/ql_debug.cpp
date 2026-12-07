@@ -30414,11 +30414,12 @@ static QoreValue f_dbg_module_cleanup_wait_handles(const QoreListNode* params, R
 */
 static QoreValue f_dbg_foreign_thread_end_unregistered(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
-    const QoreStringNode* name = get_param_value(params, 0).get<const QoreStringNode>();
+    // the string can be an inline short string, which has no node (issue #7038)
+    QoreStringDataHelper name(get_param_value(params, 0));
     bool reserved = get_param_value(params, 1).getAsBool();
     bool reuse_ids = get_param_value(params, 2).getAsBool();
     bool watched;
-    int tid = qore_dbg_foreign_thread_end_unregistered(name->c_str(), reserved, reuse_ids, watched);
+    int tid = qore_dbg_foreign_thread_end_unregistered(name.c_str(), reserved, reuse_ids, watched);
     if (tid < 0) {
         return QoreValue();
     }
