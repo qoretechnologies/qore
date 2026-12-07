@@ -140,7 +140,7 @@ public const HttpReservedFieldNames = {
     @see @ref httputil_message_fields
 */
 public auto sub http_get_field(*hash<auto> msg, string name) {
-    if (msg.headers.typeCode() == NT_HASH) {
+    if (msg.headers instanceof hash) {
         return msg.headers{name};
     }
     return HttpReservedFieldNames{name} ? NOTHING : msg{name};
@@ -290,7 +290,7 @@ public list<string> sub http_split_list(*string value) {
     @see @ref httputil_message_fields
 */
 public hash<auto> sub http_get_fields(*hash<auto> msg) {
-    if (msg.headers.typeCode() == NT_HASH) {
+    if (msg.headers instanceof hash) {
         return msg.headers;
     }
     return msg ? msg - keys HttpReservedFieldNames : {};
