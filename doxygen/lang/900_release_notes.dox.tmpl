@@ -5871,6 +5871,10 @@
     - @ref Qore::parse_url() "parse_url()" took the text after the last \c ":" as the port of an IPv6 address in
       brackets and dropped the rest (as in a URL with several hosts); anything but a port after it is now an error
       (<a href="https://github.com/qoretechnologies/qore/issues/8673">issue 8673</a>)
+    - @ref Qore::Logger::LoggerPattern::setPattern() "LoggerPattern::setPattern()" and
+      @ref Qore::Logger::LoggerAppenderWithLayout::setLayout() "LoggerAppenderWithLayout::setLayout()" no longer free
+      a pattern or layout that an event being formatted in this or another thread still uses, which could crash
+      (<a href="https://github.com/qoretechnologies/qore/issues/8061">issue 8061</a>)
 
     @section qore_2_2_1 Qore 2.2.1
 
