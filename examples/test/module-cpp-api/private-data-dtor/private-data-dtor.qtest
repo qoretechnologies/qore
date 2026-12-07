@@ -84,6 +84,60 @@ class QCycle inherits PrivDtorProbe::Kept {
     }
 }
 
+# a Qore class whose destructor calls the method of the builtin subclass of the object
+class QCallBase {
+    destructor() {
+        try {
+            Log::events += "QCallBase destructor " + call_object_method(self, "name");
+        } catch (hash<ExceptionInfo> ex) {
+            Log::events += "QCallBase destructor " + ex.err;
+        }
+    }
+}
+
+# multiple inheritance with the Qore base class first: its destructor runs after the turn of the builtin class (the
+# private data of a class without the flag is released before it runs)
+class QMulti inherits QCallBase, PrivDtorProbe::Kept {
+}
+
+# multiple inheritance with the builtin class first: the destructor of the Qore base class runs before its turn
+class QMultiRev inherits PrivDtorProbe::Kept, QCallBase {
+}
+
+#! the handshake between the destructor of QThreadCall and the thread that calls its method while it runs
+class Handshake {
+    public {
+        #! the object whose method the other thread calls
+        static *object obj;
+        #! decremented by the destructor when it runs
+        static Counter in_dtor(1);
+        #! decremented by the other thread when it has called the method
+        static Counter called(1);
+        #! the result of the call made by the other thread while the destructor runs
+        static *string result;
+    }
+
+    static reset() {
+        Handshake::obj = NOTHING;
+        Handshake::in_dtor = new Counter(1);
+        Handshake::called = new Counter(1);
+        Handshake::result = NOTHING;
+    }
+}
+
+# a Qore base class whose destructor waits until another thread has called the method of the builtin subclass
+class QHandshake {
+    destructor() {
+        Handshake::in_dtor.dec();
+        Handshake::called.waitForZero();
+        Log::events += "QHandshake destructor " + Handshake::result;
+    }
+}
+
+# the destructor of the Qore base class runs after the turn of the builtin class
+class QThreadCall inherits QHandshake, PrivDtorProbe::Kept {
+}
+
 class PrivateDataDtorTest inherits QUnit::Test {
     constructor() : QUnit::Test("private data released after the destructors", "1.0") {
         addTestCase("a builtin class with the flag", \keptTest());
@@ -95,6 +149,10 @@ class PrivateDataDtorTest inherits QUnit::Test {
         addTestCase("delete in a destructor", \deleteInDestructorTest());
         addTestCase("negative: a constructor that fails", \ctorThrowTest());
         addTestCase("the collection of a cycle", \cycleTest());
+        addTestCase("multiple inheritance with a Qore base class", \multipleInheritanceTest());
+        addTestCase("a call from another thread while the destructors run", \threadTest());
+        addTestCase("a subclass in a child Program", \childProgramTest());
+        addTestCase("an object that outlives its Program", \outlivesProgramTest());
         set_return_value(main());
     }
 
@@ -187,6 +245,7 @@ class PrivateDataDtorTest inherits QUnit::Test {
     }
 
     ctorThrowTest() {
+        # the failed construction obliterates the object (qore_object_private::obliterateMembers())
         assertThrows("QCTORTHROW", sub () { QCtorThrow o(); });
         # no destructor runs for an object whose construction failed, and its private data is released
         assertEq((), Log::take());
@@ -202,6 +261,103 @@ class PrivateDataDtorTest inherits QUnit::Test {
             assertEq(4, PrivDtorProbe::DtorBase::live());
         }
         assertEq(("DtorBase destructor: Kept", "DtorBase destructor: Kept"), Log::take());
+        assertEq(0, PrivDtorProbe::DtorBase::live());
+    }
+
+    multipleInheritanceTest() {
+        # the destructor of the Qore base class calls the method of the builtin class after its turn has come
+        QMulti m();
+        delete m;
+        assertEq(("QCallBase destructor Kept", "DtorBase destructor: Kept"), Log::take());
+        assertEq(0, PrivDtorProbe::DtorBase::live());
+
+        # the destructor of the Qore base class runs before the turn of the builtin class
+        QMultiRev r();
+        delete r;
+        assertEq(("QCallBase destructor Kept", "DtorBase destructor: Kept"), Log::take());
+        assertEq(0, PrivDtorProbe::DtorBase::live());
+    }
+
+    threadTest() {
+        Handshake::reset();
+        QThreadCall o();
+        Handshake::obj = o;
+        Counter deleted(1);
+        Counter done(1);
+        *string after;
+        # the other thread ends also if an assertion fails
+        on_exit {
+            if (deleted.getCount()) {
+                deleted.dec();
+            }
+            done.waitForZero();
+            Handshake::reset();
+        }
+        background sub () {
+            on_exit done.dec();
+            Handshake::in_dtor.waitForZero();
+            # the destructors are running in the other thread, after the turn of the builtin class
+            try {
+                Handshake::result = Handshake::obj.name();
+            } catch (hash<ExceptionInfo> ex) {
+                Handshake::result = ex.err;
+            }
+            Handshake::called.dec();
+            deleted.waitForZero();
+            # the object has been deleted
+            try {
+                after = Handshake::obj.name();
+            } catch (hash<ExceptionInfo> ex) {
+                after = ex.err;
+            }
+        }();
+        delete o;
+        assertEq(("QHandshake destructor Kept", "DtorBase destructor: Kept"), Log::take());
+        # the private data has been released, although the other thread still refers to the object
+        assertEq(0, PrivDtorProbe::DtorBase::live());
+        deleted.dec();
+        done.waitForZero();
+        assertEq("OBJECT-ALREADY-DELETED", after);
+    }
+
+    childProgramTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("privdtorprobe");
+        p.parse("list<string> events = ();
+class C inherits PrivDtorProbe::Kept {
+    destructor() {
+        events += \"C destructor \" + name();
+    }
+}
+list<string> sub t() {
+    C c();
+    delete c;
+    PrivDtorProbe::Kept k();
+    remove k;
+    return events + PrivDtorProbe::DtorBase::takeLog();
+}", "child");
+        assertEq(("C destructor Kept", "DtorBase destructor: Kept", "DtorBase destructor: Kept"), p.callFunction("t"));
+        assertEq(0, PrivDtorProbe::DtorBase::live());
+    }
+
+    outlivesProgramTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("privdtorprobe");
+        p.parse("class C inherits PrivDtorProbe::Kept {
+    destructor() {
+        name();
+    }
+}
+PrivDtorProbe::Kept sub mk() {
+    return new C();
+}", "child");
+        object o = p.callFunction("mk");
+        assertEq("Kept", o.name());
+        assertEq(2, PrivDtorProbe::DtorBase::live());
+        delete p;
+        # the destructors cannot run code of the deleted Program, but the private data is released
+        assertThrows("PROGRAM-ERROR", sub () { delete o; });
+        assertEq(("DtorBase destructor: PROGRAM-ERROR",), Log::take());
         assertEq(0, PrivDtorProbe::DtorBase::live());
     }
 }

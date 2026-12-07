@@ -750,6 +750,15 @@ public:
           setDestructor() is called after this method
         - call it when the class is created, before it is used, as for the other properties of a class
         - copies of the class (in other Programs) keep the flag
+        - the private data is released after the destructors, outside the scope that the destructors run in: the
+          object's sandbox context (its sandbox provenance) and the deferral of thread cancellation for trusted
+          destructors do not apply to its release, which happens in the same setting as the release of the object's
+          member values; a module whose release of the private data could run code that is checked against the
+          sandbox or could reach a thread cancellation point must not rely on that scope
+        - the private data of the class now outlives the private data of its base classes, which their own
+          destructors (or default destructors) release when their turn comes (a base class with this flag too has its
+          private data released with it, in no defined order); the release of the class's private data must
+          therefore not use the private data of its base classes
 
         @see the feature macro \c _QORE_HAS_RELEASE_PRIVATE_DATA_AFTER_DESTRUCTORS
 
