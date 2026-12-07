@@ -215,9 +215,10 @@ QoreObject* qore_create_host_attestation_object(const QoreListNode* also_trusted
     const qore_program_id_t owner_id = allowed[0];
     // its owner may create more from now on, also if the rest of this creation fails, so that a creation that fails
     // after the flag is set does not leave the process without a creator that is attested.  The owner is published
-    // before the flag: code that sees the flag sees the owner of the index whose creation set it.  Only the first
-    // creation sets the flag, so a reader can see the owner of a later index as 0, or a count that does not include
-    // it yet, until the store becomes visible; both make qore_attestation_creator_attested() refuse (fail closed)
+    // before the flag: code that sees the flag sees the owner of the index whose creation set it.  A creation that
+    // finds the flag set does not store it again, so a reader can see the owner of its index as 0, or a count that
+    // does not include it yet, until the store becomes visible; both make qore_attestation_creator_attested() refuse
+    // (fail closed)
     qore_host_attestation_owner[index].store(owner_id, std::memory_order_release);
     if (!qore_host_attestation_used.load(std::memory_order_relaxed)) {
         qore_host_attestation_used.store(true, std::memory_order_release);
