@@ -3687,8 +3687,8 @@
 
     - PostgreSQL trigger descriptions named the table without its schema in the <tt>ON</tt> clause even when outside
       <tt>search_path</tt>; descriptions now qualify off-path tables, <tt>PgsqlTrigger::getCreateSql()</tt> uses its
-      table argument, and alignment compares <tt>ON</tt> targets schema-aware (see
-      @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19") (<a href="https://github.com/qoretechnologies/qore/issues/8825">issue 8825</a>)
+      table argument, and alignment compares triggers with both <tt>ON</tt> targets normalized to the aligned table
+      (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19") (<a href="https://github.com/qoretechnologies/qore/issues/8825">issue 8825</a>)
 
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was

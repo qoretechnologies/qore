@@ -271,8 +271,9 @@ $function$
     connection's <tt>search_path</tt> (<tt>pg_catalog.pg_table_is_visible()</tt>) and leave visible tables unqualified
     so descriptions taken on the <tt>search_path</tt> remain schema-neutral for cross-schema alignment;
     @ref PgsqlSqlUtilBase::PgsqlTrigger::getCreateSql() "PgsqlTrigger::getCreateSql()" uses the \a table_name argument
-    as the <tt>ON</tt> target, and alignment compares <tt>ON</tt> targets schema-aware so both unqualified and
-    schema-qualified templates align without SQL (<a href="https://github.com/qoretechnologies/qore/issues/8825">issue 8825</a>).
+    as the <tt>ON</tt> target, and alignment compares triggers with both <tt>ON</tt> targets normalized to the aligned
+    table so any template that would create the identical trigger aligns without SQL
+    (<a href="https://github.com/qoretechnologies/qore/issues/8825">issue 8825</a>).
 
     See @subpage pgsql_relnotes "Release Notes" for the changes in each version.
 */
@@ -315,7 +316,8 @@ $function$
       schema from the <tt>ON</tt> clause so recreating the trigger failed or targeted the wrong table; descriptions now
       qualify the <tt>ON</tt> target when <tt>pg_table_is_visible()</tt> is false (keeping visible tables unqualified
       for cross-schema template reuse), @ref PgsqlSqlUtilBase::PgsqlTrigger::getCreateSql() "PgsqlTrigger::getCreateSql()"
-      uses its \a table_name argument, and alignment compares <tt>ON</tt> targets schema-aware
+      uses its \a table_name argument, and alignment compares triggers with both <tt>ON</tt> targets normalized to the
+      aligned table so off-path descriptions reused across schemas converge without repeated drop/create
       (<a href="https://github.com/qoretechnologies/qore/issues/8825">issue 8825</a>)
     - fixed multi-byte UTF-8 character offset handling when parsing PostgreSQL trigger sources
       (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
@@ -1412,29 +1414,8 @@ bool sub pgsql_when_expression_error(string sqlstate) {
     };
 }
 
-# canonicalizes the ON <target> table identifier in a trigger source to sql_full_name when it names this table
-# (either unqualified or qualified with this table's own schema), leaving other tables/schemas untouched (qore#8825)
-string sub pgsql_qualify_trigger_on_target(string src, string table_schema, string table_name, string sql_full_name) {
-    *hash<auto> found = pgsql_find_trigger_on_target(src);
-    if (!found) {
-        return src;
-    }
-    string norm_table = found.raw_table =~ /^"/ ? pgsql_unquote_identifier(found.raw_table) : found.raw_table.lwr();
-    if (norm_table != table_name) {
-        return src;
-    }
-    if (exists found.raw_schema) {
-        string norm_schema = found.raw_schema =~ /^"/
-            ? pgsql_unquote_identifier(found.raw_schema)
-            : found.raw_schema.lwr();
-        if (norm_schema != table_schema) {
-            return src;
-        }
-    }
-    return src.substr(0, found.start) + sql_full_name + src.substr(found.end);
-}
-
-# replaces the ON <target> table identifier in a trigger source with table_name (qore#8825)
+# replaces the ON <target> table identifier in a trigger source with table_name (qore#8825);
+# note: requires whitespace between ON and the target identifier (e.g. `on"t"` without whitespace is left unchanged)
 string sub pgsql_replace_trigger_on_target(string src, string table_name) {
     *hash<auto> found = pgsql_find_trigger_on_target(src);
     if (!found) {
@@ -6958,13 +6939,15 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         spurious drop/create)
     */
     private bool triggersEqualImpl(AbstractTrigger template_trig, AbstractTrigger db_trig) {
-        string norm_rel = pgsql_is_quoted_identifier(name) ? getRelationName() : getRelationName().lwr();
+        # Normalize both ON targets to the table being aligned, matching PgsqlTrigger::getCreateSql() (qore#8825):
+        # a template that would create the identical trigger on this table compares equal, while any difference in
+        # body, events, timing, WHEN, function, arguments, or REFERENCING still compares unequal.
         string fq = getSqlName();
-        string qtsrc = pgsql_qualify_trigger_on_target(template_trig.src, schema, norm_rel, fq);
+        string qtsrc = pgsql_replace_trigger_on_target(template_trig.src, fq);
         AbstractTrigger qtemplate = (qtsrc == template_trig.src)
             ? template_trig
             : new PgsqlTrigger(template_trig.name, qtsrc);
-        string qdsrc = pgsql_qualify_trigger_on_target(db_trig.src, schema, norm_rel, fq);
+        string qdsrc = pgsql_replace_trigger_on_target(db_trig.src, fq);
         AbstractTrigger qdb = (qdsrc == db_trig.src)
             ? db_trig
             : new PgsqlTrigger(db_trig.name, qdsrc);

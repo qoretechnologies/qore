@@ -723,16 +723,17 @@ class PgsqlSearchPathTest inherits QUnit::Test {
         assertEq((), (new PgsqlTable(ds, decoy_schema + ".sp_off_t")).getAlignSql(unqual_tmpl) ?? (),
             "unqualified template with comments and quoted \"on\" column aligns with no SQL");
 
-        PgsqlTable wrong_tmpl(ds, decoy_schema + ".sp_off_t");
-        wrong_tmpl.setupTable(base_desc + {
+        # Template naming a different schema's ON target aligns with 0 SQL (matches getCreateSql() target; qore#8825)
+        PgsqlTable other_schema_tmpl(ds, decoy_schema + ".sp_off_t");
+        other_schema_tmpl.setupTable(base_desc + {
             "triggers": {
                 "sp_off_trg": sprintf("before insert on %s.sp_off_t for each row execute function %s.sp_off_tf()",
                     run_schema, decoy_schema),
                 "sp_off_oncol": exp_oncol,
             },
         });
-        list<auto> wrong_sql = (new PgsqlTable(ds, decoy_schema + ".sp_off_t")).getAlignSql(wrong_tmpl) ?? ();
-        assertTrue(wrong_sql.size() > 0, "template naming a different schema does not compare equal");
+        assertEq((), (new PgsqlTable(ds, decoy_schema + ".sp_off_t")).getAlignSql(other_schema_tmpl) ?? (),
+            "template naming another schema's ON target aligns with no SQL when trigger definition is identical");
 
         # 2. Reviewer R3: table visible on search_path (run_schema) is described unqualified, so its description
         #    reused as a template for an identical table in another schema (decoy_schema) aligns with 0 SQL
@@ -757,6 +758,65 @@ class PgsqlSearchPathTest inherits QUnit::Test {
         });
         assertEq((), (new PgsqlTable(ds, decoy_schema + ".sp_r3_t")).getAlignSql(r3_tmpl) ?? (),
             "R3: trigger described from visible schema A aligns identical table in schema B with no SQL");
+
+        # 2b. S1 (qore#8825 fu2): trigger described while schema A (decoy_schema) is OFF search_path
+        #     (so its ON target is qualified as decoy_schema.sp_r3_t), reused as template for an identical
+        #     table in schema B (run_schema), aligns with 0 SQL (no endless re-alignment); a real difference
+        #     in timing/body/events/WHEN/function still produces drop+create SQL
+        PgsqlTable off_r3_tbl(ds, decoy_schema + ".sp_r3_t");
+        string off_r3_src = off_r3_tbl.getTriggers().sp_r3_trg.src;
+        assertEq(sprintf("before insert on %s.sp_r3_t for each row execute function %s.sp_off_tf()",
+            decoy_schema, decoy_schema), off_r3_src,
+            "S1 precondition: off-path table trigger is described with schema-qualified ON target");
+
+        PgsqlTable r3b_tmpl(ds, run_schema + ".sp_r3_t");
+        r3b_tmpl.setupTable({
+            "columns": {"id": {"native_type": "integer", "notnull": True}},
+            "primary_key": {"name": "sp_r3_t_pkey", "columns": ("id",)},
+            "functions": {decoy_schema + ".sp_off_tf()": described_tf},
+            "triggers": {"sp_r3_trg": off_r3_src},
+        });
+        assertEq((), (new PgsqlTable(ds, run_schema + ".sp_r3_t")).getAlignSql(r3b_tmpl) ?? (),
+            "S1: off-path description reused as template for another schema's identical table aligns with no SQL");
+
+        PgsqlTable r3b_diff_tmpl(ds, run_schema + ".sp_r3_t");
+        r3b_diff_tmpl.setupTable({
+            "columns": {"id": {"native_type": "integer", "notnull": True}},
+            "primary_key": {"name": "sp_r3_t_pkey", "columns": ("id",)},
+            "functions": {decoy_schema + ".sp_off_tf()": described_tf},
+            "triggers": {
+                "sp_r3_trg": sprintf("after insert on %s.sp_r3_t for each row execute function %s.sp_off_tf()",
+                    decoy_schema, decoy_schema),
+            },
+        });
+        list<auto> r3b_diff_sql = (new PgsqlTable(ds, run_schema + ".sp_r3_t")).getAlignSql(r3b_diff_tmpl) ?? ();
+        assertTrue(r3b_diff_sql.size() > 0,
+            "S1 negative: real trigger timing difference still produces alignment SQL");
+
+        # 2c. S2 (qore#8825 fu2): visibility through the SECOND schema on search_path (not current_schema())
+        #     is still visible (unqualified ON target); a table shadowed by an earlier schema is qualified
+        string orig_sp = ds.selectRow("show search_path").search_path;
+        {
+            ds.execRaw(sprintf("set search_path to %s, %s", quote(run_schema), quote(decoy_schema)));
+            on_exit {
+                ds.execRaw("set search_path to " + orig_sp);
+            }
+            ds.execRaw(sprintf("create table %s.sp_vis2_t (id int primary key)", decoy_schema));
+            ds.execRaw(sprintf("create trigger sp_vis2_trg before insert on %s.sp_vis2_t for each row "
+                "execute function %s.sp_off_tf()", decoy_schema, decoy_schema));
+            assertEq(run_schema, ds.selectRow("select current_schema() as s").s,
+                "S2 precondition: current_schema() is the first schema, not decoy_schema");
+            PgsqlTable vis2_tbl(ds, decoy_schema + ".sp_vis2_t");
+            assertEq("before insert on sp_vis2_t for each row execute function sp_off_tf()",
+                vis2_tbl.getTriggers().sp_vis2_trg.src,
+                "S2: table visible in 2nd search_path schema (not current_schema()) has unqualified ON target");
+
+            # Shadowed table: run_schema.sp_r3_t shadows decoy_schema.sp_r3_t on search_path (run_schema, decoy_schema)
+            PgsqlTable shadow_tbl(ds, decoy_schema + ".sp_r3_t");
+            assertEq(sprintf("before insert on %s.sp_r3_t for each row execute function sp_off_tf()", decoy_schema),
+                shadow_tbl.getTriggers().sp_r3_trg.src,
+                "S2: table in 2nd search_path schema shadowed by 1st schema has schema-qualified ON target");
+        }
 
         # 3. Quoted schema & quoted table name (spaces + mixed case) NOT on search_path
         string q_schema = quote(other_schema);
@@ -794,14 +854,26 @@ class PgsqlSearchPathTest inherits QUnit::Test {
         assertEq((), (new PgsqlTable(ds, q_table)).getAlignSql(q_unqual_tmpl) ?? (),
             "quoted table unqualified template aligns with no SQL");
 
-        PgsqlTable q_badcase_tmpl(ds, q_table);
-        q_badcase_tmpl.setupTable(q_base + {
+        # Different-case quoted ON target aligns with 0 SQL because getCreateSql() targets the aligned table;
+        # a real difference in trigger events/timing still produces alignment SQL
+        PgsqlTable q_other_target_tmpl(ds, q_table);
+        q_other_target_tmpl.setupTable(q_base + {
             "triggers": {
                 "sp_q_trg": sprintf("before insert on \"my off tbl\" for each row execute function %s.sp_off_tf()",
                     decoy_schema),
             },
         });
-        assertTrue(((new PgsqlTable(ds, q_table)).getAlignSql(q_badcase_tmpl) ?? ()).size() > 0,
-            "wrong-case quoted table name does not compare equal");
+        assertEq((), (new PgsqlTable(ds, q_table)).getAlignSql(q_other_target_tmpl) ?? (),
+            "different-case quoted ON target aligns with no SQL when trigger definition is identical");
+
+        PgsqlTable q_diff_event_tmpl(ds, q_table);
+        q_diff_event_tmpl.setupTable(q_base + {
+            "triggers": {
+                "sp_q_trg": sprintf("before update on \"My Off Tbl\" for each row execute function %s.sp_off_tf()",
+                    decoy_schema),
+            },
+        });
+        assertTrue(((new PgsqlTable(ds, q_table)).getAlignSql(q_diff_event_tmpl) ?? ()).size() > 0,
+            "real trigger event difference still produces alignment SQL");
     }
 }
