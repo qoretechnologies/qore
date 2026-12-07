@@ -2162,6 +2162,9 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
                 # "request_timeout"), as for the other LLM clients
                 opts.timeout = getConfig().timeout_ms;
                 opts.connect_timeout = getConfig().connect_timeout_ms;
+                if (getConfig().protocol.val()) {
+                    opts.protocol = getConfig().protocol;
+                }
                 rest_client = new BedrockRestClientIo(opts);
             }
         }

@@ -1342,7 +1342,9 @@ public class AbstractLlmProvider {
     */
     private *hash<auto> getOtherOriginTlsOptions(*hash<auto> legacy) {
         *hash<auto> tls = getClientTlsOptions(legacy);
-        hash<auto> rv = map {$1: tls{$1}}, ("ssl_trust_store", "ssl_ca_file", "ssl_ca_path"), exists tls{$1};
+        # the result has values of different types (a trust store, strings and a bool)
+        hash<auto!> rv = {};
+        rv += map {$1: tls{$1}}, ("ssl_trust_store", "ssl_ca_file", "ssl_ca_path"), exists tls{$1};
         if (tls.ssl_verify_cert === True
                 || (exists tls.ssl_verify_mode && tls.ssl_verify_mode.toInt() != SSL_VERIFY_NONE)) {
             rv.ssl_verify_cert = True;

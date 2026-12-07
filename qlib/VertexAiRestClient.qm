@@ -731,6 +731,9 @@ hash<ChatResponse> r = provider.chat(
         if (getConfig().timeout_ms) {
             opts.timeout = getConfig().timeout_ms;
         }
+        if (getConfig().protocol.val()) {
+            opts.protocol = getConfig().protocol;
+        }
         # the TLS options of LlmBackendConfig::tls_options, or else those of provider_options; the server's TLS
         # certificate and host name are verified unless they opt out
         opts += getClientTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions});
@@ -859,9 +862,16 @@ public class VertexAiEmbedder inherits QoreRagUtils::AbstractEmbedder {
             push instances, {"content": t};
         }
         hash<auto> body = {"instances": instances};
-        # the token endpoint is verified with the trust options of the embedder's options, if any
-        string token = GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING,
-            config.options{RestClient::ServiceTlsTrustOptions});
+        # the token endpoint, another server, takes the trust options of the embedder's options and a setting that
+        # turns verification on, never an opt-out or the pinned certificate (qore#8723, qore#8724)
+        # the caller's options may be narrowed (ex: hash<string, string>), and a bool value is added
+        hash<auto!> trust = {};
+        trust += config.options{RestClient::ServiceTlsTrustOptions};
+        if (config.options.ssl_verify_cert === True || (exists config.options.ssl_verify_mode
+                && config.options.ssl_verify_mode.toInt() != SSL_VERIFY_NONE)) {
+            trust.ssl_verify_cert = True;
+        }
+        string token = GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING, trust);
         string path = sprintf(
             "/v1/projects/%s/locations/%s/publishers/google/models/%s:predict",
             encode_url(project_id, True),

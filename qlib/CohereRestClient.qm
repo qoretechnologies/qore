@@ -642,6 +642,9 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                 if (config_h.url.val()) {
                     opts.url = config_h.url;
                 }
+                if (config_h.protocol.val()) {
+                    opts.protocol = config_h.protocol;
+                }
                 # the TLS options of LlmBackendConfig::tls_options; the server's TLS certificate and host name are
                 # verified unless they opt out
                 opts += getClientTlsOptions();
