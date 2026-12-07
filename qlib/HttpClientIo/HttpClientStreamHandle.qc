@@ -701,8 +701,19 @@ public class HttpClientStreamHandle {
         so that another request cannot take the stream before the submission has ended (qore#7309).  A stream
         cancelled during such a submission stays cancelled, and its reservation is released here, as @ref cancel() left
         it to the submitting thread.
+
+        This is the cleanup of the submission: it runs with a pending cancellation of the thread deferred, as a
+        submission that a cancellation ends (in its wait for the connection, qore#8883) must leave the stream usable
     */
     private endSubmission() {
+        defer_thread_cancel(\endSubmissionIntern());
+    }
+
+    #! Ends a submission started on this stream, see endSubmission()
+    /** Not visible to subclasses: defer_thread_cancel() calls it, and an override in a subclass in a restricted
+        Program could not be called there
+    */
+    private:internal endSubmissionIntern() {
         bool release;
         {
             AutoLock al(lock);
@@ -989,6 +1000,11 @@ public class HttpClientStreamHandle {
         @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE the response body exceeds the maximum response body size, as
         received or as decoded
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
+        request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
+        become ready; the wait is a cancellation point, and the stream keeps its reservation and can be used again
+        @throw PROGRAM-INTERRUPTED the program was interrupted while it waited for its connection to become ready, with
+        the same result for the stream
 
         @note Other requests can wait for the same connection while it connects (see
         @ref HttpClientConnectionManager::acquireStream()), each with its own timeout: a request whose time runs out
@@ -1140,6 +1156,11 @@ public class HttpClientStreamHandle {
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
         @throw HTTPCLIENT-TIMEOUT if the connection establishment times out
+        @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
+        request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
+        become ready; the wait is a cancellation point, and the stream keeps its reservation and can be used again
+        @throw PROGRAM-INTERRUPTED the program was interrupted while it waited for its connection to become ready, with
+        the same result for the stream
 
         @note The caller must keep the returned Future alive (or call \c get())
         to receive the response. The stream handle is kept alive internally
@@ -1153,6 +1174,11 @@ public class HttpClientStreamHandle {
     #! Submits an async request and returns a Future for the response
     /** @return hash with "stream_id" (int) and "future" (Future)
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
+        request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
+        become ready; the wait is a cancellation point, and the stream keeps its reservation and can be used again
+        @throw PROGRAM-INTERRUPTED the program was interrupted while it waited for its connection to become ready, with
+        the same result for the stream
     */
     hash<auto> submitAsync(string method, string path, *hash<auto> headers, *data body) {
         conn.checkRequestBody(method, headers, body);
@@ -1355,6 +1381,11 @@ public class HttpClientStreamHandle {
         @throw HTTPCLIENT-CANCELLED if the stream was cancelled during connection setup
         @throw QUIC-DATAGRAM-NOT-SUPPORTED if the protocol does not support datagrams
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
+        request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
+        become ready; the wait is a cancellation point, and the stream keeps its reservation and can be used again
+        @throw PROGRAM-INTERRUPTED the program was interrupted while it waited for its connection to become ready, with
+        the same result for the stream
     */
     hash<auto> submitAsyncWithDatagram(string method, string path, *hash<auto> headers, *data body,
             binary datagram) {
@@ -1821,7 +1852,11 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         @throw HTTPCLIENT-TIMEOUT if connection establishment times out
         @throw HTTPCLIENT-NOT-READY if \c notifier is provided and the connection is not ready for
         request submission
-
+        @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
+        request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
+        become ready; the wait is a cancellation point, and the stream is not started and can be used again
+        @throw PROGRAM-INTERRUPTED the program was interrupted while it waited for its connection to become ready, with
+        the same result for the stream
 
         @see readData(), sendData(), writesDone()
     */
@@ -2118,7 +2153,11 @@ while (exists (auto item = q.get())) {
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
         @throw HTTPCLIENT-TIMEOUT if connection establishment times out
-
+        @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
+        request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
+        become ready; the wait is a cancellation point, and the stream is not started and can be used again
+        @throw PROGRAM-INTERRUPTED the program was interrupted while it waited for its connection to become ready, with
+        the same result for the stream
     */
     Queue startSseStreaming(string method, string path, *hash<auto> headers, *data body,
             *EventNotifier notifier) {

@@ -69,6 +69,7 @@
 #include "qore/intern/QC_Http2PollOperationBase.h"
 #include "qore/intern/QC_Http1ClientPollOperationBase.h"
 #include "qore/intern/QuicSession.h"
+#include "qore/intern/QuicSessionTicketCache.h"
 #include "qore/intern/SocketSyncPoll.h"
 #include "qore/intern/QoreDatagramDispatcher.h"
 #include "qore/intern/QoreTimeZoneManager.h"
@@ -2003,6 +2004,38 @@ static QoreValue f_dbg_type_wait_entries(const QoreListNode* params, RuntimeConf
 #endif
 }
 
+//! Arms (\a arm True: returns 0) or disarms (returns the number counted meanwhile) the count of the entries into Qore
+//! code in a quiescent wait or while retired declarations are freed, which are then counted instead of asserted
+//! (qore#8758); returns -1 in a release build, which checks nothing
+static QoreValue f_dbg_quiescent_wait_misuse(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return qore_dbg_quiescent_wait_misuse(get_param_value(params, 0).getAsBool());
+#else
+    return -1;
+#endif
+}
+
+//! Arms (\a arm True) or disarms the setting of \c errno by every free of retired declarations, as a failing system
+//! call in the free would, so that a test can check that the callers that must keep \c errno do (qore#8758); returns
+//! the previous setting (0 or 1), -1 in a release build
+static QoreValue f_dbg_type_retirement_clobber_errno(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    return static_cast<int64>(qore_dbg_type_retirement_clobber_errno(get_param_value(params, 0).getAsBool()));
+#else
+    return -1;
+#endif
+}
+
+//! Returns the number of quiescent waits that the calling thread is in (qore#8758); -1 in a release build
+static QoreValue f_dbg_quiescent_wait_depth(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return static_cast<int64>(qore_quiescent_wait_depth());
+#else
+    return -1;
+#endif
+}
+
 //! Returns the number of frames of the calling thread that hold a type read through a derived type (issue #6419)
 static QoreValue f_dbg_type_unsafe_frames(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return static_cast<int64>(qore_type_unsafe_frames());
@@ -3320,6 +3353,80 @@ static void ut_qorefile_open_sandbox_policy(UnitTestCounters& c) {
     rmdir(inside_dir);
     rmdir(outside_dir);
 }
+
+#ifndef _Q_WINDOWS
+//! true if the descriptor is close-on-exec
+static bool ut_fd_is_cloexec(int fd) {
+    int flags = fcntl(fd, F_GETFD);
+    return flags != -1 && (flags & FD_CLOEXEC);
+}
+
+// the files that the library opens for itself (sources, hosts files, AOT labels, the QORE_SCAN_STATS file) are opened
+// through qore_open_internal(): close-on-exec and never on a standard descriptor number (qore#8540, qore#8732)
+static void ut_internal_open_cloexec(UnitTestCounters& c) {
+    char dir_template[] = "/tmp/qore-ut-internal-open-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    UT_ASSERT(c, dir, "the test directory is created");
+    if (!dir) {
+        return;
+    }
+    std::string dir_str(dir);
+    std::string path = dir_str + "/file.txt";
+    // the directory and its file are removed however the test ends
+    struct Cleanup {
+        const std::string& dir;
+        const std::string& path;
+        ~Cleanup() {
+            unlink(path.c_str());
+            rmdir(dir.c_str());
+        }
+    };
+    Cleanup cleanup{dir_str, path};
+
+    int fd = qore_open_internal(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    UT_ASSERT(c, fd > 2, "qore_open_internal() creates the file above the standard descriptors");
+    if (fd >= 0) {
+        UT_ASSERT(c, ut_fd_is_cloexec(fd), "qore_open_internal() creates the file close-on-exec");
+        UT_ASSERT_EQ(c, 5, (int)write(fd, "8732\n", 5), "the file is written");
+        close(fd);
+    }
+
+    fd = qore_open_internal(path.c_str(), O_RDONLY);
+    UT_ASSERT(c, fd > 2, "qore_open_internal() opens the file above the standard descriptors");
+    if (fd >= 0) {
+        UT_ASSERT(c, ut_fd_is_cloexec(fd), "qore_open_internal() opens the file close-on-exec");
+        close(fd);
+    }
+
+    {
+        std::unique_ptr<FILE, int (*)(FILE*)> f(qore_fopen_internal(path.c_str(), "r"), fclose);
+        UT_ASSERT(c, (bool)f, "qore_fopen_internal() opens the file");
+        if (f) {
+            UT_ASSERT(c, fileno(f.get()) > 2, "qore_fopen_internal() opens it above the standard descriptors");
+            UT_ASSERT(c, ut_fd_is_cloexec(fileno(f.get())), "qore_fopen_internal() opens the file close-on-exec");
+        }
+    }
+    {
+        std::unique_ptr<DIR, int (*)(DIR*)> d(qore_opendir_internal(dir_str.c_str()), closedir);
+        UT_ASSERT(c, (bool)d, "qore_opendir_internal() opens the directory");
+        if (d) {
+            UT_ASSERT(c, dirfd(d.get()) > 2, "qore_opendir_internal() opens it above the standard descriptors");
+            UT_ASSERT(c, ut_fd_is_cloexec(dirfd(d.get())), "qore_opendir_internal() opens it close-on-exec");
+        }
+    }
+
+    std::string contents;
+    UT_ASSERT(c, qore_read_file_internal(path.c_str(), contents), "qore_read_file_internal() reads the file");
+    UT_ASSERT(c, contents == "8732\n", "qore_read_file_internal() reads the whole file");
+
+    errno = 0;
+    std::string missing = dir_str + "/missing";
+    int missing_fd = qore_open_internal(missing.c_str(), O_RDONLY);
+    int missing_errno = errno;
+    UT_ASSERT_EQ(c, -1, missing_fd, "qore_open_internal() fails for a missing file");
+    UT_ASSERT_EQ(c, ENOENT, missing_errno, "qore_open_internal() sets errno");
+}
+#endif
 
 #ifndef _Q_WINDOWS
 // the sandbox filesystem policy is checked for the file actually opened, which can differ from the one that the name
@@ -30613,6 +30720,17 @@ static QoreValue f_dbg_quic_query_abort_values(const QoreListNode* params, Runti
     return qore_socket_object_private(sock).dbgQuicQueryAbortValues(xsink);
 }
 
+/** The keys of the QUIC session tickets cached by the clients of the process (qore#8723).  DEBUG builds only.
+*/
+static QoreValue f_dbg_quic_ticket_cache_keys(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    std::vector<std::string> keys = QuicSessionTicketCache::instance().keys();
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), xsink);
+    for (const std::string& key : keys) {
+        rv->push(new QoreStringNode(key), xsink);
+    }
+    return rv.release();
+}
+
 namespace {
 //! the number of RST_STREAM submissions of ended HTTP/2 response bodies that fail, set by dbg_h2_fail_rst_submits()
 std::atomic<int64_t> dbg_h2_rst_submit_failures{0};
@@ -30829,6 +30947,32 @@ static QoreValue f_dbg_module_cleanup_wait_handles(const QoreListNode* params, R
     QoreStringDataHelper where(get_param_value(params, 2));
     return qore_dbg_module_cleanup_wait_handles(count < 0 ? 0 : static_cast<size_t>(count),
         where ? where.c_str() : nullptr, get_param_value(params, 1).getAsBigInt());
+}
+
+//! Debug-only: starts a foreign thread that registers, sets its name and ends without deregistering (qore#8714)
+/** @return NOTHING if the thread could not be started or could not register, otherwise a hash: \c tid (the TID of
+    the thread, whose entry stays active) and \c watched (true if the end of the thread was watched while it ran)
+*/
+static QoreValue f_dbg_foreign_thread_end_unregistered(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    // the string can be an inline short string, which has no node (issue #7038)
+    QoreStringDataHelper name(get_param_value(params, 0));
+    bool reserved = get_param_value(params, 1).getAsBool();
+    bool reuse_ids = get_param_value(params, 2).getAsBool();
+    bool watched;
+    int tid = qore_dbg_foreign_thread_end_unregistered(name.c_str(), reserved, reuse_ids, watched);
+    if (tid < 0) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("tid", tid, xsink);
+    h->setKeyValue("watched", watched, xsink);
+    return h.release();
+}
+
+//! Debug-only: true if the thread with the given TID is active and its end is watched (qore#8714)
+static QoreValue f_dbg_thread_end_watched(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_thread_end_watched(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
 }
 
 //! Debug-only: reads the name of a thread; while the descriptor of the read of another thread's name is open, runs a
@@ -39755,6 +39899,7 @@ static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfi
     ut_qorefile_open_sandbox_policy(c);
 #ifndef _Q_WINDOWS
     ut_opened_file_policy(c);
+    ut_internal_open_cloexec(c);
 #endif
     ut_rsection_try_notify_does_not_block_on_writer(c);
     ut_dgc_scan_generation(c);
@@ -41520,6 +41665,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_qorefile_open_sandbox_policy(c);
 #ifndef _Q_WINDOWS
     ut_opened_file_policy(c);
+    ut_internal_open_cloexec(c);
 #endif
     ut_rsection_try_notify_does_not_block_on_writer(c);
     ut_dgc_scan_generation(c);
@@ -52985,6 +53131,36 @@ static QoreValue f_dbg_call_in_class_context(const QoreListNode* params, Runtime
     return call->invoke(nullptr, xsink);
 }
 
+//! Calls a code value in the class context of the class of an object, as dbg_call_in_class_context() does for a class
+//! named in a Program; for a class that no Program can name any more: one whose source Program released it (qore#8257)
+/** Returns a hash: "released": True if the class's source Program released it (it has none, and a released ID), read
+    before the call is made; "result": the call's value.  DEBUG builds only.
+*/
+static QoreValue f_dbg_call_in_object_class_context(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    const qore_class_private* cls = qore_class_private::get(*obj->getClass());
+    bool released;
+    {
+        // the state that getReferencedSourceProgram() reads, under the same lock
+        std::lock_guard<std::mutex> al(cls->dataLock());
+        released = !cls->spgm.load() && cls->released_spgm_id.load();
+    }
+    const ResolvedCallReferenceNode* call = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
+    ValueHolder result(xsink);
+    {
+        CodeContextHelper class_context(xsink, CT_USER, "dbg_call_in_object_class_context", nullptr, cls);
+        result = call->invoke(nullptr, xsink);
+    }
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("released", released, xsink);
+    rv->setKeyValue("result", result.release(), xsink);
+    return rv.release();
+}
+
 //! Observes a live policy change of a test-owned sandbox while two library initializers are active.
 static QoreValue f_dbg_native_load_init_revocation(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     ReferenceHolder<QoreSandboxManager> manager(new QoreSandboxManager, nullptr);
@@ -53393,6 +53569,43 @@ static QoreValue f_dbg_socket_invoke_ssl_verify_callback(const QoreListNode* par
         xsink);
     return h.release();
 }
+
+//! Debug-only: verifies the peer's certificate chain again with the current parameters of a live TLS Socket (qore#8721)
+/** Returns NOTHING if the peer gave no certificate, else a hash: \c ok: True if the chain is valid, \c code: the
+    X509 verification result (\c X509_V_OK = 0, \c X509_V_ERR_IP_ADDRESS_MISMATCH = 64, ...), \c desc: its
+    description from OpenSSL
+*/
+static QoreValue f_dbg_socket_reverify_peer(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    ReferenceHolder<QoreSocketObject> sock(static_cast<QoreSocketObject*>(obj->getReferencedPrivateData(CID_SOCKET,
+        xsink)), xsink);
+    if (!sock) {
+        if (!*xsink) {
+            xsink->raiseException("DEBUG-ERROR", "expected a Socket object");
+        }
+        return QoreValue();
+    }
+    qore_socket_object_private sp(sock);
+    AutoLocker al(sp.priv->m);
+    if (sp.priv->checkValid(xsink)) {
+        return QoreValue();
+    }
+    qore_socket_private::SslRef ssl = qore_socket_private::get(*sp.priv->socket)->getSsl();
+    if (!ssl) {
+        xsink->raiseException("SOCKET-SSL-ERROR", "socket does not have an active SSL session");
+        return QoreValue();
+    }
+    int verify_error = X509_V_OK;
+    int rv = ssl->dbgReverifyPeer(verify_error, xsink);
+    if (*xsink || rv < 0) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("ok", rv == 1, xsink);
+    h->setKeyValue("code", static_cast<int64>(verify_error), xsink);
+    h->setKeyValue("desc", new QoreStringNode(X509_verify_cert_error_string(verify_error)), xsink);
+    return h.release();
+}
 #endif
 
 void init_debug_functions(QoreNamespace& qns) {
@@ -53540,6 +53753,12 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_type_wait_entries", f_dbg_type_wait_entries, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_quiescent_wait_misuse", f_dbg_quiescent_wait_misuse, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "arm");
+    qns.addBuiltinVariant("dbg_quiescent_wait_depth", f_dbg_quiescent_wait_depth, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_type_retirement_clobber_errno", f_dbg_type_retirement_clobber_errno, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "arm");
     qns.addBuiltinVariant("dbg_trusted_build_hides_nothing", f_dbg_trusted_build_hides_nothing, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_class_owner_module_test", f_dbg_class_owner_module_test, QCF_NO_FLAGS,
@@ -53715,6 +53934,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_call_in_class_context", f_dbg_call_in_class_context, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         autoTypeInfo, 3, QC_PROGRAM->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "pgm",
         stringTypeInfo, QORE_PARAM_NO_ARG, "cls", codeTypeInfo, QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_call_in_object_class_context", f_dbg_call_in_object_class_context, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", codeTypeInfo, QORE_PARAM_NO_ARG,
+        "call");
     qns.addBuiltinVariant("dbg_inherited_member_initializer", f_dbg_inherited_member_initializer, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "resolve");
     qns.addBuiltinVariant("dbg_sandbox_cpu_used", f_dbg_sandbox_cpu_used, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
@@ -54015,6 +54237,13 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",
         timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms",
         stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "where");
+    qns.addBuiltinVariant("dbg_foreign_thread_end_unregistered", f_dbg_foreign_thread_end_unregistered,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashOrNothingTypeInfo, 3,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "name",
+        softBoolTypeInfo, QORE_PARAM_NO_ARG, "reserved",
+        softBoolTypeInfo, QORE_PARAM_NO_ARG, "reuse_ids");
+    qns.addBuiltinVariant("dbg_thread_end_watched", f_dbg_thread_end_watched, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 1, softBigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_thread_name_query_child", f_dbg_thread_name_query_child, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashOrNothingTypeInfo, 2,
         softBigIntTypeInfo, QORE_PARAM_NO_ARG, "tid",
@@ -54299,6 +54528,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_query_abort_values", f_dbg_quic_query_abort_values,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_quic_ticket_cache_keys", f_dbg_quic_ticket_cache_keys,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, listTypeInfo, 0);
     qns.addBuiltinVariant("dbg_detach_async_io_socket", f_dbg_detach_async_io_socket,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
@@ -55296,6 +55527,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_socket_invoke_ssl_verify_callback", f_dbg_socket_invoke_ssl_verify_callback,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "sock",
         boolTypeInfo, QoreValue(true), "preverify_ok");
+    qns.addBuiltinVariant("dbg_socket_reverify_peer", f_dbg_socket_reverify_peer, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashOrNothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "sock");
 #endif
 }
 

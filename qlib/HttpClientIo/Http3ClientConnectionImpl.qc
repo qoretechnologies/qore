@@ -59,6 +59,10 @@ public class Http3ClientConnection inherits HttpClientConnection {
         @param address_family the address family to connect in; if not set, the connection attempts to the
             addresses of the host race (RFC 8305), and the first one whose handshake completes is used
         @param avoid_families address families to try last if the host also has an address in another family
+        @param ssl_pinned_cert the certificate pinned for the server (since %HttpClientIo 1.0, qore#8723): the
+            connection accepts the server if and only if its leaf certificate is this certificate, without verifying
+            the certificate chain and the host name; see
+            @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate()"
 
         Creating the connection runs nothing that can block, so it can also be created on an async I/O thread: the
         host name is resolved and the UDP socket is bound by the connection's poll operation once it is submitted to
@@ -72,7 +76,7 @@ public class Http3ClientConnection inherits HttpClientConnection {
             *int ssl_verify_mode, bool accept_all_certs = False,
             *SSLCertificate client_cert, *SSLPrivateKey client_pk, *string ssl_ca_file, *string ssl_ca_path,
             *SSLTrustStore ssl_trust_store,
-            *int address_family, *list<int> avoid_families)
+            *int address_family, *list<int> avoid_families, *SSLCertificate ssl_pinned_cert)
             : HttpClientConnection(url_info, connect_timeout, logger, max_streams) {
         # the caller check comes first, before any code of a caller (such as the logger) runs (qore#6981)
         # the connection is owned by the owner of the manager that creates it, or by the code that creates it
@@ -84,7 +88,7 @@ public class Http3ClientConnection inherits HttpClientConnection {
         HttpClientCallerExemption exemption();
         poll_op = new Http3ClientPollOperation(url_info, connect_timeout, logger, ssl_verify_mode,
             accept_all_certs, client_cert, client_pk, self, ssl_ca_file, ssl_ca_path, ssl_trust_store, address_family,
-            avoid_families);
+            avoid_families, ssl_pinned_cert);
     }
 
     #! Copying is not supported

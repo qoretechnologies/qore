@@ -1,0 +1,236 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires ConnectionProvider
+%requires Pop3Client
+
+%exec-class ConnectionBoolOptionStringsTest
+
+#! Connection options of type bool given as strings (issue #8857)
+/** A boolean value in any of its string forms is converted, and any other string, including an empty or
+    whitespace-only string, raises CONNECTION-OPTION-ERROR naming the option and the value instead of being taken as
+    False, which, for ssl_verify_cert, turned TLS verification off
+*/
+class ConnectionBoolOptionStringsTest inherits QUnit::Test {
+    public {
+        #! string forms of boolean values and the value they give
+        const BoolStrings = {
+            "true": True,
+            "TRUE": True,
+            "1": True,
+            "yes": True,
+            "on": True,
+            "y": True,
+            "enabled": True,
+            "false": False,
+            "False": False,
+            "0": False,
+            "no": False,
+            "off": False,
+            "n": False,
+            "disabled": False,
+        };
+
+        #! strings that are not boolean values
+        const BadStrings = (
+            "", " ", "  ", "\t", "ture", "verify", " true", "true ", "maybe", "1.0", "tru", "0x1",
+            # strings that parse_boolean() reads as True (qore#8744)
+            " 1", "1abc", "enable_x", "enable1",
+            # non-ASCII letters that a caseless UTF-8 match folds to ASCII ones: LATIN SMALL LETTER LONG S (U+017F) and
+            # KELVIN SIGN (U+212A) (qore#8744)
+            "yeſ", "enableK",
+        );
+    }
+
+    constructor() : QUnit::Test("ConnectionBoolOptionStrings", "1.0") {
+        addTestCase("HttpConnection ssl_verify_cert", \httpConnection());
+        addTestCase("Pop3Connection ssl_verify_cert", \pop3Connection());
+        addTestCase("bool options with default values", \defaultValues());
+        addTestCase("invalid strings for any bool option", \anyBoolOption());
+        addTestCase("connection attributes", \connectionAttributes());
+        addTestCase("scheme validation", \schemeValidation());
+        addTestCase("sensitive bool options", \sensitiveOption());
+        set_return_value(main());
+    }
+
+    httpConnection() {
+        checkConnection(AbstractConnection sub (hash<auto> opts) {
+            return new HttpConnection("http-8857", "test", "https://127.0.0.1:1", {"monitor": False}, opts);
+        }, "HttpConnection");
+    }
+
+    pop3Connection() {
+        checkConnection(AbstractConnection sub (hash<auto> opts) {
+            return new Pop3Connection("pop3-8857", "test", "pop3s://user:pass@127.0.0.1:1", {"monitor": False},
+                opts);
+        }, "Pop3Connection");
+    }
+
+    defaultValues() {
+        # error_passthru has the default value False; an empty string is not a boolean value either
+        HttpConnection conn("http-8857", "test", "https://127.0.0.1:1", {"monitor": False},
+            {"error_passthru": "yes"});
+        assertTrue(conn.getInfo().opts.error_passthru);
+        assertThrows("CONNECTION-OPTION-ERROR", "\"error_passthru\" was passed with string \"\", which is not a "
+            "boolean value", sub () {
+            new HttpConnection("http-8857", "test", "https://127.0.0.1:1", {"monitor": False},
+                {"error_passthru": ""});
+        });
+
+        # an option with the default value True: a string gives its value, an absent option or no value the default,
+        # and an empty string an error
+        hash<ConnectionSchemeInfo> scheme = <ConnectionSchemeInfo>{
+            "display_name": "Example",
+            "options": {
+                "with_default": <ConnectionOptionInfo>{"type": "bool", "default_value": True},
+                "without_default": <ConnectionOptionInfo>{"type": "boolean"},
+            },
+        };
+        hash<auto> opts = ConnectionSchemeCache::validateConnectionOptions("example", scheme,
+            {"with_default": "0", "without_default": "no"});
+        assertEq({"with_default": False, "without_default": False}, opts);
+        opts = ConnectionSchemeCache::validateConnectionOptions("example", scheme, {});
+        assertEq({"with_default": True}, opts);
+        foreach string key in (("with_default", "without_default")) {
+            assertThrows("CONNECTION-OPTION-ERROR", sprintf("%y was passed with string \"\", which is not a boolean "
+                "value", key), \ConnectionSchemeCache::validateConnectionOptions(), ("example", scheme, {key: ""}),
+                key);
+        }
+    }
+
+    #! the strings that are not boolean values are refused for every bool option, not only ssl_verify_cert
+    anyBoolOption() {
+        hash<ConnectionSchemeInfo> scheme = <ConnectionSchemeInfo>{
+            "display_name": "Example",
+            "options": {
+                "flag": <ConnectionOptionInfo>{"type": "bool"},
+            },
+        };
+        foreach string str in (BadStrings) {
+            assertThrows("CONNECTION-OPTION-ERROR", sprintf("^Connection \"example\" \\(type \"Example\"\\) option "
+                "\"flag\" was passed with string %s, which is not a boolean value", regex_escape(sprintf("%y", str))),
+                \ConnectionSchemeCache::validateConnectionOptions(), ("example", scheme, {"flag": str}),
+                sprintf("%y", str));
+        }
+        # the same for a bool option of a connection class
+        foreach string str in (("ture", "", " ", "verify")) {
+            assertThrows("CONNECTION-OPTION-ERROR", "\"error_passthru\" was passed with string", sub () {
+                new HttpConnection("http-8857", "test", "https://127.0.0.1:1", {"monitor": False},
+                    {"error_passthru": str});
+            }, NOTHING, sprintf("%y", str));
+        }
+    }
+
+    #! the bool attributes of a connection given as strings: monitor, enabled, locked and debug_data
+    connectionAttributes() {
+        foreach string attr in (("monitor", "enabled", "locked", "debug_data")) {
+            foreach hash<auto> i in (BoolStrings.pairIterator()) {
+                # monitor is False unless it is the attribute tested; a connection is not checked when it is created
+                hash<auto> attrs = {"monitor": False} + {attr: i.key};
+                HttpConnection conn("http-8857", "test", "https://127.0.0.1:1", attrs, {});
+                auto v = conn.getInfo(){attr};
+                assertEq("bool", v.type(), sprintf("%s %y type", attr, i.key));
+                assertEq(i.value, v, sprintf("%s %y", attr, i.key));
+            }
+            foreach string str in (("", " ", "ture", "verify", " true", "true\n")) {
+                # the error names the attribute but not the value (qore#8897)
+                assertThrows("OPTION-ARG-ERROR", sprintf("^option %y was passed with a string that is not a boolean "
+                    "value", attr), sub () {
+                    new HttpConnection("http-8857", "test", "https://127.0.0.1:1", {"monitor": False} + {attr: str},
+                        {});
+                }, NOTHING, sprintf("%s %y", attr, str));
+            }
+        }
+        # the defaults of absent attributes
+        HttpConnection conn("http-8857", "test", "https://127.0.0.1:1", {"monitor": False}, {});
+        assertEq({"monitor": False, "enabled": True, "locked": False, "debug_data": False},
+            conn.getInfo(){"monitor", "enabled", "locked", "debug_data"});
+
+        # OptionHelper::getBool(): an int raises, NULL is a missing value (qore#8897)
+        assertThrows("OPTION-ARG-ERROR", "option \"flag\" was passed as a integer", \OptionHelper::getBool(),
+            ({"flag": 1}, "flag"));
+        assertEq(True, OptionHelper::getBool({"flag": NULL}, "flag", False, True));
+        assertNothing(OptionHelper::getBool({"flag": NULL}, "flag"));
+        assertThrows("OPTION-ARG-ERROR", "missing required", \OptionHelper::getBool(), ({"flag": NULL}, "flag", True));
+        # the value of a string that is not a boolean value is not given
+        *hash<ExceptionInfo> ex;
+        try {
+            OptionHelper::getBool({"flag": "not-a-bool-secret"}, "flag");
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq("OPTION-ARG-ERROR", ex.err);
+        assertEq(-1, (ex.desc ?? "").find("secret"), ex.desc ?? "no error");
+    }
+
+    schemeValidation() {
+        # a bool value and NOTHING are not affected
+        foreach auto v in ((True, False)) {
+            hash<auto> opts = ConnectionSchemeCache::validateConnectionOptions("https-8857", "https",
+                {"ssl_verify_cert": v});
+            assertEq(v, opts.ssl_verify_cert);
+        }
+        hash<auto> opts = ConnectionSchemeCache::validateConnectionOptions("https-8857", "https",
+            {"ssl_verify_cert": NOTHING});
+        assertFalse(opts.hasKey("ssl_verify_cert"));
+
+        # the error names the connection, its type, the option and the value, which is not sensitive
+        try {
+            ConnectionSchemeCache::validateConnectionOptions("https-8857", "https", {"ssl_verify_cert": "verify"});
+            fail("no exception raised");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("CONNECTION-OPTION-ERROR", ex.err);
+            assertRegex("https-8857", ex.desc);
+            assertRegex("\"ssl_verify_cert\"", ex.desc);
+            assertRegex("string \"verify\", which is not a boolean value", ex.desc);
+        }
+    }
+
+    sensitiveOption() {
+        hash<ConnectionSchemeInfo> scheme = <ConnectionSchemeInfo>{
+            "display_name": "Example",
+            "options": {
+                "secret_flag": <ConnectionOptionInfo>{"type": "bool", "sensitive": True},
+            },
+        };
+        try {
+            ConnectionSchemeCache::validateConnectionOptions("example", scheme, {"secret_flag": "s3cr3t-8857"});
+            fail("no exception raised");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("CONNECTION-OPTION-ERROR", ex.err);
+            assertRegex("\"secret_flag\" was passed with a string, which is not a boolean value", ex.desc);
+            assertNRegex("s3cr3t-8857", ex.desc);
+        }
+        hash<auto> opts = ConnectionSchemeCache::validateConnectionOptions("example", scheme, {"secret_flag": "on"});
+        assertTrue(opts.secret_flag);
+    }
+
+    private checkConnection(code<AbstractConnection(hash<auto>)> make, string desc) {
+        # an absent option or no value leaves verification to the process-wide mode
+        AbstractConnection conn = make({});
+        assertFalse(conn.getInfo().opts.hasKey("ssl_verify_cert"), desc + " absent");
+        conn = make({"ssl_verify_cert": NOTHING});
+        assertFalse(conn.getRealOptions().hasKey("ssl_verify_cert"), desc + " no value");
+
+        foreach hash<auto> i in (BoolStrings.pairIterator()) {
+            conn = make({"ssl_verify_cert": i.key});
+            auto v = conn.getInfo().opts.ssl_verify_cert;
+            assertEq("bool", v.type(), sprintf("%s %y type", desc, i.key));
+            assertEq(i.value, v, sprintf("%s %y", desc, i.key));
+        }
+
+        foreach string str in (BadStrings) {
+            assertThrows("CONNECTION-OPTION-ERROR", sprintf("\"ssl_verify_cert\" was passed with string %s, which is "
+                "not a boolean value", regex_escape(sprintf("%y", str))),
+                sub () { make({"ssl_verify_cert": str}); }, NOTHING, sprintf("%s %y", desc, str));
+        }
+    }
+}

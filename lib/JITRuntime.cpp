@@ -31669,7 +31669,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_pseudo_string_intp_noguard(uint64_t val_bi
     if (c == '-') {
         c = data[1];
     }
-    return toBits(QoreValue(isdigit(static_cast<unsigned char>(c)) ? true : false));
+    return toBits(QoreValue(qore_isdigit(c) ? true : false));
 }
 
 //! Fast no-guard pseudo-method: <string>::strp() for bases known as string/NOTHING/NULL.

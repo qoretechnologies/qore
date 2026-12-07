@@ -12919,13 +12919,17 @@ static void buildProgramConstantReverseMapImpl(qore_ns_private* ns,
     }
 
     // Add class constants within this namespace
+    std::string class_ns_prefix;
+    ns->getPath(class_ns_prefix, false, true);
     ClassListIterator cli(ns->classList);
     while (cli.next()) {
         QoreClass* qc = cli.get();
         if (!qc) {
             continue;
         }
-        std::string class_prefix = std::string(qc->getPath() + 2) + "::";  // strip leading "::"
+        // the location of the class: the path of the namespace that holds it in the Program, as for the namespace's
+        // own constants, not the path that a builtin class was created with (qore#8665)
+        std::string class_prefix = class_ns_prefix + qc->getName() + "::";
         ConstConstantListIterator cci(qore_class_private::get(*qc)->constlist);
         while (cci.next()) {
             const ConstantEntry* ce = cci.getEntry();
@@ -18929,6 +18933,9 @@ bool QoreAOTBinaryDeserializer::deserializeClasses(std::string& error) {
             // Serializable::serialize (it writes "" as _class, then
             // deserialize fails with "Cannot find class ''").
             qore_class_private::get(*qc)->setNamespaceConditional(ns_list[ns_idx]);
+            if (priv->pub) {
+                ns_list[ns_idx]->markMayHaveUserExports();
+            }
         }
         class_list[i] = qc;
 
@@ -20415,6 +20422,9 @@ bool QoreAOTBinaryDeserializer::resolveTypedefs(std::string& error) {
                 // source as its dependency, as it does for a typedef that it parses itself
                 ns_list[pt.ns_idx]->typedefMap[pt.name.c_str()] =
                     new TypedefEntry(getBlobLocation(), ti, nullptr, pt.is_pub);
+                if (pt.is_pub) {
+                    ns_list[pt.ns_idx]->markMayHaveUserExports();
+                }
                 ++resolved_count;
                 printd(5, "AOT deser: created typedef '%s'\n", pt.name.c_str());
             } else {
@@ -20641,6 +20651,9 @@ bool QoreAOTBinaryDeserializer::deserializeHashDecls(std::string& error) {
             }
             continue;
         }
+        if (flags & 0x0001) {
+            ns_list[ns_idx]->markMayHaveUserExports();
+        }
 
         // Update root namespace's thdmap so findHashDecl() works immediately
         {
@@ -20811,6 +20824,9 @@ bool QoreAOTBinaryDeserializer::deserializeEnums(std::string& error) {
             }
             edp->deref();
             continue;
+        }
+        if (flags & 0x0001) {
+            ns_list[ns_idx]->markMayHaveUserExports();
         }
 
         // Update root namespace's edmap so findEnum() works immediately during
@@ -21023,6 +21039,9 @@ bool QoreAOTBinaryDeserializer::registerNamespaceConstantShells(std::string& err
         ConstantEntry* ce = new ConstantEntry(getBlobLocation(), name, QoreValue(),
             autoTypeInfo, is_pub != 0, true, false, static_cast<ClassAccess>(access));
         ns_list[ns_idx]->constant.addEntry(name, ce);
+        if (is_pub) {
+            ns_list[ns_idx]->markMayHaveUserExports();
+        }
         ce->explicit_type = explicit_type;
 
         ce->aot_shell_pending = true;
@@ -21227,6 +21246,9 @@ bool QoreAOTBinaryDeserializer::deserializeGlobals(std::string& error) {
             var->setPublic();
         }
         ns_list[ns_idx]->var_list.vmap[var->getName()] = var;
+        if (is_pub) {
+            ns_list[ns_idx]->markMayHaveUserExports();
+        }
 
         printd(5, "AOT deser: created global var '%s' (type=%s, thread_local=%d)\n",
             name, type_path, is_thread_local);
@@ -22027,6 +22049,9 @@ bool QoreAOTBinaryDeserializer::deserializeFunctions(std::string& error) {
 
         // Add function to namespace
         ns_list[ns_idx]->func_list.add(func, ns_list[ns_idx]);
+        if (func->hasUserPublic()) {
+            ns_list[ns_idx]->markMayHaveUserExports();
+        }
 
         printd(5, "AOT deser: created function '%s' with %d variant(s)\n", name, num_variants);
     }

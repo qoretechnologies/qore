@@ -182,7 +182,7 @@ int avro_decimal_from_string(std::vector<unsigned char>& out, const char* str, i
     bool seen_point = false;
     bool seen_digit = false;
     for (; *p; ++p) {
-        if (isdigit((unsigned char)*p)) {
+        if (qore_isdigit(*p)) {
             digits.push_back(*p);
             seen_digit = true;
             if (seen_point) {
@@ -211,12 +211,12 @@ int avro_decimal_from_string(std::vector<unsigned char>& out, const char* str, i
             neg_exp = (*p == '-');
             ++p;
         }
-        if (!isdigit((unsigned char)*p)) {
+        if (!qore_isdigit(*p)) {
             xsink->raiseException("AVRO-ENCODE-ERROR", "%s: '%s' has a malformed exponent", what,
                 str);
             return -1;
         }
-        for (; isdigit((unsigned char)*p); ++p) {
+        for (; qore_isdigit(*p); ++p) {
             if (exponent < 1000000) {
                 exponent = exponent * 10 + (*p - '0');
             }

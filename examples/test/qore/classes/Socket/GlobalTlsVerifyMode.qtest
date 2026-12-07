@@ -26,6 +26,12 @@ class GlobalTlsVerifyModeTest inherits QUnit::Test {
     public {
         #! the connections of each kind of client in the concurrency test
         const Rounds = 10;
+
+        #! the X509 verification results of OpenSSL (X509_V_OK, X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY and
+        #! X509_V_ERR_IP_ADDRESS_MISMATCH)
+        const VerifyOk = 0;
+        const VerifyNoLocalIssuer = 20;
+        const VerifyIpAddressMismatch = 64;
     }
 
     private {
@@ -49,6 +55,8 @@ class GlobalTlsVerifyModeTest inherits QUnit::Test {
             "verifies the chain only", \noTargetTest());
         addTestCase("an established connection is not affected by a change of the mode", \establishedTest());
         addTestCase("an established client connection re-applies the process-wide mode", \liveClientReapplyTest());
+        addTestCase("an established client connection re-applies the verification for its target host",
+            \liveClientReapplyHostTest());
         addTestCase("an established client connection without a target host name re-applies the process-wide mode",
             \liveNoTargetReapplyTest());
         addTestCase("an established server connection re-applies only the mode set on the socket",
@@ -425,6 +433,61 @@ class GlobalTlsVerifyModeTest inherits QUnit::Test {
         }
     }
 
+    #! An established client connection re-applies the verification for the host that it connected to (qore#8721)
+    /** A client that does not verify the server and trusts the test CA connects to 127.0.0.1; then the verification
+        is re-applied (under TlsVerifyMode::Strict by acceptAllCertificates(False) of a client that accepted all
+        certificates, which then follows the process-wide mode, and under TlsVerifyMode::Tolerant by an explicit
+        SSL_VERIFY_PEER replacing an explicit SSL_VERIFY_NONE): verifying the chain that the server
+        gave again with the session's parameters then accepts a certificate for 127.0.0.1 and refuses one for
+        other.invalid with an IP address mismatch, so the re-application sets the target host of the session (an
+        empty host would accept both certificates, and a host name instead of the address would fail with a host name
+        mismatch).  Before it, the session checks no host and loads no CA certificates, as it does not verify the
+        server
+    */
+    liveClientReapplyHostTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_socket_reverify_peer() needs a debug build of the library");
+        }
+        list<hash<auto>> certs = (
+            {"name": "127.0.0.1", "cert": pki.localhost_cert, "key": pki.localhost_key, "code": VerifyOk},
+            {"name": "other.invalid", "cert": pki.other_cert, "key": pki.other_key,
+                "code": VerifyIpAddressMismatch, "desc": "IP address mismatch"},
+        );
+        foreach TlsVerifyMode mode in (TlsVerifyMode::Strict, TlsVerifyMode::Tolerant) {
+            set_global_tls_verify_mode(mode);
+            bool strict = mode == TlsVerifyMode::Strict;
+            foreach hash<auto> cert in (certs) {
+                string label = sprintf("%y: certificate for %s", mode, cert.name);
+                withLiveClient(sub (Socket c) {
+                    # under Strict, the client accepts all certificates and follows the process-wide mode; under
+                    # Tolerant, it sets SSL_VERIFY_NONE explicitly (an explicit SSL_VERIFY_PEER of a client that
+                    # accepts all certificates would load no CA certificates)
+                    if (strict) {
+                        c.acceptAllCertificates();
+                    } else {
+                        c.setSslVerifyMode(SSL_VERIFY_NONE);
+                    }
+                    c.setSslCaLocations(pki.ca_file);
+                }, sub (Socket c) {
+                    *hash<auto> r = call_function("dbg_socket_reverify_peer", c);
+                    assertEq(VerifyNoLocalIssuer, r.code,
+                        label + ": no CA certificates before the re-application: " + r.desc);
+                    if (strict) {
+                        c.acceptAllCertificates(False);
+                    } else {
+                        c.setSslVerifyMode(SSL_VERIFY_PEER);
+                    }
+                    r = call_function("dbg_socket_reverify_peer", c);
+                    assertEq(cert.code, r.code, label + ": " + r.desc);
+                    assertEq(cert.code == VerifyOk, r.ok, label);
+                    if (cert.desc) {
+                        assertEq(cert.desc, r.desc, label);
+                    }
+                }, cert.cert, cert.key);
+            }
+        }
+    }
+
     #! An established client connection without a target host name cannot follow TlsVerifyMode::Strict (qore#8721)
     /** Re-applying the settings of a client that sets no mode on a connection over a UNIX domain socket refuses the
         verification of the process-wide mode, as a new connection would, and leaves the connection failing every
@@ -559,8 +622,8 @@ class GlobalTlsVerifyModeTest inherits QUnit::Test {
     }
 
     #! Connects a TLS client to a server that keeps the connection until the client closes it, then calls \a test
-    private withLiveClient(code setup, code test) {
-        Socket server = makeServer(pki.localhost_cert, pki.localhost_key);
+    private withLiveClient(code setup, code test, *string cert, *string key) {
+        Socket server = makeServer(cert ?? pki.localhost_cert, key ?? pki.localhost_key);
         int port = server.getPort();
         Counter done(1);
         background sub () {

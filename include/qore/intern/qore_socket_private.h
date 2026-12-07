@@ -116,6 +116,26 @@ typedef struct ares_channeldata ares_channel_t;
 #define DEFAULT_SOCKET_BUFSIZE (64 * 1024)
 #endif
 
+//! Returns the DER bytes of an X.509 certificate in \a der; returns -1 if they cannot be encoded
+DLLLOCAL int q_ssl_get_cert_der(X509* cert, std::string& der);
+
+//! Returns a new string with the certificate of the given DER bytes in PEM format, or nullptr if it cannot be encoded
+DLLLOCAL QoreStringNode* q_ssl_get_cert_pem(const std::string& der);
+
+//! Gets the DER bytes of a certificate to pin from a value given by Qore code (qore#8723)
+/** @param v an @ref Qore::SSLCertificate "SSLCertificate" object, a string with a certificate in PEM format (the first
+    certificate of the string is taken), or a binary value with a certificate in DER format
+    @param der the DER bytes of the certificate, if the value is valid
+    @param err the code of the exception raised for an invalid value
+    @param what what the value is given for, for the description of the exception
+    (ex: \c "Socket::setSslPinnedCertificate()")
+    @param xsink for the exception raised for an invalid value; its description gives no part of the value
+
+    @return 0 for success, -1 if the value is not valid (exception raised)
+*/
+DLLLOCAL int q_ssl_get_pinned_cert_der(const QoreValue& v, std::string& der, const char* err, const char* what,
+        ExceptionSink* xsink);
+
 //! The default maximum size in bytes of an HTTP/1.x header section, of a chunked body trailer section and of a chunk
 //! size line (qore#6867)
 /** The limit is the size of the text as received, with the line ends.  It can be changed per socket with
@@ -1542,11 +1562,11 @@ private:
 
 class SocketConnectSslPollState : public AbstractPollState {
 public:
-    /** @param use_alpn false for a connection to an HTTPS proxy, which must not negotiate the protocols meant for
-        the target server
+    /** @param to_target false for a connection to an HTTPS proxy, which must not negotiate the protocols meant for
+        the target server, and to which a certificate pinned on the socket does not apply (qore#8723)
     */
     DLLLOCAL SocketConnectSslPollState(ExceptionSink* xsink, qore_socket_private* sock,
-            QoreSSLCertificate* cert = nullptr, QoreSSLPrivateKey* pkey = nullptr, bool use_alpn = true);
+            QoreSSLCertificate* cert = nullptr, QoreSSLPrivateKey* pkey = nullptr, bool to_target = true);
 
     DLLLOCAL virtual ~SocketConnectSslPollState();
 
@@ -2705,6 +2725,13 @@ struct qore_socket_private : public QoreReferenceCounter {
         host of the connection (client_target)
     */
     std::string ssl_verify_host;
+
+    //! The DER bytes of the certificate pinned for the TLS client connections of the socket; empty = no pin
+    /** A client connection with a pin accepts the peer if and only if the leaf certificate of the peer has these
+        bytes; no certificate chain and no host name is verified, and the pin takes precedence over the verification
+        mode of the socket and the process-wide TLS verification mode (qore#8723)
+    */
+    std::string ssl_pinned_cert_der;
 
     //! Configured TCP_USER_TIMEOUT (ms); 0 = unset, applied at connect.
     /** Set via QoreSocket::setUserTimeout.  Re-applied at every successful
@@ -5881,7 +5908,7 @@ public:
             char* t2 = (char*)strchr(buf + 8, ' ');
             if (t2) {
                 t2++;
-                if (isdigit(*(t2))) {
+                if (qore_isdigit(*(t2))) {
                     h->setKeyValue("status_code", atoi(t2), nullptr);
                     if (strlen(t2) > 4) {
                         // a reason phrase can have obs-text (RFC 9112 section 4), given in ISO-8859-1 (qore#6554)
@@ -6622,7 +6649,27 @@ public:
         return ssl_verify_mode_set ? ssl_verify_mode : QORE_SSL_VERIFY_MODE_UNSET;
     }
 
+    //! Returns true if a certificate is pinned for the TLS client connections of the socket (qore#8723)
+    /** A TLS client connection of a socket with a pinned certificate is accepted only if the certificate of the peer
+        is identical (in DER format) to the pinned certificate, whatever the verification mode
+    */
+    DLLLOCAL bool hasSslPinnedCert() const {
+        return !ssl_pinned_cert_der.empty();
+    }
+
+    //! Sets or clears (with an empty string) the certificate pinned for the TLS client connections (qore#8723)
+    /** @param der the DER bytes of the certificate; an empty string clears the pin
+
+        Applies to the client connections set up afterwards
+    */
+    DLLLOCAL void setSslPinnedCert(std::string der) {
+        ssl_pinned_cert_der = std::move(der);
+    }
+
     //! Copies the verification settings of another socket, keeping a mode that is not set unset
+    /** Used for the sockets accepted by a listening socket; the pinned certificate, which applies only to client
+        connections, is not copied
+    */
     DLLLOCAL void copySslVerifySettings(const qore_socket_private& src) {
         setSslVerifyMode(src.getSslVerifyModeSetting());
         acceptAllCertificates(src.ssl_accept_all_certs);
@@ -6650,10 +6697,19 @@ public:
         otherwise the process-wide mode decides: \c SSL_VERIFY_PEER with TlsVerifyMode::Strict, \c SSL_VERIFY_NONE
         with TlsVerifyMode::Tolerant
 
+        A certificate pinned on the socket (ssl_pinned_cert_der) takes precedence over all of these: the mode is then
+        \c SSL_VERIFY_PEER, and the connection checks the pin instead of the certificate chain and the host name
+        (qore#8723)
+
         @param from_global set to true if the mode is \c SSL_VERIFY_PEER because of the process-wide mode
+        @param use_pin false for a connection that the pin does not apply to (the connection to an HTTPS proxy)
     */
-    DLLLOCAL int getClientSslVerifyMode(bool& from_global) const {
+    DLLLOCAL int getClientSslVerifyMode(bool& from_global, bool use_pin = true) const {
         from_global = false;
+        // a pinned certificate is checked by its own verification, which needs no host name (qore#8723)
+        if (use_pin && hasSslPinnedCert()) {
+            return SSL_VERIFY_PEER;
+        }
         if (ssl_verify_mode_set) {
             return ssl_verify_mode;
         }
@@ -6699,6 +6755,12 @@ public:
     }
 
     DLLLOCAL static void captureRemoteCert(X509_STORE_CTX* x509_ctx);
+
+    //! Captures the given certificate of the peer if the current socket captures remote certificates
+    /** For the certificate verification callback of a connection with a pinned certificate, whose store context has
+        no current certificate (qore#8723)
+    */
+    DLLLOCAL static void captureRemoteCert(X509* x509);
 
     DLLLOCAL static QoreListNode* poll(const QoreListNode* poll_list, int timeout_ms, ExceptionSink* xsink);
 };

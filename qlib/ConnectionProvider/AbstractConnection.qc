@@ -348,6 +348,8 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         @note use constructor(\c hash&lt;auto&gt; config, \c *hash&lt;auto&gt; attr) instead
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
+        @throw OPTION-ARG-ERROR a \c monitor, \c enabled, \c locked or \c debug_data attribute that is not a
+        \c bool or a string that is a boolean value (see @ref connectionprovider_bool_options)
         @throw CONNECTION-URL-ERROR URL is invalid, because it contains control characters
 
         @throw PERMISSION-DENIED the calling code is restricted from the functional domain of the connection's
@@ -395,6 +397,8 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         - \c tags (hash), no default value
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
+        @throw OPTION-ARG-ERROR a \c monitor, \c enabled, \c locked or \c debug_data attribute that is not a
+        \c bool or a string that is a boolean value (see @ref connectionprovider_bool_options)
         @throw CONNECTION-URL-ERROR URL is invalid, because it contains control characters
 
         @note use constructor(\c hash&lt;auto&gt; config, \c *hash&lt;auto&gt; attr) instead
@@ -520,6 +524,8 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         - tags (optional hash): tags for the connection; no default value
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
+        @throw OPTION-ARG-ERROR a \c monitor, \c enabled, \c locked or \c debug_data attribute that is not a
+        \c bool or a string that is a boolean value (see @ref connectionprovider_bool_options)
         @throw CONNECTION-URL-ERROR URL is invalid, because it contains control characters
         @throw PERMISSION-DENIED the calling code is restricted from the functional domain of the connection's
         clients (see getConnectionDomainsImpl()); a connection is a capability of the code that creates it, also
