@@ -556,8 +556,9 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
         }
         assertEq("MEMORY-ALLOCATION-ERROR", err.err, sprintf("count %d: %s: %s", n, err.err, err.desc));
         if (recorded_error) {
-            # a recorded error closes the connection when it is recorded: the socket is not secure when the poll
-            # ends, before the operation is released
+            # a recorded error closes the connection when it is recorded (publishError() -> closeIo(), which clears
+            # the TLS state without raising): the socket is not secure when the poll ends, before the operation is
+            # released
             assertFalse(sock.isSecure(), sprintf("count %d: the socket is not secure after a recorded error", n));
         }
         # releasing the operation rolls back a TLS handshake that it did not complete

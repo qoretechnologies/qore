@@ -7221,7 +7221,10 @@ int SSLSocketHelper::reapplyVerifyMode(ExceptionSink* xsink, const char* mname) 
             return -1;
         }
     }
-    return applyVerifyMode(xsink, mname, mode, qs.ssl_accept_all_certs, qs.getClientVerifyHost());
+    // the host is the one that the session was set up with: setServer() uses client_target, setClient() the
+    // client verification host
+    return applyVerifyMode(xsink, mname, mode, qs.ssl_accept_all_certs,
+        SSL_is_server(ssl) ? qs.client_target : qs.getClientVerifyHost());
 }
 
 #ifdef DEBUG
