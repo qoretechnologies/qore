@@ -88,6 +88,9 @@ public ConnectionProvider::AbstractConnection sub get_mod_connection(string name
     if (name == "rest-tls" && FileLocationTestDataProvider::TestStore::rest_tls) {
         return FileLocationTestDataProvider::TestStore::rest_tls;
     }
+    if (*ConnectionProvider::AbstractConnection conn = FileLocationTestDataProvider::TestStore::conns{name}) {
+        return conn;
+    }
     *hash<auto> conf = ConnectionMap(){name};
     if (!conf) {
         throw "CONNECTION-ERROR", sprintf("connection %y is unknown to the test connection provider; known "
@@ -113,6 +116,7 @@ public *hash<string, ConnectionProvider::AbstractConnection> sub get_mod_connect
 public hash<auto> sub flh_test_web_sec_opts() {
     string root = getenv("FLH_TEST_ROOT") ?? "/nonexistent-flh-test-root";
     return {
+        "max_response_body_size": 1000000,
         "proxy": "http://proxyuser:proxypass@127.0.0.1:1",
         "ssl_cert_data": TestCertificates::CertPem,
         "ssl_cert_path": root + "/sec-cert.pem",
@@ -247,6 +251,67 @@ hash<string, hash<auto>> sub ConnectionMap() {
                 "opts": flh_test_web_sec_opts(),
             },
         },
+        # https connections to the test's HTTPS server without credentials, and with credentials through the test's
+        # proxy (qore#8931)
+        "https-nocreds": {
+            "class_name": "ConnectionProvider::HttpConnection",
+            "config": {
+                "name": "https-nocreds",
+                "desc": "test HTTPS connection without credentials",
+                "url": sprintf("https://127.0.0.1:%s/base", getenv("FLH_TEST_HTTPS_PORT") ?? "1"),
+                "opts": {"ssl_verify_cert": False},
+            },
+        },
+        "https-proxy": {
+            "class_name": "ConnectionProvider::HttpConnection",
+            "config": {
+                "name": "https-proxy",
+                "desc": "test HTTPS connection through a proxy",
+                "url": "https://webuser:webpass@127.0.0.1:1/base",
+                "opts": {
+                    "ssl_verify_cert": False,
+                    "proxy": sprintf("http://127.0.0.1:%s", getenv("FLH_TEST_PROXY_PORT") ?? "1"),
+                },
+            },
+        },
+        # an HTTPS connection with credentials in its username and password options (qore#8931)
+        "https-optcreds": {
+            "class_name": "ConnectionProvider::HttpConnection",
+            "config": {
+                "name": "https-optcreds",
+                "desc": "test HTTPS connection with credentials in its options",
+                "url": sprintf("https://127.0.0.1:%s/base", getenv("FLH_TEST_HTTPS_PORT") ?? "1"),
+                "opts": {"ssl_verify_cert": False, "username": "optuser", "password": "optpass"},
+            },
+        },
+        # an HTTPS connection whose response body size limit is smaller than the test file (qore#8931)
+        "https-limit": {
+            "class_name": "ConnectionProvider::HttpConnection",
+            "config": {
+                "name": "https-limit",
+                "desc": "test HTTPS connection with a small response body size limit",
+                "url": https_url,
+                "opts": {"ssl_verify_cert": False, "max_response_body_size": 5},
+            },
+        },
+        # connections whose redirects do not protect their paths (qore#8931)
+        "raw-http": {
+            "class_name": "FileLocationTestConnectionProvider::RawHttpConnection",
+            "config": {
+                "name": "raw-http",
+                "desc": "test HTTPS connection whose redirect does not protect its path",
+                "url": https_url,
+                "opts": {"ssl_verify_cert": False},
+            },
+        },
+        "raw-ftp": {
+            "class_name": "FileLocationTestConnectionProvider::RawFtpConnection",
+            "config": {
+                "name": "raw-ftp",
+                "desc": "test FTP connection whose redirect does not protect its path",
+                "url": "ftp://ftpuser:ftppass@127.0.0.1:1/base",
+            },
+        },
         # a connection type with no file location support at all
         "no-files": {
             "class_name": "FileLocationTestConnectionProvider::NoFileConnection",
@@ -307,6 +372,9 @@ public class TestStore {
     public {
         #! REST connection created by the trusted TLS fixture before entering its restricted Program
         static *ConnectionProvider::AbstractConnection rest_tls;
+
+        #! connections that a test created, by name (qore#8931)
+        static hash<string, ConnectionProvider::AbstractConnection> conns = {};
 
         #! key -> content
         static hash<string, data> files;
@@ -534,6 +602,44 @@ public class NativeFileConnection inherits ConnectionProvider::AbstractConnectio
 
     private object getImpl(bool connect = True, *hash<auto> rtopts) {
         throw "TEST-CONNECTION-ERROR", "this test connection cannot be acquired";
+    }
+}
+
+#! An HTTP connection whose redirect gives the path as given, without percent-encoding a "@" (qore#8931)
+/** Stands for a connection type that does not protect its path, so that the check of the target of a redirect in
+    the conn:// handler can be tested
+*/
+public class RawHttpConnection inherits ConnectionProvider::HttpConnection {
+    constructor(hash<auto> config, *hash<auto> attr) : ConnectionProvider::HttpConnection(config, attr) {
+    }
+
+    private *hash<ConnectionProvider::FileLocationRedirect> getFileLocationRedirectImpl(string path, bool write) {
+        string authority = sprintf("%s:%s@%s", urlh.username, urlh.password, urlh.host);
+        if (urlh.port) {
+            authority += sprintf(":%d", urlh.port);
+        }
+        return <ConnectionProvider::FileLocationRedirect>{
+            "scheme": urlh.protocol,
+            "location": authority + (urlh.path ?? "") + "/" + path,
+            "opts": (map {$1: opts{$1}}, ("ssl_verify_cert", "timeout", "connect_timeout"), exists opts{$1}),
+        };
+    }
+}
+
+#! An FTP connection whose redirect gives the path as given, without refusing a "@" (qore#8931)
+public class RawFtpConnection inherits ConnectionProvider::FtpConnection {
+    constructor(hash<auto> config, *hash<auto> attr) : ConnectionProvider::FtpConnection(config, attr) {
+    }
+
+    private *hash<ConnectionProvider::FileLocationRedirect> getFileLocationRedirectImpl(string path, bool write) {
+        string authority = sprintf("%s:%s@%s", urlh.username, urlh.password, urlh.host);
+        if (urlh.port) {
+            authority += sprintf(":%d", urlh.port);
+        }
+        return <ConnectionProvider::FileLocationRedirect>{
+            "scheme": urlh.protocol,
+            "location": authority + (urlh.path ?? "") + "/" + path,
+        };
     }
 }
 
