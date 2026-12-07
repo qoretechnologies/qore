@@ -170,8 +170,8 @@ hash<ChatResponse> r = p.chat((
     @ref restclient_service_tls).  The control-plane endpoint (\c bedrock.\{region\}), which the connection ping and
     the control-plane actions of the %BedrockDataProvider module use, is another server: the pin is not applied to it,
     nor is an opt-out given with the pin, which relies on it (see
-    @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"); it is verified with the trust options
-    of the client and the process-wide TLS verification mode (see
+    @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"); it is always verified, with the trust
+    options of the client, whatever the process-wide TLS verification mode (see
     @ref BedrockRestClient::BedrockRestConnection::getControlPlaneOptions() "getControlPlaneOptions()").  The same
     holds for a runtime client whose shared connection manager pins the certificate: in the %BedrockDataProvider
     module, its control-plane requests use a copy of that manager without the pin, which keeps its other settings and
@@ -685,8 +685,8 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
     /** The control-plane endpoint is another server than the runtime endpoint: the certificate pinned with
         \c ssl_pinned_cert, which is that of the runtime server, is not given to it, nor are the opt-outs given with
         the pin, which rely on it; its TLS options are those of
-        @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()", and its other options are those of
-        the runtime client
+        @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()", with which the control-plane server
+        of a pinned runtime client is always verified, and its other options are those of the runtime client
 
         @param opts the options of the runtime client (ex: the options of a connection)
         @param runtime_url the URL of the runtime endpoint

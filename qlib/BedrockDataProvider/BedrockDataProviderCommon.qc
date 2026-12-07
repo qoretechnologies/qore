@@ -36,10 +36,15 @@ public namespace BedrockDataProvider {
     the opt-outs that rely on it (see @ref RestClient::rest_tls_options_for_other_server()
     "rest_tls_options_for_other_server()"); when the runtime's manager has no trust option, the control plane is
     verified with the trust options of the client (see @ref RestClientIo::RestClientIo::getTlsOptionsForUrl()
-    "getTlsOptionsForUrl()") (qore#8723).  Code that may not copy the runtime's manager (code that a sandbox restricts
-    and that does not own it, or for which the manager is bound to the runtime's target) does not get such a copy:
-    its control-plane requests use the runtime's manager, which checks them with the runtime's pin and binding.  After
-    @ref close(), the next control-plane request creates the control plane's manager again.
+    "getTlsOptionsForUrl()"), and always verified, whatever the process-wide TLS verification mode (qore#8723).
+
+    The choice between a copy of the runtime's manager and the runtime's manager itself is made for the router, not
+    for each request: when the router is created, and again when @ref close() closes the connections of the control
+    plane's own manager, by the code that does it.  Code that may not copy the runtime's manager (code that a sandbox
+    restricts and that does not own it, or for which the manager is bound to the runtime's target) does not get a
+    copy: the control-plane client that it creates uses the runtime's manager, which checks the control-plane
+    requests with the runtime's pin and binding.  The logger and the URL path mask set on the router (setLogger(),
+    setUrlPathMask()) are set on the control-plane client too.
 */
 public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo {
     private {
@@ -53,11 +58,20 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         #! The options of the control-plane client, without its TLS options, if the control plane is another server
         *hash<auto> control_opts;
 
-        #! True if the connections of the control plane's own manager were closed by close()
-        bool control_closed = False;
-
         #! Serializes the creation of the control-plane client
         Mutex control_lock();
+
+        #! True if a logger was set on the router with setLogger(), which is set on the control-plane client too
+        bool logger_set = False;
+
+        #! The logger set on the router with setLogger()
+        *LoggerInterface router_logger;
+
+        #! True if a URL path mask was set on the router with setUrlPathMask(), which is set on the control plane too
+        bool mask_set = False;
+
+        #! The URL path mask set on the router with setUrlPathMask()
+        *code<string(string)> router_mask;
 
         #! Retains the supplied manager's owner for this router and every child action using it
         *AwsRestClient::AwsRestClientIo source_client;
@@ -86,17 +100,56 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     /** As with @ref RestClientIo::RestClientIo::close() "RestClientIo::close()", the connections of a shared
         connection manager given to the constructor are not closed; those of the control plane's own connection
         manager (see @ref BedrockDataProvider::BedrockEndpointRestClientIo "BedrockEndpointRestClientIo") are, and the
-        next control-plane request creates a new one
+        control plane gets a new manager for its next requests; code that may not change the state of that manager
+        (code that a sandbox restricts and that does not own it) does not close its connections
     */
     close() {
         on_exit {
             AutoLock al(control_lock);
-            if (control_mgr && !control_closed) {
-                control_mgr.closeAll();
-                control_closed = True;
+            if (control_mgr) {
+                bool closed;
+                try {
+                    control_mgr.closeAll();
+                    closed = True;
+                } catch (hash<ExceptionInfo> ex) {
+                    # code that may not change the state of the manager does not close it, as RestClientIo::close()
+                    # does not close a shared manager
+                    if (ex.err != "PERMISSION-DENIED") {
+                        rethrow;
+                    }
+                }
+                if (closed) {
+                    # the control plane's next requests use a new manager, made by the code that closed this one,
+                    # which may change its state
+                    createControl();
+                }
             }
         }
         AwsRestClient::AwsRestClientIo::close();
+    }
+
+    #! Sets the logger of this client and of its control-plane client
+    /** @copydoc RestClientIo::RestClientIo::setLogger() */
+    setLogger(*LoggerInterface logger) {
+        AwsRestClient::AwsRestClientIo::setLogger(logger);
+        AutoLock al(control_lock);
+        logger_set = True;
+        router_logger = logger;
+        if (control) {
+            control.setLogger(logger);
+        }
+    }
+
+    #! Sets the URL path mask of this client and of its control-plane client
+    /** @copydoc RestClientIo::RestClientIo::setUrlPathMask() */
+    setUrlPathMask(*code<string(string)> mask) {
+        AwsRestClient::AwsRestClientIo::setUrlPathMask(mask);
+        AutoLock al(control_lock);
+        mask_set = True;
+        router_mask = mask;
+        if (control) {
+            control.setUrlPathMask(mask);
+        }
     }
 
     #! Sends a request to the endpoint owning its path
@@ -150,24 +203,29 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     }
 
     #! Returns the control-plane client for a path of the control plane, or @ref nothing for a runtime path
-    /** The control-plane client is created again after close() closed the connections of its own manager
-    */
     private:internal *AwsRestClient::AwsRestClientIo getControl(string path) {
         if (!control_opts || BedrockEndpointRestClientIo::isRuntimePath(path)) {
             return;
         }
         AutoLock al(control_lock);
-        if (control_closed) {
-            createControl();
-            control_closed = False;
-        }
         return control;
     }
 
-    #! Creates the control-plane client
-    /** Called in the constructor, and with @ref control_lock held
+    #! Creates the control-plane client with the logger and the URL path mask set on the router
+    /** Called in the constructor, and by close() with @ref control_lock held
     */
     private:internal createControl() {
+        createControlIntern();
+        if (logger_set) {
+            control.setLogger(router_logger);
+        }
+        if (mask_set) {
+            control.setUrlPathMask(router_mask);
+        }
+    }
+
+    #! Creates the control-plane client
+    private:internal createControlIntern() {
         # the TLS options of the control-plane endpoint: a certificate pinned for the runtime server is not given to
         # a control-plane endpoint of another origin, nor are the opt-outs that rely on it (qore#8723)
         hash<auto> tls_opts = getTlsOptionsForUrl(control_opts.url);
