@@ -211,8 +211,13 @@ public class ProducerCloseRun {
         int threads = 0;
         #! work of the run that is not a thread of its own, such as a connection driven by an I/O controller
         int holds = 0;
-        #! the threads of the run and the threads in a callback of the run: TID -> count
+        #! the threads of the run: TID -> count
         hash<string, int> tids = {};
+        #! the threads in a callback of the run that are not threads of the run: TID -> count
+        /** A callback in a thread of the run (the common case: an event thread delivering events) needs no record:
+            the thread is in the run already (qore#8815)
+        */
+        hash<string, int> cb_tids = {};
         #! the host's registration, only in a run that opens runs (ProducerCloseControl's); from the capability only
         *code reg;
         #! the host's completion; set only from the host's registration (openRun()), removed when it is called
@@ -284,28 +289,50 @@ public class ProducerCloseRun {
         is closing or closed, then the callback must not be delivered
     */
     bool enter() {
-        AutoLock al(m);
+        # once per callback of a producer (for example per event): the lock is taken without an AutoLock object,
+        # whose creation costs more than the rest of the call (qore#8815)
+        int tid = gettid();
+        m.lock();
+        on_exit m.unlock();
         if (closing || closed) {
             return False;
         }
         ++in_flight;
-        ++tids{gettid()};
+        if (!tids{tid}) {
+            ++cb_tids{tid};
+        }
         return True;
     }
 
     #! Releases a callback admitted with enter(); completes the run if it was the last
     leave() {
+        # once per callback, as enter()
+        int tid = gettid();
         *code d;
         {
-            AutoLock al(m);
+            m.lock();
+            on_exit m.unlock();
             if (in_flight <= 0) {
                 throw "PRODUCER-CLOSE-ERROR", "leave() called without enter()";
             }
             --in_flight;
-            releaseTidIntern();
-            d = checkCompleteIntern();
+            # the record of a thread that is not a thread of the run, if any, is released here, not with a call: a call
+            # costs more than the update
+            if (cb_tids{tid}) {
+                if (cb_tids{tid} > 1) {
+                    --cb_tids{tid};
+                } else {
+                    remove cb_tids{tid};
+                }
+            }
+            # only a callback that may complete the run calls the check
+            if (!in_flight && (closing || finished)) {
+                d = checkCompleteIntern();
+            }
         }
-        complete(d);
+        if (d) {
+            complete(d);
+        }
     }
 
     #! Delivers a callback of the run: admits it, calls it and releases it, also when it throws
@@ -445,7 +472,7 @@ public class ProducerCloseRun {
     */
     bool waitClosed(*timeout timeout) {
         AutoLock al(m);
-        if (tids{gettid()}) {
+        if (tids{gettid()} || cb_tids{gettid()}) {
             throw "PRODUCER-CLOSE-ERROR", sprintf("TID %d cannot wait for the producer run that it belongs to",
                 gettid());
         }
@@ -468,7 +495,8 @@ public class ProducerCloseRun {
     #! Returns True if the calling thread is a thread of the run or is in one of its callbacks
     bool inRun() {
         AutoLock al(m);
-        return tids{gettid()} > 0;
+        string tid = gettid().toString();
+        return tids{tid} > 0 || cb_tids{tid} > 0;
     }
 
     #! Returns True if the run has been asked to close
