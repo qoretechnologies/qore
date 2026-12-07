@@ -678,11 +678,10 @@ public class AbstractFileLocationHandler {
     #! Removes any user information (a user name and password) from a URL-like location string
     /** The user information is found as @ref Qore::parse_url() "parse_url()" and the HTTP client find it, so a
         password can contain unencoded \c "/", \c "?", \c ":", and \c "@" characters, but not \c "#", which ends
-        the authority (it must be encoded as \c "%23").  If the location cannot be parsed, or if it has an \c "@" in
-        its fragment with a \c ":" before it (which can be the end of a password with a raw \c "#", as
-        @ref Qore::get_masked_url() "get_masked_url()" takes it), everything up to the last \c "@" is removed; so is
-        the host of a URL with another \c ":" (of a port, or in the path, query or fragment; not of an IPv6 address
-        in brackets) and an \c "@" in its fragment: \c "http://host:80/p#a@b" gives \c "http://b".
+        the authority (it must be encoded as \c "%23").  A password that %Qore 2 read in the location, with a raw
+        \c "#" (as in \c "http://user:12#pw@host", which has no password now), is removed with the user information
+        that it ends, up to the \c "@" after it, as @ref Qore::get_masked_url() "get_masked_url()" masks it.  If the
+        location cannot be parsed, everything up to the last \c "@" is removed.
 
         @param location a location string
 
@@ -695,6 +694,22 @@ public class AbstractFileLocationHandler {
         if (!parts || parts[1] !~ /@/) {
             return location;
         }
+        # get_masked_url() masks the password that parse_url() finds and the password that Qore 2 read in the
+        # location as given (with a raw '#', which ends the authority now; qore#8827), both from the first ':' after
+        # the scheme to an '@', and all text between them when they differ: the user information is then removed up
+        # to that '@'; in a location that cannot be parsed, it masks the text up to the last '@' (removed below)
+        string masked = get_masked_url(location);
+        if (masked != location) {
+            string masked_rest = masked.substr(parts[0].length());
+            *list<*string> after = (masked_rest =~ x/^[^:]*:<masked>@(.*)$/s);
+            if (after) {
+                return parts[0] + after[0];
+            }
+            # the masked text does not start at the first ':' (a location that cannot be parsed with an IPv6 address
+            # in brackets): everything up to the last '@' is removed, as for any location that cannot be parsed
+            masked_rest =~ s/^.*@//s;
+            return parts[0] + masked_rest;
+        }
         string rest = parts[1];
         *hash<UrlInfo> url;
         try {
@@ -702,15 +717,7 @@ public class AbstractFileLocationHandler {
         } catch (hash<ExceptionInfo> ex) {
             # the location cannot be used; never report anything that could be user information
         }
-        # an '@' in the fragment with a ':' before it can be the end of a password with a raw '#', which ends the
-        # authority, so then everything up to the last '@' is removed, as get_masked_url() masks it; a ':' of an IPv6
-        # address in brackets at the start of the authority is not counted, as user information has no '[' or ']'
-        # (only a ']' before any '/', '?', '#' or '@' closes such an address, as get_masked_url() takes it)
-        int fragment = rest.find("#");
-        int at = rest.rfind("@");
-        int right_bracket = rest =~ /^\[[^\]\/?#@]*\]/ ? rest.find("]") : -1;
-        int colon = rest.find(":", right_bracket + 1);
-        if (url && (fragment < 0 || at < fragment || colon < 0 || colon > at)) {
+        if (url) {
             if (!exists url.username && !exists url.password) {
                 return location;
             }

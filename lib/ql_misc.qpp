@@ -2138,11 +2138,9 @@ string get_http_accept_charset(*string accept_charset) [flags=RET_VALUE_ONLY,NAM
     NUL character cannot be parsed, and it is not shown in the exception
 
     @note A raw \c '#' ends the host of a URL, so that \c "http://user:12#pw@host" has the host \c "user", the port
-    \c 12 and no password, but since a URL with a raw \c '#' in its password was read as such before %Qore 3.0, a URL
-    whose last \c '@' is in its fragment with a \c ':' before it is returned as @ref get_masked_url() returns it: as
-    given, with the text from the first \c ':' to the last \c '@' masked (\c "http://user:<masked>@host"); this also
-    masks an \c '@' in the fragment of a URL with any other \c ':' (of a port, or in the path, query or fragment; not
-    of an IPv6 address in brackets): \c "http://host:80/p#a@b" gives \c "http://host:<masked>@b"
+    \c 12 and no password, but %Qore 2 read the password \c "12#pw" in it: when %Qore 2 read a password in a URL that
+    the parser does not find there (see @ref get_masked_url()), the URL is returned as @ref get_masked_url() returns
+    it, as given with the passwords masked (\c "http://user:<masked>@host"), and not rebuilt from its parts
 
     @see get_masked_url() for a function that never throws, for messages and logs
 
@@ -2154,11 +2152,11 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
         assert(*xsink);
         return QoreValue();
     }
-    // an '@' in the fragment with a ':' before it can be the end of a password with a raw '#' (qore#8827): the URL is
-    // returned as given with the text from the first ':' to the last '@' masked, not rebuilt from the parts that the
-    // parser found, as they do not have the password
+    // a password that release 2.2.1 read in the URL and the parser does not find there, as with a raw '#', which ends
+    // the authority now (qore#8827): the URL is returned as given with the passwords masked, not rebuilt from the
+    // parts that the parser found, as they do not have that password
     std::string raw(url->c_str(), url->size());
-    if (q_url_fragment_has_user_info(raw)) {
+    if (q_url_legacy_password_differs(raw)) {
         return new QoreStringNode(q_mask_url_password(raw), url->getEncoding());
     }
     if (!qurl.getPassword()) {
@@ -2212,16 +2210,17 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
 //! Returns a URL with any password masked, for messages and logs
 /** Unlike @ref get_safe_url(), this function never throws an exception, so it can be used to report an error with a
     URL that cannot be parsed: a URL that can be parsed has the password that the parser finds replaced with
-    \c "<masked>" where it appears, and in any other string the text between the first \c ':' and the last \c '@'
-    is masked, as a password can have a raw \c '?', \c '#' or \c '/'.  The rest of the string is returned as given.
+    \c "<masked>" where it appears, and in any other string the text between the first \c ':' (not one of an IPv6
+    address in brackets at the start of the host) and the last \c '@' is masked, as a password can have a raw
+    \c '?', \c '#' or \c '/'.  The rest of the string is returned as given.
 
     A raw \c '#' ends the host of a URL, so that \c "http://user:12#pw@host" has the host \c "user", the port
-    \c 12 and no password, but it was read with the password \c "12#pw" before %Qore 3.0: a URL whose last \c '@' is
-    in its fragment with a \c ':' before it is masked from the first \c ':' to the last \c '@' too
-    (\c "http://user:<masked>@host").  This also masks an \c '@' in the fragment of a URL with any other \c ':' (of a
-    port, or in the path, query or fragment; not of an IPv6 address in brackets), as it cannot be told from a password:
-    \c "http://host:80/p#a@b" gives \c "http://host:<masked>@b".  An \c '@' in the path or query is masked only where
-    the parser finds a password, as in \c "http://user:a/b@host"
+    \c 12 and no password, but %Qore 2 read the password \c "12#pw" in it, and a URL with a raw \c '#' in its
+    password can come from code written for it: the password that %Qore 2 read in the URL as given is masked too
+    (\c "http://user:<masked>@host"), and when it is not the one that the parser finds, all text from the first to
+    the last character of either is masked (\c "http://user:pw@host#x@y" gives \c "http://user:<masked>@y", as
+    %Qore 2 read the password \c "pw@host#x" in it).  A URL in which neither finds a password, such as
+    \c "http://host:80/p#a@b", is returned unchanged
 
     @param url the URL to process
 
@@ -2233,7 +2232,8 @@ logger.info("connecting to %s", get_masked_url(url));
     @endcode
 
     @note The whole string is processed, including any part after a NUL character; a string with a NUL character
-    cannot be parsed as a URL, so the text between the first \c ':' and the last \c '@' is masked
+    cannot be parsed as a URL, so the text between the first \c ':' and the last \c '@' is masked, as is the
+    password that %Qore 2 read in the part before the NUL character
 
     @see get_safe_url()
 

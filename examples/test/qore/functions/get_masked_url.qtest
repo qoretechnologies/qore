@@ -43,22 +43,24 @@ class GetMaskedUrlTest inherits QUnit::Test {
             # not a valid URL
             "http://user:SECRET@[bad": "http://user:<masked>@[bad",
             "http://user:SECRET@:99999/x": "http://user:<masked>@:99999/x",
-            # a raw '#' ends the authority, so these parse with no password (or a shorter one), but an '@' in the
-            # fragment with a ':' before it can be the end of a password with a raw '#' (as release 2.2.1 read most of
-            # them): the text from the first ':' to the last '@' is masked
+            # a raw '#' ends the authority, so these parse with no password (or a shorter one), but release 2.2.1 read
+            # the password from the first ':' to an '@' after the '#', which is masked as it read it (see
+            # url-password-masking.qtest for the other functions)
             "http://user:12#SECRET@proxy": "http://user:<masked>@proxy",
             "http://user:12#SECRET@proxy:80/p": "http://user:<masked>@proxy:80/p",
             "user:12#SECRET@proxy": "user:<masked>@proxy",
-            "http://user:12/x#SECRET@proxy": "http://user:<masked>@proxy",
             "http://user:pw@host:1#SECRET@proxy": "http://user:<masked>@proxy",
             "http://host#user:SECRET@proxy": "http://host#user:<masked>@proxy",
             "http://user:12#a://SECRET@proxy": "http://user:<masked>@proxy",
-            # an '@' in the fragment of a URL with another ':' is masked too, as a password cannot be told from it
-            "http://host:80/path#a@b": "http://host:<masked>@b",
-            "http://[::1]:80/path#a@b": "http://[::1]:<masked>@b",
+            "http://user:@#SECRET@proxy:3128": "http://user:<masked>@proxy:3128",
+            "http://[u:SECRET]#x@proxy:3128": "http://[u:<masked>@proxy:3128",
+            "mailto:x#a@b": "mailto:<masked>@b",
+            # release 2.2.1 read the users "host/a" and "host/p?t=1" with the passwords "b#c" and "2#x" in these
             "http://host/a:b#c@d": "http://host/a:<masked>@d",
             "http://host/p?t=1:2#x@y": "http://host/p?t=1:<masked>@y",
-            "mailto:x#a@b": "mailto:<masked>@b",
+            # release 2.2.1 read the user "[" and the password ":1]/p#a" or ":1]#a" in these
+            "http://[::1]/p#a@b": "http://[:<masked>@b",
+            "http://[fe80::1]#a@b": "http://[fe80:<masked>@b",
             # a ']' after the fragment or the '@' does not close an IPv6 address in brackets
             "http://[#user:SECRET@proxy]": "http://[#user:<masked>@proxy]",
             "http://[bad#u:SECRET@h]x": "http://[bad#u:<masked>@h]x",
@@ -68,9 +70,17 @@ class GetMaskedUrlTest inherits QUnit::Test {
             "not a url", "", "https://host/p?q=1",
             # an '@' in the fragment with no ':' before it, and an '@' before the fragment
             "http://host/p#a@b", "http://host#a@b", "http://user@host:80/p#frag", "http://host:80/a@b#c",
-            # the ':' of an IPv6 address in brackets cannot start a password
-            "http://[::1]/p#a@b", "http://[fe80::1]#a@b",
-            "http://host:80/p?q=a@b");
+            "http://host:80/p?q=a@b",
+            # an '@' in the fragment after a port, where release 2.2.1 read no password
+            "http://host:80/path#a@b", "http://[::1]:80/path#a@b", "https://app:8443/#/users/a@b.com",
+            # release 2.2.1 read no password in these either: a port before a '/' ended its user information
+            "http://user:12/x#SECRET@proxy", "http://user:12/SECRET@proxy");
+        # the password that the parser finds and the one that release 2.2.1 read are masked with all text between
+        # them, and the fragment of a password that the parser finds is kept
+        assertEq("http://user:<masked>@y", get_masked_url("http://user:pw@host#x@y"));
+        assertEq("http://user:<masked>@proxy/p#frag@x", get_masked_url("http://user:" + secret + "@proxy/p#frag@x"));
+        # a string with a NUL character: the password that release 2.2.1 read before the NUL character is masked too
+        assertEq("http://[u:<masked>@proxy:3128\x00z", get_masked_url("http://[u:" + secret + "]#x@proxy:3128\x00z"));
         # the password that the parser finds is masked, and a fragment without an '@' is kept
         assertEq("http://user:<masked>@host:80/p#frag", get_masked_url("http://user:" + secret + "@host:80/p#frag"));
     }

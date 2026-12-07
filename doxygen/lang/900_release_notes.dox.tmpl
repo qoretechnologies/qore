@@ -1711,9 +1711,9 @@
 
     @par URLs End Their Host at a Fragment and Need Brackets for an IPv6 Host
     @ref Qore::parse_url() "parse_url()" and the clients that use it end the host at a \c "#" (a raw \c "#" in a
-    password must be \c "%23"; @ref Qore::get_safe_url() "get_safe_url()" masks from the first \c ":" to an \c "\@" in
-    the fragment), and refuse an IPv6 host without brackets (also \c "::") and a scheme without \c "//" before a host
-    and port (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
+    password must be \c "%23"; @ref Qore::get_safe_url() "get_safe_url()" masks the password that earlier versions
+    read in such a URL), and refuse an IPv6 host without brackets (also \c "::") and a scheme without \c "//" before a
+    host and port (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
 
     @par PostgreSQL Alignment Runs Temporary DDL to Compare Trigger WHEN Conditions
     When a template trigger and the database trigger both have a \c WHEN condition that does not match textually,

@@ -3488,19 +3488,21 @@ static inline bool qore_parse_options_support_ir(const QoreParseOptions& po) {
 DLLLOCAL std::string qore_describe_missing_ir_parse_options(const QoreParseOptions& po);
 
 //! Returns a URL with any password replaced by \c "<masked>", for messages; never fails
-/** A URL that can be parsed has the password that the parser finds masked where it appears; otherwise, and when the
-    last \c '@' is in the fragment with a \c ':' before it (see q_url_fragment_has_user_info()), any text between the
-    first \c ':' and the last \c '@' is taken for a password and masked.
+/** The password that the parser finds is masked where it appears, and so is the password that release 2.2.1 read in
+    the URL as given (a raw \c '#' ends the authority now, but it did not then: \c "http://user:12#pw@host" has no
+    password now; see q_url_legacy_password_differs()); when they differ, the text between them is masked too.  In a
+    URL that cannot be parsed, any text between the first \c ':' (outside an IPv6 address in brackets at the start of
+    the authority) and the last \c '@' is taken for a password and masked as well.
 */
 DLLLOCAL std::string q_mask_url_password(const char* url);
 // masks the password in the whole string, including any part after a NUL character
 DLLLOCAL std::string q_mask_url_password(const std::string& url);
 
-//! Returns true if the last \c '@' of a URL is in its fragment, with a \c ':' before it after any scheme
-/** A \c ':' of an IPv6 address in brackets at the start of the authority is not counted; q_mask_url_password() masks
-    such a URL from the first \c ':' that is counted to the last \c '@'.
+//! Returns true if release 2.2.1 read a non-empty password in a URL that the parser does not find where it read it
+/** That is, the parser finds no password, another one, or none at all, as the URL cannot be parsed; a URL with a NUL
+    character gives false.  q_mask_url_password() masks the password that release 2.2.1 read too.
 */
-DLLLOCAL bool q_url_fragment_has_user_info(const std::string& url);
+DLLLOCAL bool q_url_legacy_password_differs(const std::string& url);
 
 DLLLOCAL extern QoreString& YamlNullString;
 

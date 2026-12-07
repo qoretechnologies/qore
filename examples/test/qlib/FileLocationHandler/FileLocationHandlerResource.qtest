@@ -695,23 +695,30 @@ public class FileLocationHandlerResourceTest inherits QUnit::Test {
             "http://user:a/b@c@host/x": "http://host/x",
             # cannot be parsed
             "http://user:pass@[bad": "http://[bad",
-            # a raw '#' ends the authority, so these parse with no password (or a shorter one), but an '@' in the
-            # fragment with a ':' before it can be the end of a password with a raw '#'
+            # a raw '#' ends the authority, so these parse with no password (or another one), but release 2.2.1 read
+            # a password with a raw '#' in them, which is removed with the user information that it ends
             "http://user:12#secret@proxy/f": "http://proxy/f",
             "http://user:pw@host:1#secret@proxy": "http://proxy",
             "http://host#user:secret@proxy": "http://proxy",
-            # an '@' in the fragment with another ':' cannot be told from the end of a password
-            "http://host:80/p#a@b": "http://b",
-            "http://[::1]:80/f#a@b": "http://b",
+            "http://user:@#secret@proxy:3128": "http://proxy:3128",
+            "http://[u:secret]#x@proxy:3128": "http://proxy:3128",
+            "http://user:pw@host#x@y": "http://y",
+            # release 2.2.1 read the user "[" and the password ":1]/f#a" in this one
+            "http://[::1]/f#a@b": "http://b",
+            # cannot be parsed
             "http://[#user:secret@proxy]": "http://proxy]",
+            # the fragment of a location whose password the parser finds is kept
+            "http://user:secret@proxy/p#frag@x": "http://proxy/p#frag@x",
+            # nothing to remove: release 2.2.1 read no password after a port
+            "http://host:80/p#a@b": "http://host:80/p#a@b",
+            "http://[::1]:80/f#a@b": "http://[::1]:80/f#a@b",
+            "https://app:8443/#/users/a@b.com": "https://app:8443/#/users/a@b.com",
             # nothing to remove
             "http://host/f": "http://host/f",
             "http://host:80/a@b": "http://host:80/a@b",
             "http://host/p#a@b": "http://host/p#a@b",
             "http://host:80/p#frag": "http://host:80/p#frag",
             "http://host:80/a@b#c": "http://host:80/a@b#c",
-            # the ':' of an IPv6 address in brackets cannot start a password
-            "http://[::1]/f#a@b": "http://[::1]/f#a@b",
             "no scheme user:pw@host": "no scheme user:pw@host",
         }.pairIterator();
         # the user information that the parser finds is removed, and a fragment without an '@' is kept

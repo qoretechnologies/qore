@@ -508,69 +508,184 @@ static size_t q_url_first_colon(const std::string& str, size_t start) {
     return str.find(':', start);
 }
 
-// returns true if the last '@' of the URL is in its fragment, with a ':' that can start a password before it
-static bool q_url_fragment_user_info(const std::string& str, size_t start) {
-    // the fragment starts at the first '#' of the URL; a '#' cannot come before the end of a scheme
-    size_t fragment = str.find('#', start);
-    if (fragment == std::string::npos) {
+// finds the password that release 2.2.1 read in a URL (qore#8827); returns false if it read none
+static bool q_url_legacy_password_span(const std::string& url, size_t& pos, size_t& len) {
+    // the steps of the parser of release 2.2.1 up to the password, on the URL as given: the scheme ends at the
+    // first "://", the path at the first '/' (or else '?') after any user information, and a '#' ends nothing
+    size_t base = 0;
+    bool file_or_none = true;
+    size_t protocol_separator = url.find("://");
+    if (protocol_separator != std::string::npos) {
+        base = protocol_separator + 3;
+        std::string protocol = url.substr(0, protocol_separator);
+        for (char& c : protocol) {
+            c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+        }
+        file_or_none = protocol == "file";
+        // a Windows path in a file:// URL ("file:///c:/dir")
+        if (file_or_none) {
+            std::string rest = url.substr(base);
+            if (rest.size() >= 3 && (rest[0] == '/' || rest[0] == '\\')
+                    && isalpha(static_cast<unsigned char>(rest[1])) && rest[2] == ':'
+                    && !isdigit(static_cast<unsigned char>(rest[3])) && rest.find('@') == std::string::npos) {
+                return false;
+            }
+        }
+    }
+    std::string sbuf = url.substr(base);
+    // a Windows or UNC path without a scheme or in a file:// URL
+    if (file_or_none && sbuf.size() >= 2
+            && ((isalpha(static_cast<unsigned char>(sbuf[0])) && sbuf[1] == ':'
+                    && !isdigit(static_cast<unsigned char>(sbuf[2])))
+                || (sbuf[0] == '\\' && sbuf[1] == '\\')
+                || (sbuf[0] == '/' && sbuf[1] == '/'))
+            && sbuf.find('@') == std::string::npos) {
         return false;
     }
-    size_t at = str.rfind('@');
-    if (at == std::string::npos || at < fragment) {
+
+    // the end of the user information: after the first '@' that follows the first ':', unless the text after that
+    // ':' has a port (1 to 5 digits before a '/' or the end)
+    size_t path_start = sbuf.find(':');
+    if (path_start != std::string::npos && path_start) {
+        if (!std::regex_search(sbuf.c_str() + path_start + 1, check_port)) {
+            path_start = sbuf.find('@', path_start + 1);
+        } else if (sbuf.find('@', path_start + 1) == std::string::npos) {
+            path_start = std::string::npos;
+        }
+    }
+    if (path_start == std::string::npos) {
+        path_start = 0;
+    }
+
+    // the path starts at the first '/', or else the first '?', after that; the user information then ends at the
+    // last '@' before the path, unless a ':' and an '@' follow the '/' or '?' (issue #3457)
+    path_start = sbuf.find('/', path_start);
+    if (path_start == std::string::npos) {
+        path_start = sbuf.find('?');
+    }
+    if (path_start != std::string::npos) {
+        size_t char_pos = sbuf.find(':', path_start + 1);
+        if (char_pos != std::string::npos) {
+            size_t char_pos2 = sbuf.find('@', path_start + 1);
+            if (char_pos2 != std::string::npos) {
+                if (char_pos2 > char_pos) {
+                    char_pos = char_pos2;
+                }
+                path_start = sbuf.find('/', char_pos + 1);
+                if (path_start == std::string::npos) {
+                    path_start = sbuf.find('?', char_pos + 1);
+                }
+            }
+        }
+        if (path_start != std::string::npos) {
+            sbuf.erase(path_start);
+        }
+    }
+
+    // the password is from the first ':' to the last '@' before the path
+    size_t username_end = sbuf.rfind('@');
+    if (username_end == std::string::npos) {
         return false;
     }
-    size_t colon = q_url_first_colon(str, start);
-    return colon != std::string::npos && colon < at;
+    size_t pw_start = sbuf.find(':');
+    if (pw_start == std::string::npos || pw_start > username_end) {
+        return false;
+    }
+    pos = base + pw_start + 1;
+    len = username_end - (pw_start + 1);
+    return true;
 }
 
-bool q_url_fragment_has_user_info(const std::string& url) {
-    return q_url_fragment_user_info(url, q_url_scheme_end(url));
+// finds the password that the parser finds in a URL without a NUL character; returns -1 if the URL cannot be parsed,
+// 1 if the password is not found in the URL as given, and 0 otherwise (len is 0 if it has no password or an empty one)
+static int q_url_parser_password_span(const std::string& str, size_t& pos, size_t& len) {
+    len = 0;
+    qore_url_private url_priv;
+    url_priv.parse(str.c_str());
+    if (!url_priv.isValid()) {
+        return -1;
+    }
+    if (url_priv.password && !url_priv.password->empty()) {
+        // the password follows the first ':' after the scheme and is followed by an '@'
+        std::string needle = std::string(":") + url_priv.password->c_str() + "@";
+        size_t found = str.find(needle, q_url_scheme_end(str));
+        if (found == std::string::npos) {
+            return 1;
+        }
+        pos = found + 1;
+        len = url_priv.password->size();
+    }
+    return 0;
+}
+
+bool q_url_legacy_password_differs(const std::string& url) {
+    size_t legacy_pos, legacy_len;
+    if (url.find('\0') != std::string::npos || !q_url_legacy_password_span(url, legacy_pos, legacy_len)
+            || !legacy_len) {
+        return false;
+    }
+    size_t pos, len;
+    if (q_url_parser_password_span(url, pos, len)) {
+        return true;
+    }
+    return len != legacy_len || pos != legacy_pos;
 }
 
 std::string q_mask_url_password(const std::string& url) {
     std::string str(url);
-    size_t start = q_url_scheme_end(str);
-    // a URL that can be parsed: the password that the parser finds is masked where it appears; a string with a NUL
-    // character cannot be parsed, as the parser would only see the part before the NUL character.
-    // A raw '#' ends the authority, so that the URL "http://user:12#pw@host" has the host "user", the port 12, and no
-    // password, but release 2.2.1 read it as the password "12#pw" of the host "host", and a URL with a raw '#' in its
-    // password can come from code written for it: when the last '@' is in the fragment with a ':' before it (outside an
-    // IPv6 address in brackets), the text from that ':' to the last '@' is masked as below (qore#8827).  So is an '@'
-    // in the fragment of a URL with any other ':', as of a port ("http://host:80/p#a@b") or in the path, query or
-    // fragment, as it cannot be told from a password; an '@' in the path or query is not, as the parser takes a
-    // password with a raw '/' or '?' for user information as release 2.2.1 did (where it does not, as in
-    // "http://host:80/a@b", release 2.2.1 did not either)
-    if (str.find('\0') == std::string::npos && !q_url_fragment_user_info(str, start)) {
-        qore_url_private url_priv;
-        url_priv.parse(str.c_str());
-        if (url_priv.isValid()) {
-            if (!url_priv.password || url_priv.password->empty()) {
-                return str;
-            }
-            std::string needle = std::string(":") + url_priv.password->c_str() + "@";
-            size_t pos = str.find(needle, start);
-            if (pos != std::string::npos) {
-                str.replace(pos + 1, url_priv.password->size(), "<masked>");
-                return str;
+    // the text from begin to end is masked: it covers each password found below, so that, when they differ, the text
+    // between them is masked too
+    size_t begin = std::string::npos;
+    size_t end = 0;
+    auto add = [&begin, &end] (size_t pos, size_t len) {
+        if (pos < begin) {
+            begin = pos;
+        }
+        if (pos + len > end) {
+            end = pos + len;
+        }
+    };
+
+    // the password that release 2.2.1 read in the URL as given is masked: a raw '#' ends the authority, so that
+    // "http://user:12#pw@host" has the host "user", the port 12, and no password, but release 2.2.1 read it as the
+    // password "12#pw" of the host "host", and a URL with a raw '#' in its password can come from code written for it
+    // (qore#8827); release 2.2.1 read only the part before any NUL character
+    size_t nul = str.find('\0');
+    size_t pos, len;
+    if (q_url_legacy_password_span(nul == std::string::npos ? str : str.substr(0, nul), pos, len) && len) {
+        add(pos, len);
+    }
+    // a string with a NUL character cannot be parsed, as the parser would only see the part before the NUL
+    // character, so it is masked as a URL that cannot be parsed, below
+    bool valid = false;
+    if (nul == std::string::npos) {
+        // and the password that the parser finds, where it appears
+        if (!q_url_parser_password_span(str, pos, len)) {
+            valid = true;
+            if (len) {
+                add(pos, len);
             }
         }
     }
-    // otherwise any text between the first ':' and the last '@' is taken for a password: a URL that cannot be parsed
-    // can have a raw '?', '#' or '/' in its password (a raw '#' ends the authority, so that the "port" is the start
-    // of the password, and the URL cannot be parsed, or the URL has the user information in its fragment, as above),
-    // so the text is masked also when one of them comes before the '@' (qore#8827)
-    if (str.size() == start) {
-        return str;
+
+    // a URL that cannot be parsed (or whose password is not found as given): any text between the first ':' and the
+    // last '@' is taken for a password, as it can have a raw '?', '#' or '/' (a raw '#' ends the authority, so that
+    // the "port" is the start of the password, and the URL cannot be parsed), so the text is masked also when one of
+    // them comes before the '@' (qore#8827)
+    if (!valid) {
+        size_t start = q_url_scheme_end(str);
+        size_t at = str.rfind('@');
+        if (at != std::string::npos && at >= start) {
+            size_t colon = q_url_first_colon(str, start);
+            if (colon != std::string::npos && colon < at) {
+                add(colon + 1, at - colon - 1);
+            }
+        }
     }
-    size_t at = str.rfind('@');
-    if (at == std::string::npos || at < start) {
-        return str;
+
+    if (begin != std::string::npos) {
+        str.replace(begin, end - begin, "<masked>");
     }
-    size_t colon = q_url_first_colon(str, start);
-    if (colon == std::string::npos || colon > at) {
-        return str;
-    }
-    str.replace(colon + 1, at - colon - 1, "<masked>");
     return str;
 }
 

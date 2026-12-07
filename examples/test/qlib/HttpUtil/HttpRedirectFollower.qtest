@@ -236,7 +236,8 @@ public class HttpRedirectFollowerTest inherits QUnit::Test {
             assertFalse(ex.desc =~ /secret/, ex.desc);
         }
         # a password with a raw '#' or '/' (qore#8827)
-        foreach string url in ("http://user:pw#secret@proxy", "http://user:a/secret@") {
+        foreach string url in ("http://user:pw#secret@proxy", "http://user:a/secret@",
+                "http://[u:secret]x#y@proxy", "http://user:@#secret@proxy:abc") {
             try {
                 HttpRedirectFollower::parseOrigin(url);
                 assertTrue(False, "no exception raised: " + url);
