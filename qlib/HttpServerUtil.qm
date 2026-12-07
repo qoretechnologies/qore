@@ -145,7 +145,19 @@ module HttpServerUtil {
     @ref httputil_message_fields):
 
     @code{.py}
-*string accept = http_get_field(hdr, "accept");
+*string ct = http_get_field(hdr, "content-type");
+    @endcode
+
+    A field that a request has more than once is given as a list of its values, one for each field line.  The lines
+    of a field whose value is a comma-separated list (ex: \c Accept or \c Accept-Encoding) mean the same as one line
+    with the values joined with commas (RFC 9110 section 5.3); read such a field with
+    @ref HttpUtil::http_get_list_field() "http_get_list_field()", which gives that value whether the client sent
+    one line or several:
+
+    @code{.py}
+*string accept = http_get_list_field(hdr, "accept");
+# the media types of the list; a comma in a quoted string does not separate them
+list<string> types = http_split_list(accept);
     @endcode
 
     The server sets the following keys in them:
@@ -341,6 +353,14 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
 
 
     @section httputil1_6 HttpServerUtil 1.6
+    - @ref HttpServer::AbstractHttpRequestHandler::decodeRequestBody() "AbstractHttpRequestHandler::decodeRequestBody()"
+      now translates \c UNSUPPORTED-CONTENT-ENCODING to the request-only \c HTTP-UNSUPPORTED-CONTENT-ENCODING error (so
+      servers map only request-decoding errors to HTTP 415 with \c Accept-Encoding, leaving handler-raised
+      \c UNSUPPORTED-CONTENT-ENCODING errors unchanged); @ref HttpServer::AbstractHttpRequestHandler::decodeBody()
+      "decodeBody()" now matches content codings case-insensitively (RFC 9110 section 8.4.1); added
+      @ref HttpServer::AbstractHttpRequestHandler::SupportedRequestContentEncodings
+      "AbstractHttpRequestHandler::SupportedRequestContentEncodings"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8745">issue 8745</a>)
     - the new method
       @ref HttpServer::HttpListenerInterface::controllerStoppedAccepting() "HttpListenerInterface::controllerStoppedAccepting()"
       tells a listener that the async I/O controller stopped its accepts on its own (issue #8666)
@@ -484,6 +504,8 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
       events are pushed when they occur, so that open streams do not hold the threads of the handler pool
     - added @ref HttpServer::http_parse_content_length() "http_parse_content_length()", a strict parser of the
       \c Content-Length header (RFC 9110 section 8.6)
+    - a repeated \c Accept or \c Content-Encoding field of a request is read as the values of its field lines joined
+      with commas (<a href="https://github.com/qoretechnologies/qore/issues/8720">issue 8720</a>)
     - fixed logging sensitive data: @ref HttpServer::http_mask_data() "http_mask_data()" masked only the first
       \c pass or \c password value and no other credentials such as tokens, API keys and cookies; it now masks every
       value of the names listed in @ref HttpServer::http_is_sensitive_key() "http_is_sensitive_key()" and URL
@@ -3314,7 +3336,7 @@ public class AbstractAuthenticator {
         @since HttpServerUtil 1.6
     */
     string getDefault401ContentType(*hash<auto> cx) {
-        *string accept = http_get_field(cx.hdr, "accept") ?? cx.hdr.Accept;
+        *string accept = http_get_list_field(cx.hdr, "accept") ?? cx.hdr.Accept;
         if (accept && accept =~ /text\/html/i) {
             return MimeTypeHtml;
         }
@@ -6171,6 +6193,14 @@ public class AbstractHttpRequestHandler {
         /** @deprecated no longer used: see @ref staticPersistenceCleanup()
         */
         const string PersistenceHandlerKey = "_AHRH_ph";
+
+        #! \c Accept-Encoding response header value listing the request content codings accepted by decodeBody()
+        /** Sent with HTTP 415 (Unsupported Media Type) responses when a request carries an unsupported
+            \c Content-Encoding (RFC 9110 section 15.5.16, section 12.5.3).
+
+            @since HttpServerUtil 1.6
+        */
+        const string SupportedRequestContentEncodings = "zstd, br, gzip, deflate, bzip2, identity";
     }
 
     private {
@@ -8027,7 +8057,8 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         if (max_size < 0) {
             max_size = 0;
         }
-        switch (content_encoding) {
+        # RFC 9110 section 8.4.1: content coding names are case-insensitive
+        switch (content_encoding.lwr()) {
             case "br":
                 return string_encoding
                     ? unbrotli_to_string(body, string_encoding, max_size)
@@ -8067,7 +8098,10 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
         @return the decoded body
 
-        @throw UNSUPPORTED-CONTENT-ENCODING the content encoding is not supported
+        @throw HTTP-UNSUPPORTED-CONTENT-ENCODING the content encoding is not supported; the server answers this
+        request-only error with HTTP 415 (Unsupported Media Type) and an \c Accept-Encoding header listing
+        @ref SupportedRequestContentEncodings (a handler's own \c UNSUPPORTED-CONTENT-ENCODING from decodeBody() or
+        encodeBody() is not mapped to 415)
         @throw HTTP-BODY-TOO-LARGE the decoded body exceeds \a max_size; the server answers this error with HTTP 413
         (Content Too Large)
 
@@ -8080,6 +8114,9 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             if (ex.err == "DECOMPRESSION-LIMIT-EXCEEDED") {
                 throw "HTTP-BODY-TOO-LARGE", sprintf("the request body with Content-Encoding %y exceeds the maximum "
                     "decoded body size of %d bytes", content_encoding, max_size);
+            }
+            if (ex.err == "UNSUPPORTED-CONTENT-ENCODING") {
+                throw "HTTP-UNSUPPORTED-CONTENT-ENCODING", ex.desc;
             }
             rethrow;
         }
@@ -8206,6 +8243,9 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
         @return the request body
 
+        @throw HTTP-UNSUPPORTED-CONTENT-ENCODING the content encoding is not supported; the server answers this
+        request-only error with HTTP 415 (Unsupported Media Type) and an \c Accept-Encoding header listing
+        @ref SupportedRequestContentEncodings
         @throw HTTP-BODY-TOO-LARGE the decompressed body exceeds the maximum size
         @throw HTTP-BODY-ENCODING-ERROR the body is text that is not valid in its encoding (a binary body is never
         refused); the server answers this error with HTTP 400 (Bad Request)
@@ -8232,11 +8272,11 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             }
         }
 
-        if (decode && body && http_get_field(hdr, "content-encoding") && decompress) {
+        if (decode && body && http_get_list_field(hdr, "content-encoding") && decompress) {
             # the decompressed octets are text in the charset of the request, decoded as an uncompressed body is,
             # with the socket's encoding as the assumed one (qore#6618)
-            body = AbstractHttpRequestHandler::decodeRequestBody(http_get_field(hdr, "content-encoding"), body, NOTHING,
-                getMaxDecodedBodySize(listener));
+            body = AbstractHttpRequestHandler::decodeRequestBody(http_get_list_field(hdr, "content-encoding"), body,
+                NOTHING, getMaxDecodedBodySize(listener));
             if (decompress_to_string) {
                 body = AbstractHttpRequestHandler::decodeRequestText(hdr, body, getAssumedTextEncoding(s, listener));
             }

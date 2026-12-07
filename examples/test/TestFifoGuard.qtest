@@ -1,0 +1,411 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# TestFifoGuard.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Unit tests for examples/test/TestFifoGuard.qm covering both directions, pre-open peer failure,
+# blocked-in-open peer failure, deterministic peerOpened() hold point, and local open failure (qore#8760).
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ./TestFifoGuard.qm
+
+%exec-class TestFifoGuardTest
+
+class TestFifoGuardTest inherits QUnit::Test {
+    constructor() : QUnit::Test("TestFifoGuard", "1.0", \ARGV) {
+        addTestCase("peer fails before local enters open (both directions + FileInputStream)",
+            \peerFailsBeforeLocalEntersTest());
+        addTestCase("peer fails while local is blocked in open (both directions + FileInputStream)",
+            \peerFailsWhileLocalBlockedTest());
+        addTestCase("peer fails in pre-kernel-open window (held O_RDWR unblock, all 3 methods)",
+            \preKernelOpenWindowTest());
+        addTestCase("peer succeeds and exits after peerOpened() (both directions + FileInputStream)",
+            \peerSucceedsTest());
+        addTestCase("peerOpened() prevents spurious error when peer exits before local_opened is set",
+            \peerOpenedHoldPointTest());
+        addTestCase("local open failure resets local_entered so peerExited() does not hang",
+            \localOpenFailureResetsEnteredTest());
+        addTestCase("cancelled peer thread unblocks local open without throwing",
+            \cancelledPeerExitedTest());
+        set_return_value(main());
+    }
+
+    private checkSkip() {
+        if (!HAVE_UNIX_FILEMGT) {
+            testSkip("FIFO tests require UNIX file management");
+        }
+    }
+
+    #! Unblocks any local thread still stuck in open() on failure/mutant runs so the test process always exits cleanly
+    private static releaseBlockedOpen(string fifo, Counter done) {
+        if (done.getCount() == 0) {
+            return;
+        }
+        try {
+            File u();
+            u.open2(fifo, O_RDWR);
+            on_exit u.close();
+            done.waitForZero(5s);
+        } catch () {
+        }
+    }
+
+    peerFailsBeforeLocalEntersTest() {
+        checkSkip();
+        TmpDir dir("fifo-guard-pre-");
+        string fifo = dir.path + "/p";
+        assertEq(0, mkfifo(fifo));
+
+        list<hash<auto>> cases = (
+            {"name": "openForRead", "writes": False, "msg": "writer died early",
+                "fn": sub (TestFifoGuard::FifoGuard g) { g.openForRead(); }},
+            {"name": "openFileInputStream", "writes": False, "msg": "stream writer died early",
+                "fn": sub (TestFifoGuard::FifoGuard g) { g.openFileInputStream(); }},
+            {"name": "openForWrite", "writes": True, "msg": "reader died early",
+                "fn": sub (TestFifoGuard::FifoGuard g) { g.openForWrite(); }},
+        );
+
+        foreach hash<auto> c in (cases) {
+            TestFifoGuard::FifoGuard g(fifo, c.writes);
+            g.peerExited(c.msg);
+            Counter done(1);
+            Queue res();
+            on_exit releaseBlockedOpen(fifo, done);
+            background sub () {
+                on_exit done.dec();
+                try {
+                    c.fn(g);
+                    res.push({"ok": True});
+                } catch (hash<ExceptionInfo> ex) {
+                    res.push({"ok": False, "err": ex.err, "desc": ex.desc});
+                }
+            }();
+            hash<auto> r = res.get(2s);
+            assertFalse(r.ok, "pre-open " + c.name + " threw");
+            assertEq("FIFO-PEER-ERROR", r.err, "pre-open " + c.name + " error code");
+            assertEq(c.msg, r.desc, "pre-open " + c.name + " desc");
+            assertEq(0, done.waitForZero(5s), "pre-open " + c.name + " thread exited");
+        }
+    }
+
+    peerFailsWhileLocalBlockedTest() {
+        checkSkip();
+        TmpDir dir("fifo-guard-blk-");
+        string fifo = dir.path + "/p";
+        assertEq(0, mkfifo(fifo));
+
+        list<hash<auto>> cases = (
+            {"name": "openForRead", "writes": False, "fn": sub (TestFifoGuard::FifoGuard g) { g.openForRead(); }},
+            {"name": "openFileInputStream", "writes": False,
+                "fn": sub (TestFifoGuard::FifoGuard g) { g.openFileInputStream(); }},
+            {"name": "openForWrite", "writes": True, "fn": sub (TestFifoGuard::FifoGuard g) { g.openForWrite(); }},
+        );
+
+        foreach hash<auto> c in (cases) {
+            TestFifoGuard::FifoGuard g(fifo, c.writes);
+            Counter entered(1);
+            g.setOnEnter(entered);
+            Counter done(1);
+            Counter peer_exited_done(1);
+            Queue res();
+            on_exit {
+                releaseBlockedOpen(fifo, done);
+                peer_exited_done.waitForZero(10s);
+            }
+            background sub () {
+                on_exit done.dec();
+                try {
+                    c.fn(g);
+                    res.push({"ok": True});
+                } catch (hash<ExceptionInfo> ex) {
+                    res.push({"ok": False, "err": ex.err, "desc": ex.desc});
+                }
+            }();
+            assertEq(0, entered.waitForZero(2s), c.name + " premise: local thread entered guard");
+            assertTrue(g.isEntered(), c.name + " premise: isEntered() is True");
+            background sub () {
+                on_exit peer_exited_done.dec();
+                g.peerExited("peer crashed while local blocked: " + c.name);
+            }();
+            hash<auto> r = res.get(2s);
+            assertFalse(r.ok, c.name + " failed instead of hanging");
+            assertEq("FIFO-PEER-ERROR", r.err, c.name + " error code");
+            assertEq("peer crashed while local blocked: " + c.name, r.desc, c.name + " desc");
+            assertEq(0, peer_exited_done.waitForZero(2s), c.name + " peerExited() returned");
+            assertEq(0, done.waitForZero(5s), c.name + " local thread exited");
+        }
+    }
+
+    preKernelOpenWindowTest() {
+        checkSkip();
+        TmpDir dir("fifo-guard-prekern-");
+        string fifo = dir.path + "/p";
+        assertEq(0, mkfifo(fifo));
+
+        list<hash<auto>> cases = (
+            {"name": "openForRead", "writes": False, "fn": sub (TestFifoGuard::FifoGuard g) { g.openForRead(); }},
+            {"name": "openFileInputStream", "writes": False,
+                "fn": sub (TestFifoGuard::FifoGuard g) { g.openFileInputStream(); }},
+            {"name": "openForWrite", "writes": True, "fn": sub (TestFifoGuard::FifoGuard g) { g.openForWrite(); }},
+        );
+
+        foreach hash<auto> c in (cases) {
+            # Deterministic hold point between setting local_entered = True and entering kernel open():
+            # peerExited() must open O_RDWR and KEEP holding it until local's kernel open returns and clears
+            # local_entered. If the hold loop is removed (mutant F), peerExited() closes O_RDWR and exits early.
+            TestFifoGuard::FifoGuard g(fifo, c.writes);
+            Counter before_open(1);
+            Queue release_before_open();
+            Counter unblock_opened(1);
+            g.setBeforeOpenHook(sub () {
+                before_open.dec();
+                try {
+                    release_before_open.get(5s);
+                } catch () {
+                }
+            });
+            g.setOnUnblockOpen(unblock_opened);
+            Counter done(1);
+            Counter peer_exited_done(1);
+            Queue res();
+            on_exit {
+                release_before_open.push(True);
+                releaseBlockedOpen(fifo, done);
+                peer_exited_done.waitForZero(10s);
+            }
+            background sub () {
+                on_exit done.dec();
+                try {
+                    c.fn(g);
+                    res.push({"ok": True});
+                } catch (hash<ExceptionInfo> ex) {
+                    res.push({"ok": False, "err": ex.err, "desc": ex.desc});
+                }
+            }();
+            assertEq(0, before_open.waitForZero(2s), c.name + " premise: paused before kernel open()");
+            assertTrue(g.isEntered(), c.name + " premise: isEntered() True before kernel open()");
+            background sub () {
+                on_exit peer_exited_done.dec();
+                g.peerExited("peer died in pre-kernel-open window: " + c.name);
+            }();
+            assertEq(0, unblock_opened.waitForZero(2s), c.name + " premise: peerExited() opened unblock fd");
+            assertNeq(0, peer_exited_done.waitForZero(50ms),
+                c.name + " peerExited() holds unblock fd open until local exits open()");
+            release_before_open.push(True);
+            hash<auto> r = res.get(2s);
+            assertFalse(r.ok, c.name + " threw FIFO-PEER-ERROR after pre-kernel-open unblock");
+            assertEq("FIFO-PEER-ERROR", r.err, c.name + " pre-kernel-open error code");
+            assertEq("peer died in pre-kernel-open window: " + c.name, r.desc, c.name + " pre-kernel-open desc");
+            assertEq(0, peer_exited_done.waitForZero(2s), c.name + " peerExited() exited after local open returned");
+            assertEq(0, done.waitForZero(5s), c.name + " local thread exited");
+        }
+    }
+
+    peerSucceedsTest() {
+        checkSkip();
+        TmpDir dir("fifo-guard-ok-");
+        string fifo = dir.path + "/p";
+        assertEq(0, mkfifo(fifo));
+
+        # 1. openForRead() + peerOpened() + peerExited() on_exit
+        {
+            TestFifoGuard::FifoGuard g(fifo, False);
+            Counter done(1);
+            background sub () {
+                on_exit {
+                    g.peerExited("should be a no-op after peerOpened");
+                    done.dec();
+                }
+                File w();
+                w.open2(fifo, O_WRONLY);
+                g.peerOpened();
+                w.write("hello");
+                w.close();
+            }();
+            ReadOnlyFile r = g.openForRead();
+            assertEq("hello", r.read(-1), "openForRead happy path");
+            r.close();
+            assertTrue(g.isOpened(), "isOpened() True after openForRead");
+            assertEq(0, done.waitForZero(10s), "writer exited");
+        }
+
+        # 2. openFileInputStream() + peerOpened()
+        {
+            TestFifoGuard::FifoGuard g(fifo, False);
+            Counter done(1);
+            background sub () {
+                on_exit {
+                    g.peerExited("should be a no-op");
+                    done.dec();
+                }
+                File w();
+                w.open2(fifo, O_WRONLY);
+                g.peerOpened();
+                w.write("stream");
+                w.close();
+            }();
+            FileInputStream fis = g.openFileInputStream();
+            assertEq(binary("stream"), fis.read(64), "openFileInputStream happy path");
+            assertTrue(g.isOpened(), "isOpened() True after openFileInputStream");
+            assertEq(0, done.waitForZero(10s), "stream writer exited");
+        }
+
+        # 3. openForWrite() + peerOpened()
+        {
+            TestFifoGuard::FifoGuard g(fifo, True);
+            Queue got();
+            Counter done(1);
+            background sub () {
+                on_exit {
+                    g.peerExited("should be a no-op");
+                    done.dec();
+                }
+                ReadOnlyFile r(fifo);
+                g.peerOpened();
+                got.push(r.read(-1));
+                r.close();
+            }();
+            File w = g.openForWrite();
+            w.write("world");
+            w.close();
+            assertTrue(g.isOpened(), "isOpened() True after openForWrite");
+            assertEq("world", got.get(10s), "openForWrite happy path");
+            assertEq(0, done.waitForZero(10s), "reader exited");
+        }
+    }
+
+    peerOpenedHoldPointTest() {
+        checkSkip();
+        TmpDir dir("fifo-guard-po-");
+        string fifo = dir.path + "/p";
+        assertEq(0, mkfifo(fifo));
+
+        # Deterministic hold point: pause local AFTER open() returns and BEFORE local_opened = True, while peer
+        # calls peerOpened(), writes, closes, and calls peerExited() from on_exit. Without peer_succeeded, local
+        # would spuriously throw FIFO-PEER-ERROR.
+        TestFifoGuard::FifoGuard g(fifo, False);
+        Counter open_returned(1);
+        Queue peer_exited_q();
+        g.setAfterOpenHook(sub () {
+            open_returned.dec();
+            try {
+                peer_exited_q.get(5s);
+            } catch () {
+            }
+        });
+        Counter peer_done(1);
+        on_exit {
+            peer_exited_q.push(True);
+            peer_done.waitForZero(10s);
+        }
+        background sub () {
+            on_exit {
+                peer_exited_q.push(True);
+                peer_done.dec();
+            }
+            File w();
+            w.open2(fifo, O_WRONLY);
+            g.peerOpened();
+            w.write("ok");
+            w.close();
+            # Wait until local has returned from open() and is paused before setting local_opened = True
+            open_returned.waitForZero(5s);
+            g.peerExited("must be ignored because peerOpened() was called");
+        }();
+        ReadOnlyFile r = g.openForRead();
+        assertEq("ok", r.read(-1), "peerOpened() prevented spurious FIFO-PEER-ERROR");
+        r.close();
+        assertTrue(g.isOpened(), "isOpened() True after hold point");
+        assertEq(0, peer_done.waitForZero(5s), "peer thread exited");
+    }
+
+    localOpenFailureResetsEnteredTest() {
+        checkSkip();
+        TmpDir dir("fifo-guard-err-");
+        string missing = dir.path + "/does-not-exist";
+
+        foreach bool writes in (False, True) {
+            TestFifoGuard::FifoGuard g(missing, writes);
+            bool threw = False;
+            try {
+                if (writes) {
+                    g.openForWrite();
+                } else {
+                    g.openForRead();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                threw = True;
+                assertEq(writes ? "FILE-OPEN2-ERROR" : "READONLYFILE-OPEN-ERROR", ex.err,
+                    "missing FIFO throws expected open error");
+            }
+            assertTrue(threw, "missing FIFO threw");
+            assertFalse(g.isEntered(), "local_entered reset to False after open failure");
+            assertFalse(g.isOpened(), "local_opened remains False after open failure");
+            # peerExited() must return immediately without attempting a blocking unblock open
+            g.peerExited("peer exit after local open failure");
+        }
+    }
+
+    cancelledPeerExitedTest() {
+        checkSkip();
+        TmpDir dir("fifo-guard-cancel-");
+        string fifo = dir.path + "/p";
+        assertEq(0, mkfifo(fifo));
+
+        TestFifoGuard::FifoGuard g(fifo, False);
+        Counter entered(1);
+        g.setOnEnter(entered);
+        Counter local_done(1);
+        Counter peer_ready(1);
+        Queue peer_block();
+        Counter peer_done(1);
+        Queue local_res();
+        Queue peer_res();
+        int peer_tid;
+
+        on_exit {
+            peer_block.push(True);
+            releaseBlockedOpen(fifo, local_done);
+            peer_done.waitForZero(5s);
+        }
+
+        background sub () {
+            on_exit local_done.dec();
+            try {
+                ReadOnlyFile r = g.openForRead();
+                on_exit r.close();
+                local_res.push({"ok": True, "data": r.read(-1)});
+            } catch (hash<ExceptionInfo> ex) {
+                local_res.push({"ok": False, "err": ex.err});
+            }
+        }();
+        assertEq(0, entered.waitForZero(2s), "local entered openForRead");
+
+        background sub () {
+            on_exit peer_done.dec();
+            peer_tid = gettid();
+            try {
+                peer_ready.dec();
+                peer_block.get(10s);
+            } catch (hash<ExceptionInfo> ex) {
+                # Cancellation flag remains set; peerExited() must handle THREAD-CANCELLED on AutoLock
+                g.peerExited("cancelled peer");
+                peer_res.push({"err": ex.err, "returned": True});
+            }
+        }();
+        assertEq(0, peer_ready.waitForZero(2s), "peer thread ready");
+        assertTrue(cancel_thread(peer_tid, "test fifo guard cancel"), "peer thread cancelled");
+        hash<auto> pr = peer_res.get(5s);
+        assertEq("THREAD-CANCELLED", pr.err, "peer caught THREAD-CANCELLED");
+        assertTrue(pr.returned, "peerExited() returned cleanly under cancellation");
+        assertEq(0, peer_done.waitForZero(5s), "cancelled peer thread exited");
+        # Cancelled peer cannot acquire m to set peer_failed, so its O_RDWR unblock wakes the local reader with
+        # a normal open that immediately observes EOF rather than FIFO-PEER-ERROR.
+        hash<auto> lr = local_res.get(5s);
+        assertTrue(lr.ok, "cancelled peer O_RDWR unblock woke local reader without FIFO-PEER-ERROR");
+        assertEq(NOTHING, lr.data, "cancelled peer unblock yields EOF on local reader");
+        assertEq(0, local_done.waitForZero(5s), "local thread exited");
+    }
+}

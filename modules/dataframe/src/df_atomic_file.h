@@ -12,10 +12,10 @@
 #define _QORE_DATAFRAME_DF_ATOMIC_FILE_H
 
 #include <qore/Qore.h>
+#include <qore/QoreSandboxManager.h>
 
 #include <string>
 
-class QoreSandboxManager;
 
 namespace QoreDataFrameNS {
 
@@ -29,9 +29,14 @@ namespace QoreDataFrameNS {
     closes and removes the temporary file, whatever the error (an exception, a write error, a cancellation), so the
     target is left unchanged and no temporary file is left.
 
-    - a symbolic link at the path is followed: the file that it points to (at the end of a chain of links, also a
-      dangling one) is replaced and the link is kept, as open() with truncation wrote through it before; the
-      temporary file is made in the directory of that file
+    - the path is pinned with qore_pin_path() and checked with the filesystem policy of the calling code: the
+      directory of the file is held, and the file, the temporary file and the rename are reached relative to it,
+      without following a link, so that a change of the file system after the check (a directory of the path or the
+      file replaced by a symbolic link, or renamed) cannot make the writer create, write, rename or remove a file
+      that the policy does not allow (qore#8548)
+    - a symbolic link at the path is followed when the path is pinned: the file that it points to (at the end of a
+      chain of links, also a dangling one) is replaced and the link is kept, as open() with truncation wrote through
+      it before; the temporary file is made in the directory of that file
     - the permission bits of an existing file are given to the new file; a new file gets the mode 0666 less the
       umask, as with open(); the owner and the group of the new file are those that the process gives a new file
       (an existing file of another owner gets the process's owner)
@@ -43,7 +48,8 @@ namespace QoreDataFrameNS {
     - a file of another owner in a directory with the sticky bit (/tmp) cannot be replaced by an unprivileged
       process: rename() fails with EPERM
     - an existing target that is not a regular file (a device such as \c /dev/null, a FIFO) cannot be replaced by a
-      rename, so it is written to directly, as before
+      rename, so it is written to directly, as before; it is opened without waiting (a FIFO that no process reads
+      is an error, \c ENXIO), and only if it is the file that the path reached when it was pinned
     - the file is synced before the rename, so that a crash after the write does not leave an empty or a partial
       file where the rename was persisted before the data; the rename itself is not synced (the directory is not),
       so after a crash the path has either the old or the new file
@@ -64,21 +70,22 @@ public:
     DataFrameAtomicFile(const DataFrameAtomicFile&) = delete;
     DataFrameAtomicFile& operator=(const DataFrameAtomicFile&) = delete;
 
-    //! Opens the output file for the target path; the sandbox of the calling program has allowed writing the path
-    /** @param path the path given to the writer
-        @param sm the sandbox manager of the calling program, if any
+    //! Opens the output file for the target path, which is pinned and checked with the policy of the calling code
+    /** Called on the thread of the call that writes the file, as are commit() and the destructor
+
+        @param path the path given to the writer
         @param xsink for an exception (\c DATAFRAME-IO-ERROR, or the exceptions of the sandbox)
 
         @return 0 for success, -1 if an exception was raised
     */
-    DLLLOCAL int open(const std::string& path, QoreSandboxManager* sm, ExceptionSink* xsink);
+    DLLLOCAL int open(const std::string& path, ExceptionSink* xsink);
 
     //! Returns the descriptor to write the data to, or -1 if the file is not open
     DLLLOCAL int getFd() const {
         return fd;
     }
 
-    //! Returns the path that is replaced: the path given, or the file at the end of its links
+    //! Returns the path given, which errors name
     DLLLOCAL const std::string& getTarget() const {
         return target;
     }
@@ -98,15 +105,19 @@ public:
 private:
     //! the start of the name of the temporary file
     const char* tmp_prefix;
-    //! the path that is replaced: the path given, or the file at the end of its links
+    //! the path given, which errors name
     std::string target;
-    //! the path of the temporary file while it exists, empty for a target that is written to directly
-    std::string tmp_path;
+    //! the pinned path of the target, which the file, the temporary file and the rename are reached through; it is
+    //! declared before the descriptor, so that the destructor's removal of the temporary file can use it
+    QorePinnedPathHolder pin;
+    //! the name of the temporary file in the pinned directory while it exists, empty for a target that is written to
+    //! directly
+    std::string tmp_name;
     //! the descriptor of the file
     int fd = -1;
 
-    //! Sets the target: the path, or the file that a symbolic link at the path points to, at the end of its links
-    DLLLOCAL int resolveTarget(const std::string& path, ExceptionSink* xsink);
+    //! Pins the target path for the access given; returns 0 for success, -1 if an exception was raised
+    DLLLOCAL int pinTarget(const std::string& path, int mode, ExceptionSink* xsink);
 };
 
 } // namespace QoreDataFrameNS

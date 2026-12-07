@@ -35,6 +35,7 @@
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
 %requires Mime >= 1.7
+%requires HttpUtil
 %requires FileLocationHandler
 
 %requires yaml
@@ -2614,7 +2615,7 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                     int max_size = stream.getMaxResponseBodySize();
                     # its errors are masked as those of the client (setUrlPathMask())
                     return new RestClientIoSseStreamReader(self, stream,
-                        response.headers."content-encoding", initial_data, max_size > 0 ? max_size : 0);
+                        http_get_list_field(response, "content-encoding"), initial_data, max_size > 0 ? max_size : 0);
                 } catch (hash<ExceptionInfo> ex) {
                     stream.cancel();
                     rethrow;
@@ -3949,7 +3950,14 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 mgr.checkTlsCredentialOrigin(base_url_str);
                 token_mgr = mgr;
             }
-            RestClientIo token_client({"url": base_url_str}, token_mgr);
+            # the token endpoint is reached with the TLS verification and trust options of this client; without them,
+            # the process-wide TLS verification mode applies (qore#8721); a shared manager has its own settings
+            hash<auto!> token_opts = {"url": base_url_str};
+            if (!token_mgr) {
+                token_opts += map {$1: saved_opts{$1}}, ("ssl_verify_cert", "ssl_verify_mode", "accept_all_certs",
+                    "ssl_ca_file", "ssl_ca_path", "ssl_trust_store"), exists saved_opts{$1};
+            }
+            RestClientIo token_client(token_opts, token_mgr);
             if (token_mgr) {
                 token_client.setConnectionManagerOwner(mgr_owner);
             }
@@ -4410,12 +4418,21 @@ rest.addSensitiveHeaders("Qorus-Token");
             - the description and argument of every exception that the request methods of the client raise, or that
               their futures, poll operations and streams give, are masked: the request paths that all of them share
               mask the exception where it leaves them (see @ref maskDiagnosticException()); also the errors of
-              @ref copyWithUrl(), of the SSE reader that @ref restSseReader() returns, and of the event streams of
-              @ref AwsRestClient::AwsRestClientIo "AwsRestClientIo".  The strings in an exception argument are masked
-              at any depth, as is the text in its binary values (such as \c response_body_raw).
+              @ref copyWithUrl(), of the SSE reader that @ref restSseReader() returns, of the event streams of
+              @ref AwsRestClient::AwsRestClientIo "AwsRestClientIo", of the request and stream methods of
+              @ref DataStreamClient::DataStreamClientIo "DataStreamClientIo" and of opening an audio upload
+              (@ref AssemblyAiRestClient::AssemblyAiAudioUpload "AssemblyAiAudioUpload"), and of the data providers
+              that send requests through the connection manager of the client (the skill and file uploads of
+              \c AnthropicDataProvider, the multipart and raw requests of \c ElevenLabsDataProvider, the parse
+              request of \c FirecrawlDataProvider and the file upload of \c GeminiDataProvider).  The strings in an
+              exception argument are masked at any depth, as is the text in its binary values (such as
+              \c response_body_raw).
 
             An exception chained to a masked exception (raised while the request ended, for example by an
-            \c on_exit block) is not masked (qoretechnologies/qore#8755).
+            \c on_exit block) is not masked (qoretechnologies/qore#8755).  Other code that sends a request through
+            the connection manager of the client (@ref getConnectionManager()) rather than through the request methods
+            of the client gets its exceptions unmasked: it masks them with @ref maskDiagnosticException() where they
+            leave it.
 
             Copies made with @ref copyWithUrl() have the callback of the client; changing the callback of a copy or of
             the client later does not change the other's.

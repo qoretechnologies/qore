@@ -193,6 +193,7 @@ hash<auto> sub socket_pair(bool tls) {
     Socket client();
     string target = sprintf("127.0.0.1:%d", port);
     if (tls) {
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
         client.connectSSL(target, 15s);
     } else {
         client.connect(target, 15s);

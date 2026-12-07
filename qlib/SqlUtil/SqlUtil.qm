@@ -9059,13 +9059,22 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
     }
 
     #! Returns the table resolver registered with sqlutil_register_table_resolver(), if any
-    /** @return the registered resolver or @ref nothing if none has been registered
+    /** @return the registered resolver, or @ref nothing if none has been registered or if the caller is code that a
+        sandbox governs, also a trusted (governed) sandbox, code that is restricted or acts for restricted code, or code
+        restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"): the resolver is code of the
+        application that registered it, which runs with that code's access and returns tables that access the database
 
         @see sqlutil_register_table_resolver()
 
         @since %SqlUtil 3.2.0
     */
     public *code sub sqlutil_get_table_resolver() {
+        # the resolver is host code that runs with its own Program's access: code that a sandbox governs, that is
+        # restricted or that may not access a database does not get it (qore#8800)
+        if (!SandboxManager::isProcessWideRegistrationAllowed() || SandboxManager::isRestricted()
+            || SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            return;
+        }
         return table_resolve;
     }
 

@@ -2015,7 +2015,7 @@ nothing sub run_code(code c) {
         c.send("GET /events HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n");
         hash<auto> hdr = c.readHTTPHeader(HangGuard);
         assertEq(200, hdr.status_code);
-        assertEq("text/event-stream", hdr."content-type");
+        assertEq("text/event-stream;charset=utf-8", hdr."content-type", "an event stream is UTF-8 (qore#8793)");
         assertEq("close", hdr.connection, "the stream ends with the connection");
         ServerSentEventConnection conn = sse.registered.get(HangGuard);
         on_exit conn.stop();
@@ -2527,7 +2527,7 @@ class NoView inherits AbstractHttpRequestHandler {
         c.send("GET /events HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n");
         hash<auto> h = c.readHTTPHeader(HangGuard);
         assertEq(200, h.status_code);
-        assertEq("text/event-stream", h."content-type", "the server's header comes first");
+        assertEq("text/event-stream;charset=utf-8", h."content-type", "the server's header comes first");
         assertEq("close", h.connection, "the stream ends with the connection");
         # the handler's attempt to read a next request finds none: the client sends none on the stream's connection
         string read = cast<object>(sse).results.get(HangGuard);

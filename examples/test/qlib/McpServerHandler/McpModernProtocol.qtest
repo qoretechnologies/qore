@@ -711,7 +711,7 @@ public class McpModernProtocolTest inherits QUnit::Test {
 
         hash<auto> resp = s.readHTTPHeader(10s);
         assertEq(200, resp.status_code, "subscriptions/listen opens a stream");
-        assertEq(MimeTypeSse, resp."content-type",
+        assertEq(MimeTypeSse + ";charset=utf-8", resp."content-type",
             "the response to subscriptions/listen is itself an event stream");
 
         string buf = "";

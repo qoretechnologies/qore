@@ -26,6 +26,7 @@
 %requires qore >= 2.3
 
 %requires DataStreamUtil >= 1.4
+%requires HttpUtil
 %requires RestClientIo >= 1.0
 %requires RestClient >= 1.4
 %requires ConnectionProvider
@@ -307,6 +308,13 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
     private hash<RestClient::RestResponseInfo> doDataStreamRequest(string method, string path, auto body,
             *hash<auto> hdr, *hash<RestClient::RestRequestContext> request_context) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         # Save originals for potential retry
         auto save_body = body;
         *hash<auto> save_hdr = hdr;
@@ -433,6 +441,13 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     recvDataStream(code<nothing(auto)> recv_callback, code<nothing(*string)> eod_callback,
             string method, string path, auto body, timeout timeout_ms = 0,
             *reference<hash<auto>> info, *hash<auto> hdr) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         bool use_connect = useConnectForRecv(method, path);
 
         # Save originals for retry
@@ -490,6 +505,13 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     */
     hash<auto> sendDataStream(code<auto()> scb, string method, string path,
             timeout timeout_ms = 0, *reference<hash<auto>> info, *hash<auto> hdr) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         bool use_connect = (getEffectiveProtocol() == DataStreamProtocol::Connect);
 
         # Save originals for retry
@@ -541,6 +563,13 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     sendRecvDataStream(code<auto()> scb, code<nothing(auto)> recv_callback,
             code<nothing(*string)> eod_callback, string method, string path,
             timeout timeout_ms = 0, *reference<hash<auto>> info, *hash<auto> hdr) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         bool use_connect = (getEffectiveProtocol() == DataStreamProtocol::Connect);
 
         # Save originals for retry
@@ -594,6 +623,13 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     */
     hash<auto> sendRawStream(code<auto()> scb, string method, *string path, timeout timeout_ms = 0,
             *reference<hash<auto>> info, *hash<auto> hdr) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         # the headers are set in an "auto!" local: a caller's literal may be narrowed (e.g. hash<string, int> for
         # {"X-Count": 1}), and adding the Accept header would throw
         *hash<auto!> req_hdr = hdr;
@@ -700,6 +736,13 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     */
     hash<auto> getRawStream(code<nothing(hash<auto>)> recv_callback, string method, *string path, auto body,
             timeout timeout_ms = 0, *reference<hash<auto>> info, *hash<auto> hdr) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         # Serialize body as YAML if provided
         *data serialized_body;
         # the headers are set in an "auto!" local: a caller's literal may be narrowed (e.g. hash<string, int> for
@@ -808,7 +851,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         if (!hdr) {
             return False;
         }
-        *string ce = hdr."content-encoding";
+        # a list field: the values of several field lines are joined
+        *string ce = http_get_list_field(hdr, "content-encoding");
         if (ce.val()) {
             return False;
         }
@@ -878,10 +922,21 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         @return the started @ref HttpClientIo::HttpClientStreamHandle for interleaved
         @ref HttpClientIo::HttpClientStreamHandle::sendData() / @ref HttpClientIo::HttpClientStreamHandle::readData()
 
+        @note with a URL path mask (@ref RestClientIo::RestClientIo::setUrlPathMask() "setUrlPathMask()"), the
+        exceptions that this method raises are masked, but not those that the caller gets from the returned handle
+        later: mask them with @ref RestClientIo::RestClientIo::maskDiagnosticException() "maskDiagnosticException()"
+
         @since DataStreamClientIo 1.0
     */
     public HttpClientIo::HttpClientStreamHandle openConnectInteractiveStream(string method, string path,
             *hash<auto> hdr) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         hash<auto> merged_hdr = getDefaultHeaders() + (hdr ?? {});
         setConnectStreamingHeaders(\merged_hdr);
         HttpClientIo::HttpClientStreamHandle stream = getConnectionManager().acquireStream(getUrl());
@@ -1246,7 +1301,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             response_status = hdr.":status" ?? hdr.status_code;
             response_status_message = hdr.status_message;
             *string content_type = hdr."content-type";
-            *string ce = hdr{ConnectContentEncodingHdr} ?? hdr."content-encoding";
+            # list fields: the values of several field lines are joined
+            *string ce = http_get_list_field(hdr, ConnectContentEncodingHdr)
+                ?? http_get_list_field(hdr, "content-encoding");
             if (ce) {
                 dce = ds_get_content_decode(ce);
             }

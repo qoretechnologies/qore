@@ -7,7 +7,8 @@
 #
 # Push notifications are delivered only to a webhook server whose TLS certificate and host name are verified, with
 # the system's CA certificates or the handler's configured trust; an explicit opt-out is honored
-# (qoretechnologies/qore#8679)
+# (qoretechnologies/qore#8679); a handler that does not set verification follows the process-wide TLS verification
+# mode, and an explicit setting wins over it both ways (qoretechnologies/qore#8721)
 
 %modern
 
@@ -62,12 +63,14 @@ class A2aServerHandlerPushTlsTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("A2aServerHandlerPushTls", "1.0") {
-        addTestCase("the push connection manager options verify by default", \optionsTest());
+        addTestCase("the push connection manager options set verification only when given", \optionsTest());
         addTestCase("an unknown issuer is refused", \unknownIssuerTest());
         addTestCase("a certificate for another host name is refused", \otherNameTest());
         addTestCase("a configured CA and the system's CA certificates are accepted", \trustTest());
         addTestCase("an explicit opt-out delivers", \optOutTest());
         addTestCase("the TLS options are set before the manager is created", \setOrderTest());
+        addTestCase("without a verification setting, deliveries follow the process-wide mode", \globalModeTest());
+        addTestCase("an explicit verification setting wins over the process-wide mode", \explicitOverGlobalTest());
         set_return_value(main());
     }
 
@@ -133,13 +136,20 @@ class A2aServerHandlerPushTlsTest inherits QUnit::Test {
     }
 
     optionsTest() {
+        # without a verification option, the manager follows the process-wide TLS verification mode (qore#8721)
         hash<auto> opts = A2aServerHandler::getPushConnectionManagerOptions();
-        assertEq(SSL_VERIFY_PEER, opts.ssl_verify_mode);
+        assertFalse(opts.hasKey("ssl_verify_mode"));
         assertFalse(opts.accept_all_certs);
         assertFalse(opts.enable_cookies);
         opts = A2aServerHandler::getPushConnectionManagerOptions({"ssl_ca_file": "/ca.pem", "url": "x"});
-        assertEq(SSL_VERIFY_PEER, opts.ssl_verify_mode);
+        assertFalse(opts.hasKey("ssl_verify_mode"));
+        assertFalse(opts.hasKey("url"));
         assertEq("/ca.pem", opts.ssl_ca_file);
+        # an explicit verification is kept
+        assertEq(SSL_VERIFY_PEER,
+            A2aServerHandler::getPushConnectionManagerOptions({"ssl_verify_cert": True}).ssl_verify_mode);
+        assertEq(SSL_VERIFY_PEER,
+            A2aServerHandler::getPushConnectionManagerOptions({"ssl_verify_mode": SSL_VERIFY_PEER}).ssl_verify_mode);
         assertEq(SSL_VERIFY_NONE,
             A2aServerHandler::getPushConnectionManagerOptions({"ssl_verify_cert": False}).ssl_verify_mode);
         assertEq(SSL_VERIFY_NONE,
@@ -209,6 +219,70 @@ class A2aServerHandlerPushTlsTest inherits QUnit::Test {
             assertEq(1, hits, sprintf("%y: %y", tls, errors));
             assertEq((), errors, sprintf("%y", tls));
         }
+    }
+
+    globalModeTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        TlsVerifyMode saved = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(saved);
+
+        # Strict (the default): the webhook server of an unknown issuer is refused
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        int hits;
+        list<string> errors;
+        (hits, errors) = push("unknown");
+        assertEq(0, hits);
+        assertEq(1, errors.size());
+        assertRegex("verify error", errors[0] ?? "");
+        # and a certificate for another host name too, with a trusted CA
+        (hits, errors) = push("other", {"ssl_ca_file": pki.ca_file});
+        assertEq(0, hits);
+        assertEq(1, errors.size());
+        assertRegex("verify error 62", errors[0] ?? "");
+
+        # Tolerant: a handler without a verification setting delivers without verifying the webhook server
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        (hits, errors) = push("unknown");
+        assertEq(1, hits, sprintf("%y", errors));
+        assertEq((), errors);
+    }
+
+    explicitOverGlobalTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        TlsVerifyMode saved = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(saved);
+
+        # an explicit opt-out delivers under Strict
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        foreach hash<auto> tls in ({"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+            int hits;
+            list<string> errors;
+            (hits, errors) = push("unknown", tls);
+            assertEq(1, hits, sprintf("%y: %y", tls, errors));
+            assertEq((), errors, sprintf("%y", tls));
+        }
+
+        # an explicit verification refuses the webhook server of an unknown issuer under Tolerant
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        foreach hash<auto> tls in ({"ssl_verify_cert": True}, {"ssl_verify_mode": SSL_VERIFY_PEER}) {
+            int hits;
+            list<string> errors;
+            (hits, errors) = push("unknown", tls);
+            assertEq(0, hits, sprintf("%y", tls));
+            assertEq(1, errors.size(), sprintf("%y", tls));
+            assertRegex("verify error 18", errors[0] ?? "", sprintf("%y", tls));
+        }
+        # and a verified webhook server is delivered to
+        int hits;
+        list<string> errors;
+        (hits, errors) = push("trusted", {"ssl_verify_cert": True, "ssl_ca_file": pki.ca_file});
+        assertEq(1, hits, sprintf("%y", errors));
+        assertEq((), errors);
     }
 
     setOrderTest() {

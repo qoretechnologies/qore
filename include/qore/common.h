@@ -174,6 +174,15 @@ enum ClassAccess : unsigned char {
 #define _Q_MAKE_STRING(x) #x
 #define MAKE_STRING_FROM_SYMBOL(x) _Q_MAKE_STRING(x)
 
+//! The TLS verification mode value meaning that a client connection does not set verification itself
+/** Such a connection follows the process-wide TLS verification mode (set_global_tls_verify_mode(), qore#8721);
+    given to QoreSocket::setSslVerifyMode() it returns a socket to that state, and it is the default of
+    HttpClientConnectionManagerBase::Options::ssl_verify_mode
+
+    @since %Qore 3.0
+*/
+#define QORE_SSL_VERIFY_MODE_UNSET (-1)
+
 // forward references
 class AbstractQoreNode;
 class QoreListNode;

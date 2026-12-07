@@ -474,12 +474,28 @@ log("started listener on %s", lh.desc);
 
 
     @section http1_7 HttpServer 1.7
+    - requests with an unsupported \c Content-Encoding are now answered with HTTP 415 (Unsupported Media Type) and an
+      \c Accept-Encoding header listing @ref HttpServer::AbstractHttpRequestHandler::SupportedRequestContentEncodings
+      "AbstractHttpRequestHandler::SupportedRequestContentEncodings" instead of HTTP 500; only the request-only
+      \c HTTP-UNSUPPORTED-CONTENT-ENCODING error from
+      @ref HttpServer::AbstractHttpRequestHandler::decodeRequestBody() "decodeRequestBody()" maps to 415, so a
+      handler's own \c UNSUPPORTED-CONTENT-ENCODING error still returns 500
+      (<a href="https://github.com/qoretechnologies/qore/issues/8745">issue 8745</a>)
+    - an event stream (\c text/event-stream) is sent in UTF-8 with \c charset=utf-8 in its \c Content-Type on every
+      HTTP version, whatever the \c Accept-Charset of the request (see @ref httpserverasyncio_sse_encoding;
+      <a href="https://github.com/qoretechnologies/qore/issues/8793">issue 8793</a>)
     - a listener whose accepts the async I/O controller stopped on its own (its async target or its listening
       socket was deleted, its listening socket is no longer open, or an accept operation of it could not be submitted
       again) is stopped by the server, which no longer lists it; a later stop of the listener by the application
       does nothing (see
       @ref HttpServer::HttpListener::controllerStoppedAccepting() "HttpListener::controllerStoppedAccepting()",
       issue #8666)
+    - a request with a field whose value is a list (\c Accept-Encoding, \c Accept, \c Content-Encoding, \c Expect)
+      in several field lines, as the HTTP client sends a list value of its header options, is served as the request
+      with the values joined in one line (RFC 9110 section 5.3): a repeated \c Accept-Encoding got no response (the
+      HTTP/1.1 connection was closed), a repeated \c Expect got none until the client sent the body, and a repeated
+      \c Accept did not select an HTML error body
+      (<a href="https://github.com/qoretechnologies/qore/issues/8720">issue 8720</a>)
     - the request targets that the server logs, and the arguments that handlers log, have the query values of a broad
       list of sensitive names masked, and
       the new options @ref HttpServer::HttpServerOptionInfo::request_query_log_masking "request_query_log_masking"
@@ -5139,7 +5155,7 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
     }
 
     static bool acceptsHtml(hash<auto> cx) {
-        auto accept = http_get_field(cx.hdr, "accept");
+        *string accept = http_get_list_field(cx.hdr, "accept");
         if (!accept.val() || accept =~ /\btext\/html\b/i || accept =~ /\b\*\/\*\b/ || accept =~ /\btext\/\*\b/i) {
             return True;
         }
@@ -7087,7 +7103,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
         # Protocol header parsers expose encoding names but discard their q-values. Select
         # once from the original header so HTTP/1, HTTP/2, and HTTP/3 all honor exclusions.
-        hash<Priv::ContentEncodingInfo> encoding_info = getContentEncodingInfo(http_get_field(hdr,
+        hash<Priv::ContentEncodingInfo> encoding_info = getContentEncodingInfo(http_get_list_field(hdr,
             "accept-encoding"));
         cx."identity-acceptable" = encoding_info.identity_acceptable;
         if (!cx.encoding && encoding_info.encoding) {
@@ -7242,8 +7258,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # kept (qore#7303)
             remove request_helper.platform_changes;
 
-            if (handler && http_get_field(hdr, "expect")) {
-                if (http_get_field(hdr, "expect") == "100-continue") {
+            *string expect = handler ? http_get_list_field(hdr, "expect") : NOTHING;
+            if (expect) {
+                if (expect == "100-continue") {
                     hash<HttpResponseInfo> resp = restricted_handler
                         ? handler.handleExpectHeader(handler.withholdCredentialsForDispatch(cx, hdr).cx,
                             handler.withholdCredentialsForDispatch(cx, hdr).hdr)
@@ -7273,7 +7290,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         return;
                     }
                 } else {
-                    string etxt = sprintf("unrecognized 'Expect' header: %y", http_get_field(hdr, "expect"));
+                    string etxt = sprintf("unrecognized 'Expect' header: %y", expect);
                     string str = sprintf("%s: received from %s via %s (header: %y)", etxt,
                         cx."peer-info".address_desc, cx."socket-info".address_desc, maskLogValue(hdr));
                     listener.logError("%s", str);
@@ -7432,11 +7449,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     }
                     rv = ah;
                 } else {
-                    # decode body if applicable; a decoded body that is too large raises HTTP-BODY-TOO-LARGE,
-                    # which is answered with 413, and text that is not valid in its encoding
-                    # HTTP-BODY-ENCODING-ERROR, which is answered with 400
+                    # decode body if applicable; an unsupported Content-Encoding raises
+                    # HTTP-UNSUPPORTED-CONTENT-ENCODING, which is answered with 415 and Accept-Encoding, a decoded
+                    # body that is too large raises HTTP-BODY-TOO-LARGE, which is answered with 413, and text that is
+                    # not valid in its encoding raises HTTP-BODY-ENCODING-ERROR, which is answered with 400
                     auto content_encoding = body && handler.decompress
-                        ? http_get_field(hdr, "content-encoding")
+                        ? http_get_list_field(hdr, "content-encoding")
                         : NOTHING;
                     if (content_encoding) {
                         # the decompressed octets are text in the charset of the request, decoded as an
@@ -7712,11 +7730,17 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             on_exit if (s.pendingHttpChunkedBody())
                 s.readHTTPChunkedBodyBinary(HttpServer::ReadTimeout);
 
-            # a request body that is too large or that is not valid text in its encoding is an error of the client,
-            # raised when the body is decompressed or read here or by the handler with getMessageBody(); an
-            # INVALID-ENCODING error, which a handler raises for its own text, is not (qore#6604)
+            # a request body with an unsupported content encoding, that is too large, or that is not valid text in
+            # its encoding is an error of the client, raised when the body is decompressed or read here or by the
+            # handler with getMessageBody(); a handler's own INVALID-ENCODING or UNSUPPORTED-CONTENT-ENCODING error
+            # is not (qore#6604, qore#8745)
             int err_code;
+            *hash<auto> err_hdr;
             switch (ex.err) {
+                case "HTTP-UNSUPPORTED-CONTENT-ENCODING":
+                    err_code = 415;
+                    err_hdr = {"Accept-Encoding": AbstractHttpRequestHandler::SupportedRequestContentEncodings};
+                    break;
                 case "HTTP-BODY-TOO-LARGE": err_code = 413; break;
                 # the trailer section of a chunked request body is larger than the limit of the socket (qore#6867)
                 case "HTTP-HEADER-TOO-LARGE": err_code = 431; break;
@@ -7733,9 +7757,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 # Capture the error response for the async I/O controller to send
                 # Sending synchronously from the handler thread races with the
                 # I/O controller on multiplexed (HTTP/2, HTTP/3) connections
-                async_response_out = buildAsyncErrorResponse(err_code, body, cx, listener, s, !is_multiplexed);
+                async_response_out = buildAsyncErrorResponse(err_code, body, cx, listener, s, !is_multiplexed,
+                    err_hdr);
             } else {
-                sendRequestError(listener, \cx, s, err_code, body, NOTHING, NOTHING, cx."response-encoding", head);
+                sendRequestError(listener, \cx, s, err_code, body, NOTHING, err_hdr, cx."response-encoding", head);
             }
             logError("%s", str);
         }
@@ -7745,7 +7770,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     # Builds an async error response for the controller to send
     # Builds an async error response to avoid synchronous sends that race with the I/O controller
     hash<HttpAsyncResponseInfo> buildAsyncErrorResponse(int status_code, string msg,
-            hash<auto> cx, HttpListener listener, Socket s, bool close) {
+            hash<auto> cx, HttpListener listener, Socket s, bool close, *hash<auto> extra_hdrs) {
         *string encoding = cx."response-encoding";
         if (!encoding) {
             encoding = s.getEncoding().lwr();
@@ -7755,6 +7780,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             "Content-Type": MimeTypeHtml + ";charset=" + http_get_charset_label(encoding),
             "Date": getDateHeader(),
         };
+        if (extra_hdrs) {
+            err_hdr = http_canonicalize_reply_header_names(mergeResponseHeaders(err_hdr, extra_hdrs));
+        }
         # Merge any response headers stashed by a handler's preprocessRequest() —
         # e.g. CORS headers — so that framework-level exceptions during response
         # serialization still return headers the browser needs to read the body
@@ -7976,6 +8004,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # response
             if (ct.startsWith(MimeTypeSse)) {
                 is_sse = isEventStreamMediaType(ct);
+                # an event stream is always UTF-8 (WHATWG HTML, "text/event-stream"), whatever the Accept-Charset of
+                # the request: a message body of the response is sent in UTF-8 too (qore#8793)
+                if (is_sse) {
+                    cx."response-encoding" = "utf8";
+                }
             }
         }
 
@@ -8699,6 +8732,20 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         return ct.typeCode() == NT_STRING && ct =~ /^[ \t]*text\/event-stream[ \t]*(;|$)/i;
     }
 
+    #! Returns the headers of an event stream response with \c charset=utf-8 in its \c Content-Type
+    /** An event stream is always UTF-8 (WHATWG HTML, "text/event-stream"), and the streams of the server send UTF-8
+        whatever the \c Accept-Charset of the request (qore#8793): any \c charset parameter of the handler's
+        \c Content-Type is replaced, and the other parameters are kept.
+
+        @param hdr the headers of the response, whose field names are canonical
+    */
+    private:internal static hash<auto> getEventStreamResponseHeaders(*hash<auto> hdr) {
+        string ct = hdr."Content-Type" ?? MimeTypeSse;
+        ct =~ s/[ \t]*;[ \t]*charset[ \t]*=[ \t]*("[^"]*"|[^;]*)//gi;
+        hdr."Content-Type" = ct + ";charset=utf-8";
+        return hdr;
+    }
+
     #! Sets up the stream of a Server-Sent Events response on the async I/O controller
     /** Called by sendReply() for an event stream: a response of a socket handler with the \c text/event-stream
         \c Content-Type, or a response with an event source that is used (see takeSseSource()).
@@ -8708,6 +8755,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             bool handler_close, *reference<hash<HttpAsyncResponseInfo>> async_response_out) {
         # the run of the response's event source, if any
         *Priv::SseEventSourceRun sse_run = rv.sse_source;
+        # the stream sends UTF-8, which its Content-Type declares, on every HTTP version (qore#8793)
+        rv.hdr = getEventStreamResponseHeaders(rv.hdr);
         # the bound of the data held for the client, which a socket handler's setup applies before it registers the
         # connection (unless it has its own); applied below to a stream that its setup left without one.  It is set
         # before the request context of the handler's setup is copied from the context, so that the setup gets it
@@ -14768,12 +14817,12 @@ enum Http1ResponseSend : int {
     getSocketInfo(), isOpen(), isSecure(), isHttp2(), isQuic(), getSSLCipherName(), getSSLCipherVersion(),
     getAlpnProtocol(), getRemoteCertificate(), verifyPeerCertificate(), pendingHttpChunkedBody(),
     unfinishedHttpChunkedBody(), getPort(), getConnectionId(), getNoDelay(), getUserTimeout(), getMaxHeaderSize(),
-    getMaxLineSize(), getSslVerifyMode() and getAcceptAllCertificates().  isDataAvailable() tells whether data of
-    the request's body that was not read is available (its chunked body before it is read, the rest of a body with
-    a \c Content-Length that the server did not read), and isWriteFinished() whether what was sent on the connection
-    was written; both raise an exception once the request ended, as its reads and sends do.  getCharset() and
-    setCharset() are getEncoding() and setEncoding().  Every other method of Socket raises an exception: none runs
-    on the object's own socket, which is not connected (qore#7567).
+    getMaxLineSize(), getSslVerifyMode(), isSslVerifyModeSet() and getAcceptAllCertificates().  isDataAvailable()
+    tells whether data of the request's body that was not read is available (its chunked body before it is read, the
+    rest of a body with a \c Content-Length that the server did not read), and isWriteFinished() whether what was
+    sent on the connection was written; both raise an exception once the request ended, as its reads and sends do.
+    getCharset() and setCharset() are getEncoding() and setEncoding().  Every other method of Socket raises an
+    exception: none runs on the object's own socket, which is not connected (qore#7567).
 
     The server ends the object before it sends a response for the request, or reads the next request: its methods
     that send or read then raise an exception, and isOpen() returns @ref False "False"; a send or read of another
@@ -15375,6 +15424,10 @@ class Http1HandlerSocket inherits Qore::Socket {
         refuse("setSslVerifyMode");
     }
 
+    nothing resetSslVerifyMode() {
+        refuse("resetSslVerifyMode");
+    }
+
     nothing setWarningQueue(int warning_ms, int warning_bytes, Queue queue, auto argument, timeout min_ms = 1s) {
         refuse("setWarningQueue");
     }
@@ -15801,6 +15854,11 @@ class Http1HandlerSocket inherits Qore::Socket {
     #! Returns the value of the connection's socket
     bool getAcceptAllCertificates() {
         return real.getAcceptAllCertificates();
+    }
+
+    #! Returns the value of the connection's socket
+    bool isSslVerifyModeSet() {
+        return real.isSslVerifyModeSet();
     }
 
     # the raw sends of the bytes of a response's body with a Content-Length

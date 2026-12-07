@@ -1037,12 +1037,15 @@ static TypedHash TypedHash::create(list<auto> fields, *string label) [flags=RET_
         const QoreHashNode* h = v.get<const QoreHashNode>();
         QoreValue nv = h->getKeyValue("name");
         QoreValue tv = h->getKeyValue("type");
-        if (nv.getType() != NT_STRING || !nv.get<const QoreStringNode>()->size()) {
+        // the name can be an inline short string with no QoreStringNode behind it; QoreStringValueHelper makes a
+        // string of either representation for the encoding conversion
+        QoreStringDataHelper name_data(nv);
+        if (!name_data || name_data.empty()) {
             xsink->raiseException("TYPED-HASH-CREATE-ERROR", "field %d has no \"name\" string", (int)li.index());
             return QoreValue();
         }
-        const QoreStringNode* ns0 = nv.get<const QoreStringNode>();
-        TempEncodingHelper ns(ns0, QCS_UTF8, xsink);
+        QoreStringValueHelper name_str(nv);
+        TempEncodingHelper ns(*name_str, QCS_UTF8, xsink);
         if (*xsink) {
             return QoreValue();
         }

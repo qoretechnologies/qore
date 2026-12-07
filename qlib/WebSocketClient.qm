@@ -39,6 +39,7 @@
 %requires(reexport) Logger
 %requires AsyncSocketIo
 %requires HttpClientIo
+%requires HttpUtil
 %requires AsyncApi >= 1.0
 
 %requires yaml
@@ -1909,8 +1910,8 @@ WebSocketClient ws(\event(), {
         apply to every protocol: \c ssl_verify_cert @ref True "True" verifies the server's certificate and host name
         (\c ssl_verify_mode, if given, takes precedence), with the CA certificates of \c ssl_ca_file, \c ssl_ca_path or
         \c ssl_trust_store (an @ref Qore::SSLTrustStore "SSLTrustStore") if given, else with the system's;
-        \c ssl_verify_cert @ref False "False" accepts any certificate; without these options, the defaults of the
-        connection manager apply
+        \c ssl_verify_cert @ref False "False" accepts any certificate; without these options, the process-wide TLS
+        verification mode applies (see set_global_tls_verify_mode())
         - \c asyncapi: the path or URL to an AsyncAPI schema file for message validation; only used if
           \a validator is not provided (see the @ref asyncapiintro "AsyncApi" module)
         - \c asyncapi_channel: the channel name to use for AsyncAPI validation; required if \a asyncapi or
@@ -5754,11 +5755,11 @@ ws.setEventQueue();
     private processExtensions(hash<auto> rh) {
         active_extensions = NOTHING;
         extension_rsv_mask = 0;
-        if (offered_extensions && rh."sec-websocket-extensions") {
-            list<hash<WsExtensionInfo>> server_exts = WebSocketExtensionRegistry::parseExtensionHeader(
-                rh."sec-websocket-extensions"
-            );
-            logDebug("Server accepted extensions: %y", rh."sec-websocket-extensions");
+        # a list field: several lines mean the same as one line with their values joined (RFC 9110 section 5.3)
+        *string exts = http_get_list_field(rh, "sec-websocket-extensions");
+        if (offered_extensions && exts) {
+            list<hash<WsExtensionInfo>> server_exts = WebSocketExtensionRegistry::parseExtensionHeader(exts);
+            logDebug("Server accepted extensions: %y", exts);
 
             # Match server's extensions with our offers and activate them
             active_extensions = ();

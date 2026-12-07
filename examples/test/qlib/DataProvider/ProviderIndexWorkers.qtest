@@ -9,6 +9,7 @@
 %requires Util
 %requires QUnit
 %requires ../../TestInterpreter.qm
+%requires ../../TestFifoGuard.qm
 %requires FsUtil
 %requires DataProvider
 %requires ProviderIndex
@@ -446,27 +447,24 @@ q.get();
         }
         opts.worker_command = (qore, script);
 
+        TestFifoGuard::FifoGuard fifo_guard(fifo, False);
         Queue result();
         background sub () {
-            # a build that ends without its worker starting would otherwise leave the reader below waiting
+            *string build_err;
+            # a build that ends without its worker starting would otherwise leave the reader below waiting (qore#8760)
             on_exit {
-                try {
-                    File w();
-                    w.open2(fifo, O_WRONLY | O_NONBLOCK);
-                    w.write("0\n");
-                } catch (hash<ExceptionInfo> ex) {
-                }
+                fifo_guard.peerExited(build_err ?? "provider index build ended before worker opened FIFO");
             }
             try {
                 ProviderIndex::createDataProviderIndex(NOTHING, dir + "/index", opts);
                 result.push("published");
             } catch (hash<ExceptionInfo> ex) {
+                build_err = sprintf("%s: %s", ex.err, ex.desc);
                 result.push(ex.err);
             }
         }();
 
-        File r();
-        r.open2(fifo, O_RDONLY);
+        ReadOnlyFile r = fifo_guard.openForRead();
         int pid = int(trim(r.readLine()));
         r.close();
         assertGt(0, pid, "the worker started");

@@ -3025,6 +3025,12 @@ public:
     //! true once \c module_name is set
     std::atomic<bool> module_name_set{false};
 
+    //! bit k is set if the Program is in the allowed set of the host attestation with the index k (qore#8257)
+    /** Set once when an attestation is created and never cleared: the indices are never reused, so a bit of an
+        attestation that was destroyed is inert
+    */
+    std::atomic<uint64_t> attestation_mask{0};
+
     //! Returns the block of an AOT closure at the given location, which the debugger's events of the debug IR of the
     //! closure are given with, as the entry block of an AOT function (#5795)
     /** Made and registered once per location, and owned by the Program, as the closure functions of AOT code are made
@@ -8578,6 +8584,23 @@ public:
         return pgm.priv->module_trusted_dom.load(std::memory_order_acquire);
     }
 
+    //! Returns the domains of getModuleTrustedDomains() with a relaxed load, for a decision taken on the value alone
+    /** For the capture of the code making a call (qore_caller_code_program(), qore#8634): it reads no data that the
+        store of the domains publishes, so the acquire of getModuleTrustedDomains() would order nothing, while it keeps
+        the compiler from reusing the Program's private data that the options of the call load next.
+
+        The decision and the relief that follows it (qore_relieve_module_declared_domains()) are separate loads of the
+        same variable, which only grows (setModuleOwnDomainsIntern()); they observe the same value unless the domains
+        are applied between them.  A module's own Program gets them while its header is parsed, before any of its
+        code, or code of another Program, can run in it, so the two loads cannot differ there.  A Program container
+        that trusted code loads a library module into (Program::loadApplyToUserModule()) can already run code: a call
+        made by code of another Program in it whose options are taken before the domains are applied and checked
+        after it is relieved by them; the container's own code gets them from then on in any case
+    */
+    DLLLOCAL static QORE_INTERN_ALWAYS_INLINE int64 getModuleTrustedDomainsForDecision(const QoreProgram& pgm) {
+        return pgm.priv->module_trusted_dom.load(std::memory_order_relaxed);
+    }
+
     //! Returns the lock that serializes the changes to the parse options of the Program (issue #6078)
     /** Hold it across a read of the options and the change computed from them, so that no other change is lost
         between them; it is recursive, and the changes take it again.
@@ -9140,6 +9163,16 @@ public:
             programIdCounter = next;
         }
         return rv;
+    }
+
+    //! returns the host attestation mask of the registered Program with the given ID, or 0 (qore#8257)
+    /** A registered Program is alive while the registry lock is held (see unregisterLastReference())
+    */
+    DLLLOCAL static uint64_t getAttestationMaskById(qore_program_id_t programId) {
+        QoreAutoRWReadLocker al(&lck_programMap);
+        programid_to_program_map_t::iterator i = programid_to_program_map.find(programId);
+        return i == programid_to_program_map.end() ? 0
+            : get(*i->second)->attestation_mask.load(std::memory_order_acquire);
     }
 
     //! returns the registered Program with the given ID without a reference, or nullptr

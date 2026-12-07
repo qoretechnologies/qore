@@ -1,0 +1,413 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - TLS client handshakes over TCP and UNIX-domain sockets with OpenSSL certificate verification
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires ../../../TestSocketDir.qm
+%requires ../../../ServiceTlsTestPki.qm
+
+%exec-class GlobalTlsVerifyModeTest
+
+#! Tests the process-wide TLS verification mode of Socket client connections (qore#8721)
+/** With the default TlsVerifyMode::Strict, a TLS client connection that does not set verification itself verifies the
+    certificate chain and the host name of the server and fails if they are not valid, and a connection without a
+    target host name is refused (one that sets SSL_VERIFY_PEER explicitly verifies only the certificate chain); with
+    TlsVerifyMode::Tolerant such a connection does not verify the server.  An
+    explicit setting of the socket wins in either direction under either mode.  Server connections are not affected.
+*/
+class GlobalTlsVerifyModeTest inherits QUnit::Test {
+    public {
+        #! the connections of each kind of client in the concurrency test
+        const Rounds = 10;
+    }
+
+    private {
+        #! the test's PKI
+        ServiceTlsPki pki;
+        #! the directory of the PKI
+        TmpDir tmp();
+    }
+
+    constructor() : QUnit::Test("GlobalTlsVerifyModeTest", "1.0") {
+        addTestCase("the default mode is Strict", \defaultModeTest());
+        addTestCase("set and get the mode", \setGetTest());
+        addTestCase("Strict: an unset client verifies the chain", \strictChainTest());
+        addTestCase("Strict: an unset client verifies the host name", \strictHostTest());
+        addTestCase("Strict: an unset client accepts a valid server", \strictValidTest());
+        addTestCase("Strict: an explicit opt-out wins", \strictOptOutTest());
+        addTestCase("Tolerant: an unset client does not verify", \tolerantTest());
+        addTestCase("Tolerant: an explicit opt-in wins", \tolerantOptInTest());
+        addTestCase("resetSslVerifyMode() and isSslVerifyModeSet()", \resetTest());
+        addTestCase("without a target host name: Strict refuses an unset client, an explicit SSL_VERIFY_PEER "
+            "verifies the chain only", \noTargetTest());
+        addTestCase("an established connection is not affected by a change of the mode", \establishedTest());
+        addTestCase("the server side is not affected", \serverTest());
+        addTestCase("PO_NO_PROCESS_CONTROL refuses the setter", \processControlTest());
+        addTestCase("concurrent changes of the mode and connections", \concurrencyTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        *string why = ServiceTlsPki::unavailable();
+        if (why) {
+            return;
+        }
+        pki = new ServiceTlsPki(tmp.path);
+    }
+
+    setUp() {
+        if (!pki) {
+            testSkip(ServiceTlsPki::unavailable());
+        }
+    }
+
+    tearDown() {
+        # every case starts with the default mode
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+    }
+
+    defaultModeTest() {
+        assertEq(TlsVerifyMode::Strict, get_global_tls_verify_mode());
+        assertEq("enum<TlsVerifyMode>", get_global_tls_verify_mode().fullType());
+        assertTrue(Option::HAVE_GLOBAL_TLS_VERIFY_MODE);
+        bool defined;
+%ifdef HAVE_GLOBAL_TLS_VERIFY_MODE
+        defined = True;
+%endif
+        assertTrue(defined, "HAVE_GLOBAL_TLS_VERIFY_MODE is a parse define");
+    }
+
+    setGetTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        assertEq(TlsVerifyMode::Tolerant, get_global_tls_verify_mode());
+        set_global_tls_verify_mode(mode: TlsVerifyMode::Strict);
+        assertEq(TlsVerifyMode::Strict, get_global_tls_verify_mode());
+    }
+
+    strictChainTest() {
+        # the CA of the server's certificate is not trusted
+        hash<auto> r = connect(pki.localhost_cert, pki.localhost_key);
+        assertEq("SOCKET-SSL-ERROR", r.err, "connection fails");
+        assertRegex("verify", r.desc);
+    }
+
+    strictHostTest() {
+        # the CA is trusted, but the certificate is for other.invalid
+        hash<auto> r = connect(pki.other_cert, pki.other_key, sub (Socket c) { c.setSslCaLocations(pki.ca_file); });
+        assertEq("SOCKET-SSL-ERROR", r.err, "connection fails");
+        # connected by IP address: the IP address does not match the certificate
+        assertRegex("mismatch", r.desc);
+    }
+
+    strictValidTest() {
+        hash<auto> r = connect(pki.localhost_cert, pki.localhost_key,
+            sub (Socket c) { c.setSslCaLocations(pki.ca_file); });
+        assertEq(NOTHING, r.err, "connection succeeds: " + r.desc);
+        assertEq("X509_V_OK", r.verify);
+    }
+
+    strictOptOutTest() {
+        hash<auto> r = connect(pki.localhost_cert, pki.localhost_key,
+            sub (Socket c) { c.setSslVerifyMode(SSL_VERIFY_NONE); });
+        assertEq(NOTHING, r.err, "explicit SSL_VERIFY_NONE: " + r.desc);
+        r = connect(pki.other_cert, pki.other_key, sub (Socket c) { c.acceptAllCertificates(); });
+        assertEq(NOTHING, r.err, "acceptAllCertificates(): " + r.desc);
+    }
+
+    tolerantTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        hash<auto> r = connect(pki.localhost_cert, pki.localhost_key);
+        assertEq(NOTHING, r.err, "untrusted chain: " + r.desc);
+        r = connect(pki.other_cert, pki.other_key);
+        assertEq(NOTHING, r.err, "host name mismatch: " + r.desc);
+    }
+
+    tolerantOptInTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        hash<auto> r = connect(pki.localhost_cert, pki.localhost_key,
+            sub (Socket c) { c.setSslVerifyMode(SSL_VERIFY_PEER); });
+        assertEq("SOCKET-SSL-ERROR", r.err, "explicit SSL_VERIFY_PEER verifies the chain");
+        r = connect(pki.other_cert, pki.other_key, sub (Socket c) {
+            c.setSslVerifyMode(SSL_VERIFY_PEER);
+            c.setSslCaLocations(pki.ca_file);
+        });
+        assertEq("SOCKET-SSL-ERROR", r.err, "explicit SSL_VERIFY_PEER verifies the host name");
+    }
+
+    resetTest() {
+        Socket c();
+        assertFalse(c.isSslVerifyModeSet());
+        assertEq(SSL_VERIFY_NONE, c.getSslVerifyMode());
+        c.setSslVerifyMode(SSL_VERIFY_NONE);
+        assertTrue(c.isSslVerifyModeSet(), "SSL_VERIFY_NONE is an explicit setting");
+        c.resetSslVerifyMode();
+        assertFalse(c.isSslVerifyModeSet());
+        assertThrows("SOCKET-SSL-ERROR", \c.setSslVerifyMode(), -1);
+        assertFalse(c.isSslVerifyModeSet());
+
+        # a reset socket follows the mode again
+        hash<auto> r = connect(pki.localhost_cert, pki.localhost_key, sub (Socket c) {
+            c.setSslVerifyMode(SSL_VERIFY_NONE);
+            c.resetSslVerifyMode();
+        });
+        assertEq("SOCKET-SSL-ERROR", r.err, "a reset socket verifies under Strict");
+    }
+
+    noTargetTest() {
+%ifdef Windows
+        testSkip("UNIX-domain sockets are not available on Windows");
+%endif
+        TestSocketDir socket_dir();
+        string path = socket_dir.path + "/tls.sock";
+        Socket server();
+        server.setCertificate(pki.localhost_cert);
+        server.setPrivateKey(pki.localhost_key);
+        server.bindUNIX(path);
+        server.listen();
+
+        code unix_connect = hash<auto> sub (*code setup) {
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                try {
+                    Socket s = server.acceptSSL(10s);
+                    s.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the client refused or failed the handshake
+                }
+            }();
+            on_exit done.waitForZero();
+            Socket c();
+            if (setup) {
+                setup(c);
+            }
+            try {
+                c.connectUNIXSSL(path);
+                c.close();
+                return {};
+            } catch (hash<ExceptionInfo> ex) {
+                # a client that refuses the connection before its handshake leaves the connection open: the server
+                # waits for the handshake until it is closed
+                c.close();
+                return {"err": ex.err, "desc": ex.desc};
+            }
+        };
+
+        hash<auto> r = unix_connect();
+        assertEq("SOCKET-SSL-ERROR", r.err, "Strict refuses a connection without a target host name");
+        assertRegex("no target host name", r.desc);
+
+        r = unix_connect(sub (Socket c) { c.setSslVerifyMode(SSL_VERIFY_NONE); });
+        assertEq(NOTHING, r.err, "explicit opt-out: " + r.desc);
+        r = unix_connect(sub (Socket c) { c.acceptAllCertificates(); });
+        assertEq(NOTHING, r.err, "acceptAllCertificates(): " + r.desc);
+
+        # an explicit SSL_VERIFY_PEER without a target host name verifies only the certificate chain: the refusal
+        # applies only to verification that comes from the process-wide Strict mode
+        foreach TlsVerifyMode mode in (TlsVerifyMode::Strict, TlsVerifyMode::Tolerant) {
+            set_global_tls_verify_mode(mode);
+            # a trusted chain is accepted, also for a certificate of another host name (other.invalid)
+            foreach string cert_kind in ("localhost", "other") {
+                r = unix_connect(sub (Socket c) {
+                    c.setSslVerifyMode(SSL_VERIFY_PEER);
+                    c.setSslCaLocations(pki.ca_file);
+                });
+                assertEq(NOTHING, r.err, sprintf("%y: explicit SSL_VERIFY_PEER, trusted chain (%s certificate): %s",
+                    mode, cert_kind, r.desc));
+                if (cert_kind == "localhost") {
+                    # serve the certificate of another host name for the next round
+                    server.setCertificate(pki.other_cert);
+                    server.setPrivateKey(pki.other_key);
+                }
+            }
+            server.setCertificate(pki.localhost_cert);
+            server.setPrivateKey(pki.localhost_key);
+            # an untrusted chain is refused by the verification of the chain, not for the missing host name
+            r = unix_connect(sub (Socket c) { c.setSslVerifyMode(SSL_VERIFY_PEER); });
+            assertEq("SOCKET-SSL-ERROR", r.err, sprintf("%y: explicit SSL_VERIFY_PEER, untrusted chain", mode));
+            assertRegex("verify error", r.desc ?? "");
+            assertFalse((r.desc ?? "") =~ /no target host name/, r.desc);
+        }
+
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        r = unix_connect();
+        assertEq(NOTHING, r.err, "Tolerant: " + r.desc);
+    }
+
+    establishedTest() {
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        Socket server = makeServer(pki.localhost_cert, pki.localhost_key);
+        int port = server.getPort();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            Socket s = server.acceptSSL(10s);
+            s.send(s.recv(4, 10s));
+            s.close();
+        }();
+        on_exit done.waitForZero();
+        Socket c();
+        c.connectSSL("127.0.0.1:" + port, 10s);
+        # the mode is read when a connection is set up
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        c.send("ping");
+        assertEq("ping", c.recv(4, 10s));
+        c.close();
+    }
+
+    serverTest() {
+        # a server socket that sets no mode does not request a client certificate under Strict
+        Socket server = makeServer(pki.localhost_cert, pki.localhost_key);
+        int port = server.getPort();
+        Counter done(1);
+        *string server_err;
+        background sub () {
+            on_exit done.dec();
+            try {
+                Socket s = server.acceptSSL(10s);
+                s.send(s.recv(4, 10s));
+                s.close();
+            } catch (hash<ExceptionInfo> ex) {
+                server_err = ex.err + ": " + ex.desc;
+            }
+        }();
+        Socket c();
+        c.setSslVerifyMode(SSL_VERIFY_NONE);
+        c.connectSSL("127.0.0.1:" + port, 10s);
+        c.send("ping");
+        assertEq("ping", c.recv(4, 10s));
+        c.close();
+        done.waitForZero();
+        assertEq(NOTHING, server_err);
+    }
+
+    processControlTest() {
+        Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+        assertThrows("PARSE-EXCEPTION", \p.parse(), ("set_global_tls_verify_mode(TlsVerifyMode::Tolerant);",
+            "pcs"));
+        # the getter is not restricted
+        Program p2(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+        p2.parse("enum<TlsVerifyMode> sub get() { return get_global_tls_verify_mode(); }", "pcs2");
+        assertEq(TlsVerifyMode::Strict, p2.callFunction("get"));
+        assertEq(TlsVerifyMode::Strict, get_global_tls_verify_mode(), "the mode is unchanged");
+    }
+
+    concurrencyTest() {
+        Socket server = makeServer(pki.localhost_cert, pki.localhost_key);
+        int port = server.getPort();
+        # the server accepts every connection of the clients below
+        int total = Rounds * 3;
+        Counter served(1);
+        background sub () {
+            on_exit served.dec();
+            for (int i = 0; i < total; ++i) {
+                try {
+                    Socket s = server.acceptSSL(30s);
+                    s.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    # a client that failed or refused the handshake
+                }
+            }
+        }();
+        on_exit served.waitForZero();
+
+        Counter clients();
+        hash<auto> results = {};
+        Mutex m();
+        # one thread changes the mode while the others connect
+        clients.inc();
+        background sub () {
+            on_exit clients.dec();
+            for (int i = 0; i < Rounds * 10; ++i) {
+                set_global_tls_verify_mode(i % 2 ? TlsVerifyMode::Tolerant : TlsVerifyMode::Strict);
+                enum<TlsVerifyMode> mode = get_global_tls_verify_mode();
+                if (mode != TlsVerifyMode::Strict && mode != TlsVerifyMode::Tolerant) {
+                    m.lock();
+                    on_exit m.unlock();
+                    push results.invalid, sprintf("%y", mode);
+                }
+            }
+        }();
+        # explicit settings are not affected by the mode; an unset client either verifies or does not
+        foreach string kind in (("none", "peer", "unset")) {
+            clients.inc();
+            background sub (string kind) {
+                on_exit clients.dec();
+                for (int i = 0; i < Rounds; ++i) {
+                    Socket c();
+                    if (kind == "none") {
+                        c.setSslVerifyMode(SSL_VERIFY_NONE);
+                    } else if (kind == "peer") {
+                        c.setSslVerifyMode(SSL_VERIFY_PEER);
+                    }
+                    string res;
+                    try {
+                        c.connectSSL("127.0.0.1:" + port, 30s);
+                        c.close();
+                        res = "OK";
+                    } catch (hash<ExceptionInfo> ex) {
+                        res = ex.err;
+                    }
+                    m.lock();
+                    on_exit m.unlock();
+                    push results{kind}, res;
+                }
+            }(kind);
+        }
+        clients.waitForZero();
+        assertEq(NOTHING, results.invalid, "the getter returns a valid mode");
+        assertEq((map "OK", xrange(Rounds)), results.none, "explicit SSL_VERIFY_NONE always connects");
+        assertEq((map "SOCKET-SSL-ERROR", xrange(Rounds)), results.peer, "explicit SSL_VERIFY_PEER always verifies");
+        assertEq(Rounds, results.unset.size());
+        assertEq(0, (select results.unset, $1 != "OK" && $1 != "SOCKET-SSL-ERROR").size(),
+            "an unset client connects or fails verification: " + (results.unset.join(", ")));
+    }
+
+    #! Returns a listening TLS server socket on 127.0.0.1
+    private Socket makeServer(string cert, string key) {
+        Socket server();
+        server.setCertificate(cert);
+        server.setPrivateKey(key);
+        server.bind("127.0.0.1:0");
+        server.listen();
+        return server;
+    }
+
+    #! Connects a TLS client to a server with the given certificate; returns the error, if any
+    private hash<auto> connect(string cert, string key, *code setup, string host = "127.0.0.1") {
+        Socket server = makeServer(cert, key);
+        int port = server.getPort();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                Socket s = server.acceptSSL(10s);
+                s.close();
+            } catch (hash<ExceptionInfo> ex) {
+                # the client failed the handshake
+            }
+        }();
+        on_exit done.waitForZero();
+        Socket c();
+        if (setup) {
+            setup(c);
+        }
+        try {
+            c.connectSSL(host + ":" + port, 10s);
+            *string verify = c.verifyPeerCertificate();
+            c.close();
+            return {"verify": verify};
+        } catch (hash<ExceptionInfo> ex) {
+            # the server waits for the handshake until the connection is closed
+            c.close();
+            return {"err": ex.err, "desc": ex.desc};
+        }
+    }
+}
