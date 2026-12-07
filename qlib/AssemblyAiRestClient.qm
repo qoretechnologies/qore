@@ -349,14 +349,15 @@ public class AssemblyAiRestClientIo inherits RestClientIo::RestClientIo, Assembl
     /** The TLS options are those of this client for the server of the service (see
         @ref RestClientIo::RestClientIo::getTlsOptionsForUrl() "RestClientIo::getTlsOptionsForUrl()"): a certificate
         that this client or its connection manager pins, and the opt-outs of such a pinned client, which rely on the
-        pin, are not given for another server (qore#8723)
+        pin, are not given for another server, while its trust options (\c ssl_ca_file, \c ssl_ca_path and
+        \c ssl_trust_store) are (qore#8723)
 
         @param target the client of the service
     */
     private hash<auto> getWebSocketOptions(AssemblyAiRestClientIo target) {
         return getConstructorOptions(){"connect_timeout", "timeout", "proxy", "logger", "encoding"}
-            + getTlsOptionsForUrl(target.getUrl().toString()){"ssl_verify_cert", "ssl_verify_mode",
-                "ssl_pinned_cert"};
+            + getTlsOptionsForUrl(target.getUrl().toString()){("ssl_verify_cert", "ssl_verify_mode",
+                "ssl_pinned_cert") + RestClient::ServiceTlsTrustOptions};
     }
 
     #! Submits a transcription job and waits for completion

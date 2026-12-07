@@ -91,6 +91,16 @@ class AssemblyAiLocalStreamClient inherits AssemblyAiRestClientIo {
     constructor(int port) : AssemblyAiRestClientIo({"url": "http://127.0.0.1:" + port,
             "apikey": "fixture-key", "http_version": "1.1", "timeout": 3s}) {}
     AssemblyAiRestClientIo getServiceClient(string service) { return self; }
+
+    #! the options of the WebSocket of a service, as getWebSocketOptions() gave them, and with an idle timeout that
+    #! the WebSocket shows, so that a test can check that openWebSocket() gives the WebSocket these options
+    public {
+        *hash<auto> ws_opts;
+    }
+    private hash<auto> getWebSocketOptions(AssemblyAiRestClientIo target) {
+        ws_opts = AssemblyAiRestClientIo::getWebSocketOptions(target);
+        return ws_opts + {"idle_timeout": 123s};
+    }
 }
 
 #! A client whose default headers raise an exception with its URL once armed: an error while an upload is opened
@@ -230,6 +240,9 @@ class AssemblyAiStreamingTest inherits QUnit::Test {
         object ws = client.openWebSocket("streaming", sub (*data msg) { events.push(msg); },
             {"sample_rate": "16000", "keyterms_prompt": "[\"a & b\"]"});
         on_exit ws.disconnect();
+        # the WebSocket has the options of getWebSocketOptions()
+        assertEq(123000, ws.getAsyncIdleTimeout(), "the WebSocket has the options of getWebSocketOptions()");
+        assertEq(3000, client.ws_opts.timeout.durationMilliseconds(), "the client's timeout");
         assertEq("{\"type\":\"Begin\"}", events.get(2s));
         hash<auto> request = server.requests.get(2s);
         assertEq("fixture-key", request.authorization);
@@ -251,6 +264,15 @@ class AssemblyAiStreamingTest inherits QUnit::Test {
             assertEq(NOTHING, opts.ssl_verify_mode, label + ": no opt-out");
             assertEq(20000, opts.timeout.durationMilliseconds(), label + ": the other options");
         }
+        # the trust options are given, also to the WebSocket of another server
+        hash<auto> trust_opts = client_trust(base + {"ssl_pinned_cert": TestCertificates::CertPem,
+            "ssl_verify_cert": False, "ssl_ca_file": "/test/ca.pem", "ssl_ca_path": "/test/ca"});
+        assertEq("/test/ca.pem", trust_opts.ssl_ca_file, "pinned client: ssl_ca_file");
+        assertEq("/test/ca", trust_opts.ssl_ca_path, "pinned client: ssl_ca_path");
+        assertEq(NOTHING, trust_opts.ssl_verify_cert, "pinned client with trust options: no opt-out");
+        SSLTrustStore store(new SSLCertificate(TestCertificates::CertPem));
+        assertEq(store.getId(), client_trust(base + {"ssl_pinned_cert": TestCertificates::CertPem,
+            "ssl_trust_store": store}).ssl_trust_store.getId(), "pinned client: ssl_trust_store");
         # a setting that turns verification on is kept
         AssemblyAiWsOptionsClient client(base + {"ssl_pinned_cert": TestCertificates::CertPem,
             "ssl_verify_mode": SSL_VERIFY_PEER});
@@ -270,5 +292,11 @@ class AssemblyAiStreamingTest inherits QUnit::Test {
         # an unpinned client's opt-out is its choice, and is given as before
         client = new AssemblyAiWsOptionsClient(base + {"ssl_verify_cert": False});
         assertEq(False, client.wsOptions("streaming").ssl_verify_cert, "unpinned client: the opt-out");
+    }
+
+    #! Returns the options of the WebSocket of the streaming service of a client with the given options
+    private hash<auto> client_trust(hash<auto> opts) {
+        AssemblyAiWsOptionsClient client(opts);
+        return client.wsOptions("streaming");
     }
 }
