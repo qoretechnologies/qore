@@ -317,6 +317,7 @@ class HttpServerUnsupportedContentEncodingTest inherits QUnit::Test {
         string expected_ae = ExpectedAcceptEncoding;
         HTTPClient hc({
             "url": sprintf("https://127.0.0.1:%d", ssl_port),
+            "ssl_verify_cert": False,
             "http_version": "2.0",
             "error_passthru": True,
         });
