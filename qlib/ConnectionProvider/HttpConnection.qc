@@ -80,11 +80,14 @@ public namespace ConnectionProvider {
     \c startPollConnect(), and \c startPollRequest() raise \c HTTP-NEGOTIATE-AUTH-ERROR. Use
     \c RestConnection, \c RestClient, or \c RestClientIo for Kerberos/SPNEGO HTTP Negotiate authentication.
 
-    @note The options of a \c conn:// file location of this connection cannot change the connection's \c proxy,
-    \c ssl_cert_data, \c ssl_cert_path, \c ssl_key_data, \c ssl_key_password, \c ssl_key_path, \c ssl_pinned_cert or
-    \c ssl_verify_cert option (see @ref HttpFileLocationFixedOptions): such a location option is accepted only if it
-    repeats the connection's value, or if it gives no value where the connection has none, otherwise the location
-    raises \c LOCATION-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
+    @note The options of a \c conn:// file location of this connection cannot change the connection's
+    \c max_response_body_size, \c proxy, \c ssl_cert_data, \c ssl_cert_path, \c ssl_key_data, \c ssl_key_password,
+    \c ssl_key_path, \c ssl_pinned_cert or \c ssl_verify_cert option (see @ref HttpFileLocationFixedOptions): such a
+    location option is accepted only if it repeats the connection's value, or if it gives no value where the
+    connection has none, and the secret options \c proxy, \c ssl_key_data and \c ssl_key_password (see
+    @ref HttpFileLocationSecretOptions) cannot be given with any value; otherwise the location raises
+    \c LOCATION-ERROR.  The path of such a location cannot change the target host, port or credentials of the
+    connection (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
 */
 public class HttpConnection inherits AbstractConnectionWithInfo {
     #! The connection's clients connect to a network host (qore#6981)
@@ -169,12 +172,14 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
 
         #! Connection options understood by the \c FileLocationHandler HTTP location handler
         /** Forwarded by @ref getFileLocationRedirect() so that \c "conn://" locations resolved through this
-            connection honor the TLS settings, timeouts, and proxy configured on the connection
+            connection honor the TLS settings, timeouts, response body size limit, and proxy configured on the
+            connection
 
             @since ConnectionProvider 3.1
         */
         const HttpFileLocationOptions = (
             "connect_timeout",
+            "max_response_body_size",
             "proxy",
             "ssl_cert_data",
             "ssl_cert_path",
@@ -188,13 +193,16 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
 
         #! Connection options that the options of a \c "conn://" location cannot change
         /** These options decide the server or proxy that the connection's requests and credentials go to, the
-            identity that the client presents, and how the server is authenticated; @ref getFileLocationRedirect()
-            returns them as the \c fixed_opts of its redirect, so a location option with one of these names is
-            accepted only if it repeats the connection's value (or gives no value where the connection has none)
+            identity that the client presents, how the server is authenticated, and how much of a response is
+            received into memory; @ref getFileLocationRedirect() returns them as the \c fixed_opts of its redirect,
+            so a location option with one of these names is accepted only if it repeats the connection's value (or
+            gives no value where the connection has none); a location cannot give the options of
+            @ref HttpFileLocationSecretOptions at all
 
             @since ConnectionProvider 3.1
         */
         const list<string> HttpFileLocationFixedOptions = (
+            "max_response_body_size",
             "proxy",
             "ssl_cert_data",
             "ssl_cert_path",
@@ -203,6 +211,19 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             "ssl_key_path",
             "ssl_pinned_cert",
             "ssl_verify_cert",
+        );
+
+        #! Options of @ref HttpFileLocationFixedOptions whose value is secret
+        /** A proxy URL can carry credentials; @ref getFileLocationRedirect() returns these options as the
+            \c secret_opts of its redirect, so a \c "conn://" location cannot give them with any value, not even the
+            connection's own
+
+            @since ConnectionProvider 3.1
+        */
+        const list<string> HttpFileLocationSecretOptions = (
+            "proxy",
+            "ssl_key_data",
+            "ssl_key_password",
         );
 
         #! Connection entry info
@@ -847,11 +868,19 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
 
         @return a @ref FileLocationRedirect hash for the connection's HTTP scheme; its \c fixed_opts names the
         options of @ref HttpFileLocationFixedOptions (the proxy, the client certificate and key, the pinned server
-        certificate and the TLS verification), so that the options of a \c conn:// location cannot set other values
-        for them than the connection's
+        certificate, the TLS verification and the response body size limit), so that the options of a \c conn://
+        location cannot set other values for them than the connection's, and its \c secret_opts names those of
+        @ref HttpFileLocationSecretOptions, which a location cannot give at all
 
         Connection options that the \c FileLocationHandler HTTP handler also understands are forwarded in the
-        redirect so that TLS settings, timeouts, and any proxy configured on the connection are honored.
+        redirect so that TLS settings, timeouts, the response body size limit, and any proxy configured on the
+        connection are honored.  The user name and password of the connection's URL, or else its \c username and
+        \c password options, are given in the location's user information, so that the requests of its locations
+        are sent with them.  A \c "\@" in the path is percent-encoded (as \c "\%40"), so that the path cannot be taken
+        for user information and change the target of the location.
+
+        @throw LOCATION-ERROR the path resolves outside the connection's base path; the \c username option contains
+        a \c ":", which user information cannot carry
 
         @note
         - Kerberos/SPNEGO connections are not redirected; \c negotiate_auth cannot be expressed in a location string
@@ -867,13 +896,28 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             return;
         }
 
-        string file_path = AbstractConnection::getConfinedFileLocationPath(name, urlh.path ?? "/", path);
+        # a "@" in the path could be taken for the end of user information, which would change the target of the
+        # location; percent-encoded, it is sent as part of the path (qore#8931)
+        string file_path = replace(AbstractConnection::getConfinedFileLocationPath(name, urlh.path ?? "/", path),
+            "@", "%40");
 
         # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
         string host = format_url_host(urlh.host);
-        string authority = urlh.username.val() && urlh.password.val()
-            ? sprintf("%s:%s@%s", urlh.username, urlh.password, host)
-            : host;
+        # the credentials of the URL, or else those of the username and password options, as for the connection's
+        # own clients (qore#8931)
+        string authority;
+        if (urlh.username.val() && urlh.password.val()) {
+            authority = sprintf("%s:%s@%s", urlh.username, urlh.password, host);
+        } else if (opts.username.val() && opts.password.val()) {
+            if (opts.username =~ /:/) {
+                throw "LOCATION-ERROR", sprintf("connection %y cannot be used in file locations: the user name of its "
+                    "username option contains a \":\", which the user information of a location cannot carry",
+                    name);
+            }
+            authority = sprintf("%s:%s@%s", opts.username, opts.password, host);
+        } else {
+            authority = host;
+        }
         if (urlh.port) {
             authority += sprintf(":%d", urlh.port);
         }
@@ -881,12 +925,14 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         # forward only options that are actually set; a hash slice would include unset keys with no value, which
         # the target handler would then treat as explicitly-supplied values; without ssl_verify_cert, the
         # process-wide TLS verification mode applies; a location option cannot set another TLS verification, proxy,
-        # client certificate or key, or pinned certificate than the connection's (qore#8893, qore#8931)
+        # client certificate or key, pinned certificate or response body size limit than the connection's
+        # (qore#8893, qore#8931)
         return <FileLocationRedirect>{
             "scheme": urlh.protocol.val() ? urlh.protocol : "http",
             "location": authority + file_path,
             "opts": (map {$1: opts{$1}}, HttpFileLocationOptions, exists opts{$1}),
             "fixed_opts": HttpFileLocationFixedOptions,
+            "secret_opts": HttpFileLocationSecretOptions,
         };
     }
 

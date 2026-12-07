@@ -944,7 +944,15 @@ public hashdecl FileLocationRedirect {
     string scheme;
 
     #! The location string for the target scheme, without the scheme prefix
-    /** @note This value may contain password information; never include it in error messages or log output; use
+    /** The \c conn:// location handler parses \c "<scheme>://<location>" with @ref Qore::parse_url() "parse_url()"
+        and refuses the location with \c LOCATION-ERROR unless it names the host, port, user name and password that
+        the connection's redirect for a plain path names, so that the path of a location cannot change the target
+        of the connection; a connection whose target handler reads user information from the location must
+        therefore give a path in which a \c "\@" cannot be taken for the end of user information (an HTTP connection
+        percent-encodes it, and an FTP connection refuses it;
+        <a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
+
+        @note This value may contain password information; never include it in error messages or log output; use
         @ref ConnectionProvider::AbstractConnection::getSafeUrl() "AbstractConnection::getSafeUrl()" instead
     */
     string location;
@@ -974,6 +982,21 @@ public hashdecl FileLocationRedirect {
         @since ConnectionProvider 3.1
     */
     *list<string> fixed_opts;
+
+    #! Options of \c fixed_opts whose value the connection keeps secret
+    /** A location option with one of these names that has a value is refused whatever its value, also the
+        connection's own, so that a location cannot be used to test a guess of the connection's value; one without
+        a value is accepted only if \c opts gives no value for it either.  The \c conn:// location handler raises
+        \c LOCATION-ERROR with the same message in either case.
+
+        @ref ConnectionProvider::HttpConnection "HttpConnection" keeps the options of
+        @ref ConnectionProvider::HttpConnection::HttpFileLocationSecretOptions
+        "HttpConnection::HttpFileLocationSecretOptions" secret in this way
+        (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
+
+        @since ConnectionProvider 3.1
+    */
+    *list<string> secret_opts;
 }
 
 #! config informaton
