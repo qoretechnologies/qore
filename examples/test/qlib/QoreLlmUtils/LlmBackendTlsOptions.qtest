@@ -30,6 +30,7 @@
 %requires ../../LiveProviderTest.qm
 %requires QoreLlmTypes
 %requires QoreLlmUtils
+%requires QoreRagUtils
 %requires OpenAiRestClient
 %requires OllamaRestClient
 %requires AzureOpenAiRestClient
@@ -69,7 +70,8 @@ class LlmTlsEndpoint inherits AbstractHttpRequestHandler {
 
     constructor(string kind, ServiceTlsPki pki) {
         self.kind = kind;
-        hash<auto> opts;
+        # the options have values of different types, so the hash must not take the type of its first value
+        hash<auto!> opts;
         switch (kind) {
             case "trusted":
                 opts = {"cert": new SSLCertificate(pki.localhost_cert), "key": new SSLPrivateKey(pki.localhost_key)};
@@ -93,6 +95,10 @@ class LlmTlsEndpoint inherits AbstractHttpRequestHandler {
             "logger": new Logger("llm-tls-" + kind, LoggerLevel::getLevelInfo()),
         });
         server.setDefaultHandler("all", self);
+        # the test checks TLS options, not HTTP/3: the server has no QUIC listener, so that the outcome of a request
+        # does not depend on the race of HTTP/3 and HTTP/2 connections that a client in the default protocol mode
+        # makes (its HTTP/3 connection to the port fails at once)
+        opts.enable_h3 = False;
         int port = add_loopback_listeners(server, opts);
         url = sprintf("https://localhost:%d", port);
     }
@@ -137,7 +143,18 @@ class AzureEntraProbe inherits AzureOpenAiRestClient::AzureOpenAiLlmProvider {
     }
 
     *hash<auto> tokenTls() {
-        return getEntraTokenTlsOptions();
+        return AzureOpenAiLlmProvider::getEntraTokenTlsOptions();
+    }
+
+    #! Makes the auth header of a request: the Entra token exchange is stopped by @ref getEntraTokenTlsOptions()
+    *hash<auto> authHeader() {
+        return buildAuthHeader();
+    }
+
+    #! Records the TLS options that the token exchange gets, and stops it before it connects to Entra
+    private *hash<auto> getEntraTokenTlsOptions() {
+        *hash<auto> tls = AzureOpenAiLlmProvider::getEntraTokenTlsOptions();
+        throw "TEST-ENTRA-TOKEN-TLS", "the token exchange is not made by the test", tls;
     }
 }
 
@@ -154,11 +171,13 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
         const Messages = (<ChatMessage>{"role": "user", "content": "hi"},);
 
         #! The error of a server that requires a client certificate the client does not have
-        /** the server ends the TLS session at the handshake: the client sees an alert or a failure of its first
-            TLS read or write, also on the QUIC connection that it tries first
+        /** With TLS 1.3 the server checks the client certificate after the client has completed the handshake: the
+            server sends the alert \c certificate_required and closes the connection.  The client reads the alert,
+            or, when it writes its request after the server has closed the connection, its write fails with
+            \c EPIPE: the server's TCP reset makes the kernel drop the alert that the client has not read yet.
         */
-        const NoClientCertError = "alert certificate required|alert handshake failure|"
-            "peer did not return a certificate|SSL_(read|write)\\(\\)";
+        const NoClientCertError = "SSL_read\\(\\): .*alert certificate required|"
+            "SSL_write\\(\\): .*Broken pipe";
     }
 
     private {
@@ -195,6 +214,12 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
         # no ambient credentials are used
         setenv("QORE_GCP_ADC_DISABLED", "1");
         executor = new LlmThreadPoolExecutor(2);
+        # globalTearDown() is not called when the setup fails: the threads of the executor and the servers are
+        # stopped here then, so that the process ends
+        on_error {
+            executor.shutdown();
+            ep = {};
+        }
         if (*string reason = ServiceTlsPki::unavailable()) {
             printf("TLS handshake cases are skipped: %s\n", reason);
             return;
@@ -425,6 +450,17 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
         assertEq({"ssl_ca_path": "/ca"}, probe.tokenTls());
         probe = new AzureEntraProbe(with(az, {"tls_options": {"ssl_pinned_cert": cert}}));
         assertEq(NOTHING, probe.tokenTls());
+        # the auth header of a request makes the token exchange with these options
+        probe = new AzureEntraProbe(with(az, {"tls_options": {"ssl_verify_cert": True, "ssl_ca_file": "/ca.pem",
+            "ssl_pinned_cert": cert, "ssl_cert_data": TestCertificates::CertPem,
+            "ssl_key_data": TestCertificates::KeyPem}}));
+        try {
+            probe.authHeader();
+            fail("the token exchange was made without its TLS options");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("TEST-ENTRA-TOKEN-TLS", ex.err, get_exception_string(ex));
+            assertEq({"ssl_ca_file": "/ca.pem", "ssl_verify_cert": True}, ex.arg);
+        }
         # ... and of the TLS options of provider_options without tls_options
         hash<auto!> po = az.provider_options;
         po += {"ssl_ca_file": "/ca.pem", "accept_all_certs": True, "ssl_verify_cert": False};
@@ -455,6 +491,31 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
         GcpAuth::clearTokenCache();
         checkRefused("trusted", {"ssl_verify_cert": True, "ssl_ca_file": pki.ca_file}, token,
             "Tolerant, verify on, untrusted token endpoint", TlsVerifySelfSigned, "unknown");
+        # ... the same for the token exchange of the Vertex AI embedder, which takes them from its options
+        foreach bool verify in ((False, True)) {
+            GcpAuth::clearTokenCache();
+            int token_before = ep.unknown.count(False);
+            hash<auto!> opts = {"gcp_project_id": "p", "gcp_sa_json_path": sa_files.unknown,
+                "ssl_ca_file": pki.ca_file};
+            if (verify) {
+                opts.ssl_verify_cert = True;
+            }
+            *hash<ExceptionInfo> err;
+            try {
+                VertexAiRestClient::VertexAiEmbedder emb(<EmbedderConfig>{"url": ep.trusted.url,
+                    "model": "text-embedding-005", "options": opts});
+                emb.encode("x");
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            string label = sprintf("VertexAiEmbedder, Tolerant, ssl_verify_cert %y", verify);
+            if (verify) {
+                assertEq(token_before, ep.unknown.count(False), label + ": the token endpoint is refused");
+                assertRegex("^GCP-AUTH-ERROR", err ? tls_error_text(err) : "", label);
+            } else {
+                assertEq(token_before + 1, ep.unknown.count(False), label + ": the token endpoint is accepted");
+            }
+        }
         # ... the same for the Entra token exchange
         LlmTlsEndpoint e = ep.unknown;
         int before = e.count(False);
@@ -560,6 +621,9 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
         LlmTlsEndpoint te = ep{token_kind ?? kind};
         hash<LlmBackendConfig> config = site.config(e.url, token_kind ?? kind);
         config.max_retries = 0;
+        # the clients of the providers use HTTP/2 only, without the race of HTTP/3 and HTTP/2 connections (the
+        # servers have no QUIC listener), so that each request has one connection and one outcome
+        config.protocol = "h2";
         config.timeout_ms = 20000;
         config.connect_timeout_ms = 20000;
         if (exists tls) {
