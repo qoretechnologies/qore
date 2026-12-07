@@ -96,12 +96,13 @@ module GcpAuth {
     endpoint: with the system's default CA certificates (which honor \c SSL_CERT_FILE and \c SSL_CERT_DIR), or
     with a private CA given with the \a trust argument of the token functions (\c ssl_trust_store,
     \c ssl_ca_file or \c ssl_ca_path; see @ref RestClient::rest_service_tls_options() "rest_service_tls_options()").
-    There is no opt-out for the token exchanges, which carry credentials: \c ssl_verify_cert @ref True "True" in
-    \a trust makes the exchange verify the endpoint also under the
-    @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" process-wide mode, and any other verification setting in it is
-    ignored; without it, the exchange follows the process-wide TLS verification mode (see
-    @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies by default.  The metadata
-    server is reached with plain HTTP.
+    There is no opt-out for the token exchanges, which carry credentials: of \a trust they take the options of
+    @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()", so that a setting that turns
+    verification on (\c ssl_verify_cert @ref True "True") makes the exchange verify the endpoint also under the
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" process-wide mode, and an opt-out, a pinned certificate or a
+    client certificate in it is ignored; without such a setting, the exchange follows the process-wide TLS
+    verification mode (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies by
+    default.  The metadata server is reached with plain HTTP.
 
     Credential types and the fields of token responses are validated, and authentication errors never include
     secrets. Token requests have bounded timeouts and do not follow redirects, metadata-server tokens are cached
@@ -669,11 +670,9 @@ hash<auto> sub postTokenForm(string token_uri, hash<auto> form, *hash<auto> trus
         "connect_timeout": 10s,
         "max_redirects": 0,
     };
-    # a setting of the caller that turns verification on is kept; an opt-out is never taken (qore#8724)
-    if (trust.ssl_verify_cert === True) {
-        opts.ssl_verify_cert = True;
-    }
-    RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options(opts, trust));
+    # the trust options and a setting that turns verification on; an opt-out is never taken (qore#8724)
+    opts += RestClient::rest_credential_tls_options(trust);
+    RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options(opts));
     return rest.restPost(req_path, form, {
         "Content-Type": "application/x-www-form-urlencoded",
     });

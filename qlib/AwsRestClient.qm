@@ -563,14 +563,11 @@ public class AwsRestClientBase {
         if (opts.aws_token.val()) {
             sts_opts.aws_token = opts.aws_token;
         }
-        # STS verifies its TLS peer with the caller's trust options, if any; a setting of the caller that turns
-        # verification on is kept, while an opt-out, the pinned certificate and the client certificate, which are
-        # those of the client's own server, are never taken (qore#8723, qore#8724)
-        if (opts.ssl_verify_cert === True
-                || (exists opts.ssl_verify_mode && opts.ssl_verify_mode.toInt() != SSL_VERIFY_NONE)) {
-            sts_opts.ssl_verify_cert = True;
-        }
-        sts_opts = RestClient::rest_service_tls_options(sts_opts, opts);
+        # STS verifies its TLS peer with the caller's trust options, if any, and a setting of the caller that turns
+        # verification on, while an opt-out, the pinned certificate and the client certificate, which are those of
+        # the client's own server, are never taken (qore#8723, qore#8724)
+        sts_opts += RestClient::rest_credential_tls_options(opts);
+        sts_opts = RestClient::rest_service_tls_options(sts_opts);
         hash<auto> resp;
         try {
             AwsRestClientIo sts(sts_opts);

@@ -715,7 +715,8 @@ hash<ChatResponse> r = provider.chat(
         # of provider_options and ssl_verify_cert True; the pinned certificate, the client certificate and a
         # verification opt-out are those of the Vertex AI endpoint (qore#8723)
         string token = GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING,
-            getOtherOriginTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions}));
+            RestClient::rest_credential_tls_options(
+                getClientTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions})));
         return vertexAuthHeaders(token, quota_project_id);
     }
 
@@ -864,14 +865,8 @@ public class VertexAiEmbedder inherits QoreRagUtils::AbstractEmbedder {
         hash<auto> body = {"instances": instances};
         # the token endpoint, another server, takes the trust options of the embedder's options and a setting that
         # turns verification on, never an opt-out or the pinned certificate (qore#8723, qore#8724)
-        # the caller's options may be narrowed (ex: hash<string, string>), and a bool value is added
-        hash<auto!> trust = {};
-        trust += config.options{RestClient::ServiceTlsTrustOptions};
-        if (config.options.ssl_verify_cert === True || (exists config.options.ssl_verify_mode
-                && config.options.ssl_verify_mode.toInt() != SSL_VERIFY_NONE)) {
-            trust.ssl_verify_cert = True;
-        }
-        string token = GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING, trust);
+        string token = GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING,
+            RestClient::rest_credential_tls_options(config.options));
         string path = sprintf(
             "/v1/projects/%s/locations/%s/publishers/google/models/%s:predict",
             encode_url(project_id, True),

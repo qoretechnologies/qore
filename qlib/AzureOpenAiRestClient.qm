@@ -771,12 +771,13 @@ public class AzureOpenAiLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider
         @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options" (or else of
         \c provider_options) and \c ssl_verify_cert @ref True "True"; the pinned certificate, the client certificate
         and a verification opt-out are those of the Azure OpenAI endpoint (see
-        @ref QoreLlmUtils::AbstractLlmProvider::getOtherOriginTlsOptions() "getOtherOriginTlsOptions()")
+        @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()")
 
         @return the TLS options of the token exchange, if any
     */
     private *hash<auto> getEntraTokenTlsOptions() {
-        return getOtherOriginTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions});
+        return RestClient::rest_credential_tls_options(
+            getClientTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions}));
     }
 
     #! Builds the auth header according to the configured auth mode

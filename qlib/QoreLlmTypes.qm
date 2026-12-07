@@ -102,7 +102,7 @@ module QoreLlmTypes {
     certificate and key (\c ssl_cert_*, \c ssl_key_*), \c ssl_verify_cert and a pinned certificate
     (\c ssl_pinned_cert), which takes precedence over the other verification settings.  A client for another server,
     such as an OAuth2 token endpoint, takes only the trust options and \c ssl_verify_cert @ref True "True" (see
-    @ref QoreLlmUtils::AbstractLlmProvider::getOtherOriginTlsOptions() "getOtherOriginTlsOptions()").  A client
+    @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()").  A client
     without a verification setting follows the process-wide TLS verification mode (see
     @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies the server by default.
 
@@ -1312,8 +1312,8 @@ public class AbstractLlmProvider {
         configuration without @ref LlmBackendConfig::tls_options gives the clients the options that it gave them
         before.
 
-        A client for another server (ex: an OAuth2 token endpoint) takes the options of
-        @ref getOtherOriginTlsOptions() instead.
+        The client of a credential exchange with another server (ex: an OAuth2 token endpoint) takes the options
+        that @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" gives of these instead.
 
         @param legacy the TLS options that the provider takes from @ref LlmBackendConfig::provider_options, if any
 
@@ -1323,34 +1323,6 @@ public class AbstractLlmProvider {
         return config_h.tls_options ?* legacy;
     }
 
-    #! Returns the TLS options of a client that the provider creates for another server, such as a token endpoint
-    /** Of the options of @ref getClientTlsOptions(), a client for another server takes the trust options
-        (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store) and a setting that turns verification on, as
-        \c ssl_verify_cert @ref True "True" (also given for \c ssl_verify_mode other than
-        @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" of the TLS options of
-        @ref LlmBackendConfig::provider_options); it never takes the pinned certificate, the client certificate and
-        key, or a setting that turns verification off, which are those of the provider's service.  Without a setting
-        that turns verification on, the other server is verified according to the process-wide TLS verification mode
-        (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies it by default.
-
-        This is the rule of the OAuth2 token requests of @ref restclientiointro "RestClientIo" for a token endpoint
-        of another origin (qore#8723).
-
-        @param legacy the TLS options that the provider takes from @ref LlmBackendConfig::provider_options, if any
-
-        @return the TLS options of the client for the other server, if any
-    */
-    private *hash<auto> getOtherOriginTlsOptions(*hash<auto> legacy) {
-        *hash<auto> tls = getClientTlsOptions(legacy);
-        # the result has values of different types (a trust store, strings and a bool)
-        hash<auto!> rv = {};
-        rv += map {$1: tls{$1}}, ("ssl_trust_store", "ssl_ca_file", "ssl_ca_path"), exists tls{$1};
-        if (tls.ssl_verify_cert === True
-                || (exists tls.ssl_verify_mode && tls.ssl_verify_mode.toInt() != SSL_VERIFY_NONE)) {
-            rv.ssl_verify_cert = True;
-        }
-        return rv ?* NOTHING;
-    }
 
     #! Returns the mode string this provider services (e.g. \c "gemini")
     abstract string getMode();
