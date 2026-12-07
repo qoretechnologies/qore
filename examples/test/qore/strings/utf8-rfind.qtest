@@ -127,9 +127,16 @@ public class Utf8RfindTest inherits QUnit::Test {
         assertThrows("INVALID-ENCODING", sub () { int i = bad_end.rfind(";", 10); assertEq(-1, i); });
 
         # Needle starting with a UTF-8 continuation byte (mid-character match) raises INVALID-ENCODING
+        # 1. Near start: exercises forward head counting loop
         string hay = "éa;€b";
         string cont_needle = (<a9> + ("a").toBinary()).toString("UTF-8");
         assertThrows("INVALID-ENCODING", sub () { int i = hay.rfind(cont_needle); assertEq(-1, i); });
+
+        # 2. Near end: (blen - uind) < (uind - prefix) exercises backward tail counting loop invalid branch
+        string hay_tail = "é" + strmul("a", 50) + "éx";
+        string cont_tail = (<a9> + ("x").toBinary()).toString("UTF-8");
+        assertThrows("INVALID-ENCODING", sub () { int i = hay_tail.rfind(cont_tail); assertEq(-1, i); });
+        assertThrows("INVALID-ENCODING", sub () { int i = hay_tail.rfind(cont_tail, 52); assertEq(-1, i); });
     }
 
     scanBytesRegressionTest() {
