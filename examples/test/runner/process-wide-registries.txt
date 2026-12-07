@@ -190,9 +190,9 @@ entry handed-out-live:b+code qlib/AsyncSocketIo/AsyncSocketIoController.qc Async
 entry handed-out-live:f qlib/AsyncSocketIo/AsyncSocketIoController.qc GlobalAsyncIoControllerHolder::controller global-async-io-controller  # created once at module initialization
 getter handed-out-live:f qlib/AsyncSocketIo/AsyncSocketIoController.qc getGlobalAsyncIoController global-async-io-controller
 entry never-handed-out+code qlib/AwsS3DataProvider/AwsS3DataProvider.qc AwsS3DataProvider::registerChild
-unchecked data-only qlib/AzureAuth.qm clearTokenCache  # any caller clears the token cache (qore#8834)
-unchecked data-only qlib/AzureAuth.qm invalidateClientCredentialsToken  # any caller invalidates a cached token (qore#8834)
-unchecked data-only qlib/AzureAuth.qm invalidateManagedIdentityToken  # any caller invalidates a cached token (qore#8834)
+entry data-only qlib/AzureAuth.qm clearTokenCache
+entry data-only qlib/AzureAuth.qm invalidateClientCredentialsToken
+entry data-only qlib/AzureAuth.qm invalidateManagedIdentityToken
 entry never-handed-out+code qlib/BgeM3FastApiDataProvider/BgeM3FastApiDataProvider.qc BgeM3FastApiDataProvider::registerChild
 entry never-handed-out+code qlib/CdsRestDataProvider/BcRestDataProvider.qc BcRestDataProvider::registerChild
 entry never-handed-out+code qlib/CdsRestDataProvider/CdsRestDataProvider.qc CdsRestDataProvider::registerChild
@@ -441,7 +441,7 @@ entry handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc Fil
 gate - qlib/FilePoller.qm FilePollerDataProviderBase::updateConnectionObjects
 entry never-handed-out+code qlib/FireworksDataProvider/FireworksDataProvider.qc FireworksDataProvider::registerChild
 entry never-handed-out+code qlib/FsUtil.qm dbg_set_create_no_replace_hook
-unchecked data-only qlib/GcpAuth.qm clearTokenCache  # any caller clears the token cache (qore#8834)
+entry data-only qlib/GcpAuth.qm clearTokenCache
 entry never-handed-out+code qlib/GeminiDataProvider/GeminiDataProvider.qc GeminiDataProvider::registerChild
 entry never-handed-out+code qlib/GoogleCalendarDataProvider/GoogleCalendarDataProvider.qc GoogleCalendarDataProvider::deregisterChild
 entry never-handed-out+code qlib/GoogleCalendarDataProvider/GoogleCalendarDataProvider.qc GoogleCalendarDataProvider::registerChild

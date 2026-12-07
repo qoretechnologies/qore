@@ -96,8 +96,11 @@ static QoreValue f_dbg_logger_lock_free(const QoreListNode* params, RuntimeConfi
     return QoreValue(false);
 }
 
-//! Runs code with the lock held that the visitor of a Logger, LoggerAppender, LoggerPattern or LoggerEvent object
-//! try-locks (tests of the registration walks, qore#7882)
+//! Runs code with the lock held that the setters of a Logger, LoggerAppender or LoggerEvent object take, which can
+//! run Qore code with it held (tests of the registration walks, qore#7882, qore#8061)
+/** The visitor of the object does not take that lock: it waits only for the lock of the fields that it reads, so a
+    registration that reaches the object is made while the code runs
+*/
 static QoreValue f_dbg_logger_with_lock(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreObject* obj = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
     const ResolvedCallReferenceNode* code = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
@@ -114,17 +117,47 @@ static QoreValue f_dbg_logger_with_lock(const QoreListNode* params, RuntimeConfi
         if (pd) {
             pd->dbgWithLock(code, xsink);
         }
-    } else if (cls->getClass(CID_LOGGERPATTERN)) {
-        ReferenceHolder<QoreLoggerPattern> pd(static_cast<QoreLoggerPattern*>(
-            obj->getReferencedPrivateData(CID_LOGGERPATTERN, xsink)), xsink);
-        if (pd) {
-            pd->dbgWithLock(code, xsink);
-        }
     } else if (cls->getClass(CID_LOGGEREVENT)) {
         ReferenceHolder<QoreLoggerEvent> pd(static_cast<QoreLoggerEvent*>(
             obj->getReferencedPrivateData(CID_LOGGEREVENT, xsink)), xsink);
         if (pd) {
             pd->dbgWithLock(code, xsink);
+        }
+    } else {
+        xsink->raiseException("DEBUG-ERROR", "the object is not a Logger, LoggerAppender or LoggerEvent");
+    }
+    return QoreValue();
+}
+
+//! Runs code while the visitor of a Logger, LoggerAppender, LoggerPattern or LoggerEvent object says that its values
+//! cannot be read now (tests of the registration walks, qore#8061)
+static QoreValue f_dbg_logger_values_busy(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    const ResolvedCallReferenceNode* code = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
+    const QoreClass* cls = obj->getClass();
+    if (cls->getClass(CID_LOGGER)) {
+        ReferenceHolder<QoreLogger> pd(static_cast<QoreLogger*>(obj->getReferencedPrivateData(CID_LOGGER, xsink)),
+            xsink);
+        if (pd) {
+            pd->dbg_values_busy.run(code, xsink);
+        }
+    } else if (cls->getClass(CID_LOGGERAPPENDER)) {
+        ReferenceHolder<QoreLoggerAppender> pd(static_cast<QoreLoggerAppender*>(
+            obj->getReferencedPrivateData(CID_LOGGERAPPENDER, xsink)), xsink);
+        if (pd) {
+            pd->dbg_values_busy.run(code, xsink);
+        }
+    } else if (cls->getClass(CID_LOGGERPATTERN)) {
+        ReferenceHolder<QoreLoggerPattern> pd(static_cast<QoreLoggerPattern*>(
+            obj->getReferencedPrivateData(CID_LOGGERPATTERN, xsink)), xsink);
+        if (pd) {
+            pd->dbg_values_busy.run(code, xsink);
+        }
+    } else if (cls->getClass(CID_LOGGEREVENT)) {
+        ReferenceHolder<QoreLoggerEvent> pd(static_cast<QoreLoggerEvent*>(
+            obj->getReferencedPrivateData(CID_LOGGEREVENT, xsink)), xsink);
+        if (pd) {
+            pd->dbg_values_busy.run(code, xsink);
         }
     } else {
         xsink->raiseException("DEBUG-ERROR", "the object is not a Logger, LoggerAppender, LoggerPattern or "
@@ -137,6 +170,9 @@ static QoreValue f_dbg_logger_with_lock(const QoreListNode* params, RuntimeConfi
 static void logger_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
 #ifdef DEBUG
     LoggerNS.addBuiltinVariant("dbg_logger_with_lock", f_dbg_logger_with_lock, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "obj",
+        codeTypeInfo, QORE_PARAM_NO_ARG, "code");
+    LoggerNS.addBuiltinVariant("dbg_logger_values_busy", f_dbg_logger_values_busy, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "obj",
         codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     LoggerNS.addBuiltinVariant("dbg_logger_lock_free", f_dbg_logger_lock_free, QCF_NO_FLAGS,

@@ -1,0 +1,88 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxLiveRuleUpdateOptionTest
+
+#! Qore code can test for live rule updates of a sandbox manager (qore#8727): the option constant
+#! Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE and the parse define of the same name
+/** The constant is referenced only in the code of the Programs that the cases parse, so that a library without it
+    fails each case with its own message instead of failing to parse this test
+*/
+class SandboxLiveRuleUpdateOptionTest inherits QUnit::Test {
+    public {
+        #! the name of the option and of the parse define
+        const Name = "HAVE_SANDBOX_LIVE_RULE_UPDATE";
+
+        #! code that returns the value of the option constant
+        const OptionSource = "bool sub get() { return Option::HAVE_SANDBOX_LIVE_RULE_UPDATE; }";
+
+        #! code that returns whether the parse define is set when it is parsed
+        const DefineSource = "bool sub get() {
+%ifdef HAVE_SANDBOX_LIVE_RULE_UPDATE
+    return True;
+%else
+    return False;
+%endif
+}";
+    }
+
+    constructor() : QUnit::Test("SandboxManager live rule update option", "1.0", \ARGV) {
+        addTestCase("the parse define is set in this Program", \testOwnDefine());
+        addTestCase("the option constant is True", \testOption());
+        addTestCase("the parse define is set in a new Program", \testProgramDefine());
+        addTestCase("the option and the parse define in a sandboxed Program", \testSandboxed());
+        set_return_value(main());
+    }
+
+    testOwnDefine() {
+%ifdef HAVE_SANDBOX_LIVE_RULE_UPDATE
+        bool set = True;
+%else
+        bool set = False;
+%endif
+        assertTrue(set, "%ifdef " + Name + " is taken");
+%ifndef HAVE_SANDBOX_LIVE_RULE_UPDATE
+        bool unset = True;
+%else
+        bool unset = False;
+%endif
+        assertFalse(unset, "%ifndef " + Name + " is not taken");
+    }
+
+    testOption() {
+        Program p(PO_NEW_STYLE);
+        p.parse(OptionSource, "option");
+        auto v = p.callFunction("get");
+        assertEq(Type::Boolean, v.type(), "the option is a boolean");
+        assertTrue(v, "the option is True");
+    }
+
+    testProgramDefine() {
+        Program p(PO_NEW_STYLE);
+        assertTrue(p.isDefined(Name), Name + " is defined");
+        assertEq(True, p.getDefine(Name), "the value of " + Name);
+        p.parse(DefineSource, "define");
+        assertTrue(p.callFunction("get"), "%ifdef " + Name + " is taken in the new Program");
+    }
+
+    #! a Program governed by a sandbox manager, as the code that tests for the option often is
+    testSandboxed() {
+        SandboxManager sm();
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        assertTrue(p.isDefined(Name), Name + " is defined in the sandboxed Program");
+        p.parse(OptionSource, "option");
+        assertTrue(p.callFunction("get"), "the option is True in the sandboxed Program");
+        Program p2(PO_NEW_STYLE);
+        p2.setSandboxManager(sm);
+        p2.parse(DefineSource, "define");
+        assertTrue(p2.callFunction("get"), "%ifdef " + Name + " is taken in the sandboxed Program");
+    }
+}

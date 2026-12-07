@@ -5131,8 +5131,13 @@ namespace {
 bool QoreDetachedValueCheck::hostSkipsBoundObject(const QoreValue v, const ResolvedCallReferenceNode* ref,
         const QoreObject* obj) {
     if (QoreSandboxContext* creation = qore_get_call_reference_provenance(ref)) {
+        // the host attestation's tag alone is not a provenance for this check, as in checkCallReference() (qore#8257):
+        // the tests below still refuse a reference that restricted code authored
+        const bool tag_only = creation->isAttestTagOnly();
         creation->deref();
-        return false;
+        if (!tag_only) {
+            return false;
+        }
     }
     // a reference created in a detached call is not the host's own either
     if (qore_call_reference_created_detached(ref)) {
@@ -8072,11 +8077,13 @@ int q_pinned_faccessat(int dirfd, const char* leaf, int amode) {
         return fstatat(dirfd, leaf, &sbuf, AT_SYMLINK_NOFOLLOW) ? -1 : 0;
     }
     // without a check of access that does not follow a link, the object is opened for the access without following a
-    // link, blocking or making a terminal the controlling terminal
+    // link, blocking or making a terminal the controlling terminal; the descriptor, closed at once, never takes a
+    // standard descriptor number either (qore#8540)
     int fd;
     do {
-        fd = openat(dirfd, leaf, ((amode & W_OK) ? ((amode & R_OK) ? O_RDWR : O_WRONLY) : O_RDONLY)
-            | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+        fd = qore_move_internal_descriptor(openat(dirfd, leaf,
+            ((amode & W_OK) ? ((amode & R_OK) ? O_RDWR : O_WRONLY) : O_RDONLY)
+            | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC));
     } while (fd < 0 && errno == EINTR);
     if (fd < 0) {
         return -1;

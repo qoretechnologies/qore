@@ -4,7 +4,7 @@
 # standard descriptors given after the library was initialized, then the output of commands is captured with the
 # backquote operator and backquote(); the results are written to the file given as the first argument, one per line:
 #   <key> <value as %y>
-# arguments: <result file> <descriptors to close: "0", "1", "2", "0,1" or "all">
+# arguments: <result file> <descriptors to close: "0", "1", "2", "0,1", "0,2" or "all">
 
 %modern
 %no-child-restrictions
@@ -35,6 +35,33 @@ if (!rv.error) {
         # a command that writes more than a pipe buffer: the whole output is read
         rv.size = backquote("i=0; while [ $i -lt 2000 ]; do printf 0123456789012345678901234567890123456789; "
             "i=$((i + 1)); done").size();
+    } catch (hash<ExceptionInfo> ex) {
+        rv.error = sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc);
+    }
+}
+
+# a debug library holds a command at its pipe (dbg_backquote_hold()): the numbers of the pipe's own descriptors are
+# reported as "<read end>,<write end>"
+if (!rv.error && Option::HAVE_LIBRARY_DEBUGGING) {
+    try {
+        call_function("dbg_backquote_hold");
+        Queue q();
+        background sub () {
+            try {
+                q.push(backquote("printf held-output"));
+            } catch (hash<ExceptionInfo> ex) {
+                # a backquote() that fails before the hold point releases the hold, so that the waiter returns
+                call_function("dbg_backquote_release");
+                q.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        *hash<auto> pipe;
+        {
+            on_exit call_function("dbg_backquote_release");
+            pipe = call_function("dbg_backquote_wait_held");
+        }
+        rv.held = q.get();
+        rv.pipe = pipe ? (foldl $1 + "," + $2, (map $1.toString(), pipe.fds)) : "none";
     } catch (hash<ExceptionInfo> ex) {
         rv.error = sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc);
     }

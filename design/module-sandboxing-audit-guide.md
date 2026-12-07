@@ -986,17 +986,23 @@ Further rules of the generic path:
   walk finishes; otherwise it is refused with `SANDBOX-REGISTRATION-ERROR` ("was not made"), which names the class
   and the reason:
   - the thread holds the lock of an object of the value itself, or of a variable that a closure of it captured
-  - the private data of an object cannot be read now: its visitor does not wait for a lock that another thread holds.
-    The complete set of visitors that try-lock, and so refuse ("busy": the store was not made and can be made again):
-    `Logger` and `LoggerAppender` and its subclasses (`tryrdlock`: refused while a writer holds the lock, such as a
-    setter), `LoggerEvent` (`m0`) and `LoggerPattern` and `LoggerLayoutPattern` (`m`), whose locks can be taken with
-    the lock of an object held or around a member write, so that waiting for them could deadlock; a new visitor that
-    try-locks must be added to this list.  A host should not store an object that a tenant can lock (keep busy) into
-    a registered graph.  qore#8061 tracks a small lock of their own for what the visitors read, after which they
-    leave the set.  Refused for good, not busy: the private data of an `AbstractPollableIoObjectBase` that is not a
-    `File`, and a `Logger` with an appender or parent that was deleted.  The visitors that wait for their lock:
-    `Queue`, `LazySharedValue`, `LazySharedMap` and the event argument of `File` (all held only briefly, with no Qore
-    code run).  `File` does not refuse: its visitor reads the event argument with a small lock of its
+  - the private data of an object cannot be read now: its visitor does not wait for a lock that another thread holds
+    and calls `qore_private_data_values_busy()` ("busy": the store was not made and can be made again).  No visitor of
+    this repository does so now; a new visitor that try-locks must be listed here.  A host should not store an object
+    that a tenant can keep locked into a registered graph.  Refused for good, not busy: the private data of an
+    `AbstractPollableIoObjectBase` that is not a `File`, and a `Logger` with an appender or parent that was deleted.
+    The visitors that wait for their lock: `Queue`, `LazySharedValue`, `LazySharedMap` and the event argument of `File`
+    (all held only briefly, with no Qore code run), and those of logger_bin (qore#8061): `Logger`, `LoggerAppender` and
+    its subclasses, `LoggerEvent` and `LoggerPattern`/`LoggerLayoutPattern` each read their fields with a small lock of
+    their own (`values_m`; the pattern's `m`), not with the lock that their setters hold while Qore code runs: a setter
+    writes the internal member that holds a new value first (which marks the value if the object is registered), then
+    changes the field with that lock held, calling no Qore code and releasing nothing with it held (displaced values
+    are released after it; the fields are `QoreLoggerVisitedField`s, which have no assignment and change only through
+    `exchange()` and `update()`, which take the lock, so that a write without it does not compile; the fields that no
+    setter changes are `const`); a pattern has no internal member, as it holds plain data only (strings, numbers and
+    hashes of them), which needs no mark; in debug builds `Qore::Logger::dbg_logger_values_busy()` makes one refuse as
+    busy, for the tests of the walks.
+    `File` does not refuse: its visitor reads the event argument with a small lock of its
     own (`qore_qf_private::event_m`), taken only briefly and never across I/O, not with the lock that a read holds
     while it blocks; it also gives the values that its event queue holds, which only the file reaches (qore#7848),
     with the queue's lock, which a queue holds only briefly (it releases values with it released)

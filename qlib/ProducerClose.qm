@@ -113,7 +113,7 @@ code<nothing()> sub register_producer_close(code<nothing()> request_close) { ...
     @section producerclose_relnotes ProducerClose Module Release Notes
 
     @subsection producerclose_1_0 ProducerClose v1.0
-    - initial release (<a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
+    - initial release
 */
 
 #! Main module namespace
