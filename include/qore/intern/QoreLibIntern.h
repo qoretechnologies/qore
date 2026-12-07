@@ -1915,6 +1915,19 @@ DLLLOCAL void qore_debug_check_freed_node_not_opaque_target(const AbstractQoreNo
 DLLLOCAL extern int qore_library_options;
 DLLLOCAL extern std::atomic<int> qore_global_http2_mode;
 
+//! The process-wide TLS verification modes; the values of the Qore::TlsVerifyMode enum (qore#8721)
+enum qore_tls_verify_mode_e : int {
+    //! client connections that do not set verification themselves verify the certificate and host name of the peer
+    QORE_TLS_VERIFY_STRICT = 0,
+    //! client connections that do not set verification themselves do not verify the peer (before %Qore 3.0)
+    QORE_TLS_VERIFY_TOLERANT = 1,
+};
+
+//! The TLS verification mode of client connections that do not set verification themselves (qore#8721)
+/** Read when a client connection is set up; see qore_socket_private::getClientSslVerifyMode()
+*/
+DLLLOCAL extern std::atomic<int> qore_global_tls_verify_mode;
+
 DLLLOCAL extern qore_license_t qore_license;
 
 #ifndef NET_BUFSIZE
@@ -3698,6 +3711,39 @@ struct QoreSandboxPinnedPath {
 DLLLOCAL int q_sandbox_pin_path(QoreSandboxManager& sm, const char* name, int mode, bool entry,
         QoreSandboxPinnedPath& pin, ExceptionSink* xsink, bool lookup = false);
 
+//! pins a path with the policies of several sandbox managers (see q_sandbox_pin_path(); qore#8548)
+/** The path is pinned with the first manager, and the canonical path pinned is checked with the others, so that every
+    policy judges the path pinned; without a manager, the path is pinned without a policy check.  The caller has
+    checked the name with every manager
+
+    @return 0 for OK, -1 if an exception has been raised, -2 for an error of the operating system (errno is set)
+*/
+DLLLOCAL int q_sandbox_pin_path_managers(const std::vector<QoreSandboxManager*>& managers, const char* name, int mode,
+        bool entry, QoreSandboxPinnedPath& pin, ExceptionSink* xsink);
+
+#ifndef _Q_WINDOWS
+//! renames an entry without replacing the target, with the atomic call of the system (qore#8069)
+/** @return 0 for OK, -1 for an error (errno is set: EEXIST if the target exists, ENOSYS if the system has no such
+    call; see q_rename_no_replace_call_unsupported())
+*/
+DLLLOCAL int q_renameat_no_replace(int odirfd, const char* oname, int ndirfd, const char* nname);
+
+//! true if the error \a err of q_renameat_no_replace() for the source given means that the system or the file system
+//! does not support the call, so that the caller falls back to another way
+DLLLOCAL bool q_rename_no_replace_call_unsupported(int odirfd, const char* oname, int err);
+#endif
+
+//! checks that a name is a single component of a path, for an operation relative to a pinned directory (qore#8548)
+/** @return 0 if the name is not empty, not "." or "..", and has no '/' (nor '\\' or ':' on Windows); otherwise -1
+    with errno set to EINVAL
+*/
+DLLLOCAL int q_pinned_name_check(const char* name);
+
+//! checks the access of a file in a pinned directory without following a link or opening the file if possible
+/** @return 0 for access, -1 otherwise (errno is set)
+*/
+DLLLOCAL int q_pinned_faccessat(int dirfd, const char* leaf, int amode);
+
 //! gets the status of a path that the sandbox policy allows, pinned against a concurrent change (qore#7518)
 /** @param follow true for the object that the name reaches (stat()), false for the entry itself (lstat())
 
@@ -3796,5 +3842,16 @@ private:
 // the inline check of the state of a list or hash that the fast path of parameters makes (QoreTypeInfo.h): the
 // private data of lists and hashes is complete here (qore#7760)
 #include "qore/intern/QoreContainerFreed.h"
+
+//! The stack check of AbstractQoreNode::eval() for the evaluation of \a node (see eval_check_stack() there)
+/** For code that evaluates a node as AbstractQoreNode::eval() does without calling it
+
+    @return -1 if an exception was raised, 0 if not
+*/
+DLLLOCAL int qore_eval_check_stack(const AbstractQoreNode& node, ExceptionSink* xsink);
+
+//! The value of the result \a rv of an evaluation as AbstractQoreNode::eval() returns it: the target of a weak
+//! reference, the value itself otherwise (\a needs_deref: whether \a rv is a reference of the caller's own)
+DLLLOCAL QoreValue qore_eval_resolve_weakref(QoreValue rv, bool needs_deref, ExceptionSink* xsink);
 
 #endif

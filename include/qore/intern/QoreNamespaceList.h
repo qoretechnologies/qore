@@ -156,7 +156,8 @@ public:
     DLLLOCAL int parseInitConstants();
 
     DLLLOCAL int parseInitGlobalVars();
-    DLLLOCAL void clearConstants(QoreListNode& l);
+    DLLLOCAL void clearConstants(ConstantReleaseList& l);
+    DLLLOCAL void collectConstantValues(std::vector<QoreValue>& l) const;
     DLLLOCAL void clearData(ExceptionSink* sink);
     DLLLOCAL void deleteGlobalVars(ExceptionSink* sink);
 

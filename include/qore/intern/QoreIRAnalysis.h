@@ -463,6 +463,11 @@ DLLLOCAL bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFuncti
 */
 DLLLOCAL bool qore_ir_is_plain_local_read(const QoreIRLocalInstruction& load);
 
+//! Returns the number of instructions that QoreIRFunction::releasePlainLocalReadsBeforeWrites() has visited in the
+//! process (debug builds; 0 in other builds), so that a test can show that the pass is linear in the size of a
+//! function (#8812)
+DLLLOCAL int64 qore_ir_dbg_release_reads_steps();
+
 //! Returns false if \a value (of a local declared with type \a declared, if not null) can only be a value whose
 //! release cannot be observed: an int, a float, a bool, a string, a date, a binary or a number, which hold no other
 //! values, so that releasing it early is not worth an instruction

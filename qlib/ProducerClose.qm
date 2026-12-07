@@ -1,0 +1,528 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  ProducerClose.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%requires qore >= 3.0
+%modern
+
+module ProducerClose {
+    # the close requests that the module registers with a host are module code that the host's thread capability
+    # runs, which must be code that may control threads
+    domains = "THREAD_CONTROL";
+    version = "1.0";
+    desc = "The close contract of the producers of callbacks";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+/** @mainpage ProducerClose Module
+
+    @tableofcontents
+
+    @section producercloseintro Introduction to the ProducerClose Module
+
+    The ProducerClose module implements the close contract of a library producer: an object that delivers callbacks
+    to its caller from threads or an event loop of its own, such as a file poller or a client that delivers the
+    messages it receives.  A host that runs code which creates producers (an application server that unloads a
+    service, for example) can then close the producers that the code started, and know when the last callback that
+    they deliver has returned, so that it can release the code's objects safely.
+
+    The contract has three parts:
+    - registration: a producer registers each run with the host before it starts a thread or publishes a callback;
+      a host that is closing refuses the registration with its own error, which the producer raises unchanged, so
+      that nothing starts while the host shuts down
+    - the close request: idempotent; it never waits and never runs the producer's callbacks, so it can be made from
+      any thread, also from a callback of the producer and from the host's shutdown thread
+    - completion: the host is told once, exactly once, that the run has ended: when it has been closed or has ended
+      by itself, its threads have ended and its last in-flight callback has returned; also when the host calls the
+      close request before its registration has returned the completion
+
+    A host offers the registration as the \c "register_producer_close" thread capability, which it sets with
+    @ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope" for the code it runs:
+    @code{.py}
+# returns the completion of the registration: the producer calls it once the run has ended
+code<nothing()> sub register_producer_close(code<nothing()> request_close) { ... }
+    @endcode
+
+    The host calls \a request_close (once or more) to close the run; the producer calls the returned code once.  The
+    host must bound its wait for a completion: a run completes only when its threads have ended and its callbacks
+    have returned, so a callback that blocks delays it, and a sandboxed caller that holds a closure of trusted code
+    which opens runs can register a run that the host's request does not close.  A
+    producer takes the capability with @ref ProducerClose::ProducerCloseControl "ProducerCloseControl" when it is
+    created, as it takes the \c "start_thread" capability; without it, the contract is kept locally only: closing,
+    the admission of callbacks and @ref ProducerClose::ProducerCloseRun::waitClosed() "ProducerCloseRun::waitClosed()"
+    work the same way.  The registration is taken only from the thread capability, which only code that no sandbox
+    restricts can set, so the host's completion that a run calls is always the host's own code.
+
+    An exception that the host's completion raises is raised in the thread that completes the run: the thread of the
+    run that ends last (@ref ProducerClose::ProducerCloseRun::threadEnded() "threadEnded()"), the callback that
+    returns last (@ref ProducerClose::ProducerCloseRun::leave() "leave()", @ref ProducerClose::ProducerCloseRun::call()
+    "call()"), the caller of @ref ProducerClose::ProducerCloseRun::finish() "finish()" or of the close request, or the
+    producer's thread that opens the run, when the host called the request during the registration.
+
+    @section producerclose_producer Implementing the Contract in a Producer
+
+    - create a @ref ProducerClose::ProducerCloseControl "ProducerCloseControl" in the producer's constructor
+    - for each run (each start), call @ref ProducerClose::ProducerCloseControl::open() "ProducerCloseControl::open()"
+      before a thread is started or a callback is published, with the producer's code that makes the run's close
+      request: a closure of the producer (made in a static method) that calls
+      @ref ProducerClose::ProducerCloseRun::requestClose() "ProducerCloseRun::requestClose()" with the producer's close
+      signal, which stops the run without waiting (sets the run state's flags, wakes its threads, cancels its
+      timers); the request refers to the run and to the run's state only, never to the producer object, so that the
+      producer is still destroyed when its owner releases it.  The request is what the host calls: the host's
+      capability runs only code that may control threads and that no sandbox governs, and a call reference is
+      refused (it would have the host call a method of any object that the caller chose), so a sandboxed caller
+      cannot have the host run its code, and the module keeps no code that a caller could set for the host to run;
+      make the request in a private static method of the producer, and never call from the request or the close
+      signal a method that a subclass or a caller's object can override
+    - count each thread of the run with @ref ProducerClose::ProducerCloseRun::threadStarted() "threadStarted()" before
+      it is started (@ref ProducerClose::ProducerCloseRun::threadNotStarted() "threadNotStarted()" if it cannot be
+      started); in the thread, call @ref ProducerClose::ProducerCloseRun::threadRunning() "threadRunning()" first and
+      @ref ProducerClose::ProducerCloseRun::threadEnded() "threadEnded()" last, after it has released its references
+      to the producer and to the caller's code
+    - deliver each callback with @ref ProducerClose::ProducerCloseRun::call() "call()" (or
+      @ref ProducerClose::ProducerCloseRun::enter() "enter()" and @ref ProducerClose::ProducerCloseRun::leave()
+      "leave()"), which delivers nothing once the run is closing
+    - call @ref ProducerClose::ProducerCloseRun::finish() "finish()" when the run will start no more threads (a single
+      polling thread that ends, for example)
+    - in the producer's stop method, stop the run as the producer's close signal does and call
+      @ref ProducerClose::ProducerCloseRun::requestClose() "requestClose()", and wait with
+      @ref ProducerClose::ProducerCloseRun::waitClosed() "waitClosed()" only when the calling thread is neither a
+      thread of the run nor in one of its callbacks (@ref ProducerClose::ProducerCloseRun::inRun() "inRun()")
+
+    @section producerclose_relnotes ProducerClose Module Release Notes
+
+    @subsection producerclose_1_0 ProducerClose v1.0
+    - initial release
+*/
+
+#! Main module namespace
+public namespace ProducerClose {
+#! The state of a run of a producer
+public hashdecl ProducerCloseInfo {
+    #! True if the host offered the registration and the run is registered with it
+    bool registered;
+    #! True if the run has been asked to close
+    bool closing;
+    #! True if the run will start no more threads
+    bool finished;
+    #! True if the run has completed
+    bool closed;
+    #! the number of callbacks of the run in progress
+    int in_flight;
+    #! the number of threads of the run
+    int threads;
+}
+
+#! The close contract of a producer: takes the host's registration capability and opens the producer's runs
+/** @see @ref producerclose_producer
+*/
+public class ProducerCloseControl {
+    private:internal {
+        #! the run that holds the host's registration and opens the producer's runs
+        ProducerCloseRun opener;
+    }
+
+    #! Creates the object; takes the \c "register_producer_close" capability of the current thread, if any
+    constructor() {
+        opener = new ProducerCloseRun(True);
+    }
+
+    #! Returns True if a host offered the registration
+    bool hasHost() {
+        return opener.hasHost();
+    }
+
+    #! Opens a run of the producer: registers it with the host, if any, before the producer starts it
+    /** @param make_request the producer's code that returns the close request of the run: a closure of the producer
+        (never code that its caller gives) that calls @ref ProducerClose::ProducerCloseRun::requestClose()
+        "ProducerCloseRun::requestClose()" with the producer's close signal; it refers to the run and the run's state
+        only, never to the producer object; the request is the code that the host calls to close the run
+
+        @return the run
+
+        @throw the host's admission exception, unchanged (\c LOCK-ERROR with Qorus): the host refuses a registration
+        while it is closing, and the producer must not start the run then; any exception of the host's registration
+        closes the run, so that a request that the host kept signals nothing
+        @throw THREAD-CAPABILITY-ERROR the request is not code that may control threads, or a sandbox governs it: the
+        host's capability runs no code of sandboxed callers
+        @throw PRODUCER-CLOSE-ERROR the request is not a closure (a call reference, which would have the host call a
+        method of any object, is refused, also without a host), or the host's registration returned no code; the run
+        is then closed, as the host has no completion that it could be given
+
+        @par Example:
+        @code{.py}
+ProducerCloseRun run = close_ctl.open(\MyProducer::makeCloseRequest());
+
+# a static method of the producer: the request refers to the run and to the run's state only
+private static code<nothing()> makeCloseRequest(ProducerCloseRun run) {
+    MyProducerState state = ...;
+    return sub () {
+        run.requestClose(sub () { state.stop(); });
+    };
+}
+        @endcode
+    */
+    ProducerCloseRun open(code<code<nothing()>(ProducerCloseRun)> make_request) {
+        return opener.openRun(make_request);
+    }
+}
+
+#! A run of a producer: admits its callbacks, counts its threads, and completes it once
+/** A run completes when it has been asked to close or has finished (it will start no more threads), and it has no
+    thread and no callback in progress; completion calls the host's completion of the registration once, outside of
+    the run's lock, and wakes the threads that wait for it.  Completion is made by the thread that releases the run
+    last: the callback that returns, the thread that ends, or the close request when nothing is in progress.
+*/
+public class ProducerCloseRun {
+    private:internal {
+        Mutex m();
+        Condition cond();
+        bool closing = False;
+        bool finished = False;
+        bool closed = False;
+        int in_flight = 0;
+        int threads = 0;
+        #! the threads of the run and the threads in a callback of the run: TID -> count
+        hash<string, int> tids = {};
+        #! the host's registration, only in a run that opens runs (ProducerCloseControl's); from the capability only
+        *code reg;
+        #! the host's completion; set only from the host's registration (openRun()), removed when it is called
+        *code done;
+        bool registered = False;
+    }
+
+    #! Creates a run that is not registered with a host
+    /** Runs are opened with ProducerCloseControl::open(); a run created directly keeps the contract locally only
+
+        @param take_capability True: takes the \c "register_producer_close" capability of the current thread, if
+        any, so that openRun() registers the runs that it opens; internal to ProducerCloseControl, which a producer
+        uses instead
+    */
+    constructor(bool take_capability = False) {
+        if (take_capability) {
+            reg = get_thread_capability("register_producer_close");
+        }
+    }
+
+    #! Returns True if the run opens runs that are registered with a host; internal to ProducerCloseControl
+    /** A producer calls ProducerCloseControl::hasHost(); a run that open() returns always returns False
+    */
+    bool hasHost() {
+        return exists reg;
+    }
+
+    #! Opens a run; internal to ProducerCloseControl: a producer calls ProducerCloseControl::open()
+    /** The registration is the capability taken by the constructor: a run created without it opens runs that are not
+        registered; if the host's registration raises an exception, the run is closed and the exception is raised
+        unchanged
+
+        @throw PRODUCER-CLOSE-ERROR the request is not a closure, or the host's registration returned no code
+    */
+    ProducerCloseRun openRun(code<code<nothing()>(ProducerCloseRun)> make_request) {
+        ProducerCloseRun run();
+        code<nothing()> request = make_request(run);
+        # a call reference would have the host call a method of an object that the caller chose (and the guard
+        # accepts the methods of module code): only the producer's closure is the request
+        if (request.typeCode() != NT_CLOSURE) {
+            throw "PRODUCER-CLOSE-ERROR", sprintf("the close request of a producer run must be a closure of the "
+                "producer; got type %y", request.type());
+        }
+        if (!reg) {
+            return run;
+        }
+        # the host checks the request: it must be the producer's code, not code of a sandboxed caller
+        auto d;
+        try {
+            d = call_function(reg, request);
+        } catch () {
+            # the host may have kept the request before it raised its exception: the run is closed, so that a later
+            # call of the request signals nothing for a run that open() never returned (the host's exception, such
+            # as LOCK-ERROR, is raised unchanged)
+            run.abandonIntern();
+            rethrow;
+        }
+        if (d.typeCode() != NT_CLOSURE && d.typeCode() != NT_CALLREF) {
+            run.abandonIntern();
+            throw "PRODUCER-CLOSE-ERROR", sprintf("the host's registration returned type %y; expecting code",
+                d.type());
+        }
+        run.setDoneIntern(d);
+        return run;
+    }
+
+    #! Admits a callback of the run
+    /** @return True if the callback may be delivered, then leave() must be called when it returns; False if the run
+        is closing or closed, then the callback must not be delivered
+    */
+    bool enter() {
+        AutoLock al(m);
+        if (closing || closed) {
+            return False;
+        }
+        ++in_flight;
+        ++tids{gettid()};
+        return True;
+    }
+
+    #! Releases a callback admitted with enter(); completes the run if it was the last
+    leave() {
+        *code d;
+        {
+            AutoLock al(m);
+            if (in_flight <= 0) {
+                throw "PRODUCER-CLOSE-ERROR", "leave() called without enter()";
+            }
+            --in_flight;
+            releaseTidIntern();
+            d = checkCompleteIntern();
+        }
+        complete(d);
+    }
+
+    #! Delivers a callback of the run: admits it, calls it and releases it, also when it throws
+    /** @return the callback's return value, or @ref nothing without calling it if the run is closing or closed
+    */
+    auto call(code<auto()> cb) {
+        if (!enter()) {
+            return;
+        }
+        on_exit leave();
+        return cb();
+    }
+
+    #! Counts a thread of the run; call before the thread is started
+    /** @return True if the thread may be started, then threadEnded() must be called when it ends (or if it cannot be
+        started); False if the run is closing or closed, then the thread must not be started
+    */
+    bool threadStarted() {
+        AutoLock al(m);
+        if (closing || closed) {
+            return False;
+        }
+        ++threads;
+        return True;
+    }
+
+    #! Records the calling thread as a thread of the run (so that inRun() is True in it); call first in the thread
+    threadRunning() {
+        AutoLock al(m);
+        ++tids{gettid()};
+    }
+
+    #! Uncounts a thread of the run; call last in the thread, after threadRunning()
+    /** Also removes the thread's record; completes the run if it was the last thread and the run is closing or
+        finished
+    */
+    threadEnded() {
+        threadEndedIntern(True);
+    }
+
+    #! Uncounts a thread that was counted with threadStarted() but could not be started; call in the starting thread
+    threadNotStarted() {
+        threadEndedIntern(False);
+    }
+
+    #! Marks the run as starting no more threads; completes it if nothing is in progress
+    finish() {
+        *code d;
+        {
+            AutoLock al(m);
+            finished = True;
+            d = checkCompleteIntern();
+        }
+        complete(d);
+    }
+
+    #! Marks the run as closing and calls the producer's close signal: idempotent, never waits
+    /** Called by the producer's close request (see ProducerCloseControl::open()) and by the producer's stop
+        method.  The first call marks the run as
+        closing, so that it admits no more callbacks and threads, and then calls \a signal, outside of the run's lock;
+        later calls, and calls after the run has completed (the host's request can race the end of the run), do
+        nothing.  The run then completes when its threads have ended and its last callback has returned, or at once if
+        nothing is in progress.  Safe from any thread, also from a callback of the run.
+
+        @param signal the producer's close signal: stops the run without waiting (sets flags, wakes the run's threads,
+        cancels its timers); an exception that it raises is raised to the caller of the request, after the run has
+        been marked as closing and its completion has been checked, so the run still completes
+
+        @return True if this was the first request, False if the run was closing or closed already
+    */
+    bool requestClose(*code<nothing()> signal) {
+        *code d;
+        {
+            AutoLock al(m);
+            if (closing || closed) {
+                return False;
+            }
+            closing = True;
+        }
+        # the signal and the completion run outside of the lock; the completion is checked after the signal, which
+        # can end what is in progress, and also when the signal throws
+        on_exit {
+            {
+                AutoLock al(m);
+                d = checkCompleteIntern();
+            }
+            complete(d);
+        }
+        if (signal) {
+            signal();
+        }
+        return True;
+    }
+
+    #! Waits until the run has completed
+    /** @param timeout the maximum time to wait; no value: no limit
+
+        @return True if the run has completed, False if the timeout expired first; the run is then still in progress
+        and its registration with the host stays open until it completes, so the host still waits for it when it
+        closes (a timeout ends only this wait, not the run)
+
+        @throw PRODUCER-CLOSE-ERROR the calling thread is a thread of the run or is in one of its callbacks, so that
+        it would wait for itself
+    */
+    bool waitClosed(*timeout timeout) {
+        AutoLock al(m);
+        if (tids{gettid()}) {
+            throw "PRODUCER-CLOSE-ERROR", sprintf("TID %d cannot wait for the producer run that it belongs to",
+                gettid());
+        }
+        if (!exists timeout) {
+            while (!closed) {
+                cond.wait(m);
+            }
+            return True;
+        }
+        date end = now_us() + milliseconds(timeout);
+        while (!closed) {
+            int ms = (end - now_us()).durationMilliseconds();
+            if (ms <= 0 || cond.wait(m, ms)) {
+                return closed;
+            }
+        }
+        return True;
+    }
+
+    #! Returns True if the calling thread is a thread of the run or is in one of its callbacks
+    bool inRun() {
+        AutoLock al(m);
+        return tids{gettid()} > 0;
+    }
+
+    #! Returns True if the run has been asked to close
+    bool isClosing() {
+        AutoLock al(m);
+        return closing;
+    }
+
+    #! Returns True if the run has completed
+    bool isClosed() {
+        AutoLock al(m);
+        return closed;
+    }
+
+    #! Returns the state of the run
+    hash<ProducerCloseInfo> getInfo() {
+        AutoLock al(m);
+        return <ProducerCloseInfo>{
+            "registered": registered,
+            "closing": closing,
+            "finished": finished,
+            "closed": closed,
+            "in_flight": in_flight,
+            "threads": threads,
+        };
+    }
+
+    #! Uncounts a thread and completes the run if it was the last
+    private:internal threadEndedIntern(bool in_thread) {
+        *code d;
+        {
+            AutoLock al(m);
+            if (threads <= 0) {
+                throw "PRODUCER-CLOSE-ERROR", "a thread of a producer run ended that was not counted with "
+                    "threadStarted()";
+            }
+            --threads;
+            if (in_thread) {
+                releaseTidIntern();
+            }
+            d = checkCompleteIntern();
+        }
+        complete(d);
+    }
+
+    #! Removes one record of the calling thread
+    private:internal releaseTidIntern() {
+        string tid = gettid().toString();
+        if (tids{tid} > 1) {
+            --tids{tid};
+        } else {
+            remove tids{tid};
+        }
+    }
+
+    #! Marks the run completed if it is; returns the host's completion to call outside of the lock; lock held
+    private:internal *code checkCompleteIntern() {
+        if (closed || !(closing || finished) || in_flight || threads) {
+            return;
+        }
+        closed = True;
+        cond.broadcast();
+        return remove done;
+    }
+
+    #! Sets the host's completion; called once by openRun() on the run that it opens
+    /** The host can call the run's close request before its registration returns the completion; a run that has
+        completed then calls the completion here, at once and outside of the run's lock
+    */
+    private:internal setDoneIntern(code d) {
+        {
+            AutoLock al(m);
+            registered = True;
+            if (!closed) {
+                done = d;
+                return;
+            }
+        }
+        complete(d);
+    }
+
+    #! Closes a run whose registration failed: it starts nothing; there is no completion to call
+    private:internal abandonIntern() {
+        AutoLock al(m);
+        registered = True;
+        closing = True;
+        closed = True;
+        cond.broadcast();
+    }
+
+    #! Calls the host's completion, if any
+    private:internal complete(*code d) {
+        if (d) {
+            d();
+        }
+    }
+}
+}

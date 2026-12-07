@@ -289,9 +289,12 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             "url": rest_url,
             "timeout": timeout_ms,
             "connect_timeout": opts.connect_timeout ?? 30s,
-            "ssl_verify_mode": opts.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE,
             "logger": opts.logger,
         };
+        # without ssl_verify_cert, the process-wide TLS verification mode applies (qore#8721)
+        if (exists opts.ssl_verify_cert) {
+            rest_opts.ssl_verify_mode = opts.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
+        }
         foreach string key in (RestClientOptions) {
             if (exists opts{key}) {
                 rest_opts{key} = opts{key};

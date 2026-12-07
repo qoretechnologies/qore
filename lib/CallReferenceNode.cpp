@@ -46,6 +46,8 @@
 #include "qore/intern/QoreDotEvalOperatorNode.h"
 #include "qore/intern/WeakHashReferenceNode.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/QoreClosureNode.h"
+#include "qore/intern/QoreChainOrigin.h"
 
 #include <type_traits>
 #include <cstring>
@@ -70,9 +72,80 @@ CallReferenceProvenanceRegistry& call_reference_provenance_registry() {
     return *registry;
 }
 
+//! the number of entries in the registry, and QORE_CRP_ATTEST_BIT once a host attestation exists (qore#8257)
+/** One load tells a call that nothing is recorded for any reference: the bit makes the lookup also test the reference's
+    own flag of an unclean origin (see qore_call_reference_attest_unclean_origin())
+*/
 std::atomic<size_t> call_reference_provenance_count{0};
 //! the size of CallReferenceProvenanceRegistry::detached, so that no lookup locks the registry while it is empty
 std::atomic<size_t> call_reference_detached_count{0};
+
+//! the bit of call_reference_provenance_count that is set once a host attestation exists (qore#8257)
+constexpr size_t QORE_CRP_ATTEST_BIT = static_cast<size_t>(1) << (sizeof(size_t) * 8 - 1);
+
+//! returns true if the registry has entries
+QORE_INTERN_ALWAYS_INLINE bool call_reference_provenance_entries(size_t count) {
+    return count & ~QORE_CRP_ATTEST_BIT;
+}
+
+//! creates the context that a reference or closure flagged with an unclean origin gets from the lookup (qore#8257)
+/** A context that carries nothing but the host attestation's tag: it restricts nothing and is governed by no manager.
+    Shared by every flagged reference and never destroyed (one reference is never released); created by the first
+    host attestation (qore_call_reference_provenance_note_attestation()), before the lookup can return it
+
+    @throw std::bad_alloc only before it was created once
+*/
+QoreSandboxContext* attest_unclean_origin_context() {
+    static QoreSandboxContext* context = [] () {
+        std::unique_ptr<QoreSandboxContext> c(new QoreSandboxContext(false, false,
+            QoreSandboxContext::ModuleCleanupFlagsOnly::Flags));
+        c->reference = true;
+        c->attest_untrusted.store(true, std::memory_order_relaxed);
+        return c.release();
+    }();
+    return context;
+}
+}
+
+//! returns true if the reference or closure was created on a thread whose chain origin was not clean (qore#8257)
+/** See qore_capture_call_reference_origin(); a closure by its type code (only QoreClosureBase's constructor gives
+    NT_RUNTIME_CLOSURE), a reference of an internal class as qore_get_resolved_call_reference_intern() finds it; a
+    binding (SandboxManager::bindCall(), a capability) has the flag of the callback that it binds, so that binding a
+    flagged callback needs no registry entry while no attestation exists, and a capability registered again is
+    returned as it is; any other has no flag
+
+    Every call through a reference makes this test once an attestation exists (qore_get_call_reference_provenance()),
+    so the final classes of the references that the library creates are tested first, by their type_info object
+    (qore_get_listed_call_reference_intern()), with no virtual call; the binding (a virtual call) and the
+    dynamic_cast are left to the other classes: the classes of modules and the base classes of the parse tree
+*/
+static bool qore_call_reference_attest_unclean_origin(const ResolvedCallReferenceNode* ref) {
+    if (ref->getType() == NT_RUNTIME_CLOSURE) {
+        return static_cast<const QoreClosureBase*>(ref)->attestUncleanOrigin();
+    }
+    if (const ResolvedCallReferenceNodeIntern* intern = qore_get_listed_call_reference_intern(ref)) {
+        return intern->attestUncleanOrigin();
+    }
+    // a binding is never bound again (qore_bind_sandbox_call() unwraps it), so this recurses at most once
+    if (const ResolvedCallReferenceNode* bound = qore_get_sandbox_bound_callback(ref)) {
+        return qore_call_reference_attest_unclean_origin(bound);
+    }
+    // no listed class, and no binding (no internal class overrides getSandboxBoundCallback())
+    const ResolvedCallReferenceNodeIntern* intern = dynamic_cast<const ResolvedCallReferenceNodeIntern*>(ref);
+    return intern && intern->attestUncleanOrigin();
+}
+
+int qore_call_reference_provenance_note_attestation() {
+    if (call_reference_provenance_count.load(std::memory_order_relaxed) & QORE_CRP_ATTEST_BIT) {
+        return 0;
+    }
+    try {
+        attest_unclean_origin_context();
+    } catch (std::bad_alloc&) {
+        return -1;
+    }
+    call_reference_provenance_count.fetch_or(QORE_CRP_ATTEST_BIT, std::memory_order_release);
+    return 0;
 }
 
 void qore_capture_call_reference_provenance(const ResolvedCallReferenceNode* ref) {
@@ -104,7 +177,103 @@ void qore_capture_call_reference_provenance(const ResolvedCallReferenceNode* ref
     call_reference_provenance_count.fetch_add(1, std::memory_order_relaxed);
 }
 
-void qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, const QoreProgram* code_pgm) {
+static void qore_capture_call_reference_origin_intern(const ResolvedCallReferenceNode* ref,
+        const QoreProgram* code_pgm);
+
+//! tags a call reference or closure for the host attestation's walk (qore#8257); see
+//! QoreSandboxContext::attest_untrusted
+/** @param ref the reference
+    @param creator_id 0: untrusted code created it (or code on a thread that is not clean); else the ID of the Program
+    whose code created it (see QoreSandboxContext::attest_creator_id)
+*/
+[[gnu::noinline, gnu::cold]] static void qore_tag_call_reference_attest_untrusted(const ResolvedCallReferenceNode* ref,
+        qore_program_id_t creator_id = 0, uint64_t origin_mask = ~static_cast<uint64_t>(0)) {
+    auto& registry = call_reference_provenance_registry();
+    // the context that the reference's construction recorded, if any: only the constructing thread adds or changes it
+    if (call_reference_provenance_entries(call_reference_provenance_count.load(std::memory_order_relaxed))) {
+        std::unique_lock<std::shared_mutex> lock(registry.mutex);
+        auto i = registry.contexts.find(ref);
+        if (i != registry.contexts.end()) {
+            if (creator_id || ~origin_mask) {
+                if (creator_id) {
+                    i->second->attest_creator_id = creator_id;
+                }
+                i->second->attest_origin_mask &= origin_mask;
+            } else {
+                i->second->attest_untrusted.store(true, std::memory_order_relaxed);
+            }
+            return;
+        }
+    }
+    // a context that carries nothing but the tag: it restricts nothing and is governed by no manager
+    std::unique_ptr<QoreSandboxContext> context(new QoreSandboxContext(false, false,
+        QoreSandboxContext::ModuleCleanupFlagsOnly::Flags));
+    context->reference = true;
+    if (creator_id || ~origin_mask) {
+        context->attest_creator_id = creator_id;
+        context->attest_origin_mask = origin_mask;
+    } else {
+        context->attest_untrusted.store(true, std::memory_order_relaxed);
+    }
+    std::unique_lock<std::shared_mutex> lock(registry.mutex);
+    registry.contexts.emplace(ref, context.get());
+    context.release();
+    call_reference_provenance_count.fetch_add(1, std::memory_order_relaxed);
+}
+
+bool qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, const QoreProgram* code_pgm) {
+    qore_capture_call_reference_origin_intern(ref, code_pgm);
+    // the host attestation (qore#8257) for a reference or closure to code of a Program that is not a module's
+    if (!code_pgm || qore_program_is_module_inline(code_pgm)) {
+        return false;
+    }
+    // created by untrusted code: the code that calls it later is not attested (a reference to code that is untrusted
+    // itself is not tagged, as its frame shows when it runs); only once restricted or sandboxed code ever existed in
+    // the process, which no untrusted creator can precede
+    if ((qore_program_restrictions_seen.load(std::memory_order_relaxed)
+                || qore_sandboxed_code_present.load(std::memory_order_relaxed))
+            && !qore_program_code_is_untrusted(code_pgm) && qore_calling_code_is_untrusted_besides(code_pgm)) {
+        qore_tag_call_reference_attest_untrusted(ref);
+        return false;
+    }
+    // created on a thread whose chain origin is not clean (a thread or work that untrusted code may have started):
+    // the reference's flag, which the lookup turns into the tag once a host attestation exists, so that the creation
+    // records nothing, takes no lock and allocates nothing, and a call of the reference pays nothing for it until then
+    // (qore_get_call_reference_provenance()); whether or not restricted code or an attestation exists yet
+    const QoreChainOrigin origin = qore_thread_chain_origin();
+    if (!origin.isClean()) {
+        return true;
+    }
+    // and a reference that the code of another Program that is not a module's creates to it records that Program, if
+    // it is not in every allowed set that the code's Program is in (identity: an unrestricted Program outside the
+    // allowed set of an attestation); the masks are 0 until an attestation exists, which is tested first
+    // (and a reference or closure created on a thread whose origin is clean, but not for every attestation of the
+    // code: a thread that such a Program started records that origin)
+    if (!qore_host_attestation_used.load(std::memory_order_acquire)) {
+        return false;
+    }
+    const uint64_t code_mask = qore_program_private::get(*const_cast<QoreProgram*>(code_pgm))
+        ->attestation_mask.load(std::memory_order_acquire);
+    if (!code_mask) {
+        return false;
+    }
+    // both are recorded when both lack bits: the walk ANDs them
+    qore_program_id_t creator_id = 0;
+    const QoreProgram* creator = getProgram();
+    if (creator && creator != code_pgm && !qore_program_is_module_inline(creator)
+            && (qore_program_private::get(*const_cast<QoreProgram*>(creator))
+                ->attestation_mask.load(std::memory_order_acquire) & code_mask) != code_mask) {
+        creator_id = creator->getProgramId();
+    }
+    const uint64_t origin_mask = (origin.mask & code_mask) != code_mask ? origin.mask : ~static_cast<uint64_t>(0);
+    if (creator_id || ~origin_mask) {
+        qore_tag_call_reference_attest_untrusted(ref, creator_id, origin_mask);
+    }
+    return false;
+}
+
+static void qore_capture_call_reference_origin_intern(const ResolvedCallReferenceNode* ref,
+        const QoreProgram* code_pgm) {
     // only a reference whose code runs where the creating code is not on the stack records anything, and then only
     // for restricted creating code
     QoreParseOptions origin = qore_creation_origin_for(code_pgm);
@@ -128,7 +297,7 @@ void qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, co
     // qore_capture_call_reference_provenance()); only the thread that constructs the reference adds or changes its
     // entry, so it is still there, unchanged, when the registry is locked again below
     QoreSandboxContext* existing = nullptr;
-    if (call_reference_provenance_count.load(std::memory_order_relaxed)) {
+    if (call_reference_provenance_entries(call_reference_provenance_count.load(std::memory_order_relaxed))) {
         std::shared_lock<std::shared_mutex> lock(registry.mutex);
         auto i = registry.contexts.find(ref);
         if (i != registry.contexts.end()) {
@@ -168,7 +337,7 @@ void qore_release_call_reference_provenance(const ResolvedCallReferenceNode* ref
             call_reference_detached_count.fetch_sub(1, std::memory_order_relaxed);
         }
     }
-    if (!call_reference_provenance_count.load(std::memory_order_relaxed)) {
+    if (!call_reference_provenance_entries(call_reference_provenance_count.load(std::memory_order_relaxed))) {
         return;
     }
     QoreSandboxContext* context = nullptr;
@@ -313,26 +482,76 @@ bool qore_call_reference_created_detached(const ResolvedCallReferenceNode* ref) 
 }
 
 bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode* ref) {
-    if (!call_reference_provenance_count.load(std::memory_order_relaxed)) {
+    const size_t count = call_reference_provenance_count.load(std::memory_order_relaxed);
+    if (!count) {
+        return false;
+    }
+    if (call_reference_provenance_entries(count)) {
+        auto& registry = call_reference_provenance_registry();
+        std::shared_lock<std::shared_mutex> lock(registry.mutex);
+        if (registry.contexts.find(ref) != registry.contexts.end()) {
+            return true;
+        }
+    }
+    return (count & QORE_CRP_ATTEST_BIT) && qore_call_reference_attest_unclean_origin(ref);
+}
+
+#ifdef DEBUG
+bool qore_call_reference_has_recorded_provenance(const ResolvedCallReferenceNode* ref) {
+    if (!call_reference_provenance_entries(call_reference_provenance_count.load(std::memory_order_relaxed))) {
         return false;
     }
     auto& registry = call_reference_provenance_registry();
     std::shared_lock<std::shared_mutex> lock(registry.mutex);
     return registry.contexts.find(ref) != registry.contexts.end();
 }
+#endif
+
+namespace {
+//! the lookup of qore_get_call_reference_provenance(), with the test of the reference's flag of an unclean origin
+//! given by the caller (qore#8257)
+/** @param attest_unclean_origin returns the reference's flag; called only once an attestation exists
+*/
+template <typename AttestUncleanOrigin>
+QORE_INTERN_ALWAYS_INLINE QoreSandboxContext* qore_get_call_reference_provenance_intern(
+        const ResolvedCallReferenceNode* ref, AttestUncleanOrigin attest_unclean_origin) {
+    const size_t count = call_reference_provenance_count.load(std::memory_order_acquire);
+    if (!count) {
+        return nullptr;
+    }
+    // once a host attestation exists, a reference or closure created on a thread whose chain origin was not clean
+    // carries the attestation's tag (qore#8257, see qore_capture_call_reference_origin())
+    const bool attest = count & QORE_CRP_ATTEST_BIT;
+    if (call_reference_provenance_entries(count)) {
+        auto& registry = call_reference_provenance_registry();
+        std::shared_lock<std::shared_mutex> lock(registry.mutex);
+        auto i = registry.contexts.find(ref);
+        if (i != registry.contexts.end()) {
+            // the context recorded for it gets the tag (monotonic, so concurrent lookups agree); the context can also
+            // be the provenance of an object (qore_sandbox_owned_creation_context() returns the owner's), which then
+            // carries the tag as well, which fails closed: it only makes an attestation refuse more.  A reference
+            // with the unclean-origin flag gets an entry only where a sandbox manager governed its creation, whose
+            // context the attestation refuses in any case (qore_sandbox_context_is_untrusted()); the tag keeps the
+            // context's attestation state the reference's, should a context without a manager ever get here
+            if (attest && !i->second->attest_untrusted.load(std::memory_order_relaxed) && attest_unclean_origin()) {
+                i->second->attest_untrusted.store(true, std::memory_order_relaxed);
+            }
+            i->second->ref();
+            return i->second;
+        }
+    }
+    if (attest && attest_unclean_origin()) {
+        QoreSandboxContext* context = attest_unclean_origin_context();
+        context->ref();
+        return context;
+    }
+    return nullptr;
+}
+}
 
 QoreSandboxContext* qore_get_call_reference_provenance(const ResolvedCallReferenceNode* ref) {
-    if (!call_reference_provenance_count.load(std::memory_order_relaxed)) {
-        return nullptr;
-    }
-    auto& registry = call_reference_provenance_registry();
-    std::shared_lock<std::shared_mutex> lock(registry.mutex);
-    auto i = registry.contexts.find(ref);
-    if (i == registry.contexts.end()) {
-        return nullptr;
-    }
-    i->second->ref();
-    return i->second;
+    return qore_get_call_reference_provenance_intern(ref,
+        [ref] () { return qore_call_reference_attest_unclean_origin(ref); });
 }
 
 #include <cstdlib>
@@ -630,8 +849,9 @@ void ResolvedCallReferenceNodeIntern::captureCreatorParseOptions() {
     has_creator_po = true;
     creator_non_module = pgm && !qore_program_is_module_inline(pgm);
     // the run-time call reference classes call this from their constructors, when the reference is complete: a
-    // reference to library module code records the restrictions of the code that creates it (qore#6520)
-    qore_capture_call_reference_origin(this, getOriginCodeProgram());
+    // reference to library module code records the restrictions of the code that creates it (qore#6520), and the
+    // host attestation's flag (qore#8257)
+    attest_unclean_origin = qore_capture_call_reference_origin(this, getOriginCodeProgram());
 }
 
 // the predicate of the call paths that apply nothing of the reference's creator (qore#5578): a rule that makes the
@@ -645,10 +865,14 @@ bool ResolvedCallReferenceNodeIntern::creatorContextIsCurrent(const QoreProgram*
 bool ResolvedCallReferenceNodeIntern::creatorContextIsCurrent(ThreadData* td, const QoreProgram* pgm) const {
     assert(td == qore_get_thread_data() && pgm == runtime_get_program(td));
     // the sandbox provenance and the origin restrictions recorded for the reference, which a call applies
-    // (QoreSandboxProvenanceHelper); a reference has them from its construction on, or never; tested first, so that a
-    // call path that relies on this predicate to skip QoreSandboxProvenanceHelper (the call-reference entries of AOT
-    // code) never skips recorded provenance, also of a reference that records no creator context
-    if (QoreSandboxContext* context = qore_get_call_reference_provenance(this)) {
+    // (QoreSandboxProvenanceHelper); a reference has a recorded context from its construction on, or never, and a
+    // reference flagged with an unclean origin gets the host attestation's tag once the first attestation exists
+    // (qore#8257); tested first, so that a call path that relies on this predicate to skip QoreSandboxProvenanceHelper
+    // (the call-reference entries of AOT code) never skips recorded provenance or the tag, also of a reference that
+    // records no creator context
+    // the reference reads its own flag: no test of its class (qore_call_reference_attest_unclean_origin())
+    if (QoreSandboxContext* context = qore_get_call_reference_provenance_intern(this,
+            [this] () { return attestUncleanOrigin(); })) {
         context->deref();
         return false;
     }
@@ -3784,8 +4008,70 @@ const ResolvedCallReferenceNode* qore_get_sandbox_bound_callback(const AbstractQ
     return static_cast<const AbstractCallReferenceNode*>(callback)->getSandboxBoundCallback();
 }
 
+//! returns true if the call reference carries the host attestation's tag (qore#8257)
+/** Also a reference or closure flagged with an unclean origin before a host attestation exists: a binding of it, which
+    has no flag of its own, keeps the tag
+*/
+static bool qore_call_reference_attest_tagged(const ResolvedCallReferenceNode* ref) {
+    if (qore_call_reference_attest_unclean_origin(ref)) {
+        return true;
+    }
+    QoreSandboxContext* context = qore_get_call_reference_provenance(ref);
+    if (!context) {
+        return false;
+    }
+    const bool rv = context->attest_untrusted.load(std::memory_order_relaxed);
+    context->deref();
+    return rv;
+}
+
+static ResolvedCallReferenceNode* qore_bind_sandbox_call_intern(const ResolvedCallReferenceNode* callback,
+        bool trusted, ExceptionSink* xsink, bool& attest);
+
 ResolvedCallReferenceNode* qore_bind_sandbox_call(const ResolvedCallReferenceNode* callback, bool trusted,
         ExceptionSink* xsink) {
+    // the host attestation's tag of the callback or of a binding that is unwrapped stays with the result
+    // (qore#8257): a binding never launders a callback that untrusted code supplied or that the host marked
+    bool attest = false;
+    ReferenceHolder<ResolvedCallReferenceNode> rv(qore_bind_sandbox_call_intern(callback, trusted, xsink, attest),
+        xsink);
+    if (!rv || !attest || qore_call_reference_attest_tagged(*rv)) {
+        return rv.release();
+    }
+    try {
+        // a binding that already existed (a capability registered again) is not changed: it is wrapped
+        if (!rv->is_unique()) {
+            rv = new SandboxBoundCallReference(*rv, false);
+        }
+        qore_tag_call_reference_attest_untrusted(*rv);
+    } catch (std::bad_alloc&) {
+        // no binding without the tag (fails closed)
+        xsink->outOfMemory();
+        return nullptr;
+    }
+    return rv.release();
+}
+
+ResolvedCallReferenceNode* qore_make_attest_untrusted_call(const ResolvedCallReferenceNode* callback,
+        ExceptionSink* xsink) {
+    try {
+        ReferenceHolder<ResolvedCallReferenceNode> rv(new SandboxBoundCallReference(callback, false), xsink);
+        qore_tag_call_reference_attest_untrusted(*rv);
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        // no call reference without the tag (fails closed)
+        xsink->outOfMemory();
+        return nullptr;
+    }
+}
+
+bool qore_call_reference_is_attest_untrusted(const ResolvedCallReferenceNode* ref) {
+    return qore_call_reference_attest_tagged(ref);
+}
+
+static ResolvedCallReferenceNode* qore_bind_sandbox_call_intern(const ResolvedCallReferenceNode* callback,
+        bool trusted, ExceptionSink* xsink, bool& attest) {
+    attest = qore_call_reference_attest_tagged(callback);
     if (trusted) {
         // a capability is registered by trusted code only: restricted code, whatever policy barrier is active, fails
         // closed; code that a trusted (governed) sandbox governs is trusted (qore#7737)
@@ -3811,6 +4097,7 @@ ResolvedCallReferenceNode* qore_bind_sandbox_call(const ResolvedCallReferenceNod
             if (!bound) {
                 break;
             }
+            attest = attest || qore_call_reference_attest_tagged(bound->getCallback());
             if (bound->isBuild()) {
                 xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "a trusted build capability cannot be registered as "
                     "a system-policy callback");
