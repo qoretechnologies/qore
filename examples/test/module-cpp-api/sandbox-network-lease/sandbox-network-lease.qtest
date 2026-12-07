@@ -13,10 +13,12 @@
 
 %exec-class SandboxNetworkLeaseCppApiTest
 
-#! The network fixture leases of a manager and the C++ API methods QoreNetworkSecurityManager::reset() and copyFrom()
-#! (qore#8854)
-/** Both revoke the leases granted on the manager whose rules they replace, which also ends them in its copies; on a
-    copy, they leave the leases of the manager that it was copied from active, which the copy no longer honors
+#! The network fixture leases of a manager and the C++ API methods QoreNetworkSecurityManager::reset(), copyFrom() and
+#! checkHostname() (qore#8854)
+/** reset() and copyFrom() revoke the leases granted on the manager whose rules they replace, which also ends them in
+    its copies; on a copy, they leave the leases of the manager that it was copied from active, which the copy no
+    longer honors.  checkHostname(), the check made before a host is resolved, honors an active lease of a numeric
+    host as the address check does
 */
 class SandboxNetworkLeaseCppApiTest inherits QUnit::Test {
     public {
@@ -43,6 +45,8 @@ string sub check_connect(string host, int port) {
         addTestCase("reset() revokes the leases of the manager", \resetTest());
         addTestCase("reset() of a copy leaves the leases of the manager active", \resetCopyTest());
         addTestCase("copyFrom() revokes the leases of the manager and shares those of the other", \copyFromTest());
+        addTestCase("checkHostname() honors a lease of a numeric host", \checkHostnameTest());
+        addTestCase("checkHostname() honors a lease over the port rules", \checkHostnamePortTest());
         addTestCase("the C++ API refuses another object", \incompatibleTest());
         set_return_value(main());
     }
@@ -120,11 +124,87 @@ string sub check_connect(string host, int port) {
         assertEq(1, src.revokeNetworkLeases());
     }
 
+    checkHostnameTest() {
+        # a default deny without allowed ranges: no host can be allowed before it is resolved
+        SandboxManager sm();
+        assertFalse(checkHostname(sm, "127.0.0.1"));
+        assertFalse(checkHostname(sm, "::1"));
+
+        SandboxNetworkLease lease = sm.leaseNetworkFixture(fixture("127.0.0.1"), 1h);
+        SandboxNetworkLease lease6 = sm.leaseNetworkFixture(fixture("::1"), 1h);
+        assertTrue(checkHostname(sm, "127.0.0.1"));
+        # the IPv4-mapped IPv6 address is the IPv4 address, as for a connection
+        assertTrue(checkHostname(sm, "::ffff:127.0.0.1"));
+        assertTrue(checkHostname(sm, "::1"));
+        assertTrue(checkHostname(sm, "0:0:0:0:0:0:0:1"));
+        # another port, protocol or address
+        assertFalse(checkHostname(sm, "127.0.0.1", Port + 1));
+        assertFalse(checkHostname(sm, "127.0.0.1", Port, QSEC_NET_UDP));
+        assertFalse(checkHostname(sm, "127.0.0.1", Port, QSEC_NET_ALL));
+        assertFalse(checkHostname(sm, "127.0.0.2"));
+        assertFalse(checkHostname(sm, "::2"));
+        # forms that are not a numeric address as inet_pton() reads it, and other forms that embed the address
+        assertFalse(checkHostname(sm, "127.1"));
+        assertFalse(checkHostname(sm, " 127.0.0.1"));
+        assertFalse(checkHostname(sm, "[::1]"));
+        assertFalse(checkHostname(sm, "::127.0.0.1"));
+        assertFalse(checkHostname(sm, "64:ff9b::7f00:1"));
+        # a host name is never allowed by a lease: its addresses are checked when it is resolved
+        assertFalse(checkHostname(sm, "localhost"));
+
+        # in a copy, which shares the lease
+        SandboxManager copy = sm.copy();
+        assertTrue(checkHostname(copy, "127.0.0.1"));
+
+        # a revoked lease allows nothing, also in the copy
+        assertTrue(lease.revoke());
+        assertFalse(checkHostname(sm, "127.0.0.1"));
+        assertFalse(checkHostname(copy, "127.0.0.1"));
+        assertTrue(checkHostname(sm, "::1"));
+        assertEq(1, sm.revokeNetworkLeases());
+        assertFalse(lease6.isActive());
+        assertFalse(checkHostname(sm, "::1"));
+        assertFalse(checkHostname(copy, "::1"));
+    }
+
+    checkHostnamePortTest() {
+        # an allowed host name and an allowed port that is not the port of the fixture
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.addNetworkAllowedPort(443, QSEC_NET_TCP);
+        assertFalse(checkHostname(sm, "127.0.0.1"));
+        assertTrue(checkHostname(sm, "127.0.0.1", 443));
+        assertTrue(checkHostname(sm, "example.com", 443));
+
+        SandboxNetworkLease lease = sm.leaseNetworkFixture(fixture("127.0.0.1"), 1h);
+        assertTrue(checkHostname(sm, "127.0.0.1"));
+        # the lease allows its one address only: the port rules still deny every other host at the port
+        assertFalse(checkHostname(sm, "127.0.0.2"));
+        assertFalse(checkHostname(sm, "example.com"));
+        # the address check after the resolution decides as the host check does
+        Program p = getProgram(sm);
+        assertEq("allowed", p.callFunction("check_connect", "127.0.0.1", Port));
+        assertEq(Denied, p.callFunction("check_connect", "127.0.0.2", Port));
+
+        assertTrue(lease.revoke());
+        assertFalse(checkHostname(sm, "127.0.0.1"));
+        assertEq(Denied, p.callFunction("check_connect", "127.0.0.1", Port));
+        # the rules are as before the lease
+        assertTrue(checkHostname(sm, "127.0.0.1", 443));
+    }
+
     incompatibleTest() {
         assertThrows("OBJECT-INCOMPATIBLE", \cpp_api_sandbox_network_reset(), new Mutex());
         SandboxManager sm();
         assertThrows("OBJECT-INCOMPATIBLE", \cpp_api_sandbox_network_copy_from(), (sm, new Mutex()));
         assertThrows("OBJECT-INCOMPATIBLE", \cpp_api_sandbox_network_copy_from(), (new Mutex(), sm));
+        assertThrows("OBJECT-INCOMPATIBLE", \cpp_api_sandbox_network_check_hostname(),
+            (new Mutex(), "127.0.0.1", Port, QSEC_NET_TCP));
+    }
+
+    #! returns the result of QoreNetworkSecurityManager::checkHostname() for the manager
+    private static bool checkHostname(SandboxManager sm, string host, int port = Port, int proto = QSEC_NET_TCP) {
+        return cpp_api_sandbox_network_check_hostname(sm, host, port, proto);
     }
 
     #! returns the fixture of the address, for TCP

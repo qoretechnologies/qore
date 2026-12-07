@@ -207,6 +207,11 @@ bool sub active() {
         addTestCase("a lease does not change the configuration of the manager", \configurationTest());
         addTestCase("invalid and incomplete fixtures are refused", \invalidFixtureTest());
         addTestCase("a forked child does not honor the lease of its parent", \forkTest());
+        addTestCase("several leases of one fixture end in any order", \nestedTest());
+        addTestCase("a lease allows nothing under another manager", \otherManagerTest());
+        addTestCase("rule changes during a lease", \liveRuleChangeTest());
+        addTestCase("a lease under blockPrivateNetworks() and its non-global IPv6 rule", \ipv6RuleRoundTripTest());
+        addTestCase("the deadline of a lease passes while another thread revokes it", \expiryRaceTest());
         addTestCase("the option constant and the parse define", \optionTest());
         set_return_value(main());
     }
@@ -948,6 +953,165 @@ bool sub active() {
 %endif
 }", "sandboxed");
         assertTrue(s.callFunction("get"));
+    }
+
+    nestedTest() {
+        SandboxManager sm = denyLocalhost();
+        Program p = getProgram(sm);
+        # three leases of the same fixture: the fixture is allowed while any of them is active
+        list<SandboxNetworkLease> leases = map sm.leaseNetworkFixture(fixture(address, port), 1h), xrange(3);
+        assertEq("allowed", p.callFunction("check_connect", address, port));
+        # the last one first
+        assertTrue(leases[2].revoke());
+        assertEq("allowed", p.callFunction("check_connect", address, port));
+        # then the first one, out of order
+        assertTrue(leases[0].revoke());
+        assertFalse(leases[0].revoke());
+        assertTrue(leases[1].isActive());
+        assertEq("allowed", p.callFunction("check_connect", address, port));
+        assertTrue(leases[1].revoke());
+        assertEq(Denied, p.callFunction("check_connect", address, port));
+        assertEq(0, sm.revokeNetworkLeases());
+
+        # leases of the same fixture granted after others ended; revokeNetworkLeases() counts the active ones only
+        SandboxNetworkLease a = sm.leaseNetworkFixture(fixture(address, port), 1h);
+        SandboxNetworkLease b = sm.leaseNetworkFixture(fixture(address, port), 1h);
+        SandboxNetworkLease c = sm.leaseNetworkFixture(fixture(address, port), 1h);
+        assertTrue(b.revoke());
+        assertEq("allowed", p.callFunction("check_connect", address, port));
+        assertEq(2, sm.revokeNetworkLeases());
+        assertFalse(a.isActive());
+        assertFalse(c.isActive());
+        assertEq(Denied, p.callFunction("check_connect", address, port));
+    }
+
+    otherManagerTest() {
+        SandboxManager sm = denyLocalhost();
+        SandboxManager other = denyLocalhost();
+        Program p = getProgram(sm);
+        Program po = getProgram(other);
+        SandboxNetworkLease lease = sm.leaseNetworkFixture(fixture(address, port), 1h);
+        assertEq("allowed", p.callFunction("check_connect", address, port));
+        # the other manager has the same rules and no lease
+        assertEq(sm.getNetworkConfiguration(), other.getNetworkConfiguration());
+        assertEq(Denied, po.callFunction("check_connect", address, port));
+        assertEq(Denied, po.callFunction("connect", po.callFunction("new_socket"), address, port));
+        # the other manager revokes nothing of this one
+        assertEq(0, other.revokeNetworkLeases());
+        assertTrue(lease.isActive());
+        # a lease of the other manager ends without ending this one
+        SandboxNetworkLease ol = other.leaseNetworkFixture(fixture(address, port), 1h);
+        assertEq("allowed", po.callFunction("check_connect", address, port));
+        assertTrue(ol.revoke());
+        assertEq(Denied, po.callFunction("check_connect", address, port));
+        assertEq("allowed", p.callFunction("check_connect", address, port));
+        assertTrue(lease.revoke());
+        assertEq(Denied, p.callFunction("check_connect", address, port));
+    }
+
+    liveRuleChangeTest() {
+        # the manager with the lease and a reference manager given the same rule changes without one
+        SandboxManager sm = allowAll();
+        SandboxManager ref = allowAll();
+        Program p = getProgram(sm);
+        Program pr = getProgram(ref);
+        SandboxNetworkLease lease = sm.leaseNetworkFixture(fixture(address, port), 1h);
+        # the checks compared: the fixture, another port, another loopback address, another host
+        list<list<auto>> checks = ((address, port), (address, otherPort(port)), ("127.0.0.2", port),
+            ("192.0.2.1", port), ("192.0.2.1", 443));
+        list<code> changes = (
+            # a denied range that covers the fixture
+            sub (SandboxManager m) { m.addNetworkDeniedIPRange("127.0.0.0/8"); },
+            sub (SandboxManager m) { m.blockLocalhost(); },
+            # an allowed port list without the port of the fixture
+            sub (SandboxManager m) { m.addNetworkAllowedPort(443, QSEC_NET_TCP); },
+            sub (SandboxManager m) { m.setNetworkDefaultPolicy(False); },
+        );
+        foreach code change in (changes) {
+            change(sm);
+            change(ref);
+            # the lease still allows its fixture, which the rules deny, and nothing else
+            assertEq("allowed", p.callFunction("check_connect", address, port), "change " + $#);
+            assertEq(Denied, pr.callFunction("check_connect", address, port), "change " + $#);
+            foreach list<auto> check in (checks[1..]) {
+                assertEq(pr.callFunction("check_connect", check[0], check[1]),
+                    p.callFunction("check_connect", check[0], check[1]), sprintf("change %d: %y", $#, check));
+            }
+            assertEq(ref.getNetworkConfiguration(), sm.getNetworkConfiguration(), "change " + $#);
+        }
+        # after the lease, the policy is the one that the changes made
+        assertTrue(lease.revoke());
+        foreach list<auto> check in (checks) {
+            assertEq(pr.callFunction("check_connect", check[0], check[1]),
+                p.callFunction("check_connect", check[0], check[1]), sprintf("after: %y", check));
+        }
+        assertEq(Denied, p.callFunction("check_connect", address, port));
+        assertEq(ref.getNetworkConfiguration(), sm.getNetworkConfiguration());
+        assertEq(ref.getConfiguration(), sm.getConfiguration());
+    }
+
+    ipv6RuleRoundTripTest() {
+        SandboxManager sm = allowAll();
+        sm.blockPrivateNetworks();
+        SandboxManager ref = allowAll();
+        ref.blockPrivateNetworks();
+        Program p = getProgram(sm);
+        Program pr = getProgram(ref);
+        # non-global IPv6 addresses, IPv6 forms of private IPv4 addresses and global addresses
+        list<string> addrs = ("fd00::1", "fd00::2", "fc00::1", "fe80::1", "fec0::1", "::ffff:10.0.0.1", "10.0.0.1",
+            "64:ff9b::a00:1", "2001:db8::1", "2a00:1450::1", "8.8.8.8", "::1", "127.0.0.1");
+        code compare = sub (string when, *string leased) {
+            foreach string a in (addrs) {
+                foreach int pt in ((8080, 8081)) {
+                    string got = p.callFunction("check_connect", a, pt);
+                    if (a == leased && pt == 8080) {
+                        assertEq("allowed", got, sprintf("%s: %s:%d", when, a, pt));
+                        assertEq(Denied, pr.callFunction("check_connect", a, pt), sprintf("%s: %s:%d", when, a, pt));
+                    } else {
+                        assertEq(pr.callFunction("check_connect", a, pt), got, sprintf("%s: %s:%d", when, a, pt));
+                    }
+                }
+            }
+        };
+        compare("before");
+        SandboxNetworkLease lease = sm.leaseNetworkFixture(fixture("fd00::1", 8080), 1h);
+        compare("during", "fd00::1");
+        # a rule change during the lease keeps the non-global IPv6 rule
+        sm.addNetworkDeniedIPRange("203.0.113.0/24");
+        ref.addNetworkDeniedIPRange("203.0.113.0/24");
+        addrs += "203.0.113.1";
+        compare("during, after a change", "fd00::1");
+        assertTrue(lease.revoke());
+        compare("after");
+        assertEq(ref.getNetworkConfiguration(), sm.getNetworkConfiguration());
+    }
+
+    expiryRaceTest() {
+        if (!checkDebug()) {
+            return;
+        }
+        for (int i = 0; i < 50; ++i) {
+            SandboxManager sm = denyLocalhost();
+            Program p = getProgram(sm);
+            SandboxNetworkLease lease = sm.leaseNetworkFixture(fixture(address, port), 1h);
+            Counter start(1);
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                if (!start.waitForZero(Timeout)) {
+                    advanceClock(2h);
+                }
+            }();
+            start.dec();
+            # revoke() returns True only if the lease was still active when it revoked it: either outcome is valid
+            lease.revoke();
+            assertEq(0, done.waitForZero(Timeout));
+            # whichever came first, the lease has ended once and for all
+            assertFalse(lease.isActive());
+            assertFalse(lease.revoke());
+            assertEq(0, sm.revokeNetworkLeases());
+            assertEq(Denied, p.callFunction("check_connect", address, port));
+        }
     }
 
     #! returns the fixture of the address and port, for TCP

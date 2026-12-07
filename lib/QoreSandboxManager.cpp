@@ -1416,6 +1416,22 @@ struct qore_net_security_private {
         return addr;
     }
 
+    // Parses a numeric IPv4 or IPv6 address (the forms of inet_pton(): no IPv6 zone, no brackets, no shortened IPv4
+    // form) into \a out, with port 0; returns false, leaving \a out cleared, if the string is not one (qore#8854)
+    static bool parseNumericAddr(const char* str, struct sockaddr_storage& out) {
+        out = {};
+        if (inet_pton(AF_INET, str, &reinterpret_cast<struct sockaddr_in*>(&out)->sin_addr) == 1) {
+            out.ss_family = AF_INET;
+            return true;
+        }
+        if (inet_pton(AF_INET6, str, &reinterpret_cast<struct sockaddr_in6*>(&out)->sin6_addr) == 1) {
+            out.ss_family = AF_INET6;
+            return true;
+        }
+        out = {};
+        return false;
+    }
+
     // Returns true if an IPv6 address cannot be the address of a network fixture lease (qore#8854): it carries an IPv4
     // address that it is routed to, other than an IPv4-mapped address (see embeddedIPv4Offset()), or it is a
     // link-local or site-local unicast address, whose zone a lease cannot name
@@ -1927,13 +1943,8 @@ QoreObject* qore_sandbox_grant_network_lease(QoreSandboxManager* sm, const QoreH
         xsink->raiseException("SANDBOX-ERROR", "%s: the address of the fixture contains a NUL character", what);
         return nullptr;
     }
-    struct sockaddr_storage parsed = {};
-    if (inet_pton(AF_INET, str->c_str(), &reinterpret_cast<struct sockaddr_in*>(&parsed)->sin_addr) == 1) {
-        parsed.ss_family = AF_INET;
-    } else if (inet_pton(AF_INET6, str->c_str(), &reinterpret_cast<struct sockaddr_in6*>(&parsed)->sin6_addr)
-            == 1) {
-        parsed.ss_family = AF_INET6;
-    } else {
+    struct sockaddr_storage parsed;
+    if (!qore_net_security_private::parseNumericAddr(str->c_str(), parsed)) {
         xsink->raiseException("SANDBOX-ERROR", "%s: the address of the fixture ('%s') is not a numeric IPv4 or IPv6 "
             "address", what, str->c_str());
         return nullptr;
@@ -2192,7 +2203,20 @@ bool QoreNetworkSecurityManager::checkBind(const struct sockaddr* addr, socklen_
 }
 
 bool QoreNetworkSecurityManager::checkHostname(const char* hostname, int port, int proto) const {
+    // a numeric host is compared with the network fixture leases as checkConnect() compares the address (qore#8854);
+    // a host name is not: a lease names an address, and a name is allowed or denied by the addresses it resolves to,
+    // which checkConnect() then compares with the leases
+    struct sockaddr_storage numeric;
+    struct sockaddr_storage lease_storage;
+    const struct sockaddr* lease_addr = nullptr;
+    if (hostname && port > 0 && qore_net_security_private::parseNumericAddr(hostname, numeric)) {
+        lease_addr = qore_net_security_private::leaseAddr(reinterpret_cast<const struct sockaddr*>(&numeric),
+            lease_storage);
+    }
     auto rules = priv->read();
+    if (lease_addr && rules->leaseAllows(lease_addr, port, proto)) {
+        return true;
+    }
     if (port > 0 && !rules->isPortAllowed(port, proto)) {
         return false;
     }

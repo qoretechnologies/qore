@@ -498,7 +498,10 @@ public:
 
         @return false if a connection to @a hostname is denied whatever address it resolves to: the port is not
         allowed for the protocol, or the host name matches no allowed host pattern while no allowed IP range and no
-        default allow policy could allow its addresses; true otherwise
+        default allow policy could allow its addresses; true otherwise.  A numeric IPv4 or IPv6 address (as
+        \c inet_pton() reads it) is also allowed when an active network fixture lease allows a connection to it with
+        @a port and @a proto, as checkConnect() decides; a host name is never allowed by a lease here, as a lease names
+        an address: its resolved addresses are compared with the leases by checkConnect()
 
         @note This is a preliminary check. The final check using checkConnect(const char*, const struct sockaddr*,
         socklen_t, int, ExceptionSink*) MUST still be performed on every resolved address.

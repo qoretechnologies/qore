@@ -39,6 +39,36 @@ published set is never changed: the checks of the rules (`checkRules()`, `isDeni
 - **Copies.** `copyFrom()` reads the other policy's set into a local copy and ends that read before its own change,
   so it never holds a read of one policy while it takes the lock of another.
 
+## Network fixture leases
+
+A network fixture lease (`SandboxManager::leaseNetworkFixture()`, qore#8854) is a grant in the network rule set:
+`QoreNetworkRules::leases` holds `std::shared_ptr<const QoreNetworkLeaseState>` (include/qore/intern/
+QoreSandboxNetworkLease.h), each with one address (an IPv4-mapped IPv6 address stored as its IPv4 address,
+`leaseAddr()`), port, protocol, deadline (steady clock), the pid of the process that granted it, the policy that
+granted it (`owner`) and an atomic `revoked` flag.  A grant is added by a `change()` like any rule, so a check sees it
+entirely or not at all; the rules themselves are never changed by a lease, which is why the configuration of the
+manager does not report it.
+
+- **Checks.** `checkConnect()` compares the address as given (through `leaseAddr()`, not the address that the rules
+  judge) with the grants in the same read as the rules, before them; a grant allows only while
+  `QoreNetworkLeaseState::isActive()`: not revoked, before its deadline and in the process that granted it, so a
+  forked child honors none.  The clock and the pid are read only once the address, port and protocol match, and the
+  loop runs only for a set that holds grants.  `checkHostname()` compares a numeric host (`parseNumericAddr()`, the
+  forms of `inet_pton()`) the same way; a host name is compared only through its resolved addresses.  `checkBind()`
+  ignores leases.
+- **Revocation.** `revoke()` sets the flag with acquire-release ordering; it applies at the next check of every holder
+  of the state, as the state is shared, not copied, by the copies of the set and of the manager.  The lease object
+  then removes its grant with a `change()`, a cleanup only, as a revoked grant allows nothing; a change drops the
+  grants of ended leases as well.
+- **Owner rule.** A manager made with `copy()` (`copyFrom()`) shares the grants of the other manager.  The grants that a
+  manager revokes are only its own (`owner` is the manager's `QoreNetworkSecurityManager`): `revokeNetworkLeases()`,
+  `reset()` and `copyFrom()` (which replaces the rules) revoke the grants that the manager granted and drop the others
+  without revoking them, so a copy cannot end the leases of the manager that it was copied from.  If the new rule set
+  of `revokeNetworkLeases()` cannot be allocated, every grant left in the current set is revoked, foreign ones
+  included, so nothing that should end stays honored.
+- **Lease objects.** A `SandboxNetworkLease` holds a reference to its manager and the shared state; the manager holds
+  only the state, so there is no reference cycle.  Destroying the object revokes the lease.
+
 ## Light readers
 
 Checks are frequent and changes rare, so the domain's tag (`QoreSandboxRulesReclaimTag`) enables light readers when
@@ -77,6 +107,14 @@ set only before the manager is shared, and is not part of the rule sets.  The ot
 (resource limits, API policies, module paths) have their own synchronization.
 
 ## Tests
+
+examples/test/qore/classes/SandboxManager/network-fixture-lease.qtest: the leases (one fixture only, IPv6, the forms
+that embed an address, binds, UDP, compositions, copies and the owner rule, several leases of one fixture, another
+manager, rule changes during a lease compared with a manager given the same changes without one, the non-global IPv6
+rule, the deadline with the debug clock `dbg_sandbox_network_lease_clock_advance()`, revocation and expiry racing other
+threads, fork(), and the refusals of untrusted code); examples/test/module-cpp-api/sandbox-network-lease/: `reset()`,
+`copyFrom()` and `checkHostname()` of the C++ API; network-fixture-lease-jni.qtest (with the jni module): the check of
+Java code (`QoreSandbox.checkNetworkAccess()`), which calls `checkHostname()` before it resolves a host.
 
 examples/test/qore/classes/SandboxManager/live-rule-update.qtest: threads check while rules are added one after the
 other (each check sees every rule added before the newest that an earlier check saw), while `blockPrivateNetworks()`,

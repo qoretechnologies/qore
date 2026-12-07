@@ -3005,6 +3005,25 @@ nothing cpp_api_sandbox_network_copy_from(object dst, object src) {
     }
 }
 
+//! Calls QoreNetworkSecurityManager::checkHostname() on the network manager of a sandbox manager (qore#8854)
+/** @param sm the SandboxManager
+    @param host the host to check
+    @param port the port
+    @param proto the protocol
+
+    @return the result of QoreNetworkSecurityManager::checkHostname()
+
+    @throw OBJECT-INCOMPATIBLE the object given is not a SandboxManager
+*/
+bool cpp_api_sandbox_network_check_hostname(object sm, string host, int port, int proto) {
+    ReferenceHolder<QoreSandboxManager> m(static_cast<QoreSandboxManager*>(
+        sm->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!m) {
+        return QoreValue();
+    }
+    return m->network().checkHostname(host->c_str(), (int)port, (int)proto);
+}
+
 //! Returns the restrictions of a callable value or object as a scheduler sees them (qore_callable_origin_restrictions())
 /** @param v the value
 

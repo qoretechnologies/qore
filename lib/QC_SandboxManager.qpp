@@ -848,7 +848,12 @@ sm.setWallTimeLimit(5000);  # 5 seconds per call
     rules alone again, also by a copy of the manager made while the lease was active, which shares the lease.  A
     lease is never inherited by a forked process.  Only trusted code can grant, inspect, use or revoke a lease:
     sandboxed code, and code whose functional domains are restricted, gets \c SANDBOX-ACCESS-ERROR, also for a manager
-    that its own %Program created.  getConfiguration() does not report leases.  Use
+    that its own %Program created.  A call reference or closure that trusted code creates for a lease method or for
+    leaseNetworkFixture() or revokeNetworkLeases() works also when sandboxed code calls it, as for the other methods
+    of a manager, so it is a capability; and a lease object that other code keeps keeps the lease active until its
+    timeout: revoke a lease whose object was handed to other code explicitly (see
+    @ref Qore::SandboxNetworkLease "SandboxNetworkLease").  getConfiguration() does not report leases.  The rules,
+    the check of a host before it is resolved and the other details are described in @ref sandbox_net_leases.  Use
     @ref Qore::Option::HAVE_SANDBOX_NETWORK_LEASE "HAVE_SANDBOX_NETWORK_LEASE" to check for this feature
     (\c %ifdef HAVE_SANDBOX_NETWORK_LEASE).
     @code{.py}
@@ -4746,6 +4751,14 @@ static list<hash<SandboxConfigInfo>> SandboxManager::getGoverningPolicies() [dom
     \c SANDBOX-ACCESS-ERROR from revoke() and isActive(), also when a lease object reaches it, and cannot delete it
     (\c SANDBOX-OBJECT-ACCESS-ERROR: its sandbox did not create it).  The object has no accessor for its fixture, and
     cannot be copied (\c SANDBOX-ERROR) or serialized.
+
+    A call reference or closure that trusted code creates for a method of a lease (such as <tt>\lease.revoke()</tt>),
+    or of its manager, runs as the code that created it, as for the configuration methods of a manager, so it works
+    also when sandboxed code calls it: such a reference is a capability that the host gives only to code that may use
+    it.  Other code that a lease object reaches can keep it, which keeps the lease active until its timeout expires
+    even after the host has dropped its own reference: a host that hands the object to any other code revokes the lease
+    explicitly (revoke() or @ref Qore::SandboxManager::revokeNetworkLeases() "SandboxManager::revokeNetworkLeases()")
+    when it no longer needs it.
 
     @since %Qore 3.0 (qore#8854)
 */
