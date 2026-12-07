@@ -1979,12 +1979,14 @@ struct qore_qf_private {
         byte order, the mark gives the byte order of the text read after it (see line_bom_enc), as with
         ReadOnlyFile::read() (qore#8779)
 
-        @param first the bytes read that are not a byte order mark: the start of the first character
+        @param first receives the bytes read that are not a byte order mark: the start of the first character; at
+        least 4 bytes
+        @param first_len set to the number of bytes in \a first
         @param xsink for the exception raised when the read is cancelled or fails; may be nullptr
 
         @return the encoding, or nullptr if an exception was raised
     */
-    DLLLOCAL const QoreEncoding* readStreamStartEncoding(std::string& first, ExceptionSink* xsink) {
+    DLLLOCAL const QoreEncoding* readStreamStartEncoding(char* first, size_t& first_len, ExceptionSink* xsink) {
         size_t max_bom = q_get_bom_max_len(charset);
         assert(max_bom && max_bom <= 4 && max_bom <= static_cast<size_t>(charset->getMinCharWidth()));
         char buf[4];
@@ -2003,10 +2005,12 @@ struct qore_qf_private {
         size_t bom_len = 0;
         const QoreEncoding* bom_enc = len ? q_get_start_bom(charset, buf, len, bom_len) : nullptr;
         if (!bom_enc) {
-            first.assign(buf, len);
+            memcpy(first, buf, len);
+            first_len = len;
             return charset;
         }
-        first.assign(buf + bom_len, len - bom_len);
+        first_len = len - bom_len;
+        memcpy(first, buf + bom_len, first_len);
         if (bom_enc != charset) {
             line_bom_enc = bom_enc;
         }

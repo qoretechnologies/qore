@@ -2569,32 +2569,32 @@ QoreStringNode* QoreFile::getchar(ExceptionSink* xsink) {
     // a character read after the start of the file is not the start of a text, which can start with a byte order
     // mark (qore#8686); at the start of the text, a byte order mark is consumed and gives the byte order of the
     // characters read (in a generic encoding, ex: "UTF-16", of the text after it), as with read() (qore#8779).  The
-    // start is checked only in an encoding that has a byte order mark, and once per call; after the first read, no
-    // system call is made for it (see qore_qf_private::start_passed)
+    // start is checked only in an encoding that has a byte order mark, and once per call; once a read has returned
+    // data, no system call is made for it (see qore_qf_private::start_passed), and the state is checked first
     const QoreEncoding* enc;
     // the bytes of the first character read at the start of a pipe in place of a byte order mark
-    std::string first;
+    char first[4];
+    size_t first_len = 0;
     bool regular = false;
-    if (!priv->canStartWithBom()) {
-        enc = priv->charset;
-    } else if (!priv->atTextStart(regular)) {
+    if (priv->start_passed.load(std::memory_order_relaxed) || !priv->canStartWithBom()
+            || !priv->atTextStart(regular)) {
         enc = priv->getTextEncoding(false);
     } else {
-        enc = regular ? priv->getRegularStartEncoding(xsink) : priv->readStreamStartEncoding(first, xsink);
+        enc = regular ? priv->getRegularStartEncoding(xsink) : priv->readStreamStartEncoding(first, first_len, xsink);
         if (!enc) {
             return nullptr;
         }
     }
     SimpleRefHolder<QoreStringNode> str(new QoreStringNode(enc));
 
-    if (first.empty()) {
+    if (!first_len) {
         int c = priv->readChar(xsink);
         if (c < 0) {
             return nullptr;
         }
         str->concat((char)c);
     } else {
-        str->concat(first.data(), first.size());
+        str->concat(first, first_len);
     }
     if (!enc->isMultiByte()) {
         // a single-byte encoding: only US-ASCII has bytes that are not characters
