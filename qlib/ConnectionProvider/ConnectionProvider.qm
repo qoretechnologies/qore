@@ -448,9 +448,10 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
     - refactored @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" to use
       per-connection timers via the \c AsyncIoController timer API instead of a dedicated timer thread;
       ping operations are dispatched to the thread pool via \c submitTask() to keep the I/O thread responsive
-    - added a new @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" constructor
-      accepting an explicit \c AsyncSocketIoController; the original constructor signature is preserved and uses
-      the global async I/O controller singleton
+    - added new @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" constructors
+      accepting an explicit \c AsyncSocketIoController, with or without a logger (a controller given alone is never
+      taken as the logger: <a href="https://github.com/qoretechnologies/qore/issues/8821">issue 8821</a>); the
+      original constructor signature is preserved and uses the global async I/O controller singleton
     - added \c AsyncSocketIo module dependency
     - omit sensitive declared connection options from ping and connection diagnostics
     - added async HTTP ping polling support for HTTP and HTTP-based connections
@@ -465,6 +466,10 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       <a href="https://github.com/qoretechnologies/module-amqp">amqp</a> module, and the \c sglang scheme and the
       \c chromas, \c milvuss, \c ollamas, \c sglangs and \c weaviates TLS schemes to
       @ref ConnectionProvider::ConnectionSchemeCache::SchemeMap "ConnectionSchemeCache::SchemeMap"
+    - the \c ssl_verify_cert option of @ref ConnectionProvider::HttpConnection "HttpConnection" and of the
+      connections based on it has no default value: without it, the process-wide TLS verification mode applies (see
+      @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies the server by default
+      (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)
 
     @section connectionprovider_2_0_1 ConnectionProvider 2.0.1
     - make the original connection status available when pings are made so that status changes can be detected

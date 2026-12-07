@@ -64,18 +64,35 @@ LOCAL_FILES = (
     "lib/*.h",
     "include/qore/*.h",
     "include/qore/intern/*.h",
+    # the binary modules built in this repository: their code runs in the library's process, also at exit, when a
+    # Program that uses a module is destroyed (#8548)
+    "modules/*/src/**/*.cpp",
+    "modules/*/src/**/*.qpp",
+    "modules/*/src/**/*.h",
 )
 
 #! the other sources of the library whose objects at namespace scope are scanned too (qore#8458): the code of FILES
 #! calls the rest of the library; not the .qpp sources, whose class and function definitions the scan cannot read
 NAMESPACE_FILES = (
     "lib/*.cpp",
+    "modules/*/src/**/*.cpp",
 )
 
 #! the sources matched by LOCAL_FILES that are not part of the library (the code generator)
 NOT_LIBRARY = (
     "lib/qpp.cpp",
 )
+
+#! directories of third-party code that a module includes as it is (relative paths with a trailing slash): linenoise-ng,
+#! whose state the line editor of the REPL uses only while it reads a line
+THIRD_PARTY_DIRS = (
+    "modules/linenoise/src/linenoise/",
+)
+
+
+def not_scanned(rel):
+    """Returns True if the source is not part of the library or is third-party code"""
+    return rel in NOT_LIBRARY or rel.startswith(THIRD_PARTY_DIRS)
 
 #! the types of statics that have no destructor
 TRIVIAL_TYPE = re.compile(
@@ -391,7 +408,7 @@ def scan_local_files():
     for pattern in LOCAL_FILES:
         for path in sorted(ROOT.glob(pattern)):
             rel = path.relative_to(ROOT).as_posix()
-            if path in scanned or rel in NOT_LIBRARY:
+            if path in scanned or not_scanned(rel):
                 continue
             text = path.read_text(errors="replace")
             trivial_types = trivially_destructible_types(text)
@@ -409,7 +426,7 @@ def scan_namespace_scope():
     for pattern in FILES + NAMESPACE_FILES:
         for path in sorted(ROOT.glob(pattern)):
             rel = path.relative_to(ROOT).as_posix()
-            if path in seen or rel in NOT_LIBRARY:
+            if path in seen or not_scanned(rel):
                 continue
             seen.add(path)
             text = path.read_text(errors="replace")
@@ -508,6 +525,25 @@ class TeardownStaticsTest(unittest.TestCase):
         self.assertEqual([], bad, "class static data members of the library that code run at exit can use after their "
             "destruction; make them references to QoreNeverDestroyed<T> objects or trivially destructible with a "
             "static_assert (qore#8518)")
+
+    def test_module_sources_scanned(self):
+        """The sources of the binary modules built in this repository are scanned, but their third-party code (#8548)"""
+        local = {path.relative_to(ROOT).as_posix() for pattern in LOCAL_FILES for path in ROOT.glob(pattern)}
+        namespace = {path.relative_to(ROOT).as_posix() for pattern in NAMESPACE_FILES for path in ROOT.glob(pattern)}
+        for rel in ("modules/dataframe/src/df_atomic_file.cpp", "modules/dataframe/src/DataFrame.cpp"):
+            self.assertIn(rel, local)
+            self.assertIn(rel, namespace)
+            self.assertFalse(not_scanned(rel), rel)
+        self.assertIn("modules/dataframe/src/ql_dataframe.qpp", local)
+        vendored = "modules/linenoise/src/linenoise/linenoise.cpp"
+        self.assertIn(vendored, namespace)
+        self.assertTrue(not_scanned(vendored))
+        # the module's own sources around the vendored library are scanned
+        self.assertFalse(not_scanned("modules/linenoise/src/linenoise-module.cpp"))
+        # no allowlist entry hides the dataframe module's statics that are never destroyed now
+        for path, prefix in load_allowlist():
+            self.assertFalse(path == "modules/dataframe/src/df_atomic_file.cpp", prefix)
+            self.assertFalse(path == "modules/dataframe/src/df_csv.cpp" and "mutex" in prefix, prefix)
 
     def test_allowlist_entries_exist(self):
         found = scan() + scan_local_files() + scan_namespace_scope() + scan_class_statics()

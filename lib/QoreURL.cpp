@@ -50,6 +50,8 @@ struct qore_url_private {
 public:
     QoreStringNode* protocol, *path, *username, *password, *host;
     int port;
+    //! true if the URL gives a port, also port 0, which is otherwise the same as no port (qore#8710)
+    bool port_given;
 
     DLLLOCAL qore_url_private() {
         zero();
@@ -62,6 +64,7 @@ public:
     DLLLOCAL void zero() {
         protocol = path = username = password = host = nullptr;
         port = 0;
+        port_given = false;
     }
 
     DLLLOCAL void reset() {
@@ -190,7 +193,9 @@ private:
                 // https://blogs.msdn.microsoft.com/ie/2006/12/06/file-uris-in-windows/
                 // https://en.wikipedia.org/wiki/File_URI_scheme#Windows
                 if (sbuf.size() >= 3 &&
-                    ((sbuf[0] == '/' || sbuf[0] == '\\') && (isalpha(sbuf[1]) && sbuf[2] == ':' && !isdigit(sbuf[3])))
+                    ((sbuf[0] == '/' || sbuf[0] == '\\')
+                        && (isalpha(static_cast<unsigned char>(sbuf[1])) && sbuf[2] == ':'
+                            && !isdigit(static_cast<unsigned char>(sbuf[3]))))
                     && sbuf.find('@') == std::string::npos) {
                     path = new QoreStringNode(sbuf.c_str() + 1);
                     if (options & QURL_DECODE_ANY) {
@@ -204,7 +209,8 @@ private:
         // if there is no scheme or the scheme is file://, see if the rest of the URL is a Windows UNC path
         if ((!protocol_lwr || *protocol_lwr == "file")
             && (sbuf.size() >= 2
-            && ((isalpha(sbuf[0]) && sbuf[1] == ':' && !isdigit(sbuf[2]))
+            && ((isalpha(static_cast<unsigned char>(sbuf[0])) && sbuf[1] == ':'
+                    && !isdigit(static_cast<unsigned char>(sbuf[2])))
                 || (sbuf[0] == '\\' && sbuf[1] == '\\')
                 || (sbuf[0] == '/' && sbuf[1] == '/'))
             && sbuf.find('@') == std::string::npos)) {
@@ -327,7 +333,7 @@ private:
                 }
                 std::string port_str;
                 for (size_t i = port_start + 1; i < sbuf.size(); ++i) {
-                    if (!isdigit(sbuf[i])) {
+                    if (!isdigit(static_cast<unsigned char>(sbuf[i]))) {
                         if (xsink)
                             xsink->raiseException("PARSE-URL-ERROR", "URL '%s' has an invalid non-numeric character "
                                 "in the port specification (char: '%c' ue: %lld sbuf: '%s')",
@@ -360,6 +366,7 @@ private:
 
                 sbuf = sbuf.substr(0, port_start);
                 has_port = true;
+                port_given = true;
                 printd(5, "QoreURL::parse_intern port: %d\n", port);
             }
         }
@@ -596,6 +603,10 @@ const QoreString* QoreURL::getHost() const {
 
 int QoreURL::getPort() const {
     return priv->port;
+}
+
+bool QoreURL::hasPort() const {
+    return priv->port_given;
 }
 
 // destructive

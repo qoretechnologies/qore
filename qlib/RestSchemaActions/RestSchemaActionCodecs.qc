@@ -183,12 +183,14 @@ public class RestSchemaActionCodecs {
         return remove codecmap{name};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the codec with the given name, if any
     static *hash<RestSchemaWireCodecInfo> getCodec(string name) {
         AutoLock al(lck);
         return codecmap{name};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the codec with the given name
     /** @param name the codec name
 

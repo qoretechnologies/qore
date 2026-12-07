@@ -6243,6 +6243,9 @@ int SSLSocketHelper::getClientVerifyMode(ExceptionSink* xsink, const char* mname
     // a connection that verifies the peer because of TlsVerifyMode::Strict must also verify the host name, which
     // needs the name of the host (qore#8721)
     if (from_global && qs.getClientVerifyHost().empty()) {
+        if (!xsink) {
+            return -1;
+        }
         xsink->raiseException("SOCKET-SSL-ERROR", "error in Socket::%s(): the TLS client connection has no target "
             "host name, so the certificate of the peer cannot be verified for its host as the process-wide TLS "
             "verification mode TlsVerifyMode::Strict requires; set the verification of the connection explicitly "
@@ -7370,6 +7373,30 @@ int SSLSocketHelper::applyVerifyMode(ExceptionSink* xsink, const char* mname, in
         }
     }
     return -1;
+}
+
+int SSLSocketHelper::reapplyVerifyMode(ExceptionSink* xsink, const char* mname) {
+    SSLSocketReferenceHelper ssrh(this);
+    assert(ssl);
+    int mode;
+    if (SSL_is_server(ssl)) {
+        // the process-wide mode applies to client connections only
+        mode = qs.ssl_verify_mode;
+    } else {
+        // the pin applies only to the session that it was set up for (not to the connection to an HTTPS proxy)
+        mode = getClientVerifyMode(xsink, mname, !pinned_cert_der.empty());
+        if (mode < 0) {
+            // fail closed, as when the settings cannot be applied (qore#8538): the session must not keep a
+            // verification that the settings of the socket refuse
+            verify_setup_failed.store(true, std::memory_order_release);
+            SSL_set_verify(ssl, SSL_VERIFY_PEER, q_ssl_verify_reject_setup_error);
+            return -1;
+        }
+    }
+    // the host is the one that the session was set up with: setServer() uses client_target, setClient() the
+    // client verification host
+    return applyVerifyMode(xsink, mname, mode, qs.ssl_accept_all_certs,
+        SSL_is_server(ssl) ? qs.client_target : qs.getClientVerifyHost());
 }
 
 #ifdef DEBUG

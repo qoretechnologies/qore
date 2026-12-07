@@ -154,6 +154,20 @@ Checked on 2026-12-06 before keeping 2.4: no binary module includes `qore/HttpCl
 `HttpClientConnectionManagerBase` or its `Options` (by value, `sizeof`, aggregate initialization or a subclass) in the
 Qorus repository or in any of the 42 `qoretechnologies` module repositories (GitHub code search and local clones): module-amqp, module-cairo, module-easyexif, module-fsevent, module-geos, module-git, module-grpc, module-imagemagick, module-jni, module-json, module-kalman, module-krb5, module-linenoise, module-magic, module-markdown, module-msgpack, module-mysql, module-nats, module-ncurses, module-odbc, module-openldap, module-oracle, module-pdf, module-pgsql, module-process, module-proj, module-python, module-sqlite3, module-ssh, module-ssh2, module-sybase, module-sysconf, module-tar, module-treesitter, module-uuid, module-v8, module-vss, module-xml, module-xmlsec, module-yaml, module-zip, module-zmq.
 
+`qore_pin_path()`, the `qore_pinned_path_*()` functions, the opaque type `QorePinnedPath`, the flag
+`QORE_PIN_RESOLVE_LEAF_LINK` and the inline holder `QorePinnedPathHolder` (feature macro `_QORE_HAS_PINNED_PATH`,
+qore/QoreSandboxManager.h) are added under API 2.4 (#8548): exported functions and a type that a module built with the
+previous headers does not use; the holder's inline code only calls the new functions, and no existing declaration or
+layout changes.
+
+`QoreURL::hasPort()` adds a nonvirtual exported member function under API 2.4 (#8710): whether a URL gives a port,
+also port 0, which `getPort()` returns as for no port; the layout of the class is unchanged, and a module built with the
+previous headers does not use it.
+
+`QoreFdStreambuf`, `QoreFdIStream`, and `QoreFdOStream` (`qore/QoreFdStreambuf.h`, feature macro
+`_QORE_HAS_FD_STREAMBUF`) add exported descriptor-backed C++ stream classes under API 2.4 (#8639) with out-of-line
+implementations in `libqore`; no existing declaration or layout changes.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

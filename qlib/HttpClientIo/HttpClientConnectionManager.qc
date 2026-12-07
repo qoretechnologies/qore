@@ -97,6 +97,22 @@ class HttpClientLogMasker inherits Logger::MaskingLoggerWrapper {
         self.key = key;
     }
 
+    #! Refuses: the logger of the object is set only by the manager (setLoggerIntern())
+    /** @throw HTTP-CLIENT-LOG-MASK-ERROR always
+    */
+    setLogger(*LoggerInterface logger) {
+        throw "HTTP-CLIENT-LOG-MASK-ERROR", "the masking logger of a connection manager is changed only by the "
+            "manager";
+    }
+
+    #! Refuses: the masks of the object are set only by the manager (setMasksIntern())
+    /** @throw HTTP-CLIENT-LOG-MASK-ERROR always
+    */
+    setMasks(*list<code<string(string)>> masks) {
+        throw "HTTP-CLIENT-LOG-MASK-ERROR", "the masking logger of a connection manager is changed only by the "
+            "manager";
+    }
+
     #! Sets the logger, without a caller check, if @a key is the key of the object
     setLoggerIntern(string key, *LoggerInterface logger) {
         checkKey(key);
@@ -1811,6 +1827,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTP-CLIENT-UNKNOWN-PROTOCOL a redirect location has a scheme other than \c http or \c https
         @throw HTTPCLIENT-RECEIVE-ERROR the response could not be received
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
+        @throw ENCODING-ERROR the response's \c Content-Encoding header names an unsupported or malformed coding, or
+        stacks more than @ref HttpClientStreamHandle::MaxContentCodings codings (when \c decode is @ref True)
 
         @par Example:
         @code{.py}
@@ -1937,9 +1955,10 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                     # the connection is already closed
                 }
             }
-            keep = True;
-            return new HttpClientResponseStream(sh, resp, request_url,
+            HttpClientResponseStream stream = new HttpClientResponseStream(sh, resp, request_url,
                 rf.getRedirects(), pending, ended, o.decode);
+            keep = True;
+            return stream;
         }
     }
 
@@ -6537,7 +6556,12 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Sets the logger for this connection manager
-    /** @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
+    /** @note a connection that the manager created while it had no logger does not log, also after a logger is set:
+        without a logger, the manager gives its connections none, so that they do not format messages that nothing
+        logs; the connections created after the logger is set log into it (through the masks of the manager, see
+        @ref addLogMask())
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
         of a connection manager that its sandbox did not create (see
         @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()")

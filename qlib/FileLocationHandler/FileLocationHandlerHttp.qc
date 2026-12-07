@@ -480,6 +480,9 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
 
         @return an input stream of the file's contents, if it can be retrieved
 
+        @throw ENCODING-ERROR the response's \c Content-Encoding header names an unsupported or malformed coding, or
+        stacks more than 5 codings (unless \c encoding_passthru is set)
+
         @note This method can throw any exception related to making an HTTP call
     */
     private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
@@ -517,6 +520,30 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                 HttpIoSupport::checkResponse(resp + {"body": body});
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (resp.stream) {
+                try {
+                    resp.stream.cancel();
+                } catch () {
+                    # ignore cleanup errors so the original exception and remaining cleanup are not masked
+                }
+            }
+            op.abort();
+            if (!bound_mgr) {
+                mgr.closeAll();
+            }
+            rethrow;
+        }
+        list<string> codings;
+        try {
+            codings = HttpIoSupport::getContentCodings(resp.headers."content-encoding", info.encoding_passthru);
+        } catch (hash<ExceptionInfo> ex) {
+            if (resp.stream) {
+                try {
+                    resp.stream.cancel();
+                } catch () {
+                    # ignore cleanup errors so the original exception and remaining cleanup are not masked
+                }
+            }
             op.abort();
             if (!bound_mgr) {
                 mgr.closeAll();
@@ -525,14 +552,16 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
         }
         Qore::InputStream rv = new HttpIoInputStream(resp.stream, resp.initial_body, resp.complete, info.timeout,
             bound_mgr ? NOTHING : mgr);
-        *string coding = HttpIoSupport::getContentCoding(resp.headers."content-encoding");
-        if (coding && !info.encoding_passthru) {
-            rv = new TransformInputStream(rv, get_decompressor(HttpIoSupport::CodingAlgorithms{coding}));
+        if (codings && !info.encoding_passthru) {
+            # RFC 9110 section 8.4: wrap decompressors in reverse order (innermost stream decodes the outer coding)
+            for (int i = codings.size() - 1; i >= 0; --i) {
+                rv = new TransformInputStream(rv, get_decompressor(HttpIoSupport::CodingAlgorithms{codings[i]}));
+            }
         }
         return {
             "stream": rv,
             "headers": resp.headers,
-            "decoded": !coding || !info.encoding_passthru,
+            "decoded": !codings || !info.encoding_passthru,
         };
     }
 
@@ -1020,17 +1049,15 @@ class HttpIoSupport {
         return HttpRedirectFollower::encodeTarget(target);
     }
 
+    #! Returns all content codings of a \c Content-Encoding value in header order (order applied)
+    static list<string> getContentCodings(auto content_encoding, bool allow_unsupported = False) {
+        return call_static_method("HttpClientIo::HttpClientStreamHandle", "getContentCodings", content_encoding,
+            allow_unsupported);
+    }
+
     #! Returns the first content coding of a \c Content-Encoding value if the body is to be decoded
     static *string getContentCoding(auto content_encoding) {
-        if (content_encoding.typeCode() == NT_LIST) {
-            content_encoding = content_encoding[0];
-        }
-        if (content_encoding.typeCode() != NT_STRING) {
-            return;
-        }
-        string coding = trim(content_encoding.split(",")[0]).lwr();
-        coding =~ s/^x-//;
-        return CodingAlgorithms{coding} ? coding : NOTHING;
+        return call_static_method("HttpClientIo::HttpClientStreamHandle", "getContentCoding", content_encoding);
     }
 
     #! Returns the reason phrase of a response

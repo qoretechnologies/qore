@@ -119,13 +119,33 @@ public class PollingConnectionMonitor inherits LoggerWrapper {
         Counter task_cnt();
     }
 
+    #! Creates the object with an explicit async I/O controller and no logger
+    /** @param controller the async I/O controller to use for polling and timers
+
+        @note A controller is also a @ref Logger::LoggerInterface "LoggerInterface" (through
+        @ref Logger::LoggerWrapper "LoggerWrapper"): without this variant, a controller of a subclass of
+        @ref AsyncSocketIo::AsyncSocketIoController "AsyncSocketIoController" given alone matches both other
+        variants imperfectly, and the variant with fewer omitted optional parameters, \c constructor(*LoggerInterface),
+        would take it as the logger, as the rules of overloading in the language reference give (qore#8821)
+
+        @since ConnectionProvider 2.3
+    */
+    constructor(AsyncSocketIo::AsyncSocketIoController controller) : LoggerWrapper() {
+        self.controller = controller;
+    }
+
     #! Creates the object with an explicit async I/O controller
+    /** @param controller the async I/O controller to use for polling and timers
+        @param logger an optional logger for the monitor
+    */
     constructor(AsyncSocketIo::AsyncSocketIoController controller, *LoggerInterface logger)
             : LoggerWrapper(logger) {
         self.controller = controller;
     }
 
     #! Creates the object using the global async I/O controller
+    /** @param logger an optional logger for the monitor
+    */
     constructor(*LoggerInterface logger) : LoggerWrapper(logger) {
         self.controller = AsyncSocketIo::getGlobalAsyncIoController();
     }

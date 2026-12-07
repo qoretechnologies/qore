@@ -270,7 +270,7 @@ class HttpServerRepeatedFieldsTest inherits QUnit::Test {
             } else {
                 # the error names the joined value, which the server cannot decode
                 # the HTML error body has the value in quotes as an entity
-                assertRegex(sprintf("UNSUPPORTED-CONTENT-ENCODING: .*content-encoding \"%s\"", values.join(", ")),
+                assertRegex(sprintf("HTTP-UNSUPPORTED-CONTENT-ENCODING: .*content-encoding \"%s\"", values.join(", ")),
                     replace(repeated.body.toString(), "&quot;", "\""), sprintf("%y", values));
             }
         }

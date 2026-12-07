@@ -143,6 +143,8 @@ void Http1ClientConnection::configureSsl(int verify_mode, bool accept_all,
     // continuePoll on the I/O thread reads these from the socket under its
     // own state lock, so there's no data race.
     if (sock_priv) {
+        // before the handshake only: on a live session these calls re-apply the verification, and an error would be
+        // lost here (no ExceptionSink)
         sock_priv->setSslVerifyMode(verify_mode);
         sock_priv->acceptAllCertificates(accept_all);
         if (cert) {

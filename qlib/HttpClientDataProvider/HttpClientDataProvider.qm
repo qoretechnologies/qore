@@ -124,6 +124,9 @@ module HttpClientDataProvider {
     - added the \c ssl_pinned_cert constructor option, and a data provider created from an
       @ref Qore::HTTPClient "HTTPClient" keeps the client's pinned server certificate
       (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>)
+    - the \c ssl_verify_cert option has no default value: without it, the process-wide TLS verification mode
+      applies (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies the server
+      by default (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)
     - @ref HttpClientDataProvider::HttpClientDataProvider::getHttpConnection() "getHttpConnection()" is in the
       @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from the network cannot call it
       (<a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)

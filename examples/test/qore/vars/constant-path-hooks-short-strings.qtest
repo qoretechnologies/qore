@@ -1,0 +1,56 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ConstantPathHooksShortStringsTest
+
+#! a constant whose value the test reads through the debug hooks
+const Base = {"drv": {"ora": "native"}};
+
+#! The constant path debug hooks read their string arguments in both representations (qore#8741)
+/** A value holds a string of up to 6 bytes inline, with no QoreStringNode behind it (qore#7038).
+    dbg_read_constant_path() and dbg_read_constant_as_strings() read the name of the constant, and
+    qore_dbg_read_constant_path() the hash keys of the path, as a QoreStringNode after checking only the type of the
+    value, and so dereferenced a null pointer for an inline string; the test passes inline strings to them.
+*/
+class ConstantPathHooksShortStringsTest inherits QUnit::Test {
+    constructor() : Test("ConstantPathHooksShortStringsTest", "1.0") {
+        addTestCase("path", \pathTest());
+        addTestCase("as strings", \asStringsTest());
+        set_return_value(main());
+    }
+
+    #! returns \a str as an inline short string
+    static string short(string str) {
+        string rv = call_function("dbg_make_short_string", str);
+        if (!call_function("dbg_is_short_string", rv)) {
+            throw "TEST-ERROR", sprintf("%y is not an inline short string", str);
+        }
+        return rv;
+    }
+
+    pathTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the constant path hooks exist only in a debug build");
+        }
+        # the name of the constant and the hash keys of the path are inline strings
+        assertEq("native", call_function("dbg_read_constant_path", short("Base"), (short("drv"), short("ora"))));
+        assertEq({"ora": "native"}, call_function("dbg_read_constant_path", short("Base"), (short("drv"),)));
+    }
+
+    asStringsTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the constant path hooks exist only in a debug build");
+        }
+        list<string> l = call_function("dbg_read_constant_as_strings", short("Base"));
+        assertEq(2, l.size());
+        assertEq(l[0], l[1]);
+        assertRegex("native", l[0]);
+    }
+}

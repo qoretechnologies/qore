@@ -292,6 +292,17 @@ public:
     DLLLOCAL int applyVerifyMode(ExceptionSink* xsink, const char* mname, int mode, bool accept_all_certs,
             const std::string& target);
 
+    //! Re-applies the verification settings of the socket to this established session (qore#8721)
+    /** A client session applies the mode that a client connection of the socket would be set up with now (see
+        qore_socket_private::getClientSslVerifyMode()): a socket that sets no mode follows the process-wide TLS
+        verification mode; a server session applies the mode set on the socket, as the process-wide mode applies to
+        client connections only
+
+        @return 0 for success, -1 on failure (with the SSL session left fail-closed and an exception raised on
+        \a xsink, if non-null)
+    */
+    DLLLOCAL int reapplyVerifyMode(ExceptionSink* xsink, const char* mname);
+
 #ifdef DEBUG
     //! Debug-only: invokes the currently installed OpenSSL verify callback on this live SSL session (qore#8538)
     /** @param preverify_ok the preverify_ok flag passed to the verify callback (0 or 1)
@@ -421,10 +432,11 @@ private:
     DLLLOCAL int setIntern(ExceptionSink* xsink, const char* meth, int sd, QoreSSLCertificate* cert,
             QoreSSLPrivateKey* pkey, int verify_mode, const std::string& verify_host);
 
-    //! Returns the verification mode of a client connection, or -1 if the connection is refused (exception raised)
+    //! Returns the verification mode of a client connection, or -1 if the connection is refused
     /** The process-wide TLS verification mode applies if the socket does not set verification itself (qore#8721);
         a certificate pinned on the socket takes precedence (qore#8723)
 
+        @param xsink the exception is raised here when the connection is refused, if non-null
         @param use_pin false for a connection that a pinned certificate does not apply to
     */
     DLLLOCAL int getClientVerifyMode(ExceptionSink* xsink, const char* mname, bool use_pin) const;

@@ -262,6 +262,15 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
         @return a hash with \c body and other response info
     */
     private hash<auto> doMultipartPost(string path, hash<auto> fields, string filename = "audio.mp3") {
+        # secret URL path segments of the client are masked in every exception that leaves this method, which sends
+        # its request through the connection manager rather than through the request methods of the client
+        # (qore#8799)
+        on_error {
+            *hash<ExceptionInfo> mex = rest ? rest.maskDiagnosticException($1) : NOTHING;
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         string mpboundary = MultiPartMessage::getBoundary();
 
         # Build multipart body
@@ -333,6 +342,15 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
         @return a hash with \c body (binary), \c content-type, \c status_code, and \c headers
     */
     private hash<auto> doRawPost(string path, auto body) {
+        # secret URL path segments of the client are masked in every exception that leaves this method, which sends
+        # its request through the connection manager rather than through the request methods of the client
+        # (qore#8799)
+        on_error {
+            *hash<ExceptionInfo> mex = rest ? rest.maskDiagnosticException($1) : NOTHING;
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         # Normalize path
         if (path[0] != "/") {
             path = "/" + path;

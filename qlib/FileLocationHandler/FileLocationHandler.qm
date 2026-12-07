@@ -235,8 +235,8 @@ FileLocationHandler::setConnectionFilter(bool sub (string name, bool write) {
     @endcode
 
     If no filter is set in code, \c QORE_FILE_LOCATION_CONNECTIONS is used instead; when set, it lists the allowed
-    connection names separated by @ref Qore::PathSep "PathSep" characters.  If neither is set, all connections are
-    allowed.
+    connection names separated by @ref Qore::PathSep "PathSep" characters (without the whitespace around each name).
+    If neither is set, all connections are allowed.
     @section filelocationhandler_conn_callers Calling Code Restricted From the File System or the Network
 
     A \c conn location is used as the connection's policy decides (the filter above, and the connection's

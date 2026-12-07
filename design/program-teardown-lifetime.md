@@ -18,8 +18,68 @@ that use them, and where the teardown can still wait for ever.  The code is in `
    a class of the Program called from a Program sharing the class); no thread but this one can enter it afterwards,
    except a thread that is in it, whose nested calls into it the teardown waits for as well
    (`qore_program_private::canEnterIntern()`);
-4. deletes the data: thread resources, the exec-class object, saved objects, opaque targets, local and global
-   variables, the namespaces (which release the values of the static class variables, see below), the code.
+4. deletes the objects of its own classes that its constants hold and that something else holds too (#6791), then
+   the objects that only its constants hold (qore#8590), while all of its data is there; this comes after the cleanup
+   callback and after `ptid` is set, so only this thread runs then;
+5. deletes the data: thread resources, the exec-class object, saved objects, opaque targets, local and global
+   variables, then the constants, the namespaces (which release the values of the static class variables, see
+   below), the code.
+
+If a foreign thread is still in the Program, `waitForTerminationAndClear()` returns after step 1 (`leave`) and
+deletes nothing, so that the data that the thread uses stays valid: the destructors of the objects that the
+constants hold do not run then either (before qore#8590, the constants were cleared before that return).
+
+The constants outlive every destructor run by the release of the variables: the code refers to a constant whose
+value is made at run time (`RuntimeConstantRefNode`, which holds the `ConstantEntry`), and a destructor that read
+such a constant after the constants were cleared read a freed entry (qore#8590,
+`examples/test/qore/vars/constant-teardown-destructors.qtest`).  The constants are released after the variables, but
+the objects that they hold are destroyed when they were before qore#8590, before the variables, as far as that can be
+told:
+- the objects of the Program's own classes that the constants hold and that something else holds too are deleted
+  first (#6791; `collectOwnedConstantObjects()` visits the constants' lists and hashes, and
+  `deleteOwnedConstantObjects()` deletes them; `module-teardown.qtest` checks the order).  This rule deletes such an
+  object also while a variable still holds it, directly or through a list (before and after qore#8590);
+- then the objects that only the constants hold, which releasing the constants first destroyed: their destructors see
+  the values of the global and static class variables and can assign them (`deleteConstantOnlyObjects()`).
+  `QoreConstantOnlyObjectFinder` visits the constants' values as a graph (their lists, hashes, closures and the
+  closures' captured variables, and the objects in them) and counts, for each node, the references that the
+  constants and the visited nodes hold to it; a node with more references is held from outside (by a variable, a
+  thread, an object's member), and so is every node that it holds.  An object that nothing outside holds that way is
+  held only by the constants.  The reference count of an object alone cannot tell it: a list, hash, closure or
+  captured variable that holds it can be held by a variable too (`teardown.q` has an object in a constant's list held
+  by a global, the receiver of a constant's closure held by a class static variable, and a captured variable that a
+  constant's closure shares with a closure held by a global, whose destructors run after a top-level local reads
+  them).  The receiver of a closure is not visited, as the closure holds it with a weak reference.  The members of
+  the objects are not visited either: an object that only such an object holds besides the constants is found after
+  that object has been deleted, so the deletion is repeated until no object is found (`teardown.q`'s
+  `PairOuter`).  The destructors that a deletion runs can store an object found with it elsewhere, such as in a
+  variable, before it is deleted: an object whose reference count has risen since it was found is not deleted, and
+  the next search looks at it again (`teardown.q`'s `HandA`).  The count does not see an object moved out of a holder
+  in the constants' values into a variable, such as out of a captured variable of a constant's closure: its count
+  stays the same, and it is deleted with the others (qore#8792).  An object being destroyed is not found, so that the
+  searches end.  An object that only the constants hold through a strong holder that the finder does not visit (a
+  pseudo-method call reference such as `\l.size()`, which holds its list or hash, or a reference to an lvalue) is
+  destroyed when the constants are released, after the variables; a method call reference (`\o.m()`) holds its object
+  only weakly.  The destructor of a variable's object that reads an object that only a constant holds finds it
+  deleted (`OBJECT-ALREADY-DELETED`), where it could crash the process before qore#8590.
+The deleted objects stay in the constants until the constants are released.  `del()` keeps the same order for a
+Program that never ran `waitForTerminationAndClear()`.
+
+Releasing the constants runs the destructors of the objects whose last reference they hold: those that something else
+held until the variables were released, and those that the finder above does not see.  Such a destructor can read a
+constant as well, also one released before it, so the entries of the constants are deleted only after all of their
+values are released (`ConstantReleaseList`, which `ConstantList::clear()` moves the values and the entries to): a
+constant released before reads as no value (`ConstantEntry::released`; no initializer runs for it, such as the first
+read of a lazily initialized AOT constant), never as a freed entry; so does a path into the value of a released
+constant (a key, member or element of it, `RuntimeConstantPathRefNode` in AOT code).  Code compiled ahead of time
+resolves a reference to a constant by name when the code first runs, where the other execution modes hold the entry
+from the parse: the release list keeps the entries of the cleared lists by name until it deletes them, and the Program's
+teardown makes it the Program's `const_release_list`, which `qore_aot_resolve_constant_path_value()` searches for a
+name that the namespaces and classes no longer have; a reference that first runs then finds the same entry as the
+other modes, with the same result (`FirstReader` in `constant-teardown-destructors/teardown.q`).  An entry that
+another Program's list holds too keeps a reference of the release list while it can be found, as that Program can
+release it at any time.  The namespaces deleted with `QoreNamespace::clear()` and `purgeAll()` release their
+constants in the same way, but no Program searches their release list.
 
 A thread that deletes a Program it runs code in does not wait for itself: `deferDerefIfRunning()` keeps the
 reference, and the thread runs the teardown when it leaves the Program's code (`decThreadCount()`).
@@ -96,9 +156,9 @@ callees) in the compiler thread.  `QoreJIT::enqueueBgCompile()` accepts the work
 IR function is known (`QoreIRFunction::pgm` and `pgm_id`, or the Program of its variant and the ID recorded with it,
 `UserVariantBase::pgm_id`, for IR built by AOT code), still has a reference, and does not wait for its compiles (`qore_program_private::bg_compile_closed`, set by
 `QoreJIT::waitForBgCompileQueue(QoreProgram*)` under the queue lock before the Program's data is deleted).  The
-drain comes before the first of the Program's data is deleted, its constants: in
+drain comes before the first of the Program's data is deleted: in
 `qore_program_private::waitForTerminationAndClear()` once its threads have ended, without `plock` (a compile does not
-take it; the threads that enter the Program meanwhile are waited for again before the constants are cleared), and
+take it; the threads that enter the Program meanwhile are waited for again before any data is deleted), and
 again at the start of `del()`, which then normally finds nothing to wait for.  The lowering reads the Program's data,
 such as its constants and global variables, so they are deleted only after the drain
 (`constant-teardown-bg-compile.qtest` stops a compile at the start of its lowering, deletes the Program, and checks
