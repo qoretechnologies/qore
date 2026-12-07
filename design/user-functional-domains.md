@@ -179,14 +179,16 @@ rest (class domain, builtins) is checked as before.
   source Program, closures and call references in their compiling Program), so that the code of another Program
   reaches the module's Program only with the marker, and the restrictions of that code are refused by #7202 in any
   case.  Tests: `ut_module_trust_relief_uses_decided_domains()` (`run_unit_tests()`; domains applied between the
-  decision and the relief by the DEBUG hook `qore_dbg_after_caller_code_decision`, for both captures, a variant fixed
+  decision and the relief by the DEBUG hook `qore_dbg_after_caller_code_decision`, for both captures (the take and the
+  read of the caller's options), a variant fixed
   by the caller, a call of the function, an iterator method (`AbstractIteratorHelper::getCheckVariant()`) and the
   builtin code serving a member access (`qore_check_builtin_member_code_domain()`), each making exactly one decision
   in the container), `ut_module_trust_relieves_own_code_only()` (`run_unit_tests()`; the
   states, as both captures take them, the options taken before a call enters another Program,
-  and the four checks that take the calling code's Program from the current Program, `runtimeGetCallVariants()`,
-  `checkVariantDomain()`, `qore_check_fixed_call_variant_domains()` and `AbstractIteratorHelper::getCheckVariant()`,
-  with `is_file()`), and in
+  and three of the checks that take the calling code's Program from the current Program, `runtimeGetCallVariants()`,
+  `checkVariantDomain()` and `qore_check_fixed_call_variant_domains()`, with `is_file()`; the fourth,
+  `AbstractIteratorHelper::getCheckVariant()`, is tested with `FileLineIterator::next()` by the decided-domains test),
+  and in
   `declared-domain-relief.qtest` the module code that uses the builtin code of the domain of a class that another
   module owns (a member read, an object created), for a restricted caller, sandboxed or not, with the source and AOT
   modules in every mode, and as a guard the code of a tenant's class that the host imports into the module's

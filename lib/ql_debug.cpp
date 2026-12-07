@@ -7183,8 +7183,11 @@ static void ut_module_trust_relief_uses_decided_domains(UnitTestCounters& c) {
                         const QoreExternalMethodVariant* v = AbstractIteratorHelper::getCheckVariant(&ixsink,
                             "foreach", fli_next);
                         const QoreValue err = ixsink ? ixsink.getExceptionErr() : QoreValue();
+                        const QoreValue desc = ixsink ? ixsink.getExceptionDesc() : QoreValue();
                         UT_ASSERT(c, !v && err.getType() == NT_STRING
-                            && *err.get<const QoreStringNode>() == "INVALID-FUNCTION-ACCESS",
+                            && *err.get<const QoreStringNode>() == "INVALID-FUNCTION-ACCESS"
+                            && desc.getType() == NT_STRING
+                            && strstr(desc.get<const QoreStringNode>()->c_str(), "next"),
                             (std::string("decided domains: the call is refused: ") + what).c_str());
                         ixsink.clear();
                     }
@@ -7194,8 +7197,11 @@ static void ut_module_trust_relief_uses_decided_domains(UnitTestCounters& c) {
                         ExceptionSink mxsink;
                         rc = qore_check_builtin_member_code_domain(QDOM_FILESYSTEM, *fli, "m", &mxsink);
                         const QoreValue err = mxsink ? mxsink.getExceptionErr() : QoreValue();
+                        const QoreValue desc = mxsink ? mxsink.getExceptionDesc() : QoreValue();
                         UT_ASSERT(c, rc && err.getType() == NT_STRING
-                            && *err.get<const QoreStringNode>() == "INVALID-FUNCTION-ACCESS",
+                            && *err.get<const QoreStringNode>() == "INVALID-FUNCTION-ACCESS"
+                            && desc.getType() == NT_STRING
+                            && strstr(desc.get<const QoreStringNode>()->c_str(), "::m'"),
                             (std::string("decided domains: the access is refused: ") + what).c_str());
                         mxsink.clear();
                     }
