@@ -1709,6 +1709,12 @@
     and is kept in a serialized client; it was ignored before
     (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
 
+    @par PostgreSQL Alignment Runs Temporary DDL to Compare Trigger WHEN Conditions
+    When a template trigger and the database trigger both have a \c WHEN condition that does not match textually,
+    @ref SqlUtil::AbstractTable::getAlignSql() "getAlignSql()" on PostgreSQL deparses the template's condition on the
+    server with temporary objects that it rolls back, so it needs \c TEMP privilege and a writable session, and raises
+    \c TRIGGER-WHEN-NORMALIZATION-ERROR without them (see @ref pgsql_triggers).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
     @ref Qore::FtpClient::setSslVerifyCert() "FtpClient::setSslVerifyCert()", the \c ssl_verify_cert option of the
@@ -3725,6 +3731,21 @@
     - fixed @ref Qore::HTTPClient "HTTPClient" URLs and proxy URLs to refuse a port that is not from 1 to 65535: a
       numeric host such as \c "70000" or \c "-1" and an explicit port \c 0 were accepted (see
       @ref httpclient_url_port; <a href="https://github.com/qoretechnologies/qore/issues/8710">issue 8710</a>)
+
+    - a PostgreSQL multi-event trigger with an <tt>UPDATE OF</tt> column list attached the columns to its first event
+      instead of to <tt>UPDATE</tt>, omitted <tt>TRUNCATE</tt> triggers, and failed to quote <tt>UPDATE OF</tt>
+      columns; trigger metadata is now read from <tt>pg_catalog.pg_trigger</tt> (visible to any role; see
+      @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19") (<a href="https://github.com/qoretechnologies/qore/issues/8790">issue 8790</a>)
+
+    - describing a PostgreSQL 13+ partition included the clones of its partitioned parent's row triggers
+      (<tt>pg_trigger.tgparentid &lt;&gt; 0</tt>), causing standalone partition alignment to generate invalid
+      <tt>DROP TRIGGER</tt> statements; conflicting partition templates now raise \c TRIGGER-ERROR (see
+      @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19") (<a href="https://github.com/qoretechnologies/qore/issues/8788">issue 8788</a>)
+
+    - describing PostgreSQL triggers dropped <tt>WHEN</tt> conditions, <tt>REFERENCING</tt> transition tables, and
+      <tt>CONSTRAINT</tt> / <tt>FROM</tt> / deferral attributes, and aligning ordinary-SQL <tt>WHEN</tt> templates
+      re-created triggers on every run (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8824">issue 8824</a>)
 
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
