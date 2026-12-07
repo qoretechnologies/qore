@@ -63,6 +63,7 @@ extern QoreHashNode* ENV;
 
 // Forward declaration to avoid circular includes
 class QoreSandboxManager;
+class ConstantReleaseList;
 
 // Update the process-wide fast path for prelinked AOT calls when a Program gains or loses its debugger.
 DLLLOCAL void qore_aot_debug_program_change(bool attached);
@@ -1083,6 +1084,11 @@ public:
     //! the objects of the Program's own classes that its cleared constants held, deleted while only the thread that
     //! deletes the Program can run code in it (see deleteOwnedConstantObjects(); #6791)
     std::vector<QoreObject*> owned_constant_objects;
+    //! the list that the teardown releases the constants with, while their values are released, else nullptr
+    /** Code compiled ahead of time that resolves a reference to a constant by name then finds its entry there
+        (ConstantReleaseList::findReleased(); qore#8590); set and read only by the thread that deletes the Program
+    */
+    ConstantReleaseList* const_release_list = nullptr;
     QoreNamespace* QoreNS = nullptr;
 
     //! returns true if the library can define \a name in this Program depending on where its code is loaded: the define
@@ -3605,13 +3611,25 @@ public:
         on); with \a idle_only, also if a thread is counted in the Program: the rollback deletes code that such a
         thread could still run, so it is made once the threads of the Program have ended
     */
-    //! collects, with a reference, the objects of the Program's own classes that the values of its cleared constants
-    //! hold, if anything else holds them: they are deleted by deleteOwnedConstantObjects() (#6791)
-    DLLLOCAL void collectOwnedConstantObjects(const QoreListNode& l);
+    //! collects, with a reference, the objects of the Program's own classes that the values of its constants hold,
+    //! which are left intact: they are deleted by deleteOwnedConstantObjects() (#6791, qore#8590)
+    DLLLOCAL void collectOwnedConstantObjects();
 
     //! deletes the objects collected by collectOwnedConstantObjects(): their destructors must run while the Program
     //! can run code, and only the thread that deletes it can (#6791)
     DLLLOCAL void deleteOwnedConstantObjects(ExceptionSink* xsink);
+
+    //! deletes the objects that only the values of the constants hold, before the variables are released (qore#8590)
+    /** The constants are released after the variables, whose destructors can read them, but an object that only they
+        hold is destroyed while the global and static class variables still have their values, as when the constants
+        were released first: its destructor can read and assign them.  The constants keep the deleted objects until
+        they are released.  An object that the destructor of an object deleted before has stored elsewhere (its
+        reference count has risen since it was found) is not deleted: the next call looks at it again.
+
+        @return true if an object was deleted: an object that only a deleted object held besides the constants is
+        found by the next call
+    */
+    DLLLOCAL bool deleteConstantOnlyObjects(ExceptionSink* xsink);
 
     DLLLOCAL void discardPendingParse(ExceptionSink* xsink, bool idle_only);
 

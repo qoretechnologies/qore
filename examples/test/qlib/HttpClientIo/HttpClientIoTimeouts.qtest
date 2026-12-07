@@ -202,7 +202,8 @@ public class HttpClientIoTimeoutsTest inherits QUnit::Test {
     }
 
     testH2StreamTimeout() {
-        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h2"});
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h2",
+            "ssl_verify_mode": SSL_VERIFY_NONE});
         on_exit mgr.closeAll();
         on_exit if (handler.sibling.getCount()) {
             handler.sibling.dec();
@@ -228,6 +229,7 @@ public class HttpClientIoTimeoutsTest inherits QUnit::Test {
         # a request timeout of 0 means no deadline; it used to fail every request at once
         foreach hash<auto> i in (urls.pairIterator()) {
             HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "ssl_verify_mode": SSL_VERIFY_NONE,
                 "protocol": i.key,
                 "request_timeout": 0,
             });
@@ -280,6 +282,7 @@ public class HttpClientIoTimeoutsTest inherits QUnit::Test {
     private hash<auto> stallSteps(string proto, string url) {
         hash<auto> r;
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": proto,
             "request_timeout": 0,
             "io_timeout": IoTimeout,
@@ -299,6 +302,7 @@ public class HttpClientIoTimeoutsTest inherits QUnit::Test {
         r.elapsed = microseconds(clock_get_monotonic_us() - start);
         r.done = record(auto sub () { return mgr.request(url, "GET", "/x").body; });
         HttpClientConnectionManager both(<HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": proto,
             "request_timeout": 300ms,
             "io_timeout": 60s,
@@ -313,6 +317,7 @@ public class HttpClientIoTimeoutsTest inherits QUnit::Test {
         string url = sprintf("http://127.0.0.1:%d", trickle.getPort());
         # the response takes longer than the inactivity timeout, but data keeps arriving
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "h1",
             "request_timeout": 0,
             "io_timeout": TrickleServer::Delay * 4,
@@ -323,6 +328,7 @@ public class HttpClientIoTimeoutsTest inherits QUnit::Test {
         assertEq(TrickleServer::Size, runPoller(new HttpClientRequestPollOperation(mgr, url + "/")).body.size());
         # an overall deadline shorter than the transfer fails it
         HttpClientConnectionManager short(<HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "h1",
             "request_timeout": TrickleServer::Delay * 2,
             "max_request_retries": 0,
@@ -353,6 +359,8 @@ public class HttpClientIoTimeoutsTest inherits QUnit::Test {
         hash<auto> r;
         RestClientIo rest({
             "url": url,
+            # the server's certificate is self-signed; the test is not about its verification (qore#8721)
+            "ssl_verify_cert": False,
             "protocol": proto,
             "data": "text",
             "io_timeout": IoTimeout,
@@ -366,6 +374,7 @@ public class HttpClientIoTimeoutsTest inherits QUnit::Test {
         r.done = record(auto sub () { return rest.restGet("/x").body; });
 
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": proto,
             "request_timeout": 0,
         });

@@ -87,6 +87,7 @@ class SocketIsHttp2RecordedTest inherits QUnit::Test {
         if (client_protos) {
             client.setAlpnProtocols(client_protos);
         }
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
         client.connectSSL("127.0.0.1:" + port, Timeout);
         hash<auto> c = measure(client);
         client_done.dec();

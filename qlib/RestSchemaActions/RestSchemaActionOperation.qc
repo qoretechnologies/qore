@@ -276,6 +276,7 @@ public class RestSchemaActionOperation {
         return request_type;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the action output type, or @ref nothing if the operation returns no body
     /** An output type that was not built at construction is built by the first call, once; a build that fails
         throws and leaves nothing behind, and the next call builds it again.  Concurrent first calls wait for one
@@ -288,6 +289,7 @@ public class RestSchemaActionOperation {
         return getResponseValues().type;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the output type and the response conversions of the action, building them if they are not built yet
     /** A set can be shared between callers with different restrictions, and so can the output type that it keeps:
         what a sandboxed caller builds is private to that caller and is not kept in the operation for the others;

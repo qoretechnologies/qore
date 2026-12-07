@@ -463,12 +463,20 @@ QoreHashNode* QoreClassList::getInfo() {
     return h.release();
 }
 
-void QoreClassList::clearConstants(QoreListNode& l) {
+void QoreClassList::clearConstants(ConstantReleaseList& l) {
     ns_const = true;
     for (auto& i : hm) {
         if (i.second.consts) {
             i.second.consts = false;
             qore_class_private::get(*i.second.cls)->clearConstants(l);
+        }
+    }
+}
+
+void QoreClassList::collectConstantValues(std::vector<QoreValue>& l) const {
+    for (auto& i : hm) {
+        if (i.second.consts) {
+            qore_class_private::get(*i.second.cls)->collectConstantValues(l);
         }
     }
 }

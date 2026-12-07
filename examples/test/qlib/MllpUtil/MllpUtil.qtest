@@ -417,7 +417,8 @@ sub run_listener(string target, Queue q, Queue stop) {
         }
 
         hash<auto> server = startAckServer(True, certs.cert, certs.key);
-        MllpUtil::MllpClient client(sprintf("mllps://127.0.0.1:%d", server.port), False);
+        # the server's certificate is self-signed: the test is not about its verification (qore#8721)
+        MllpUtil::MllpClient client(sprintf("mllps://127.0.0.1:%d", server.port), False, {"ssl_verify_cert": False});
         assertTrue(client.isTls());
         client.connect();
         hash<MllpUtil::MllpAckInfo> ack = client.sendAndReceiveAck(Message, 5s);

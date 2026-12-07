@@ -1071,6 +1071,92 @@ private:
     int wake_fd;
 };
 
+//! Makes the current thread quiescent for the retirement of types while it blocks in a wait made for the program
+/** %Qore frees the class, hashdecl and enum declarations of a deleted Program only once every thread that runs %Qore
+    code has passed a quiescent point after they were retired: a point where it holds nothing that it read from them.
+    The blocking waits of %Qore's builtins (\c Queue::get(), \c Condition::wait(), \c sleep(), socket and file I/O, ...)
+    are such points; a blocking wait of a binary module is one only if it is made with this helper.  A thread that
+    blocks in a module's wait without it holds back the free of every declaration retired after it entered %Qore code
+    for as long as it blocks: a server thread that waits for messages for the life of the process keeps them all.
+
+    Make the helper around the blocking call itself (a \c poll(), a condition wait, a blocking receive), in the thread
+    that waits, and destroy it when the call returns.  Between its construction and its destruction the thread must:
+    - not dereference, discard or release any %Qore value: the last reference to an object runs its destructor, which
+      can run %Qore code;
+    - not check, convert or create a value of a non-builtin type (a class, hashdecl or enum of a Program, or a
+      container type built on one, such as \c list<MyClass>);
+    - make no %Qore call of any kind: no callback, call reference or method evaluation;
+    - raise no exception: an exception is raised in the \c ExceptionSink after the helper's scope (see the example).
+
+    The predicate of a condition wait with a predicate (<tt>cv.wait(lock, pred)</tt>) runs inside the scope, so it must
+    not touch %Qore data either.
+
+    Values that the thread holds by reference stay valid: an object references its class, and a value of a container
+    type references its type.  A \c const QoreTypeInfo*, \c const QoreClass* or \c const TypedHashDecl* that the
+    thread read before the wait and uses after it must be kept by a value that it holds, by a reference to its
+    Program, or by a QoreExternalTypeDeclRefs object.
+
+    The helper:
+    - is made on the stack only (it cannot be allocated with \c new), and is destroyed in the thread that made it;
+    - can be nested, with itself and with %Qore's own waits: an inner helper changes nothing, and the outermost one ends
+      the quiescence;
+    - changes nothing in a thread that %Qore does not know, in a thread outside %Qore code (a registered foreign thread
+      outside an entry) or in a frame that holds a type read at run time that must stay valid across the wait (such
+      as a call with inferred type arguments): the wait is then not a quiescent point, which is safe;
+    - must not span q_register_foreign_thread() or q_deregister_foreign_thread();
+    - frees the retired declarations that it can when it is destroyed, under the same conditions as %Qore's own waits:
+      with the locks that the waiting code holds; the free runs no %Qore or module code and takes only the locks of
+      the type system;
+    - leaves \c errno as the blocking call set it, so that it can be read after the scope.
+
+    Debug builds of %Qore assert that no %Qore code is entered while the thread is in a quiescent wait.
+
+    @par Example:
+    @code{.cpp}
+QoreCancelWakeupHelper cwh(xsink, "waiting for the broker");
+if (*xsink) {
+    return -1;
+}
+int rc;
+{
+    // a quiescent wait: the thread touches no Qore data until it returns
+    QoreQuiescentWaitHelper qwh;
+    rc = my_broker_poll(broker, cwh.fd(), timeout_ms);
+}
+// any exception is raised after the quiescent wait
+if (rc == MY_BROKER_WAKEUP && qore_cancel_wakeup_check(xsink, "waiting for the broker")) {
+    return -1;
+}
+    @endcode
+
+    A module built with this helper needs a %Qore library that has it: modules are loaded with lazy symbol binding, so
+    one built with @ref _QORE_HAS_QUIESCENT_WAIT_HELPER loads into an earlier library with the same module API and
+    fails with a symbol lookup error at its first wait.
+
+    @see _QORE_HAS_QUIESCENT_WAIT_HELPER
+
+    @since %Qore 3.0
+*/
+class QoreQuiescentWaitHelper {
+public:
+    //! Makes the current thread quiescent until the helper is destroyed (see the class description)
+    DLLEXPORT QoreQuiescentWaitHelper() noexcept;
+
+    //! The helper is made on the stack only
+    void* operator new(size_t) = delete;
+    void* operator new[](size_t) = delete;
+
+    //! Ends the quiescence and frees the retired declarations that can be freed
+    DLLEXPORT ~QoreQuiescentWaitHelper() noexcept;
+
+    QoreQuiescentWaitHelper(const QoreQuiescentWaitHelper&) = delete;
+    QoreQuiescentWaitHelper& operator=(const QoreQuiescentWaitHelper&) = delete;
+
+private:
+    //! the state of the wait (internal)
+    void* priv;
+};
+
 //! Defers cancellation and program-interrupt delivery on the current thread
 /** Use this to run a short cleanup critical section — acquire a lock, release ownership, signal
     waiters, unlock — that must complete even though the thread has already been cancelled or its

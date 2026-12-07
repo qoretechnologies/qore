@@ -126,6 +126,7 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         return doRequestImpl(req, validateRequestOptions(request_options));
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the description of the record type, if any
     /** Returns the record type description for any successful response
     */
@@ -162,6 +163,7 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         }
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the description of a successful request message, if any
     private *AbstractDataProviderType getRequestTypeImpl() {
         if (request_type) {
@@ -213,6 +215,7 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         return required ? rv : rv.getOrNothingType();
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the description of a successful response message, if any
     private *AbstractDataProviderType getResponseTypeImpl() {
         if (response_type) {

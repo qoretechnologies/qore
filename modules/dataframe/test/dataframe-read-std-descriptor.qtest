@@ -1,0 +1,115 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - dataframe CSV and Parquet file reading standard descriptor guard
+# test-exec-mode: children - the checks run in child processes that set their own --exec-mode
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../../../examples/test/TestSocketDir.qm
+%requires ../../../examples/test/TestInterpreter.qm
+%requires dataframe
+%requires cppapiuser
+
+%exec-class DataFrameReadStdDescriptorTest
+
+class DataFrameReadStdDescriptorTest inherits QUnit::Test {
+    public {
+        const Modes = ("ast", "ir", "jit", "tiered");
+    }
+
+    constructor() : QUnit::Test("DataFrameReadStdDescriptorTest", "1.0") {
+        addTestCase("DataFrame::readCSV moves descriptor off closed fd 1", \readCsvTest());
+        addTestCase("DataFrame::readParquet moves descriptor off closed fd 1", \readParquetTest());
+        addTestCase("DataFrame::readCSV seekable regular file with closed fd 1", \readCsvSeekableTest());
+        addTestCase("DataFrame read error paths report open errors", \readErrorPathsTest());
+        set_return_value(main());
+    }
+
+    private hash<string, string> runChild(string run_case, string mode, *string env_prefix) {
+        TestSocketDir dir();
+        string out = dir.path + "/result.txt";
+        string args = sprintf("'%s/dataframe-read-std-descriptor-child.q' '%s' %s '%s'",
+            get_script_dir(), out, run_case, dir.path);
+        string cmd = sprintf("%s'%s' -b --exec-mode=%s %s </dev/null >/dev/null 2>&1",
+            env_prefix.val() ? env_prefix + " " : "",
+            TestInterpreter::qore_interpreter(), mode, args);
+        string label = sprintf("%s/%s", run_case, mode);
+        assertEq(0, system(cmd), label + ": child exited cleanly");
+        hash<string, string> rv = {};
+        if (is_file(out)) {
+            foreach string line in (ReadOnlyFile::readTextFile(out).split("\n")) {
+                if (line) {
+                    *list<auto> w = regex_extract(line, "^([^ ]+) (.*)$");
+                    assertTrue(exists w, sprintf("%s: result line format: %y", label, line));
+                    if (w) {
+                        rv{w[0]} = w[1];
+                    }
+                }
+            }
+        }
+        assertGt(0, rv.size(), label + ": child wrote results");
+        assertFalse(rv.hasKey("error"), sprintf("%s: no error: %y", label, rv.error));
+        return rv;
+    }
+
+    readCsvTest() {
+        foreach string mode in (Modes) {
+            hash<string, string> r1 = runChild("read-no-sandbox", mode);
+            assertEq("4000", r1.rows, "read-no-sandbox/" + mode + ": read 4000 rows from FIFO");
+            assertTrue(r1.fd1_during == "closed" || r1.fd1_during == "transient",
+                "read-no-sandbox/" + mode + ": fd 1 does not hold FIFO while readCSV is open (got "
+                + r1.fd1_during + ")");
+            assertEq("closed", r1.stdout_after, "read-no-sandbox/" + mode + ": fd 1 stays closed");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r1.moves_delta.toInt(), "read-no-sandbox/" + mode + ": moved off fd 1");
+            }
+
+            hash<string, string> r2 = runChild("read-sandbox", mode);
+            assertEq("2", r2.rows, "read-sandbox/" + mode + ": read 2 rows");
+            assertEq("null", r2.stdout_after, "read-sandbox/" + mode + ": fd 1 healed to /dev/null");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r2.moves_delta.toInt(), "read-sandbox/" + mode + ": moved off fd 1");
+            }
+        }
+    }
+
+    readParquetTest() {
+        foreach string mode in (Modes) {
+            hash<string, string> r1 = runChild("parquet-read-no-sandbox", mode);
+            assertEq("2", r1.rows, "parquet-read-no-sandbox/" + mode + ": read 2 rows");
+            assertEq("closed", r1.stdout_after, "parquet-read-no-sandbox/" + mode + ": fd 1 stays closed");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r1.moves_delta.toInt(), "parquet-read-no-sandbox/" + mode + ": read moved off fd 1");
+            }
+
+            hash<string, string> r2 = runChild("parquet-read-sandbox", mode);
+            assertEq("2", r2.rows, "parquet-read-sandbox/" + mode + ": read 2 rows");
+            assertEq("null", r2.stdout_after, "parquet-read-sandbox/" + mode + ": fd 1 healed to /dev/null");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r2.moves_delta.toInt(), "parquet-read-sandbox/" + mode + ": moved off fd 1");
+            }
+        }
+    }
+
+    readCsvSeekableTest() {
+        foreach string mode in (Modes) {
+            hash<string, string> r = runChild("read-seekable", mode);
+            assertEq("2", r.rows, "read-seekable/" + mode + ": read 2 rows from regular file");
+            assertEq("closed", r.stdout_after, "read-seekable/" + mode + ": fd 1 stays closed");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r.moves_delta.toInt(), "read-seekable/" + mode + ": moved off fd 1");
+            }
+        }
+    }
+
+    readErrorPathsTest() {
+        hash<string, string> r = runChild("read-error-paths", "ir");
+        assertEq("DATAFRAME-IO-ERROR", r.csv_err, "missing CSV raises DATAFRAME-IO-ERROR");
+        assertEq("DATAFRAME-IO-ERROR", r.parquet_err, "missing Parquet raises DATAFRAME-IO-ERROR");
+    }
+}

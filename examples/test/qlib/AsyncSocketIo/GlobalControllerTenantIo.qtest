@@ -1,0 +1,341 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires AsyncSocketIo
+%requires HttpClientIo
+%requires RestClientIo
+%requires HttpServer
+%requires Logger
+%requires json
+
+%exec-class GlobalControllerTenantIoTest
+
+#! Code under tenant isolation uses the process-wide async I/O controller wrapper (issue #8816)
+/** getGlobalAsyncIoController() gave code that is sandboxed or acts for sandboxed code a new wrapper and transferred
+    it to a caller under tenant isolation; when module code that acts for a tenant (the host code of a
+    SandboxManager::callGoverned() call, as when a data provider is acquired for the tenant) called it, the new wrapper
+    was the tenant's already, and the transfer failed with SANDBOX-ACCESS-ERROR, so that no HTTP or REST client could
+    be created for the tenant.  Every caller now gets the process-wide wrapper, which is shared: the tenant calls the
+    methods that pass operations to the controller on an object that it did not create, but cannot reach the logger
+    of the wrapper or change it
+*/
+class GlobalControllerTenantIoTest inherits QUnit::Test {
+    public {
+        #! the number of times each operation is repeated
+        const Repeat = 4;
+
+        #! a hang guard only, never a timing assertion
+        const HangGuard = 20s;
+
+        #! the error of a restricted caller's setLogger()
+        const SetRefused = "SANDBOX-REGISTRATION-ERROR: code that is restricted or acts for restricted code cannot "
+            "set the logger of the async I/O controller: a process-wide registry or setting is shared by the code of "
+            "every Program in the process";
+
+        #! the code of the tenants
+        const TenantSource = "%modern
+%requires AsyncSocketIo
+%requires HttpClientIo
+%requires RestClientIo
+%requires Logger
+%requires json
+
+string sub try_it(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+
+# gets the wrapper directly and through module code that gets it, each a number of times
+hash<auto> sub get_wrappers(int n) {
+    list<AsyncSocketIoController> wrappers = ();
+    list<string> errors = ();
+    for (int i = 0; i < n; ++i) {
+        string err = try_it(sub () { push wrappers, getGlobalAsyncIoController(); });
+        if (err != \"ok\") {
+            push errors, \"direct: \" + err;
+        }
+        err = try_it(sub () { HttpClientIo::HttpClientConnectionManager m(); });
+        if (err != \"ok\") {
+            push errors, \"connection manager: \" + err;
+        }
+        err = try_it(sub () { RestClientIo::RestClientIo rc({\"url\": \"http://127.0.0.1:1\"}); });
+        if (err != \"ok\") {
+            push errors, \"REST client: \" + err;
+        }
+    }
+    return {
+        \"wrappers\": wrappers,
+        \"errors\": errors,
+        \"owned\": wrappers ? SandboxManager::isObjectOwnedByCaller(wrappers[0]) : NOTHING,
+    };
+}
+
+# sends REST and HTTP requests a number of times, each with a new client, and returns the paths that the server got
+list<string> sub run_io(string url, int n) {
+    list<string> rv = ();
+    for (int i = 0; i < n; ++i) {
+        RestClientIo::RestClientIo rc({\"url\": url});
+        hash<auto> r = rc.restGet(\"rest/\" + i);
+        push rv, r.body.path;
+        HttpClientIo::HttpClientConnectionManager m();
+        hash<auto> h = m.request(url, \"GET\", \"/http/\" + i);
+        push rv, parse_json(h.body).path;
+    }
+    return rv;
+}
+
+# calls the methods of the process-wide wrapper that pass operations to the controller, a number of times
+hash<auto> sub pass_through(int n, timeout guard) {
+    AsyncSocketIoController c = getGlobalAsyncIoController();
+    Queue q();
+    int timers = 0;
+    int tasks = 0;
+    int cancelled = 0;
+    for (int i = 0; i < n; ++i) {
+        c.addTimerDelay(1ms, sub () { q.push(\"timer\"); });
+        if (q.get(guard) == \"timer\") {
+            ++timers;
+        }
+        c.submitTask(sub () { q.push(\"task\"); });
+        if (q.get(guard) == \"task\") {
+            ++tasks;
+        }
+        # a timer that never fires before it is cancelled
+        int id = c.addTimerDelay(1h, sub () { q.push(\"late\"); });
+        if (c.cancelTimer(id)) {
+            ++cancelled;
+        }
+        c.flushCallbacks();
+    }
+    return {
+        \"timers\": timers,
+        \"tasks\": tasks,
+        \"cancelled\": cancelled,
+        \"ready\": c.waitReady(guard),
+        \"processed\": c.waitForProcessing(guard),
+        \"running\": c.running(),
+        \"autostop\": c.getAutostop() == Qore::AsyncIoController::getAutostop(),
+        \"empty\": q.empty(),
+    };
+}
+
+# what the tenant can do with the logger and the members of the process-wide wrapper
+hash<auto> sub logger_access(LoggerInterface host_logger) {
+    AsyncSocketIoController c = getGlobalAsyncIoController();
+    Logger own(\"tenant\");
+    # the logging methods use no logger for the tenant
+    c.info(\"tenant info\");
+    c.log(\"INFO\", \"tenant log\");
+    return {
+        \"is_host_logger\": c.isLogger(host_logger),
+        \"set\": try_it(sub () { c.setLogger(own); }),
+        \"set_none\": try_it(sub () { c.setLogger(); }),
+        # a refused delete clears the variable, not the object
+        \"delete\": try_it(sub () { AsyncSocketIoController d = c; delete d; }).split(\":\")[0],
+        \"serialize\": try_it(sub () { Serializable::serialize(c); }).split(\":\")[0],
+        \"copy_logger\": c.copy().isLogger(host_logger),
+    };
+}
+";
+    }
+
+    private {
+        #! the server that the tenants send their requests to
+        HttpServer server;
+
+        #! the URL of the server
+        string url;
+    }
+
+    constructor() : Test("GlobalControllerTenantIo", "1.0", \ARGV) {
+        addTestCase("a tenant gets the process-wide wrapper directly and through module code", \tenantGetTest());
+        addTestCase("module code that acts for a tenant gets the process-wide wrapper", \governedGetTest());
+        addTestCase("a tenant runs HTTP and REST client I/O repeatedly", \tenantIoTest());
+        addTestCase("module code that acts for a tenant runs REST client I/O repeatedly", \governedIoTest());
+        addTestCase("a tenant calls the methods of the wrapper that pass operations to the controller",
+            \passThroughTest());
+        addTestCase("a tenant cannot reach the logger or the members of the wrapper", \loggerTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("srv", LoggerLevel::getLevelError())});
+        server.setDefaultHandler("echo", new EchoHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        url = sprintf("http://127.0.0.1:%d", port);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    tenantGetTest() {
+        Program p = getTenant("tenant-get");
+        hash<auto> r = p.callFunction("get_wrappers", Repeat);
+        assertEq((), r.errors);
+        assertEq(Repeat, r.wrappers.size());
+        # the process-wide wrapper of restricted callers with each call, which is not the one of trusted code
+        # (qore#8816)
+        AsyncSocketIoController restricted = r.wrappers[0];
+        assertTrue(restricted != getGlobalAsyncIoController(), "not the wrapper of trusted code");
+        foreach AsyncSocketIoController c in (r.wrappers) {
+            assertTrue(c == restricted, "the process-wide wrapper of restricted callers");
+        }
+        assertFalse(r.owned, "the tenant does not own the shared wrapper");
+        assertTrue(SandboxManager::isSharedObject(restricted));
+        assertTrue(SandboxManager::isSharedObject(getGlobalAsyncIoController()));
+    }
+
+    #! the call chain of issue #8816: the host code of a callGoverned() call created the new wrapper for the tenant's
+    #! sandbox, which then owned it, and the transfer to the tenant was refused
+    governedGetTest() {
+        Program p = getTenant("tenant-governed-get");
+        *AsyncSocketIoController restricted;
+        for (int i = 0; i < Repeat; ++i) {
+            AsyncSocketIoController c = SandboxManager::callGoverned(\getGlobalAsyncIoController(), p);
+            # the process-wide wrapper of restricted callers, not the one of trusted code (qore#8816)
+            assertTrue(c != getGlobalAsyncIoController(), "not the wrapper of trusted code: " + i);
+            if (!restricted) {
+                restricted = c;
+            }
+            assertTrue(c == restricted, "the process-wide wrapper of restricted callers: " + i);
+            assertTrue(SandboxManager::isSharedObject(c));
+            string cls = SandboxManager::callGoverned(string sub () {
+                RestClientIo rc({"url": "http://127.0.0.1:1"});
+                return rc.className();
+            }, p);
+            assertEq("RestClientIo", cls);
+            cls = SandboxManager::callGoverned(string sub () {
+                HttpClientConnectionManager m();
+                return m.className();
+            }, p);
+            assertEq("HttpClientConnectionManager", cls);
+        }
+    }
+
+    tenantIoTest() {
+        Program p = getTenant("tenant-io");
+        list<string> expected = ();
+        for (int i = 0; i < Repeat; ++i) {
+            expected += ("/rest/" + i, "/http/" + i);
+        }
+        # twice: a second run gets the same wrapper
+        assertEq(expected, p.callFunction("run_io", url, Repeat));
+        assertEq(expected, p.callFunction("run_io", url, Repeat));
+        # another tenant runs I/O through the same wrapper
+        assertEq(expected, getTenant("tenant-io-b").callFunction("run_io", url, Repeat));
+    }
+
+    governedIoTest() {
+        Program p = getTenant("tenant-governed-io");
+        for (int i = 0; i < Repeat; ++i) {
+            string u = url;
+            string path = SandboxManager::callGoverned(string sub () {
+                RestClientIo rc({"url": u});
+                return rc.restGet("governed/" + i).body.path;
+            }, p);
+            assertEq("/governed/" + i, path);
+        }
+    }
+
+    #! restricted code calls the methods of an object that it did not create, under the owner rules
+    passThroughTest() {
+        Program p = getTenant("tenant-pass");
+        assertEq({
+            "timers": Repeat,
+            "tasks": Repeat,
+            "cancelled": Repeat,
+            "ready": True,
+            "processed": True,
+            "running": True,
+            "autostop": True,
+            "empty": True,
+        }, p.callFunction("pass_through", Repeat, HangGuard));
+    }
+
+    loggerTest() {
+        *LoggerInterface old_logger = Qore::AsyncIoController::getLogger();
+        on_exit Qore::AsyncIoController::setLogger(old_logger);
+        on_exit getGlobalAsyncIoController().setLogger();
+        Logger host_logger("host", LoggerLevel::getLevelInfo());
+        RecordingAppender appender();
+        host_logger.addAppender(appender);
+        getGlobalAsyncIoController().setLogger(host_logger);
+
+        Program p = getTenant("tenant-logger");
+        assertEq({
+            "is_host_logger": False,
+            # the refusal of setLogger() itself, not the shared-object rule (qore#7745)
+            "set": SetRefused,
+            "set_none": SetRefused,
+            "delete": "SHARED-OBJECT-ERROR",
+            "serialize": "SHARED-OBJECT-ERROR",
+            "copy_logger": False,
+        }, p.callFunction("logger_access", host_logger));
+        # the tenant logged nothing through the host's logger, which is still the logger of the wrapper and of the
+        # process-wide controller
+        assertEq((), appender.messages);
+        assertTrue(getGlobalAsyncIoController().isLogger(host_logger));
+        assertEq(host_logger, Qore::AsyncIoController::getLogger());
+        getGlobalAsyncIoController().info("host info");
+        assertEq(("host info",), appender.messages);
+    }
+
+    #! returns a Program under tenant isolation that may connect to the server
+    private Program getTenant(string domain) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(TenantSource, domain);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setIsolationDomain(domain);
+        assertEq(QSEL_TENANT_ISOLATION, sm.getEnforcementLevel());
+        p.setSandboxManager(sm);
+        return p;
+    }
+}
+
+#! returns the path of the request as JSON
+class EchoHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path =~ /^\// ? hdr.path : "/" + hdr.path;
+        return makeResponse(200, make_json({"path": path}), {"Content-Type": "application/json"});
+    }
+}
+
+#! records the messages that a logger of the host logs
+class RecordingAppender inherits LoggerAppenderWithLayout {
+    public {
+        #! the messages, in order
+        list<string> messages = ();
+    }
+
+    private {
+        #! serializes access to the messages
+        Mutex mtx();
+    }
+
+    constructor() : LoggerAppenderWithLayout("record", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != LoggerAppender::EVENT_LOG) {
+            return;
+        }
+        AutoLock al(mtx);
+        push messages, params.toString();
+    }
+}

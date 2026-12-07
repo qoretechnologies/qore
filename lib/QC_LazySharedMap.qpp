@@ -93,6 +93,7 @@ LazySharedMap::copy() {
     xsink->raiseException("LAZYSHAREDMAP-COPY-ERROR", "objects of class LazySharedMap cannot be copied");
 }
 
+// process-wide registry getter (qore#8245)
 //! Returns the value of a key, building it the first time
 /** @param key the key
     @param timeout_ms the most to wait for another thread that builds the value; 0 (the default) or less for no limit

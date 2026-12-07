@@ -640,7 +640,9 @@ public class HttpAsyncRequestTest inherits QUnit::Test {
         }).port;
         string url = "https://127.0.0.1:" + h2_port;
 
-        HttpRequestPollOperation poller(url, "POST", "/route/h2", "h2 body", {"http_version": "2.0"});
+        # the server's certificate is self-signed: the test is not about its verification (qore#8721)
+        HttpRequestPollOperation poller(url, "POST", "/route/h2", "h2 body", {"http_version": "2.0",
+            "ssl_verify_cert": False});
         hash<auto> result = drivePoll(poller);
         assertEq(200, result.code);
         assertEq("h2", result.protocol);
@@ -651,6 +653,7 @@ public class HttpAsyncRequestTest inherits QUnit::Test {
         # an HTTP/2 ping through the connection
         HttpConnection conn("test-h2-ping", "test", url, {}, {
             "http_version": "2.0",
+            "ssl_verify_cert": False,
             "ping_method": "GET",
             "ping_path": "/route/status/200",
         });
@@ -660,13 +663,14 @@ public class HttpAsyncRequestTest inherits QUnit::Test {
 
         conn = new HttpConnection("test-h2-ping-err", "test", url, {}, {
             "http_version": "2.0",
+            "ssl_verify_cert": False,
             "ping_method": "GET",
             "ping_path": "/route/status/500",
         });
         assertThrows("HTTP-PING-ERROR", "HTTP code 500", \drivePoll(), conn.startPollConnect(logger));
 
         # automatic protocol selection establishes an HTTP/2 or HTTP/3 connection with a server that supports it
-        HttpConnectPollOperation connect(url, {"http_version": "auto"});
+        HttpConnectPollOperation connect(url, {"http_version": "auto", "ssl_verify_cert": False});
         string protocol = drivePoll(connect).protocol;
         assertTrue(protocol == "h2" || protocol == "h3", sprintf("protocol: %y", protocol));
     }

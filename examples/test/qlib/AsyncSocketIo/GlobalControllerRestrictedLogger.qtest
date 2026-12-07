@@ -1,0 +1,254 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires AsyncSocketIo
+%requires Logger
+
+%exec-class GlobalControllerRestrictedLoggerTest
+
+#! Restricted callers get a process-wide wrapper that never has a logger (issue #8816)
+/** getGlobalAsyncIoController() gave every caller the wrapper whose private logger member holds the logger that
+    trusted code set.  The shared-object rules refuse only writes, and under QSEL_CODE_SAFETY the owner rules do not
+    apply, so restricted code read the host's logger through a subclass (a member read, a dynamic member read and a
+    slice), logged into it and turned it off.  Restricted callers now get a second shared wrapper, created when the
+    module is initialized, which never has a logger: such code reads no logger from it at code safety, is refused the
+    read under tenant isolation, and can set or replace the logger of neither wrapper; trusted code cannot give the
+    wrapper of restricted callers a logger either.
+*/
+class GlobalControllerRestrictedLoggerTest inherits QUnit::Test {
+    public {
+        #! the code of the restricted Programs
+        const ProgramSource = "%modern
+%requires AsyncSocketIo
+%requires Logger
+
+# reads and writes the private logger member of any wrapper, as a subclass may
+class Sub inherits AsyncSocketIoController {
+    static auto readMember(AsyncSocketIoController c) {
+        return c.logger;
+    }
+
+    static auto readDynamic(AsyncSocketIoController c) {
+        return c.(\"logger\");
+    }
+
+    static auto readSlice(AsyncSocketIoController c) {
+        hash<auto> h = c{(\"logger\",)};
+        return h.logger;
+    }
+
+    static writeMember(AsyncSocketIoController c, *LoggerInterface l) {
+        c.logger = l;
+    }
+}
+
+# returns \"ok\" or the error code and description
+string sub try_it(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+
+# returns what a read gives: nothing, the class of a logger (which is then used as an attacker would), or the error
+string sub read_with(code read, AsyncSocketIoController c) {
+    auto l;
+    string err = try_it(sub () { l = read(c); });
+    if (err != \"ok\") {
+        return err.split(\":\")[0];
+    }
+    if (!exists l) {
+        return \"nothing\";
+    }
+    # what restricted code did with the host's logger
+    try_it(sub () { l.error(\"INJECTED BY RESTRICTED CODE\"); });
+    try_it(sub () { cast<Logger>(l).setLevel(\"OFF\"); });
+    return \"logger: \" + l.className();
+}
+
+# the wrapper that the caller's code gets
+AsyncSocketIoController sub get_wrapper() {
+    return getGlobalAsyncIoController();
+}
+
+# reads the logger member of the wrapper that the caller gets, or of the one given
+hash<auto> sub read_logger(*AsyncSocketIoController c) {
+    if (!c) {
+        c = getGlobalAsyncIoController();
+    }
+    return {
+        \"member\": read_with(\\Sub::readMember(), c),
+        \"dynamic\": read_with(\\Sub::readDynamic(), c),
+        \"slice\": read_with(\\Sub::readSlice(), c),
+    };
+}
+
+# tries to set and replace the logger of the wrapper that the caller gets, or of the one given
+hash<auto> sub set_logger(*AsyncSocketIoController c) {
+    if (!c) {
+        c = getGlobalAsyncIoController();
+    }
+    Logger own(\"restricted\");
+    return {
+        \"set\": try_it(sub () { c.setLogger(own); }),
+        \"clear\": try_it(sub () { c.setLogger(); }),
+        \"member\": try_it(sub () { Sub::writeMember(c, own); }).split(\":\")[0],
+        \"member_clear\": try_it(sub () { Sub::writeMember(c); }).split(\":\")[0],
+    };
+}
+";
+
+        #! the error of a restricted caller's setLogger()
+        const SetRefused = "SANDBOX-REGISTRATION-ERROR: code that is restricted or acts for restricted code cannot "
+            "set the logger of the async I/O controller: a process-wide registry or setting is shared by the code of "
+            "every Program in the process";
+    }
+
+    private {
+        #! the logger that trusted code sets on its wrapper
+        Logger host_logger("host", LoggerLevel::getLevelInfo());
+
+        #! the messages logged through the host's logger
+        RecordingAppender appender();
+
+        #! the logger of the native controller before the test
+        *LoggerInterface old_logger;
+    }
+
+    constructor() : Test("GlobalControllerRestrictedLogger", "1.0", \ARGV) {
+        addTestCase("restricted code at code safety reads no logger from its wrapper", \codeSafetyReadTest());
+        addTestCase("a tenant is refused the logger member of its wrapper", \tenantReadTest());
+        addTestCase("restricted code sets the logger of neither wrapper", \setTest());
+        addTestCase("trusted code cannot give the wrapper of restricted callers a logger", \trustedSetTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        old_logger = Qore::AsyncIoController::getLogger();
+        host_logger.addAppender(appender);
+        getGlobalAsyncIoController().setLogger(host_logger);
+    }
+
+    globalTearDown() {
+        getGlobalAsyncIoController().setLogger();
+        Qore::AsyncIoController::setLogger(old_logger);
+    }
+
+    codeSafetyReadTest() {
+        Program p = getProgram(QSEL_CODE_SAFETY);
+        # the owner rules do not apply at code safety, so the reads are not refused, but there is nothing to read
+        assertEq({"member": "nothing", "dynamic": "nothing", "slice": "nothing"}, p.callFunction("read_logger"));
+        assertHostLoggerIntact();
+    }
+
+    tenantReadTest() {
+        Program p = getProgram(QSEL_TENANT_ISOLATION, "tenant-read");
+        # the slice operator refuses the private member as an access from outside the class
+        hash<auto> refused = {
+            "member": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "dynamic": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "slice": "PRIVATE-MEMBER",
+        };
+        assertEq(refused, p.callFunction("read_logger"));
+        # also the wrapper of trusted code, if a tenant gets it
+        assertEq(refused, p.callFunction("read_logger", getGlobalAsyncIoController()));
+        assertHostLoggerIntact();
+    }
+
+    setTest() {
+        hash<auto> refused = {
+            "set": SetRefused,
+            "clear": SetRefused,
+            "member": "SHARED-OBJECT-ERROR",
+            "member_clear": "SHARED-OBJECT-ERROR",
+        };
+        foreach hash<auto> i in ({"level": QSEL_CODE_SAFETY}, {"level": QSEL_TENANT_ISOLATION, "domain": "tenant-set"}) {
+            Program p = getProgram(i.level, i.domain);
+            string label = sprintf("level %d", i.level);
+            # the wrapper that the caller gets and the wrapper of trusted code, which the host gives it
+            assertEq(refused, p.callFunction("set_logger"), label + ": own wrapper");
+            assertEq(refused, p.callFunction("set_logger", getGlobalAsyncIoController()), label + ": host wrapper");
+            assertEq({"member": "nothing", "dynamic": "nothing", "slice": "nothing"},
+                readAsTrusted(p.callFunction("get_wrapper")), label + ": the wrapper of restricted callers");
+        }
+        assertHostLoggerIntact();
+    }
+
+    trustedSetTest() {
+        AsyncSocketIoController restricted = getProgram(QSEL_CODE_SAFETY).callFunction("get_wrapper");
+        assertTrue(restricted != getGlobalAsyncIoController(), "a wrapper of its own for restricted callers");
+        assertTrue(SandboxManager::isSharedObject(restricted));
+        Logger other("other");
+        foreach *LoggerInterface l in (other, host_logger, NOTHING) {
+            assertThrows("ASYNC-CONTROLLER-LOGGER-ERROR", "the process-wide async I/O controller wrapper of "
+                "restricted callers cannot have a logger", \restricted.setLogger(), l);
+        }
+        # nothing changed: the wrapper has no logger, and the native controller keeps the host's
+        assertEq({"member": "nothing", "dynamic": "nothing", "slice": "nothing"}, readAsTrusted(restricted));
+        assertFalse(restricted.isLogger(host_logger));
+        assertHostLoggerIntact();
+    }
+
+    #! reads the logger member of a wrapper with trusted code, which may read every member
+    private hash<auto> readAsTrusted(AsyncSocketIoController c) {
+        Program trusted(PO_NEW_STYLE);
+        trusted.parse(ProgramSource, "trusted");
+        return trusted.callFunction("read_logger", c);
+    }
+
+    #! the host's logger is still set and unchanged, and nothing was logged through it
+    private assertHostLoggerIntact() {
+        assertEq("INFO", host_logger.getLevel().getStr());
+        assertEq((), appender.messages);
+        assertTrue(getGlobalAsyncIoController().isLogger(host_logger));
+        assertEq(host_logger, Qore::AsyncIoController::getLogger());
+    }
+
+    #! returns a Program that a restricted sandbox governs
+    private Program getProgram(int level, *string domain) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(ProgramSource, domain ?? "restricted");
+        SandboxManager sm();
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        sm.setEnforcementLevel(level);
+        assertEq(level, sm.getEnforcementLevel());
+        p.setSandboxManager(sm);
+        return p;
+    }
+}
+
+#! records the messages that the host's logger logs
+class RecordingAppender inherits LoggerAppenderWithLayout {
+    public {
+        #! the messages, in order
+        list<string> messages = ();
+    }
+
+    private {
+        #! serializes access to the messages
+        Mutex mtx();
+    }
+
+    constructor() : LoggerAppenderWithLayout("record", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != LoggerAppender::EVENT_LOG) {
+            return;
+        }
+        AutoLock al(mtx);
+        push messages, params.toString();
+    }
+}

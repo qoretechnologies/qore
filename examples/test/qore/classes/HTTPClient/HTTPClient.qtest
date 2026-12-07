@@ -1029,6 +1029,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
 
                 HTTPClient hc({
                     "url": "https://localhost:" + port,
+                    "ssl_verify_cert": False,
                 });
 
                 # startPollConnect() must never raise the connect error synchronously, even when the
@@ -1114,6 +1115,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             # Use HTTP/1.1 for poll operations - HTTP/2 poll is not supported
             HTTPClient hc({
                 "url": "https://localhost:" + serv.getPort(),
+                "ssl_verify_cert": False,
                 "http_version": "1.1",
             });
 
@@ -1193,6 +1195,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             # Create client without http_version constraint to allow HTTP/3 upgrade
             HTTPClient hc({
                 "url": "https://localhost:" + serv.getPort(),
+                "ssl_verify_cert": False,
             });
 
             # Make a synchronous request first to trigger Alt-Svc upgrade
@@ -1836,6 +1839,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         # Use HTTP/1.1 - chunked transfer-encoding is an HTTP/1.1 concept
         HTTPClient hc({
             "url": "https://localhost:" + serv.getPort(),
+            "ssl_verify_cert": False,
             "http_version": "1.1",
         });
         hash<auto> hdr = {
@@ -1857,6 +1861,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         # Use HTTP/1.1 - streaming callbacks not supported with HTTP/2
         HTTPClient hc({
             "url": "https://localhost:" + serv.getPort(),
+            "ssl_verify_cert": False,
             "http_version": "1.1",
         });
         hash<auto> hdr = {
@@ -1886,6 +1891,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
 
             HTTPClient hc({
                 "url": "https://localhost:" + port,
+                "ssl_verify_cert": False,
                 "ssl_cert_path": cert.getPath(),
                 "ssl_key_path": cert.getPath(),
             });
@@ -1906,6 +1912,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
 
             HTTPClient hc({
                 "url": "https://localhost:" + port,
+                "ssl_verify_cert": False,
                 "ssl_cert_path": cert.getPath(),
                 "ssl_key_path": cert.getPath(),
             });
@@ -1934,6 +1941,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
 
             HTTPClient hc({
                 "url": "https://localhost:" + serv.getPort(),
+                "ssl_verify_cert": False,
                 "ssl_cert_path": cert.getPath(),
                 "ssl_key_path": cert.getPath(),
             });

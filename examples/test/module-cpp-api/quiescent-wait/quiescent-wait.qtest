@@ -1,0 +1,395 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+# the "quiescentwaitprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt
+# and is not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires quiescentwaitprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class QuiescentWaitTest
+
+#! a class with a destructor, released by the probe in a quiescent wait (a misuse)
+class WithDestructor {
+    destructor() {
+        # Qore code that runs in the quiescent wait
+        string s = "destroyed";
+        delete s;
+    }
+}
+
+#! The public QoreQuiescentWaitHelper (qore#8758, design/derived-type-retirement.md)
+/** A binary module's blocking wait made with the helper is a quiescent point of the retirement of types, as the
+    waits of Qore's builtins are: a thread blocked in it does not hold back the free of the declarations of deleted
+    Programs.  A module's wait made without it holds them back for as long as it blocks (qorus#1548: server threads
+    that receive messages for the life of the process kept every declaration retired after startup).
+*/
+class QuiescentWaitTest inherits QUnit::Test {
+    public {
+        const Opts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION;
+
+        const Src = "class Foo {} hashdecl HD { int a = 1; } enum E { A = 1 }
+list<auto> sub mk() { list<Foo> a = (); list<hash<HD>> b = (); list<E> c = (); return (a, b, c); }";
+
+        #! the timeout of a wait for a thread to enter a wait; reached only if the test fails
+        const WaitTimeout = 120000;
+
+        #! the rounds of the loop of loopWaits()
+        const Rounds = 3;
+    }
+
+    constructor() : QUnit::Test("QuiescentWaitTest", "1.0", \ARGV) {
+        addTestCase("a module wait with the helper does not hold back the free", \quiescentWait());
+        addTestCase("a module wait without the helper holds back the free", \nonQuiescentWait());
+        addTestCase("nested helpers", \nestedWaits());
+        addTestCase("the helper frees what it can when it is destroyed", \destructorFrees());
+        addTestCase("a C++ exception through the helper ends the quiescence", \exceptionThrough());
+        addTestCase("a helper in each round of a loop", \loopWaits());
+        addTestCase("cancellation of a thread in a quiescent wait", \cancelledWait());
+        addTestCase("errno is kept across the free", \errnoKept());
+        addTestCase("a registered foreign thread outside an entry", \foreignThread());
+        addTestCase("Qore code run in a quiescent wait is a misuse", \misuse());
+        set_return_value(main());
+    }
+
+    quiescentWait() {
+        checkDebug();
+        QuiescentWaitProbe::reset();
+        # no Qore code runs in the module's quiescent wait
+        call_function("dbg_quiescent_wait_misuse", True);
+        int tid = background QuiescentWaitProbe::wait(True, False);
+        bool released;
+        on_exit {
+            if (!released) {
+                QuiescentWaitProbe::release();
+            }
+            thread_join(tid);
+        }
+        assertTrue(call_function("dbg_type_wait_entered", tid, 1, WaitTimeout));
+
+        int freed_before = info()."freed declarations";
+        list<auto> kept = retire();
+        assertFalse(exists blockers(){tid}, "a thread in the module's quiescent wait is no blocker");
+        assertGe(3, free(), "the thread in the module's quiescent wait does not hold back the free");
+        assertGe(freed_before + 3, info()."freed declarations");
+        assertEq(0, info()."pending declarations");
+        remove kept;
+
+        QuiescentWaitProbe::release();
+        released = True;
+        thread_join(tid);
+        assertEq(0, call_function("dbg_quiescent_wait_misuse", False));
+        assertEq(0, call_function("dbg_quiescent_wait_depth"));
+    }
+
+    nonQuiescentWait() {
+        checkDebug();
+        QuiescentWaitProbe::reset();
+        int tid = background QuiescentWaitProbe::wait(False, False);
+        bool released;
+        on_exit {
+            if (!released) {
+                QuiescentWaitProbe::release();
+            }
+            thread_join(tid);
+        }
+        # blocks until the thread is in the module's wait
+        QuiescentWaitProbe::waitBlocked(1);
+
+        list<auto> kept = retire();
+        assertEq(0, free(), "a thread in a module's wait without the helper holds back the free");
+        assertTrue(exists blockers(){tid}, "the thread in the module's wait is a blocker");
+        assertGt(0, info()."pending declarations");
+
+        # the thread leaves the wait and Qore code: the declarations can be freed then
+        QuiescentWaitProbe::release();
+        released = True;
+        thread_join(tid);
+        free();
+        assertEq(0, info()."pending declarations");
+        remove kept;
+    }
+
+    nestedWaits() {
+        checkDebug();
+        QuiescentWaitProbe::reset();
+        int tid = background QuiescentWaitProbe::wait(True, True);
+        int releases;
+        on_exit {
+            while (releases < 2) {
+                QuiescentWaitProbe::release();
+                ++releases;
+            }
+            thread_join(tid);
+        }
+        # the outer and the inner helper
+        assertTrue(call_function("dbg_type_wait_entered", tid, 2, WaitTimeout));
+        list<auto> kept = retire();
+        assertFalse(exists blockers(){tid}, "a thread in nested helpers is no blocker");
+        assertGe(3, free());
+        assertEq(0, info()."pending declarations");
+
+        # the inner helper ends; the thread waits again in the outer one, and stays quiescent
+        QuiescentWaitProbe::release();
+        ++releases;
+        QuiescentWaitProbe::waitBlocked(2);
+        kept += retire();
+        assertFalse(exists blockers(){tid}, "the thread stays quiescent in the outer helper");
+        assertGe(3, free());
+        assertEq(0, info()."pending declarations");
+        # the inner helper entered no second quiescence: two entries in all
+        assertEq(2, call_function("dbg_type_wait_entries", tid));
+        remove kept;
+
+        QuiescentWaitProbe::release();
+        ++releases;
+        thread_join(tid);
+    }
+
+    destructorFrees() {
+        checkDebug();
+        QuiescentWaitProbe::reset();
+        Queue result();
+        Queue hold_gate();
+        # the thread pushes the bookkeeping as soon as its wait (and the free made by the helper's destructor) is done
+        int tid = background sub () {
+            QuiescentWaitProbe::wait(True, False);
+            result.push(info());
+        }();
+        int main_tid = gettid();
+        int releaser;
+        bool released;
+        on_exit {
+            if (!released) {
+                QuiescentWaitProbe::release();
+            }
+            hold_gate.push(1);
+            thread_join(tid);
+            if (releaser) {
+                thread_join(releaser);
+            }
+        }
+        assertTrue(call_function("dbg_type_wait_entered", tid, 1, WaitTimeout));
+        call_function("dbg_wait_bg_compile_idle");
+
+        int freed_before = info()."freed declarations";
+        list<auto> kept = retire();
+        int main_entries = call_function("dbg_type_wait_entries", main_tid);
+        # the release is made once this thread is quiescent in result.get(); the releasing thread then waits until the
+        # end of the test, so that no other thread's exit or wait frees the declarations before the probe's helper
+        releaser = background sub () {
+            call_function("dbg_type_wait_entered", main_tid, main_entries + 1, WaitTimeout);
+            QuiescentWaitProbe::release();
+            hold_gate.get();
+        }();
+        released = True;
+        hash<auto> after = result.get();
+        assertEq(0, after."pending declarations", "the helper's destructor freed the declarations: "
+            + sprintf("%y", after));
+        assertGe(freed_before + 3, after."freed declarations");
+        remove kept;
+    }
+
+    exceptionThrough() {
+        checkDebug();
+        Queue started();
+        Mutex m();
+        m.lock();
+        bool locked = True;
+        # the thread throws a C++ exception through a helper, then runs Qore code: it waits for the mutex, which is
+        # not a quiescent wait
+        int tid = background sub () {
+            started.push(QuiescentWaitProbe::throwThrough());
+            m.lock();
+            m.unlock();
+        }();
+        on_exit {
+            if (locked) {
+                m.unlock();
+            }
+            thread_join(tid);
+        }
+        assertTrue(started.get());
+
+        list<auto> kept = retire();
+        assertEq(0, free(), "the thread publishes its epoch again after the exception");
+        assertTrue(exists blockers(){tid}, "the thread is a blocker after the exception");
+
+        m.unlock();
+        locked = False;
+        thread_join(tid);
+        free();
+        assertEq(0, info()."pending declarations");
+        remove kept;
+    }
+
+    loopWaits() {
+        checkDebug();
+        QuiescentWaitProbe::reset();
+        int tid = background QuiescentWaitProbe::waitLoop(Rounds, True);
+        int releases;
+        on_exit {
+            while (releases < Rounds) {
+                QuiescentWaitProbe::release();
+                ++releases;
+            }
+            thread_join(tid);
+        }
+        for (int i = 1; i <= Rounds; ++i) {
+            QuiescentWaitProbe::waitBlocked(i);
+            assertTrue(call_function("dbg_type_wait_entered", tid, i, WaitTimeout));
+            list<auto> kept = retire();
+            assertFalse(exists blockers(){tid}, sprintf("round %d: the thread in the loop's helper is no blocker", i));
+            assertGe(3, free(), sprintf("round %d", i));
+            assertEq(0, info()."pending declarations");
+            remove kept;
+            # one entry in each round
+            assertEq(i, call_function("dbg_type_wait_entries", tid));
+            QuiescentWaitProbe::release();
+            ++releases;
+        }
+        thread_join(tid);
+    }
+
+    cancelledWait() {
+        checkDebug();
+        Queue result();
+        Mutex m();
+        m.lock();
+        bool locked = True;
+        int tid = background sub () {
+            try {
+                QuiescentWaitProbe::waitCancellable();
+                result.push("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                result.push(ex.err);
+            }
+            # Qore code: the mutex wait is not quiescent
+            m.lock();
+            m.unlock();
+        }();
+        bool cancelled;
+        on_exit {
+            # a failed assertion before the cancellation leaves the thread in its wait: it is cancelled here, else the
+            # join would wait for it forever
+            if (!cancelled) {
+                cancel_thread(tid);
+            }
+            if (locked) {
+                m.unlock();
+            }
+            thread_join(tid);
+        }
+        assertTrue(call_function("dbg_type_wait_entered", tid, 1, WaitTimeout));
+        list<auto> kept = retire();
+        assertFalse(exists blockers(){tid}, "a thread in the cancellable quiescent wait is no blocker");
+        assertGe(3, free());
+        remove kept;
+
+        cancelled = True;
+        assertTrue(cancel_thread(tid));
+        assertEq("THREAD-CANCELLED", result.get());
+        kept = retire();
+        assertEq(0, free(), "the cancelled thread publishes its epoch again");
+        assertTrue(exists blockers(){tid});
+
+        m.unlock();
+        locked = False;
+        thread_join(tid);
+        free();
+        assertEq(0, info()."pending declarations");
+        remove kept;
+    }
+
+    errnoKept() {
+        checkDebug();
+        call_function("dbg_wait_bg_compile_idle");
+        list<auto> kept = retire();
+        int pending = info()."pending declarations";
+        assertGe(3, pending);
+        # this thread's helper clears its epoch and publishes it again; its destructor frees the declarations, which
+        # sets errno here, as a failing system call in the free would
+        assertEq(0, call_function("dbg_type_retirement_clobber_errno", True));
+        on_exit call_function("dbg_type_retirement_clobber_errno", False);
+        assertTrue(QuiescentWaitProbe::errnoKept(), "errno is kept across the free in the helper's destructor");
+        assertGt(info()."pending declarations", pending, "the helper's destructor freed declarations");
+        remove kept;
+    }
+
+    foreignThread() {
+        checkDebug();
+        call_function("dbg_quiescent_wait_misuse", True);
+        assertTrue(QuiescentWaitProbe::foreignThread());
+        assertEq(0, call_function("dbg_quiescent_wait_misuse", False));
+        assertEq(0, call_function("dbg_quiescent_wait_depth"));
+    }
+
+    misuse() {
+        checkDebug();
+        # counted instead of asserted while armed
+        call_function("dbg_quiescent_wait_misuse", True);
+        on_exit call_function("dbg_quiescent_wait_misuse", False);
+
+        # a closure called in the helper's scope
+        assertEq(2, QuiescentWaitProbe::callUnder(int sub () { return 2; }));
+        assertGe(1, call_function("dbg_quiescent_wait_misuse", False), "a closure called in a quiescent wait");
+
+        # a call reference to a user function and to a builtin function
+        call_function("dbg_quiescent_wait_misuse", True);
+        assertEq(3, QuiescentWaitProbe::callUnder(\QuiescentWaitTest::three()));
+        assertGe(1, call_function("dbg_quiescent_wait_misuse", False), "a call reference called in a quiescent wait");
+
+        call_function("dbg_quiescent_wait_misuse", True);
+        assertEq(gettid(), QuiescentWaitProbe::callUnder(\gettid()));
+        assertGe(1, call_function("dbg_quiescent_wait_misuse", False),
+            "a call reference to a builtin function called in a quiescent wait");
+
+        # the last reference to an object with a destructor released in the helper's scope
+        call_function("dbg_quiescent_wait_misuse", True);
+        QuiescentWaitProbe::hold(new WithDestructor());
+        QuiescentWaitProbe::releaseUnder();
+        assertGe(1, call_function("dbg_quiescent_wait_misuse", False), "a destructor run in a quiescent wait");
+
+        assertEq(0, call_function("dbg_quiescent_wait_depth"));
+    }
+
+    static int three() {
+        return 3;
+    }
+
+    #! retires the declarations of a deleted Program that derived types held by values name; the values are returned
+    #! and made immortal, so that the declarations are retired, not freed (see type-retirement-free.qtest)
+    static list<auto> retire() {
+        Program p(Opts);
+        p.parse(Src, "retired");
+        list<auto> rv = p.callFunction("mk");
+        map call_function("dbg_make_type_immortal", $1), rv;
+        delete p;
+        return rv;
+    }
+
+    #! frees what can be freed with this thread quiescent; the background JIT compiles are done first
+    static int free() {
+        call_function("dbg_wait_bg_compile_idle");
+        return call_function("dbg_type_retirement_free");
+    }
+
+    static hash<auto> info() {
+        return call_function("dbg_type_retirement_info");
+    }
+
+    #! the threads that hold back the retired declarations, by TID
+    static hash<auto> blockers() {
+        return map {$1.tid.toString(): $1.epoch}, call_function("dbg_type_retirement_blockers");
+    }
+
+    checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug functions require a debug build");
+        }
+    }
+}

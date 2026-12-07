@@ -217,6 +217,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         }
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns a type from its epheremal ID
     /** @param id the epheremal type ID for the type
 
@@ -231,6 +232,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         }
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns a type from its epheremal ID
     /** @param id the epheremal type ID for the type
 
@@ -242,6 +244,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         return tmap{id};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns a type from its epheremal ID; throws an exception if the ID is unknown
     /** @param id the epheremal type ID for the type
 
@@ -259,6 +262,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         return rv;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns a type from its epheremal ID; throws an exception if the ID is unknown
     /** @param id the epheremal type ID for the type
 
@@ -276,6 +280,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         return rv;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns a type from its path
     /** @param path the full path for the type
 
@@ -293,6 +298,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         }
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns a type from its path
     /** @param path the full path for the type
 
@@ -307,6 +313,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         return trmap{path};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns a type from its path; throws an exception if the path is unknown
     /** @param path the full path for the type
 
@@ -324,6 +331,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         return rv;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns a type from its path; throws an exception if the path is unknown
     /** @param path the full path for the type
 
@@ -351,6 +359,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         return !size;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the root type entry
     DataProviderTypeEntry getRoot() {
         return root;
@@ -370,6 +379,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         root.clear();
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns a list of information for all registered data provider type entries
     /** @return a list of information for all registered data provider type entries
 
@@ -428,6 +438,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         root.lockAll();
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the given data provider type or @ref nothing if not present
     /** @param path a \c "/" separated path for the type; trailing path elements can be a path into fields
 
@@ -440,6 +451,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         return getTypeImpl(path, False);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the given data provider type or throws an exception if not present
     /** @param path a \c "/" separated path for the type; trailing path elements can be a path into fields
 
@@ -454,6 +466,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         return getTypeImpl(path, True);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the given data provider type or @ref nothing if not present
     /** @param path a \c "/" separated path for the type; trailing path elements can be a path into fields
         @param rec_children_only if @ref True, then only children with fields are returned
@@ -467,6 +480,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         return getTypeInfoImpl(path, False, rec_children_only);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the given data provider type or throws an exception if not present
     /** @param path a \c "/" separated path for the type; trailing path elements can be a path into fields
         @param rec_children_only if @ref True, then only children with fields are returned
@@ -482,6 +496,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         return getTypeInfoImpl(path, True, rec_children_only);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the given data provider type and either throws an exception if not present or returns @ref NOTHING
     /** @param path a \c "/" separated path for the type
         @param throw_exception if @ref True then an exception is thrown if the path cannot be resolved, otherwise
@@ -601,6 +616,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         return True;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns information for the given data provider type and either throws an exception if not present or returns @ref NOTHING
     /** @param path a \c "/" separated path for the type
         @param throw_exception if @ref True then an exception is thrown if the path cannot be resolved, otherwise

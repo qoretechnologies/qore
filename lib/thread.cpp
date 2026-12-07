@@ -45,6 +45,13 @@
 #include <sys/syscall.h>
 #include <sys/mman.h>
 #include <unistd.h>
+// open() of the name of another thread (q_get_linux_thread_name())
+#include <fcntl.h>
+#ifdef DEBUG
+// the child of the dbg_thread_name_query_child() test hook
+#include <spawn.h>
+#include <sys/wait.h>
+#endif
 #endif
 
 #include "qore/intern/ThreadResourceList.h"
@@ -1732,6 +1739,9 @@ public:
     //! the number of builtin waits that the thread has entered (QoreTypeQuiescentWaitHelper), for the debug hook
     //! dbg_type_wait_entered(); guarded by qore_type_wait_entry_lock, counted in debug builds only
     int64 type_wait_entries = 0;
+    //! the number of quiescent waits that the thread is in (QoreTypeQuiescentWaitHelper, QoreQuiescentWaitHelper),
+    //! whether or not they made it quiescent; the thread runs no Qore code while it is not 0 (qore#8758)
+    unsigned quiescent_wait_depth = 0;
 
     // issue #3024: program context for calls prior to a call
     QoreProgram* call_program_context = nullptr;
@@ -3280,32 +3290,110 @@ int64 qore_type_dbg_wait_entries(int tid) {
 }
 #endif
 
-QoreTypeQuiescentWaitHelper::QoreTypeQuiescentWaitHelper() {
+//! the low bit of the state of a quiescent wait: the wait cleared the thread's epoch (see qore_quiescent_wait_enter())
+static constexpr uintptr_t QORE_QUIESCENT_WAIT_CLEARED = 1;
+static_assert(alignof(ThreadData) > 1, "the state of a quiescent wait tags its ThreadData pointer");
+
+void* qore_quiescent_wait_enter() noexcept {
     ThreadData* td = thread_data.get();
-    // a thread outside Qore code is quiescent already; one in a frame that holds a type read through a derived type
-    // is not quiescent while it waits
-    if (td && !td->type_unsafe_frames && td->type_epoch.load(std::memory_order_relaxed)) {
+    if (!td) {
+        // a thread that Qore does not know runs no Qore code: it is quiescent already
+        return nullptr;
+    }
+    // counted whether or not the wait clears the epoch, so that a misuse is found where it is harmless too
+    ++td->quiescent_wait_depth;
+    uintptr_t state = reinterpret_cast<uintptr_t>(td);
+    // a thread outside Qore code (or in an outer quiescent wait) is quiescent already; one in a frame that holds a
+    // type read through a derived type is not quiescent while it waits
+    if (!td->type_unsafe_frames && td->type_epoch.load(std::memory_order_relaxed)) {
         // every type the thread read before the wait is read before this store
         td->type_epoch.store(0, std::memory_order_seq_cst);
-        slot = &td->type_epoch;
+        state |= QORE_QUIESCENT_WAIT_CLEARED;
     }
 #ifdef DEBUG
     // counted once the thread is quiescent, so that a test that waits for the entry finds it so
-    if (td) {
+    {
         std::lock_guard<std::mutex> lock(qore_type_wait_entry_lock);
         ++td->type_wait_entries;
         qore_type_wait_entry_cond.notify_all();
     }
 #endif
+    return reinterpret_cast<void*>(state);
+}
+
+void qore_quiescent_wait_leave(void* state) noexcept {
+    if (!state) {
+        return;
+    }
+    uintptr_t s = reinterpret_cast<uintptr_t>(state);
+    ThreadData* td = reinterpret_cast<ThreadData*>(s & ~QORE_QUIESCENT_WAIT_CLEARED);
+    // left in the thread that entered it, which has not been deregistered meanwhile
+    assert(td == thread_data.get());
+    assert(td->quiescent_wait_depth);
+    --td->quiescent_wait_depth;
+    if (s & QORE_QUIESCENT_WAIT_CLEARED) {
+        qore_publish_type_epoch(td->type_epoch);
+        // the free runs no Qore or module code and takes only the locks of the type system, so it can run with the
+        // locks that the waiting code holds (qore#8758)
+        if (qore_type_retirement_pending.load(std::memory_order_relaxed)) {
+            // the waiting code reads the errno of its blocking call after the wait
+            int err = errno;
+            qore_type_retirement_free();
+            errno = err;
+        }
+    }
+}
+
+#ifdef DEBUG
+//! armed by dbg_quiescent_wait_misuse(): a misuse is counted instead of asserted (qore#8758)
+static std::atomic<bool> qore_quiescent_misuse_armed{false};
+static std::atomic<int64> qore_quiescent_misuse_count{0};
+
+int64 qore_dbg_quiescent_wait_misuse(bool arm) {
+    if (arm) {
+        qore_quiescent_misuse_count.store(0, std::memory_order_relaxed);
+        qore_quiescent_misuse_armed.store(true, std::memory_order_release);
+        return 0;
+    }
+    qore_quiescent_misuse_armed.store(false, std::memory_order_release);
+    return qore_quiescent_misuse_count.exchange(0, std::memory_order_relaxed);
+}
+
+void qore_quiescent_wait_check_entry(const char* what) {
+    ThreadData* td = thread_data.get();
+    bool in_wait = td && td->quiescent_wait_depth;
+    bool freeing = qore_type_retirement_is_freeing();
+    if (!in_wait && !freeing) {
+        return;
+    }
+    if (qore_quiescent_misuse_armed.load(std::memory_order_acquire)) {
+        qore_quiescent_misuse_count.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    fprintf(stderr, "%s %s (depth %u): no Qore code runs there (qore#8758)\n", what,
+        in_wait ? "in a quiescent wait" : "while retired declarations are freed",
+        td ? td->quiescent_wait_depth : 0);
+    assert(false);
+}
+
+unsigned qore_quiescent_wait_depth() {
+    ThreadData* td = thread_data.get();
+    return td ? td->quiescent_wait_depth : 0;
+}
+#endif
+
+QoreTypeQuiescentWaitHelper::QoreTypeQuiescentWaitHelper() noexcept : state(qore_quiescent_wait_enter()) {
 }
 
 QoreTypeQuiescentWaitHelper::~QoreTypeQuiescentWaitHelper() {
-    if (slot) {
-        qore_publish_type_epoch(*slot);
-        if (qore_type_retirement_pending.load(std::memory_order_relaxed)) {
-            qore_type_retirement_free();
-        }
-    }
+    qore_quiescent_wait_leave(state);
+}
+
+QoreQuiescentWaitHelper::QoreQuiescentWaitHelper() noexcept : priv(qore_quiescent_wait_enter()) {
+}
+
+QoreQuiescentWaitHelper::~QoreQuiescentWaitHelper() noexcept {
+    qore_quiescent_wait_leave(priv);
 }
 
 QoreTypeUnsafeFrameHelper::QoreTypeUnsafeFrameHelper() : td(thread_data.get()) {
@@ -3459,6 +3547,90 @@ void ThreadEntry::allocate(tid_node* tn, int stat) {
     assert(!thread_data);
 }
 
+// ---- the end of a thread whose entry is active (qore#8714) ----
+// A foreign thread can end without q_deregister_foreign_thread(), leaving its entry active; the pthread_t and the
+// kernel thread ID saved in the entry then name no thread, and can be given to a new thread.  Every thread sets the
+// thread end key to its TID when its entry is activated, and the key's destructor, which the thread runs when it ends
+// (also without deregistering, and on every platform with POSIX threads), records the end in the entry under the
+// thread list's lock while the thread still runs, so before any of its IDs can be reused.
+namespace {
+//! the thread end key; valid only while qore_thread_end_key_valid is set
+pthread_key_t qore_thread_end_key;
+//! set while qore_thread_end_key holds a key created by pthread_key_create()
+std::atomic<bool> qore_thread_end_key_valid{false};
+
+//! The destructor of the thread end key: records the end of the thread (qore#8714)
+/** Run by the thread that ends, with its value of the key (its TID + 1, never null), in an unspecified order with the
+    destructors of the other thread-local storage: it uses only the value of the key, pthread_self() and the thread
+    list, which is never destroyed (thread_list_storage), and its lock
+*/
+void qore_thread_end_key_destructor(void* p) {
+    uintptr_t v = reinterpret_cast<uintptr_t>(p);
+    assert(v && v <= static_cast<uintptr_t>(MAX_QORE_THREADS));
+    thread_list.threadEnded(static_cast<int>(v - 1), pthread_self());
+}
+}
+
+//! Creates the thread end key, if it does not exist (qore#8714); called before the initial thread is activated
+static void qore_thread_end_key_init() {
+    if (qore_thread_end_key_valid.load(std::memory_order_acquire)) {
+        return;
+    }
+    // without the key, the end of no thread is watched, and the name of no other thread is read (see os_thread_live)
+    if (!pthread_key_create(&qore_thread_end_key, qore_thread_end_key_destructor)) {
+        qore_thread_end_key_valid.store(true, std::memory_order_release);
+    }
+}
+
+//! Deletes the thread end key (qore#8714); a thread that ends afterwards runs no destructor of the library
+static void qore_thread_end_key_delete() {
+    if (qore_thread_end_key_valid.exchange(false, std::memory_order_acq_rel)) {
+        pthread_key_delete(qore_thread_end_key);
+    }
+}
+
+//! Sets the thread end key of the calling thread to the given TID; returns true if the end of the thread is watched
+/** Called by the thread itself when its entry is activated (ThreadEntry::activate()); false if the key does not exist
+    or cannot be set (out of memory), in which case the entry is never taken to name a running thread (qore#8714)
+*/
+static bool qore_watch_thread_end(int tid) {
+    assert(tid >= 0 && tid < MAX_QORE_THREADS);
+    if (!qore_thread_end_key_valid.load(std::memory_order_acquire)) {
+        return false;
+    }
+    // TID + 1: a destructor runs only for a non-null value, and TID 0 is the signal thread
+    return !pthread_setspecific(qore_thread_end_key, reinterpret_cast<void*>(static_cast<uintptr_t>(tid) + 1));
+}
+
+//! Clears the thread end key of the calling thread, which leaves its entry (qore#8714)
+/** Called by the thread itself when it releases its entry or leaves its reserved entry: the entry no longer names it,
+    so its end needs no record, and the thread ends without taking the thread list's lock in the key's destructor
+*/
+static void qore_unwatch_thread_end() {
+    if (qore_thread_end_key_valid.load(std::memory_order_acquire)) {
+        // a value of the key that was set before has its storage already: clearing it does not fail
+        pthread_setspecific(qore_thread_end_key, nullptr);
+    }
+}
+
+void QoreThreadList::threadEnded(int tid, pthread_t self) noexcept {
+    if (tid < 0 || tid >= MAX_QORE_THREADS) {
+        return;
+    }
+    AutoLocker al(lck);
+    ThreadEntry& e = entry[tid];
+    // only an entry still active for the thread: a released entry, and one that another thread has taken since, is
+    // left alone; the thread runs, so no other running thread has its pthread_t
+    if (!e.active() || !e.os_thread_live || !pthread_equal(e.ptid, self)) {
+        return;
+    }
+    e.os_thread_live = false;
+#ifdef __linux__
+    // the kernel can give the ID to a new thread once this one has ended
+    e.os_tid = 0;
+#endif
+}
+
 void ThreadEntry::activate(int tid, pthread_t n_ptid, QoreProgram* p, bool foreign, int flags) {
     assert(status == QTS_NA || status == QTS_RESERVED);
     // a QTS_RESERVED entry is reactivated without passing through cleanup(), so a cancellation
@@ -3474,6 +3646,12 @@ void ThreadEntry::activate(int tid, pthread_t n_ptid, QoreProgram* p, bool forei
         clearCancelState(QCR_SANDBOX_LIMIT | QCR_SCOPE_CANCEL);
     }
     ptid = n_ptid;
+#ifdef __linux__
+    // called on the thread itself: its kernel thread ID, under which the kernel keeps its name (qore#8692)
+    os_tid = static_cast<pid_t>(syscall(SYS_gettid));
+#endif
+    // called on the thread itself: its end is recorded however it ends, also without releasing the entry (qore#8714)
+    os_thread_live = qore_watch_thread_end(tid);
     // The native reaper owns external-lifecycle threads until pthread_join() completes.
     // Set this on activation, before the thread can release/reuse its Qore TID.
     if (flags & QTF_EXTERNAL_LIFECYCLE) {
@@ -3544,6 +3722,8 @@ void ThreadEntry::abandonAfterFork() {
     // the TID is released as by releaseIntern(), so that a waiter in joinThread() and a cancellation scope of the
     // abandoned thread see it released (by the count); the child never gives it out again (forkChild())
     ++release_count;
+    // the entry names no thread (qore#8714)
+    os_thread_live = false;
     status = QTS_AVAIL;
 }
 
@@ -3571,6 +3751,8 @@ void ThreadEntry::cleanup() {
     // release the thread's cancellation wakeup channel with its TID
     closeCancelWakeup();
 
+    // the entry names no thread (qore#8714)
+    os_thread_live = false;
     status = QTS_AVAIL;
 }
 
@@ -5278,7 +5460,7 @@ int qore_reference_fast_resolution_enter(const QoreProgram* pgm, const lvalue_re
     return rc;
 }
 
-LocalVarValue* thread_try_instantiate_lvar() noexcept {
+LocalVarValue* thread_try_instantiate_lvar(const LocalVar* local) noexcept {
     ThreadLocalProgramData* tlpd = thread_data.get()->tlpd;
     assert(tlpd && "thread_try_instantiate_lvar called without tlpd - missing ProgramThreadCountContextHelper");
 #ifdef DEBUG
@@ -5292,6 +5474,7 @@ LocalVarValue* thread_try_instantiate_lvar() noexcept {
     if (__builtin_expect(!var, 0)) {
         return nullptr;
     }
+    tlpd->lvstack.noteInstantiated(local, var);
     // Set declaration order for proper cleanup ordering (issue #5168)
     var->setDeclOrder(tlpd->getNextVarOrder());
     return var;
@@ -5314,7 +5497,7 @@ int LocalVar::instantiateClosureSelf(QoreObject* value, ExceptionSink* xsink) co
     return 0;
 }
 
-LocalVarValue* thread_instantiate_lvar(QoreValue nval) {
+LocalVarValue* thread_instantiate_lvar(QoreValue nval, const LocalVar* local) {
     ThreadLocalProgramData* tlpd = thread_data.get()->tlpd;
     assert(tlpd && "thread_instantiate_lvar called without tlpd - missing ProgramThreadCountContextHelper");
 #ifdef DEBUG
@@ -5330,6 +5513,7 @@ LocalVarValue* thread_instantiate_lvar(QoreValue nval) {
     if (__builtin_expect(!var, 0)) {
         ThreadLocalVariableData::failInstantiation(nval);
     }
+    tlpd->lvstack.noteInstantiated(local, var);
     // Set declaration order for proper cleanup ordering (issue #5168)
     var->setDeclOrder(tlpd->getNextVarOrder());
     return var;
@@ -7894,6 +8078,11 @@ CodeContextHelperBase::CodeContextHelperBase(const char* code, QoreObject* obj, 
 
 QORE_INTERN_ALWAYS_INLINE void CodeContextHelperBase::init(const char* code, QoreObject* obj,
         const qore_class_private* c, bool ref_obj, QoreClassSourceProgramInfo* spgm_info, bool user_code) {
+#ifdef DEBUG
+    // every frame of Qore code (user and builtin functions and methods, destructors, the JIT and AOT entries and the
+    // native callbacks of call references) is entered here: none is entered in a quiescent wait (qore#8758)
+    qore_quiescent_wait_check_entry(code ? code : "Qore code");
+#endif
     ThreadData* td  = thread_data.get();
     old_code = td->current_code;
     td->current_code = code;
@@ -10036,7 +10225,9 @@ void ProgramThreadCountContextHelper::markCapability(const QoreObject* obj) {
     const QoreSandboxProvenanceHelper* frame = td->sandbox_provenance;
     const QoreSandboxContext* own = qore_object_private::get(*obj)->sandbox_provenance;
     // (the object's own frame can be applied more than once: again after a switch between Programs, qore#7302)
-    while (frame && own && frame->getContext() == own) {
+    // a frame of the host attestation's tag alone is no provenance for this decision either (qore#8257): it is not the
+    // frame of a reference that restricted code created, and it must not hide one below it
+    while (frame && ((own && frame->getContext() == own) || frame->getContext()->isAttestTagOnly())) {
         frame = frame->getPrevious();
     }
     if (frame) {
@@ -14077,6 +14268,29 @@ static void qore_walk_call_chain(ThreadData* td, QoreChainWalk& w) {
     if (td->sandboxed_caller || qore_calling_class_is_restricted()) {
         w.fail(QAR_UNTRUSTED_FRAME, true);
         return;
+    }
+    // the code of the calling class counts as the code of its source Program, also where no frame of that Program is
+    // on the chain: qore_calling_class_is_restricted() counts sandboxed code only, while a frame of a Program with
+    // restrictions is untrusted as well (qore_program_code_is_untrusted())
+    {
+        const qore_class_private* cls = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
+            : runtime_get_class();
+        if (cls && !cls->sys) {
+            // a reference, as the class's Program can be another than the current one
+            SimpleRefHolder<QoreProgram> spgm(cls->getReferencedSourceProgram());
+            if (*spgm) {
+                w.frame(*spgm);
+                if (w.reason != QAR_OK) {
+                    return;
+                }
+            } else if (qore_program_id_t id = cls->released_spgm_id.load()) {
+                // a released (or deleted) source Program: its sandboxed state is recorded
+                // (qore_calling_class_is_restricted() has tested it), but not its parse options, and it can no longer
+                // be judged as a frame; the mask that the Program has now by its ID counts, which is 0 for a Program
+                // that is gone, so this fails closed
+                w.mask &= qore_program_private::getAttestationMaskById(id);
+            }
+        }
     }
     // code compiled in another Program than the one it runs in (qore#7202): the code of the Program that compiled it
     for (const QoreProgram* pgm : td->foreign_code_entries) {
@@ -20049,6 +20263,8 @@ int q_deregister_foreign_thread() {
     if (!td || !td->foreign) {
         return -1;
     }
+    // the ThreadData is freed below, and a quiescent wait in scope would write to it when it is left (qore#8758)
+    assert(!td->quiescent_wait_depth);
 
     // the thread is terminating; cleanup below must not be aborted by a cancellation
     end_thread_cancellation(true);
@@ -21656,7 +21872,81 @@ void q_set_thread_name(const char* name) {
 #else
 #error no pthread_setname_np()
 #endif
+#ifdef __linux__
+#ifdef DEBUG
+//! the dbg_thread_name_query_child() test hook: called by the thread that reads the name of another thread while the
+//! descriptor of the read is open, with that descriptor (qore#8692)
+static thread_local void (*dbg_thread_name_fd_hook)(int fd, void* arg) = nullptr;
+//! the argument of dbg_thread_name_fd_hook
+static thread_local void* dbg_thread_name_fd_hook_arg = nullptr;
+#endif
+
+//! Gets the name of another thread from the kernel, given its kernel thread ID (qore#8692)
+/** glibc's pthread_getname_np() reads the name of another thread from /proc/self/task/<tid>/comm, which it opens
+    without close-on-exec: a program that another thread starts meanwhile inherits the descriptor, which can also take a
+    standard descriptor number that the process has closed.  The file is read here with a descriptor opened
+    close-on-exec and moved off the standard descriptor numbers (qore_move_internal_descriptor()); the name of the
+    calling thread is read with prctl() (pthread_getname_np() of pthread_self()),
+    without a descriptor.  The thread must not end while its name is read; an empty name if it cannot be read
+*/
+static void q_get_linux_thread_name(pid_t os_tid, QoreString& str) {
+    str.clear();
+    char path[64];
+    snprintf(path, sizeof path, "/proc/self/task/%d/comm", static_cast<int>(os_tid));
+    int fd;
+    do {
+        fd = open(path, O_RDONLY | O_CLOEXEC);
+    } while (fd < 0 && errno == EINTR);
+    // never on a standard descriptor number (qore#8540): a descriptor that the library opens for itself
+    fd = qore_move_internal_descriptor(fd);
+    if (fd < 0) {
+        return;
+    }
+    char buf[MAX_THREAD_NAME_SIZE + 1];
+    ssize_t n;
+    {
+        // the descriptor is closed however the read ends
+        struct FdCloser {
+            int fd;
+            ~FdCloser() {
+                close(fd);
+            }
+        } fc{fd};
+#ifdef DEBUG
+        if (dbg_thread_name_fd_hook) {
+            dbg_thread_name_fd_hook(fd, dbg_thread_name_fd_hook_arg);
+        }
+#endif
+        do {
+            n = read(fd, buf, sizeof buf);
+        } while (n < 0 && errno == EINTR);
+    }
+    if (n <= 0) {
+        return;
+    }
+    // the kernel ends the name with a newline
+    if (buf[n - 1] == '\n') {
+        --n;
+    }
+    str.concat(buf, n);
+}
+#endif
+
+#ifdef __linux__
+//! Gets the name of the calling thread, which glibc and musl read with prctl(), without a descriptor
+static void q_get_own_pthread_name(QoreString& str) {
+    str.clear();
+    str.reserve(MAX_THREAD_NAME_SIZE);
+    if (!pthread_getname_np(pthread_self(), (char*)str.c_str(), MAX_THREAD_NAME_SIZE + 1)) {
+        str.terminate(strlen(str.c_str()));
+    } else {
+        str.terminate(0);
+    }
+}
+#else
 //! Gets the name of the given thread; the thread must not end while its name is read
+/** Not on Linux, where the name of another thread is read with q_get_linux_thread_name() (qore#8692)
+*/
 static void q_get_pthread_name(pthread_t ptid, QoreString& str) {
     str.clear();
     str.reserve(MAX_THREAD_NAME_SIZE);
@@ -21670,13 +21960,19 @@ static void q_get_pthread_name(pthread_t ptid, QoreString& str) {
         str.terminate(0);
     }
 }
+#endif
 
 void q_get_thread_name(QoreString& str) {
+#ifdef __linux__
+    q_get_own_pthread_name(str);
+#else
     q_get_pthread_name(pthread_self(), str);
+#endif
 }
 
 int QoreThreadList::getThreadName(int tid, QoreString& str, const QoreThreadVisibility* vis) {
-    // the lock keeps the thread registered, so it does not end while its name is read
+    // the lock keeps the thread registered, so it does not end while its name is read; in debug builds, the
+    // dbg_thread_name_query_child() test hook runs its child while the lock is held, so the child must be short
     AutoLocker al(lck);
     if (tid <= 0 || tid >= MAX_QORE_THREADS || !entry[tid].active()) {
         return -1;
@@ -21685,9 +21981,135 @@ int QoreThreadList::getThreadName(int tid, QoreString& str, const QoreThreadVisi
     if (vis && !visibleLocked(tid, *vis)) {
         return -1;
     }
+    // the calling thread's own name; told by its TID, as the pthread_t of a thread that has ended can be given to a new
+    // thread (qore#8714)
+    if (tid == q_gettid()) {
+        q_get_thread_name(str);
+        return 0;
+    }
+    // the entry of a thread that has ended without releasing it (a foreign thread that ended without
+    // q_deregister_foreign_thread()), or whose end is not watched: its pthread_t, and its kernel thread ID on Linux, can
+    // name another thread, whose name must not be given for it (qore#8714)
+    if (!entry[tid].os_thread_live) {
+        return -1;
+    }
+#ifdef __linux__
+    // another thread's name is read with a descriptor opened close-on-exec (qore#8692)
+    assert(entry[tid].os_tid > 0);
+    q_get_linux_thread_name(entry[tid].os_tid, str);
+#else
     q_get_pthread_name(entry[tid].ptid, str);
+#endif
     return 0;
 }
+
+#if defined(__linux__) && defined(DEBUG)
+namespace {
+//! the state of the dbg_thread_name_query_child() test hook
+struct DbgThreadNameQueryChild {
+    //! the child's argument vector
+    const char* const* argv;
+    //! the descriptor of the query, or -1 if the hook was not called
+    int fd = -1;
+    //! true if the descriptor of the query is close-on-exec
+    bool cloexec = false;
+    //! the output of the child, or the error of its start
+    std::string out;
+};
+
+//! Starts the child while the descriptor of the query is open, and reads its output (qore#8692)
+static void dbg_thread_name_query_start_child(int fd, void* arg) {
+    DbgThreadNameQueryChild& c = *static_cast<DbgThreadNameQueryChild*>(arg);
+    c.fd = fd;
+    int flags = fcntl(fd, F_GETFD);
+    c.cloexec = flags >= 0 && (flags & FD_CLOEXEC);
+    int pfd[2];
+    if (pipe2(pfd, O_CLOEXEC)) {
+        c.out = std::string("pipe2: ") + strerror(errno);
+        return;
+    }
+    // the read end is closed and the child is waited for however the hook ends
+    struct ChildGuard {
+        int rfd;
+        int wfd;
+        pid_t pid = -1;
+        ~ChildGuard() {
+            if (wfd >= 0) {
+                close(wfd);
+            }
+            close(rfd);
+            if (pid > 0) {
+                int status;
+                while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+                }
+            }
+        }
+    } cg{pfd[0], pfd[1]};
+    posix_spawn_file_actions_t fa;
+    int rc = posix_spawn_file_actions_init(&fa);
+    if (rc) {
+        c.out = std::string("posix_spawn_file_actions_init: ") + strerror(rc);
+        return;
+    }
+    rc = posix_spawn_file_actions_adddup2(&fa, pfd[1], 1);
+    if (!rc) {
+        rc = posix_spawn_file_actions_adddup2(&fa, pfd[1], 2);
+    }
+    if (!rc) {
+        pid_t pid;
+        rc = posix_spawnp(&pid, c.argv[0], &fa, nullptr, const_cast<char* const*>(c.argv), environ);
+        if (!rc) {
+            cg.pid = pid;
+        }
+    }
+    posix_spawn_file_actions_destroy(&fa);
+    // the child has the write end; EOF on the read end means that it ended
+    close(cg.wfd);
+    cg.wfd = -1;
+    if (rc) {
+        c.out = std::string("starting the child: ") + strerror(rc);
+        return;
+    }
+    char buf[1024];
+    while (true) {
+        ssize_t n = read(cg.rfd, buf, sizeof buf);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            break;
+        }
+        c.out.append(buf, n);
+    }
+}
+}
+
+int qore_dbg_thread_name_query_child(int tid, const char* const* argv, QoreString& name, int& fd, bool& cloexec,
+        std::string& out) {
+    DbgThreadNameQueryChild c;
+    c.argv = argv;
+    // the hook is reset however the query ends
+    struct HookHelper {
+        HookHelper(DbgThreadNameQueryChild& c) {
+            dbg_thread_name_fd_hook = dbg_thread_name_query_start_child;
+            dbg_thread_name_fd_hook_arg = &c;
+        }
+        ~HookHelper() {
+            dbg_thread_name_fd_hook = nullptr;
+            dbg_thread_name_fd_hook_arg = nullptr;
+        }
+    };
+    int rc;
+    {
+        HookHelper hh(c);
+        rc = q_get_thread_name(tid, name);
+    }
+    fd = c.fd;
+    cloexec = c.cloexec;
+    out = std::move(c.out);
+    return rc;
+}
+#endif
 
 int q_get_thread_name(int tid, QoreString& str) {
     return thread_list.getThreadName(tid, str);
@@ -21698,8 +22120,100 @@ int q_get_visible_thread_name(int tid, QoreString& str, const QoreThreadVisibili
 }
 #endif
 
+#ifdef DEBUG
+bool QoreThreadList::dbgEndWatched(int tid) {
+    AutoLocker al(lck);
+    return tid >= 0 && tid < MAX_QORE_THREADS && entry[tid].active() && entry[tid].os_thread_live;
+}
+
+bool QoreThreadList::dbgReuseThreadIds(int tid) {
+    AutoLocker al(lck);
+    if (tid <= 0 || tid >= MAX_QORE_THREADS || !entry[tid].active()) {
+        return false;
+    }
+    ThreadEntry& e = entry[tid];
+    // the calling thread now has the IDs saved in the entry, as a new thread that the system gave them to would have
+    e.ptid = pthread_self();
+#ifdef __linux__
+    e.os_tid = static_cast<pid_t>(syscall(SYS_gettid));
+#endif
+    // the entry is never released (its thread has ended without deregistering), but if it were, the calling thread
+    // would not be detached
+    e.joined = true;
+    return true;
+}
+
+namespace {
+//! the foreign thread of qore_dbg_foreign_thread_end_unregistered()
+struct DbgForeignThreadEndUnregistered {
+    const char* name;
+    //! the TID reserved for the thread, or -1 to register it with q_register_foreign_thread()
+    int reserved_tid;
+    //! the TID of the thread, or -1 if it could not register
+    int tid = -1;
+    //! true if the end of the thread was watched while it ran
+    bool watched = false;
+};
+
+void* dbg_foreign_thread_end_unregistered_run(void* arg) {
+    DbgForeignThreadEndUnregistered& t = *static_cast<DbgForeignThreadEndUnregistered*>(arg);
+    int rc = t.reserved_tid >= 0 ? q_register_reserved_foreign_thread(t.reserved_tid) : q_register_foreign_thread();
+    if (rc != QFT_OK) {
+        return nullptr;
+    }
+    t.tid = q_gettid();
+    t.watched = thread_list.dbgEndWatched(t.tid);
+#ifdef QORE_HAVE_THREAD_NAME
+    q_set_thread_name(t.name);
+#endif
+    // the thread ends without q_deregister_foreign_thread() or q_deregister_reserved_foreign_thread(): its entry stays
+    // active
+    return nullptr;
+}
+}
+
+int qore_dbg_foreign_thread_end_unregistered(const char* name, bool reserved, bool reuse_ids, bool& watched) {
+    watched = false;
+    DbgForeignThreadEndUnregistered t{name, -1};
+    if (reserved) {
+        t.reserved_tid = q_reserve_foreign_thread_id();
+        if (t.reserved_tid < 0) {
+            return -1;
+        }
+    }
+    pthread_t ptid;
+    if (pthread_create(&ptid, nullptr, dbg_foreign_thread_end_unregistered_run, &t)) {
+        if (reserved) {
+            q_release_reserved_foreign_thread_id(t.reserved_tid);
+        }
+        return -1;
+    }
+    // the thread has ended, its thread-local storage destructors included, when the join returns
+    pthread_join(ptid, nullptr);
+    if (t.tid < 0) {
+        if (reserved) {
+            q_release_reserved_foreign_thread_id(t.reserved_tid);
+        }
+        return -1;
+    }
+    watched = t.watched;
+    if (reuse_ids) {
+        thread_list.dbgReuseThreadIds(t.tid);
+    }
+    return t.tid;
+}
+
+bool qore_dbg_thread_end_watched(int tid) {
+    return thread_list.dbgEndWatched(tid);
+}
+#endif
+
 bool q_active_exception() {
     return thread_data.get()->active_exceptions ? true : false;
+}
+
+unsigned q_active_exception_count() {
+    return thread_data.get()->active_exceptions;
 }
 
 void init_qore_threads() {
@@ -21714,6 +22228,9 @@ void init_qore_threads() {
 
     // before any other thread exists; see stack_walk_heavy_barrier
     init_stack_walk_barrier();
+
+    // the end of every thread is watched from its activation, the initial thread's included (qore#8714)
+    qore_thread_end_key_init();
 
     // setup parent thread data
     thread_list.activate(initial_thread = get_thread_entry());
@@ -21932,6 +22449,10 @@ void delete_qore_threads() {
     assert(initial_thread > 0);
     thread_list.deleteDataRelease(initial_thread);
     initial_thread = -1;
+
+    // a thread that ends after the library's cleanup (or after the library is unloaded) runs no function of it; the
+    // key's value of each thread that still has one is no longer used (qore#8714)
+    qore_thread_end_key_delete();
 
 #ifdef HAVE_MPFR_BUILDOPT_TLS_P
     // only call mpfr_free_cache if MPFR uses TLS
@@ -22417,7 +22938,11 @@ void QoreThreadList::deleteData(int tid) {
         entry[tid].thread_data = nullptr;
         // the thread is leaving while its TID stays reserved; its wakeup channel goes with it
         entry[tid].closeCancelWakeup();
+        // the entry names no thread (qore#8714)
+        entry[tid].os_thread_live = false;
     }
+    // the thread has left its entry; its end is not recorded (qore#8714)
+    qore_unwatch_thread_end();
 
     rc_tls_set_call_site_ptr(nullptr);
     delete thread_data.get();
@@ -22427,6 +22952,8 @@ void QoreThreadList::deleteData(int tid) {
 void QoreThreadList::deleteDataRelease(int tid, bool foreign) {
     // the thread's releases from here on take the locking path: its TID's slot can be given to a new thread
     qore_robject_hazard_unregister();
+    // the thread releases its entry; its end is not recorded (qore#8714)
+    qore_unwatch_thread_end();
     {
         AutoLocker al(lck);
         entry[tid].thread_data = nullptr;
@@ -22508,6 +23035,8 @@ int QoreThreadList::joinThread(int tid, int64 timeout_ms, ExceptionSink* xsink, 
 void QoreThreadList::deleteDataReleaseSignalThread() {
     // the thread's releases from here on take the locking path: its TID's slot can be given to a new thread
     qore_robject_hazard_unregister();
+    // the thread releases its entry; its end is not recorded (qore#8714)
+    qore_unwatch_thread_end();
     thread_data.get()->del(nullptr);
     {
         AutoLocker al(lck);
@@ -23222,6 +23751,12 @@ void QoreThreadList::forkChild(int tid) {
         ++qore_fork_vanished_generation;
     }
     num_threads = (tid > 0 && !entry[tid].available()) ? 1 : 0;
+#ifdef __linux__
+    // the forking thread has a kernel thread ID of its own in the child (qore#8692)
+    if (tid >= 0 && tid < MAX_QORE_THREADS && !entry[tid].available()) {
+        entry[tid].os_tid = static_cast<pid_t>(syscall(SYS_gettid));
+    }
+#endif
     // the main thread ends the process when it ends; a child that another thread created has no main thread and ends
     // when its last thread that runs Qore code ends (qore#7613)
     fork_child_without_main = fork_thread_not_main;

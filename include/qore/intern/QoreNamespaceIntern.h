@@ -568,7 +568,9 @@ public:
         nsl.getThreadVars(vars);
     }
 
-    DLLLOCAL void clearConstants(QoreListNode& l);
+    DLLLOCAL void clearConstants(ConstantReleaseList& l);
+    //! Appends references to the values of the constants that clearConstants() would clear, leaving them (qore#8590)
+    DLLLOCAL void collectConstantValues(std::vector<QoreValue>& l) const;
     DLLLOCAL void clearData(ExceptionSink* xsink);
     DLLLOCAL void deleteData(ExceptionSink* xsink);
 
@@ -588,6 +590,15 @@ public:
     DLLLOCAL void runtimeAssimilate(QoreNamespace* ns);
 
     DLLLOCAL void updateDepthRecursive(unsigned ndepth);
+
+    //! sets the path of this namespace and of the namespaces below it from the path of its parent (qore#8785)
+    /** A namespace that a binary module creates with a short path (<tt>new QoreNamespace("Option")</tt>, path
+        \c "::Option") is at the path of the namespace that it is added to followed by its name, as a namespace created
+        with its full path is: each place that gives a namespace a parent calls this, so that the stored path of every
+        namespace is its location in its tree.  A path is written only if it changes; the namespaces below are visited
+        in any case, as one of them can have been given a parent while this namespace had another path.
+    */
+    DLLLOCAL void updatePathRecursive();
 
     DLLLOCAL int parseAddPendingClass(const QoreProgramLocation* loc, const NamedScope& n, QoreClass* oc);
     DLLLOCAL int parseAddPendingClass(const QoreProgramLocation* loc, QoreClass* oc);
@@ -2909,10 +2920,18 @@ public:
             : qore_ns_private(old, po, ns), pgm(pgm) {
         assert(pgm);
         if ((po & PO_SYSTEM_INHERITANCE_OPTIONS) == PO_SYSTEM_INHERITANCE_OPTIONS) {
-            // create empty Qore namespace
+            // create empty Qore namespace with an empty Option namespace in it, attached as any namespace added to
+            // another: with their parents, depths and paths ("Qore::Option", not "Option"); a namespace below Qore
+            // in such a Program is then in the tree of this root namespace (getRoot()), so that namespaces added to
+            // it later are indexed here and written under the runtime namespace write lock (qore#8785)
             qoreNS = new QoreNamespace("Qore");
             nsl.nsmap.insert(nsmap_t::value_type("Qore", qoreNS));
-            qoreNS->priv->nsl.nsmap.insert(nsmap_t::value_type("Option", new QoreNamespace("Option")));
+            qoreNS->priv->parent = this;
+            QoreNamespace* option_ns = new QoreNamespace("Option");
+            qoreNS->priv->nsl.nsmap.insert(nsmap_t::value_type("Option", option_ns));
+            option_ns->priv->parent = qoreNS->priv;
+            qoreNS->priv->updateDepthRecursive(depth + 1);
+            qoreNS->priv->updatePathRecursive();
         } else {
             qoreNS = nsl.find("Qore");
         }
@@ -4301,9 +4320,14 @@ public:
         return rns.rpriv->qoreNS->priv;
     }
 
-    DLLLOCAL static void clearConstants(RootQoreNamespace& ns, QoreListNode& l) {
+    DLLLOCAL static void clearConstants(RootQoreNamespace& ns, ConstantReleaseList& l) {
         ns.priv->clearConstants(l);
         ns.rpriv->cnmap.clear();
+    }
+
+    //! Appends references to the values of all constants of the namespace tree to \a l, leaving them (qore#8590)
+    DLLLOCAL static void collectConstantValues(const RootQoreNamespace& ns, std::vector<QoreValue>& l) {
+        ns.priv->collectConstantValues(l);
     }
 
     DLLLOCAL static void clearData(RootQoreNamespace& ns, ExceptionSink* xsink) {

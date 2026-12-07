@@ -109,6 +109,11 @@ string sub register(string site, string kind) {
     });
 }
 
+#! True if the caller gets the registered table resolver
+bool sub has_resolver() {
+    return exists sqlutil_get_table_resolver();
+}
+
 string sub remove_registration(string site) {
     return run(sub () {
         switch (site) {
@@ -129,6 +134,8 @@ string sub remove_registration(string site) {
         addTestCase("a callback with the code of the governed Program is refused", \ownCodeTest());
         addTestCase("a restricted caller is refused", \restrictedTest());
         addTestCase("a caller with an isolation domain is refused", \domainTest());
+        addTestCase("the registered table resolver is not handed to governed or restricted code",
+            \resolverGetterTest());
         set_return_value(main());
     }
 
@@ -146,12 +153,18 @@ string sub remove_registration(string site) {
 
     #! returns a new tenant Program with the host's functions and \a sm
     private static Program tenant(SandboxManager sm) {
-        Program p(PO_NEW_STYLE);
+        Program p = program(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! returns a new Program with the host's functions and the given parse options, without the tenant's code
+    private static Program program(int opts) {
+        Program p(opts);
         foreach string f in (("host_fixed", "host_holder", "host_holder_ref")) {
             p.importFunction(f);
         }
-        p.setSandboxManager(sm);
-        p.parse(TenantSource, "tenant");
         return p;
     }
 
@@ -197,6 +210,27 @@ string sub remove_registration(string site) {
                 site + ": removal");
         }
         assertNothing(sqlutil_get_table_resolver());
+    }
+
+    resolverGetterTest() {
+        on_exit clear();
+        # the host registers a resolver, and gets it back
+        sqlutil_register_table_resolver(fixed_cb);
+        assertEq("host", sqlutil_get_table_resolver()());
+        # code that a sandbox governs does not get the host's code, whatever the sandbox
+        assertFalse(tenant(manager(True)).callFunction("has_resolver"), "trusted governed caller");
+        assertFalse(tenant(manager(False)).callFunction("has_resolver"), "restricting sandbox");
+        assertFalse(tenant(manager(True, "q8800-sqlutil-domain")).callFunction("has_resolver"), "isolation domain");
+        # nor does code that may not access a database, with no sandbox manager
+        Program p = program(PO_NEW_STYLE | PO_NO_DATABASE);
+        p.parse(TenantSource, "no-database");
+        assertFalse(p.callFunction("has_resolver"), "restricted database access");
+        # code restricted only from other functional domains gets it
+        p = program(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        p.parse(TenantSource, "no-filesystem");
+        assertTrue(p.callFunction("has_resolver"), "restricted filesystem access");
+        # the registration is unchanged
+        assertEq("host", sqlutil_get_table_resolver()());
     }
 
     domainTest() {

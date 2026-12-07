@@ -324,6 +324,7 @@ class HttpServerLingeringCloseTest inherits QUnit::Test {
 
     tlsTest() {
         Socket s();
+        s.setSslVerifyMode(SSL_VERIFY_NONE);
         s.connectSSL(sprintf("127.0.0.1:%d", ssl_port), 10s);
         on_exit s.close();
 

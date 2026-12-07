@@ -1177,6 +1177,7 @@ public class HttpServerTest inherits QUnit::Test {
                 s.connect("127.0.0.1:" + linfo.port, MustSucceedTimeout);
                 # Force the WANT_READ path on the server side
                 usleep(50ms);
+                s.setSslVerifyMode(SSL_VERIFY_NONE);
                 s.upgradeClientToSSL(MustSucceedTimeout);
                 s.close();
                 ++succeeded;

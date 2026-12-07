@@ -17,14 +17,14 @@ namespace QoreTokenizer {
 
 //! Whitespace pre-tokenizer
 /** In split-only mode (WhitespaceSplit), splits on whitespace only.
-    In full mode (Whitespace), splits on both whitespace and punctuation
-    boundaries, keeping punctuation characters as separate tokens.
+    In full mode (Whitespace), splits as Hugging Face's \w+|[^\w\s]+ does: into runs of word characters and runs
+    of the other characters that are not whitespace.
 */
 class WhitespacePreTokenizer : public AbstractPreTokenizer {
 public:
     //! Constructor
     /** @param split_only if true, only split on whitespace (WhitespaceSplit mode);
-        if false, also split on punctuation boundaries (Whitespace mode)
+        if false, also split between word characters and the others (Whitespace mode)
     */
     explicit WhitespacePreTokenizer(bool split_only = false);
 
@@ -33,8 +33,8 @@ public:
 private:
     bool split_only;
 
-    //! Returns true if the codepoint is Unicode punctuation
-    static bool isUnicodePunctuation(int32_t codepoint);
+    //! Returns true if the codepoint is a word character (\w of Hugging Face's Unicode regular expressions)
+    static bool isWordChar(int32_t codepoint);
 
     //! Returns true if the codepoint is whitespace
     static bool isUnicodeWhitespace(int32_t codepoint);

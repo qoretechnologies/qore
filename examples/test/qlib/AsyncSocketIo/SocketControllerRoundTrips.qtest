@@ -221,6 +221,7 @@ qiurSfIBhXYMDdqWsl9GD+c=
                 q.push(ex);
             }
         }();
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
         client.upgradeClientToSSL(10s);
         auto rv = q.get(10s);
         if (rv.typeCode() == NT_HASH) {
@@ -353,6 +354,7 @@ qiurSfIBhXYMDdqWsl9GD+c=
         assertTrue(client.isSecure());
 
         int start = counter.get("isSecure");
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
         SocketPollOperation op = client.startPollUpgradeClientToSSL();
         assertEq(0, counter.get("isSecure") - start, "the TLS state is read without a round trip");
         assertTrue(op.goalReached(), "the upgrade of a TLS socket completes at once");

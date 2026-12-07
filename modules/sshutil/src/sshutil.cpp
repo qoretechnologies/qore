@@ -355,6 +355,7 @@ QoreObject* SshUtilRegistry::deregisterClientIdentityProvider(const char* name) 
     return sshutil_deregister(client_identity_providers, name);
 }
 
+// process-wide registry getter (qore#8245)
 QoreObject* SshUtilRegistry::getClientIdentityProvider(const char* name) {
     return sshutil_get(client_identity_providers, name);
 }
@@ -372,6 +373,7 @@ QoreObject* SshUtilRegistry::deregisterServerHostKeyProvider(const char* name) {
     return sshutil_deregister(server_host_key_providers, name);
 }
 
+// process-wide registry getter (qore#8245)
 QoreObject* SshUtilRegistry::getServerHostKeyProvider(const char* name) {
     return sshutil_get(server_host_key_providers, name);
 }
@@ -389,6 +391,7 @@ QoreObject* SshUtilRegistry::deregisterHostKeyStore(const char* name) {
     return sshutil_deregister(host_key_stores, name);
 }
 
+// process-wide registry getter (qore#8245)
 QoreObject* SshUtilRegistry::getHostKeyStore(const char* name) {
     return sshutil_get(host_key_stores, name);
 }

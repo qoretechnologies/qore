@@ -1058,11 +1058,13 @@ if (published && published.sha256 != ProviderIndexUtil::getIndexSha256()) {
         return (map {$1: NOTHING}, keys (canonical_apps ?? appmap)) ?? {};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns a list of cached app info
     static *list<hash<auto>> getCachedApps() {
         return getAllAppInfo().values();
     }
 
+    # process-wide registry getter (qore#8245)
     #! Searches the app info cache for applications whose names or descriptions match a regular expression pattern
     /** @param regex_pattern A regular expression pattern to match in the \c name and \c desc fields
         @param regex_options Regular expression options; a case-insensitive match is performed by default
@@ -1074,6 +1076,7 @@ if (published && published.sha256 != ProviderIndexUtil::getIndexSha256()) {
             regex($1.name, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Searches for cachde applications whose names or descriptions match a substring
     /** @param substr A substring to match in the \c name and \c desc fields; pending apps only are matched with the
         name
@@ -1092,6 +1095,7 @@ if (published && published.sha256 != ProviderIndexUtil::getIndexSha256()) {
         return map $1, apps.values(), ($1.name.find(substr) >= 0) || ($1.desc.find(substr) >= 0);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Try to return any cached app info for the given app
     static *hash<auto> tryGetAppInfo(string app) {
         return getConsistent(sub () { checkAppMetadata(app); }, auto sub () { return index.appinfomap{app}; });
@@ -1135,6 +1139,7 @@ if (published && published.sha256 != ProviderIndexUtil::getIndexSha256()) {
         }
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the indexed actions of the given app
     /** Reading indexed actions never loads the provider modules that implement them: option types are described by
         plain data in each option's \c type_info, the types in the data provider info are described by plain data
@@ -1479,6 +1484,7 @@ if (*hash<ProviderIndexFailureInfo> failure = ProviderIndexUtil::tryGetAppFailur
         return rv;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the given indexed action
     /** Only this action is restored: the other actions of its app are not, and of the type descriptions of the app,
         only those that the action refers to are restored.  Descriptions shared with the app's other actions are
@@ -1679,6 +1685,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         }
     }
 
+    # process-wide registry getter (qore#8245)
     #! Searches for cached application actions whose descriptions match a regular expression pattern
     /** @param app The application to search for actions in
         @param regex_pattern A regular expression pattern to match in the \c short_desc and \c desc fields
@@ -1694,6 +1701,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         return searchActions(app, getRegexMatch(regex_pattern, regex_options));
     }
 
+    # process-wide registry getter (qore#8245)
     #! Searches for cached application actions whose descriptions match a substring
     /** @param app The application to search for actions in
         @param substr A substring to match in the \c short_desc and \c desc fields
@@ -1708,6 +1716,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         return searchActions(app, getSubstrMatch(substr, ignore_case));
     }
 
+    # process-wide registry getter (qore#8245)
     #! Searches for cached actions whose descriptions match a regular expression pattern
     /** @param regex_pattern A regular expression pattern to match in the \c short_desc and \c desc fields
         @param regex_options Regular expression options; a case-insensitive match is performed by default
@@ -1719,6 +1728,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         return searchActions(NOTHING, getRegexMatch(regex_pattern, regex_options));
     }
 
+    # process-wide registry getter (qore#8245)
     #! Searches for cached actions whose descriptions match a substring
     /** @param substr A substring to match in the \c short_desc and \c desc fields
         @param ignore_case Ignore case when searching
@@ -1751,6 +1761,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         };
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns all cached actions
     /** @return all cached actions as \c DataProvider::DataProviderIndexedActionInfo hashes
     */
@@ -2831,6 +2842,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         ProviderIndexUtil::logger = logger;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the global data provider logger
     /** @return the configured logger, or @ref nothing "NOTHING" when no logger is set or the caller may not use it:
         when it has no terminal I/O, is sandboxed, or may not read external information, as the logger receives the

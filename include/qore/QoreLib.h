@@ -142,6 +142,10 @@ typedef std::vector<int> sig_vec_t;
 //! defined for qore_cancellable_poll() and the cancellation wakeup descriptor API (qore_cancel_wakeup_register())
 #define _QORE_HAS_CANCELLABLE_POLL 1
 
+//! defined for QoreQuiescentWaitHelper, which makes the blocking waits of binary modules quiescent points of the
+//! retirement of types (qore#8758)
+#define _QORE_HAS_QUIESCENT_WAIT_HELPER 1
+
 //! defined for QoreClass::addBuiltinMemberWithAccessors()
 #define _QORE_HAS_BUILTIN_MEMBER_ACCESSORS 1
 
