@@ -6,7 +6,7 @@
 
   Qore Programming Language
 
-  Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+  Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
   Permission is hereby granted, free of charge, to any person obtaining a
   copy of this software and associated documentation files (the "Software"),
@@ -38,5 +38,7 @@
 DLLLOCAL void init_thread_functions(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_CallStackInfo(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_ThreadCancelInfo(QoreNamespace& ns);
+DLLLOCAL TypedHashDecl* init_hashdecl_ThreadCpuTimeInfo(QoreNamespace& ns);
+DLLLOCAL extern const TypedHashDecl* hashdeclThreadCpuTimeInfo;
 
 #endif
