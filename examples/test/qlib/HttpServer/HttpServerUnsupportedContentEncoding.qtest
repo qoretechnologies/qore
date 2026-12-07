@@ -459,9 +459,36 @@ class HttpServerUnsupportedContentEncodingTest inherits QUnit::Test {
             assertEq(plain, AbstractHttpRequestHandler::decodeBody(coding.upr(), encoded{coding}, "UTF-8"),
                 sprintf("decodeBody accepts uppercase advertised coding %y", coding.upr()));
         }
-        assertThrows("UNSUPPORTED-CONTENT-ENCODING", \AbstractHttpRequestHandler::decodeBody(),
-            ("lz4", binary(plain)));
-        assertThrows("HTTP-UNSUPPORTED-CONTENT-ENCODING", \AbstractHttpRequestHandler::decodeRequestBody(),
-            ("lz4", binary(plain), NOTHING, 1024));
+
+        # Exact-set drift guard against decodeBody() itself (qore#8826): parse the case labels in
+        # AbstractHttpRequestHandler::decodeBody() from HttpServerUtil.qm so adding any new coding to
+        # decodeBody() without updating SupportedRequestContentEncodings fails this test (kills mutant E)
+        string util_src = File::readTextFile(get_script_dir() + "/../../../../qlib/HttpServerUtil.qm");
+        *list<*string> m = (util_src =~ x/static data decodeBody\([^\n]*\n(.*?)\n    \}/s);
+        assertTrue(exists m && m[0].val(), "located decodeBody() body in HttpServerUtil.qm");
+        hash<string, bool> legacy_aliases = {
+            "x-deflate": True,
+            "x-gzip": True,
+            "x-bzip2": True,
+        };
+        list<string> decode_cases = ();
+        foreach string line in (m[0].split("\n")) {
+            if (*list<*string> cm = (line =~ x/^\s*case\s+"([^"]+)":/)) {
+                string c = cm[0].lwr();
+                if (!legacy_aliases{c}) {
+                    decode_cases += c;
+                }
+            }
+        }
+        assertEq(sort(advertised), sort(decode_cases),
+            "SupportedRequestContentEncodings is the exact set of canonical codings in decodeBody()");
+
+        # Also verify common non-advertised codings are rejected
+        foreach string unsupported in (("lz4", "xz", "lzma", "compress", "snappy")) {
+            assertThrows("UNSUPPORTED-CONTENT-ENCODING", \AbstractHttpRequestHandler::decodeBody(),
+                (unsupported, binary(plain)));
+            assertThrows("HTTP-UNSUPPORTED-CONTENT-ENCODING", \AbstractHttpRequestHandler::decodeRequestBody(),
+                (unsupported, binary(plain), NOTHING, 1024));
+        }
     }
 }
