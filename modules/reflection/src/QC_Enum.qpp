@@ -339,7 +339,6 @@ Namespace ns = e.getNamespace();
     @endcode
 
     @return the namespace for the enum
-    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the enum has been destroyed
     @throw REFLECTION-ACCESS-ERROR the reflection object belongs to another Program that the calling code may not navigate the namespaces of (see @ref reflection_caller_privilege)
     @throw UNKNOWN-NAMESPACE the namespace is not visible in the Program of the reflection object (see @ref reflection_caller_privilege)
     @throw PROGRAM-ERROR the Program of the reflection object has been deleted (since %Qore 3.0)
