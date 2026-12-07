@@ -7658,13 +7658,13 @@ static std::string qoreAOTClassLocationKey(qore_classid_t id, const char* name) 
 
 //! Returns the path by which an AOT image records a base class or the class that a class is injected in place of
 /** The path of a class (qore_class_private::path) is, for a builtin class, the one that its module gave to the
-    QoreClass constructor, which can be the path of the class's namespace, or of another class, and the namespace that
-    a builtin class refers to (qore_class_private::ns) is the one that its module created, whose path is the one that
-    it was created with, not where it was added (copies of a class share it).  Either path can name another class
-    where the module is loaded, as a class of the same name in a namespace at that path.  The class is therefore
-    recorded at the path where it is in the Program that is compiled: the names of the namespace that holds it and of
-    its parents, and its name, which no other class has.  A class that is not found in the Program's namespaces, or
-    is found in more than one, keeps its path if it ends in its name, and otherwise is recorded at the path of its
+    QoreClass constructor, which can be the path of the class's namespace, or of another class, and the namespace that a
+    builtin class refers to (qore_class_private::getDeclaringNamespace()) is the one that its module created, whose path
+    is the one that it was created with, not where it was added (copies of a class share it).  Either path can name
+    another class where the module is loaded, as a class of the same name in a namespace at that path.  The class is
+    therefore recorded at the path where it is in the Program that is compiled: the names of the namespace that holds it
+    and of its parents, and its name, which no other class has.  A class that is not found in the Program's namespaces,
+    or is found in more than one, keeps its path if it ends in its name, and otherwise is recorded at the path of its
     namespace (qore#8648).
 */
 static std::string qoreAOTClassLocationPath(const AOTSerializeState& state, const qore_class_private& priv) {
