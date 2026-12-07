@@ -3258,6 +3258,8 @@
     - @ref serversenteventhandlerintro "ServerSentEventHandler" module
       - every SSE stream bounds the data held for its client, and a slow client is dropped instead of making the
         publisher wait or the server's memory grow (see @ref httpserverasyncio_sse_buffer)
+      - the \c heartbeat_msg option, which was refused as unknown, sets the heartbeat message: comment lines that end
+        with an empty line, checked when the handler is created
       - see @ref serversenteventhandler_v1_2_0 for all changes
 
     - @ref servicenowrestdataproviderintro "ServiceNowRestDataProvider" module
@@ -3741,9 +3743,9 @@
       @ref Qore::Reflection::Namespace::getPathName() "Namespace::getPathName()"
       (<a href="https://github.com/qoretechnologies/qore/issues/8785">issue 8785</a>)
 
-    - Server-Sent Events streams are always sent in UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the
-      \c Accept-Charset of the request; an HTTP/1.x stream whose event could not be converted to the socket's encoding
-      ended without an error (see @ref httpserverasyncio_sse_encoding)
+    - the Server-Sent Events streams of the HTTP server and the responses of its event sources are always sent in
+      UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the \c Accept-Charset of the request; before, an
+      event was sent in the encoding of the connection's socket (see @ref httpserverasyncio_sse_encoding)
       (<a href="https://github.com/qoretechnologies/qore/issues/8793">issue 8793</a>)
 
     - @ref DataProvider::DataProviderActionCatalog::checkAppActionOptions() "checkAppActionOptions()" published the

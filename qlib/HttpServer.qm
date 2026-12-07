@@ -482,7 +482,8 @@ log("started listener on %s", lh.desc);
       handler's own \c UNSUPPORTED-CONTENT-ENCODING error still returns 500
       (<a href="https://github.com/qoretechnologies/qore/issues/8745">issue 8745</a>)
     - an event stream (\c text/event-stream) is sent in UTF-8 with \c charset=utf-8 in its \c Content-Type on every
-      HTTP version, whatever the \c Accept-Charset of the request (see @ref httpserverasyncio_sse_encoding;
+      HTTP version, whatever the \c Accept-Charset of the request, and so is the response of an event source that
+      is not sent as a stream (see @ref httpserverasyncio_sse_encoding;
       <a href="https://github.com/qoretechnologies/qore/issues/8793">issue 8793</a>)
     - a listener whose accepts the async I/O controller stopped on its own (its async target or its listening
       socket was deleted, its listening socket is no longer open, or an accept operation of it could not be submitted
@@ -8022,6 +8023,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 && (!is_h1 || exists async_response_out));
             if (rv.sse_source.isUsed()) {
                 remove rv.send_callback;
+            } else if (is_sse) {
+                # the response of an event source that is not sent as a stream is sent by its send_callback, which
+                # gives the UTF-8 bytes of the events: it declares charset=utf-8 like a stream (qore#8793); it is not
+                # a stream
+                rv.hdr = getEventStreamResponseHeaders(rv.hdr);
             }
         }
 
@@ -8197,8 +8203,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
         # a response that does not end the exchange (a Server-Sent Events stream, a protocol upgrade, or an extended
         # CONNECT response) is never completely sent
-        if (after_send && ((rv.streaming && ext_connect) || (rv.sse_source && rv.sse_source.isUsed())
-                || rv.hdr."Content-Type" == MimeTypeSse
+        if (after_send && ((rv.streaming && ext_connect)
+                || (rv.sse_source ? rv.sse_source.isUsed() : rv.hdr."Content-Type" == MimeTypeSse)
                 || rv."code" == 101)) {
             if (async_response_out) {
                 remove async_response_out.after_send;
@@ -8745,6 +8751,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         hdr."Content-Type" = ct + ";charset=utf-8";
         return hdr;
     }
+
 
     #! Sets up the stream of a Server-Sent Events response on the async I/O controller
     /** Called by sendReply() for an event stream: a response of a socket handler with the \c text/event-stream
@@ -9348,7 +9355,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         };
         # the response is logged by the code that sends it, as above; an event stream and a protocol upgrade are sent by
         # sendReply() itself, which does not log them
-        if (rv."code" == 101 || rv.hdr."Content-Type" == MimeTypeSse || (rv.sse_source && rv.sse_source.isUsed())) {
+        if (rv."code" == 101
+                || (rv.sse_source ? rv.sse_source.isUsed() : rv.hdr."Content-Type" == MimeTypeSse)) {
             listener.logResponse(cx, rv);
         }
     }
