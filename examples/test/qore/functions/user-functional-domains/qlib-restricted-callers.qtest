@@ -118,13 +118,16 @@ scheme runs after: 1
 ";
 
         #! the output of the case of a lazy registration made after the module's initialization
+        /** A restricted reader may not publish what it builds, so the catalog worker runs the registration that
+            unrestricted code made, once, as for a sandboxed reader, and not with the reader's restrictions (qore#8804)
+        */
         const ExpectedLate = "late registered
-restricted read: INVALID-FUNCTION-ACCESS
-restricted read again: INVALID-FUNCTION-ACCESS
-late runs: 2
+restricted read: \"late-action\"
+restricted read again: \"late-action\"
+late runs: 1
 failures: 0
 unrestricted read: late-action
-late runs: 3
+late runs: 1
 restricted read after: \"late-action\"
 ";
 
@@ -248,7 +251,7 @@ direct call: PARSE-EXCEPTION: functional domain: PROCESS_CONTROL
             \testLazy());
         addTestCase("deferred registrations of the initialization of a qcc-compiled library module run as deferred "
             "module initialization", \testLazyAot());
-        addTestCase("a lazy registration that a restricted reader cannot run is run by the next reader",
+        addTestCase("a lazy registration that a restricted reader needs is run by the catalog worker",
             \testLate());
         addTestCase("restricted code cannot give its own code the exemption of deferred module initialization",
             \testClosures());
