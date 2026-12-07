@@ -409,7 +409,7 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
             hash<auto> hf_opts = hf.inference().getConstructorOptions();
             string label = sprintf("pinned Hub client with %y", i);
             assertEq(NOTHING, hf_opts.ssl_pinned_cert, label + ": no pin");
-            assertEq(NOTHING, hf_opts.ssl_verify_cert, label + ": no opt-out");
+            assertEq(True, hf_opts.ssl_verify_cert, label + ": no opt-out; always verified");
             assertEq(NOTHING, hf_opts.accept_all_certs, label + ": no opt-out");
             assertEq(NOTHING, hf_opts.ssl_verify_mode, label + ": no opt-out");
             assertEq("/test/ca.pem", hf_opts.ssl_ca_file, label + ": the trust options");
@@ -436,7 +436,7 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
                 hash<auto> hf_opts = hf.inference().getConstructorOptions();
                 string label = sprintf("Hub client with %y and a pinned shared manager", i);
                 assertEq(NOTHING, hf_opts.ssl_pinned_cert, label + ": no pin");
-                assertEq(NOTHING, hf_opts.ssl_verify_cert, label + ": no opt-out");
+                assertEq(True, hf_opts.ssl_verify_cert, label + ": no opt-out; always verified");
                 assertEq(NOTHING, hf_opts.accept_all_certs, label + ": no opt-out");
                 assertEq(NOTHING, hf_opts.ssl_verify_mode, label + ": no opt-out");
                 assertEq("/test/ca.pem", hf_opts.ssl_ca_file, label + ": the trust options");
@@ -504,10 +504,15 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
             "url": "https://a.example.com"};
         assertEq(opts - "url", rest_tls_options_for_url(opts, "https://a.example.com/api",
             "https://A.example.com:443/token"), "same origin: all the TLS options");
-        assertEq({"ssl_ca_file": "/test/ca.pem"}, rest_tls_options_for_url(opts, "https://a.example.com/api",
-            "https://b.example.com/token"), "another host");
-        assertEq({"ssl_ca_file": "/test/ca.pem"}, rest_tls_options_for_url(opts, "https://a.example.com/api",
-            "https://a.example.com:8443/token"), "another port");
+        # another server of a pinned client is always verified (qore#8723)
+        assertEq({"ssl_ca_file": "/test/ca.pem", "ssl_verify_cert": True}, rest_tls_options_for_url(opts,
+            "https://a.example.com/api", "https://b.example.com/token"), "another host");
+        assertEq({"ssl_ca_file": "/test/ca.pem", "ssl_verify_cert": True}, rest_tls_options_for_url(opts,
+            "https://a.example.com/api", "https://a.example.com:8443/token"), "another port");
+        assertEq({"ssl_verify_cert": True}, rest_tls_options_for_url({"ssl_pinned_cert": pki.other_cert},
+            "https://a.example.com", "https://b.example.com"), "pinned, another host, no verification option");
+        assertEq({"ssl_verify_cert": True}, rest_tls_options_for_other_server({"ssl_pinned_cert": pki.other_cert,
+            "accept_all_certs": True}), "pinned, other server: verified");
         assertEq({"ssl_ca_file": "/test/ca.pem", "ssl_verify_cert": False}, rest_tls_options_for_url(
             opts - "ssl_pinned_cert", "https://a.example.com", "https://b.example.com"), "unpinned: the opt-out");
         assertEq({"ssl_verify_mode": SSL_VERIFY_PEER}, rest_tls_options_for_url({"ssl_pinned_cert": pki.other_cert,

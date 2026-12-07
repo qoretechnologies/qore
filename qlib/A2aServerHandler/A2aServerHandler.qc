@@ -1376,9 +1376,10 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         (\c ssl_verify_cert @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_PEER); other keys are ignored,
         also \c ssl_pinned_cert, which pins the certificate of one server while the deliveries go to every webhook
         server, and an opt-out given with it, which relies on the pin (see
-        @ref RestClient::rest_tls_options_for_other_server() "rest_tls_options_for_other_server()");
-        without a verification option, the returned options have no \c ssl_verify_mode, so that the deliveries
-        follow the process-wide TLS verification mode (see set_global_tls_verify_mode())
+        @ref RestClient::rest_tls_options_for_other_server() "rest_tls_options_for_other_server()"): with a pin, the
+        deliveries always verify the webhook servers (\c ssl_verify_mode \c SSL_VERIFY_PEER); otherwise, without a
+        verification option, the returned options have no \c ssl_verify_mode, so that the deliveries follow the
+        process-wide TLS verification mode (see set_global_tls_verify_mode())
 
         @return the options of the push notification connection manager
 

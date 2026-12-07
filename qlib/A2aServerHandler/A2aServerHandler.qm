@@ -134,7 +134,8 @@ module A2aServerHandler {
     \c ssl_verify_mode \c SSL_VERIFY_PEER turns it on, also under
     @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant".  A certificate pinned with \c ssl_pinned_cert is that of one
     server, while the deliveries go to the webhook servers of every client, so it is not applied, nor is an opt-out
-    given with it, which relies on the pin (see
+    given with it, which relies on the pin; the deliveries then always verify the webhook servers, whatever the
+    process-wide mode (see
     @ref RestClient::rest_tls_options_for_other_server() "rest_tls_options_for_other_server()").  A host that builds
     the manager itself passes the
     same options to

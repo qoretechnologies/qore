@@ -303,7 +303,7 @@ class A2aServerHandlerPushTlsTest inherits QUnit::Test {
                 "ssl_ca_file": pki.ca_file} + i);
             string label = sprintf("pin with %y", i);
             assertFalse(opts.hasKey("ssl_pinned_cert"), label + ": no pin");
-            assertFalse(opts.hasKey("ssl_verify_mode"), label + ": no opt-out");
+            assertEq(SSL_VERIFY_PEER, opts.ssl_verify_mode, label + ": no opt-out; always verified");
             assertFalse(opts.accept_all_certs, label + ": no opt-out");
             assertEq(pki.ca_file, opts.ssl_ca_file, label + ": the trust options");
         }
@@ -355,6 +355,18 @@ class A2aServerHandlerPushTlsTest inherits QUnit::Test {
         assertEq(0, hits);
         assertEq(1, errors.size());
         assertRegex("verify error 62", errors[0] ?? "");
+
+        # with a pin, the webhook servers are verified also under the tolerant process-wide mode
+        TlsVerifyMode saved = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(saved);
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        (hits, errors) = push("unknown", {"ssl_pinned_cert": pki.other_cert});
+        assertEq(0, hits, "tolerant mode");
+        assertEq(1, errors.size(), "tolerant mode");
+        assertRegex("verify error 18", errors[0] ?? "", "tolerant mode");
+        # without a pin, the tolerant mode applies (see globalModeTest())
+        (hits, errors) = push("unknown");
+        assertEq(1, hits, sprintf("tolerant mode without a pin: %y", errors));
     }
 
     #! Delivers a push notification with the given handler to the two trusted webhook servers, each of its own origin
