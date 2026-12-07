@@ -29024,7 +29024,7 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
     // "http://proxy\0:secret@x" gave the proxy "proxy" on port 80; parse_url() refuses it too; the message is fixed
     // and gives no text of the URL (qore#8674)
     {
-        static const std::string nul_cases[] = {
+        const std::string nul_cases[] = {
             std::string("http://proxy\0:secret@x", sizeof("http://proxy\0:secret@x") - 1),
             std::string("http://proxy.example.com:3128\0", sizeof("http://proxy.example.com:3128\0") - 1),
             std::string("\0http://proxy.example.com", sizeof("\0http://proxy.example.com") - 1),

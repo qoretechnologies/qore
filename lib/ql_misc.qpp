@@ -1723,17 +1723,24 @@ hash<UrlInfo> h = parse_url(url_string, True);
     @since %Qore 3.0 a URL with a NUL character raises \c PARSE-URL-ERROR; previously the URL was cut at the NUL
     character; all that follows the \c ":" after an IPv6 address in brackets is its port, and anything but digits
     there raises \c PARSE-URL-ERROR (ex: <tt>mongodb://[::1]:27017,[::2]:27018/db</tt>); previously part or all of
-    the text after the address was dropped; the user information, the host and the port end at the first \c "#",
-    and the fragment that follows is given at the end of the path (ex: <tt>http://proxy:3128\#\@evil:80</tt> is the
-    host \c "proxy", the port \c 3128 and the path \c "\#\@evil:80"); previously an \c "\@" in the fragment made the
-    text before it the user information; the host ends at a \c "?" also when a \c "/" follows in the query; an IPv6
-    address must be enclosed in brackets, and a host and port with more than one \c ":" raises \c PARSE-URL-ERROR
-    (ex: <tt>http://::1:8080</tt>; also the host \c "::", which was accepted); previously the text after the last
-    \c ":" was taken as the port; a host in brackets must be an IPv6 address, which can be followed by \c "%" and a
-    zone, taken verbatim (ex: <tt>http://[fe80::1%25eth0]</tt> has the host \c "fe80::1%25eth0"), and any other
-    host in brackets, also an \c IPvFuture address, which no connection can use, raises \c PARSE-URL-ERROR with a
-    message that gives no text of the URL (ex: <tt>http://[u:pw]\#x\@proxy</tt>, where the text in the brackets can
-    be a password); previously any text in brackets was taken as the host
+    the text after the address was dropped; the user information, the host and the port end at the first \c "#", and the
+    fragment that follows is given at the end of the path (ex: <tt>http://host:8080\#frag</tt> is the host \c "host",
+    the port \c 8080 and the path \c "\#frag"); a URL with an ambiguous authority, in which a raw \c "#" or \c "?" comes
+    before an \c "\@" that %Qore 2 took for the end of the user information, raises \c PARSE-URL-ERROR with a message
+    that gives no text of the URL, as the text before the \c "#" or \c "?" can be user information that would be taken
+    as the host and the port, and the text after it a fragment or a query that would give another host; a \c "#" or
+    \c "?" in user information must be given as \c "%23" or \c "%3F", and an \c "\@" in a fragment or a query as
+    \c "%40"; previously the user information ended at the last \c "\@" before the
+    path, also after a \c "#"; the host ends at a \c "?" also when a \c "/" follows in the query; an IPv6 address must
+    be enclosed in brackets, and a host and port with more than one \c ":" raises \c PARSE-URL-ERROR
+    (ex: <tt>http://::1:8080</tt>; also the host \c "::", which was accepted); previously the text after the last \c ":"
+    was taken as the port; a host in brackets must be an IPv6 address, which can be followed by \c "%" and a zone, taken
+    verbatim but without a \c ":", which no interface name or index has (ex: <tt>http://[fe80::1%25eth0]</tt> has the
+    host \c "fe80::1%25eth0"); any other host in brackets, also an \c IPvFuture address, which no connection can use, or
+    a zone with a \c ":", and a \c "[" or \c "]" in a host that is not an IPv6 address in brackets raise
+    \c PARSE-URL-ERROR with a message that gives no text of the URL, as such a host can hold part of a user name or a
+    password; previously any text in brackets was taken as the host; a \c "[" or \c "]" in user information must be
+    given as \c "%5B" or \c "%5D"
 */
 hash<UrlInfo> parse_url(string url, bool keep_brackets) [flags=NAMED_ARGS] {
     QoreURL qurl(url, keep_brackets, xsink);
@@ -1787,17 +1794,24 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     @since %Qore 3.0 a URL with a NUL character raises \c PARSE-URL-ERROR; previously the URL was cut at the NUL
     character; all that follows the \c ":" after an IPv6 address in brackets is its port, and anything but digits
     there raises \c PARSE-URL-ERROR (ex: <tt>mongodb://[::1]:27017,[::2]:27018/db</tt>); previously part or all of
-    the text after the address was dropped; the user information, the host and the port end at the first \c "#",
-    and the fragment that follows is given at the end of the path (ex: <tt>http://proxy:3128\#\@evil:80</tt> is the
-    host \c "proxy", the port \c 3128 and the path \c "\#\@evil:80"); previously an \c "\@" in the fragment made the
-    text before it the user information; the host ends at a \c "?" also when a \c "/" follows in the query; an IPv6
-    address must be enclosed in brackets, and a host and port with more than one \c ":" raises \c PARSE-URL-ERROR
-    (ex: <tt>http://::1:8080</tt>; also the host \c "::", which was accepted); previously the text after the last
-    \c ":" was taken as the port; a host in brackets must be an IPv6 address, which can be followed by \c "%" and a
-    zone, taken verbatim (ex: <tt>http://[fe80::1%25eth0]</tt> has the host \c "fe80::1%25eth0"), and any other
-    host in brackets, also an \c IPvFuture address, which no connection can use, raises \c PARSE-URL-ERROR with a
-    message that gives no text of the URL (ex: <tt>http://[u:pw]\#x\@proxy</tt>, where the text in the brackets can
-    be a password); previously any text in brackets was taken as the host
+    the text after the address was dropped; the user information, the host and the port end at the first \c "#", and the
+    fragment that follows is given at the end of the path (ex: <tt>http://host:8080\#frag</tt> is the host \c "host",
+    the port \c 8080 and the path \c "\#frag"); a URL with an ambiguous authority, in which a raw \c "#" or \c "?" comes
+    before an \c "\@" that %Qore 2 took for the end of the user information, raises \c PARSE-URL-ERROR with a message
+    that gives no text of the URL, as the text before the \c "#" or \c "?" can be user information that would be taken
+    as the host and the port, and the text after it a fragment or a query that would give another host; a \c "#" or
+    \c "?" in user information must be given as \c "%23" or \c "%3F", and an \c "\@" in a fragment or a query as
+    \c "%40"; previously the user information ended at the last \c "\@" before the
+    path, also after a \c "#"; the host ends at a \c "?" also when a \c "/" follows in the query; an IPv6 address must
+    be enclosed in brackets, and a host and port with more than one \c ":" raises \c PARSE-URL-ERROR
+    (ex: <tt>http://::1:8080</tt>; also the host \c "::", which was accepted); previously the text after the last \c ":"
+    was taken as the port; a host in brackets must be an IPv6 address, which can be followed by \c "%" and a zone, taken
+    verbatim but without a \c ":", which no interface name or index has (ex: <tt>http://[fe80::1%25eth0]</tt> has the
+    host \c "fe80::1%25eth0"); any other host in brackets, also an \c IPvFuture address, which no connection can use, or
+    a zone with a \c ":", and a \c "[" or \c "]" in a host that is not an IPv6 address in brackets raise
+    \c PARSE-URL-ERROR with a message that gives no text of the URL, as such a host can hold part of a user name or a
+    password; previously any text in brackets was taken as the host; a \c "[" or \c "]" in user information must be
+    given as \c "%5B" or \c "%5D"
 */
 hash<UrlInfo> parse_url(string url, *int options) [flags=NAMED_ARGS] {
     QoreURL qurl(xsink, url, options);
@@ -2145,17 +2159,15 @@ string get_http_accept_charset(*string accept_charset) [flags=RET_VALUE_ONLY,NAM
     @throw PARSE-URL-ERROR the URL cannot be parsed; the message of the exception has any password masked; a URL with a
     NUL character cannot be parsed, and it is not shown in the exception
 
-    @note A raw \c '#' ends the host of a URL, so that \c "http://user:12#pw@host" has the host \c "user", the port
-    \c 12 and no password, but %Qore 2 read the password \c "12#pw" in it: when %Qore 2 read a password in a URL that
-    the parser does not find there (see @ref get_masked_url()), the URL is returned as @ref get_masked_url() returns
-    it, as given with the passwords masked (\c "http://user:<masked>@host"), and not rebuilt from its parts, so that
-    the scheme keeps its case and a port 0 is kept, where %Qore 2 gave the URL rebuilt from the parts that it read
-    (with the scheme in lower case and without a port 0); a URL rebuilt from such parts would give no password, but
-    its host and port are not the ones that the URL has now; a host in brackets must be an IPv6 address (see
-    @ref parse_url()), but where the user name that %Qore 2 read ends with \c "[" and the start of an IPv6 address
-    and the password continues it as an IPv6 address with an optional zone (\c "http://[fe80::1:cafe]\#x\@proxy"),
-    the host is that address, which a URL rebuilt from the parts of the URL gives; a \c "#" in a password must be
-    given as \c "%23"
+    @note A URL with an ambiguous authority, in which a raw \c '#' or \c '?' comes before an \c '@' that %Qore 2 took
+    for the end of the user information, a host in brackets that is not an IPv6 address or that has a zone with a
+    \c ':', or a \c '[' or \c ']' outside the brackets of a host cannot be parsed, as the host would hold part of a user
+    name or a password that %Qore 2 read (see @ref parse_url()); a URL with an empty authority, whose host and port are
+    empty, has no password, but %Qore 2 could read one in the text after it: when %Qore 2 read a password in a URL that
+    the parser does not find there (see @ref get_masked_url()), the URL is returned as @ref get_masked_url() returns it,
+    as given with the passwords masked, and not rebuilt from its parts, so that the scheme keeps its case and a port 0
+    is kept, where %Qore 2 gave the URL rebuilt from the parts that it read (with the scheme in lower case and without a
+    port 0); a \c "#" in a password must be given as \c "%23"
 
     @see get_masked_url() for a function that never throws, for messages and logs
 
@@ -2229,13 +2241,11 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
     address in brackets at the start of the host) and the last \c '@' is masked, as a password can have a raw
     \c '?', \c '#' or \c '/'.  The rest of the string is returned as given.
 
-    A raw \c '#' ends the host of a URL, so that \c "http://user:12#pw@host" has the host \c "user", the port
-    \c 12 and no password, but %Qore 2 read the password \c "12#pw" in it, and a URL with a raw \c '#' in its
-    password can come from code written for it: the password that %Qore 2 read in the URL as given is masked too
-    (\c "http://user:<masked>@host"), and when it is not the one that the parser finds, all text from the first to
-    the last character of either is masked (\c "http://user:pw@host#x@y" gives \c "http://user:<masked>@y", as
-    %Qore 2 read the password \c "pw@host#x" in it).  A URL in which neither finds a password, such as
-    \c "http://host:80/p#a@b", is returned unchanged
+    A URL with an ambiguous authority, in which a raw \c '#' or \c '?' comes before an \c '@' that %Qore 2 took for the
+    end of the user information, cannot be parsed (see @ref parse_url()), but %Qore 2 read a password with the raw
+    \c '#' or \c '?' in it, and such a URL can come from code written for it: the password that %Qore 2 read in the URL
+    as given is masked too, and when it is not the one that the parser finds, all text from the first to the last
+    character of either is masked.  A URL in which neither finds a password is returned unchanged
 
     @param url the URL to process
 

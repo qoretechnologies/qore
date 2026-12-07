@@ -17,6 +17,7 @@ public class parseUrlTest inherits QUnit::Test {
         addTestCase("Test 1", \test());
         addTestCase("port test", \portTest());
         addTestCase("authority end test", \authorityEndTest());
+        addTestCase("raw hash before the end of the user information test", \rawHashUserInfoTest());
         addTestCase("unbracketed IPv6 host test", \unbracketedIpv6Test());
         addTestCase("high-byte (>= 0x80) URL components test", \highByteComponentsTest());
         addTestCase("decode_url high-byte (>= 0x80) test", \decodeUrlHighByteTest());
@@ -307,20 +308,19 @@ public class parseUrlTest inherits QUnit::Test {
 
     # the authority (user information, host and port) ends at the first "#": what follows is the fragment (qore#8827)
     authorityEndTest() {
-        # the fragment is given in the path, as it is after a path
-        assertEq(<UrlInfo>{"protocol": "http", "host": "proxy", "port": 3128, "path": "#@evil:80"},
-            parse_url("http://proxy:3128#@evil:80"));
-        assertEq(<UrlInfo>{"protocol": "http", "host": "proxy.example.com", "port": 3128,
-            "path": "#@evil.example.com:80"}, parse_url("http://proxy.example.com:3128#@evil.example.com:80"));
+        # the fragment is given in the path, as it is after a path; an '@' in a fragment that follows the host or
+        # port directly is refused (see rawHashUserInfoTest())
+        assertEq(<UrlInfo>{"protocol": "http", "host": "proxy", "port": 3128, "path": "#evil:80"},
+            parse_url("http://proxy:3128#evil:80"));
         assertEq(<UrlInfo>{"protocol": "https", "host": "host", "path": "#fragment"},
             parse_url("https://host#fragment"));
         assertEq(<UrlInfo>{"protocol": "https", "host": "host", "path": "#"}, parse_url("https://host#"));
         assertEq(<UrlInfo>{"protocol": "http", "username": "u", "password": "p", "host": "host", "port": 80,
-            "path": "#a:b@c:1"}, parse_url("http://u:p@host:80#a:b@c:1"));
-        assertEq(<UrlInfo>{"protocol": "http", "host": "::1", "port": 80, "path": "#@evil:80"},
-            parse_url("http://[::1]:80#@evil:80"));
+            "path": "#a:b"}, parse_url("http://u:p@host:80#a:b"));
+        assertEq(<UrlInfo>{"protocol": "http", "host": "::1", "port": 80, "path": "#evil:80"},
+            parse_url("http://[::1]:80#evil:80"));
         # a fragment after a path or a query stays in the path, as before
-        assertEq(<UrlInfo>{"protocol": "http", "host": "host", "path": "/p#f@x:1"}, parse_url("http://host/p#f@x:1"));
+        assertEq(<UrlInfo>{"protocol": "http", "host": "host", "path": "/p#f@x"}, parse_url("http://host/p#f@x"));
         assertEq(<UrlInfo>{"protocol": "http", "host": "host", "path": "/p?q=1#f"}, parse_url("http://host/p?q=1#f"));
         assertEq(<UrlInfo>{"protocol": "https", "host": "host", "port": 1234, "path": "?a=1#f"},
             parse_url("https://host:1234?a=1#f"));
@@ -345,22 +345,19 @@ public class parseUrlTest inherits QUnit::Test {
             assertEq(-1, get_masked_url(url).find(secret), url);
             assertNothing(parseURL(url), url);
         }
-        # a password of digits before a raw "#" is the port, as RFC 3986 reads the URL
-        assertEq(<UrlInfo>{"protocol": "http", "host": "user", "port": 1, "path": "#" + secret + "@proxy"},
-            parse_url("http://user:1#" + secret + "@proxy"));
         # HTTPClient takes the host and the port before the "#"
         HTTPClient hc();
-        hc.setURL("http://proxy:3128#@evil:80");
+        hc.setURL("http://proxy:3128#evil:80");
         assertEq("http://proxy:3128", hc.getURL());
-        hc.setProxyURL("http://proxy:3128#@evil:80");
+        hc.setProxyURL("http://proxy:3128#evil:80");
         assertEq("http://proxy:3128", hc.getProxyURL());
         # FtpClient takes the host before the "#"
         FtpClient fc();
-        fc.setURL("ftp://u:p@ftp.example.com#@evil:21/");
+        fc.setURL("ftp://u:p@ftp.example.com#evil:21/");
         assertEq("ftp.example.com", fc.getHostName());
         # the brackets are kept with QURL_KEEP_BRACKETS
-        assertEq(<UrlInfo>{"protocol": "http", "host": "[::1]", "port": 80, "path": "#x@y:1"},
-            parse_url("http://[::1]:80#x@y:1", QURL_KEEP_BRACKETS));
+        assertEq(<UrlInfo>{"protocol": "http", "host": "[::1]", "port": 80, "path": "#x:1"},
+            parse_url("http://[::1]:80#x:1", QURL_KEEP_BRACKETS));
         # a NUL character in the fragment is refused as anywhere else
         assertThrows("PARSE-URL-ERROR", "NUL", \parse_url(), ("http://h#a" + chr(0) + "b",));
         # a "://" after the password of a URL without a scheme does not stop the password from being masked
@@ -370,6 +367,151 @@ public class parseUrlTest inherits QUnit::Test {
         assertEq(<UrlInfo>{"protocol": "https", "host": "host", "path": "?a=/b"}, parse_url("https://host?a=/b"));
         assertEq(<UrlInfo>{"protocol": "https", "host": "host", "port": 8080, "path": "?x=/y"},
             parse_url("https://host:8080?x=/y"));
+    }
+
+    # a raw "#" before an "@" that release 2.2.1 took for the end of the user information is refused: the text before
+    # the "#" would be the host and the port, so that a user name and a password of digits before a raw "#" were
+    # given as the host and the port, and the text after the "#" can be a fragment with another host; the message is
+    # fixed and gives no text of the URL (qore#8827)
+    rawHashUserInfoTest() {
+        string secret = "SEC" + "RET";
+        # the numbers stand for the digits of a password or a user name, which must not be given as a host or a port
+        list<string> refused = (
+            # a password of digits followed by a raw "#", without and with a port, a path and a query
+            "http://user:1234#" + secret + "@proxy",
+            "http://user:1234#" + secret + "@proxy:8080",
+            "http://user:1234#" + secret + "@proxy:8080/p",
+            "http://user:1234#" + secret + "@proxy/p?q=1",
+            "http://user:1234#@proxy",
+            "http://user:1234#@proxy:8080",
+            "http://user:1234#:5678@proxy",
+            "user:1234#" + secret + "@proxy",
+            "user:1234#" + secret + "@proxy:8080",
+            "HTTPS://user:1234#" + secret + "@proxy:8443",
+            "redis://user:1234#" + secret + "@proxy:6379/0",
+            # a password of digits and ':' before a raw "#"
+            "http://user:12#34:56@proxy:8080",
+            "http://12:34#" + secret + "@proxy",
+            # a user name of digits before a raw "#", with and without a password
+            "http://1234#x@proxy",
+            "http://1234#x:5678@proxy:8080",
+            "http://1234#:5678@proxy",
+            "http://user#x:5678@proxy",
+            # a raw "#" after an IPv6 address in brackets that the user name and the password of release 2.2.1 make
+            # up, and after one with a port of digits that release 2.2.1 read as a password
+            "http://[fe80::1:1234]#" + secret + "@proxy",
+            "http://[::1]:1234#" + secret + "@proxy",
+            # a fragment with an "@" that follows the host or port directly, which release 2.2.1 read as the end of
+            # the user information
+            "http://proxy:3128#@evil:80",
+            "http://proxy.example.com:3128#@evil.example.com:80",
+            "http://u:p@host:80#a:b@c:1",
+            "http://user:pw@host#x@y",
+            "http://[::1]:80#@evil:80",
+            "http://host#a@b",
+            "ftp://u:p@ftp.example.com#@evil:21/",
+            # a fragment with an "@" and a ':' after a path, which release 2.2.1 read as a password with a "/" (issue
+            # #3457)
+            "http://host/p#f@x:1",
+            "http://user:1234/x#y@proxy:1",
+            # a "#" in what release 2.2.1 read as the scheme, before the user information
+            "user:1234#://x@proxy",
+            # a raw "?" before the "@", where release 2.2.1 took the path at a later "/": an empty user name, which
+            # release 2.2.1 did not look for a port after, a password of digits, and a user name of digits
+            "http://:1234?" + secret + "@proxy/p",
+            "http://1234?x@proxy/p",
+            "http://host?a@b/c",
+        );
+        string msg = "URL has a raw '#' or '?' before an '@' that ends the user information; a '#' or '?' in a user "
+            "name or a password must be given as \"%23\" or \"%3F\", and an '@' in a fragment or a query that follows "
+            "the host or port directly as \"%40\"";
+        foreach string url in (refused) {
+            foreach int opts in (0, QURL_KEEP_BRACKETS, QURL_DECODE, QURL_MAINTAIN_CASE) {
+                *hash<ExceptionInfo> ex = getException(\parse_url(), (url, opts));
+                assertEq("PARSE-URL-ERROR", ex.err, url);
+                # the message is fixed: it gives no host, port, user name or password
+                assertEq(msg, ex.desc, url);
+            }
+            assertNothing(parseURL(url), url);
+            *hash<ExceptionInfo> safe_ex = getException(\get_safe_url(), (url,));
+            assertEq("PARSE-URL-ERROR", safe_ex.err, url);
+            assertEq(-1, safe_ex.desc.find(secret), url);
+            # get_masked_url() masks the password that release 2.2.1 read
+            assertEq(-1, get_masked_url(url).find(secret), url);
+        }
+        # a password of digits and ':' before a raw "#" is refused for the ':' in the host and port that it makes
+        foreach string url in ("http://user:12:34#" + secret + "@proxy", "http://user:12:34#" + secret + "@proxy:80") {
+            *hash<ExceptionInfo> ex = getException(\parse_url(), (url,));
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(-1, ex.desc.find(secret), url);
+            assertEq(-1, ex.desc.find("34"), url);
+            assertNothing(parseURL(url), url);
+        }
+        # the password of digits is masked in get_masked_url() and not given in the error of get_safe_url()
+        foreach string url in ("http://user:1234#" + secret + "@proxy", "http://user:1234#" + secret + "@proxy:8080") {
+            assertEq(-1, get_masked_url(url).find("1234"), url);
+            assertEq(-1, getException(\get_safe_url(), (url,)).desc.find("1234"), url);
+        }
+        # the clients refuse such a URL and keep the URLs that were set; the error gives no text of the URL
+        foreach string url in ("http://user:1234#" + secret + "@proxy", "http://user:1234#@proxy:3128",
+                "http://proxy:3128#@evil:80") {
+            HTTPClient hc({"url": "http://host:8080/p", "proxy": "http://proxy:3128"});
+            *hash<ExceptionInfo> ex = getException(\hc.setURL(), (url,));
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, url);
+            assertEq(-1, ex.desc.find(secret), url);
+            assertEq(-1, ex.desc.find("1234"), url);
+            ex = getException(\hc.setProxyURL(), (url,));
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, url);
+            assertEq(-1, ex.desc.find(secret), url);
+            assertEq(-1, ex.desc.find("1234"), url);
+            assertEq("http://host:8080/p", hc.getURL(), url);
+            assertEq("http://proxy:3128", hc.getProxyURL(), url);
+            ex = getException(sub (string u) { new HTTPClient({"url": u}); }, (url,));
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, url);
+            assertEq(-1, ex.desc.find("1234"), url);
+        }
+        *hash<ExceptionInfo> ftp_ex = getException(\(new FtpClient()).setURL(), ("ftp://u:1234#p@ftp.example.com/",));
+        assertTrue(exists ftp_ex, "FtpClient::setURL()");
+        assertEq(-1, (ftp_ex.desc ?? "").find("1234"), "FtpClient::setURL()");
+
+        # an "@" after a path or a query, and a raw "#" after the user information, are accepted
+        assertEq(<UrlInfo>{"protocol": "http", "username": "user", "password": "1234", "host": "proxy",
+            "path": "#frag"}, parse_url("http://user:1234@proxy#frag"));
+        assertEq(<UrlInfo>{"protocol": "http", "username": "user", "password": "1234", "host": "proxy", "port": 8080,
+            "path": "#frag"}, parse_url("http://user:1234@proxy:8080#frag"));
+        assertEq(<UrlInfo>{"protocol": "http", "username": "user", "password": "1234", "host": "proxy", "port": 8080,
+            "path": "/#a@b"}, parse_url("http://user:1234@proxy:8080/#a@b"));
+        assertEq(<UrlInfo>{"protocol": "http", "username": "1234", "host": "proxy", "path": "#x"},
+            parse_url("http://1234@proxy#x"));
+        assertEq(<UrlInfo>{"protocol": "http", "username": "12", "password": "34", "host": "proxy", "port": 56,
+            "path": "#78"}, parse_url("http://12:34@proxy:56#78"));
+        assertEq(<UrlInfo>{"protocol": "http", "host": "proxy", "port": 3128, "path": "?u=a#b@c"},
+            parse_url("http://proxy:3128?u=a#b@c"));
+        assertEq(<UrlInfo>{"protocol": "http", "host": "host", "port": 80, "path": "/p#a@b"},
+            parse_url("http://host:80/p#a@b"));
+        # a URL with an empty authority has no host or port that user information could be read as, so it is not
+        # refused; the password that release 2.2.1 read after it is masked
+        foreach string url in ("http://#user:" + secret + "@proxy", "HTTP://#user:" + secret + "@proxy:0/p") {
+            hash<UrlInfo> h = parse_url(url);
+            assertEq(("protocol", "path"), keys h, url);
+            assertEq(url.substr(7), h.path, url);
+            assertEq(-1, get_safe_url(url).find(secret), url);
+            assertEq(-1, get_masked_url(url).find(secret), url);
+            assertEq(regex_subst(url, secret, "<masked>"), get_safe_url(url), url);
+        }
+        # a raw "?" in a password that both read up to the "@", also after an empty user name, and an "@" in a query
+        # without a "/" after it
+        assertEq(<UrlInfo>{"protocol": "redis", "username": "", "password": "1234?" + secret, "host": "proxy",
+            "port": 6379, "path": "/0"}, parse_url("redis://:1234?" + secret + "@proxy:6379/0"));
+        assertEq(<UrlInfo>{"protocol": "http", "username": "user", "password": "1234?x", "host": "proxy"},
+            parse_url("http://user:1234?x@proxy"));
+        assertEq(<UrlInfo>{"protocol": "http", "username": "user", "password": "1234?x", "host": "proxy",
+            "path": "/p"}, parse_url("http://user:1234?x@proxy/p"));
+        assertEq(<UrlInfo>{"protocol": "http", "host": "host", "path": "?email=a@b.com"},
+            parse_url("http://host?email=a@b.com"));
+        # a "#" in a password given as "%23"
+        assertEq(<UrlInfo>{"protocol": "http", "username": "user", "password": "1234#" + secret, "host": "proxy",
+            "port": 8080}, parse_url("http://user:1234%23" + secret + "@proxy:8080", QURL_DECODE));
     }
 
     # an IPv6 address must be enclosed in brackets (RFC 3986 section 3.2.2): without them, the end of the address and

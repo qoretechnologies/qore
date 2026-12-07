@@ -25,24 +25,25 @@ public class getSafeUrlTest inherits QUnit::Test {
         assertEq(":<masked>@:8001/path", get_safe_url(":pass@:8001/path"));
         assertEq("http://user:<masked>@host/p#frag", get_safe_url("http://user:password@host/p#frag"));
 
-        # a raw '#' ends the authority, so these parse with no password (or with another one), but release 2.2.1
-        # read a password with a raw '#' in them: the URL is returned as get_masked_url() masks it, as release 2.2.1
-        # returned it
-        assertEq("http://user:<masked>@proxy", get_safe_url("http://user:12#password@proxy"));
-        assertEq("http://user:<masked>@proxy:80/p", get_safe_url("http://user:12#password@proxy:80/p"));
-        assertEq("user:<masked>@proxy", get_safe_url("user:12#password@proxy"));
-        assertEq("http://user:<masked>@proxy", get_safe_url("http://user:pw@host:1#password@proxy"));
-        assertEq("http://host#user:<masked>@proxy", get_safe_url("http://host#user:password@proxy"));
-        assertEq("http://user:<masked>@proxy:3128", get_safe_url("http://user:@#password@proxy:3128"));
+        # a raw '#' before the '@' that release 2.2.1 took for the end of the user information is refused, as the
+        # text before the '#' would be the host and the port, with a message that gives no text of the URL
+        # (qore#8827)
+        foreach string url in ("http://user:12#password@proxy", "http://user:12#password@proxy:80/p",
+                "user:12#password@proxy", "http://user:pw@host:1#password@proxy", "http://host#user:password@proxy",
+                "http://user:@#password@proxy:3128", "http://user:pw@host#x@y",
+                convert_encoding("http://user:12#pässword@proxy", "ISO-8859-1")) {
+            # the message is exactly the fixed one, which gives no text of the URL
+            assertThrows("PARSE-URL-ERROR", "^URL has a raw '#' or '\\?' before an '@' that ends the user "
+                "information; a '#' or '\\?' in a user name or a password must be given as \"%23\" or \"%3F\", and "
+                "an '@' in a fragment or a query that follows the host or port directly as \"%40\"$",
+                \get_safe_url(), url);
+        }
         # a host in brackets that is not an IPv6 address is refused, with no text of the URL in the message
         assertThrows("PARSE-URL-ERROR", "^URL has a host in brackets that is not an IPv6 address;",
-            \get_safe_url(), "http://[u:password]#x@proxy:3128");
-        assertEq("http://user:<masked>@y", get_safe_url("http://user:pw@host#x@y"));
-        # the encoding of the URL is kept
-        string url = convert_encoding("http://user:12#pässword@proxy", "ISO-8859-1");
-        string masked = get_safe_url(url);
-        assertEq("ISO-8859-1", masked.encoding());
-        assertEq("http://user:<masked>@proxy", masked);
+            \get_safe_url(), "http://[u:password]:3128");
+        # a URL in another encoding
+        assertEq("http://user:<masked>@proxy", get_safe_url(convert_encoding("http://user:pässword@proxy",
+            "ISO-8859-1")));
 
         # nothing to mask
         map assertEq($1, get_safe_url($1), $1), ("http://host:8080/a@b", "http://host/p#a@b", "http://host:80/p#frag",

@@ -4,7 +4,8 @@
 # Copyright 2026 Qore Technologies, s.r.o.
 #
 # HTTPClient sends no fragment of its URL: parse_url() gives the fragment at the end of the path, and a fragment is not
-# part of the request target (RFC 9110 section 7.1); an "@" in the fragment does not change the host (issue #8827)
+# part of the request target (RFC 9110 section 7.1); an "@" in a fragment that release 2.2.1 read as the end of the user
+# information, which made another host, is refused (issue #8827)
 
 %modern
 
@@ -84,14 +85,22 @@ class HttpClientUrlFragmentTest inherits QUnit::Test {
         LineServer server();
         on_exit server.stop();
 
-        # a fragment after the authority: the request target is "/"; the "@" in the fragment is no user information
-        HTTPClient hc({"url": sprintf("http://127.0.0.1:%d#@evil.invalid:80", server.port)});
+        # a fragment with an "@" that release 2.2.1 read as the end of the user information, which made another host,
+        # is refused, and the URL that was set is kept
+        HTTPClient hc({"url": sprintf("http://127.0.0.1:%d#frag", server.port)});
+        foreach string url in (sprintf("http://127.0.0.1:%d#@evil.invalid:80", server.port),
+                sprintf("http://127.0.0.1:%d/p#f@evil.invalid:1", server.port)) {
+            assertThrows("HTTP-CLIENT-URL-ERROR", \hc.setURL(), url);
+            assertThrows("HTTP-CLIENT-URL-ERROR", sub () { new HTTPClient({"url": url}); });
+        }
+        # a fragment after the authority: the request target is "/"
         assertEq(sprintf("http://127.0.0.1:%d", server.port), hc.getURL());
         hc.send(NOTHING, "GET");
         assertEq("GET / HTTP/1.1", server.get());
 
-        # a fragment after the path and after the query
-        hc.setURL(sprintf("http://127.0.0.1:%d/p#f@x:1", server.port));
+        # a fragment after the path and after the query; an "@" in a fragment after the path is accepted when no ':'
+        # follows it, as release 2.2.1 took the path there too
+        hc.setURL(sprintf("http://127.0.0.1:%d/p#f@x", server.port));
         assertEq(sprintf("http://127.0.0.1:%d/p", server.port), hc.getURL());
         hc.send(NOTHING, "GET");
         assertEq("GET /p HTTP/1.1", server.get());
