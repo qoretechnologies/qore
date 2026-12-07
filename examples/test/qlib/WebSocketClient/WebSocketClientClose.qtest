@@ -327,6 +327,19 @@ class WebSocketClientCloseTest inherits QUnit::Test {
         }
     }
 
+    #! returns the log's entries until each of the given ones has been taken, in the order taken (the host's request
+    #! returns without waiting: "close returned" and the run's completion can be logged in either order)
+    private list<string> logUntilAll(TestHost host, list<string> entries) {
+        hash<string, bool> want = map {$1: True}, entries;
+        list<string> rv = ();
+        while (want) {
+            string e = host.log.get(HangGuard);
+            push rv, e;
+            remove want{e};
+        }
+        return rv;
+    }
+
     #! asserts that the given entries are in the list, in the given order (other entries can be between them)
     private assertOrdered(list<string> l, list<string> order, string msg) {
         int i = 0;
@@ -383,7 +396,7 @@ class WebSocketClientCloseTest inherits QUnit::Test {
             assertEq("opened", host.log.get(HangGuard));
             # the request returns without waiting; the client closes its connection
             host.closeAll();
-            list<string> l = logUntil(host, "completed 1");
+            list<string> l = logUntilAll(host, ("close returned", "completed 1"));
             assertOrdered(l, ("closing", "closing returned", "completed 1"),
                 ver + ": the connection is reported closed before the run completes");
             assertEq(1, countOf(l, "close returned"), ver + ": the request returned");
@@ -547,7 +560,7 @@ class WebSocketClientCloseTest inherits QUnit::Test {
             }
         }
         host.closeAll();
-        list<string> l = logUntil(host, "completed 1");
+        list<string> l = logUntilAll(host, ("close returned", "completed 1"));
         assertEq(1, countOf(l, "close returned"));
         assertEq(1, host.completed(1), "the reconnect thread ended");
         assertFalse(c.isOpen());
@@ -579,12 +592,13 @@ class WebSocketClientCloseTest inherits QUnit::Test {
         on_exit s.close();
         assertEq("registered 1", host.log.get(HangGuard));
         host.closeAll();
-        assertEq("close returned", host.log.get(HangGuard));
+        # the run completes when the connect has ended
+        assertEq(("close returned", "completed 1"), sort(logUntilAll(host, ("close returned", "completed 1"))));
         hash<auto> h = ready.get(HangGuard);
         assertEq("WEBSOCKET-ERROR", h.error.err, sprintf("%y", h.error));
         assertRegex("closed by its host", h.error.desc);
-        assertEq("completed 1", host.log.get(HangGuard), "the run completes when the connect has ended");
         assertFalse(c.isOpen());
+        assertEq(0, host.log.size());
     }
 
     connectionEndTest() {
