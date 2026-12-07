@@ -1447,6 +1447,34 @@ printf(\"flaky failures again: %y\\n\", (map $1.error, DataProviderActionCatalog
 DataProviderActionCatalog::registerAction(flaky_action);
 printf(\"flaky duplicate: %y\\n\", (map $1.desc, DataProviderActionCatalog::getActionsNoInit(app),
     $1.action == \"flaky\")[0]);
+# the same registration made again by trusted governed code, whose callbacks complete it under its sandbox: what they
+# built is not published, and the failure retained for the action stays, also for a reader that may not build it
+bool gov_fail = True;
+hash<DataProviderActionInfo> gov_action = <DataProviderActionInfo>{\"app\": app, \"action\": \"govflaky\",
+    \"path\": \"/govflaky\", \"display_name\": \"govflaky\", \"short_desc\": \"govflaky\", \"desc\": \"govflaky\",
+    \"action_code\": DPAT_API,
+    \"get_output_type\": AbstractDataProviderType sub () {
+        if (gov_fail) {
+            throw \"GOV-TYPE\", \"type\";
+        }
+        return new HashDataType();
+    },
+};
+DataProviderActionCatalog::registerAction(gov_action);
+gov_fail = False;
+SandboxManager gov_sm();
+gov_sm.setUncontrolledApiPolicy(True);
+Program gov_tenant(PO_NEW_STYLE, True);
+gov_tenant.parse(\"%requires DataProvider\\nsub reg(hash<DataProviderActionInfo> a) { \"
+    \"DataProviderActionCatalog::registerAction(a); }\\n\", \"gov-tenant\");
+gov_tenant.setSandboxManager(gov_sm);
+revision = DataProviderActionCatalog::getCatalogRevision();
+gov_tenant.callFunction(\"reg\", gov_action);
+printf(\"gov duplicate: %y %y\\n\", DataProviderActionCatalog::getCatalogRevision() - revision,
+    exists (map $1, DataProviderActionCatalog::getActionsNoInit(app), $1.action == \"govflaky\")[0].get_output_type);
+printf(\"gov failures: %y\\n\", (map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)),
+    $1.action == \"govflaky\"));
+printf(\"reader gov: %s\\n\", reader.callFunction(\"read_error\", app, \"govflaky\"));
 # an action whose only callback fails: the reader gets the failure of its dynamic options
 DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app, \"action\": \"badopts\",
     \"path\": \"/badopts\", \"display_name\": \"badopts\", \"short_desc\": \"badopts\", \"desc\": \"badopts\",
@@ -1470,7 +1498,8 @@ printf(\"badopts: %y %y\\n\", exists badopts.get_dynamic_options, err);
             "bad again: 0", "reader bad again: ACTION-OUTPUT-TYPE-ERROR \"BAD-TYPE\"",
             "reader flaky: ACTION-OUTPUT-TYPE-ERROR \"FLAKY-TYPE\"", "flaky failures: [\"FLAKY-TYPE\"]",
             "flaky again: True False \"built\" False", "reader flaky again: no error", "flaky failures again: []",
-            "flaky duplicate: \"built\"",
+            "flaky duplicate: \"built\"", "gov duplicate: 0 True", "gov failures: [\"GOV-TYPE\"]",
+            "reader gov: ACTION-OUTPUT-TYPE-ERROR \"GOV-TYPE\"",
             "reader badopts: BAD-OPTIONS null", "badopts: True \"BAD-OPTIONS\""), r.output);
     }
 

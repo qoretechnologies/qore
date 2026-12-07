@@ -4285,7 +4285,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         they also run for a registration that is then ignored, and what they build is published into the action
         registered if it still has the callbacks, which failed when it was registered, as when a reader has them
         called, so that a failure retained for them is gone; what they build for code that a sandbox governs, whose
-        callbacks run at once as well, is not published, as for a reader that may not publish what it builds
+        callbacks run at once as well, is not published, as for a reader that may not publish what it builds, and the
+        failure retained for the action stays
 
         @param action the action to register
 
@@ -4547,20 +4548,24 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                         ++catalog_revision;
                     }
                 }
+                # callbacks that ran now for code that may not publish what they build (a sandbox governs it, see
+                # mayPublishBuiltValue()) are no evidence for the action that every caller reads: what they built is
+                # not published, and a failure retained for the action stays, as does its state for the readers
+                bool trusted_run = !completed_registration || DataProviderActionCatalog::mayPublishBuiltValue();
                 # the failure of a callback of the registered action that ran again now is retained as for its first
                 # registration, replacing the failure retained before, without a new catalog revision if it failed the
                 # same way; if it did not fail now, its retained failure is gone, and it is resolved again when a
                 # reader needs it, so that no reader gets the action without its output type and without an error
                 DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action,
-                    output_type_failure && act.get_output_type);
+                    (output_type_failure && act.get_output_type) || !trusted_run);
                 if (output_type_failure || options_failure) {
                     DataProviderActionCatalog::retainRegistrationFailures(act, output_type_failure, options_failure);
                 }
                 # a callback that the registered action still carries completed this registration: what it built is
                 # published, as when a reader has it built, which drops the failure retained for it; not what code
-                # that may not publish a value it built (a sandbox governs it, see mayPublishBuiltValue()) built: the
-                # action keeps its callbacks, which run for a reader as they do for the action as registered
-                if (completed_registration && DataProviderActionCatalog::mayPublishBuiltValue()) {
+                # that may not publish a value it built built: the action keeps its callbacks, which run for a reader
+                # as they do for the action as registered
+                if (completed_registration && trusted_run) {
                     if (!output_type_failure && act.get_output_type && !action.get_output_type) {
                         DataProviderActionCatalog::publishOutputType(action.app, action.action, act.get_output_type,
                             action.output_type);
@@ -4577,7 +4582,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                             info);
                     }
                 }
-                if (!output_type_failure && app_actionmap{action.app}{action.action}.get_output_type
+                if (trusted_run && !output_type_failure && app_actionmap{action.app}{action.action}.get_output_type
                         && resolve_output_types{action.app}{action.action} === False) {
                     resolve_output_types{action.app}{action.action} = True;
                 }
