@@ -13,9 +13,9 @@
 %exec-class FileLocationHandlerBoolOptionStringsTest
 
 #! Location options of type bool given as strings (issue #8857)
-/** An empty string is treated as an absent option (the option takes its default value, if any), a boolean value in
-    any of its string forms is converted, and any other string raises LOCATION-ERROR instead of being taken as False,
-    which, for ssl_verify_cert, turned off the TLS verification that an absent option leaves to the process-wide mode
+/** A boolean value in any of its string forms is converted, and any other string, including an empty or
+    whitespace-only string, raises LOCATION-ERROR instead of being taken as False, which, for ssl_verify_cert, turned
+    TLS verification off
 */
 class FileLocationHandlerBoolOptionStringsTest inherits QUnit::Test {
     public {
@@ -31,7 +31,7 @@ class FileLocationHandlerBoolOptionStringsTest inherits QUnit::Test {
         };
 
         const BadStrings = (
-            "verify", " true", "true ", " ", "maybe", "1.0",
+            "", " ", "ture", "verify", " true", "true ", "maybe", "1.0",
         );
     }
 
@@ -45,8 +45,8 @@ class FileLocationHandlerBoolOptionStringsTest inherits QUnit::Test {
         AbstractFileLocationHandler https = FileLocationHandler::getHandler("https");
         string loc = "https://127.0.0.1:1/x";
 
-        # an empty string is treated as an absent option
-        *hash<auto> opts = FileLocationHandler::checkOptions(loc, https, {"ssl_verify_cert": ""}, True);
+        # an absent option is left out
+        *hash<auto> opts = FileLocationHandler::checkOptions(loc, https, {}, True);
         assertFalse(opts.hasKey("ssl_verify_cert"));
 
         foreach hash<auto> i in (BoolStrings.pairIterator()) {
@@ -65,10 +65,11 @@ class FileLocationHandlerBoolOptionStringsTest inherits QUnit::Test {
                 \FileLocationHandler::checkOptions(), (loc, https, {"ssl_verify_cert": str}, True), sprintf("%y", str));
         }
 
-        # an empty string for an option with a default value gives the default value
+        # an option with a default value refuses an empty string too
         AbstractFileLocationHandler file = FileLocationHandler::getHandler("file");
-        opts = FileLocationHandler::checkOptions("file:///x", file, {"stream_nonblock_open": ""}, True);
-        assertEq("bool", opts.stream_nonblock_open.type());
+        assertThrows("LOCATION-ERROR", "option \"stream_nonblock_open\" was passed with string \"\"",
+            \FileLocationHandler::checkOptions(), ("file:///x", file, {"stream_nonblock_open": ""}, True));
+        opts = FileLocationHandler::checkOptions("file:///x", file, {}, True);
         assertEq(False, opts.stream_nonblock_open);
         opts = FileLocationHandler::checkOptions("file:///x", file, {"stream_nonblock_open": "yes"}, True);
         assertEq(True, opts.stream_nonblock_open);

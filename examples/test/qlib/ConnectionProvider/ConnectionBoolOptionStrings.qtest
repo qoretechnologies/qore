@@ -15,10 +15,9 @@
 %exec-class ConnectionBoolOptionStringsTest
 
 #! Connection options of type bool given as strings (issue #8857)
-/** An empty string is treated as an absent option (the option takes its default value, if any), a boolean value in
-    any of its string forms is converted, and any other string raises CONNECTION-OPTION-ERROR instead of being taken as
-    False, which, for ssl_verify_cert, turned off the TLS verification that an absent option leaves to the
-    process-wide mode
+/** A boolean value in any of its string forms is converted, and any other string, including an empty or
+    whitespace-only string, raises CONNECTION-OPTION-ERROR naming the option and the value instead of being taken as
+    False, which, for ssl_verify_cert, turned TLS verification off
 */
 class ConnectionBoolOptionStringsTest inherits QUnit::Test {
     public {
@@ -42,7 +41,7 @@ class ConnectionBoolOptionStringsTest inherits QUnit::Test {
 
         #! strings that are not boolean values
         const BadStrings = (
-            "verify", " true", "true ", " ", "maybe", "1.0", "tru", "0x1",
+            "", " ", "  ", "\t", "ture", "verify", " true", "true ", "maybe", "1.0", "tru", "0x1",
         );
     }
 
@@ -50,6 +49,7 @@ class ConnectionBoolOptionStringsTest inherits QUnit::Test {
         addTestCase("HttpConnection ssl_verify_cert", \httpConnection());
         addTestCase("Pop3Connection ssl_verify_cert", \pop3Connection());
         addTestCase("bool options with default values", \defaultValues());
+        addTestCase("invalid strings for any bool option", \anyBoolOption());
         addTestCase("scheme validation", \schemeValidation());
         addTestCase("sensitive bool options", \sensitiveOption());
         set_return_value(main());
@@ -69,16 +69,18 @@ class ConnectionBoolOptionStringsTest inherits QUnit::Test {
     }
 
     defaultValues() {
-        # error_passthru has the default value False: an empty string gives the default, as an absent option does
+        # error_passthru has the default value False; an empty string is not a boolean value either
         HttpConnection conn("http-8857", "test", "https://127.0.0.1:1", {"monitor": False},
-            {"error_passthru": ""});
-        assertEq("bool", conn.getInfo().opts.error_passthru.type());
-        assertFalse(conn.getInfo().opts.error_passthru);
-        conn = new HttpConnection("http-8857", "test", "https://127.0.0.1:1", {"monitor": False},
             {"error_passthru": "yes"});
         assertTrue(conn.getInfo().opts.error_passthru);
+        assertThrows("CONNECTION-OPTION-ERROR", "\"error_passthru\" was passed with string \"\", which is not a "
+            "boolean value", sub () {
+            new HttpConnection("http-8857", "test", "https://127.0.0.1:1", {"monitor": False},
+                {"error_passthru": ""});
+        });
 
-        # a bool option with the default value True keeps it for an empty string
+        # an option with the default value True: a string gives its value, an absent option or no value the default,
+        # and an empty string an error
         hash<ConnectionSchemeInfo> scheme = <ConnectionSchemeInfo>{
             "display_name": "Example",
             "options": {
@@ -87,14 +89,38 @@ class ConnectionBoolOptionStringsTest inherits QUnit::Test {
             },
         };
         hash<auto> opts = ConnectionSchemeCache::validateConnectionOptions("example", scheme,
-            {"with_default": "", "without_default": ""});
-        assertEq({"with_default": True}, opts);
-        opts = ConnectionSchemeCache::validateConnectionOptions("example", scheme,
             {"with_default": "0", "without_default": "no"});
         assertEq({"with_default": False, "without_default": False}, opts);
-        # an absent option gives the same result as an empty string
         opts = ConnectionSchemeCache::validateConnectionOptions("example", scheme, {});
         assertEq({"with_default": True}, opts);
+        foreach string key in (("with_default", "without_default")) {
+            assertThrows("CONNECTION-OPTION-ERROR", sprintf("%y was passed with string \"\", which is not a boolean "
+                "value", key), \ConnectionSchemeCache::validateConnectionOptions(), ("example", scheme, {key: ""}),
+                key);
+        }
+    }
+
+    #! the strings that are not boolean values are refused for every bool option, not only ssl_verify_cert
+    anyBoolOption() {
+        hash<ConnectionSchemeInfo> scheme = <ConnectionSchemeInfo>{
+            "display_name": "Example",
+            "options": {
+                "flag": <ConnectionOptionInfo>{"type": "bool"},
+            },
+        };
+        foreach string str in (BadStrings) {
+            assertThrows("CONNECTION-OPTION-ERROR", sprintf("^Connection \"example\" \\(type \"Example\"\\) option "
+                "\"flag\" was passed with string %s, which is not a boolean value", regex_escape(sprintf("%y", str))),
+                \ConnectionSchemeCache::validateConnectionOptions(), ("example", scheme, {"flag": str}),
+                sprintf("%y", str));
+        }
+        # the same for a bool option of a connection class
+        foreach string str in (("ture", "", " ", "verify")) {
+            assertThrows("CONNECTION-OPTION-ERROR", "\"error_passthru\" was passed with string", sub () {
+                new HttpConnection("http-8857", "test", "https://127.0.0.1:1", {"monitor": False},
+                    {"error_passthru": str});
+            }, NOTHING, sprintf("%y", str));
+        }
     }
 
     schemeValidation() {
@@ -140,12 +166,11 @@ class ConnectionBoolOptionStringsTest inherits QUnit::Test {
     }
 
     private checkConnection(code<AbstractConnection(hash<auto>)> make, string desc) {
-        # an empty string is treated as an absent option: verification follows the process-wide mode
-        AbstractConnection conn = make({"ssl_verify_cert": ""});
-        assertFalse(conn.getInfo().opts.hasKey("ssl_verify_cert"), desc + " empty");
-        assertFalse(conn.getRealOptions().hasKey("ssl_verify_cert"), desc + " empty (real options)");
-        conn = make({});
+        # an absent option or no value leaves verification to the process-wide mode
+        AbstractConnection conn = make({});
         assertFalse(conn.getInfo().opts.hasKey("ssl_verify_cert"), desc + " absent");
+        conn = make({"ssl_verify_cert": NOTHING});
+        assertFalse(conn.getRealOptions().hasKey("ssl_verify_cert"), desc + " no value");
 
         foreach hash<auto> i in (BoolStrings.pairIterator()) {
             conn = make({"ssl_verify_cert": i.key});
@@ -155,8 +180,9 @@ class ConnectionBoolOptionStringsTest inherits QUnit::Test {
         }
 
         foreach string str in (BadStrings) {
-            assertThrows("CONNECTION-OPTION-ERROR", "not a boolean value", sub () { make({"ssl_verify_cert": str}); },
-                NOTHING, sprintf("%s %y", desc, str));
+            assertThrows("CONNECTION-OPTION-ERROR", sprintf("\"ssl_verify_cert\" was passed with string %s, which is "
+                "not a boolean value", regex_escape(sprintf("%y", str))),
+                sub () { make({"ssl_verify_cert": str}); }, NOTHING, sprintf("%s %y", desc, str));
         }
     }
 }

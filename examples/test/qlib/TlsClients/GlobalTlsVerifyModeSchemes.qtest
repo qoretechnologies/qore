@@ -48,6 +48,11 @@ class RecordingTlsServer {
         return server.getPort();
     }
 
+    #! Returns True if a client connected and its connection was not accepted yet
+    bool connectionPending() {
+        return server.isDataAvailable(0);
+    }
+
     #! Accepts one connection in the background
     expectConnection() {
         done.inc();
@@ -314,6 +319,67 @@ class GlobalTlsVerifyModeSchemesTest inherits QUnit::Test {
             {"username": "u", "password": "p", "ssl_verify_cert": "true"});
         Pop3Client pop3 = pop3conn.get(False);
         assertTrue(pop3.getInfo().ssl_verify_cert);
+
+        # a string that is not a boolean value, including an empty or whitespace-only string, raises an error before
+        # any connection is made, instead of being taken as False, which turned verification off even under
+        # TlsVerifyMode::Strict (qore#8857)
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        # each factory makes the connection or client with the given options and connects
+        hash<string, code> factories = {
+            "Pop3Connection": sub (int port, hash<auto> opts) {
+                Pop3Connection conn("pop3", "", "pop3s://127.0.0.1:" + port, {"monitor": False},
+                    {"username": "u", "password": "p", "connect_timeout": 1000, "io_timeout": 1000} + opts);
+                conn.get();
+            },
+            "ImapConnection": sub (int port, hash<auto> opts) {
+                ImapConnection conn("imap", "", "imaps://127.0.0.1:" + port, {"monitor": False},
+                    {"username": "u", "password": "p", "connect_timeout": 1000, "io_timeout": 1000} + opts);
+                conn.get();
+            },
+            "RedisConnection": sub (int port, hash<auto> opts) {
+                RedisConnection conn("redis", "", "rediss://127.0.0.1:" + port, {"monitor": False},
+                    {"connect_timeout": 1, "timeout": 1} + opts);
+                RedisClient redis = conn.get();
+                redis.disconnect();
+            },
+            "MemcachedConnection": sub (int port, hash<auto> opts) {
+                MemcachedConnection conn("memcached", "", "memcacheds://127.0.0.1:" + port, {"monitor": False},
+                    {"connect_timeout": 1000, "io_timeout": 1000} + opts);
+                MemcachedClient mc = conn.get();
+                mc.disconnect();
+            },
+            "MllpConnection": sub (int port, hash<auto> opts) {
+                MllpConnection conn("mllp", "", "mllps://127.0.0.1:" + port, {"monitor": False},
+                    {"connect_timeout": 1000, "timeout": 1000} + opts);
+                MllpClient mllp = conn.get();
+                mllp.disconnect();
+            },
+            "FtpConnection": sub (int port, hash<auto> opts) {
+                FtpConnection conn("ftp", "", "ftps://u:p@127.0.0.1:" + port, {"monitor": False},
+                    {"timeout": 1000} + opts);
+                conn.get();
+            },
+            "FtpPoller": sub (int port, hash<auto> opts) {
+                TestFtpPoller poller({"protocol": "ftps", "host": "127.0.0.1", "port": port, "user": "u",
+                    "pass": "p"} + opts);
+            },
+        };
+        foreach hash<auto> i in (factories.pairIterator()) {
+            string err = i.key == "FtpPoller" ? "FTPPOLLER-CONSTRUCTOR-ERROR" : "CONNECTION-OPTION-ERROR";
+            foreach string str in (("ture", "", " ")) {
+                string label = sprintf("%s %y", i.key, str);
+                RecordingTlsServer server(pki.localhost_cert, pki.localhost_key);
+                *hash<ExceptionInfo> ex;
+                try {
+                    i.value(server.getPort(), {"ssl_verify_cert": str});
+                } catch (hash<ExceptionInfo> ex0) {
+                    ex = ex0;
+                }
+                assertEq(err, ex.err, label + ": " + (ex ? ex.err + ": " + ex.desc : "no error"));
+                assertRegex("ssl_verify_cert", ex.desc ?? "", label + ": the error names the option");
+                assertFalse(server.connectionPending(), label + ": no connection was made");
+            }
+        }
     }
 
     #! Drives the control operation of an FTP poll operation until it fails or reaches its goal
