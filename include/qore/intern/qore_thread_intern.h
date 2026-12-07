@@ -5968,15 +5968,46 @@ private:
 */
 class QoreTypeQuiescentWaitHelper {
 public:
-    DLLLOCAL QoreTypeQuiescentWaitHelper();
+    DLLLOCAL QoreTypeQuiescentWaitHelper() noexcept;
     DLLLOCAL ~QoreTypeQuiescentWaitHelper();
 
     DLLLOCAL QoreTypeQuiescentWaitHelper(const QoreTypeQuiescentWaitHelper&) = delete;
     DLLLOCAL QoreTypeQuiescentWaitHelper& operator=(const QoreTypeQuiescentWaitHelper&) = delete;
 
 private:
-    std::atomic<uint64_t>* slot = nullptr;
+    //! the state that qore_quiescent_wait_enter() returned
+    void* state;
 };
+
+//! Enters a quiescent wait: the one implementation of QoreTypeQuiescentWaitHelper and of the public
+//! QoreQuiescentWaitHelper (qore#8758)
+/** Counts the wait in the thread's ThreadData::quiescent_wait_depth and clears its epoch unless it runs a frame that
+    holds a type read through a derived type or is quiescent already
+
+    @return the state that qore_quiescent_wait_leave() takes, or nullptr in a thread that %Qore does not know
+*/
+DLLLOCAL void* qore_quiescent_wait_enter() noexcept;
+
+//! Leaves a quiescent wait entered with qore_quiescent_wait_enter(), in the same thread
+/** Publishes the epoch again if the wait cleared it, then frees the retired declarations that can be freed
+*/
+DLLLOCAL void qore_quiescent_wait_leave(void* state) noexcept;
+
+#ifdef DEBUG
+//! Asserts that the thread is in no quiescent wait and frees no retired declarations where Qore code is entered
+/** With dbg_quiescent_wait_misuse() armed, a misuse is counted instead (qore#8758)
+*/
+DLLLOCAL void qore_quiescent_wait_check_entry(const char* what);
+//! Returns the number of quiescent waits that the current thread is in (debug checks)
+DLLLOCAL unsigned qore_quiescent_wait_depth();
+//! Arms (\a arm true: returns 0) or disarms (returns the misuses counted meanwhile) the count of misuses
+DLLLOCAL int64 qore_dbg_quiescent_wait_misuse(bool arm);
+//! Returns true while the current thread frees retired declarations (qore_type_retirement_free())
+DLLLOCAL bool qore_type_retirement_is_freeing();
+//! Arms (\a arm true) or disarms the debug setting of errno by every free of retired declarations; returns the
+//! previous setting (dbg_type_retirement_clobber_errno())
+DLLLOCAL bool qore_dbg_type_retirement_clobber_errno(bool arm);
+#endif
 
 //! Marks a frame that holds a type read through a derived type across the code that it runs (issue #6419)
 /** The waits of the thread are not quiescent while it lives (see QoreTypeQuiescentWaitHelper)

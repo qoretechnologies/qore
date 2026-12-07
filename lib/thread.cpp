@@ -1739,6 +1739,9 @@ public:
     //! the number of builtin waits that the thread has entered (QoreTypeQuiescentWaitHelper), for the debug hook
     //! dbg_type_wait_entered(); guarded by qore_type_wait_entry_lock, counted in debug builds only
     int64 type_wait_entries = 0;
+    //! the number of quiescent waits that the thread is in (QoreTypeQuiescentWaitHelper, QoreQuiescentWaitHelper),
+    //! whether or not they made it quiescent; the thread runs no Qore code while it is not 0 (qore#8758)
+    unsigned quiescent_wait_depth = 0;
 
     // issue #3024: program context for calls prior to a call
     QoreProgram* call_program_context = nullptr;
@@ -3287,32 +3290,110 @@ int64 qore_type_dbg_wait_entries(int tid) {
 }
 #endif
 
-QoreTypeQuiescentWaitHelper::QoreTypeQuiescentWaitHelper() {
+//! the low bit of the state of a quiescent wait: the wait cleared the thread's epoch (see qore_quiescent_wait_enter())
+static constexpr uintptr_t QORE_QUIESCENT_WAIT_CLEARED = 1;
+static_assert(alignof(ThreadData) > 1, "the state of a quiescent wait tags its ThreadData pointer");
+
+void* qore_quiescent_wait_enter() noexcept {
     ThreadData* td = thread_data.get();
-    // a thread outside Qore code is quiescent already; one in a frame that holds a type read through a derived type
-    // is not quiescent while it waits
-    if (td && !td->type_unsafe_frames && td->type_epoch.load(std::memory_order_relaxed)) {
+    if (!td) {
+        // a thread that Qore does not know runs no Qore code: it is quiescent already
+        return nullptr;
+    }
+    // counted whether or not the wait clears the epoch, so that a misuse is found where it is harmless too
+    ++td->quiescent_wait_depth;
+    uintptr_t state = reinterpret_cast<uintptr_t>(td);
+    // a thread outside Qore code (or in an outer quiescent wait) is quiescent already; one in a frame that holds a
+    // type read through a derived type is not quiescent while it waits
+    if (!td->type_unsafe_frames && td->type_epoch.load(std::memory_order_relaxed)) {
         // every type the thread read before the wait is read before this store
         td->type_epoch.store(0, std::memory_order_seq_cst);
-        slot = &td->type_epoch;
+        state |= QORE_QUIESCENT_WAIT_CLEARED;
     }
 #ifdef DEBUG
     // counted once the thread is quiescent, so that a test that waits for the entry finds it so
-    if (td) {
+    {
         std::lock_guard<std::mutex> lock(qore_type_wait_entry_lock);
         ++td->type_wait_entries;
         qore_type_wait_entry_cond.notify_all();
     }
 #endif
+    return reinterpret_cast<void*>(state);
+}
+
+void qore_quiescent_wait_leave(void* state) noexcept {
+    if (!state) {
+        return;
+    }
+    uintptr_t s = reinterpret_cast<uintptr_t>(state);
+    ThreadData* td = reinterpret_cast<ThreadData*>(s & ~QORE_QUIESCENT_WAIT_CLEARED);
+    // left in the thread that entered it, which has not been deregistered meanwhile
+    assert(td == thread_data.get());
+    assert(td->quiescent_wait_depth);
+    --td->quiescent_wait_depth;
+    if (s & QORE_QUIESCENT_WAIT_CLEARED) {
+        qore_publish_type_epoch(td->type_epoch);
+        // the free runs no Qore or module code and takes only the locks of the type system, so it can run with the
+        // locks that the waiting code holds (qore#8758)
+        if (qore_type_retirement_pending.load(std::memory_order_relaxed)) {
+            // the waiting code reads the errno of its blocking call after the wait
+            int err = errno;
+            qore_type_retirement_free();
+            errno = err;
+        }
+    }
+}
+
+#ifdef DEBUG
+//! armed by dbg_quiescent_wait_misuse(): a misuse is counted instead of asserted (qore#8758)
+static std::atomic<bool> qore_quiescent_misuse_armed{false};
+static std::atomic<int64> qore_quiescent_misuse_count{0};
+
+int64 qore_dbg_quiescent_wait_misuse(bool arm) {
+    if (arm) {
+        qore_quiescent_misuse_count.store(0, std::memory_order_relaxed);
+        qore_quiescent_misuse_armed.store(true, std::memory_order_release);
+        return 0;
+    }
+    qore_quiescent_misuse_armed.store(false, std::memory_order_release);
+    return qore_quiescent_misuse_count.exchange(0, std::memory_order_relaxed);
+}
+
+void qore_quiescent_wait_check_entry(const char* what) {
+    ThreadData* td = thread_data.get();
+    bool in_wait = td && td->quiescent_wait_depth;
+    bool freeing = qore_type_retirement_is_freeing();
+    if (!in_wait && !freeing) {
+        return;
+    }
+    if (qore_quiescent_misuse_armed.load(std::memory_order_acquire)) {
+        qore_quiescent_misuse_count.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    fprintf(stderr, "%s %s (depth %u): no Qore code runs there (qore#8758)\n", what,
+        in_wait ? "in a quiescent wait" : "while retired declarations are freed",
+        td ? td->quiescent_wait_depth : 0);
+    assert(false);
+}
+
+unsigned qore_quiescent_wait_depth() {
+    ThreadData* td = thread_data.get();
+    return td ? td->quiescent_wait_depth : 0;
+}
+#endif
+
+QoreTypeQuiescentWaitHelper::QoreTypeQuiescentWaitHelper() noexcept : state(qore_quiescent_wait_enter()) {
 }
 
 QoreTypeQuiescentWaitHelper::~QoreTypeQuiescentWaitHelper() {
-    if (slot) {
-        qore_publish_type_epoch(*slot);
-        if (qore_type_retirement_pending.load(std::memory_order_relaxed)) {
-            qore_type_retirement_free();
-        }
-    }
+    qore_quiescent_wait_leave(state);
+}
+
+QoreQuiescentWaitHelper::QoreQuiescentWaitHelper() noexcept : priv(qore_quiescent_wait_enter()) {
+}
+
+QoreQuiescentWaitHelper::~QoreQuiescentWaitHelper() noexcept {
+    qore_quiescent_wait_leave(priv);
 }
 
 QoreTypeUnsafeFrameHelper::QoreTypeUnsafeFrameHelper() : td(thread_data.get()) {
@@ -7907,6 +7988,11 @@ CodeContextHelperBase::CodeContextHelperBase(const char* code, QoreObject* obj, 
 
 QORE_INTERN_ALWAYS_INLINE void CodeContextHelperBase::init(const char* code, QoreObject* obj,
         const qore_class_private* c, bool ref_obj, QoreClassSourceProgramInfo* spgm_info, bool user_code) {
+#ifdef DEBUG
+    // every frame of Qore code (user and builtin functions and methods, destructors, the JIT and AOT entries and the
+    // native callbacks of call references) is entered here: none is entered in a quiescent wait (qore#8758)
+    qore_quiescent_wait_check_entry(code ? code : "Qore code");
+#endif
     ThreadData* td  = thread_data.get();
     old_code = td->current_code;
     td->current_code = code;
@@ -20087,6 +20173,8 @@ int q_deregister_foreign_thread() {
     if (!td || !td->foreign) {
         return -1;
     }
+    // the ThreadData is freed below, and a quiescent wait in scope would write to it when it is left (qore#8758)
+    assert(!td->quiescent_wait_depth);
 
     // the thread is terminating; cleanup below must not be aborted by a cancellation
     end_thread_cancellation(true);
