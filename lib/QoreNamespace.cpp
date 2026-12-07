@@ -1434,6 +1434,8 @@ void qore_ns_private::addNamespace(qore_ns_private* nns) {
             }
             // outside a module's namespace initialization there is no sink for the error: the namespace is added,
             // and the namespace that it is a copy of keeps its first location
+            // a caller that does this is a bug: it trips in Debug builds (and so in CI) (qore#8665)
+            assert(!"a copy of a namespace is added at a second location outside a module's namespace initialization");
         }
     }
 
