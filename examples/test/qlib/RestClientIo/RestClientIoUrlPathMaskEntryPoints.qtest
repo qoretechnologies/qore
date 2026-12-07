@@ -1,0 +1,589 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+# AwsRestClient finds credentials by itself: LiveProviderTest.qm removes them from the environment (the AWS case uses
+# fake keys with IMDS disabled against a local server)
+%requires ../../LiveProviderTest.qm
+%requires QUnit
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires HttpClientIo
+%requires HttpClientStreamingIo
+%requires DataProvider
+%requires Logger
+%requires AwsRestClient
+
+%exec-class RestClientIoUrlPathMaskEntryPointsTest
+
+# every exception that a request method of RestClientIo raises, or that its futures, poll operations and streams give,
+# is masked with the URL path mask of the client (qore#8630): each entry point is called for a server path that
+# redirects to itself, with the secret in the path, and its exception must have no secret
+
+class CaptureLogAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params;
+        }
+    }
+
+    list<string> getMessages() {
+        AutoLock al(m);
+        return messages;
+    }
+}
+
+class LoopHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path =~ /^\// ? hdr.path : "/" + hdr.path;
+        if (path =~ /\/redir-loop(\?|$)/) {
+            # the redirect loop: the location has the secret path
+            return makeResponse(302, "", {"Location": path});
+        }
+        if (path =~ /\/fail(\?|$)/) {
+            # the body and a header echo the path, as many servers do
+            return makeResponse(404, sprintf("{\"error\": \"not found\", \"path\": \"%s\"}", path),
+                {"Content-Type": "application/json", "X-Request-Path": path});
+        }
+        if (path =~ /\/sse-big(\?|$)/) {
+            # an event that never ends and exceeds the maximum event size of the client
+            return makeResponse(200, "data: " + strmul("x", 5000), {"Content-Type": "text/event-stream"});
+        }
+        return makeResponse(200, '{"ok": true}', {"Content-Type": "application/json"});
+    }
+}
+
+class ClosedObserver inherits DataProvider::Observer {
+    private {
+        Mutex m();
+        Condition cond();
+        *hash<auto> closed;
+    }
+
+    update(string event_id, hash<auto> data) {
+        if (event_id == HttpClientStreamingIo::EVENT_SSE_CLOSED) {
+            AutoLock al(m);
+            closed = data;
+            cond.broadcast();
+        }
+    }
+
+    *hash<auto> waitClosed(timeout t) {
+        AutoLock al(m);
+        int end = clock_get_monotonic_us() + t * 1000;
+        while (!closed) {
+            date remaining = microseconds(end - clock_get_monotonic_us());
+            if (remaining <= 0us) {
+                return NOTHING;
+            }
+            cond.wait(m, remaining);
+        }
+        return closed;
+    }
+}
+
+#! a connection whose clients have a URL path mask, as a connection with a secret URL path sets it
+class MaskedRestConnection inherits RestConnection {
+    private {
+        code<string(string)> mask;
+    }
+
+    constructor(string name, string url, hash<auto> opts, code<string(string)> mask)
+            : RestConnection(name, "masked", url, {}, opts) {
+        self.mask = mask;
+    }
+
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        object client = AbstractRestConnection::getAsyncImpl(connect, rtopts);
+        client.setUrlPathMask(mask);
+        return client;
+    }
+}
+
+public class RestClientIoUrlPathMaskEntryPointsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        int port;
+        string sec;
+        string base_path;
+        string url;
+
+        const Masks = ("text", "path-anchored");
+    }
+
+    constructor() : Test("RestClientIoUrlPathMaskEntryPointsTest", "1.0") {
+        addTestCase("synchronous request methods", \syncTest());
+        addTestCase("call-local timeout, cancellable and retry methods", \timeoutRetryTest());
+        addTestCase("RestFuture methods", \restFutureTest());
+        addTestCase("raw Future methods", \rawFutureTest());
+        addTestCase("caller-driven poll operations", \pollTest());
+        addTestCase("SSE readers and streams", \sseTest());
+        addTestCase("SSE observables", \sseObservableTest());
+        addTestCase("HTTP errors through futures and poll operations", \httpErrorTest());
+        addTestCase("ping poll operation", \pingTest());
+        addTestCase("goal descriptions", \goalTest());
+        addTestCase("errors of a returned SSE reader", \sseReaderErrorTest());
+        addTestCase("AWS event streams", \awsEventStreamTest());
+        addTestCase("public request submission methods and copies", \submitAndCopyTest());
+        addTestCase("no mask: exceptions unchanged", \noMaskTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger srv_logger("srv", LoggerLevel::getLevelError());
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": srv_logger});
+        server.setDefaultHandler("loop", new LoopHandler());
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        sec = "ep-secret-" + get_random_string(12);
+        base_path = sprintf("/links/%s/api/v1", sec);
+        url = sprintf("http://127.0.0.1:%d%s", port, base_path);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    #! returns a mask: "text" masks the secret anywhere, "path-anchored" only at the start of a path, so that the
+    #! client masks the URLs and paths in a text one by one
+    code<string(string)> getMask(string kind) {
+        string s = sec;
+        if (kind == "text") {
+            return string sub (string t) {
+                return replace(t, s, "<masked>");
+            };
+        }
+        return string sub (string p) {
+            return regex_subst(p, "^/links/" + s, "/links/<masked>");
+        };
+    }
+
+    RestClientIo::RestClientIo getClient(string kind, Logger logger) {
+        RestClientIo::RestClientIo rc({"url": url, "logger": logger, "data": "json"});
+        rc.setUrlPathMask(getMask(kind));
+        return rc;
+    }
+
+    Logger getLogger(CaptureLogAppender app) {
+        Logger lg("mask-ep", LoggerLevel::getLevelDebug());
+        lg.addAppender(app);
+        return lg;
+    }
+
+    #! returns True if the value has the secret: strings, the text in binary values (such as raw response bodies),
+    #! and the elements of lists and hashes at any depth
+    bool hasSecret(auto v) {
+        switch (v.typeCode()) {
+            case NT_STRING:
+                return v.find(sec) >= 0;
+            case NT_BINARY:
+                return binary_to_string(v, "ISO-8859-1").find(sec) >= 0;
+            case NT_LIST:
+                foreach auto e in (v) {
+                    if (hasSecret(e)) {
+                        return True;
+                    }
+                }
+                return False;
+            case NT_HASH:
+                foreach auto e in (v.values()) {
+                    if (hasSecret(e)) {
+                        return True;
+                    }
+                }
+                return False;
+        }
+        return False;
+    }
+
+    #! checks that the exception has no secret and has the masked path
+    checkMasked(string label, hash<ExceptionInfo> ex, *string err) {
+        if (err) {
+            assertEq(err, ex.err, label + ": premise: the error of the request");
+        }
+        string text = sprintf("%y", ex{"err", "desc", "arg"});
+        # also in binary values, which %y shows in base64, and in chained exceptions
+        assertFalse(hasSecret(ex{"err", "desc", "arg", "next"}), label + ": the exception has no secret: " + text);
+        assertNeq(-1, text.find("<masked>"), label + ": the exception has the masked path: " + text);
+    }
+
+    #! calls the code, which must raise, and checks its exception
+    checkCall(string label, code c, *string err = "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED") {
+        try {
+            c();
+            fail(label + ": no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "TEST-EXCEPTION") {
+                rethrow;
+            }
+            checkMasked(label, ex, err);
+        }
+    }
+
+    #! checks that the logs have no secret, and that the client and the manager logged
+    checkLogs(string label, CaptureLogAppender app) {
+        string logs = app.getMessages().join("\n");
+        assertNeq(-1, logs.find("HttpClientConnectionManager:"), label + ": premise: the manager logged");
+        assertEq(-1, logs.find(sec), label + ": the logs have no secret");
+        assertNeq(-1, logs.find("<masked>"), label + ": the logs have the masked path");
+    }
+
+    driveCallerPoll(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> pi = op.continuePoll()) {
+            Socket::poll((pi,), 10s);
+        }
+    }
+
+    syncTest() {
+        foreach string kind in (Masks) {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo rc = getClient(kind, getLogger(app));
+            on_exit rc.close();
+            string k = kind + ": ";
+            hash<RestClient::RestRequestTarget> rel = <RestClient::RestRequestTarget>{"path": "redir-loop"};
+            hash<RestClient::RestRequestTarget> abs = <RestClient::RestRequestTarget>{
+                "mode": RestClient::RestPathMode::OriginAbsolute,
+                "path": base_path + "/redir-loop",
+            };
+            checkCall(k + "restGet", sub () { rc.restGet("redir-loop"); });
+            checkCall(k + "restHead", sub () { rc.restHead("redir-loop"); });
+            checkCall(k + "restOptions", sub () { rc.restOptions("redir-loop"); });
+            checkCall(k + "restPost", sub () { rc.restPost("redir-loop", {"a": 1}); });
+            checkCall(k + "restPut", sub () { rc.restPut("redir-loop", {"a": 1}); });
+            checkCall(k + "restPatch", sub () { rc.restPatch("redir-loop", {"a": 1}); });
+            checkCall(k + "restDel", sub () { rc.restDel("redir-loop", NOTHING); });
+            checkCall(k + "restDoRequest", sub () { rc.restDoRequest("GET", "redir-loop", NOTHING); });
+            checkCall(k + "restDoRawRequest", sub () { rc.restDoRawRequest("GET", "redir-loop", NOTHING); });
+            checkCall(k + "restDoRequestWithResponseLimit",
+                sub () { rc.restDoRequestWithResponseLimit("GET", "redir-loop", NOTHING, 100000); });
+            checkCall(k + "restDoRequestTarget (relative)",
+                sub () { rc.restDoRequestTarget("GET", rel, NOTHING); });
+            checkCall(k + "restDoRequestTarget (absolute)",
+                sub () { rc.restDoRequestTarget("GET", abs, NOTHING); });
+            checkCall(k + "restDoRawRequestTarget (relative)",
+                sub () { rc.restDoRawRequestTarget("GET", rel, NOTHING); });
+            checkCall(k + "restDoRawRequestTarget (absolute)",
+                sub () { rc.restDoRawRequestTarget("GET", abs, NOTHING); });
+            checkCall(k + "doSignedRequest", sub () {
+                rc.doSignedRequest("X-Sig", string sub (hash<auto> h) { return "sig"; }, "GET", "redir-loop",
+                    NOTHING);
+            });
+            checkLogs(kind, app);
+        }
+    }
+
+    timeoutRetryTest() {
+        foreach string kind in (Masks) {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo rc = getClient(kind, getLogger(app));
+            on_exit rc.close();
+            string k = kind + ": ";
+            hash<RestClient::RestRequestTarget> abs = <RestClient::RestRequestTarget>{
+                "mode": RestClient::RestPathMode::OriginAbsolute,
+                "path": base_path + "/redir-loop",
+            };
+            checkCall(k + "restDoRequestWithTimeout",
+                sub () { rc.restDoRequestWithTimeout("GET", "redir-loop", NOTHING, NOTHING, 10000); });
+            checkCall(k + "restPostWithTimeout",
+                sub () { rc.restPostWithTimeout("redir-loop", {"a": 1}, NOTHING, 10000); });
+            checkCall(k + "restDoRequestTargetWithTimeout",
+                sub () { rc.restDoRequestTargetWithTimeout("GET", abs, NOTHING, NOTHING, 10000); });
+            checkCall(k + "restDoCancellableRequestTarget", sub () {
+                rc.restDoCancellableRequestTarget("GET", abs, NOTHING, NOTHING, 10000,
+                    code sub (code<nothing()> cancel) { return sub () {}; });
+            });
+            RestClientIo::RestRetryPolicy policy(<RestClientIo::RestRetryOptions>{"max_retries": 1,
+                "retry_max_delay": 0s});
+            checkCall(k + "restDoRequestWithRetry",
+                sub () { rc.restDoRequestWithRetry("GET", "redir-loop", NOTHING, NOTHING, policy); });
+            checkCall(k + "restPostWithRetry",
+                sub () { rc.restPostWithRetry("redir-loop", {"a": 1}, NOTHING, policy); });
+            checkLogs(kind, app);
+        }
+    }
+
+    restFutureTest() {
+        foreach string kind in (Masks) {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo rc = getClient(kind, getLogger(app));
+            on_exit rc.close();
+            string k = kind + ": ";
+            hash<RestClient::RestRequestTarget> abs = <RestClient::RestRequestTarget>{
+                "mode": RestClient::RestPathMode::OriginAbsolute,
+                "path": base_path + "/redir-loop",
+            };
+            checkCall(k + "restDoRequestAsync", sub () { rc.restDoRequestAsync("GET", "redir-loop", NOTHING,
+                NOTHING).get(10s); });
+            checkCall(k + "restGetAsync", sub () { rc.restGetAsync("redir-loop").get(10s); });
+            checkCall(k + "restPostAsync", sub () { rc.restPostAsync("redir-loop", {"a": 1}).get(10s); });
+            checkCall(k + "restPutAsync", sub () { rc.restPutAsync("redir-loop", {"a": 1}).get(10s); });
+            checkCall(k + "restPatchAsync", sub () { rc.restPatchAsync("redir-loop", {"a": 1}).get(10s); });
+            checkCall(k + "restDelAsync", sub () { rc.restDelAsync("redir-loop", NOTHING).get(10s); });
+            checkCall(k + "restHeadAsync", sub () { rc.restHeadAsync("redir-loop").get(10s); });
+            checkCall(k + "restOptionsAsync", sub () { rc.restOptionsAsync("redir-loop").get(10s); });
+            checkCall(k + "doSignedRequestAsync", sub () {
+                rc.doSignedRequestAsync("X-Sig", string sub (hash<auto> h) { return "sig"; }, "GET", "redir-loop",
+                    NOTHING).get(10s);
+            });
+            checkCall(k + "restDoRequestAsyncTarget",
+                sub () { rc.restDoRequestAsyncTarget("GET", abs, NOTHING).get(10s); });
+            checkCall(k + "restDoRequestAsyncTargetWithNotifier", sub () {
+                EventNotifier notifier();
+                rc.restDoRequestAsyncTargetWithNotifier("GET", abs, NOTHING, NOTHING, 10000, notifier).get(10s);
+            });
+            checkLogs(kind, app);
+        }
+    }
+
+    rawFutureTest() {
+        foreach string kind in (Masks) {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo rc = getClient(kind, getLogger(app));
+            on_exit rc.close();
+            string k = kind + ": ";
+            checkCall(k + "restDoRequestAsync (raw Future)", sub () {
+                rc.restDoRequestAsync("GET", "redir-loop", NOTHING, NOTHING, False).get(10s);
+            });
+            checkCall(k + "restDoRequestCancellableAsync", sub () {
+                rc.restDoRequestCancellableAsync("GET", "redir-loop", NOTHING, NOTHING).get(10s);
+            });
+            checkCall(k + "restDoRequestAsyncWithNotifier", sub () {
+                EventNotifier notifier();
+                rc.restDoRequestAsyncWithNotifier("GET", "redir-loop", NOTHING, NOTHING, notifier).future.get(10s);
+            });
+            checkCall(k + "doRequestRawAsyncWithNotifier", sub () {
+                EventNotifier notifier();
+                # a raw request takes the complete path
+                rc.doRequestRawAsyncWithNotifier("GET", base_path + "/redir-loop", NOTHING, NOTHING, notifier)
+                    .future.get(10s);
+            });
+            checkLogs(kind, app);
+        }
+    }
+
+    pollTest() {
+        foreach string kind in (Masks) {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo rc = getClient(kind, getLogger(app));
+            on_exit rc.close();
+            string k = kind + ": ";
+            hash<RestClient::RestRequestTarget> abs = <RestClient::RestRequestTarget>{
+                "mode": RestClient::RestPathMode::OriginAbsolute,
+                "path": base_path + "/redir-loop",
+            };
+            checkCall(k + "startPollRequest",
+                sub () { driveCallerPoll(rc.startPollRequest("GET", "redir-loop", NOTHING)); });
+            checkCall(k + "startPollRetry",
+                sub () { driveCallerPoll(rc.startPollRetry("GET", "redir-loop", NOTHING)); });
+            checkCall(k + "startPollRawRequest",
+                sub () { driveCallerPoll(rc.startPollRawRequest("GET", "redir-loop", NOTHING)); });
+            checkCall(k + "startPollRawRetry",
+                sub () { driveCallerPoll(rc.startPollRawRetry("GET", "redir-loop", NOTHING)); });
+            checkCall(k + "startPollRequestTarget",
+                sub () { driveCallerPoll(rc.startPollRequestTarget("GET", abs, NOTHING)); });
+            checkLogs(kind, app);
+        }
+    }
+
+    sseTest() {
+        foreach string kind in (Masks) {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo rc = getClient(kind, getLogger(app));
+            on_exit rc.close();
+            string k = kind + ": ";
+            hash<RestClient::RestRequestTarget> abs = <RestClient::RestRequestTarget>{
+                "mode": RestClient::RestPathMode::OriginAbsolute,
+                "path": base_path + "/redir-loop",
+            };
+            checkCall(k + "restSseReader", sub () { rc.restSseReader("GET", "redir-loop"); });
+            checkCall(k + "restSseReaderWithTimeout",
+                sub () { rc.restSseReaderWithTimeout("GET", "redir-loop", NOTHING, NOTHING, 10000); });
+            checkCall(k + "restSseReaderTarget",
+                sub () { rc.restSseReaderTarget("GET", abs, NOTHING, NOTHING, 10000); });
+            checkCall(k + "restSseStream", sub () {
+                rc.restSseStream("GET", "redir-loop", bool sub (hash<SseMessageInfo> msg) { return False; });
+            });
+            # a response that is not an event stream
+            checkCall(k + "restSseReader (not an event stream)", sub () { rc.restSseReader("GET", "fail"); },
+                "REST-RESPONSE-ERROR");
+            checkLogs(kind, app);
+        }
+    }
+
+    sseObservableTest() {
+        foreach string kind in (Masks) {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo rc = getClient(kind, getLogger(app));
+            on_exit rc.close();
+            hash<RestClient::RestRequestTarget> abs = <RestClient::RestRequestTarget>{
+                "mode": RestClient::RestPathMode::OriginAbsolute,
+                "path": base_path + "/redir-loop",
+            };
+            foreach string method in (("restObserveSse", "restObserveSseTarget")) {
+                string label = kind + ": " + method;
+                HttpClientStreamingIo::SseObservable obs = method == "restObserveSse"
+                    ? rc.restObserveSse("GET", "redir-loop", NOTHING, NOTHING, {"serialization": "none"})
+                    : rc.restObserveSseTarget("GET", abs, NOTHING, NOTHING, {"serialization": "none"});
+                ClosedObserver observer();
+                obs.registerObserver(observer);
+                try {
+                    obs.observersReady();
+                } catch (hash<ExceptionInfo> ex) {
+                    # a startup that fails while it starts raises its error here too
+                    checkMasked(label + " (observersReady())", ex);
+                }
+                on_exit obs.stopEvents();
+                *hash<auto> closed = observer.waitClosed(10s);
+                assertEq(Type::Hash, closed.type(), label + ": premise: the observable closed");
+                assertEq("startup-error", closed.reason, label + ": premise: the startup failed");
+                checkMasked(label + " (observer)", closed.error, "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED");
+            }
+            checkLogs(kind, app);
+        }
+    }
+
+    httpErrorTest() {
+        foreach string kind in (Masks) {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo rc = getClient(kind, getLogger(app));
+            on_exit rc.close();
+            string k = kind + ": ";
+            # the error is raised when the response is built: in the caller of RestFuture::get() and in the poll
+            # operation; the response body echoes the path
+            checkCall(k + "restGet (404)", sub () { rc.restGet("fail"); }, "REST-RESPONSE-ERROR");
+            checkCall(k + "restGetAsync (404)", sub () { rc.restGetAsync("fail").get(10s); }, "REST-RESPONSE-ERROR");
+            checkCall(k + "restDoRequestWithTimeout (404)",
+                sub () { rc.restDoRequestWithTimeout("GET", "fail", NOTHING, NOTHING, 10000); },
+                "REST-RESPONSE-ERROR");
+            checkCall(k + "startPollRequest (404)",
+                sub () { driveCallerPoll(rc.startPollRequest("GET", "fail", NOTHING)); }, "REST-RESPONSE-ERROR");
+            checkLogs(kind, app);
+        }
+    }
+
+    pingTest() {
+        foreach string kind in (Masks) {
+            CaptureLogAppender app();
+            app.open();
+            Logger lg = getLogger(app);
+            MaskedRestConnection conn("mask-ping", "rest" + url.substr(4), {"ping_method": "GET",
+                "ping_path": "redir-loop"}, getMask(kind));
+            conn.setLogger(lg);
+            AbstractPollOperation op = conn.startPollConnect(lg);
+            assertEq("RestClientIoPingPollOperation", op.className(),
+                kind + ": premise: the ping of RestClientIo");
+            # the ping does not follow redirects: the redirect is the error
+            checkCall(kind + ": RestClientIoPingPollOperation", sub () {
+                driveCallerPoll(op);
+                op.getOutput();
+            }, "REST-PING-ERROR");
+        }
+    }
+
+    goalTest() {
+        foreach string kind in (Masks) {
+            RestClientIo::RestClientIo rc = getClient(kind, new Logger("goal", LoggerLevel::getLevelError()));
+            on_exit rc.close();
+            AbstractPollOperation op = rc.startPollRequest("GET", "ok", NOTHING);
+            string goal = op.getGoal();
+            assertEq(-1, goal.find(sec), kind + ": the goal of a poll operation has no secret");
+            assertNeq(-1, goal.find("<masked>"), kind + ": the goal has the masked path");
+            driveCallerPoll(op);
+            assertTrue(op.goalReached(), kind + ": premise: the request completed");
+        }
+    }
+
+    sseReaderErrorTest() {
+        foreach string kind in (Masks) {
+            RestClientIo::RestClientIo rc({"url": url, "data": "json", "max_response_body_size": 100});
+            on_exit rc.close();
+            # the error of the event has no path: a mask that also masks its text shows that it passes the client's
+            # mask
+            code<string(string)> m = getMask(kind);
+            rc.setUrlPathMask(string sub (string t) { return replace(m(t), "maximum event size", "<masked>"); });
+            HttpClientStreamingIo::SseStreamReader reader = rc.restSseReader("GET", "sse-big");
+            # the error is raised after the reader was returned
+            checkCall(kind + ": readEvent()", sub () { reader.readEvent(10s); }, "SSE-EVENT-TOO-LARGE");
+        }
+    }
+
+    awsEventStreamTest() {
+        foreach string kind in (Masks) {
+            AwsRestClient::AwsRestClientIo rc({
+                "url": url,
+                "aws_keyid": "AKIAEXAMPLE",
+                "aws_secret": "secret",
+                "aws_region": "us-east-1",
+                "aws_service": "bedrock",
+                "aws_imds_disabled": True,
+            });
+            on_exit rc.close();
+            rc.setUrlPathMask(getMask(kind));
+            # the HTTP error of the stream has the response headers, which echo the path
+            AwsRestClient::AwsSignedEventStream stream = rc.startEncodedEventStream("POST", "fail", NOTHING);
+            on_exit stream.close();
+            checkCall(kind + ": readFrame()", sub () { stream.readFrame(10s); }, "AWS-EVENT-STREAM-HTTP-ERROR");
+            AwsRestClient::AwsSignedEventStream stream2 = rc.startEncodedEventStream("POST", "fail", NOTHING);
+            on_exit stream2.close();
+            checkCall(kind + ": waitForResponse()", sub () { stream2.waitForResponse(10s); },
+                "AWS-EVENT-STREAM-HTTP-ERROR");
+        }
+    }
+
+    submitAndCopyTest() {
+        foreach string kind in (Masks) {
+            CaptureLogAppender app();
+            app.open();
+            RestClientIo::RestClientIo rc = getClient(kind, getLogger(app));
+            on_exit rc.close();
+            string k = kind + ": ";
+            # an origin that the manager cannot parse has the secret path
+            checkCall(k + "submitRedirectAttemptWithNotifier()", sub () {
+                rc.submitRedirectAttemptWithNotifier("http://[zz" + base_path, "GET", base_path, NOTHING,
+                    NOTHING, new EventNotifier());
+            }, "HTTPCLIENT-URL-ERROR");
+            # a URL that the copy cannot parse has the secret path
+            checkCall(k + "copyWithUrl()", sub () { rc.copyWithUrl("http://[zz" + base_path); }, "PARSE-URL-ERROR");
+        }
+    }
+
+    noMaskTest() {
+        # without a mask, the exception has the path, as before
+        RestClientIo::RestClientIo rc({"url": url});
+        on_exit rc.close();
+        try {
+            rc.restGetAsync("redir-loop").get(10s);
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", ex.err);
+            assertNeq(-1, ex.desc.find(sec), "an exception of a client without a mask is not masked");
+        }
+        assertEq(NOTHING, rc.maskDiagnosticException(<ExceptionInfo>{"err": "X", "desc": base_path}));
+        assertEq(base_path, rc.maskDiagnosticValue(base_path));
+    }
+}

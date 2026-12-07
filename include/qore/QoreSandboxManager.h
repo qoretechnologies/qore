@@ -109,6 +109,19 @@ class QoreSandboxMemoryAccount;
     fsm.addDeniedPath("/home/sandbox/secrets", xsink);
     @endcode
 
+    @section fsm_live_rules Changing the Rules of a Policy in Use
+
+    The rules can be changed while the policy is in use, also while other threads check access against it: a rule
+    added to a policy in use governs the next check of every object and thread that the policy governs, including
+    objects created before the change; a check that is in progress completes against the rules that it began with.
+    Each check applies one consistent set of rules: a change, such as setSandboxRoot(), which replaces the root and
+    its rule together, is seen entirely or not at all.  Checks read the rules without taking a lock (see
+    @ref QORE_HAVE_SANDBOX_LIVE_RULE_UPDATE).
+
+    A change copies the rule set and publishes the copy, so every method that changes the rules, including
+    setDefaultPolicy(), clearSandboxRoot(), reset() and copyFrom(), can throw \c std::bad_alloc if the copy cannot be
+    allocated; the rules are then left unchanged.
+
     @since Qore 3.0
 */
 class QoreFilesystemSecurityManager : public AbstractPrivateData {
@@ -254,6 +267,9 @@ public:
 
     //! Copies configuration from another security manager
     /** @param other The security manager to copy from
+
+        @note The rules are replaced in one change, but the composition of a manager is copied as well, which may
+        only be set before the manager is shared: call this only on a manager that no other thread uses yet
     */
     DLLEXPORT void copyFrom(const QoreFilesystemSecurityManager& other);
 
@@ -292,6 +308,19 @@ private:
     nsm.addAllowedHost("api.example.com", xsink);
     nsm.addAllowedPort(443, QSEC_NET_TCP);
     @endcode
+
+    @section nsm_live_rules Changing the Rules of a Policy in Use
+
+    The rules can be changed while the policy is in use, also while other threads check connections and binds against
+    it: a rule added to a policy in use governs the next check of every socket, network client and other object that
+    the policy governs, including objects created before the change; a check that is in progress completes against the
+    rules that it began with.  Each check applies one consistent set of rules: the ranges that blockPrivateNetworks()
+    or blockLocalhost() add are seen all together or not at all.  Checks read the rules without taking a lock (see
+    @ref QORE_HAVE_SANDBOX_LIVE_RULE_UPDATE).
+
+    A change copies the rule set and publishes the copy, so every method that changes the rules, including
+    setDefaultPolicy(), addAllowedPort(), addAllowedPortRange(), the presets, reset() and copyFrom(), can throw
+    \c std::bad_alloc if the copy cannot be allocated; the rules are then left unchanged.
 
     @since Qore 3.0
 */
@@ -494,6 +523,9 @@ public:
 
     //! Copies configuration from another security manager
     /** @param other The security manager to copy from
+
+        @note The rules are replaced in one change, but the composition of a manager is copied as well, which may
+        only be set before the manager is shared: call this only on a manager that no other thread uses yet
     */
     DLLEXPORT void copyFrom(const QoreNetworkSecurityManager& other);
 
@@ -1803,6 +1835,15 @@ DLLEXPORT int qore_transfer_object_to_caller(QoreObject& obj, ExceptionSink* xsi
 
 //! defined if SandboxManager::callGoverned() is available (qore#7052)
 #define _QORE_HAS_SANDBOX_CALL_GOVERNED 1
+
+//! defined if the file-system and network rules of a sandbox manager can be changed while the manager is in use
+/** A rule added to a manager in use governs the next check of every object and thread that recorded the manager; a
+    check in progress completes against the rules that it began with, and every check applies one consistent set of
+    rules (see @ref fsm_live_rules and @ref nsm_live_rules)
+
+    @since %Qore 3.0
+*/
+#define QORE_HAVE_SANDBOX_LIVE_RULE_UPDATE 1
 
 
 //! RAII barrier that stops a sandboxed CALLER's policy from being inherited

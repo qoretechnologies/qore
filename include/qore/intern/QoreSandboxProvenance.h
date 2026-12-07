@@ -7,6 +7,7 @@
 #include <qore/QoreSandboxManager.h>
 #include <qore/QoreParseOptions.h>
 #include <atomic>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -49,6 +50,44 @@ public:
     /** Fails closed: true if the sandbox cannot be resolved for lack of memory while isolation domains are in use
     */
     DLLLOCAL static bool callerIsMixed();
+
+    //! what dbgHeldRuleRead() found (qore#8727)
+    struct HeldRuleReadInfo {
+        //! the denied paths of the held file-system rule set, before and after the call
+        size_t held_paths_before = 0;
+        size_t held_paths_after = 0;
+        //! the denied address ranges of the held network rule set, before and after the call
+        size_t held_ranges_before = 0;
+        size_t held_ranges_after = 0;
+        //! the denied paths and ranges that a new read sees after the call
+        size_t new_paths = 0;
+        size_t new_ranges = 0;
+        //! true if the held sets kept their contents during the call
+        bool held_intact = false;
+        //! the rule sets retired during the call
+        uint64_t retired = 0;
+        //! the retired rule sets not freed at the end of the call
+        uint64_t pending = 0;
+        //! the number of retired rule sets that starts a reclamation pass
+        uint64_t batch = 0;
+    };
+
+    //! for the tests: holds a read of the file-system and the network rules of @p sm while @p change runs (qore#8727)
+    /** @return 0 for OK, -1 if the rules could only be read under the lock of their changes (nothing is called)
+    */
+    DLLLOCAL static int dbgHeldRuleRead(QoreSandboxManager& sm, const std::function<void()>& change,
+        HeldRuleReadInfo& info);
+
+    //! the accesses of published rule sets by the checks (qore#8727; counted in debug builds only, else 0)
+    struct RuleReadStats {
+        //! the accesses
+        int64_t checked = 0;
+        //! the accesses made outside a read section of the rules: each one is an error
+        int64_t unprotected = 0;
+    };
+
+    //! for the tests: returns the accesses of published rule sets by the checks since the process started (qore#8727)
+    DLLLOCAL static RuleReadStats dbgRuleReadStats();
 
     //! The mixed isolation domain value: never a domain that can be set (see qore_isolation_domain_is_mixed())
     DLLLOCAL static const std::string& MixedIsolationDomain;
