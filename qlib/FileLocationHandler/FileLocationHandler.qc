@@ -1502,6 +1502,7 @@ getHandlerNames
         };
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the location handler registered for the given scheme
     /** @param scheme the scheme to return the handler for
 
@@ -1652,6 +1653,7 @@ getHandlerNames
         connection_filter_init = True;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the current connection filter, if any
     /** @return the current connection filter, if any
 
