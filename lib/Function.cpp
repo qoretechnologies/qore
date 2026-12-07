@@ -8673,7 +8673,8 @@ static QoreParseOptions keep_module_own_access_parse_options(const QoreParseOpti
 }
 
 QoreParseOptions qore_relieve_module_declared_domains(const QoreParseOptions& po, const QoreCallerCode* code) {
-    return code && code->dom ? po & ~QoreParseOptions(code->dom) : po;
+    // the domains are read only with a Program: the capture sets both, and code without one has none
+    return code && code->pgm && code->dom ? po & ~QoreParseOptions(code->dom) : po;
 }
 
 QoreParseOptions qore_relieve_program_declared_domains(const QoreParseOptions& po, const QoreProgram* pgm) {

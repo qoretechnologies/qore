@@ -1329,8 +1329,8 @@ protected:
     //! the code making the call: the domains that its module declared when the decision was taken are allowed in the
     //! check of the functional domains declared on the called user variant (see
     //! qore_relieve_module_declared_domains()); no Program for code that is not the module's own running in the
-    //! Program of a module that declares domains (qore#8634)
-    QoreCallerCode caller_code;
+    //! Program of a module that declares domains (qore#8634); its domains are set only with its Program, by the capture
+    QoreCallerCode caller_code{QoreCallerCode::NoDomInit()};
     //! the creator's parse options if the call is made through a call reference (see QoreCallReferenceCallHelper)
     const QoreParseOptions* call_ref_po = nullptr;
     //! the runtime parse options override of code entered in a module Program from another Program; see init()

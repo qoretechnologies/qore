@@ -932,10 +932,23 @@ DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options();
 struct QoreCallerCode {
     //! the Program of the code making the call; nullptr for code that runs in the Program of a library module that
     //! declares functional domains but is not that module's own code (runtime_runs_library_own_code())
-    const QoreProgram* pgm = nullptr;
-    //! the functional domains that the module of \a pgm declared when the decision was taken (0 for a null \a pgm);
-    //! the only domains that the relief lifts for the code
-    int64 dom = 0;
+    const QoreProgram* pgm;
+    //! the functional domains that the module of \a pgm declared when the decision was taken; the only domains that the
+    //! relief lifts for the code; read only with a Program (qore_relieve_module_declared_domains())
+    int64 dom;
+
+    //! no code: no Program and no domains
+    DLLLOCAL QoreCallerCode() : pgm(nullptr), dom(0) {
+    }
+
+    //! the tag of the constructor that leaves \a dom unset
+    struct NoDomInit {};
+
+    //! no code, with \a dom unset: for the member of a call (CodeEvaluationHelper) that the capture of the code making
+    //! it sets, both fields together, before it is read; a store of \a dom on every call is saved, and \a dom is never
+    //! read without a Program
+    DLLLOCAL explicit QoreCallerCode(NoDomInit) : pgm(nullptr) {
+    }
 };
 
 //! as runtime_take_call_caller_parse_options(), and returns the code making the call in \a code
