@@ -48353,8 +48353,10 @@ bool qore_dbg_h3_client_take_bodiless_items() {
 namespace {
 //! set by dbg_http3_client_inject_error_before_end(); read without the lock first, as it is checked for each output
 std::atomic<bool> dbg_h3_client_error_before_end{false};
-//! serializes the arming and the taking of the injection with its Counter
-std::mutex dbg_h3_client_error_before_end_m;
+//! serializes the arming and the taking of the injection with its Counter; never destroyed: code run at exit can use
+//! it (qore#8450)
+QoreNeverDestroyed<std::mutex> dbg_h3_client_error_before_end_m_storage;
+std::mutex& dbg_h3_client_error_before_end_m = dbg_h3_client_error_before_end_m_storage.value;
 //! the Counter decremented once the output that took the injection was handled (referenced), if any
 Counter* dbg_h3_client_error_before_end_done = nullptr;
 //! the Counter of the injection taken, until the output that took it was handled (referenced), if any
