@@ -126,9 +126,14 @@ class ActionHandler inherits AbstractHttpRequestHandler {
         HttpServer server;
     }
 
-    constructor(string name, HttpServer server) {
+    #! with \a socket_view, the handler gets the socket of its request (see setHandlerSocketView()), whose response
+    #! the server tracks; otherwise it gets the connection's socket
+    constructor(string name, HttpServer server, bool socket_view = False) {
         self.name = name;
         self.server = server;
+        if (socket_view) {
+            setHandlerSocketView();
+        }
     }
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
@@ -411,6 +416,71 @@ class RaisingLogController inherits TestController {
     }
 }
 
+#! a logger that counts how the controller's log implementation was reached for the messages that it checks: from
+#! logIntern() directly, or through log()
+class PathLogger inherits Logger {
+    public {
+        #! the messages checked through log()
+        Counter via_log();
+        #! the messages checked from logIntern() directly
+        Counter direct();
+    }
+
+    constructor() : Logger("path", LoggerLevel::getLevelInfo()) {
+    }
+
+    bool isEnabledFor(int level) {
+        list<string> fns = map $1.function, get_thread_call_stack();
+        int i = 0;
+        while (i < fns.size() && fns[i] != "HttpAsyncSocketIoController::logImpl") {
+            ++i;
+        }
+        if (fns[i + 1] == "HttpAsyncSocketIoController::log") {
+            via_log.inc();
+        } else if (fns[i + 1] == "HttpAsyncSocketIoController::logIntern") {
+            direct.inc();
+        }
+        return Logger::isEnabledFor(level);
+    }
+}
+
+#! a controller subclass that does not reimplement log()
+class PlainController inherits HttpAsyncSocketIoController {
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger) : HttpAsyncSocketIoController(ctrl, logger) {
+    }
+}
+
+namespace OtherNs {
+#! a controller subclass that has the name of the controller's class in another namespace, and reimplements log()
+#! (and has a method of the name of the controller's log implementation)
+class HttpAsyncSocketIoController inherits HttpServerAsyncIo::HttpAsyncSocketIoController {
+    public {
+        #! the messages that log() got
+        Queue messages();
+    }
+
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger)
+            : HttpServerAsyncIo::HttpAsyncSocketIoController(ctrl, logger) {
+    }
+
+    private log(int level, string fmt) {
+        messages.push(vsprintf(fmt, argv));
+    }
+
+    private logImpl() {
+    }
+}
+}
+
+#! a server with the given async I/O controller
+class ControllerServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts, HttpAsyncSocketIoController ctrl) : HttpServer(opts) {
+        asyncIo.stop();
+        asyncIo = ctrl;
+        asyncIo.start();
+    }
+}
+
 #! a server whose async I/O controller is a RaisingLogController
 class ControllerLogServer inherits HttpServer {
     constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
@@ -557,6 +627,10 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
             "arguments of the message", \controllerLogTest());
         addTestCase("an HttpListener subclass whose log() fails does not cut off a request or the stop of the "
             "listener", \listenerLogTest());
+        addTestCase("the controller and a subclass that does not reimplement log() log without calling log()",
+            \controllerDirectLogTest());
+        addTestCase("a subclass with the name of the controller's class in another namespace gets its log() called",
+            \controllerSameNameTest());
         set_return_value(main());
     }
 
@@ -1253,7 +1327,8 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
             remove srv.raise_pattern;
             srv.stopImmediate();
         }
-        srv.setDefaultHandler("action", new ActionHandler("action", srv));
+        # the handler gets the socket of its request: the server knows that it sent its response (qore#7305)
+        srv.setDefaultHandler("action", new ActionHandler("action", srv, True));
         srv.waitForAsyncIo();
         hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
         srv.waitForAsyncIo();
@@ -1264,8 +1339,7 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         on_exit s.close();
         # a keep-alive request: the server closes the connection after the handler's response, as its handler failed
         s.send("GET /sent-throw HTTP/1.1\r\nHost: localhost\r\n\r\n");
-        # a closed connection ends the read (hang guard only)
-        string r = s.recv(-1, HangGuard);
+        string r = readAll(s);
         assertRegex("^HTTP/1.1 200 OK", r, "the client gets the handler's response");
         assertRegex("sent by action$", r, "the client gets the body of the handler's response, and nothing after it");
         # the error is logged after the handler's response has been sent: the queue is the event (hang guard only)
@@ -1382,6 +1456,46 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         assertEq("SOCKET-CONNECT-ERROR", get(h.port), "the listening socket is closed");
     }
 
+    #! the controller, and a subclass that does not reimplement log(), log their messages with the log implementation
+    #! of the controller directly, not through log() (qore#8731)
+    controllerDirectLogTest() {
+        foreach string kind in ("controller", "subclass") {
+            PathLogger logger();
+            HttpAsyncSocketIoController ctl = kind == "controller"
+                ? new HttpAsyncSocketIoController(AsyncSocketIo::getGlobalAsyncIoController(), logger)
+                : new PlainController(AsyncSocketIo::getGlobalAsyncIoController(), logger);
+            ControllerServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s}, ctl);
+            on_exit srv.stopImmediate();
+            srv.setDefaultHandler("ok", new OkHandler());
+            srv.waitForAsyncIo();
+            hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+            srv.waitForAsyncIo();
+            assertEq("HTTP/1.1 200 OK", get(h.port), kind + ": the request is answered");
+            assertGt(0, logger.direct.getCount(), kind + ": messages are logged directly");
+            assertEq(0, logger.via_log.getCount(), kind + ": no message is logged through log()");
+        }
+    }
+
+    #! a subclass with the name of the controller's class in another namespace that reimplements log() gets every
+    #! message of the controller in its log() (qore#8731)
+    controllerSameNameTest() {
+        OtherNs::HttpAsyncSocketIoController ctl(AsyncSocketIo::getGlobalAsyncIoController());
+        ControllerServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s}, ctl);
+        on_exit srv.stopImmediate();
+        srv.setDefaultHandler("ok", new OkHandler());
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        assertEq("HTTP/1.1 200 OK", get(h.port), "the request is answered");
+        # the message is logged when the header of the request has been received, before the request is dispatched
+        list<string> msgs;
+        while (!ctl.messages.empty()) {
+            msgs += ctl.messages.get();
+        }
+        assertGt(0, (select msgs, $1 =~ /^Header complete for keep-alive: /).size(),
+            "log() gets the message of the request");
+    }
+
     #! checks that a request to the given listener is answered and that its stop returns, with the listener removed
     private checkInfoLevelListener(HttpServer srv, hash<auto> h, *reference<Counter> raised) {
         assertEq("HTTP/1.1 200 OK", get(h.port), "the request is answered");
@@ -1423,11 +1537,28 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
     #! reads a connection until it is closed; returns the error that ends the read (the timeout is a hang guard)
     private string readToClose(Socket s) {
         try {
-            s.recv(-1, HangGuard);
+            readAll(s);
             return "CLOSED";
         } catch (hash<ExceptionInfo> ex) {
             return ex.err;
         }
+    }
+
+    #! returns the data of the connection up to its end, which the peer's close is (hang guard only)
+    /** Socket::recv(-1) returns the data that is available, not the data up to the end of the connection: a later
+        part, such as a second response, would not be read.  A read that gets the end of the connection closes the
+        socket: with the last data (the close had arrived with it), or with no data
+    */
+    private string readAll(Socket s) {
+        string rv = "";
+        while (s.isOpen()) {
+            string chunk = s.recv(0, HangGuard);
+            if (chunk.empty()) {
+                return rv;
+            }
+            rv += chunk;
+        }
+        return rv;
     }
 
     private hash<auto> startServer(int n, timeout drain_timeout, *AbstractHttpRequestHandler handler,

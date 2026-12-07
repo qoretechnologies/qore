@@ -453,10 +453,11 @@ public class HttpAsyncSocketIoController {
     }
 
     private:internal {
-        #! True if the object is of this class, not of a subclass, so that its log() is this class's (see logIntern())
-        /** A subclass can reimplement log(), which then gets every message of the controller as it is; an object of
-            this class is logged with logImpl() directly, with no argument list (get_method_list() gives the methods
-            of the object's own class only, and logImpl() is one of this class's)
+        #! True if the log() of the object is this class's, so that logIntern() calls logImpl() directly
+        /** A subclass can reimplement log(), which then gets every message of the controller as it is; an object
+            whose log() is this class's (of this class, or of a subclass that does not reimplement it) is logged with
+            logImpl() directly, with no argument list.  The class that declares the object's log() is found with
+            reflection, when the object is created; if it cannot be found, log() is called
         */
         bool own_log;
 
@@ -523,7 +524,13 @@ public class HttpAsyncSocketIoController {
         }
         self.controller = controller;
         self.logger = logger;
-        own_log = self.className() == "HttpAsyncSocketIoController" && inlist("logImpl", get_method_list(self));
+        # the class that declares the object's log() (see own_log)
+        try {
+            own_log = Class::getClass(self).findNormalMethod("log").method.getClass().isEqual(
+                Class::forName("HttpServerAsyncIo::HttpAsyncSocketIoController"));
+        } catch (hash<ExceptionInfo> ex) {
+            own_log = False;
+        }
         self.pool_opts = opts;
         max_header_size = opts.max_header_size ?? 0;
         io_operation_timeout = exists opts.io_operation_timeout
@@ -11424,7 +11431,7 @@ public class HttpAsyncSocketIoController {
     }
 
     #! The implementation of log() of this class; an exception of the logger is not propagated (see log())
-    /** logIntern() calls it directly for an object of this class, whose log() is this one (see own_log)
+    /** logIntern() calls it directly for an object whose log() is this class's (see own_log)
     */
     private:internal logImpl(int level, string fmt, *list<auto> args) {
         try {
