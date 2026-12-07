@@ -585,6 +585,9 @@ if (!info.complete) {
             throw "MONITOR-CONNECTION-ERROR", sprintf("Connection %y does not support the polling API and cannot be "
                 "added to the polling connection monitor", name);
         }
+        # messages queued by deferLog() under the lock are emitted after the replacement, outside the deferral: a log
+        # appender can do I/O, which must remain cancellable
+        on_exit flushDeferredLogs();
         # once the pings of the entry that is replaced have been made stale, the entry must be replaced, or the
         # connection would no longer be pinged: the replacement runs with the cancellation of the thread deferred (the
         # waits for m and the cancellation of the pings are cancellation points); a cancellation is raised by the
@@ -604,8 +607,7 @@ if (!info.complete) {
     */
     private:internal replaceEntry(AbstractConnection conn, *hash<auto> other, *bool start_pending) {
         string name = conn.getName();
-        # messages queued by deferLog() under the lock are emitted after it is released
-        on_exit flushDeferredLogs();
+        # the messages queued by deferLog() under the lock are emitted by the caller, after the deferral
         while (True) {
             # the starts of the pings that are cancelled
             list<CancellationScope> start_scopes;

@@ -690,7 +690,9 @@ class PollingConnectionMonitorPingCancelTest inherits QUnit::Test {
         background sub () {
             try {
                 m.addOrUpdate(new_conn);
-                caller_done.push({});
+                # the cancellation must still be requested when the call returns normally: it was deferred, not
+                # discarded
+                caller_done.push({"cancelled": thread_cancelled()});
             } catch (hash<ExceptionInfo> ex) {
                 caller_done.push({"err": ex.err});
             }
@@ -699,9 +701,11 @@ class PollingConnectionMonitorPingCancelTest inherits QUnit::Test {
         assertTrue(cancel_thread(caller, "the test cancels the caller of addOrUpdate()"));
         cancelled.push(True);
         hash<auto> r = caller_done.get(EventWait);
-        # the cancellation is raised after the replacement, if at all
+        # the cancellation is raised after the replacement, or is still pending when the call returns
         if (r.err) {
             assertEq("THREAD-CANCELLED", r.err);
+        } else {
+            assertTrue(r.cancelled, "the cancellation of the caller is still requested");
         }
         # the new entry is pinged
         assertNeq("idle", m.getInfo().connections{name}, "the connection is still pinged");
