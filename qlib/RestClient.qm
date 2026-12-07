@@ -183,6 +183,10 @@ printf("%Y\n", ans.body);
     - a client that uses a caller's shared
       @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager", or a client object supplied by
       the caller (ex: a \c restclient option), keeps its own TLS settings
+    - the \c ssl_pinned_cert option pins the certificate of the server (an @ref Qore::SSLCertificate "SSLCertificate"
+      object or a certificate in PEM format): the server is accepted if and only if its certificate is the pinned
+      one, whatever its issuer and host name, and the pin takes precedence over all other TLS options and the
+      process-wide mode (see @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient::constructor()")
 
     @par Example:
     @code{.py}
@@ -222,6 +226,8 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       the TLS verification policy of the cloud and AI service clients, which verify their TLS peers by default and
       follow the process-wide TLS verification mode when they do not set verification themselves (see
       @ref restclient_service_tls)
+    - the clients and connections take the \c ssl_pinned_cert option, which pins the certificate of the server
+      (see @ref restclient_service_tls; <a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>)
     - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
       path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
     - added @ref RestClient::RestClient::setUrlPathMask() "RestClient::setUrlPathMask()": its owner can give a client
@@ -974,11 +980,12 @@ public const ServiceTlsTrustOptions = ("ssl_trust_store", "ssl_ca_file", "ssl_ca
 #! The options that select whether a cloud or AI service client verifies its TLS peer
 /** An explicit value of one of these options in the caller's own options is the caller's choice and is kept by
     @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" (unless it is called with
-    \a force = @ref True "True")
+    \a force = @ref True "True"); \c ssl_pinned_cert, the certificate pinned for the server, takes precedence over
+    the others and is kept also then (qore#8723)
 
     @since RestClient 2.7
 */
-public const ServiceTlsVerifyOptions = ("ssl_verify_cert", "ssl_verify_mode", "accept_all_certs");
+public const ServiceTlsVerifyOptions = ("ssl_verify_cert", "ssl_verify_mode", "accept_all_certs", "ssl_pinned_cert");
 
 #! All the TLS options of a cloud or AI service client that a caller can give
 /** @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions" and

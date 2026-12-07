@@ -58,6 +58,11 @@ public namespace ConnectionProvider {
     - \c "ssl_cert_path": a path to an X.509 client certificate file in PEM format
     - \c "ssl_key_path": a path to a private key file in PEM format for the X.509 client certificate
     - \c "ssl_key_password": the password to the private key given with \c "ssl_key_path"
+    - \c "ssl_pinned_cert": the certificate pinned for the server, in PEM format (string) or DER format (binary): the
+      server is accepted if and only if its certificate is this certificate (the same DER bytes), without verifying
+      the certificate chain and the host name; the pin takes precedence over \c "ssl_verify_cert" and the
+      process-wide TLS verification mode, and a value that is not a certificate is refused when a client is created
+      (since %ConnectionProvider 3.1; see @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient::constructor()")
     - \c "ssl_verify_cert": if @ref True "True" then the server's certificate and host name will be verified; if
       @ref False "False", the server will not be verified; if not set, the process-wide TLS verification mode applies
       (see set_global_tls_verify_mode()), which verifies the server by default
@@ -168,6 +173,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             "ssl_key_data",
             "ssl_key_password",
             "ssl_key_path",
+            "ssl_pinned_cert",
             "ssl_verify_cert",
             "timeout",
         );
@@ -373,6 +379,15 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                         "`sftp://`, ...)",
                     "subst_env_vars": True,
                     "freeform": True,
+                },
+                "ssl_pinned_cert": <ConnectionOptionInfo>{
+                    "display_name": "Pinned server certificate",
+                    "short_desc": "The certificate pinned for the server",
+                    "type": "data",
+                    "desc": "The X.509 certificate pinned for the server in PEM format (string) or in DER format "
+                        "(binary); if set, the server is accepted if and only if its certificate is this "
+                        "certificate, without verifying the certificate chain and the host name; the pin takes "
+                        "precedence over `ssl_verify_cert`",
                 },
                 "ssl_verify_cert": <ConnectionOptionInfo>{
                     "display_name": "SSL verify certificate",
@@ -676,7 +691,8 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     #! Returns an async HTTP connection manager for the given HTTP connection options
     /** HTTPClient options that have HttpClientIo equivalents are used, including protocol selection
         (\c http_version), connect and request timeouts (\c connect_timeout and \c timeout), proxy and redirect
-        handling (\c proxy, \c max_redirects, and \c redirect_passthru), TLS verification (\c ssl_verify_cert),
+        handling (\c proxy, \c max_redirects, and \c redirect_passthru), TLS verification (\c ssl_verify_cert and
+        \c ssl_pinned_cert),
         mutual TLS credentials (\c ssl_cert_data, \c ssl_cert_path, \c ssl_key_data, \c ssl_key_path, and
         \c ssl_key_password), \c max_response_body_size, and \c assume_encoding.  The request options
         \c headers, \c username, \c password, \c error_passthru, and \c pre_encoded_urls apply to requests and
@@ -715,6 +731,10 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         # process-wide TLS verification mode applies (qore#8721)
         if (exists opts.ssl_verify_cert) {
             async_opts.ssl_verify_mode = opts.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
+        }
+        # the certificate pinned for the server, in PEM or DER format (qore#8723)
+        if (exists opts.ssl_pinned_cert) {
+            async_opts.ssl_pinned_cert = opts.ssl_pinned_cert;
         }
         # timeout options may be given as relative dates or as integer numbers of milliseconds
         if (opts.connect_timeout) {

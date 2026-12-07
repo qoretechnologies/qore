@@ -1730,10 +1730,38 @@ static int quic_client_accept_all_verify_cb(int preverify_ok, X509_STORE_CTX* ct
     return 1;
 }
 
+//! Appends the hexadecimal SHA-256 digest of the given bytes to a string; returns false if it cannot be computed
+static bool quic_append_sha256_hex(std::string& str, const unsigned char* data, size_t len) {
+    unsigned char md[EVP_MAX_MD_SIZE];
+    unsigned int md_len = 0;
+    if (!EVP_Digest(data, len, md, &md_len, EVP_sha256(), nullptr)) {
+        return false;
+    }
+    static const char hex[] = "0123456789abcdef";
+    for (unsigned int i = 0; i < md_len; ++i) {
+        str += hex[md[i] >> 4];
+        str += hex[md[i] & 0xf];
+    }
+    return true;
+}
+
 //! Returns the key of the session tickets of a client: the origin and the trust configuration of the client
+/** @param pinned_der the DER bytes of the certificate pinned for the connection, if any: a resumed session is not
+    verified again, so a session of a connection with one pin (or without a pin) must never be resumed by a connection
+    with another pin (qore#8723)
+*/
 static std::string quic_ticket_cache_key(const char* host, uint16_t port, int ssl_verify_mode,
-        const qore_socket_private* sock, QoreSSLCertificate* client_cert) {
+        const qore_socket_private* sock, QoreSSLCertificate* client_cert, const std::string& pinned_der) {
     std::string key = std::string(host) + ":" + std::to_string(port) + "|v" + std::to_string(ssl_verify_mode);
+    if (!pinned_der.empty()) {
+        QoreOpenSSLErrorScope err_scope;
+        key += "|k";
+        if (!quic_append_sha256_hex(key, reinterpret_cast<const unsigned char*>(pinned_der.data()),
+                pinned_der.size())) {
+            // without a digest, the pin itself identifies the connection
+            key += pinned_der;
+        }
+    }
     if (sock) {
         key += sock->ssl_accept_all_certs ? "|a1" : "|a0";
         // the fields that can hold any text are given with their lengths, so that no value can be taken for another
@@ -1777,7 +1805,14 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
 
     // the trust configuration of the socket, as with a TLS connection over TCP (see SSLSocketHelper::setVerifyMode())
     bool accept_all = sock_ && sock_->ssl_accept_all_certs;
-    if (sock_ && sock_->getEffectiveTrustStore()) {
+    // a pinned certificate replaces the verification of the certificate chain and of the host name, whatever the
+    // verification settings of the socket and the process-wide TLS verification mode (qore#8723)
+    bool pinned = sock_ && sock_->hasSslPinnedCert();
+    if (pinned) {
+        assert(ssl_verify_mode == SSL_VERIFY_PEER);
+        pinned_cert_der_ = sock_->ssl_pinned_cert_der;
+        SSL_CTX_set_cert_verify_callback(ssl_ctx_, pinnedCertVerifyCallback, this);
+    } else if (sock_ && sock_->getEffectiveTrustStore()) {
         // an in-memory trust store: the session's own SSL_CTX takes a reference on the shared, immutable store; no
         // file is read and the environment is not consulted (qoretechnologies/qore#7248)
         SSL_CTX_set1_cert_store(ssl_ctx_, sock_->getEffectiveTrustStore()->getStore());
@@ -1800,8 +1835,14 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
         SSL_CTX_set_default_verify_paths(ssl_ctx_);
     }
 
-    // Enable certificate verification if requested; with accept_all_certs, any certificate is accepted
-    SSL_CTX_set_verify(ssl_ctx_, ssl_verify_mode, accept_all ? quic_client_accept_all_verify_cb : clientVerifyCallback);
+    // Enable certificate verification if requested; with accept_all_certs, any certificate is accepted; with a pinned
+    // certificate, the handshake fails if the certificate of the server is not the pinned one
+    if (pinned) {
+        SSL_CTX_set_verify(ssl_ctx_, SSL_VERIFY_PEER, nullptr);
+    } else {
+        SSL_CTX_set_verify(ssl_ctx_, ssl_verify_mode,
+            accept_all ? quic_client_accept_all_verify_cb : clientVerifyCallback);
+    }
 
     // Load client certificate and private key for mTLS (mutual TLS)
     if (client_cert && client_pk) {
@@ -1848,7 +1889,8 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
 
     // a verified certificate must also be valid for the host connected to, otherwise any valid certificate is
     // accepted, whatever host it was issued for
-    if (ssl_verify_mode != SSL_VERIFY_NONE && !accept_all) {
+    // (a pinned certificate is accepted for any host name: no host name is set then)
+    if (ssl_verify_mode != SSL_VERIFY_NONE && !accept_all && !pinned) {
         SSL_set_hostflags(ssl_, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
         if (!qore_ssl_set1_host(ssl_, host)) {
             xsink->raiseException("QUIC-SSL-ERROR", "failed to set the host name '%s' for certificate verification",
@@ -2041,7 +2083,7 @@ int QuicSession::initClient(qore_socket_private* sock, ExceptionSink* xsink,
     if (setupClientSslCtx(host, ssl_verify_mode, xsink, client_cert, client_pk) != 0) {
         return -1;
     }
-    ticket_cache_key_ = quic_ticket_cache_key(host, port, ssl_verify_mode, sock, client_cert);
+    ticket_cache_key_ = quic_ticket_cache_key(host, port, ssl_verify_mode, sock, client_cert, pinned_cert_der_);
 
     // Set up conn_ref for TLS integration
     conn_ref_.get_conn = getConnFromRef;
@@ -2858,6 +2900,26 @@ int QuicSession::clientVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx
         // the reason is optional: the error raised for the refused handshake still has the verification result
     }
     return preverify_ok;
+}
+
+int QuicSession::pinnedCertVerifyCallback(X509_STORE_CTX* x509_ctx, void* arg) {
+    QuicSession* session = static_cast<QuicSession*>(arg);
+    assert(session);
+    // unlike SSLSocketHelper::pinnedCertVerifyCallback(), the certificate of the peer is not captured here: a QUIC
+    // connection gives it with getPeerCertificate() from its TLS session (Socket::getQuicPeerCertificate()), which
+    // keeps it after a handshake with a pin as after one without, and no verification callback of a QUIC client
+    // connection captures it for Socket::getRemoteCertificate()
+    int rc = q_ssl_check_pinned_cert(x509_ctx, session->pinned_cert_der_);
+    if (!rc) {
+        // NOTE: called from OpenSSL (C code): C++ exceptions must not propagate
+        try {
+            // the reason, without the contents of either certificate (see raiseReadErrorLocked())
+            session->verify_error_ = QORE_SSL_PINNED_CERT_MISMATCH;
+        } catch (...) {
+            // the reason is optional: the error raised for the refused handshake still has the verification result
+        }
+    }
+    return rc;
 }
 
 #ifdef DEBUG

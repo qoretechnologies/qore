@@ -14988,16 +14988,16 @@ enum Http1ResponseSend : int {
     listen, accept or upgrade a socket to TLS, those that change the connection's settings (\c TCP_NODELAY, its
     user timeout), getPollableDescriptor(), and copy().
 
-    These give what concerns the handler's own request, from the connection's socket: getPeerInfo(),
-    getSocketInfo(), isOpen(), isSecure(), isHttp2(), isQuic(), getSSLCipherName(), getSSLCipherVersion(),
-    getAlpnProtocol(), getRemoteCertificate(), verifyPeerCertificate(), pendingHttpChunkedBody(),
-    unfinishedHttpChunkedBody(), getPort(), getConnectionId(), getNoDelay(), getUserTimeout(), getMaxHeaderSize(),
-    getMaxLineSize(), getSslVerifyMode(), isSslVerifyModeSet() and getAcceptAllCertificates().  isDataAvailable()
-    tells whether data of the request's body that was not read is available (its chunked body before it is read, the
-    rest of a body with a \c Content-Length that the server did not read), and isWriteFinished() whether what was
-    sent on the connection was written; both raise an exception once the request ended, as its reads and sends do.
-    getCharset() and setCharset() are getEncoding() and setEncoding().  Every other method of Socket raises an
-    exception: none runs on the object's own socket, which is not connected (qore#7567).
+    These give what concerns the handler's own request, from the connection's socket: getPeerInfo(), getSocketInfo(),
+    isOpen(), isSecure(), isHttp2(), isQuic(), getSSLCipherName(), getSSLCipherVersion(), getAlpnProtocol(),
+    getRemoteCertificate(), verifyPeerCertificate(), pendingHttpChunkedBody(), unfinishedHttpChunkedBody(), getPort(),
+    getConnectionId(), getNoDelay(), getUserTimeout(), getMaxHeaderSize(), getMaxLineSize(), getSslVerifyMode(),
+    isSslVerifyModeSet(), getAcceptAllCertificates() and getSslPinnedCertificate().  isDataAvailable() tells whether
+    data of the request's body that was not read is available (its chunked body before it is read, the rest of a body
+    with a \c Content-Length that the server did not read), and isWriteFinished() whether what was sent on the
+    connection was written; both raise an exception once the request ended, as its reads and sends do.  getCharset() and
+    setCharset() are getEncoding() and setEncoding().  Every other method of Socket raises an exception: none runs on
+    the object's own socket, which is not connected (qore#7567).
 
     The server ends the object before it sends a response for the request, or reads the next request: its methods
     that send or read then raise an exception, and isOpen() returns @ref False "False"; a send or read of another
@@ -15603,6 +15603,14 @@ class Http1HandlerSocket inherits Qore::Socket {
         refuse("resetSslVerifyMode");
     }
 
+    nothing setSslPinnedCertificate(*SSLCertificate cert) {
+        refuse("setSslPinnedCertificate");
+    }
+
+    nothing setSslPinnedCertificate(string pem) {
+        refuse("setSslPinnedCertificate");
+    }
+
     nothing setWarningQueue(int warning_ms, int warning_bytes, Queue queue, auto argument, timeout min_ms = 1s) {
         refuse("setWarningQueue");
     }
@@ -16034,6 +16042,11 @@ class Http1HandlerSocket inherits Qore::Socket {
     #! Returns the value of the connection's socket
     bool isSslVerifyModeSet() {
         return real.isSslVerifyModeSet();
+    }
+
+    #! Returns the value of the connection's socket
+    *SSLCertificate getSslPinnedCertificate() {
+        return real.getSslPinnedCertificate();
     }
 
     # the raw sends of the bytes of a response's body with a Content-Length

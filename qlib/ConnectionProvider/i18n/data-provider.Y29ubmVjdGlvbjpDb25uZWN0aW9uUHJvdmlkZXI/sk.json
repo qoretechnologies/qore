@@ -343,6 +343,18 @@
           "source": "The location of the private key file",
           "message": "Poloha súboru s privátnym kľúčom"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.desc": {
+          "source": "The X.509 certificate pinned for the server in PEM format (string) or in DER format (binary); if set, the server is accepted if and only if its certificate is this certificate, without verifying the certificate chain and the host name; the pin takes precedence over `ssl_verify_cert`",
+          "message": "Certifikát X.509 pripnutý pre server vo formáte PEM (reťazec) alebo vo formáte DER (binárne údaje); ak je nastavený, server je prijatý práve vtedy, keď je jeho certifikát týmto certifikátom, bez overenia reťazca certifikátov a názvu hostiteľa; pripnutie má prednosť pred `ssl_verify_cert`"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.display_name": {
+          "source": "Pinned server certificate",
+          "message": "Pripnutý certifikát servera"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.short_desc": {
+          "source": "The certificate pinned for the server",
+          "message": "Certifikát pripnutý pre server"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.desc": {
           "source": "if `True` then the server's certificate will only be accepted if it's verified",
           "message": "ak `True` potom bude serverový certifikát prijatý iba v prípade jeho overenia"
