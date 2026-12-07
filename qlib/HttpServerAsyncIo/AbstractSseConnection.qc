@@ -282,8 +282,11 @@ public class AbstractSseConnection {
         \c ServerSentEventConnection::sendEncoded() to deliver events across
         all HTTP protocol versions through a uniform write path.  It never waits for the client.
 
-        @param data the pre-formatted SSE frame text
+        @param data the pre-formatted SSE frame text; it is sent in UTF-8, the encoding of an event stream (see
+        @ref SseEventFormat::toUtf8())
 
+        @throw SSE-EVENT-ERROR the frame is not in UTF-8 and cannot be converted to it; nothing is queued, and the
+        stream stays open
         @throw SSE-CLIENT-OVERFLOW the frame would take the data held for the client over its bound (see
         @ref setMaxBufferSize()); the frame is not queued, and the client has been dropped
     */

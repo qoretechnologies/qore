@@ -1,0 +1,53 @@
+builtin Qore::ExpProbeQ::f() without exportprobe: PARSE-EXCEPTION
+builtin ExpProbe::Base without exportprobe: PARSE-EXCEPTION
+builtin ExpProbe::BuiltinInfo without exportprobe: PARSE-EXCEPTION
+builtin ExpProbe::BuiltinEnum without exportprobe: PARSE-EXCEPTION
+builtin ExpProbe::BUILTIN_CONST without exportprobe: PARSE-EXCEPTION
+builtin ExpProbe::BuiltinSub::subf() without exportprobe: PARSE-EXCEPTION
+private Qore::Hidden: PARSE-EXCEPTION
+private Qore::QHiddenC: PARSE-EXCEPTION
+private Qore::qHiddenF(): PARSE-EXCEPTION
+private Qore::qMixed(int): PARSE-TYPE-ERROR
+private Qore::QHiddenHd: PARSE-EXCEPTION
+private Qore::QHiddenEnum: PARSE-EXCEPTION
+private Qore::QHiddenInt: PARSE-EXCEPTION
+private Qore::qHiddenGv: PARSE-EXCEPTION
+private Qore::HiddenNewQ::K: PARSE-EXCEPTION
+private Qore::ExpProbeQ::hiddenG(): PARSE-EXCEPTION
+private ExpProbe::HiddenBin: PARSE-EXCEPTION
+private ExpProbe::HiddenBC: PARSE-EXCEPTION
+private ExpProbe::hiddenBf(): PARSE-EXCEPTION
+private ExpProbe::HiddenBHd: PARSE-EXCEPTION
+private ExpProbe::HiddenBEnum: PARSE-EXCEPTION
+private ExpProbe::HiddenBInt: PARSE-EXCEPTION
+private ExpProbe::hiddenBgv: PARSE-EXCEPTION
+private ExpProbe::HiddenNewNs::K: PARSE-EXCEPTION
+BnsPrivOnly hides PrivOnlyK: PARSE-EXCEPTION
+BnsPrivOnly hides PrivSub: PARSE-EXCEPTION
+BnsPrivOnly hides Base: PARSE-EXCEPTION
+BnsPrivOnly then exportprobe: 60/1/2
+BnsEmptySub exports empty subnamespaces: Qore::EmptySub/ExpProbe::BuiltinSub::EmptyNestedSub
+BnsEmptySub hides BuiltinSub::subf(): PARSE-EXCEPTION
+BnsEmptySub then exportprobe: 201
+BnsBinChain exports: 50/51
+BnsBinChain hides BnsBin::K2: PARSE-EXCEPTION
+BnsBinChain hides Base: PARSE-EXCEPTION
+BnsBinChain then exportprobe: 50/51/1/201
+BnsBinChain then BnsBinChainDup conflict: MODULE-LOAD-ERROR
+BnsBinChainDup then BnsBinChain conflict: MODULE-LOAD-ERROR
+Qore::QK without BnsQore: PARSE-EXCEPTION
+ExpProbe::K2 without BnsBin: PARSE-EXCEPTION
+ExpProbe::Base with only BnsNone: PARSE-EXCEPTION
+Qore::ExpProbeQ::f() with only BnsNone: PARSE-EXCEPTION
+BnsNone then exportprobe: 1/2/10/100/200/201
+exportprobe then BnsQore+BnsBin: 1/2/10/100/200/201/202/11/7/3/11/33/13/35
+BnsQore+BnsBin then exportprobe: 1/2/10/100/200/201/202/11/7/3/11/33/13/35
+BnsBinReexp: 21/1/201
+BnsRefl without reflection hides Class: PARSE-EXCEPTION
+BnsRefl exports rhelper: 77
+BnsRefl then reflection: 77/Mutex
+PO_NO_INHERIT_SYSTEM_HASHDECLS merge: 99/5
+runtimeImportClass into Qore export: 81
+runtimeImportHashDecl into Qore export: 82
+module public thread_local in Qore: MODULE-PUBLIC-THREAD-LOCAL
+scanExportedThreadLocals in Qore: MODULE-LOAD-ERROR (Qore::qtl_direct)

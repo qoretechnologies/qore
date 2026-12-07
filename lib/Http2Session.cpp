@@ -740,7 +740,7 @@ static void buildRegularHeaders(std::vector<nghttp2_nv>& nva,
             continue;
         }
         std::transform(lname.begin(), lname.end(), lname.begin(), [](unsigned char c) {
-            return static_cast<char>(std::tolower(c));
+            return static_cast<char>(qore_tolower(c));
         });
         if (lname[0] == ':') {
             continue;
@@ -4260,7 +4260,7 @@ int Http2Session::submitTrailers(int32_t stream_id,
                 continue;
             }
             std::transform(lname.begin(), lname.end(), lname.begin(), [](unsigned char c) {
-                return static_cast<char>(std::tolower(c));
+                return static_cast<char>(qore_tolower(c));
             });
             if (lname[0] != ':') {
                 dp_it->second->pending_trailers.emplace_back(std::move(lname), t.second);
@@ -4304,7 +4304,7 @@ int Http2Session::submitTrailers(int32_t stream_id,
                 continue;
             }
             std::transform(lname.begin(), lname.end(), lname.begin(), [](unsigned char c) {
-                return static_cast<char>(std::tolower(c));
+                return static_cast<char>(qore_tolower(c));
             });
             if (lname[0] == ':') {
                 continue;
@@ -4395,7 +4395,8 @@ int Http2Session::submitConnectResponse(int32_t stream_id, int status_code,
         }
         // RFC 7540 Section 8.1.2.2: Skip connection-specific headers (forbidden in HTTP/2)
         std::string lname = h.first;
-        std::transform(lname.begin(), lname.end(), lname.begin(), ::tolower);
+        std::transform(lname.begin(), lname.end(), lname.begin(),
+            [](unsigned char c) { return qore_tolower(c); });
         if (isForbiddenResponseHeader(lname)) {
             continue;
         }
