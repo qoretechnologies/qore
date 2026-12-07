@@ -288,7 +288,7 @@ class WebSocketClientCloseTest inherits QUnit::Test {
         CloseWsHandler handler();
         server.setDefaultHandler("ws", handler);
         hash<auto> linfo = server.addListener(<HttpListenerOptionInfo>{
-            "node": "localhost",
+            "node": "127.0.0.1",
             "service": 0,
             "cert": new SSLCertificate(TestCertificates::CertPem),
             "key": new SSLPrivateKey(TestCertificates::KeyPem),
@@ -306,7 +306,7 @@ class WebSocketClientCloseTest inherits QUnit::Test {
     private CloseClient makeClient(TestHost host, int port, code cb, *hash<auto> opts) {
         ThreadCapabilityScope scope(host.caps());
         return new CloseClient(host, cb, {
-            "url": sprintf("wss://localhost:%d", port),
+            "url": sprintf("wss://127.0.0.1:%d", port),
             "ssl_verify_cert": False,
             "http_version": "1.1",
         } + opts);
