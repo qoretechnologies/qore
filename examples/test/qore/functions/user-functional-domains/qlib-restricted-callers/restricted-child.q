@@ -199,6 +199,7 @@ list<string> sub run(*string arg) {
     l += \"restricted read again: \" + attempt(auto sub () {
         return action_names(DataProviderActionCatalog::getActionHash(LateApp)); });
     l += \"late runs: \" + getCalls(\"late\");
+    l += sprintf(\"late ran on the reader: %y\", lateRanHere());
     l += \"failures: \" + attempt(auto sub () {
         return DataProviderActionCatalog::getInitializationFailures((LateApp,)).size(); });
     return l;
