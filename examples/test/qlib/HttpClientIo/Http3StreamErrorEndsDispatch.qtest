@@ -1,0 +1,382 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/3 client response dispatch over QUIC
+
+/*  Http3StreamErrorEndsDispatch.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qoretechnologies/qore#8527: in the HTTP/3 client, an error output ends its stream for the consumer, so the
+    stream's later data and end must not reach the stream's action after it, whether the error is dispatched by the
+    I/O thread or from the responses buffered for a request that was not registered yet.  The QUIC session gives an
+    error only with the end of its stream, so dbg_http3_client_inject_error_before_end() makes an output with an error
+    and without the end; the server then sends more data and the end of the stream, which the client must take
+    without delivering them: a debug build asserts that no streaming action of an HTTP/3 stream is executed after its
+    end (ChannelAction, SseAction), and h3-end-unclaimed reports the end of the stream that no action took.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class Http3StreamErrorEndsDispatchTest
+
+#! a bound that only guards against a hang
+const HangTimeout = 30s;
+
+#! sends a response in three parts, each when the test releases it: "part-1:", "part-2" and the end of the stream
+/** a request for \c /sse gets the events \c one and \c two as its parts, then the end; the client's SseAction parses
+    the body whatever its \c Content-Type, and the response is not given the event stream's media type
+    (\c text/event-stream), as with it the server would set up an event stream of its own, which only a socket
+    handler or an event source can serve
+*/
+class ThreePartHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue release_part1();
+        Queue release_part2();
+        Queue release_end();
+    }
+
+    resetGates() {
+        release_part1.clear();
+        release_part2.clear();
+        release_end.clear();
+    }
+
+    #! releases every gate, so that a response in progress ends
+    releaseAll() {
+        release_part1.push(True);
+        release_part2.push(True);
+        release_end.push(True);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path == "/warmup") {
+            return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+        }
+        bool sse = cx.raw_path == "/sse";
+        int calls = 0;
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeOctetStream},
+            "send_callback": *binary sub () {
+                switch (++calls) {
+                    case 1:
+                        release_part1.get(HangTimeout);
+                        return binary(sse ? "data: one\n\n" : "part-1:");
+                    case 2:
+                        release_part2.get(HangTimeout);
+                        return binary(sse ? "data: two\n\n" : "part-2");
+                    case 3:
+                        release_end.get(HangTimeout);
+                        return;
+                }
+            },
+        };
+    }
+}
+
+class Http3StreamErrorEndsDispatchTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        ThreePartHandler handler;
+        string url;
+    }
+
+    constructor() : QUnit::Test("Http3StreamErrorEndsDispatch", "1.0") {
+        addTestCase("the HTTP hold points accept a release Counter unless they only report",
+            \testHoldPointArming());
+        addTestCase("an HTTP/3 error output that the I/O thread dispatches ends the stream",
+            \testIoDispatchedErrorEndsStream());
+        addTestCase("an HTTP/3 error output buffered before the request was registered ends the stream",
+            \testBufferedErrorEndsStream());
+        addTestCase("an HTTP/3 error output ends the event stream of an SSE request", \testSseErrorEndsStream());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        handler = new ThreePartHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelInfo()),
+        });
+        server.setDefaultHandler("three-part", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        url = sprintf("https://127.0.0.1:%d", port);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    #! returns a connection manager for HTTP/3 whose connection is established
+    private HttpClientConnectionManager getManager() {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": HangTimeout,
+            "connect_timeout": HangTimeout,
+        });
+        # the QUIC handshake is complete before the hold points are armed
+        hash<auto> warm = mgr.request(url, "GET", "/warmup");
+        assertEq(200, warm.status_code, "the warmup request succeeded");
+        return mgr;
+    }
+
+    #! reads the events of a stream until an error or the end of the stream
+    /** @return the body data read, and the error or end event
+    */
+    private hash<auto> readToEnd(HttpClientStreamHandle stream) {
+        binary received = binary();
+        while (True) {
+            auto item = stream.readData(HangTimeout);
+            if (!exists item) {
+                throw "TEST-ERROR", sprintf("no event within %y; data read: %y", HangTimeout, received);
+            }
+            if (item.typeCode() == NT_BINARY) {
+                received += item;
+                continue;
+            }
+            if (item.typeCode() == NT_HASH) {
+                if (item.body) {
+                    received += item.body.typeCode() == NT_BINARY ? item.body : binary(item.body);
+                }
+                if (item.error || item.err || item.end_stream) {
+                    return {"data": received, "last": item};
+                }
+            }
+        }
+    }
+
+    #! checks the error event that ends the stream
+    private checkError(hash<auto> res) {
+        assertEq(binary("part-1:"), res.data, "the data received with the error is delivered before it");
+        string err = res.last.error.err ?? res.last.err ?? "";
+        assertEq("QUIC-STREAM-RESET", err, sprintf("the stream ends with the error: %y", res.last));
+    }
+
+    #! the points that are reached with no lock held may hold the thread that reaches them; the others only report
+    #! (qore#8819); the case runs before any request, so no thread reaches a point while it is armed
+    testHoldPointArming() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http_hold_at()");
+        }
+        on_exit call_function("dbg_http_hold_clear");
+        foreach string point in (("h3-response-buffered", "h3-read-closed", "stream-end-dispatched",
+                "h3-end-unclaimed")) {
+            Counter release(1);
+            call_function("dbg_http_hold_at", point, new Counter(1), release);
+            # a second arming of the point is refused: the first one was accepted
+            assertThrows("DBG-ARGUMENT-ERROR", "already armed", \call_function(),
+                ("dbg_http_hold_at", point, new Counter(1), new Counter(0)), point);
+            release.dec();
+            call_function("dbg_http_hold_clear");
+        }
+        foreach string point in (("create-wait", "connection-closed", "client-stream-closed",
+                "quic-streaming-response-full")) {
+            assertThrows("DBG-ARGUMENT-ERROR", "can only report", \call_function(),
+                ("dbg_http_hold_at", point, new Counter(1), new Counter(1)), point);
+        }
+    }
+
+    #! the server sends data and the end of the stream after the error that the I/O thread dispatched
+    testIoDispatchedErrorEndsStream() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http3_client_inject_error_before_end()");
+        }
+        HttpClientConnectionManager mgr = getManager();
+        on_exit delete mgr;
+
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        handler.resetGates();
+        on_exit {
+            handler.releaseAll();
+            try {
+                stream.cancel();
+            } catch () {
+            }
+        }
+        on_exit call_function("dbg_http_hold_clear");
+        on_exit call_function("dbg_http3_client_inject_error_before_end", False);
+
+        # the request is registered when startStreaming() returns, so every part is dispatched by the I/O thread
+        stream.startStreaming("GET", "/three-parts", {});
+
+        # the first part carries a stream reset without the end of the stream
+        Counter injected(1);
+        call_function("dbg_http3_client_inject_error_before_end", True, injected);
+        handler.release_part1.push(True);
+        assertEq(0, injected.waitForZero(HangTimeout), "the error was injected into the first part");
+        assertFalse(call_function("dbg_http3_client_inject_error_before_end", False), "the injection was taken");
+        checkError(readToEnd(stream));
+
+        # the second part and the end of the stream arrive after the error: the end is reported as unclaimed once the
+        # I/O thread has handled both, in stream order; the point is armed with a release Counter of 0, so that it only
+        # reports it
+        Counter unclaimed(1);
+        call_function("dbg_http_hold_at", "h3-end-unclaimed", unclaimed, new Counter(0));
+        handler.release_part2.push(True);
+        handler.release_end.push(True);
+        assertEq(0, unclaimed.waitForZero(HangTimeout), "the end of the stream arrived after the error");
+
+        # the connection still serves requests
+        hash<auto> after = mgr.request(url, "GET", "/warmup");
+        assertEq(200, after.status_code, "a request after the stream's error succeeds");
+    }
+
+    #! the error is buffered with the data after it before the request is registered, and the end arrives after it
+    testBufferedErrorEndsStream() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http3_client_inject_error_before_end()");
+        }
+        HttpClientConnectionManager mgr = getManager();
+        on_exit delete mgr;
+
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        handler.resetGates();
+        Counter reg_held(1);
+        Counter reg_release(1);
+        on_exit {
+            if (reg_release.getCount()) {
+                reg_release.dec();
+            }
+            handler.releaseAll();
+            try {
+                stream.cancel();
+            } catch () {
+            }
+        }
+        on_exit call_function("dbg_http_hold_clear");
+        on_exit call_function("dbg_http3_client_inject_error_before_end", False);
+
+        # the submitting thread is held before it registers the request, so the responses are buffered
+        call_function("dbg_http_hold_at", "h3-register", reg_held, reg_release);
+        Queue start_result();
+        background sub () {
+            try {
+                stream.startStreaming("GET", "/three-parts", {});
+                start_result.push({"ok": True});
+            } catch (hash<ExceptionInfo> ex) {
+                start_result.push({"error": ex.err + ": " + ex.desc});
+            }
+        }();
+        assertEq(0, reg_held.waitForZero(HangTimeout), "the submitting thread is held before the registration");
+
+        # the first part carries a stream reset without the end of the stream, and is buffered
+        Counter injected(1);
+        call_function("dbg_http3_client_inject_error_before_end", True, injected);
+        handler.release_part1.push(True);
+        assertEq(0, injected.waitForZero(HangTimeout), "the error was injected into the first part and buffered");
+        assertFalse(call_function("dbg_http3_client_inject_error_before_end", False), "the injection was taken");
+
+        # the second part is buffered behind the error
+        Counter buffered(1);
+        call_function("dbg_http_hold_at", "h3-response-buffered", buffered, new Counter(0));
+        handler.release_part2.push(True);
+        assertEq(0, buffered.waitForZero(HangTimeout), "the second part was buffered behind the error");
+
+        # the registration dispatches the buffered responses: the error ends the stream, and the part after it is
+        # dropped
+        reg_release.dec();
+        hash<auto> sr = start_result.get(HangTimeout);
+        assertEq(True, sr.ok, sprintf("startStreaming() succeeded: %y", sr));
+        checkError(readToEnd(stream));
+
+        # the end of the stream arrives after the stream ended with the error
+        Counter unclaimed(1);
+        call_function("dbg_http_hold_at", "h3-end-unclaimed", unclaimed, new Counter(0));
+        handler.release_end.push(True);
+        assertEq(0, unclaimed.waitForZero(HangTimeout), "the end of the stream arrived after the error");
+
+        hash<auto> after = mgr.request(url, "GET", "/warmup");
+        assertEq(200, after.status_code, "a request after the stream's error succeeds");
+    }
+
+    #! the error is injected into the first event of an SSE request, and the server sends another event and the end
+    /** The request's SseAction is registered when startSseStreaming() returns, so the I/O thread dispatches every part
+        of the response: the consumer gets the event received with the error, then the error and the end of the
+        queue, and nothing after them; a debug build asserts that the SseAction is not executed after its end
+    */
+    testSseErrorEndsStream() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http3_client_inject_error_before_end()");
+        }
+        HttpClientConnectionManager mgr = getManager();
+        on_exit delete mgr;
+
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        handler.resetGates();
+        on_exit {
+            handler.releaseAll();
+            try {
+                stream.cancel();
+            } catch () {
+            }
+        }
+        on_exit call_function("dbg_http_hold_clear");
+        on_exit call_function("dbg_http3_client_inject_error_before_end", False);
+
+        # the SseAction is registered when startSseStreaming() returns
+        Queue events = stream.startSseStreaming("GET", "/sse", {"Accept": MimeTypeSse});
+
+        # the first event carries a stream reset without the end of the stream
+        Counter injected(1);
+        call_function("dbg_http3_client_inject_error_before_end", True, injected);
+        handler.release_part1.push(True);
+        assertEq(0, injected.waitForZero(HangTimeout), "the error was injected into the first event");
+        assertFalse(call_function("dbg_http3_client_inject_error_before_end", False), "the injection was taken");
+
+        # the event received with the error is delivered before it, then the error ends the queue
+        auto first = events.get(HangTimeout);
+        assertEq("one", first.data, sprintf("the event received with the error is delivered first: %y", first));
+        auto err = events.get(HangTimeout);
+        assertEq("QUIC-STREAM-RESET", err.err, sprintf("the error ends the event stream: %y", err));
+        assertNothing(events.get(HangTimeout), "the end of the queue follows the error");
+
+        # the second event and the end of the stream arrive after the error: the end is reported as unclaimed once the
+        # I/O thread has handled both, in stream order
+        Counter unclaimed(1);
+        call_function("dbg_http_hold_at", "h3-end-unclaimed", unclaimed, new Counter(0));
+        handler.release_part2.push(True);
+        handler.release_end.push(True);
+        assertEq(0, unclaimed.waitForZero(HangTimeout), "the end of the stream arrived after the error");
+        assertEq(0, events.size(), "no event is delivered after the end of the event stream");
+
+        # the connection still serves requests
+        hash<auto> after = mgr.request(url, "GET", "/warmup");
+        assertEq(200, after.status_code, "a request after the event stream's error succeeds");
+    }
+}

@@ -110,6 +110,9 @@ public:
         // reports data that the channel's consumer will not take to the consume hook after the lock is released
         QoreConsumeNotifier cn;
         AsyncActionLocker lg(mtx);
+        // nothing is delivered after the end of the stream (complete() or executeError()) to an action whose stream
+        // has a single dispatch owner: its consumer has read the end, so it would never read the value (qore#8527)
+        assert(!completed || !dbg_nothing_after_end);
         if (sse_state) {
             // the events parsed from the data are taken from a Queue of their own, which reports the data of each
             // event as it is taken (see installSseState())
@@ -151,6 +154,18 @@ public:
     }
 
     DLLLOCAL bool isStreaming() const override { return true; }
+
+#ifdef DEBUG
+    //! Makes execute() assert that nothing is delivered after the end of the stream
+    /** Called by a client poll operation whose streams have a single dispatch owner, which delivers a cancellation
+        that races a delivery after it (the HTTP/3 client, qore#8220); the HTTP/1.1 and HTTP/2 clients can still
+        deliver data after a cancellation (qore#8552).  (qore#8527)
+    */
+    DLLLOCAL void dbgAssertNothingAfterEnd() {
+        AsyncActionLocker lg(mtx);
+        dbg_nothing_after_end = true;
+    }
+#endif
 
     DLLLOCAL void complete(ExceptionSink* xsink) override {
         AsyncActionLocker lg(mtx);
@@ -428,6 +443,10 @@ private:
     //! grants the flow-control credit of the data delivered through the channel; see setConsumeHook()
     std::shared_ptr<QoreConsumeHook> consume_hook;
     bool completed = false;
+#ifdef DEBUG
+    //! true if execute() asserts that nothing is delivered after the end of the stream; see dbgAssertNothingAfterEnd()
+    bool dbg_nothing_after_end = false;
+#endif
     //! true if the stream failed before a parser was installed; its error is kept in error_err and error_desc
     bool errored = false;
     //! the error code and description of a stream that failed before a parser was installed (see errored)
@@ -694,12 +713,24 @@ public:
 
     DLLLOCAL bool isStreaming() const override { return true; }
 
+#ifdef DEBUG
+    //! Makes execute() assert that nothing is delivered after the end of the stream (see
+    //! ChannelAction::dbgAssertNothingAfterEnd(); qore#8527)
+    DLLLOCAL void dbgAssertNothingAfterEnd() {
+        AsyncActionLocker lg(mtx);
+        dbg_nothing_after_end = true;
+    }
+#endif
+
     //! The maximum size of an event in bytes (128 MiB)
     static constexpr int64 MaxEventSize = 128 * 1024 * 1024;
 
     //! Pushes NOTHING sentinel to the Queue (stream complete), unless the stream has already ended with an error
     DLLLOCAL void complete(ExceptionSink* xsink) override {
         AsyncActionLocker lg(mtx);
+#ifdef DEBUG
+        dbg_stream_ended = true;
+#endif
         // the data of an event that the stream did not end makes no item
         creditPendingLocked();
         // the stream ends once: an error ended it with its own sentinel, as EventStreamAction does
@@ -734,6 +765,9 @@ public:
     DLLLOCAL void executeError(const char* err, const char* desc,
             ExceptionSink* xsink) override {
         AsyncActionLocker lg(mtx);
+#ifdef DEBUG
+        dbg_stream_ended = true;
+#endif
         creditPendingLocked();
         if (ended) {
             return;
@@ -793,6 +827,14 @@ private:
     //! true once the sentinel has been pushed (by complete(), executeError(), or an event that is too large): the
     //! stream ends once, so a consumer reads nothing after the sentinel
     bool ended = false;
+#ifdef DEBUG
+    //! true once the stream has ended with complete() or executeError() (not with an event that is too large, whose
+    //! stream's data is discarded until its end): nothing is delivered after it (qore#8527)
+    bool dbg_stream_ended = false;
+    //! true if execute() asserts that nothing is delivered after the end of the stream; see
+    //! dbgAssertNothingAfterEnd()
+    bool dbg_nothing_after_end = false;
+#endif
     //! reports the data that the events were made from, if the stream's credit is granted as they are taken
     std::shared_ptr<QueueItemConsumeHook> item_hook;
     //! the hook of the stream, which the data is reported to
