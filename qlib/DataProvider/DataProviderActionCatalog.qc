@@ -1670,8 +1670,8 @@ public class DataProviderActionCatalog {
 
         #! The retained failures of \c get_dynamic_options callbacks: app -> action -> the exception; set under
         #! @ref options_failure_lck
-        /** A failure holds only for the registration of the action whose callback failed: registering, replacing or
-            removing the action drops it (see setOptionsGeneration()); see checkAppActionOptions()
+        /** A failure holds only for the registration of the action whose callback failed: registering, replacing,
+            removing or completing the action drops it (see setOptionsGeneration()); see checkAppActionOptions()
         */
         static hash<string, hash<string, hash<ExceptionInfo>>> options_failures = {};
 
@@ -5965,9 +5965,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         A failure of the callback is retained for the registration of the action whose callback failed: a caller
         that may not publish what it builds gets the retained failure, and only a caller that may publish calls the
-        callback again, as for a deferred output type (see @ref dataprovider_deferred_output_types).  Registering the
-        action again, also with an equal definition, or removing it drops the failure; a failure of a callback whose
-        action was registered again while it ran is not retained.
+        callback again, as for a deferred output type (see @ref dataprovider_deferred_output_types).  Replacing the
+        action, removing it, or registering it again after it was removed drops the failure, as does publishing the
+        completed action; a failure of a callback whose action was replaced, removed or registered again while it ran
+        is not retained.
 
         A caller that may not publish what it builds (a caller that a sandbox governs, also a trusted (governed)
         sandbox, that may not change a process-wide registry, also when its sandbox cannot be determined, or that is
@@ -6641,6 +6642,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         app_actionmap{app}{action} = info;
         ++catalog_revision;
         DataProviderActionCatalog::replaceSchemeAction(info);
+        # the completed action has no callback: no failure is retained for it, also from a callback that is still
+        # running for the registration that it completes
+        DataProviderActionCatalog::setOptionsGeneration(app, action, False);
     }
 
     #! Replaces an action in the list of the actions of its application's scheme; the catalog lock must be held
