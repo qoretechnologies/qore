@@ -255,6 +255,11 @@ hash<auto> sub run(Program hp, Program h2, Program hd) {
     rv.\"ProgramControl::createEvalProgram() by the host Program's own code in the call\" = t(string sub () {
         return hd.callFunction(\"own_eval_child\");
     });
+    # the borrower itself has no debugger, so it cannot make such a child outside of the call either
+    rv.\"the borrower's own ProgramControl\" = t(string sub () {
+        object pc = call_static_method(\"ProgramControl\", \"getProgram\");
+        return pc.className();
+    });
     # module code imports from its module's Program, which is not the Program of the call
     Program x12(PO_NEW_STYLE);
     rv.\"importFunction() by module code from its own Program in the call\" = t(string sub () {
@@ -282,6 +287,8 @@ if (Modes{mode}) {
 hp.importFunction("trusted_info");
 hp.importClass("TrustedInfo");
 LentImportsModule::importInto(hp);
+# only the debug host below allows the debugger (%allow-debugger of this script is inherited)
+hp.disableParseOptions(PO_ALLOW_DEBUGGER);
 hp.parse(HostCode, "hp");
 
 Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
@@ -291,6 +298,8 @@ if (kind == "sandboxed") {
 if (Modes{mode}) {
     p.setExecMode(Modes{mode});
 }
+# the borrower does not have the debugger
+p.disableParseOptions(PO_ALLOW_DEBUGGER);
 p.parse(CallerCode, "caller");
 
 # the host's own calls: no lent call
@@ -306,6 +315,7 @@ Program h2(PO_NEW_STYLE);
 if (Modes{mode}) {
     h2.setExecMode(Modes{mode});
 }
+h2.disableParseOptions(PO_ALLOW_DEBUGGER);
 h2.parse(Host2Code, "h2");
 Program hd(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
 if (Modes{mode}) {

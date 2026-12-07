@@ -183,7 +183,7 @@ auto v = pgm.callFunction("eval");
     allow, given or from this Program (see @ref modern_option_consistency)
     @throw PROGRAM-ERROR this Program is being parsed, or has been deleted, or the restrictions of the calling code
     could not be resolved (see @ref program_creator_restrictions), or the calling code runs in a lent call of this
-    Program (see @ref sandbox_lent_program_information)
+    Program, or in a lent call whose record cannot be made (see @ref sandbox_lent_program_information)
 
     @note if a binary module cannot copy its data in this %Program to the new %Program, the exception of the module
     is raised, and no %Program is created
