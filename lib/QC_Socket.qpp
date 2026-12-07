@@ -7947,6 +7947,31 @@ nothing Socket::setSslPinnedCertificate(string pem) [flags=NAMED_ARGS] {
     qore_socket_object_private(s).setSslPinnedCert(std::move(der), xsink);
 }
 
+//! Sets the certificate pinned for the TLS client connections of the socket from a certificate in DER format
+/** See @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate(*SSLCertificate)"
+    for the effect of a pinned certificate
+
+    @par Example:
+    @code{.py}
+sock.setSslPinnedCertificate(ReadOnlyFile::readBinaryFile("/etc/pki/server.der"));
+    @endcode
+
+    @param der the certificate to pin in DER format
+
+    @throw SOCKET-SSL-ERROR the value is not an X.509 certificate in DER format; the pin of the socket is not changed,
+    and the exception does not show the value
+
+    @since %Qore 3.0
+*/
+nothing Socket::setSslPinnedCertificate(binary der) [flags=NAMED_ARGS] {
+    std::string der_bytes;
+    if (q_ssl_get_pinned_cert_der(QoreValue(const_cast<BinaryNode*>(der)), der_bytes, "SOCKET-SSL-ERROR",
+            "Socket::setSslPinnedCertificate()", xsink)) {
+        return QoreValue();
+    }
+    qore_socket_object_private(s).setSslPinnedCert(std::move(der_bytes), xsink);
+}
+
 //! Returns the certificate pinned for the TLS client connections of the socket, if any
 /** @par Example:
     @code{.py}
