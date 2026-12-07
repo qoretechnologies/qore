@@ -5174,8 +5174,8 @@ DLLLOCAL void advance_on_block_exit();
 
 //! returns the next entry of the current thread's local variable stack, for a variable that takes no value it owns
 //! (self, LocalVar::instantiateSelf()), or nullptr if the stack cannot grow; it is then unchanged (qore#8470)
-/** A variable that takes a value uses thread_instantiate_lvar(QoreValue, const LocalVar*), which releases the value if the stack cannot
-    grow.  The debug hook of dbg_fail_local_var_instantiation() makes it fail as well
+/** A variable that takes a value uses thread_instantiate_lvar(QoreValue, const LocalVar*), which releases the value
+    if the stack cannot grow.  The debug hook of dbg_fail_local_var_instantiation() makes it fail as well
 
     @param local the variable that the entry is for, which the lookup cache of the stack records (#7936)
 */
@@ -5968,15 +5968,46 @@ private:
 */
 class QoreTypeQuiescentWaitHelper {
 public:
-    DLLLOCAL QoreTypeQuiescentWaitHelper();
+    DLLLOCAL QoreTypeQuiescentWaitHelper() noexcept;
     DLLLOCAL ~QoreTypeQuiescentWaitHelper();
 
     DLLLOCAL QoreTypeQuiescentWaitHelper(const QoreTypeQuiescentWaitHelper&) = delete;
     DLLLOCAL QoreTypeQuiescentWaitHelper& operator=(const QoreTypeQuiescentWaitHelper&) = delete;
 
 private:
-    std::atomic<uint64_t>* slot = nullptr;
+    //! the state that qore_quiescent_wait_enter() returned
+    void* state;
 };
+
+//! Enters a quiescent wait: the one implementation of QoreTypeQuiescentWaitHelper and of the public
+//! QoreQuiescentWaitHelper (qore#8758)
+/** Counts the wait in the thread's ThreadData::quiescent_wait_depth and clears its epoch unless it runs a frame that
+    holds a type read through a derived type or is quiescent already
+
+    @return the state that qore_quiescent_wait_leave() takes, or nullptr in a thread that %Qore does not know
+*/
+DLLLOCAL void* qore_quiescent_wait_enter() noexcept;
+
+//! Leaves a quiescent wait entered with qore_quiescent_wait_enter(), in the same thread
+/** Publishes the epoch again if the wait cleared it, then frees the retired declarations that can be freed
+*/
+DLLLOCAL void qore_quiescent_wait_leave(void* state) noexcept;
+
+#ifdef DEBUG
+//! Asserts that the thread is in no quiescent wait and frees no retired declarations where Qore code is entered
+/** With dbg_quiescent_wait_misuse() armed, a misuse is counted instead (qore#8758)
+*/
+DLLLOCAL void qore_quiescent_wait_check_entry(const char* what);
+//! Returns the number of quiescent waits that the current thread is in (debug checks)
+DLLLOCAL unsigned qore_quiescent_wait_depth();
+//! Arms (\a arm true: returns 0) or disarms (returns the misuses counted meanwhile) the count of misuses
+DLLLOCAL int64 qore_dbg_quiescent_wait_misuse(bool arm);
+//! Returns true while the current thread frees retired declarations (qore_type_retirement_free())
+DLLLOCAL bool qore_type_retirement_is_freeing();
+//! Arms (\a arm true) or disarms the debug setting of errno by every free of retired declarations; returns the
+//! previous setting (dbg_type_retirement_clobber_errno())
+DLLLOCAL bool qore_dbg_type_retirement_clobber_errno(bool arm);
+#endif
 
 //! Marks a frame that holds a type read through a derived type across the code that it runs (issue #6419)
 /** The waits of the thread are not quiescent while it lives (see QoreTypeQuiescentWaitHelper)
@@ -7649,6 +7680,23 @@ DLLLOCAL extern thread_local constinit int qore_tp_thread_counter_share;
 //! called by QoreThreadList::cancelThread() before it publishes a claimed cancellation request, if set; tests use it
 //! to publish after the thread has ended (dbg_cancel_thread_after_end())
 DLLLOCAL extern thread_local constinit std::function<void()>* qore_dbg_cancel_before_publish;
+#endif
+
+#ifdef DEBUG
+//! Test hook: starts a foreign thread that registers (with a reserved TID if \a reserved), sets its name (where the
+//! platform has thread names) and ends without deregistering, which leaves its entry active (qore#8714)
+/** @param reuse_ids if true, the IDs saved in the entry of the thread that has ended are then given to the calling
+    thread, as when the system gives them to a new thread (QoreThreadList::dbgReuseThreadIds())
+    @param watched set to true if the end of the thread was watched while it ran
+
+    @return the TID of the thread, or -1 if it could not be started or could not register
+
+    @note the entry of the thread is never released: the thread ended without deregistering
+*/
+DLLLOCAL int qore_dbg_foreign_thread_end_unregistered(const char* name, bool reserved, bool reuse_ids,
+        bool& watched);
+//! Test hook: true if the thread with the TID is active and its end is watched (qore#8714)
+DLLLOCAL bool qore_dbg_thread_end_watched(int tid);
 #endif
 
 #ifdef QORE_HAVE_THREAD_NAME
