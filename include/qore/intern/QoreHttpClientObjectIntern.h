@@ -32,6 +32,7 @@
 #ifndef QORE_HTTP_CLIENT_OBJECT_INTERN_H_
 #define QORE_HTTP_CLIENT_OBJECT_INTERN_H_
 
+#include <cstring>
 #include <map>
 #include <set>
 
@@ -135,8 +136,10 @@ struct con_info {
             }
         }
 
+        // the fragment, which QoreURL gives at the end of the path, is never sent (RFC 9110 section 7.1): it is not
+        // part of the request target (qore#8827)
         const QoreString* tmp = url.getPath();
-        path = tmp ? tmp->c_str() : "";
+        path = tmp ? std::string(tmp->c_str(), strcspn(tmp->c_str(), "#")) : "";
         tmp = url.getUserName();
         username = tmp ? tmp->c_str() : "";
         tmp = url.getPassword();

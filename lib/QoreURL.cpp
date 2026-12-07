@@ -156,7 +156,6 @@ private:
         if (!buf || !buf[0]) {
             return;
         }
-        bool keep_brackets = options & QURL_KEEP_BRACKETS;
 
         // the URL is not printed, as it can contain a password (qore#6961)
         printd(5, "QoreURL::parse_intern() options: %d\n", options);
@@ -164,6 +163,40 @@ private:
         // buf is continuously shrinked depending on the part of the string
         // that remains to be processed
         std::string sbuf(buf);
+
+        // the fragment is all from the first '#' (RFC 3986 section 3.5): it holds no scheme, user information, host
+        // or port, so it is set aside before they are looked for, and it is given at the end of the path, as it is
+        // when a path comes before it; otherwise an '@' or a "://" in the fragment made the text before it the user
+        // information or the scheme, so that "http://proxy:3128#@evil:80" gave the host "evil" (qore#8827)
+        std::string fragment;
+        size_t fragment_start = sbuf.find('#');
+        if (fragment_start != std::string::npos) {
+            fragment = sbuf.substr(fragment_start);
+            sbuf.erase(fragment_start);
+        }
+
+        if (parse_parts(sbuf, buf, options, xsink)) {
+            return;
+        }
+
+        if (!fragment.empty()) {
+            if (path) {
+                path->concat(fragment.c_str(), fragment.size());
+            } else {
+                path = new QoreStringNode(fragment.c_str(), fragment.size());
+            }
+        }
+
+        // perform percent decoding, if required
+        if (options & QURL_DECODE_ANY) {
+            decodeStrings(options, xsink);
+        }
+    }
+
+    //! parses the URL without its fragment; returns -1 if the URL cannot be parsed (raising an exception if there is an
+    //! ExceptionSink), 0 if not
+    DLLLOCAL int parse_parts(std::string& sbuf, const char* buf, int options, ExceptionSink* xsink) {
+        bool keep_brackets = options & QURL_KEEP_BRACKETS;
 
         QoreString* protocol_lwr = nullptr;
         QoreString tmp;
@@ -193,10 +226,7 @@ private:
                     ((sbuf[0] == '/' || sbuf[0] == '\\') && (isalpha(sbuf[1]) && sbuf[2] == ':' && !isdigit(sbuf[3])))
                     && sbuf.find('@') == std::string::npos) {
                     path = new QoreStringNode(sbuf.c_str() + 1);
-                    if (options & QURL_DECODE_ANY) {
-                        decodeStrings(options, xsink);
-                    }
-                    return;
+                    return 0;
                 }
             }
         }
@@ -209,10 +239,7 @@ private:
                 || (sbuf[0] == '/' && sbuf[1] == '/'))
             && sbuf.find('@') == std::string::npos)) {
             path = new QoreStringNode(sbuf.c_str());
-            if (options & QURL_DECODE_ANY) {
-                decodeStrings(options, xsink);
-            }
-            return;
+            return 0;
         }
 
         // find end of hostname; look for username and password separator characters first
@@ -234,10 +261,10 @@ private:
             path_start = 0;
         }
 
-        path_start = sbuf.find('/', path_start);
-        if (path_start == std::string::npos) {
-            path_start = sbuf.find('?');
-        }
+        // the authority ends at the first '/' or '?' after any user information (RFC 3986 section 3.2); a '/' in a
+        // query was taken as the start of the path when the query came first, so that "https://host?a=/b" gave the
+        // host "host?a=" (qore#8827)
+        path_start = sbuf.find_first_of("/?", path_start);
         if (path_start != std::string::npos) {
             // issue #3457: make sure there are no ':' and '@' signs after this mark
             size_t char_pos = sbuf.find(':', path_start + 1);
@@ -247,10 +274,7 @@ private:
                     if (char_pos2 > char_pos) {
                         char_pos = char_pos2;
                     }
-                    path_start = sbuf.find('/', char_pos + 1);
-                    if (path_start == std::string::npos) {
-                        path_start = sbuf.find('?', char_pos + 1);
-                    }
+                    path_start = sbuf.find_first_of("/?", char_pos + 1);
                 }
             }
 
@@ -292,7 +316,7 @@ private:
                         q_mask_url_password(buf).c_str());
                 }
                 invalidate();
-                return;
+                return -1;
             }
             // only a port can follow the address
             if (right_bracket + 1 < sbuf.size() && sbuf[right_bracket + 1] != ':') {
@@ -301,11 +325,44 @@ private:
                         "address", q_mask_url_password(buf).c_str());
                 }
                 invalidate();
-                return;
+                return -1;
             }
             host = new QoreStringNode(sbuf.c_str() + (keep_brackets ? 0 : 1),
                 right_bracket - (keep_brackets ? -1 : 1));
             sbuf = sbuf.substr(right_bracket + 1);
+        }
+
+        // an IPv6 address must be enclosed in brackets (RFC 3986 section 3.2.2): without them, the end of the address
+        // and the start of the port cannot be told apart ("http://::1:8080" is "::1" and port 8080, or "::1:8080"), and
+        // a host name or an IPv4 address never has a ':'; so a host with a ':' is refused, also in one of the hosts
+        // of a URL with several hosts separated by ',' (where an address in brackets is not checked here), as is a
+        // scheme without "//" ("http:host:80"); a UNIX domain socket path is not a host (qore#8827)
+        if (!ip_literal && strncasecmp(sbuf.c_str(), "socket=", 7)) {
+            size_t start = 0;
+            while (true) {
+                size_t end = sbuf.find(',', start);
+                size_t len = (end == std::string::npos ? sbuf.size() : end) - start;
+                if (len && sbuf[start] != '[') {
+                    size_t colon = sbuf.find(':', start);
+                    if (colon != std::string::npos && colon < start + len) {
+                        size_t colon2 = sbuf.find(':', colon + 1);
+                        if (colon2 != std::string::npos && colon2 < start + len) {
+                            if (xsink) {
+                                xsink->raiseException("PARSE-URL-ERROR", "URL '%s' has more than one ':' in a host "
+                                    "and port; an IPv6 address must be enclosed in brackets (ex: "
+                                    "\"http://[::1]:8080\"), and a scheme must be followed by \"//\"",
+                                    q_mask_url_password(buf).c_str());
+                            }
+                            invalidate();
+                            return -1;
+                        }
+                    }
+                }
+                if (end == std::string::npos) {
+                    break;
+                }
+                start = end + 1;
+            }
         }
 
         bool has_port = false;
@@ -314,54 +371,52 @@ private:
         // that ":" when sbuf is not empty, as only a ":" can follow the "]" (checked above)
         size_t port_start = ip_literal ? (sbuf.empty() ? std::string::npos : 0) : sbuf.rfind(':');
         if (port_start != std::string::npos) {
-            // see if it's IPv6 localhost (::)
-            if (port_start != 1 || sbuf[0] != ':') {
-                // find the end of port data
-                if (port_start + 1 == sbuf.size()) {
-                    if (xsink) {
-                        xsink->raiseException("PARSE-URL-ERROR", "URL '%s' has an invalid empty port specification",
-                            q_mask_url_password(buf).c_str());
-                    }
-                    invalidate();
-                    return;
+            // find the end of port data
+            if (port_start + 1 == sbuf.size()) {
+                if (xsink) {
+                    xsink->raiseException("PARSE-URL-ERROR", "URL '%s' has an invalid empty port specification",
+                        q_mask_url_password(buf).c_str());
                 }
-                std::string port_str;
-                for (size_t i = port_start + 1; i < sbuf.size(); ++i) {
-                    if (!isdigit(sbuf[i])) {
-                        if (xsink)
-                            xsink->raiseException("PARSE-URL-ERROR", "URL '%s' has an invalid non-numeric character "
-                                "in the port specification (char: '%c' ue: %lld sbuf: '%s')",
-                                q_mask_url_password(buf).c_str(), sbuf[i],
-                                (int64)username_end, sbuf.c_str());
-                        invalidate();
-                        return;
-                    }
-                    port_str += sbuf[i];
-                }
-
-                // convert string to a real port
-                try {
-                    port = std::stoi(port_str);
-                } catch (const std::out_of_range& e) {
-                    if (xsink) {
-                        doInvalidPortException(xsink, buf);
-                    }
-                    invalidate();
-                    return;
-                }
-
-                if (port < 0 || port > UINT16_MAX) {
-                    if (xsink) {
-                        doInvalidPortException(xsink, buf);
-                    }
-                    invalidate();
-                    return;
-                }
-
-                sbuf = sbuf.substr(0, port_start);
-                has_port = true;
-                printd(5, "QoreURL::parse_intern port: %d\n", port);
+                invalidate();
+                return -1;
             }
+            std::string port_str;
+            for (size_t i = port_start + 1; i < sbuf.size(); ++i) {
+                if (!isdigit(sbuf[i])) {
+                    // the port text is not given: it can be the start of a password with a raw '#', '/' or '?',
+                    // which ends the authority (qore#8827)
+                    if (xsink) {
+                        xsink->raiseException("PARSE-URL-ERROR", "URL '%s' has an invalid non-numeric character "
+                            "in the port specification", q_mask_url_password(buf).c_str());
+                    }
+                    invalidate();
+                    return -1;
+                }
+                port_str += sbuf[i];
+            }
+
+            // convert string to a real port
+            try {
+                port = std::stoi(port_str);
+            } catch (const std::out_of_range& e) {
+                if (xsink) {
+                    doInvalidPortException(xsink, buf);
+                }
+                invalidate();
+                return -1;
+            }
+
+            if (port < 0 || port > UINT16_MAX) {
+                if (xsink) {
+                    doInvalidPortException(xsink, buf);
+                }
+                invalidate();
+                return -1;
+            }
+
+            sbuf = sbuf.substr(0, port_start);
+            has_port = true;
+            printd(5, "QoreURL::parse_intern port: %d\n", port);
         }
 
         // there is no hostname if there is no port specification and
@@ -379,11 +434,7 @@ private:
                 host = new QoreStringNode(sbuf.c_str());
             }
         }
-
-        // perform percent decoding, if required
-        if (options & QURL_DECODE_ANY) {
-            decodeStrings(options, xsink);
-        }
+        return 0;
     }
 
     DLLLOCAL void decodeStrings(int options, ExceptionSink* xsink) {
@@ -424,8 +475,16 @@ std::string q_mask_url_password(const char* url) {
 
 std::string q_mask_url_password(const std::string& url) {
     std::string str(url);
+    // the text before a "://" is a scheme only if it has only the characters of a scheme (RFC 3986 section 3.1): a
+    // "://" after the password of a URL without a scheme ("user:pw#://x@h") would otherwise leave the password before
+    // the text that is masked (qore#8827)
     size_t start = str.find("://");
-    start = start == std::string::npos ? 0 : start + 3;
+    if (start == std::string::npos || !start || !isalpha(static_cast<unsigned char>(str[0]))
+            || strspn(str.c_str(), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-.") != start) {
+        start = 0;
+    } else {
+        start += 3;
+    }
     // a URL that can be parsed: the password that the parser finds is masked where it appears; a string with a NUL
     // character cannot be parsed, as the parser would only see the part before the NUL character
     if (str.find('\0') == std::string::npos) {
@@ -443,15 +502,14 @@ std::string q_mask_url_password(const std::string& url) {
             }
         }
     }
-    // otherwise any text between the first ':' and the last '@' before a query or fragment is taken for a password
-    size_t stop = str.find_first_of("?#", start);
-    if (stop == std::string::npos) {
-        stop = str.size();
-    }
-    if (stop == start) {
+    // otherwise any text between the first ':' and the last '@' is taken for a password: a URL that cannot be parsed
+    // can have a raw '?', '#' or '/' in its password (a raw '#' ends the authority, so that the "port" is the start
+    // of the password, and the URL cannot be parsed), so the text is masked also when one of them comes before the
+    // '@' (qore#8827)
+    if (str.size() == start) {
         return str;
     }
-    size_t at = str.rfind('@', stop - 1);
+    size_t at = str.rfind('@');
     if (at == std::string::npos || at < start) {
         return str;
     }

@@ -1722,7 +1722,13 @@ hash<UrlInfo> h = parse_url(url_string, True);
     @since %Qore 3.0 a URL with a NUL character raises \c PARSE-URL-ERROR; previously the URL was cut at the NUL
     character; all that follows the \c ":" after an IPv6 address in brackets is its port, and anything but digits
     there raises \c PARSE-URL-ERROR (ex: <tt>mongodb://[::1]:27017,[::2]:27018/db</tt>); previously part or all of
-    the text after the address was dropped
+    the text after the address was dropped; the user information, the host and the port end at the first \c "#",
+    and the fragment that follows is given at the end of the path (ex: <tt>http://proxy:3128\#\@evil:80</tt> is the
+    host \c "proxy", the port \c 3128 and the path \c "\#\@evil:80"); previously an \c "\@" in the fragment made the
+    text before it the user information; the host ends at a \c "?" also when a \c "/" follows in the query; an IPv6
+    address must be enclosed in brackets, and a host and port with more than one \c ":" raises \c PARSE-URL-ERROR
+    (ex: <tt>http://::1:8080</tt>; also the host \c "::", which was accepted); previously the text after the last
+    \c ":" was taken as the port
 */
 hash<UrlInfo> parse_url(string url, bool keep_brackets) [flags=NAMED_ARGS] {
     QoreURL qurl(url, keep_brackets, xsink);
@@ -1776,7 +1782,13 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     @since %Qore 3.0 a URL with a NUL character raises \c PARSE-URL-ERROR; previously the URL was cut at the NUL
     character; all that follows the \c ":" after an IPv6 address in brackets is its port, and anything but digits
     there raises \c PARSE-URL-ERROR (ex: <tt>mongodb://[::1]:27017,[::2]:27018/db</tt>); previously part or all of
-    the text after the address was dropped
+    the text after the address was dropped; the user information, the host and the port end at the first \c "#",
+    and the fragment that follows is given at the end of the path (ex: <tt>http://proxy:3128\#\@evil:80</tt> is the
+    host \c "proxy", the port \c 3128 and the path \c "\#\@evil:80"); previously an \c "\@" in the fragment made the
+    text before it the user information; the host ends at a \c "?" also when a \c "/" follows in the query; an IPv6
+    address must be enclosed in brackets, and a host and port with more than one \c ":" raises \c PARSE-URL-ERROR
+    (ex: <tt>http://::1:8080</tt>; also the host \c "::", which was accepted); previously the text after the last
+    \c ":" was taken as the port
 */
 hash<UrlInfo> parse_url(string url, *int options) [flags=NAMED_ARGS] {
     QoreURL qurl(xsink, url, options);
@@ -2186,7 +2198,7 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
 /** Unlike @ref get_safe_url(), this function never throws an exception, so it can be used to report an error with a
     URL that cannot be parsed: a URL that can be parsed has the password that the parser finds replaced with
     \c "<masked>" where it appears, and in any other string the text between the first \c ':' and the last \c '@'
-    before any query or fragment is masked.  The rest of the string is returned as given.
+    is masked, as a password can have a raw \c '?', \c '#' or \c '/'.  The rest of the string is returned as given.
 
     @param url the URL to process
 

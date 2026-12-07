@@ -1,0 +1,108 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# HTTPClient sends no fragment of its URL: parse_url() gives the fragment at the end of the path, and a fragment is not
+# part of the request target (RFC 9110 section 7.1); an "@" in the fragment does not change the host (issue #8827)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class HttpClientUrlFragmentTest
+
+const Timeout = 30s;
+
+#! a minimal HTTP/1.1 server on 127.0.0.1 that records the request line of each request
+class LineServer {
+    public {
+        #! the port of the server
+        int port;
+    }
+
+    private {
+        Socket s();
+        #! the request lines received
+        Queue lines();
+        #! the server thread is running
+        Counter running(1);
+    }
+
+    constructor() {
+        s.bind("127.0.0.1:0", True);
+        s.listen();
+        port = s.getSocketInfo().port;
+        background serve();
+    }
+
+    #! stops the server: a connection that sends "STOP" ends its thread
+    stop() {
+        try {
+            Socket c();
+            c.connect(sprintf("127.0.0.1:%d", port), Timeout);
+            c.send("STOP\r\n\r\n");
+            c.close();
+        } catch (hash<ExceptionInfo> ex) {
+            # the server thread has already ended
+        }
+        running.waitForZero();
+        s.close();
+    }
+
+    #! returns the next request line received
+    string get() {
+        return lines.get(Timeout);
+    }
+
+    private serve() {
+        on_exit running.dec();
+        while (True) {
+            Socket c = s.accept();
+            on_exit c.close();
+            string head;
+            while (head !~ /\r\n\r\n/) {
+                head += c.recv(-1, Timeout);
+            }
+            if (head =~ /^STOP\r\n/) {
+                return;
+            }
+            lines.push(head.split("\r\n")[0]);
+            c.send("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+    }
+}
+
+class HttpClientUrlFragmentTest inherits QUnit::Test {
+    constructor() : Test("HttpClientUrlFragmentTest", "1.0") {
+        addTestCase("the fragment is not sent", \fragmentTest());
+        set_return_value(main());
+    }
+
+    fragmentTest() {
+        LineServer server();
+        on_exit server.stop();
+
+        # a fragment after the authority: the request target is "/"; the "@" in the fragment is no user information
+        HTTPClient hc({"url": sprintf("http://127.0.0.1:%d#@evil.invalid:80", server.port)});
+        assertEq(sprintf("http://127.0.0.1:%d", server.port), hc.getURL());
+        hc.send(NOTHING, "GET");
+        assertEq("GET / HTTP/1.1", server.get());
+
+        # a fragment after the path and after the query
+        hc.setURL(sprintf("http://127.0.0.1:%d/p#f@x:1", server.port));
+        assertEq(sprintf("http://127.0.0.1:%d/p", server.port), hc.getURL());
+        hc.send(NOTHING, "GET");
+        assertEq("GET /p HTTP/1.1", server.get());
+
+        hc.setURL(sprintf("http://127.0.0.1:%d/p?q=1#f", server.port));
+        hc.send(NOTHING, "GET");
+        assertEq("GET /p?q=1 HTTP/1.1", server.get());
+
+        # a path given to send() is not changed
+        hc.setURL(sprintf("http://127.0.0.1:%d#f", server.port));
+        hc.send(NOTHING, "GET", "/x");
+        assertEq("GET /x HTTP/1.1", server.get());
+    }
+}

@@ -16,6 +16,8 @@ public class parseUrlTest inherits QUnit::Test {
         addTestCase("slash test", \slashTest());
         addTestCase("Test 1", \test());
         addTestCase("port test", \portTest());
+        addTestCase("authority end test", \authorityEndTest());
+        addTestCase("unbracketed IPv6 host test", \unbracketedIpv6Test());
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
@@ -172,8 +174,8 @@ public class parseUrlTest inherits QUnit::Test {
         assertEq(("protocol": "file", "path": "c:\\tmp"), parse_url("file://c:\\tmp"));
         assertEq(("protocol": "file", "path": "\\\\share\\dir"), parse_url("file://\\\\share\\dir"));
 
-        # IPv6 localhost
-        assertEq(("host": "::"), parse_url("::"));
+        # IPv6 localhost: an IPv6 address must be enclosed in brackets (qore#8827)
+        assertEq(("host": "::"), parse_url("[::]"));
 
         # one-character username
         assertEq(("protocol": "http", "username": "u", "password": "p", "host": "h"), parse_url("http://u:p@h"));
@@ -298,6 +300,112 @@ public class parseUrlTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             assertEq("PARSE-URL-ERROR", ex.err);
             assertRegex("invalid port.*between.*0.*65535", ex.desc);
+        }
+    }
+
+    # the authority (user information, host and port) ends at the first "#": what follows is the fragment (qore#8827)
+    authorityEndTest() {
+        # the fragment is given in the path, as it is after a path
+        assertEq(<UrlInfo>{"protocol": "http", "host": "proxy", "port": 3128, "path": "#@evil:80"},
+            parse_url("http://proxy:3128#@evil:80"));
+        assertEq(<UrlInfo>{"protocol": "http", "host": "proxy.example.com", "port": 3128,
+            "path": "#@evil.example.com:80"}, parse_url("http://proxy.example.com:3128#@evil.example.com:80"));
+        assertEq(<UrlInfo>{"protocol": "https", "host": "host", "path": "#fragment"},
+            parse_url("https://host#fragment"));
+        assertEq(<UrlInfo>{"protocol": "https", "host": "host", "path": "#"}, parse_url("https://host#"));
+        assertEq(<UrlInfo>{"protocol": "http", "username": "u", "password": "p", "host": "host", "port": 80,
+            "path": "#a:b@c:1"}, parse_url("http://u:p@host:80#a:b@c:1"));
+        assertEq(<UrlInfo>{"protocol": "http", "host": "::1", "port": 80, "path": "#@evil:80"},
+            parse_url("http://[::1]:80#@evil:80"));
+        # a fragment after a path or a query stays in the path, as before
+        assertEq(<UrlInfo>{"protocol": "http", "host": "host", "path": "/p#f@x:1"}, parse_url("http://host/p#f@x:1"));
+        assertEq(<UrlInfo>{"protocol": "http", "host": "host", "path": "/p?q=1#f"}, parse_url("http://host/p?q=1#f"));
+        assertEq(<UrlInfo>{"protocol": "https", "host": "host", "port": 1234, "path": "?a=1#f"},
+            parse_url("https://host:1234?a=1#f"));
+        # the fragment is decoded with the path
+        assertEq(<UrlInfo>{"protocol": "http", "host": "host", "path": "#a b"},
+            parse_url("http://host#a%20b", QURL_DECODE_PATH));
+        # a "://" in the fragment is no scheme separator
+        assertEq(<UrlInfo>{"host": "host", "path": "#://evil"}, parse_url("host#://evil"));
+        assertEq(<UrlInfo>{"host": "proxy", "port": 3128, "path": "#x://evil:80"}, parse_url("proxy:3128#x://evil:80"));
+        # a "#" in a file path stays in the path
+        assertEq(<UrlInfo>{"protocol": "file", "path": "/tmp/a#b"}, parse_url("file:///tmp/a#b"));
+        assertEq(<UrlInfo>{"protocol": "file", "path": "c:/dir#1/f@x"}, parse_url("file:///c:/dir#1/f@x"));
+        assertEq(<UrlInfo>{"path": "c:\\C#\\f"}, parse_url("c:\\C#\\f"));
+        assertEq(<UrlInfo>{"path": "/tmp/a#b@c:1"}, parse_url("/tmp/a#b@c:1"));
+        # a raw "#" in the password ends the host, so the URL cannot be parsed; the message does not give the password
+        string secret = "SEC" + "RET";
+        foreach string url in ("http://user:" + secret + "#WORD@proxy", "http://user:" + secret + "#WORD@proxy:80/x") {
+            *hash<ExceptionInfo> ex = getException(\parse_url(), (url,));
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(-1, ex.desc.find(secret), url);
+            assertEq(-1, ex.desc.find("WORD"), url);
+            assertEq(-1, get_masked_url(url).find(secret), url);
+            assertNothing(parseURL(url), url);
+        }
+        # a password of digits before a raw "#" is the port, as RFC 3986 reads the URL
+        assertEq(<UrlInfo>{"protocol": "http", "host": "user", "port": 1, "path": "#" + secret + "@proxy"},
+            parse_url("http://user:1#" + secret + "@proxy"));
+        # HTTPClient takes the host and the port before the "#"
+        HTTPClient hc();
+        hc.setURL("http://proxy:3128#@evil:80");
+        assertEq("http://proxy:3128", hc.getURL());
+        hc.setProxyURL("http://proxy:3128#@evil:80");
+        assertEq("http://proxy:3128", hc.getProxyURL());
+        # FtpClient takes the host before the "#"
+        FtpClient fc();
+        fc.setURL("ftp://u:p@ftp.example.com#@evil:21/");
+        assertEq("ftp.example.com", fc.getHostName());
+        # the brackets are kept with QURL_KEEP_BRACKETS
+        assertEq(<UrlInfo>{"protocol": "http", "host": "[::1]", "port": 80, "path": "#x@y:1"},
+            parse_url("http://[::1]:80#x@y:1", QURL_KEEP_BRACKETS));
+        # a NUL character in the fragment is refused as anywhere else
+        assertThrows("PARSE-URL-ERROR", "NUL", \parse_url(), ("http://h#a" + chr(0) + "b",));
+        # a "://" after the password of a URL without a scheme does not stop the password from being masked
+        assertEq(-1, get_masked_url("user:" + secret + "#://x@::1").find(secret));
+        assertEq(-1, get_masked_url("user:" + secret + "/a://x@h:1:2").find(secret));
+        # the query ends the authority also when the query has a "/" (it was taken as the start of the path)
+        assertEq(<UrlInfo>{"protocol": "https", "host": "host", "path": "?a=/b"}, parse_url("https://host?a=/b"));
+        assertEq(<UrlInfo>{"protocol": "https", "host": "host", "port": 8080, "path": "?x=/y"},
+            parse_url("https://host:8080?x=/y"));
+    }
+
+    # an IPv6 address must be enclosed in brackets (RFC 3986 section 3.2.2): without them, the end of the address and
+    # the start of the port cannot be told apart (qore#8827)
+    unbracketedIpv6Test() {
+        foreach string url in ("http://::1", "http://::1:8080/", "http://::", "::", "::1", "http://2001:db8::1",
+                "http://2001:db8::1:80/p", "http://fe80::1%eth0:80/x", "http://u:p@::1:80/", "https://::1#f",
+                "http://::1?q", "fe80::468a:5bff:fe86:43ee:8011", "http:host:80", "mongodb://h1:1,::1:2/db",
+                "mongodb://::1:1,h2:2/db") {
+            *hash<ExceptionInfo> ex = getException(\parse_url(), (url,));
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertRegex("more than one ':'.*brackets", ex.desc, url);
+            assertNothing(parseURL(url), url);
+            assertThrows("HTTP-CLIENT-URL-ERROR", sub () { HTTPClient hc(); hc.setURL(url); }, NOTHING, url);
+            assertThrows("HTTP-CLIENT-URL-ERROR", sub () { HTTPClient hc(); hc.setProxyURL(url); }, NOTHING, url);
+        }
+        # the password is not given in the message
+        *hash<ExceptionInfo> ex = getException(\parse_url(), ("http://u:SEC" + "RET@::1:80/",));
+        assertEq(-1, ex.desc.find("SEC" + "RET"));
+        # in brackets
+        assertEq(<UrlInfo>{"protocol": "http", "host": "::1"}, parse_url("http://[::1]"));
+        assertEq(<UrlInfo>{"protocol": "http", "host": "::"}, parse_url("http://[::]"));
+        assertEq(<UrlInfo>{"protocol": "http", "host": "fe80::1%eth0", "port": 80, "path": "/x"},
+            parse_url("http://[fe80::1%eth0]:80/x"));
+        # the host list of a URL with several hosts, each without an IPv6 address, is still given as one host
+        assertEq(<UrlInfo>{"protocol": "mongodb", "host": "h1:1,h2", "port": 2, "path": "/db"},
+            parse_url("mongodb://h1:1,h2:2/db"));
+        # a ":" in the path, the query or the fragment is not in the host
+        assertEq(<UrlInfo>{"protocol": "http", "host": "h", "path": "/a::b"}, parse_url("http://h/a::b"));
+        assertEq(<UrlInfo>{"protocol": "http", "host": "h", "path": "#a::b"}, parse_url("http://h#a::b"));
+    }
+
+    #! Returns the exception that a call raises, if any
+    private static *hash<ExceptionInfo> getException(code c, list<auto> args) {
+        try {
+            call_function_args(c, args);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
         }
     }
 }
