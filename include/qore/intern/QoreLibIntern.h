@@ -1915,6 +1915,19 @@ DLLLOCAL void qore_debug_check_freed_node_not_opaque_target(const AbstractQoreNo
 DLLLOCAL extern int qore_library_options;
 DLLLOCAL extern std::atomic<int> qore_global_http2_mode;
 
+//! The process-wide TLS verification modes; the values of the Qore::TlsVerifyMode enum (qore#8721)
+enum qore_tls_verify_mode_e : int {
+    //! client connections that do not set verification themselves verify the certificate and host name of the peer
+    QORE_TLS_VERIFY_STRICT = 0,
+    //! client connections that do not set verification themselves do not verify the peer (before %Qore 3.0)
+    QORE_TLS_VERIFY_TOLERANT = 1,
+};
+
+//! The TLS verification mode of client connections that do not set verification themselves (qore#8721)
+/** Read when a client connection is set up; see qore_socket_private::getClientSslVerifyMode()
+*/
+DLLLOCAL extern std::atomic<int> qore_global_tls_verify_mode;
+
 DLLLOCAL extern qore_license_t qore_license;
 
 #ifndef NET_BUFSIZE
@@ -3829,5 +3842,16 @@ private:
 // the inline check of the state of a list or hash that the fast path of parameters makes (QoreTypeInfo.h): the
 // private data of lists and hashes is complete here (qore#7760)
 #include "qore/intern/QoreContainerFreed.h"
+
+//! The stack check of AbstractQoreNode::eval() for the evaluation of \a node (see eval_check_stack() there)
+/** For code that evaluates a node as AbstractQoreNode::eval() does without calling it
+
+    @return -1 if an exception was raised, 0 if not
+*/
+DLLLOCAL int qore_eval_check_stack(const AbstractQoreNode& node, ExceptionSink* xsink);
+
+//! The value of the result \a rv of an evaluation as AbstractQoreNode::eval() returns it: the target of a weak
+//! reference, the value itself otherwise (\a needs_deref: whether \a rv is a reference of the caller's own)
+DLLLOCAL QoreValue qore_eval_resolve_weakref(QoreValue rv, bool needs_deref, ExceptionSink* xsink);
 
 #endif

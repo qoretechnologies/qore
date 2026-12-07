@@ -6,7 +6,8 @@
 # Copyright 2026 Qore Technologies, s.r.o.
 #
 # WebSocketClient honors ssl_verify_cert (and ssl_verify_mode), ssl_ca_file, ssl_ca_path and ssl_trust_store, as
-# RestClientIo does; without them, the defaults of the connection manager apply (qoretechnologies/qore#8679)
+# RestClientIo does (qoretechnologies/qore#8679); without them, the process-wide TLS verification mode applies
+# (qore#8721)
 
 %modern
 
@@ -63,7 +64,7 @@ class WebSocketClientTlsVerificationTest inherits QUnit::Test {
         addTestCase("with verification requested, a certificate for another host name is refused", \otherNameTest());
         addTestCase("the configured CA and trust store are accepted", \configuredTrustTest());
         addTestCase("ssl_verify_cert False connects", \optOutTest());
-        addTestCase("without the options, the default is unchanged", \defaultTest());
+        addTestCase("without the options, the process-wide TLS verification mode applies", \defaultTest());
         set_return_value(main());
     }
 
@@ -193,13 +194,26 @@ class WebSocketClientTlsVerificationTest inherits QUnit::Test {
         if (!pki) {
             testSkip("no PKI");
         }
-        # without verification options, the connection manager's default (no verification) applies, as before
+        # without verification options, the process-wide TLS verification mode applies (qore#8721): Strict, the
+        # default, verifies the server
         int hits;
         *hash<ExceptionInfo> ex;
         (hits, ex) = attempt("unknown", {});
+        assertEq(0, hits);
+        assertEq(TlsVerifySelfSigned, ex ? tls_verify_error(ex) : NOTHING, ex ? tls_error_text(ex) : "connected");
+        # CA options alone verify with the CA under Strict
+        (hits, ex) = attempt("other", {"ssl_ca_file": pki.ca_file});
+        assertEq(0, hits);
+        assertEq(TlsVerifyHostMismatch, ex ? tls_verify_error(ex) : NOTHING, ex ? tls_error_text(ex) : "connected");
+        (hits, ex) = attempt("trusted", {"ssl_ca_file": pki.ca_file});
         assertTrue(hits > 0);
         assertNothing(ex ? tls_error_text(ex) : NOTHING);
-        # CA options alone do not request verification
+        # with TlsVerifyMode::Tolerant, the server is not verified
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        on_exit set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        (hits, ex) = attempt("unknown", {});
+        assertTrue(hits > 0);
+        assertNothing(ex ? tls_error_text(ex) : NOTHING);
         (hits, ex) = attempt("other", {"ssl_ca_file": pki.ca_file});
         assertTrue(hits > 0);
         assertNothing(ex ? tls_error_text(ex) : NOTHING);

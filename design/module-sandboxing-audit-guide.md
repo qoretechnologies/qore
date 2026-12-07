@@ -714,6 +714,72 @@ registers the value with the same admission, without waiting for any lock (`SAND
 retryable), and sets the shared mark on every object of the selected classes that the value reaches; a child that it
 attaches later to a published object is published first (see `design/sandbox-published-objects.md`).
 
+`examples/test/runner/process-wide-registries.txt` classifies the definitions of the library, its binary modules and the
+standard modules that change or hand out a process-wide registry, with their kind (`entry`, `unchecked`, `getter`,
+`reader`, `helper`, `gate`) and the class of the registry: `data-only`, `never-handed-out`, `frozen-on-publish`,
+`copied-on-hand-out`, or `handed-out-live:<g>` for a registry of the group `<g>` (`a` to `f`, defined in the
+docstring of the test) that is not yet in one of the others, with `+code` when it stores code.  An `unchecked` line is
+an entry that calls no check, with a comment at the end of the line that gives the reason or the issue (`# <reason>`);
+a definition that calls a check or a listed helper itself is an `entry`, and the test fails for an `unchecked` line
+whose definition does (one that the scan finds only through a followed gate may stay `unchecked`); a `reader` is a
+public method of a registry's class that hands out nothing that the registry stores (plain data, a copy or a new
+object); a line may name its registry when a class or file has more than one.  The lines of one registry agree: its
+`entry`, `unchecked` and `getter` lines have one class, it has an `entry` or `unchecked` line, and a registry that is
+handed out (not `data-only` or `never-handed-out`) has a `getter`.  An `entry` that the scan does not find may stay
+listed only if it is the initializer of a static member (`Class::member`, which runs once, in the module's
+initialization).
+
+A getter that the list has by hand (one that makes no check, so that the scan cannot find it) carries the marker comment
+`# process-wide registry getter (qore#8245)` (`//` instead of `#` in C++ and `.qpp` files) on the line directly above
+the header of its definition or, for a documented definition, directly above its doc comment (`#!` or `//!` lines and
+`/** ... */` blocks): a comment between a doc comment and its definition would detach the doc comment from the
+definition (qpp reads a definition with its doc comment, and astparser ends a doc comment at another comment); the test
+fails for a marked definition that the list does not have as a getter, for a listed getter without the marker, and for a
+marker that is neither directly above a definition nor directly above its doc comment.  **A new getter of a registry
+gets both the marker and a `getter` line**: dropping either one fails the test.
+`test_process_wide_registry_inventory.py` scans `include`, `lib` and `modules/*/src` (`.cpp`, `.h`, `.hpp`, `.c`, `.mm`,
+`.qpp`) and `qlib` (`.qm`, `.qc`) for every definition that calls a registration check, another check that refuses
+sandboxed, restricted or untrusted callers or callers restricted from process control (the C++ caller checks such as
+`qore_caller_is_restricted()`, `qore_caller_is_restricted_or_untrusted()` and `qore_check_process_control()`;
+`SandboxManager::isSandboxed()`, `isRestricted()`, `isGoverned()` and `isUncontrolledApiAllowed()`; and the checks of
+the functional domains in their first argument (`SandboxManager::isCallerRestricted()`, `isLentToRestricted()`, `Util`'s
+`check_caller_domain_access()` and `check_creator_domain_access()`, `AbstractConnection::checkCallerClientDomains()`,
+C++ `qore_caller_restricts_domain()` and `qore_caller_lent_to_restricts_domain()`) when that argument names
+`DOM_PROCESS_CONTROL` (`QDOM_PROCESS`, `QDOM_ALL`) or no domain constant at all, such as a variable), a helper that the
+list declares, or a gate of a standard module that
+calls a registration check (whose callers are scanned like a helper's: such a gate hides none of its callers; a gate
+that calls only another check, and a C++ gate, are not followed and hide theirs), or that calls
+`qore_registered_object_hand_out()`; it fails for one that the list does not have and for such a call that it cannot
+attribute to a definition (the scanner must then learn the construct).  It also lists the public methods of the Qore
+class of a registry that is handed out which read a static that an entry changes and return a value that can hold an
+object or code, which must be listed as getters or readers.
+
+The scan has limits, which a reviewer of a change to a registry keeps in mind:
+- it finds a registry only through its checks: a setter that makes no check is listed by hand as `unchecked`, and the
+  getters of a registry that is not `data-only` are listed by hand (the test checks that they are still defined in
+  their files); a C++ getter, or a getter in another class than its registry, is found by no scan;
+- it recognizes only the checks that it names: not the checks of a functional domain other than process control
+  (they guard what code may do with its own resources; a domain check whose domain is not a constant counts, and its
+  definition is listed as a `gate`), the ownership and sharing checks of one object, the provenance checks of a value
+  (`SandboxManager::isFromSandboxedProgram()`, ...) or the functions that return information about the caller; a domain
+  check whose first argument names another domain does not count even if it also has a variable, as in
+  `DOM_NETWORK | dom`, which may name process control;
+- native code is trusted: a definition that only the C++ API reaches (the host or a binary module, such as
+  `QoreModuleManager::addStandardModulePaths()`) makes no check and is not listed;
+- it follows the callers of helpers and of the standard modules' gates that call a registration check, directly or
+  through listed helpers, not those of other gates; a gate that a registry's code calls instead of a check must
+  therefore be a helper;
+- the list has definitions only: a registry that any code reads through a public static member of an exported class
+  (no getter; the deprecated `AbstractConnection::post_processing` and
+  `AbstractDataProvider::ExtraExpressionImplementations` are such members) cannot be listed, and is found only by a
+  review;
+- it matches calls by name (a C++ helper only in C++ code, a Qore one only in Qore code) and does not read the parser
+  and scanner sources (`lib/parser.ypp`, `lib/scanner.lpp`, whose module path directives ask
+  `QoreModuleManager::mayChangeModulePath()`), the files of the main directory or headers without a suffix;
+- it reads code with a light parser, not a compiler: a call in a brace initializer of a C++ constructor's initializer
+  list, in a C++20 `requires` clause or in an Objective-C method of a `.mm` file is reported as unattributable or
+  given to the definition around it, and the reader scan sees only the static members whose type has no parentheses.
+
 #### Objects that a registration accepted
 
 A value-aware registration check (`qore_check_process_wide_registration_of()`, and so

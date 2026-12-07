@@ -980,12 +980,12 @@ that a class carries can be recorded as is:
   module gave to the `QoreClass` constructor (`ns_path`), which can be the path
   of the class's namespace, or of another class, and still works in every
   interpreted mode;
-- the namespace that a builtin class refers to (`qore_class_private::ns`, which
-  the copies of the class in each Program share) is the one that its module
-  created, and the path of that namespace is the location of its first copy added
-  to a Program (qore#8665), which is set once: a namespace created as
-  `AotParentProbe` and added to `Qore` has the path `::Qore::AotParentProbe`, as
-  its copies do.
+- the namespace that a builtin class refers to
+  (`qore_class_private::getDeclaringNamespace()`, which the copies of the class
+  in each Program share) is the one that its module created, and the path of that
+  namespace is the location of its first copy added to a Program (qore#8665),
+  which is set once: a namespace created as `AotParentProbe` and added to `Qore`
+  has the path `::Qore::AotParentProbe`, as its copies do.
 
 Either path can name another class where the module is loaded (a class of the
 namespace, or a user class of the same name in a namespace at that path), and the

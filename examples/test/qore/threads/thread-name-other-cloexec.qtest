@@ -1,0 +1,161 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - get_thread_name() of another thread reads the platform's thread name API
+
+/*  thread-name-other-cloexec.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class ThreadNameOtherCloexecTest
+
+#! the name of another thread is read with a descriptor that a program started meanwhile does not inherit (qore#8692)
+/** On Linux, the name of another thread is read from /proc/self/task/<tid>/comm; glibc's pthread_getname_np() opens it
+    without close-on-exec, so a program that another thread starts while it is open inherits it.  The library reads the
+    file itself, with a descriptor opened close-on-exec; the name of the calling thread is read without a descriptor.
+*/
+class ThreadNameOtherCloexecTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ThreadNameOtherCloexecTest", "1.0", \ARGV) {
+        addTestCase("the name of another thread and of the calling thread", \namesTest());
+        addTestCase("a program started while the name of another thread is read does not inherit its descriptor",
+            \childTest());
+        addTestCase("a thread that ended has no name", \endedTest());
+        addTestCase("the descriptor of the read never takes a closed standard descriptor number",
+            \stdDescriptorTest());
+        set_return_value(main());
+    }
+
+    #! runs code in a thread named as given while the code given runs in this thread
+    private runWithNamedThread(string name, code test) {
+        Counter named(1);
+        Counter done(1);
+        int tid = background sub () {
+            # the waiting thread is released however the naming ends
+            bool released;
+            on_exit {
+                if (!released) {
+                    named.dec();
+                }
+            }
+            set_thread_name(name);
+            released = True;
+            named.dec();
+            done.waitForZero();
+        }();
+        on_exit {
+            done.dec();
+            thread_join(tid);
+        }
+        named.waitForZero();
+        test(tid);
+    }
+
+    namesTest() {
+        runWithNamedThread("other-thread-1", sub (int tid) {
+            assertEq("other-thread-1", get_thread_name(tid), "the name of another thread");
+        });
+        set_thread_name("this-thread");
+        assertEq("this-thread", get_thread_name(), "the name of the calling thread");
+        assertEq("this-thread", get_thread_name(gettid()), "the name of the calling thread by its TID");
+        # the longest name that Linux keeps (15 bytes and the terminating NUL) is read whole, without the newline that
+        # the kernel's file of the name ends with
+        runWithNamedThread("abcdefghijklmno", sub (int tid) {
+            assertEq("abcdefghijklmno", get_thread_name(tid), "the longest name of another thread");
+        });
+    }
+
+    childTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the child is started with a test hook of a debug build");
+        }
+        if (PlatformOS != "Linux") {
+            testSkip("only Linux reads the name of another thread from a file");
+        }
+        runWithNamedThread("other-thread-2", sub (int tid) {
+            # the child lists the descriptors that it inherited
+            *hash<auto> h = call_function("dbg_thread_name_query_child", tid, ("/bin/sh", "-c", "ls -l /proc/$$/fd"));
+            assertEq("other-thread-2", h.name, "the name of the other thread: " + h.out);
+            assertTrue(h.fd >= 0, "the name is read with a descriptor");
+            assertRegex("(^|\n)[^\n]* 0 -> ", h.out, "the child ran and listed its descriptors: " + h.out);
+            assertNRegex("/comm(\n|$)", h.out, "the child did not inherit the descriptor of the read: " + h.out);
+            assertTrue(h.cloexec, "the descriptor is close-on-exec");
+        });
+        # the calling thread's own name is read without a descriptor
+        set_thread_name("this-thread");
+        *hash<auto> h = call_function("dbg_thread_name_query_child", gettid(), ("/bin/sh", "-c", "true"));
+        assertEq("this-thread", h.name);
+        assertEq(-1, h.fd, "no descriptor is opened for the name of the calling thread");
+        assertEq("", h.out, "no child runs");
+    }
+
+    #! with descriptor 1 closed, the descriptor of the read of another thread's name gets the number and is moved
+    #! above 2 (thread-name-other-std-child.q); otherwise a program that the process starts meanwhile would have the
+    #! file as its standard output, and the output of other threads would go into it
+    stdDescriptorTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the descriptor of the read is seen with a test hook of a debug build");
+        }
+        if (PlatformOS != "Linux") {
+            testSkip("only Linux reads the name of another thread from a file");
+        }
+        TmpDir tmp("qore-thread-name-std-");
+        string dir = tmp.path;
+        string out = dir + DirSep + "result.txt";
+        string err = dir + DirSep + "child.err";
+        # the interpreter, never the running executable: compiled with qcc, the test is its own executable; the
+        # child closes descriptor 1, which is /dev/null, as are the others
+        string cmd = sprintf("'%s' '%s' '%s' </dev/null >/dev/null 2>'%s'", TestInterpreter::qore_interpreter(),
+            get_script_dir() + "thread-name-other-std-child.q", out, err);
+        int rc = system(cmd);
+        string stderr = ReadOnlyFile::readTextFile(err);
+        assertEq(0, rc, "the child process ends normally: " + stderr);
+        assertEq("", stderr, "the child process writes no error");
+        hash<string, string> res;
+        foreach string line in (ReadOnlyFile::readTextFile(out).split("\n")) {
+            if (line) {
+                *list<*string> w = line =~ x/^([^ ]+) (.*)$/;
+                assertTrue(exists w, sprintf("a result line: %y", line));
+                res{w[0]} = w[1];
+            }
+        }
+        assertEq("std-other", res."warmup-name", "the name is read while the standard descriptors are open");
+        assertEq("-1", res.closed, "descriptor 1 is closed");
+        assertEq("std-other", res.name, "the name is read with descriptor 1 closed");
+        assertRegex("^[0-9]+$", res.fd, "the name is read with a descriptor");
+        assertGt(2, res.fd.toInt(), "the descriptor of the read is not a standard descriptor");
+        assertEq("1", res.moved, "the descriptor of the read got the closed number and was moved");
+        assertEq("std-other", res."plain-name", "the name is read without the hook");
+        assertEq("1", res."plain-moved", "the descriptor of the read without the hook was moved");
+        assertEq("-1", res.after, "descriptor 1 is closed after the reads");
+    }
+
+    endedTest() {
+        int tid = background sub () {}();
+        thread_join(tid);
+        assertNothing(get_thread_name(tid), "the TID of a thread that ended");
+    }
+}

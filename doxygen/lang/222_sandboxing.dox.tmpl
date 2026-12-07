@@ -1598,8 +1598,11 @@ authenticate();
       registers them or the registry caches them (qore#7683)
     - the release schemas of the process-wide registry of the \c EdifactUtil module, marked when trusted code places
       them in the registry (qore#7685)
-    - the process-wide async I/O controller wrapper of the \c AsyncSocketIo module, marked when the module creates it;
-      it has no logger for code that is sandboxed or acts for sandboxed code (qore#7666)
+    - the two process-wide async I/O controller wrappers of the \c AsyncSocketIo module, marked when the module
+      creates them; \c getGlobalAsyncIoController() gives trusted code the one with the logger that trusted code sets
+      and code that is sandboxed or acts for sandboxed code the one that never has a logger, so that such code, which
+      can read the private members of a shared object under @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY", has no
+      logger to read (qore#7666, qore#8816)
     - the entries that the process-wide type cache of the \c DataProvider module creates for the fields of a
       registered type, which sandboxed code cannot change, as it cannot change the cache's other entries (qore#7674)
 
@@ -3322,11 +3325,12 @@ sm.addFilesystemAllowedPath("/bin/sh", QSEC_EXECUTE);
     The functions that change settings that every %Program of the process shares are refused to restricted code in
     the same way, with \c PROCESS-ACCESS-DENIED: the environment (setenv(), unsetenv()), the file mode creation mask
     (umask()), the working directory (chdir()), the seed of the random number generator (srand()), the library
-    options (qore_set_library_options()) and the HTTP/2 mode of new connections (set_global_http2_mode()).  The
-    process-wide registries refuse code that is restricted or acts for restricted code; trusted code that a trusting
-    sandbox governs registers only values that record no sandbox provenance there, so it may remove a signal handler
-    but not register one that it created (see @ref sandbox_process_wide_registries).  The module parse option masks
-    refuse every caller that is sandboxed or acts for sandboxed code (see @ref module_parse_option_masks).
+    options (qore_set_library_options()), the HTTP/2 mode of new connections (set_global_http2_mode()) and the TLS
+    verification mode of new client connections (set_global_tls_verify_mode()).  The process-wide registries refuse
+    code that is restricted or acts for restricted code; trusted code that a trusting sandbox governs registers only
+    values that record no sandbox provenance there, so it may remove a signal handler but not register one that it
+    created (see @ref sandbox_process_wide_registries).  The module parse option masks refuse every caller that is
+    sandboxed or acts for sandboxed code (see @ref module_parse_option_masks).
 
     system(), exec(), backquote() and the @ref backquote_operator "backquote operator" are governed by the filesystem
     policy instead, which must allow the program that they run to be executed (see @ref sandbox_fs_shell).

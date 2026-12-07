@@ -2408,8 +2408,15 @@ private:
     size_t tail_pos;
 
     DLLLOCAL QoreValue resolvePath(ExceptionSink* xsink) const {
+        assertLive();
         ConstantEntry* ce = getConstantEntry();
         if (!ce->checkRuntimeDomain(xsink)) {
+            return QoreValue();
+        }
+        // the values of the constants of a Program at its teardown were released: a destructor run then that reads
+        // the constant gets no value, and the initializer of a constant that was never read does not run, as for a
+        // reference to the constant itself (RuntimeConstantRefNode::evalImpl(), qore#8590, qore#8741)
+        if (ce->released) {
             return QoreValue();
         }
         if (!ce->hasValue()) {
@@ -2504,6 +2511,69 @@ public:
         return "AOT constant path reference";
     }
 };
+
+#ifdef DEBUG
+static ConstantEntry* aot_resolve_constant_by_fqn(QoreProgram* pgm, const char* fqn);
+
+QoreValue qore_dbg_read_constant_path(const char* base, const QoreListNode* keys, ExceptionSink* xsink) {
+    QoreProgram* pgm = getProgram();
+    ConstantEntry* ce = aot_resolve_constant_by_fqn(pgm, base);
+    if (!ce) {
+        xsink->raiseException("DBG-CONSTANT-PATH-ERROR", "constant '%s' not found in the current Program", base);
+        return QoreValue();
+    }
+    std::string path = aot_encode_constant_path_root(base);
+    size_t tail_pos = path.size();
+    ConstListIterator li(keys);
+    while (li.next()) {
+        QoreValue key = li.getValue();
+        QoreStringDataHelper key_str(key);
+        if (key_str) {
+            path = aot_append_constant_hash_key_path(path, key_str.c_str());
+        } else if (key.getType() == NT_INT && key.getAsBigInt() >= 0) {
+            path = aot_append_constant_list_index_path(path, (size_t)key.getAsBigInt());
+        } else {
+            xsink->raiseException("DBG-CONSTANT-PATH-ERROR", "the keys of the path are strings (hash keys) or "
+                "non-negative integers (list indexes); got type '%s'", key.getFullTypeName());
+            return QoreValue();
+        }
+    }
+    ReferenceHolder<RuntimeConstantPathRefNode> node(new RuntimeConstantPathRefNode(&loc_builtin, ce, path,
+        tail_pos), xsink);
+    return node->eval(xsink);
+}
+
+QoreValue qore_dbg_read_constant_as_strings(const char* name, ExceptionSink* xsink) {
+    ConstantEntry* ce = aot_resolve_constant_by_fqn(getProgram(), name);
+    if (!ce) {
+        xsink->raiseException("DBG-CONSTANT-PATH-ERROR", "constant '%s' not found in the current Program", name);
+        return QoreValue();
+    }
+    ReferenceHolder<RuntimeConstantRefNode> node(new RuntimeConstantRefNode(&loc_builtin, ce, true), xsink);
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), xsink);
+    // the conversion that appends to a string
+    {
+        QoreStringNode* str = new QoreStringNode;
+        SimpleRefHolder<QoreStringNode> holder(str);
+        if (node->getAsString(static_cast<QoreString&>(*str), 0, xsink)) {
+            return QoreValue();
+        }
+        rv->push(holder.release(), xsink);
+    }
+    // the conversion that returns a string
+    {
+        bool del = false;
+        QoreString* str = node->getAsString(del, 0, xsink);
+        // frees an owned result on every path, also when the conversion raised an exception
+        TempString holder(del ? str : nullptr);
+        if (*xsink) {
+            return QoreValue();
+        }
+        rv->push(new QoreStringNode(str ? str->c_str() : ""), xsink);
+    }
+    return rv.release();
+}
+#endif
 
 static void aot_add_constant_value_reverse_mappings_impl(AOTConstantReverseMap& crm,
         const QoreValue& v, const std::string& path, uint64_t init_seq,
@@ -2926,6 +2996,13 @@ static ConstantEntry* aot_resolve_constant_by_fqn(QoreProgram* pgm, const char* 
             if (ce) {
                 return ce;
             }
+            // a constant that the teardown of the Program released, while it releases the values (qore#8590)
+            if (pp->const_release_list) {
+                ce = pp->const_release_list->findReleased(&ns->constant, pending_scope.getIdentifier());
+                if (ce) {
+                    return ce;
+                }
+            }
         }
     }
 
@@ -2955,8 +3032,13 @@ static ConstantEntry* aot_resolve_constant_by_fqn(QoreProgram* pgm, const char* 
     if (!qc) {
         return nullptr;
     }
-    return const_cast<ConstantEntry*>(
-        qore_class_private::get(*qc)->constlist.findEntry(const_name.c_str()));
+    const ConstantList& constlist = qore_class_private::get(*qc)->constlist;
+    ce = const_cast<ConstantEntry*>(constlist.findEntry(const_name.c_str()));
+    if (!ce && pp->const_release_list) {
+        // a class constant that the teardown of the Program released, while it releases the values (qore#8590)
+        ce = pp->const_release_list->findReleased(&constlist, const_name.c_str());
+    }
+    return ce;
 }
 
 QoreValue qore_aot_resolve_constant_path_value(QoreProgram* pgm, const char* path,
@@ -7658,13 +7740,13 @@ static std::string qoreAOTClassLocationKey(qore_classid_t id, const char* name) 
 
 //! Returns the path by which an AOT image records a base class or the class that a class is injected in place of
 /** The path of a class (qore_class_private::path) is, for a builtin class, the one that its module gave to the
-    QoreClass constructor, which can be the path of the class's namespace, or of another class, and the namespace that
-    a builtin class refers to (qore_class_private::ns) is the one that its module created, whose path is the one that
-    it was created with, not where it was added (copies of a class share it).  Either path can name another class
-    where the module is loaded, as a class of the same name in a namespace at that path.  The class is therefore
-    recorded at the path where it is in the Program that is compiled: the names of the namespace that holds it and of
-    its parents, and its name, which no other class has.  A class that is not found in the Program's namespaces, or
-    is found in more than one, keeps its path if it ends in its name, and otherwise is recorded at the path of its
+    QoreClass constructor, which can be the path of the class's namespace, or of another class, and the namespace that a
+    builtin class refers to (qore_class_private::getDeclaringNamespace()) is the one that its module created, whose path
+    is the one that it was created with, not where it was added (copies of a class share it).  Either path can name
+    another class where the module is loaded, as a class of the same name in a namespace at that path.  The class is
+    therefore recorded at the path where it is in the Program that is compiled: the names of the namespace that holds it
+    and of its parents, and its name, which no other class has.  A class that is not found in the Program's namespaces,
+    or is found in more than one, keeps its path if it ends in its name, and otherwise is recorded at the path of its
     namespace (qore#8648).
 */
 static std::string qoreAOTClassLocationPath(const AOTSerializeState& state, const qore_class_private& priv) {
