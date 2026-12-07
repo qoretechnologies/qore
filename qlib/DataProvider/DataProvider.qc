@@ -2185,13 +2185,13 @@ if (action.data_provider_info) {
     /** Runs the static initializers registered with registerStaticInitializer() that have not run yet.  They are the
         code of the modules that registered them, which create state that every later caller uses: a caller that a
         sandbox governs, also a trusted (governed) one, or that may not change a process-wide registry
-        (Qore::SandboxManager::isProcessWideRegistrationAllowed(), which fails closed) does not run them on its own
-        thread, where what they create would record its sandbox; the catalog worker, which no sandbox governs, runs
-        them while it waits (see DataProviderActionCatalog::runStaticInitOnWorker()).  Such a caller that is loading
-        a module leaves them for the next caller.
+        (DataProviderSandboxState::mayRegisterShared(), which fails closed) does not run them on its own thread, where
+        what they create would record its sandbox; the catalog worker, which no sandbox governs, runs them while it
+        waits (see DataProviderActionCatalog::runStaticInitOnWorker()).  Such a caller on a thread that runs the
+        initializers already leaves those registered meanwhile for the next check.
 
-        @throw DATA-PROVIDER-LAZY-INIT-ERROR a caller that may not run the initializers has no catalog worker to run
-        them
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR a caller that may not run the initializers is loading a module, or has no
+        catalog worker to run them
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it ran the initializers
         @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for the calling thread
 
@@ -2234,6 +2234,11 @@ if (action.data_provider_info) {
             # restored ahead of any registered in the meantime, so they are run by the next check instead of being
             # lost
             list<code> l = remove ilist;
+            # code that a sandbox governs that the initializers call does not wait for the catalog worker, which
+            # would wait for this thread (see DataProviderActionCatalog::runStaticInitOnWorker())
+            *bool running = Priv::_static_init_running;
+            Priv::_static_init_running = True;
+            on_exit Priv::_static_init_running = running;
             int i = 0;
             on_error {
                 # the list has no value after it has been removed
@@ -2297,6 +2302,10 @@ if (action.data_provider_info) {
         acts for it cannot deregister a handler, as it cannot shut down the services (see shutdown()): the registry of
         the handlers is shared by every caller of the process, and a handler that it removed would not run when the
         host shuts the services down
+
+        @note code that a trusted (governed) sandbox governs can register a handler that records no sandbox (see
+        registerShutdownHandler()), but cannot deregister it: only the host removes a handler, also one that such code
+        registered; the key stays taken until then
 
         @since DataProvider 3.0
     */

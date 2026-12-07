@@ -79,6 +79,14 @@ public class StaticInitSandboxTest inherits QUnit::Test {
             "    }\n"
             "    return \"ok\";\n"
             "}\n"
+            "string sub reg(string key, code handler) {\n"
+            "    try {\n"
+            "        DataProvider::registerShutdownHandler(key, handler);\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex.err;\n"
+            "    }\n"
+            "    return \"registered\";\n"
+            "}\n"
             "string sub deregister(string key) {\n"
             "    try {\n"
             "        return DataProvider::deregisterShutdownHandler(key) ? \"removed\" : \"none\";\n"
@@ -96,6 +104,7 @@ public class StaticInitSandboxTest inherits QUnit::Test {
         addTestCase("a caller whose sandbox cannot be resolved", \failClosedTest());
         addTestCase("an initializer that fails on the worker", \failureTest());
         addTestCase("the host is the first caller", \hostTest());
+        addTestCase("an initializer that calls sandboxed code that checks static initialization", \nestedTest());
         addTestCase("deregisterShutdownHandler() from sandboxes", \deregisterTest());
         set_return_value(main());
     }
@@ -182,6 +191,26 @@ public class StaticInitSandboxTest inherits QUnit::Test {
         assertEq(0, Init::runs.size(), "no initializer is left");
     }
 
+    #! sandboxed code that an initializer calls does not wait for the worker, which would wait for this thread
+    nestedTest() {
+        Init::reset();
+        Program tenant = getTenant(False);
+        *string nested;
+        DataProvider::registerStaticInitializer(sub () {
+            # registered while the initializers run
+            DataProvider::registerStaticInitializer(\Init::run());
+            nested = tenant.callFunction("check");
+        });
+        DataProvider::checkStaticInit();
+        assertEq("ok", nested, "the sandboxed check returned");
+        assertEq(0, Init::runs.size(), "the initializer registered meanwhile was not run for the sandboxed code");
+
+        # the next check runs it
+        DataProvider::checkStaticInit();
+        assertEq(1, Init::runs.size(), "the initializer registered meanwhile ran");
+        assertEq(gettid(), Init::runs[0].tid);
+    }
+
     hostTest() {
         Init::reset();
         DataProvider::registerStaticInitializer(\Init::run());
@@ -218,6 +247,13 @@ public class StaticInitSandboxTest inherits QUnit::Test {
 
         assertTrue(DataProvider::deregisterShutdownHandler(Key), "the handler was still registered");
         assertFalse(DataProvider::deregisterShutdownHandler(Key), "the host removed it");
+
+        # code that a trusted (governed) sandbox governs registers a handler that records no sandbox, but only the host
+        # removes it
+        Program trusted = getTenant(True);
+        assertEq("registered", trusted.callFunction("reg", Key, \Handler::run()));
+        assertEq("SANDBOX-REGISTRATION-ERROR", trusted.callFunction("deregister", Key));
+        assertTrue(DataProvider::deregisterShutdownHandler(Key), "the host removed the handler");
     }
 
     #! Checks that the initializer runs on the catalog worker for the first caller that a sandbox governs

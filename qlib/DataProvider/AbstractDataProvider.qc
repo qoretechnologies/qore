@@ -2567,11 +2567,25 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
     }
 
     #! Creates the data provider
+    /** Checks static initialization first (see DataProvider::checkStaticInit())
+
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR code that may not run the static initializers registered with
+        DataProvider::registerStaticInitializer() is loading a module, or has no catalog worker to run them
+        @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it ran the static initializers
+        @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for the calling thread
+    */
     constructor() {
         DataProvider::checkStaticInit();
     }
 
     #! Creates the data provider with the given Logger
+    /** Checks static initialization first (see DataProvider::checkStaticInit())
+
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR code that may not run the static initializers registered with
+        DataProvider::registerStaticInitializer() is loading a module, or has no catalog worker to run them
+        @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it ran the static initializers
+        @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for the calling thread
+    */
     constructor(LoggerInterface logger) : LoggerWrapper(logger) {
         DataProvider::checkStaticInit();
     }

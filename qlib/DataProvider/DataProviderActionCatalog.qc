@@ -6941,24 +6941,28 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Has the catalog worker run the static initializers of the data provider module for code that may not run them
     #! on its own thread, and waits for it
-    /** For DataProvider::checkStaticInit() only: the static initializers (DataProvider::registerStaticInitializer())
-        are the code of the modules that registered them, which create process-wide state, such as the module's pools
-        and the apps that they register, that every later caller uses; run on the thread of a caller that a sandbox
-        governs (also a trusted (governed) one) or that may not change a process-wide registry, what they create
-        would record that caller's sandbox, whose interrupts and limits would then reach every later caller, and
-        their registrations would be refused (qore#8831).  Such a caller has the catalog worker, which no sandbox
-        governs, run them (DataProvider::checkStaticInit() on the worker) while it waits; an interrupt or limit of the
-        caller ends only its wait.  A caller that may publish what it builds, and the worker itself, run them on their
-        own thread, so this method returns @ref False for them.
+    /** For DataProvider::checkStaticInit() only; not for direct use.  The static initializers
+        (DataProvider::registerStaticInitializer()) are the code of the modules that registered them, which create
+        process-wide state, such as the module's pools and the apps that they register, that every later caller uses;
+        run on the thread of a caller that may not publish what it builds (a caller that a sandbox governs, also a
+        trusted (governed) one, or that may not change a process-wide registry: see
+        DataProviderSandboxState::mayRegisterShared(), which fails closed), what they create would record that
+        caller's sandbox, whose interrupts and limits would then reach every later caller, and their registrations
+        would be refused (qore#8831).  Such a caller has the catalog worker, which no sandbox governs, run them
+        (DataProvider::checkStaticInit() on the worker) while it waits; an interrupt or limit of the caller ends only
+        its wait.  A caller that may publish what it builds, and the worker itself, run them on their own thread, so
+        this method returns @ref False for them.
 
-        A caller that may not run them and that is loading a module neither runs them nor waits for them, as the
-        catalog's deferred registrations (the initializers can load modules, and the module that this thread is
-        loading cannot be loaded by another thread until this thread has loaded it); they stay registered for the next
-        caller, and this method returns @ref True.
+        Such a caller on a thread that runs the initializers already (an initializer that calls code that a sandbox
+        governs, which checks static initialization again) leaves the initializers registered meanwhile for the next
+        check: the worker would wait for that thread, which waits for the worker.  Such a caller that is loading a
+        module is refused, as for the catalog's deferred registrations (see initPending()): the initializers can load
+        modules, and the module that this thread is loading cannot be loaded by another thread until this thread has
+        loaded it.
 
         @return @ref False if the caller runs the initializers itself, @ref True if it may not
 
-        @throw DATA-PROVIDER-LAZY-INIT-ERROR there is no catalog worker
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR the caller is loading a module, or there is no catalog worker
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it ran the initializers
         @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for this thread
 
@@ -6968,8 +6972,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (DataProviderActionCatalog::isLazyWorker() || DataProviderActionCatalog::mayPublishBuiltValue()) {
             return False;
         }
-        if (get_module_context_path()) {
+        # this thread runs the initializers: the worker would wait for it
+        if (Priv::_static_init_running) {
             return True;
+        }
+        if (get_module_context_path()) {
+            throw "DATA-PROVIDER-LAZY-INIT-ERROR", "the static initializers of the data provider module have not run, "
+                "and a thread that may not run them and that is loading a module cannot wait for them";
         }
         DataProviderActionCatalog::checkFork();
         DataProviderActionCatalog::runOnWorker({"static_init": True});
@@ -7804,6 +7813,10 @@ thread_local *string _mod_init_name;
 
 #! The ID of the lazy action registration that the current thread runs, if any; see DataProviderActionCatalog
 thread_local *int _lazy_reg_id;
+
+#! True while the current thread runs the static initializers of the data provider module (see
+#! DataProviderActionCatalog::runStaticInitOnWorker()); module-private
+thread_local *bool _static_init_running;
 
 #! True while the current thread runs a deferred initialization that trusted code registered; module-private
 thread_local *bool _trusted_deferred_init;
