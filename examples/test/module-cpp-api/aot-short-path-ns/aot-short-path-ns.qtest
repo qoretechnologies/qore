@@ -71,6 +71,11 @@ takeOther(A): rejected; takeOther(B): 200
         const ExpectedQoreOutput = "Q: 300 mk: 300 arg: 300 decoy: 999 q-is-builtin True q-is-decoy False
 ";
 
+        #! the output of the script of the module with the class and class constants below \c Qore, created at another
+        #! path than where the class is
+        const ExpectedQ2Output = "T: 700 sub: 700 S: builtin-s H: 21 K: builtin-s decoy: 998 decoy-S: decoy-s decoy-H: 99
+";
+
         #! the output of the script with the reflection paths of the classes
         const ExpectedPathOutput = "SpnOuter::X::Cls
 SpnOther::X::Cls
@@ -93,12 +98,15 @@ SpnOuter::X SpnOther::X Qore::SpnQOuter::X Qore::Reflection
         writeFile(src_dir + "/SpnUMod.qm", userModuleCode());
         writeFile(src_dir + "/SpnMod.qm", twinModuleCode());
         writeFile(src_dir + "/SpnQMod.qm", qoreModuleCode());
+        writeFile(src_dir + "/SpnQ2Mod.qm", qore2ModuleCode());
 
         foreach string opt in (("source",) + keys qmod_dirs) {
             string sfx = opt == "source" ? "source modules" : "AOT modules -" + opt;
             addTestCase("user declarations in namespaces with short paths, " + sfx, \userTest(), opt);
             addTestCase("same-named classes in same-named namespaces, " + sfx, \twinTest(), opt);
             addTestCase("a builtin class in a namespace created at another path, " + sfx, \qoreTest(), opt);
+            addTestCase("a builtin class created at another path than its location, with class constants, " + sfx,
+                \qore2Test(), opt);
         }
         addTestCase("the paths of the classes", \pathTest());
         addTestCase("a namespace added at two locations", \conflictTest());
@@ -115,6 +123,10 @@ SpnOuter::X SpnOther::X Qore::SpnQOuter::X Qore::Reflection
 
     qoreTest(string opt) {
         checkAllModes(opt, "SpnQMod", writeFile(tmp.path + "/qore.q", qoreScriptCode()), ExpectedQoreOutput);
+    }
+
+    qore2Test(string opt) {
+        checkAllModes(opt, "SpnQ2Mod", writeFile(tmp.path + "/qore2.q", qore2ScriptCode()), ExpectedQ2Output);
     }
 
     pathTest() {
@@ -378,6 +390,68 @@ public string sub run() {
 %requires SpnQMod
 
 printf(\"%s\\n\", SpnQMod::run());
+";
+    }
+
+    #! the module with a class inheriting the class below Qore that was created at another path than its location, uses
+    #! its class constants, and has a user class with constants of the same names at the path that it was created at
+    private string qore2ModuleCode() {
+        return "%modern
+%requires aotspnprobe
+
+module SpnQ2Mod {
+    version = \"1.0\";
+    desc = \"a module for aot-short-path-ns.qtest\";
+    author = \"Qore Technologies, s.r.o.\";
+    license = \"MIT\";
+}
+
+# a class at the path where the builtin class was created (\"::SpnQOuter2::X::Cls\"), not where it is
+public namespace SpnQOuter2 {
+public namespace X {
+public class Cls {
+    public {
+        const S = \"decoy-s\";
+        const H = {\"a\": 99};
+    }
+    int t() {
+        return 998;
+    }
+}
+}
+}
+
+public namespace SpnQ2Mod {
+public class Sub inherits Qore::SpnQOuter2::X::Cls {
+}
+
+public const K = Qore::SpnQOuter2::X::Cls::S;
+
+public string sub getS() {
+    return Qore::SpnQOuter2::X::Cls::S;
+}
+
+public int sub getH() {
+    return Qore::SpnQOuter2::X::Cls::H.a;
+}
+
+public string sub run() {
+    Qore::SpnQOuter2::X::Cls c();
+    Sub s();
+    return sprintf(\"T: %d sub: %d S: %s H: %d K: %s decoy: %d decoy-S: %s decoy-H: %d\", c.t(), s.t(), getS(),
+        getH(), K, (new ::SpnQOuter2::X::Cls()).t(), ::SpnQOuter2::X::Cls::S, ::SpnQOuter2::X::Cls::H.a);
+}
+}
+";
+    }
+
+    #! the script of the module with the class and class constants below Qore
+    private string qore2ScriptCode() {
+        return "%modern
+%requires aotspnprobe
+%requires SpnQ2Mod
+
+printf(\"%s\\n\", SpnQ2Mod::run());
 ";
     }
 

@@ -90,12 +90,14 @@ class ShortPathNsLocationStressTest inherits QUnit::Test {
         }
         assertEq(0, bad, sprintf("paths read that are neither the created path nor the location: %y", bad_paths));
 
-        # each Program has its copies at the location
-        # each Program has the copies of the namespaces at their location, and their classes
+        # each Program has the copies of the namespaces at their location, and their classes: the tag that t() returns
+        # (500 + the number of the namespace) shows that the class is that of the right namespace
         foreach Program p in (pgms) {
-            p.parse(sprintf("%%new-style\nstring sub get() { return (new Qore::SpnStress%d::X::Cls()).className() "
-                "+ \" \" + (new Qore::SpnStress%d::X::Cls()).className(); }\n", ids[0], ids.last()), "probe");
-            assertEq("Cls Cls", p.callFunction("get"), sprintf("Program %d", $#));
+            p.parse(sprintf("%%new-style\nstring sub get() { return sprintf(\"%%d %%d\", "
+                "(new Qore::SpnStress%d::X::Cls()).t(), (new Qore::SpnStress%d::X::Cls()).t()); }\n", ids[0],
+                ids.last()), "probe");
+            assertEq(sprintf("%d %d", 500 + ids[0], 500 + ids.last()), p.callFunction("get"),
+                sprintf("Program %d", $#));
         }
     }
 }

@@ -17,6 +17,10 @@
     - \c SpnQOuter, added to the \c Qore namespace, with a namespace \c X created with a short path holding a class
       \c Cls (\c "::Qore::SpnQOuter::X::Cls") whose method \c t() returns 300: the module's namespace that the class
       refers to is created at \c "::SpnQOuter::X", where a Program can declare a class of the same name
+    - \c SpnQOuter2, added to the \c Qore namespace, with a namespace \c X created with a short path holding a class
+      \c Cls created at \c "::SpnQOuter2::X::Cls", which is not where it ends up (\c "::Qore::SpnQOuter2::X::Cls"),
+      whose method \c t() returns 700 and whose class constants \c S (a string) and \c H (a hash) have values that
+      are nodes
     - \c SpnUser, added to the root namespace, and \c SpnQUser, added to the \c Qore namespace, each with an empty
       namespace \c UX created with a short path, which user modules extend with classes, hashdecls, functions and
       constants
@@ -89,13 +93,21 @@ QoreValue spn_t(const QoreMethod& method, const void* ptr, QoreObject* self, Abs
 //! returns a new namespace \a X created with a short path, with the class \c Cls whose method t() returns \a tag
 /** The class is added before the namespace is added to its parent, so that the namespace has its short path then
 */
-QoreNamespace* new_short_path_class_ns(const char* cls_path, intptr_t tag, const QoreClass** cls_out = nullptr) {
+QoreNamespace* new_short_path_class_ns(const char* cls_path, intptr_t tag, const QoreClass** cls_out = nullptr,
+        bool with_constants = false) {
     std::unique_ptr<QoreNamespace> x(new QoreNamespace("X"));
     QoreClass* cls = new QoreClass("Cls", cls_path);
     cls->addConstructor(nullptr, spn_constructor);
     cls->setDestructor(nullptr, spn_destructor);
     cls->addMethod(reinterpret_cast<const void*>(tag), "t", spn_t, Public, QCF_NO_FLAGS, QDOM_DEFAULT,
         bigIntTypeInfo);
+    if (with_constants) {
+        // class constants whose values are nodes, which the AOT constant reverse maps record by the path of the class
+        cls->addBuiltinConstant("S", new QoreStringNode("builtin-s"), Public, stringTypeInfo);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
+        h->setKeyValue("a", static_cast<int64>(21), nullptr);
+        cls->addBuiltinConstant("H", h.release(), Public);
+    }
     x->addSystemClass(cls);
     if (cls_out) {
         *cls_out = cls;
@@ -124,6 +136,7 @@ QoreNamespace SpnOther("SpnOther");
 QoreNamespace SpnUser("SpnUser");
 QoreNamespace SpnQUser("SpnQUser");
 QoreNamespace SpnQOuter("SpnQOuter");
+QoreNamespace SpnQOuter2("SpnQOuter2");
 
 //! a namespace made by spn_stress_new() and its class
 struct StressNs {
@@ -190,6 +203,8 @@ void aotspnprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     SpnOuter.addNamespace(new_short_path_class_ns("::SpnOuter::X::Cls", 100));
     SpnOther.addNamespace(new_short_path_class_ns("::SpnOther::X::Cls", 200));
     SpnQOuter.addNamespace(new_short_path_class_ns("::Qore::SpnQOuter::X::Cls", 300));
+    // a class created at a path that is not where it ends up (the namespace is added below Qore), with class constants
+    SpnQOuter2.addNamespace(new_short_path_class_ns("::SpnQOuter2::X::Cls", 700, nullptr, true));
     SpnUser.addNamespace(new QoreNamespace("UX"));
     SpnQUser.addNamespace(new QoreNamespace("UX"));
 
@@ -207,6 +222,7 @@ void aotspnprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, Exceptio
     rns->addNamespace(SpnUser.copy());
     qns->addNamespace(SpnQUser.copy());
     qns->addNamespace(SpnQOuter.copy());
+    qns->addNamespace(SpnQOuter2.copy());
 }
 
 void aotspnprobe_module_delete() {
