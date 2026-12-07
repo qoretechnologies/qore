@@ -2519,14 +2519,35 @@ static void appendBuildInfoSection(QoreAOTBinaryWriter& writer, const char* bina
     serializeBuildInfo(writer, info);
 }
 
+static constexpr const char* QCC_LOG_PREFIX = "qcc: ";
+static constexpr const char* QCC_CODE_BODY_DESC = "Qore code variants";
+
+static bool qccAOTVerbose() {
+    QoreEnvironmentValue verbose_holder("QORE_AOT_VERBOSE");
+    const char* verbose = verbose_holder.c_str();
+    return debug > 0 || (verbose && *verbose && strcmp(verbose, "0")) || QORE_ENV_IS_SET("QORE_AOT_DEBUG");
+}
+
 //! Compute xxHash64 of source file bytes
+/** Only a regular file has a source hash (qore#8732): a label can name any kind of file, and reading another kind to
+    its end would not end for a device such as \c /dev/zero, and opening a named pipe would wait for a writer.  The
+    label is opened with qore_open_regular_file(), which opens no file that is not a regular file and checks the file
+    again on its descriptor, so a path replaced after the check is never read; the descriptor is close-on-exec and
+    never on a standard descriptor number (qore#8540).
+
+    @return the hash, or 0 if the label names no regular file that can be read, or an empty one: an object that
+    records 0 has no source hash, and its staleness is not checked
+*/
 static uint64_t computeSourceHash(const char* label) {
     if (!label) {
         return 0;
     }
-    // never on a standard descriptor number (qore#8540)
+    std::unique_ptr<FILE, int (*)(FILE*)> f(qore_open_regular_file(label), fclose);
+    if (!f) {
+        return 0;
+    }
     std::string src;
-    if (!qore_read_file_internal(label, src) || src.empty()) {
+    if (!qore_read_stream_internal(f.get(), src) || src.empty()) {
         return 0;
     }
     return XXH64(src.data(), src.size(), 0);
@@ -2546,16 +2567,22 @@ static bool aotFragmentSourceIsStale(const QoreAOTBinaryReader& reader) {
         return false;
     }
     uint64_t current = computeSourceHash(label);
-    return current && current != recorded;
-}
-
-static constexpr const char* QCC_LOG_PREFIX = "qcc: ";
-static constexpr const char* QCC_CODE_BODY_DESC = "Qore code variants";
-
-static bool qccAOTVerbose() {
-    QoreEnvironmentValue verbose_holder("QORE_AOT_VERBOSE");
-    const char* verbose = verbose_holder.c_str();
-    return debug > 0 || (verbose && *verbose && strcmp(verbose, "0")) || QORE_ENV_IS_SET("QORE_AOT_DEBUG");
+    if (!current) {
+        // the object is imported as it is (qore#8732)
+        if (qccAOTVerbose()) {
+            printf("%s%s: the source of the AOT object is not a regular file that can be read; its staleness is not "
+                "checked\n", QCC_LOG_PREFIX, label);
+        }
+        return false;
+    }
+    if (current == recorded) {
+        return false;
+    }
+    if (qccAOTVerbose()) {
+        printf("%s%s: the source of the AOT object changed since it was compiled; its fast entries are not imported\n",
+            QCC_LOG_PREFIX, label);
+    }
+    return true;
 }
 
 static std::string qccTargetTriple(const char* target_triple) {
