@@ -678,7 +678,11 @@ hash<RestResponseInfo> resp = f.get(30s);
           process-wide TLS verification mode (see
           @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()");
           a blocking OAuth2 token request (with the client's own connection manager) always uses the pin, so a
-          blocking request to a token endpoint of another origin fails with a pinned certificate mismatch
+          blocking request to a token endpoint of another origin fails with a pinned certificate mismatch;
+          redirects are followed with the pin, so a redirect to a server whose certificate is not the pinned one fails
+          with a pinned certificate mismatch, also to another origin; through a proxy, the pin applies to the TLS
+          connection to the target server, not to that to an HTTPS proxy; a connection manager given to the constructor
+          must pin the same certificate, as the connections are checked with the pin of the manager
         - \c no_charset: if \c True, do not add charset to Content-Type header
         - \c allow_any_response: if \c True, return raw body on deserialization errors instead
           of throwing
@@ -1296,9 +1300,13 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" to use instead of creating a new one. When provided,
                 the manager is not closed by @ref close() — the caller retains ownership.
                 This allows multiple RestClientIo instances to share a single connection pool,
-                reducing connection overhead for services that talk to the same host.
+                reducing connection overhead for services that talk to the same host.  The connections check the
+                servers with the TLS settings of the manager, so the \c ssl_trust_store and \c ssl_pinned_cert
+                options of the client must be those of the manager
 
             @throw RESTCLIENTIO-ERROR if the \c url option is missing or invalid
+            @throw RESTCLIENTIO-OPTION-ERROR \a shared_mgr does not use the trust store given with \c ssl_trust_store, or
+            does not pin the certificate given with \c ssl_pinned_cert
         */
         constructor(hash<auto> opts0, *HttpClientIo::HttpClientConnectionManager shared_mgr) {
             initClient(opts0, shared_mgr);
@@ -1610,6 +1618,17 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 if (opts.ssl_trust_store && (!mgr_ts || opts.ssl_trust_store.getId() != mgr_ts.getId())) {
                     throw "RESTCLIENTIO-OPTION-ERROR", "option \"ssl_trust_store\" cannot be used with a shared "
                         "connection manager that does not use the same trust store";
+                }
+                # likewise a pinned certificate of the client that the shared manager does not pin: the connections
+                # check the servers with the manager's pin, if any, and the manager's verification settings otherwise
+                # (qore#8723)
+                if (exists opts.ssl_pinned_cert) {
+                    SSLCertificate pin = HttpClientIo::http_client_ssl_pinned_cert(opts.ssl_pinned_cert);
+                    *SSLCertificate mgr_pin = shared_mgr.getSslPinnedCertificate();
+                    if (!mgr_pin || mgr_pin.getDER() != pin.getDER()) {
+                        throw "RESTCLIENTIO-OPTION-ERROR", "option \"ssl_pinned_cert\" cannot be used with a shared "
+                            "connection manager that does not pin the same certificate";
+                    }
                 }
                 # Use shared manager — caller retains ownership
                 mgr = shared_mgr;
@@ -6537,6 +6556,9 @@ hash<RestResponseInfo> resp = pool.restGet("/api/data");
                 @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager";
                 when provided, the caller retains ownership.  When omitted, the client
                 creates and owns a manager automatically.
+
+            @throw RESTCLIENTIO-OPTION-ERROR \a shared_mgr does not use the trust store given with \c ssl_trust_store, or
+            does not pin the certificate given with \c ssl_pinned_cert
         */
         constructor(hash<auto> client_opts,
                 *hash<Qore::Thread::ConnectionPoolOptions> pool_opts,

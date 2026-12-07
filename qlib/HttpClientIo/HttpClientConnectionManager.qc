@@ -877,6 +877,18 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         return opts.ssl_trust_store;
     }
 
+    #! Returns the certificate pinned for the servers, if any
+    /** @return the certificate given with the
+        @ref HttpClientIo::HttpClientConnectionManagerOptions::ssl_pinned_cert "ssl_pinned_cert" option, or
+        @ref nothing if no certificate is pinned; a client that shares the manager and gives a pin of its own checks
+        that it is this one, as the connections check the servers with the pin of the manager
+
+        @since %HttpClientIo 1.0 (qore#8723)
+    */
+    *SSLCertificate getSslPinnedCertificate() {
+        return opts.ssl_pinned_cert;
+    }
+
     #! Returns the cookie jar (NOTHING if cookies are disabled)
     /** @return the CookieJar instance, or NOTHING if \c enable_cookies is False
     */
