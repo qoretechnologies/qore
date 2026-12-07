@@ -1135,21 +1135,28 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
             }
         }
 
-        # an int is a boolean value: the read fails only when the client connects to the port, on which nothing
-        # listens
-        foreach list<auto> l in (("web", 0), ("web", 1), ("ftps-verify", 1)) {
+        # an int is a boolean value: as the connection's own setting, the read fails only when the client connects
+        # to the port, on which nothing listens (the https-* connections go to port 1 when the test's HTTPS server
+        # is not running)
+        foreach list<auto> l in (("https-verify", 1), ("https-noverify", 0), ("ftps-verify", 1),
+                ("ftps-noverify", 0)) {
             string label = sprintf("%s: %y", l[0], l[1]);
             hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
                 (sprintf("conn://%s/f.txt", l[0]), {"ssl_verify_cert": l[1]}));
             assertEq(-1, ex.desc.find("ssl_verify_cert"), label + ": " + ex.err + ": " + ex.desc);
             assertRegex("connect", ex.err + ": " + ex.desc, label);
         }
-        # ... and 0 is another setting than that of a connection that verifies
-        hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
-            ("conn://ftps-verify/f.txt", {"ssl_verify_cert": 0}));
-        assertEq("LOCATION-ERROR", ex.err, "ftps-verify: 0: " + ex.desc);
-        assertRegex("connection \"ftps-verify\" sets the \"ssl_verify_cert\" option of its locations", ex.desc,
-            "ftps-verify: 0");
+        # ... and as another setting than the connection's, also any setting where the connection has none, it is
+        # refused (qore#8744, qore#8893)
+        foreach list<auto> l in (("https-verify", 0), ("https-noverify", 1), ("web", 0), ("web", 1),
+                ("ftps-verify", 0), ("ftps-noverify", 1), ("ftps-default", 0)) {
+            string label = sprintf("%s: %y", l[0], l[1]);
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                (sprintf("conn://%s/f.txt", l[0]), {"ssl_verify_cert": l[1]}));
+            assertEq("LOCATION-ERROR", ex.err, label + ": " + ex.desc);
+            assertRegex(sprintf("^location \"conn://%s/f.txt\": connection \"%s\" sets the \"ssl_verify_cert\" "
+                "option of its locations", l[0], l[0]), ex.desc, label);
+        }
     }
 
     #! The options of a location cannot set another TLS verification than that of an https connection (qore#8893)
