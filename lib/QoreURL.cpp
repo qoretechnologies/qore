@@ -30,7 +30,8 @@
 */
 
 #include "qore/Qore.h"
-#include "qore/intern/QoreNeverDestroyed.h"
+// inet_pton(), AF_INET6 and struct in6_addr from the platform's network headers (arpa/inet.h or ws2tcpip.h)
+#include "qore/intern/QoreLibIntern.h"
 #include "qore/QoreURL.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreUriReference.h"
@@ -39,12 +40,39 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
-#include <regex>
 #include <vector>
 
-// never destroyed: code run at exit can use it (qore#8458)
-static QoreNeverDestroyed<std::regex> check_port_storage("[0-9]{1,5}(/|$)", std::regex::extended);
-static std::regex& check_port = check_port_storage.value;
+// returns true if the text has a digit followed by a '/' or by the end of the text: the text after a ':' is then taken
+// for a port and not for a password; this is the answer of the regular expression "[0-9]{1,5}(/|$)" searched in the
+// text, which the parser used, as one digit is enough for a match, but without its cost (qore#8827)
+static bool q_url_has_port_text(const char* p) {
+    for (; *p; ++p) {
+        if (*p >= '0' && *p <= '9' && (p[1] == '/' || !p[1])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// the text in the brackets of a host must be an IPv6 address, which can be followed by a '%' and a zone; any other
+// text, such as "[u:pw]" before a raw '#' in the URL "http://[u:pw]#x@proxy", would be taken as the host, and given to
+// name resolution and in the URLs that are rebuilt from it; the zone is taken verbatim, as release 2.2.1 took it, and
+// the proxy URL parser of the HTTP client connection manager uses the same check (qore#8827); a URL whose user name
+// ends with '[' and the start of an IPv6 address and whose password continues it as an address with an optional zone
+// ("http://[fe80::1:cafe]#x@proxy", "http://h,[fe80::1%pw]#x@proxy") has a valid host, and so it cannot be refused
+bool q_url_is_ip_literal(const char* p, size_t len) {
+    std::string addr(p, len);
+    size_t pct = addr.find('%');
+    if (pct != std::string::npos) {
+        // the zone must not be empty; it is taken verbatim, also with the RFC 6874 "%25" delimiter ("25eth0")
+        if (pct + 1 == addr.size()) {
+            return false;
+        }
+        addr.erase(pct);
+    }
+    struct in6_addr in6;
+    return inet_pton(AF_INET6, addr.c_str(), &in6) == 1;
+}
 
 struct qore_url_private {
 public:
@@ -252,7 +280,7 @@ private:
         size_t path_start = sbuf.find(':');
         if (path_start != std::string::npos && path_start) {
             // ignore if this is the port separator
-            if (!std::regex_search(sbuf.c_str() + path_start + 1, check_port)) {
+            if (!q_url_has_port_text(sbuf.c_str() + path_start + 1)) {
                 path_start = sbuf.find('@', path_start + 1);
             } else {
                 // ignore if there is no subsequent '@' sign
@@ -333,6 +361,11 @@ private:
                 invalidate();
                 return -1;
             }
+            if (!q_url_is_ip_literal(sbuf.c_str() + 1, right_bracket - 1)) {
+                doInvalidIpLiteralException(xsink);
+                invalidate();
+                return -1;
+            }
             host = new QoreStringNode(sbuf.c_str() + (keep_brackets ? 0 : 1),
                 right_bracket - (keep_brackets ? -1 : 1));
             sbuf = sbuf.substr(right_bracket + 1);
@@ -341,12 +374,15 @@ private:
         // an IPv6 address must be enclosed in brackets (RFC 3986 section 3.2.2): without them, the end of the address
         // and the start of the port cannot be told apart ("http://::1:8080" is "::1" and port 8080, or "::1:8080"), and
         // a host name or an IPv4 address never has a ':'; so a host with a ':' is refused, also in one of the hosts
-        // of a URL with several hosts separated by ',' (where an address in brackets is not checked here), as is a
-        // scheme without "//" ("http:host:80"); a UNIX domain socket path is not a host (qore#8827)
+        // of a URL with several hosts separated by ',', as is a scheme without "//" ("http:host:80"); a UNIX domain
+        // socket path is not a host; such a host in brackets must be an IPv6 address, which only a ':' can follow, as
+        // the first host must (qore#8827)
         if (!ip_literal && strncasecmp(sbuf.c_str(), "socket=", 7)) {
             size_t start = 0;
             while (true) {
-                size_t end = sbuf.find(',', start);
+                // a host in brackets ends at its ']', as its zone, which is taken verbatim, can have a ','
+                size_t right_bracket = sbuf[start] == '[' ? sbuf.find(']', start) : std::string::npos;
+                size_t end = sbuf.find(',', right_bracket == std::string::npos ? start : right_bracket);
                 size_t len = (end == std::string::npos ? sbuf.size() : end) - start;
                 if (len && sbuf[start] != '[') {
                     size_t colon = sbuf.find(':', start);
@@ -362,6 +398,29 @@ private:
                             invalidate();
                             return -1;
                         }
+                    }
+                } else if (len) {
+                    // the same errors as for the first host
+                    if (right_bracket == std::string::npos) {
+                        if (xsink) {
+                            xsink->raiseException("PARSE-URL-ERROR", "URL '%s' has an IPv6 address without a "
+                                "closing ']'", q_mask_url_password(buf).c_str());
+                        }
+                        invalidate();
+                        return -1;
+                    }
+                    if (right_bracket + 1 < start + len && sbuf[right_bracket + 1] != ':') {
+                        if (xsink) {
+                            xsink->raiseException("PARSE-URL-ERROR", "URL '%s' has invalid characters after the "
+                                "IPv6 address", q_mask_url_password(buf).c_str());
+                        }
+                        invalidate();
+                        return -1;
+                    }
+                    if (!q_url_is_ip_literal(sbuf.c_str() + start + 1, right_bracket - start - 1)) {
+                        doInvalidIpLiteralException(xsink);
+                        invalidate();
+                        return -1;
                     }
                 }
                 if (end == std::string::npos) {
@@ -470,6 +529,16 @@ private:
         return *xsink ? nullptr : decoded_str.release();
     }
 
+    // the URL and the host are not given: the text in the brackets can be the start of a password before a raw '#',
+    // '/' or '?', which ends the authority ("http://[u:pw]#x@proxy") (qore#8827)
+    static void doInvalidIpLiteralException(ExceptionSink* xsink) {
+        if (xsink) {
+            xsink->raiseException("PARSE-URL-ERROR", "URL has a host in brackets that is not an IPv6 address; a host "
+                "in brackets must be an IPv6 address, which can be followed by '%%' and a zone (ex: "
+                "\"http://[::1]:8080\", \"http://[fe80::1%%25eth0]\")");
+        }
+    }
+
     static void doInvalidPortException(ExceptionSink* xsink, const char* buf) {
         xsink->raiseException("PARSE-URL-ERROR", "URL '%s' has an invalid port value; it must be between 0 and 65535",
             q_mask_url_password(buf).c_str());
@@ -547,7 +616,7 @@ static bool q_url_legacy_password_span(const std::string& url, size_t& pos, size
     // ':' has a port (1 to 5 digits before a '/' or the end)
     size_t path_start = sbuf.find(':');
     if (path_start != std::string::npos && path_start) {
-        if (!std::regex_search(sbuf.c_str() + path_start + 1, check_port)) {
+        if (!q_url_has_port_text(sbuf.c_str() + path_start + 1)) {
             path_start = sbuf.find('@', path_start + 1);
         } else if (sbuf.find('@', path_start + 1) == std::string::npos) {
             path_start = std::string::npos;

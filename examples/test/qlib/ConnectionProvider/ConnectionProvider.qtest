@@ -69,13 +69,16 @@ public class ConnectionProviderTest inherits QUnit::Test {
             "http://user:12#secret@proxy": "http://user:<masked>@proxy",
             "http://user:pw@host:1#secret@proxy": "http://user:<masked>@proxy",
             "http://user:@#secret@proxy:3128": "http://user:<masked>@proxy:3128",
-            "http://[u:secret]#x@proxy:3128": "http://[u:<masked>@proxy:3128",
             "http://user:pw@host#x@y": "http://user:<masked>@y",
             "http://user:pw@host:8080/p#frag": "http://user:<masked>@host:8080/p#frag",
             "http://user:secret@proxy/p#frag@x": "http://user:<masked>@proxy/p#frag@x",
             "http://host/p#a@b": "http://host/p#a@b",
             "http://host:80/p#a@b": "http://host:80/p#a@b",
         }.pairIterator();
+        # a host in brackets that is not an IPv6 address is refused, and the message has no text of the URL; otherwise
+        # the password would be the host of the connection ("[u:secret]")
+        assertThrows("PARSE-URL-ERROR", "^URL has a host in brackets that is not an IPv6 address;",
+            sub () { new HttpConnection("x", "x", "http://[u:secret]#x@proxy:3128"); });
         # other parts than those of the connection's URL (as of the root directory that FilesystemConnection gives)
         # are rebuilt: the URL as given is not used for them
         SafeUrlPartsConnection spc("http://user:pw@host/d#a:b@c");

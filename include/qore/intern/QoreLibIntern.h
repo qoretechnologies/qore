@@ -3504,6 +3504,12 @@ DLLLOCAL std::string q_mask_url_password(const std::string& url);
 */
 DLLLOCAL bool q_url_legacy_password_differs(const std::string& url);
 
+//! Returns true if the text in the brackets of a URL host is an IPv6 address, optionally followed by a zone
+/** The zone follows the first '%', must not be empty, and is taken verbatim ("fe80::1%eth0", or "fe80::1%25eth0"
+    with the RFC 6874 delimiter) (qore#8827)
+*/
+DLLLOCAL bool q_url_is_ip_literal(const char* p, size_t len);
+
 DLLLOCAL extern QoreString& YamlNullString;
 
 DLLLOCAL extern bool q_disable_gc;

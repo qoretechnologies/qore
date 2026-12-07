@@ -30,7 +30,6 @@
 */
 
 #include <qore/Qore.h>
-// inet_pton(), AF_INET6 and struct in6_addr from the platform's network headers (arpa/inet.h or ws2tcpip.h)
 #include "qore/intern/QoreLibIntern.h"
 #include <qore/HttpClientConnectionManager.h>
 #include <qore/QoreAbstractLoggerInterface.h>
@@ -194,18 +193,11 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
             proxy_host = hostport.substr(1, close - 1);
             // the address must be an IPv6 address; a zone after the first '%' is taken verbatim and kept in the host
             // ("fe80::1%eth0"), as parse_url() and format_url_host() take it, and it must not be empty; the RFC 6874
-            // "%25" delimiter is not decoded, since "%251" is the zone "251" for them (qore#8789) (qore#8674)
-            {
-                size_t pct = proxy_host.find('%');
-                std::string addr = proxy_host.substr(0, pct);
-                // the characters of a zone are not checked: it only reaches getaddrinfo(), which fails cleanly
-                bool ok = pct == std::string::npos || pct + 1 < proxy_host.size();
-                struct in6_addr in6;
-                if (!ok || inet_pton(AF_INET6, addr.c_str(), &in6) != 1) {
-                    xsink->raiseException("HTTPCLIENT-OPTION-ERROR",
-                        "invalid IPv6 address literal in the proxy URL");
-                    return;
-                }
+            // "%25" delimiter is not decoded, since "%251" is the zone "251" for them (qore#8789) (qore#8674);
+            // parse_url() makes the same check (qore#8827)
+            if (!q_url_is_ip_literal(proxy_host.data(), proxy_host.size())) {
+                xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "invalid IPv6 address literal in the proxy URL");
+                return;
             }
             if (close + 1 < hostport.size()) {
                 port_str = hostport.substr(close + 2);

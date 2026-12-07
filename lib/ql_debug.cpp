@@ -29155,6 +29155,10 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             {"http://[fe80::1%]:3128", BadIpv6},
             {"http://[%eth0]", BadIpv6},
             {"http://[::1::2]", BadIpv6},
+            // text in brackets that is not an IPv6 address, which can be the password of a URL with a raw '#' after
+            // it (qore#8827)
+            {"http://[u:secret]#x@proxy:3128", BadIpv6},
+            {"http://[v7.fe80::a+en1]:3128", BadIpv6},
         };
         int i = 0;
         for (auto& tc : bad_cases) {

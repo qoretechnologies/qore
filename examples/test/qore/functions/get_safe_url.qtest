@@ -34,7 +34,9 @@ public class getSafeUrlTest inherits QUnit::Test {
         assertEq("http://user:<masked>@proxy", get_safe_url("http://user:pw@host:1#password@proxy"));
         assertEq("http://host#user:<masked>@proxy", get_safe_url("http://host#user:password@proxy"));
         assertEq("http://user:<masked>@proxy:3128", get_safe_url("http://user:@#password@proxy:3128"));
-        assertEq("http://[u:<masked>@proxy:3128", get_safe_url("http://[u:password]#x@proxy:3128"));
+        # a host in brackets that is not an IPv6 address is refused, with no text of the URL in the message
+        assertThrows("PARSE-URL-ERROR", "^URL has a host in brackets that is not an IPv6 address;",
+            \get_safe_url(), "http://[u:password]#x@proxy:3128");
         assertEq("http://user:<masked>@y", get_safe_url("http://user:pw@host#x@y"));
         # the encoding of the URL is kept
         string url = convert_encoding("http://user:12#pässword@proxy", "ISO-8859-1");

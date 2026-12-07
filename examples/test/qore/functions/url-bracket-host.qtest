@@ -1,0 +1,345 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the platform's inet_pton() checks the IPv6 address in the brackets of a URL host
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ConnectionProvider
+%requires HttpClientIo
+%requires RedisDataProvider
+%requires MemcachedDataProvider
+
+%exec-class UrlBracketHostTest
+
+#! A host in brackets must be an IPv6 address (qore#8827)
+/** A raw '#' ends the authority, so that "http://[u:SECRET]#x@proxy:3128", which release 2.2.1 read as the user "[u",
+    the password "SECRET]#x" and the host "proxy", would have the host "[u:SECRET]": the password would be given to
+    name resolution and in every URL rebuilt from the host (HTTPClient::getSafeURL(), getSafeProxyURL(), the safe URL
+    of a connection, the URLs of the Redis and Memcached clients) and in connection errors.  Such a host is refused
+    with a message that gives no text of the URL.
+*/
+class UrlBracketHostTest inherits QUnit::Test {
+    public {
+        #! the message of the error for a host in brackets that is not an IPv6 address
+        const Msg = "URL has a host in brackets that is not an IPv6 address; a host in brackets must be an IPv6 "
+            "address, which can be followed by '%' and a zone (ex: \"http://[::1]:8080\", "
+            "\"http://[fe80::1%25eth0]\")";
+
+        #! URLs with a password before a raw '#' in brackets, which release 2.2.1 read as the password
+        const SecretUrls = (
+            "http://[u:SECRET]#x@proxy:3128",
+            "http://[u:SECRET]#x@proxy",
+            "http://[u:SECRET]:80#x@proxy",
+            "http://user@[u:SECRET]#x@proxy",
+            "http://[fe80::1:SECRET]#x@proxy",
+            "http://[::1%]#SECRET@proxy",
+            # in a host list
+            "http://a,[u:SECRET]:1#x@proxy",
+        );
+
+        #! URLs with a password in a host of a list that starts with '[', which are refused for their form, and the
+        #! start of the message, which gives the URL with the password masked
+        const SecretFormUrls = {
+            "http://a,[u:SECRET#x@proxy:1": "URL 'http://a,[u:<masked>@proxy:1' has an IPv6 address without a "
+                "closing ']'",
+            "http://a,[::1]SECRET:1#x@proxy": "URL 'http://a,[:<masked>@proxy' has invalid characters after the "
+                "IPv6 address",
+        };
+
+        #! other hosts in brackets that are not IPv6 addresses
+        const BadHosts = (
+            "http://[]",
+            "http://[]/p",
+            "http://[localhost]:80/",
+            "http://[1.2.3.4]",
+            "http://[%eth0]",
+            "http://[fe80::1%]:80",
+            "http://[::1::2]",
+            "http://[12345::1]",
+            "http://[1:2:3:4:5:6:7:8:9]",
+            "http://[v7.fe80::a+en1]/x",
+            "http://[a[b]",
+            # release 2.2.1 read the user "[user]#x" and no password here
+            "http://[user]#x@proxy",
+            "mongodb://h1:1,[]:2/db",
+            "mongodb://h1:1,[h2]:2/db",
+        );
+
+        #! valid IPv6 hosts in brackets and the host that parse_url() gives
+        const GoodHosts = {
+            "http://[::1]": "::1",
+            "http://[::]:80": "::",
+            "http://[2001:db8::1]:8080/p": "2001:db8::1",
+            "http://[1:2:3:4:5:6:7:8]/x": "1:2:3:4:5:6:7:8",
+            "http://[::ffff:192.0.2.1]/x": "::ffff:192.0.2.1",
+            "http://[1:2:3:4:5:6:1.2.3.4]/x": "1:2:3:4:5:6:1.2.3.4",
+            "http://[FE80::A]": "FE80::A",
+            "http://[fe80::1%eth0]:80/x": "fe80::1%eth0",
+            "http://[fe80::1%25eth0]:80/x": "fe80::1%25eth0",
+            "http://u:p@[fe80::1%25en1]": "fe80::1%25en1",
+            "http://[fe80::1%eth0.100_a-b~c]": "fe80::1%eth0.100_a-b~c",
+            "http://[fe80::1%3]:80": "fe80::1%3",
+            # the zone is taken verbatim, as release 2.2.1 took it
+            "http://[fe80::1%eth0:1]": "fe80::1%eth0:1",
+            "http://[fe80::1%25%65th0]": "fe80::1%25%65th0",
+            "http://[fe80::1%eth 0]": "fe80::1%eth 0",
+            "http://[fe80::1%u:x]": "fe80::1%u:x",
+            "http://[::1]#a@b": "::1",
+            "mongodb://h1:1,[::1]:2/db": "h1:1,[::1]",
+            "mongodb://h1:1,[fe80::1%eth0]:2/db": "h1:1,[fe80::1%eth0]",
+            # a zone with a ',', also in a host list, where a host in brackets ends at its ']'
+            "http://[fe80::1%a,b]:80": "fe80::1%a,b",
+            "mongodb://h1:1,[fe80::1%a,b]:2/db": "h1:1,[fe80::1%a,b]",
+            "mongodb://h1:1,[fe80::1%a,b],[::1]:2/db": "h1:1,[fe80::1%a,b],[::1]",
+        };
+    }
+
+    constructor() : QUnit::Test("URL host in brackets", "1.0", \ARGV) {
+        addTestCase("parse_url()", \parseUrlTest());
+        addTestCase("get_safe_url() and get_masked_url()", \safeUrlTest());
+        addTestCase("HTTPClient getSafeURL()", \httpClientTest());
+        addTestCase("HTTPClient getSafeProxyURL()", \httpClientProxyTest());
+        addTestCase("HTTPClient setURL() and setProxyURL()", \httpClientSetTest());
+        addTestCase("HTTPClient connect error", \connectionTest());
+        addTestCase("HttpConnection safe_url and ping()", \httpConnectionTest());
+        addTestCase("FtpClient", \otherClientTest());
+        addTestCase("RedisClient getSafeURL()", \redisClientTest());
+        addTestCase("MemcachedClient getSafeURL()", \memcachedClientTest());
+        addTestCase("host lists", \hostListTest());
+        addTestCase("proxy URL of the HTTP client connection manager", \connectionManagerProxyTest());
+        set_return_value(main());
+    }
+
+    parseUrlTest() {
+        foreach string url in (SecretUrls + BadHosts) {
+            *hash<UrlInfo> h;
+            hash<ExceptionInfo> ex = getError(sub () { h = parse_url(url); });
+            # the host does not have the password
+            assertEq(-1, (h.host ?? "").find("SECRET"), "host: " + url);
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(Msg, ex.desc, url);
+            ex = getError(sub () { parse_url(url, QURL_KEEP_BRACKETS); });
+            assertEq(Msg, ex.desc, url);
+            ex = getError(sub () { parse_url(url, QURL_DECODE); });
+            assertEq(Msg, ex.desc, url);
+            assertNothing(parseURL(url), url);
+            assertNothing(parseURL(url, True), url);
+        }
+        foreach hash<auto> i in (GoodHosts.pairIterator()) {
+            assertEq(i.value, parse_url(i.key).host, i.key);
+            # the brackets are kept with QURL_KEEP_BRACKETS for the first host
+            string kept = parse_url(i.key, QURL_KEEP_BRACKETS).host;
+            assertEq(i.key =~ /^[a-z]+:\/\/([^@\/]*@)?\[/ ? "[" + i.value + "]" : i.value, kept, i.key);
+        }
+        # the RFC 6874 delimiter is decoded with QURL_DECODE
+        assertEq("fe80::1%eth0", parse_url("http://[fe80::1%25eth0]:80/x", QURL_DECODE).host);
+    }
+
+    safeUrlTest() {
+        foreach string url in (SecretUrls) {
+            *string safe;
+            hash<ExceptionInfo> ex = getError(sub () { safe = get_safe_url(url); });
+            assertEq(-1, (safe ?? "").find("SECRET"), url);
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(Msg, ex.desc, url);
+            string masked = get_masked_url(url);
+            assertEq(-1, masked.find("SECRET"), url);
+            assertNeq(url, masked, url);
+        }
+        assertEq("http://[u:<masked>@proxy:3128", get_masked_url("http://[u:SECRET]#x@proxy:3128"));
+        # a valid host in brackets
+        assertEq("http://u:<masked>@[fe80::1%25eth0]:80/x", get_safe_url("http://u:pw@[fe80::1%25eth0]:80/x"));
+        assertEq("http://[::1]:80/p#a@b", get_safe_url("http://[::1]:80/p#a@b"));
+    }
+
+    httpClientTest() {
+        foreach string url in (SecretUrls) {
+            # the URL of the client: the URL rebuilt from the host does not give the password
+            HTTPClient hc;
+            hash<ExceptionInfo> ex = getError(sub () { hc = new HTTPClient({"url": url}); });
+            if (hc) {
+                assertEq(-1, hc.getSafeURL().find("SECRET"), "getSafeURL(): " + url);
+            }
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, url);
+            assertEq(-1, ex.desc.find("SECRET"), url);
+        }
+    }
+
+    httpClientProxyTest() {
+        foreach string url in (SecretUrls) {
+            # the proxy URL of the client
+            HTTPClient phc;
+            hash<ExceptionInfo> ex = getError(sub () {
+                phc = new HTTPClient({"url": "http://localhost:1", "proxy": url});
+            });
+            if (phc) {
+                assertEq(-1, phc.getSafeProxyURL().find("SECRET"), "getSafeProxyURL(): " + url);
+            }
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, url);
+            assertEq(-1, ex.desc.find("SECRET"), url);
+        }
+    }
+
+    httpClientSetTest() {
+        foreach string url in (SecretUrls) {
+            # setURL() and setProxyURL() refuse the URL and keep the URLs that were set
+            HTTPClient hc({"url": "http://user:pw@host:8080/p", "proxy": "http://proxy:3128"});
+            hash<ExceptionInfo> ex = getError(sub () { hc.setURL(url); });
+            assertEq(-1, hc.getSafeURL().find("SECRET"), "setURL(): " + url);
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, url);
+            assertEq(-1, ex.desc.find("SECRET"), url);
+            ex = getError(sub () { hc.setProxyURL(url); });
+            assertEq(-1, hc.getSafeProxyURL().find("SECRET"), "setProxyURL(): " + url);
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, url);
+            assertEq(-1, ex.desc.find("SECRET"), url);
+            assertEq("http://user:<masked>@host:8080/p", hc.getSafeURL(), url);
+            assertEq("http://user:pw@host:8080/p", hc.getURL(), url);
+            assertEq("http://proxy:3128", hc.getSafeProxyURL(), url);
+        }
+        # a valid host in brackets
+        HTTPClient hc({"url": "http://[fe80::1%25eth0]:8080/p", "proxy": "http://[::1]:3128"});
+        assertEq("http://[fe80::1%25eth0]:8080/p", hc.getSafeURL());
+        assertEq("http://[::1]:3128", hc.getSafeProxyURL());
+    }
+
+    connectionTest() {
+        foreach string url in (SecretUrls) {
+            # the host is not given to name resolution, nor in a connection error
+            hash<ExceptionInfo> ex = getError(sub () {
+                HTTPClient hc({"url": url, "connect_timeout": 1ms});
+                hc.connect();
+            });
+            assertEq(-1, ex.desc.find("SECRET"), "connect(): " + url);
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, url);
+        }
+    }
+
+    httpConnectionTest() {
+        foreach string url in (SecretUrls) {
+            HttpConnection conn;
+            hash<ExceptionInfo> ex = getError(sub () { conn = new HttpConnection("x", "x", url); });
+            if (conn) {
+                assertEq(-1, conn.safe_url.find("SECRET"), "safe_url: " + url);
+                hash<PingInfo> info = conn.ping();
+                assertEq(-1, (info.info ?? "").find("SECRET"), "ping(): " + url);
+            }
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(Msg, ex.desc, url);
+        }
+    }
+
+    otherClientTest() {
+        foreach string url in (SecretUrls) {
+            string ftp_url = regex_subst(url, "^http://", "ftp://");
+            FtpClient fc;
+            hash<ExceptionInfo> ex = getError(sub () {
+                fc = new FtpClient(ftp_url);
+                fc.connect();
+            });
+            if (fc) {
+                assertEq(-1, (fc.getHostName() ?? "").find("SECRET"), "FtpClient host: " + url);
+            }
+            assertEq(-1, ex.desc.find("SECRET"), "FtpClient error: " + url);
+            assertEq("FTP-URL-ERROR", ex.err, url);
+        }
+    }
+
+    redisClientTest() {
+        foreach string url in (SecretUrls) {
+            string redis_url = regex_subst(url, "^http://", "redis://");
+            RedisClient rc;
+            hash<ExceptionInfo> ex = getError(sub () { rc = new RedisClient(redis_url, False); });
+            if (rc) {
+                assertEq(-1, rc.getSafeURL().find("SECRET"), "RedisClient: " + url);
+            }
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(Msg, ex.desc, url);
+        }
+    }
+
+    memcachedClientTest() {
+        foreach string url in (SecretUrls) {
+            string memcached_url = regex_subst(url, "^http://", "memcached://");
+            MemcachedClient mc;
+            hash<ExceptionInfo> ex = getError(sub () { mc = new MemcachedClient({"url": memcached_url}); });
+            if (mc) {
+                assertEq(-1, mc.getSafeURL().find("SECRET"), "MemcachedClient: " + url);
+            }
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(Msg, ex.desc, url);
+        }
+    }
+
+    #! a host of a list that starts with '[' must be an IPv6 address in brackets, which only a ':' can follow
+    hostListTest() {
+        foreach hash<auto> i in (SecretFormUrls.pairIterator()) {
+            string url = i.key;
+            *hash<UrlInfo> h;
+            hash<ExceptionInfo> ex = getError(sub () { h = parse_url(url); });
+            assertEq(-1, (h.host ?? "").find("SECRET"), "host: " + url);
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(i.value, ex.desc, url);
+            *string safe;
+            ex = getError(sub () { safe = get_safe_url(url); });
+            assertEq(-1, (safe ?? "").find("SECRET"), url);
+            assertEq(i.value, ex.desc, url);
+
+            HTTPClient hc;
+            ex = getError(sub () { hc = new HTTPClient({"url": url}); });
+            assertEq(-1, (hc ? hc.getSafeURL() : "").find("SECRET"), "getSafeURL(): " + url);
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, url);
+            assertEq(-1, ex.desc.find("SECRET"), url);
+            ex = getError(sub () { hc = new HTTPClient({"url": "http://localhost:1", "proxy": url}); });
+            assertEq(-1, (hc ? hc.getSafeProxyURL() ?? "" : "").find("SECRET"), "getSafeProxyURL(): " + url);
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, url);
+            assertEq(-1, ex.desc.find("SECRET"), url);
+
+            ex = getError(sub () { new HttpConnection("x", "x", url); });
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(i.value, ex.desc, url);
+            ex = getError(sub () { new RedisClient(regex_subst(url, "^http://", "redis://"), False); });
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(-1, ex.desc.find("SECRET"), url);
+            ex = getError(sub () { new MemcachedClient({"url": regex_subst(url, "^http://", "memcached://")}); });
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(-1, ex.desc.find("SECRET"), url);
+        }
+        # a valid list
+        assertEq(<UrlInfo>{"protocol": "mongodb", "host": "h1:1,[::1]", "port": 2, "path": "/db"},
+            parse_url("mongodb://h1:1,[::1]:2/db"));
+    }
+
+    #! the HttpClientIo connection manager refuses such a proxy URL, as parse_url() does (the C++ proxy URL parser of
+    #! the HTTP client connection manager, which makes the same check, is tested by the unit tests of
+    #! lib/ql_debug.cpp, ut_manager_proxy_url_parse())
+    connectionManagerProxyTest() {
+        foreach string url in ("http://[u:SECRET]#x@proxy:3128", "http://[u:SECRET]:3128",
+                "http://[v7.fe80::a+en1]:3128", "http://[fe80::1%]:3128") {
+            hash<ExceptionInfo> ex = getError(sub () {
+                new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"proxy_url": url});
+            });
+            assertEq("HTTPCLIENT-OPTION-ERROR", ex.err, url);
+            assertEq("the proxy URL cannot be parsed", ex.desc, url);
+        }
+        foreach string url in ("http://[fe80::1%eth0]:3128", "http://[fe80::1%25eth0]:3128",
+                "http://[fe80::1%eth0.100_a-b~c]", "http://[fe80::1%3]", "http://[fe80::1%u:x]:3128",
+                "http://[fe80::1%25u%3Ax]:3128") {
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"proxy_url": url});
+            assertEq(0, mgr.getStats().total_connections, url);
+        }
+    }
+
+    #! Returns the exception of a call, or an exception with the code "NO-ERROR" if it raises none
+    private static hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        return <ExceptionInfo>{"err": "NO-ERROR", "desc": ""};
+    }
+}

@@ -1729,7 +1729,11 @@ hash<UrlInfo> h = parse_url(url_string, True);
     text before it the user information; the host ends at a \c "?" also when a \c "/" follows in the query; an IPv6
     address must be enclosed in brackets, and a host and port with more than one \c ":" raises \c PARSE-URL-ERROR
     (ex: <tt>http://::1:8080</tt>; also the host \c "::", which was accepted); previously the text after the last
-    \c ":" was taken as the port
+    \c ":" was taken as the port; a host in brackets must be an IPv6 address, which can be followed by \c "%" and a
+    zone, taken verbatim (ex: <tt>http://[fe80::1%25eth0]</tt> has the host \c "fe80::1%25eth0"), and any other
+    host in brackets, also an \c IPvFuture address, which no connection can use, raises \c PARSE-URL-ERROR with a
+    message that gives no text of the URL (ex: <tt>http://[u:pw]\#x\@proxy</tt>, where the text in the brackets can
+    be a password); previously any text in brackets was taken as the host
 */
 hash<UrlInfo> parse_url(string url, bool keep_brackets) [flags=NAMED_ARGS] {
     QoreURL qurl(url, keep_brackets, xsink);
@@ -1789,7 +1793,11 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     text before it the user information; the host ends at a \c "?" also when a \c "/" follows in the query; an IPv6
     address must be enclosed in brackets, and a host and port with more than one \c ":" raises \c PARSE-URL-ERROR
     (ex: <tt>http://::1:8080</tt>; also the host \c "::", which was accepted); previously the text after the last
-    \c ":" was taken as the port
+    \c ":" was taken as the port; a host in brackets must be an IPv6 address, which can be followed by \c "%" and a
+    zone, taken verbatim (ex: <tt>http://[fe80::1%25eth0]</tt> has the host \c "fe80::1%25eth0"), and any other
+    host in brackets, also an \c IPvFuture address, which no connection can use, raises \c PARSE-URL-ERROR with a
+    message that gives no text of the URL (ex: <tt>http://[u:pw]\#x\@proxy</tt>, where the text in the brackets can
+    be a password); previously any text in brackets was taken as the host
 */
 hash<UrlInfo> parse_url(string url, *int options) [flags=NAMED_ARGS] {
     QoreURL qurl(xsink, url, options);
@@ -2140,7 +2148,14 @@ string get_http_accept_charset(*string accept_charset) [flags=RET_VALUE_ONLY,NAM
     @note A raw \c '#' ends the host of a URL, so that \c "http://user:12#pw@host" has the host \c "user", the port
     \c 12 and no password, but %Qore 2 read the password \c "12#pw" in it: when %Qore 2 read a password in a URL that
     the parser does not find there (see @ref get_masked_url()), the URL is returned as @ref get_masked_url() returns
-    it, as given with the passwords masked (\c "http://user:<masked>@host"), and not rebuilt from its parts
+    it, as given with the passwords masked (\c "http://user:<masked>@host"), and not rebuilt from its parts, so that
+    the scheme keeps its case and a port 0 is kept, where %Qore 2 gave the URL rebuilt from the parts that it read
+    (with the scheme in lower case and without a port 0); a URL rebuilt from such parts would give no password, but
+    its host and port are not the ones that the URL has now; a host in brackets must be an IPv6 address (see
+    @ref parse_url()), but where the user name that %Qore 2 read ends with \c "[" and the start of an IPv6 address
+    and the password continues it as an IPv6 address with an optional zone (\c "http://[fe80::1:cafe]\#x\@proxy"),
+    the host is that address, which a URL rebuilt from the parts of the URL gives; a \c "#" in a password must be
+    given as \c "%23"
 
     @see get_masked_url() for a function that never throws, for messages and logs
 
