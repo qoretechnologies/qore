@@ -1,0 +1,31 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module whose ONLY user-public exports in builtin namespaces Qore and ExpProbe are global variables:
+# exercises hasUserExports() returning true via the var_list.vmap isUserPublic() loop while skipping
+# builtin globals (Qore::ARGV/QORE_ARGV/ENV) and private user globals (qore#8708)
+
+%modern
+%requires exportprobe
+
+module BnsVarOnly {
+    version = "1.0";
+    desc = "exports only public global variables in builtin namespaces";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        Qore::onlyQgv = 91;
+        ExpProbe::onlyBgv = 92;
+    };
+}
+
+public namespace Qore {
+    public our int onlyQgv;
+    our int hiddenOnlyQgv;
+}
+
+public namespace ExpProbe {
+    public our int onlyBgv;
+    our int hiddenOnlyBgv;
+}

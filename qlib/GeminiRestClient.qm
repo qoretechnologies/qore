@@ -113,6 +113,10 @@ stream.close();
     no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
     and \c SSL_CERT_DIR environment variables.
 
+    @ref GeminiRestClient::GeminiLlmProvider "GeminiLlmProvider" gives its client the TLS options of
+    @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options", which include client
+    certificates and a pinned certificate.
+
     @section GeminiRestClientRelnotes Release Notes
 
     @subsection GeminiRestClientv1_0 GeminiRestClient v1.0
@@ -580,6 +584,11 @@ public class GeminiLlmProvider inherits GeminiBodyShape::AbstractGeminiModelProv
         return "gemini";
     }
 
+    #! Returns @ref True: the provider gives @ref QoreLlmUtils::LlmBackendConfig::tls_options to its REST client
+    bool supportsTlsOptions() {
+        return True;
+    }
+
     string getProviderLabel() {
         return "Gemini";
     }
@@ -606,6 +615,9 @@ public class GeminiLlmProvider inherits GeminiBodyShape::AbstractGeminiModelProv
         if (getConfig().protocol.val()) {
             opts.protocol = getConfig().protocol;
         }
+        # the TLS options of LlmBackendConfig::tls_options; the server's TLS certificate and host name are verified
+        # unless they opt out
+        opts += getClientTlsOptions();
         return new GeminiRestClientIo(opts);
     }
 

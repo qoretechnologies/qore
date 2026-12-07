@@ -312,6 +312,20 @@ public:
         @return callback return value (0 = reject, non-zero = accept), or -1 on error
     */
     DLLLOCAL int dbgInvokeVerifyCallback(int preverify_ok, bool& has_callback, int& out_error, ExceptionSink* xsink);
+
+    //! Debug-only: verifies the certificate chain that the peer gave in the handshake again (qore#8721)
+    /** The chain is verified with the verification parameters that the session has now (the host name or IP address
+        that the certificate must be valid for, and the trusted CA certificates), as OpenSSL verifies it in a
+        handshake, but without the verify callback, so that the result is the verification itself whatever the
+        verification mode; this shows what a re-application of the verification settings
+        (reapplyVerifyMode()) set on an established session
+
+        @param out_error set to the X509 verification result (X509_V_OK if the chain is valid)
+        @param xsink exception sink for allocation/initialization errors
+        @return 1 if the chain is valid, 0 if not, -1 if the peer gave no certificate or on error (with an exception
+        raised in \a xsink)
+    */
+    DLLLOCAL int dbgReverifyPeer(int& out_error, ExceptionSink* xsink);
 #endif
 
     DLLLOCAL bool captureRemoteCert() const;

@@ -179,7 +179,9 @@ printf("%Y\n", ans.body);
       certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment variables; a server with a
       certificate of a private CA is reached with a client created with the trust options
     - token exchanges (GCP service-account and user credentials, Microsoft Entra client credentials, AWS STS
-      \c AssumeRole) take only the trust options of the client and are always verified
+      \c AssumeRole) carry credentials and have no opt-out: they take the options of
+      @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()", the trust options of the client
+      and a setting that turns verification on, never the pin, the client certificate or an opt-out
     - a client that uses a caller's shared
       @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager", or a client object supplied by
       the caller (ex: a \c restclient option), keeps its own TLS settings; a
@@ -237,7 +239,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     - the clients and connections take the \c ssl_pinned_cert option, which pins the certificate of the server, and
       @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" and
       @ref RestClient::rest_tls_options_for_other_server() "rest_tls_options_for_other_server()" give the TLS options
-      of a client to a client for another server without the pin (see @ref restclient_service_tls;
+      of a client to a client for another server without the pin, and
+      @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" those of a credential exchange
+      (see @ref restclient_service_tls;
       <a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>)
     - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
       path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
@@ -1220,6 +1224,52 @@ public hash<auto> sub rest_tls_options_for_other_server(*hash<auto> opts) {
         rv.ssl_verify_cert = True;
     }
     return rv;
+}
+
+#! Returns the TLS options that a client gives to the client of a credential exchange with another server
+/** A credential exchange (an OAuth2 token request of a cloud credential, such as a GCP service account or Microsoft
+    Entra client credentials, or the AWS STS \c AssumeRole request) sends credentials to a token endpoint, which is
+    another server than the client's: it has no opt-out, and it is given the options of
+    @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" for a URL of another origin of a pinned
+    client, whether or not the client is pinned:
+    - the client's trust options (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions")
+    - \c ssl_verify_cert @ref True "True" if the client has a setting that turns verification on (a
+      \c ssl_verify_mode other than \c SSL_VERIFY_NONE, or \c ssl_verify_cert @ref True "True"); without one, the
+      exchange follows the process-wide TLS verification mode (see set_global_tls_verify_mode())
+    - never the pinned certificate, the client certificate and key, or a setting that turns verification off, which
+      are those of the client's own server
+
+    Unlike @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()", a token endpoint of the client's
+    own origin does not get the pin either: the credential exchanges (of the \c GcpAuth and \c AzureAuth modules,
+    and the STS request of \c AwsRestClient) take no pin, and their endpoint is verified instead, so that the
+    exchange fails closed.
+
+    @par Example:
+    @code{.py}
+*hash<auto> opts = rest_credential_tls_options({"ssl_pinned_cert": pem, "ssl_verify_cert": False,
+    "ssl_ca_file": "/etc/pki/ca.pem", "ssl_cert_path": "/etc/pki/client.pem"});
+# opts == {"ssl_ca_file": "/etc/pki/ca.pem"}
+    @endcode
+
+    @param opts the TLS options of the client, if any
+
+    @return the TLS options for the client of the credential exchange, if any
+
+    @since RestClient 2.7 (qore#8724)
+*/
+public *hash<auto> sub rest_credential_tls_options(*hash<auto> opts) {
+    # the result has values of different types (a trust store, strings and a bool)
+    hash<auto!> rv = {};
+    foreach string opt in (ServiceTlsTrustOptions) {
+        if (exists opts{opt}) {
+            rv{opt} = opts{opt};
+        }
+    }
+    if (opts.ssl_verify_cert === True
+            || (exists opts.ssl_verify_mode && opts.ssl_verify_mode.toInt() != SSL_VERIFY_NONE)) {
+        rv.ssl_verify_cert = True;
+    }
+    return rv ?* NOTHING;
 }
 
 #! Hash to use for generating authorization code requests

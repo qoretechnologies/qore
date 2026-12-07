@@ -641,7 +641,7 @@ hash<auto> TypedHash::doCast(hash<auto> h) {
     QoreReflectionCaller caller;
     // hold the Program without entering it: the check below reads the typed hash's namespaces, which another thread
     // could free by deleting the Program, and decides as the calling code, in its context (qore#8836)
-    QoreExternalProgramHold hold(xsink, thd->pgm);
+    ReflectionProgramHold hold(xsink, thd->pgm);
     if (*xsink) {
         return QoreValue();
     }
@@ -687,7 +687,7 @@ hash<auto> TypedHash::doCastWithOverrides(hash<auto> h, hash<auto> overrides) {
     QoreReflectionCaller caller;
     // hold the Program without entering it: the check below reads the typed hash's namespaces, which another thread
     // could free by deleting the Program, and decides as the calling code, in its context (qore#8836)
-    QoreExternalProgramHold hold(xsink, thd->pgm);
+    ReflectionProgramHold hold(xsink, thd->pgm);
     if (*xsink) {
         return QoreValue();
     }
@@ -731,7 +731,7 @@ hash<auto> TypedHash::doCastValues(hash<auto> values) {
     QoreReflectionCaller caller;
     // hold the Program without entering it: the check below reads the typed hash's namespaces, which another thread
     // could free by deleting the Program, and decides as the calling code, in its context (qore#8836)
-    QoreExternalProgramHold hold(xsink, thd->pgm);
+    ReflectionProgramHold hold(xsink, thd->pgm);
     if (*xsink) {
         return QoreValue();
     }
@@ -804,7 +804,7 @@ hash<auto> TypedHash::doCastValuesWithOverrides(hash<auto> values, hash<auto> ov
     QoreReflectionCaller caller;
     // hold the Program without entering it: the check below reads the typed hash's namespaces, which another thread
     // could free by deleting the Program, and decides as the calling code, in its context (qore#8836)
-    QoreExternalProgramHold hold(xsink, thd->pgm);
+    ReflectionProgramHold hold(xsink, thd->pgm);
     if (*xsink) {
         return QoreValue();
     }

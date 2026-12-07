@@ -399,6 +399,13 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
     - the \c ssl_pinned_cert option of HTTP and REST locations pins the certificate of the server, and a handler
       bound to an @ref Qore::HTTPClient "HTTPClient" keeps the client's pinned certificate
       (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>)
+    - a location option of type \c bool given as a string that is not a boolean value (see
+      @ref Util::parse_boolean_strict() "parse_boolean_strict()"), including an empty or whitespace-only string,
+      raises \c LOCATION-ERROR instead of being taken as @ref False "False", which, for \c ssl_verify_cert, turned
+      TLS verification off (<a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>); one
+      given a value that is neither a \c bool, an \c int nor a string (such as a list, a hash, a float, a binary or a
+      date or @ref NULL) raises \c LOCATION-ERROR too, and neither error gives the value
+      (<a href="https://github.com/qoretechnologies/qore/issues/8897">issue 8897</a>)
     - the \c ssl_verify_cert option of \c ftps:// locations; HTTP, REST and FTP locations that do not set it follow
       the process-wide TLS verification mode (see set_global_tls_verify_mode(),
       <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)

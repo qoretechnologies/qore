@@ -183,7 +183,7 @@ bool AstParser::evaluateCondition(const std::string& expr,
         }
     };
     auto isIdentStart = [&]() {
-        return pos < len && (std::isalpha(static_cast<unsigned char>(expr[pos])) || expr[pos] == '_');
+        return pos < len && (qore_isalpha(expr[pos]) || expr[pos] == '_');
     };
 
     // an expression: the whole condition or a parenthesized expression
@@ -245,7 +245,7 @@ bool AstParser::evaluateCondition(const std::string& expr,
         } else if (isIdentStart()) {
             // Identifier (treat as defined check)
             size_t nameStart = pos;
-            while (pos < len && (std::isalnum(static_cast<unsigned char>(expr[pos])) || expr[pos] == '_')) {
+            while (pos < len && (qore_isalnum(expr[pos]) || expr[pos] == '_')) {
                 ++pos;
             }
             value = isDefinedFn(expr.substr(nameStart, pos - nameStart));

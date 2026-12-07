@@ -96,6 +96,10 @@ module CohereRestClient {
     no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
     and \c SSL_CERT_DIR environment variables.
 
+    @ref CohereRestClient::CohereLlmProvider "CohereLlmProvider" gives its client the TLS options of
+    @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options", which include client
+    certificates and a pinned certificate.
+
     @section CohereRestClientRelnotes Release Notes
 
     @subsection CohereRestClientv1_0 CohereRestClient v1.0
@@ -418,6 +422,11 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         return "cohere";
     }
 
+    #! Returns @ref True: the provider gives @ref QoreLlmUtils::LlmBackendConfig::tls_options to its REST client
+    bool supportsTlsOptions() {
+        return True;
+    }
+
     hash<QoreLlmUtils::LlmCompletionResult> complete(string system_prompt,
             string user_prompt, *hash<auto> output_schema,
             *hash<QoreLlmUtils::LlmRequestOptions> opts) {
@@ -625,12 +634,20 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             rest_mutex.lock();
             on_exit rest_mutex.unlock();
             if (!rest_client) {
-                hash<auto> opts = {
+                # the options have values of different types (the TLS options), so the hash must not take the narrow
+                # type of its initial value
+                hash<auto!> opts = {
                     "apikey": config_h.api_key,
                 };
                 if (config_h.url.val()) {
                     opts.url = config_h.url;
                 }
+                if (config_h.protocol.val()) {
+                    opts.protocol = config_h.protocol;
+                }
+                # the TLS options of LlmBackendConfig::tls_options; the server's TLS certificate and host name are
+                # verified unless they opt out
+                opts += getClientTlsOptions();
                 rest_client = new CohereRestClient::CohereRestClientIo(opts);
             }
         }

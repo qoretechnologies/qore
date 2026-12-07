@@ -573,6 +573,17 @@ private:
       IconvHelper::reportIllegalSequence(offset, curSrcEncoding, dstEncoding, xsink);
    }
 
+   //! returns the encoding that a block of the input converted is checked in
+   /** The explicit encoding of the byte order of the input: a block of the input is not the start of a text, as any
+       byte order mark at the start of the input has been removed (see removeBom()), so a U+FEFF or U+FFFE at the start
+       of a block is a character; checked in a generic Unicode encoding (ex: \c "UTF-16"), it would be taken for a
+       byte order mark (qore#8779).  The encoding of a byte order mark found at the start is explicit already; no
+       lookup is made (see qore_encoding_private::getFragmentEncoding())
+   */
+   DLLLOCAL const QoreEncoding* getCheckSrcEncoding() const {
+      return qore_encoding_private::get(*curSrcEncoding)->getFragmentEncoding(curSrcEncoding);
+   }
+
    //! checks the input converted for a character that the target encoding cannot hold
    /** @param start the position in inBuf of the first byte converted
        @param used the number of bytes in inBuf from \a start that have been converted
@@ -586,14 +597,14 @@ private:
       size_t offset;
       if (rc != static_cast<size_t>(-1) && rc > 0) {
          // a character was replaced and counted (musl); its position is not given
-         offset = qore_string_private::find_unconvertible_char(p, used, curSrcEncoding, dstEncoding, 0);
+         offset = qore_string_private::find_unconvertible_char(p, used, getCheckSrcEncoding(), dstEncoding, 0);
       } else if (!IconvHelper::rejectsUnrepresentable()
-            && qore_string_private::conversion_needs_roundtrip_check(curSrcEncoding, dstEncoding, p, used)) {
+            && qore_string_private::conversion_needs_roundtrip_check(getCheckSrcEncoding(), dstEncoding, p, used)) {
          // a character can have been replaced without being reported (Apple's libiconv): the input converted is
          // converted on its own and back
          QoreString check(dstEncoding);
          offset = 0;
-         if (!qore_string_private::convert_encoding_intern(p, used, curSrcEncoding, check, dstEncoding, nullptr,
+         if (!qore_string_private::convert_encoding_intern(p, used, getCheckSrcEncoding(), check, dstEncoding, nullptr,
                true, true, &offset)) {
             return 0;
          }

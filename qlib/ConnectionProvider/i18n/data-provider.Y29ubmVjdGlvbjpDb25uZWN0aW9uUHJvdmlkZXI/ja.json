@@ -356,8 +356,8 @@
           "message": "サーバー用に固定された証明書"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.desc": {
-          "source": "if `True` then the server's certificate will only be accepted if it's verified",
-          "message": "`True` が指定されている場合、サーバーの証明書は検証済みである場合にのみ受け入れられます"
+          "source": "If `True`, the certificate chain and the host name of the server are verified; if `False`, the server is not verified; if not set, the process-wide TLS verification mode applies, which verifies the server by default",
+          "message": "`True` の場合、サーバーの証明書チェーンとホスト名が検証されます。`False` の場合、サーバーは検証されません。設定されていない場合は、プロセス全体の TLS 検証モードが適用され、既定ではサーバーが検証されます"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.display_name": {
           "source": "SSL verify certificate",

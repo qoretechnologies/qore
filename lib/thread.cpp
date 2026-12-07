@@ -14283,12 +14283,40 @@ static void qore_walk_call_chain(ThreadData* td, QoreChainWalk& w) {
                 if (w.reason != QAR_OK) {
                     return;
                 }
-            } else if (qore_program_id_t id = cls->released_spgm_id.load()) {
-                // a released (or deleted) source Program: its sandboxed state is recorded
-                // (qore_calling_class_is_restricted() has tested it), but not its parse options, and it can no longer
-                // be judged as a frame; the mask that the Program has now by its ID counts, which is 0 for a Program
-                // that is gone, so this fails closed
-                w.mask &= qore_program_private::getAttestationMaskById(id);
+            } else {
+                // the state that getReferencedSourceProgram() decided on, read under the same lock
+                QoreProgram* deleting;
+                qore_program_id_t id;
+                {
+                    std::lock_guard<std::mutex> al(cls->dataLock());
+                    deleting = cls->spgm.load();
+                    id = cls->released_spgm_id.load();
+                }
+                if (deleting) {
+                    // a source Program that is being deleted (no reference can be taken while it is still set)
+                    if (qore_program_torn_down_by_current_thread(deleting)) {
+                        // by this thread, which runs the code of its classes in the teardown (the destructors of its
+                        // global objects, getSourceProgramForCallSlow()) and keeps it allocated until the teardown
+                        // returns: judged as a frame, as the current Program of that code is
+                        w.frame(deleting);
+                        if (w.reason != QAR_OK) {
+                            return;
+                        }
+                    } else {
+                        // by another thread (only addresses are compared above, it is not dereferenced): fails closed,
+                        // as qore_class_private::isRestrictedCode() does for a source Program that is set but cannot be
+                        // referenced and is not the current one; unlike isRestrictedCode(), the walk also refuses when
+                        // it is this thread's current Program (a thread of the Program while another thread deletes
+                        // it; that Program was judged as a frame above): more than needed in that case, never less
+                        w.mask = 0;
+                    }
+                } else if (id) {
+                    // a released (or deleted) source Program: its sandboxed state is recorded
+                    // (qore_calling_class_is_restricted() has tested it), but not its parse options, and it can no
+                    // longer be judged as a frame; the mask that the Program has now by its ID counts, which is 0 for
+                    // a Program that is gone, so this fails closed
+                    w.mask &= qore_program_private::getAttestationMaskById(id);
+                }
             }
         }
     }

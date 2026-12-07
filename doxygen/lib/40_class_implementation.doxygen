@@ -108,6 +108,24 @@
     QC_MUTEX->setDestructor((q_destructor_t)MUTEX_destructor);
     @endcode
 
+    The destructors of an object run from its class to its base classes, and the private data of a class without a
+    destructor is released when its turn comes: the destructors of its base classes, which run after it, cannot call
+    the methods of the class that need its private data (the call raises an \c OBJECT-ALREADY-DELETED exception).
+    A class whose methods must stay callable from the destructors of its base classes (for example a class that
+    overrides a method that the destructor of a base class calls) and that has no destructor of its own is made with
+    QoreClass::setReleasePrivateDataAfterDestructors() (since %Qore 3.0, feature macro
+    \c _QORE_HAS_RELEASE_PRIVATE_DATA_AFTER_DESTRUCTORS): its private data stays with the object until all the
+    destructors of the object have run, and is released then, also when a destructor raises an exception:
+
+    @code{.cpp}
+    QoreClass* cls = new QoreClass("Child", "::Qore::Child");
+    cls->addBaseClass(base);
+    #ifdef _QORE_HAS_RELEASE_PRIVATE_DATA_AFTER_DESTRUCTORS
+    // the destructor of the base class calls methods of this class
+    cls->setReleasePrivateDataAfterDestructors();
+    #endif
+    @endcode
+
     @subsection regular_class_methods Regular Class Methods
 
     Regular, or non-special class methods (the constructor, destructor, and copy method are special methods that have special functions to add them to a QoreClass object, all other methods are regular methods) are defined in a similar manner.  In the function signature for these methods, a pointer to the QoreObject is passed, along with the private data and an ExceptionSink pointer in case the method needs to raise a Qore-language exception.
