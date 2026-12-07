@@ -19,6 +19,12 @@
     at n = 4000 it took 900M instructions, and at the size used here it takes hours.  With the writes of a block found
     in one backward scan, and the result of each value remembered, the program here runs in a few seconds in every
     execution mode; the old code exceeds the runner's time limit.  The program's output is checked in each mode.
+
+    QoreIRFunction::releasePlainLocalReadsBeforeWrites() (qore#5712) scanned the rest of the statement for a write of
+    the local for each read as well, which made lowering the function take minutes in CI (qore#8812).  In a debug build,
+    the pass counts the instructions it visits (dbg_ir_release_reads_steps()), and the count for twice the reads must
+    be at most 2.5 times the count for the reads: a linear pass doubles it, a quadratic one quadruples it, whatever the
+    load of the machine.
 */
 class ObservableTempArgsScalingTest inherits QUnit::Test {
     public {
@@ -27,6 +33,8 @@ class ObservableTempArgsScalingTest inherits QUnit::Test {
         const Reads = 200000;
         #! the reads for qcc, whose compilation of the function grows faster than linearly in it
         const QccReads = 500;
+        #! the reads of the smaller program whose steps of the release pass are counted (qore#8812)
+        const StepReads = 10000;
     }
 
     private {
@@ -36,6 +44,7 @@ class ObservableTempArgsScalingTest inherits QUnit::Test {
 
     constructor() : Test("observable temporary call arguments scaling", "1.0", \ARGV) {
         addTestCase("a call reading a local many times lowers in linear time", \scaling());
+        addTestCase("the release of local reads before writes is linear", \releaseReadsLinear());
         set_return_value(main());
     }
 
@@ -55,8 +64,33 @@ class ObservableTempArgsScalingTest inherits QUnit::Test {
         assertEq(sprintf("%d\n", QccReads), run((exe, "-b")), "qcc -O0");
     }
 
+    #! the steps of the release pass grow linearly with the reads of a statement (qore#8812)
+    releaseReadsLinear() {
+%ifndef QoreDebug
+        testSkip("dbg_ir_release_reads_steps() is only registered in a debug build of the Qore library");
+%endif
+        TmpDir dir("qore-release-reads-");
+        int small = releaseSteps(dir.path, StepReads);
+        int large = releaseSteps(dir.path, StepReads * 2);
+        # the pass visits each read at least once
+        assertGt(StepReads, small, "steps at " + StepReads + " reads");
+        assertGt(small, large, "steps at " + (StepReads * 2) + " reads");
+        assertTrue(large * 2 <= small * 5, sprintf("%d steps at %d reads, %d at %d reads: at most 2.5 times as many",
+            small, StepReads, large, StepReads * 2));
+    }
+
+    #! returns the steps of the release pass in a program whose call reads a local \a reads times, run in IR mode
+    private int releaseSteps(string dir, int reads) {
+        string script = writeScript(dir + "/steps-" + reads + ".q", reads, True);
+        list<string> lines = run(("QORE_JIT_SYNC_COMPILE=1", qore_bin, "-b", "--exec-mode=ir", script)).split("\n");
+        assertEq(string(reads), lines[0], "the program's output at " + reads + " reads");
+        return lines[1].toInt();
+    }
+
     #! writes a program whose function gives a call a list literal that reads its parameter \a reads times
-    private static string writeScript(string path, int reads) {
+    /** @param steps if true, the program also prints the steps of the release pass of local reads (qore#8812)
+    */
+    private static string writeScript(string path, int reads, *bool steps) {
         File f();
         f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
         f.write("%modern\nsub g(list<auto> l) { printf(\"%d\\n\", l.size()); }\nsub f(auto x) {\n    g((");
@@ -64,6 +98,9 @@ class ObservableTempArgsScalingTest inherits QUnit::Test {
             f.write("x, ");
         }
         f.write("x));\n}\nf((1,));\n");
+        if (steps) {
+            f.write("printf(\"%d\\n\", dbg_ir_release_reads_steps());\n");
+        }
         f.close();
         return path;
     }
