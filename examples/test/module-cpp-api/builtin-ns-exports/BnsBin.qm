@@ -1,0 +1,81 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module that declares public and private code of every declaration kind in the builtin root namespace ExpProbe
+# added by the binary module exportprobe (qore#8708)
+
+%modern
+%requires exportprobe
+
+module BnsBin {
+    version = "1.0";
+    desc = "declares public code in a binary module's builtin namespace";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        ExpProbe::bgv = 36;
+    };
+}
+
+public namespace ExpProbe {
+    public class K2 inherits Base {
+        int w() {
+            return v() + 10;
+        }
+    }
+
+    #! private declarations: must not be exported
+    class HiddenBin {
+    }
+
+    public const BC = 31;
+    const HiddenBC = 310;
+
+    public int sub bf() {
+        return 32;
+    }
+    int sub hiddenBf() {
+        return 320;
+    }
+
+    public hashdecl BHd {
+        int x = 33;
+    }
+    hashdecl HiddenBHd {
+        int x = 330;
+    }
+
+    public enum BEnum : int {
+        E1 = 34,
+        E2 = 35,
+    }
+    enum HiddenBEnum : int {
+        H1 = 340,
+    }
+
+    public typedef BInt = int;
+    typedef HiddenBInt = int;
+
+    public our int bgv;
+    our int hiddenBgv;
+
+    public namespace NewNs {
+        public class K {
+            int v() {
+                return 8;
+            }
+        }
+    }
+
+    namespace HiddenNewNs {
+        public class K {
+        }
+    }
+
+    public namespace BuiltinSub {
+        public int sub userSubF() {
+            return subf() + 1;
+        }
+    }
+}

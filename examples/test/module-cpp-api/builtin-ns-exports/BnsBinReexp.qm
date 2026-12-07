@@ -1,0 +1,23 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module that reexports exportprobe while declaring public code in ExpProbe (qore#8708)
+
+%modern
+%requires(reexport) exportprobe
+
+module BnsBinReexp {
+    version = "1.0";
+    desc = "reexports exportprobe and declares public code in ExpProbe";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace ExpProbe {
+    public class KReexp inherits Base {
+        int r() {
+            return v() + 20;
+        }
+    }
+}
