@@ -26621,7 +26621,7 @@ static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string
                             break;
                         }
                         unsigned char c = s[j];
-                        if (std::isspace(c)) {
+                        if (qore_isspace(c)) {
                             file_safe = false;
                             break;
                         }
