@@ -156,6 +156,17 @@ layout changes.
 also port 0, which `getPort()` returns as for no port; the layout of the class is unchanged, and a module built with the
 previous headers does not use it.
 
+`QoreFdStreambuf`, `QoreFdIStream`, and `QoreFdOStream` (`qore/QoreFdStreambuf.h`, feature macro
+`_QORE_HAS_FD_STREAMBUF`) add exported descriptor-backed C++ stream classes under API 2.4 (#8639) with out-of-line
+implementations in `libqore`; no existing declaration or layout changes.
+
+`QoreQuiescentWaitHelper` (with the feature macro `_QORE_HAS_QUIESCENT_WAIT_HELPER`, qore/qore_thread.h) adds an
+exported class under API 2.4 (#8758): a binary module makes its blocking waits quiescent points of the retirement of
+types with it (see derived-type-retirement.md "Quiescent waits (1c)"); its deleted `operator new` (it is stack-only) adds
+no symbol, and a module built with the previous headers does not use it (its waits hold back the free of retired
+declarations, as before).  As with every additive 2.4 export, a module built with the macro loads into an earlier 2.4
+library (modules are opened with lazy binding) and fails with a symbol lookup error at its first wait.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

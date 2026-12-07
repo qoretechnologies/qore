@@ -2408,6 +2408,7 @@ private:
     size_t tail_pos;
 
     DLLLOCAL QoreValue resolvePath(ExceptionSink* xsink) const {
+        assertLive();
         ConstantEntry* ce = getConstantEntry();
         if (!ce->checkRuntimeDomain(xsink)) {
             return QoreValue();
@@ -2526,8 +2527,9 @@ QoreValue qore_dbg_read_constant_path(const char* base, const QoreListNode* keys
     ConstListIterator li(keys);
     while (li.next()) {
         QoreValue key = li.getValue();
-        if (key.getType() == NT_STRING) {
-            path = aot_append_constant_hash_key_path(path, key.get<const QoreStringNode>()->c_str());
+        QoreStringDataHelper key_str(key);
+        if (key_str) {
+            path = aot_append_constant_hash_key_path(path, key_str.c_str());
         } else if (key.getType() == NT_INT && key.getAsBigInt() >= 0) {
             path = aot_append_constant_list_index_path(path, (size_t)key.getAsBigInt());
         } else {
@@ -2562,13 +2564,12 @@ QoreValue qore_dbg_read_constant_as_strings(const char* name, ExceptionSink* xsi
     {
         bool del = false;
         QoreString* str = node->getAsString(del, 0, xsink);
+        // frees an owned result on every path, also when the conversion raised an exception
+        TempString holder(del ? str : nullptr);
         if (*xsink) {
             return QoreValue();
         }
         rv->push(new QoreStringNode(str ? str->c_str() : ""), xsink);
-        if (del) {
-            delete str;
-        }
     }
     return rv.release();
 }

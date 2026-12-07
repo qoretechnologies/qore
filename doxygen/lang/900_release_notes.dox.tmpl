@@ -175,9 +175,9 @@
 
     @par HttpServer Answers Unsupported Request Content-Encoding With HTTP 415
     @ref HttpServer::HttpServer "HttpServer" and @ref RestHandler::RestHandler "RestHandler" now answer an unsupported
-    request \c Content-Encoding with HTTP 415 and an \c Accept-Encoding header listing the supported codings instead of
-    HTTP 500 (see @ref HttpServer::AbstractHttpRequestHandler::decodeRequestBody() "decodeRequestBody()";
-    <a href="https://github.com/qoretechnologies/qore/issues/8745">issue 8745</a>).
+    request \c Content-Encoding with HTTP 415 and \c Accept-Encoding instead of HTTP 500, and match coding names
+    case-insensitively (e.g. \c "GZIP" now returns 200 instead of 500 as in 2.x; also in
+    @ref DataStreamUtil::ds_get_content_decode() "ds_get_content_decode()"; issues 8745, 8826).
 
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended
@@ -636,6 +636,11 @@
     @par Reading a WebSocket Text Frame Checks Its Encoding
     @ref WebSocketUtil::ws_read_message() "ws_read_message()" raises \c WEBSOCKET-INVALID-PAYLOAD when a complete
     text frame with no extension bits contains invalid UTF-8 (issue #6756).
+
+    @par An Exception of the WebSocketClient Raw Callback No Longer Closes the Connection
+    An exception that the \c raw_callback of @ref websocketclientintro "WebSocketClient" raises is logged and its
+    data frame is skipped; the connection stays open, where WebSocketClient 2.3 closed it with code 1011
+    (@ref wsc_v2_5; issue #8735).
 
     @par Error Responses Give No Exception Location Unless Debugging Is Enabled
     The error responses for an exception of @ref httpserverintro "HttpServer", @ref resthandlerintro "RestHandler"
@@ -1710,6 +1715,12 @@
     the fragment), and refuse an IPv6 host without brackets (also \c "::") and a scheme without \c "//" before a host
     and port (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
 
+    @par PostgreSQL Alignment Runs Temporary DDL to Compare Trigger WHEN Conditions
+    When a template trigger and the database trigger both have a \c WHEN condition that does not match textually,
+    @ref SqlUtil::AbstractTable::getAlignSql() "getAlignSql()" on PostgreSQL deparses the template's condition on the
+    server with temporary objects that it rolls back, so it needs \c TEMP privilege and a writable session, and raises
+    \c TRIGGER-WHEN-NORMALIZATION-ERROR without them (see @ref pgsql_triggers).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
     @ref Qore::FtpClient::setSslVerifyCert() "FtpClient::setSslVerifyCert()", the \c ssl_verify_cert option of the
@@ -1735,6 +1746,12 @@
     \c qore_dbi_check_reconnect() (C++ API, \c QORE_HAS_DBI_CHECK_RECONNECT) lets a DBI driver check a reconnect that it
     makes on its own with the sandbox policies in force then, as an open of the connection is checked (see
     @ref sandbox_dbi_reconnect; issue #8669).
+
+    @par Blocking Waits of Binary Modules No Longer Keep the Declarations of Deleted Programs
+    \c QoreQuiescentWaitHelper (C++ API, \c _QORE_HAS_QUIESCENT_WAIT_HELPER) lets the blocking waits of a binary module
+    free the classes, hashdecls and enums of deleted %Programs, as the waits of %Qore's builtins do; before, a thread in
+    a module's wait kept them, so a process that loaded and deleted %Programs grew without bound (see
+    @ref interruptible_io_quiescent; <a href="https://github.com/qoretechnologies/qore/issues/8758">issue 8758</a>).
 
     @par Debuggers Can Move a Thread to Another Statement
     At a step event in an AST frame, @ref Qore::DebugProgram::jumpThread() "DebugProgram::jumpThread()" can move
@@ -1873,6 +1890,12 @@
     Binary modules capture and apply the same context with the new \c QoreCallContext and \c QoreCallContextHelper
     classes (\c qore/QoreCallContext.h; additive in module API 2.4; see @ref interruptible_io_call_context;
     <a href="https://github.com/qoretechnologies/qore/issues/8158">issue 8158</a>).
+
+    @par Descriptor-Backed C++ File Streams in the C++ API
+    Binary modules that need \c std::istream or \c std::ostream file I/O can use \c QoreFdStreambuf,
+    \c QoreFdIStream, and \c QoreFdOStream (\c qore/QoreFdStreambuf.h, \c _QORE_HAS_FD_STREAMBUF; additive in module
+    API 2.4; see @ref interruptible_io_descriptors;
+    <a href="https://github.com/qoretechnologies/qore/issues/8639">issue 8639</a>).
 
     @par Locale-Independent Float Text in the C++ API
     Binary modules that write a data format append a float as \c "%.*g" writes it in the C locale, whatever numeric
@@ -2710,6 +2733,17 @@
     environment and dependencies of its own (@ref aot_module_compile_env;
     <a href="https://github.com/qoretechnologies/qore/issues/8654">issue 8654</a>).
 
+    @par Active Exception Count of the Current Thread
+    @ref Qore::active_exception_count() "active_exception_count()" returns the number of exceptions active on the
+    current thread, so that a scope guard can tell a new exception leaving its scope from one that was already active
+    when it was created (<a href="https://github.com/qoretechnologies/qore/issues/8823">issue 8823</a>).
+
+    @par Per-Thread CPU Time Functions
+    @ref Qore::get_thread_cpu_time_ns() "get_thread_cpu_time_ns()" and
+    @ref Qore::get_process_thread_cpu_times() "get_process_thread_cpu_times()" (returning
+    @ref Qore::ThreadCpuTimeInfo "ThreadCpuTimeInfo" hashes) expose OS per-thread CPU time on Linux and macOS
+    (<a href="https://github.com/qoretechnologies/qore/issues/8776">issue 8776</a>).
+
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
       @ref Qore::ParseOptions, which holds all 128 option bits; the constants of options beyond bit 63 are \c 0
@@ -2922,6 +2956,8 @@
         <a href="https://github.com/qoretechnologies/qore/issues/6400">issue 6400</a>)
       - delivers only the files under the polled directory by their real paths (see @ref filepoller_confinement)
         (<a href="https://github.com/qoretechnologies/qore/issues/7873">issue 7873</a>)
+      - a host can close a poller and know when its last file event has returned (see @ref filepoller_close;
+        <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
       - see @ref file_poller_2_1 for all changes
 
     - @ref fixedlengthutilintro "FixedLengthUtil" module
@@ -2962,6 +2998,8 @@
         gives them; they were ignored (<a href="https://github.com/qoretechnologies/qore/issues/7888">issue 7888</a>)
       - @ref FtpPoller::FtpPoller::getLastError() "getLastError()" returns the last poller error even without a logger
         (see @ref ftppollererrors; <a href="https://github.com/qoretechnologies/qore/issues/7995">issue 7995</a>)
+      - a host can close a poller and know when its last file event has returned (see @ref ftppoller_close;
+        <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
       - see @ref ftppollerv2_2 for all changes
 
     - @ref gmaildataproviderintro "GmailDataProvider" module
@@ -3315,6 +3353,8 @@
         <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>)
       - the \c max_message_size constructor option bounds incoming messages, including decompressed messages,
         on HTTP/1.1, HTTP/2 and HTTP/3 (@ref wsc_v2_5)
+      - an exception of the \c raw_callback is logged and its data frame skipped instead of closing the connection
+        with code 1011 (@ref wsc_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8735">issue 8735</a>)
       - see @ref wsc_v2_5 for all changes
 
     - @ref websockethandlerintro "WebSocketHandler" module
@@ -3692,6 +3732,11 @@
       socket, which always failed because an empty server name was sent
       (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)
 
+    - a namespace created with a short name and added to another (\c Qore::Xml::Option, \c Qore::Sysconf, \c Qore::odbc,
+      \c Qore::Pathconf, \c Qore::Confstr, \c Qore::Markdown, \c Qore::Option without the system API) had a short path in
+      @ref Qore::Reflection::Namespace::getPathName() "Namespace::getPathName()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8785">issue 8785</a>)
+
     - Server-Sent Events streams are always sent in UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the
       \c Accept-Charset of the request; an HTTP/1.x stream whose event could not be converted to the socket's encoding
       ended without an error (see @ref httpserverasyncio_sse_encoding)
@@ -3718,6 +3763,26 @@
     - fixed @ref Qore::HTTPClient "HTTPClient" URLs and proxy URLs to refuse a port that is not from 1 to 65535: a
       numeric host such as \c "70000" or \c "-1" and an explicit port \c 0 were accepted (see
       @ref httpclient_url_port; <a href="https://github.com/qoretechnologies/qore/issues/8710">issue 8710</a>)
+
+    - a PostgreSQL multi-event trigger with an <tt>UPDATE OF</tt> column list attached the columns to its first event
+      instead of to <tt>UPDATE</tt>, omitted <tt>TRUNCATE</tt> triggers, and failed to quote <tt>UPDATE OF</tt>
+      columns; trigger metadata is now read from <tt>pg_catalog.pg_trigger</tt> (visible to any role; see
+      @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19") (<a href="https://github.com/qoretechnologies/qore/issues/8790">issue 8790</a>)
+
+    - describing a PostgreSQL 13+ partition included the clones of its partitioned parent's row triggers
+      (<tt>pg_trigger.tgparentid &lt;&gt; 0</tt>), causing standalone partition alignment to generate invalid
+      <tt>DROP TRIGGER</tt> statements; conflicting partition templates now raise \c TRIGGER-ERROR (see
+      @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19") (<a href="https://github.com/qoretechnologies/qore/issues/8788">issue 8788</a>)
+
+    - describing PostgreSQL triggers dropped <tt>WHEN</tt> conditions, <tt>REFERENCING</tt> transition tables, and
+      <tt>CONSTRAINT</tt> / <tt>FROM</tt> / deferral attributes, and aligning ordinary-SQL <tt>WHEN</tt> templates
+      re-created triggers on every run (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8824">issue 8824</a>)
+
+    - PostgreSQL trigger descriptions named the table without its schema in the <tt>ON</tt> clause even when outside
+      <tt>search_path</tt>; descriptions now qualify off-path tables, <tt>PgsqlTrigger::getCreateSql()</tt> uses its
+      table argument, and alignment compares triggers with both <tt>ON</tt> targets normalized to the aligned table
+      (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19") (<a href="https://github.com/qoretechnologies/qore/issues/8825">issue 8825</a>)
 
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
@@ -4876,6 +4941,9 @@
       @ref Qore::format_bounded() "format_bounded()" (issue #6117)
     - a started @ref filepollerintro "FilePoller" or @ref ftppollerintro "FtpPoller" poller whose last reference is
       dropped is now destroyed, which stops its polling thread; before, the thread kept the poller alive
+    - @ref FilePoller::FilePoller::stopNoWait() "FilePoller::stopNoWait()" and
+      @ref FtpPoller::FtpPoller::stopNoWait() "FtpPoller::stopNoWait()" called in a file event no longer deadlock with
+      a concurrent \c stop() (<a href="https://github.com/qoretechnologies/qore/issues/8832">issue 8832</a>)
     - a @ref background "background expression" nested in another one that calls methods of the object no longer
       crashes the AST interpreter: the calls are made on the object of the code that started the outer one (issue
       #5971)
@@ -5868,6 +5936,10 @@
       in the fragment made another host) nor at a \c "?" followed by a \c "/", accepted an IPv6 host without brackets
       (now an error), and the HTTP client sent the fragment, encoded, in the request target
       (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - @ref Qore::Logger::LoggerPattern::setPattern() "LoggerPattern::setPattern()" and
+      @ref Qore::Logger::LoggerAppenderWithLayout::setLayout() "LoggerAppenderWithLayout::setLayout()" no longer free
+      a pattern or layout that an event being formatted in this or another thread still uses, which could crash
+      (<a href="https://github.com/qoretechnologies/qore/issues/8061">issue 8061</a>)
 
     @section qore_2_2_1 Qore 2.2.1
 

@@ -203,6 +203,79 @@ while (true) {
     <tt>QoreCancelDeferralHelper</tt>; no cancellation is delivered while it is active, and the pending request is
     raised at the first cancellation point after it.
 
+    @section interruptible_io_quiescent Blocking Waits and the Retirement of Types: QoreQuiescentWaitHelper
+
+    When a Program is deleted, the classes, hashdecls and enums that it declared and that other data still names are
+    retired, and %Qore frees them once every thread that runs %Qore code has passed a quiescent point since: a point
+    where it holds nothing that it read from them.  The waits of %Qore's builtins (\c Queue::get(),
+    \c Condition::wait(), \c sleep(), socket and file I/O, thread joins) are such points.  A blocking wait of a
+    binary module is one only if the module makes it with <tt>QoreQuiescentWaitHelper</tt> (defined with
+    <tt>_QORE_HAS_QUIESCENT_WAIT_HELPER</tt>, in <tt>qore/qore_thread.h</tt>).  Without it, a thread that blocks in
+    the module's wait holds back the free of everything retired after it entered %Qore code, for as long as it
+    blocks: a server thread that waits for messages for the life of the process keeps every declaration retired after
+    startup, so a process that loads and deletes Programs grows without bound.
+
+    Make the helper around the blocking call only (a \c poll(), a condition wait, a blocking receive or send), on the
+    stack of the thread that waits, and end its scope when the call returns.  Inside the scope:
+    - no %Qore value is dereferenced, discarded or released: the last reference to an object runs its destructor,
+      which can run %Qore code;
+    - no value of a non-builtin type is checked, converted or created (a class, hashdecl or enum of a Program, or a
+      container type built on one, such as \c list<MyClass>);
+    - no %Qore code is called: no callback, call reference or method evaluation;
+    - no exception is raised: raise it in the \c ExceptionSink after the scope.
+
+    The predicate of a condition wait with a predicate (<tt>cv.wait(lock, pred)</tt>) runs inside the scope, so it
+    reads only the module's own data.  A <tt>const QoreTypeInfo*</tt>, <tt>const QoreClass*</tt> or
+    <tt>const TypedHashDecl*</tt> read before the wait and used after it must be kept by a value that the thread holds,
+    by a reference to its Program, or by a <tt>QoreExternalTypeDeclRefs</tt> object; values held by reference keep
+    what they name.
+
+    The helper can be nested (with itself and with %Qore's own waits), changes nothing in a thread outside %Qore code
+    or in a thread that %Qore does not know, must not span <tt>q_register_foreign_thread()</tt> or
+    <tt>q_deregister_foreign_thread()</tt>, and is destroyed in the thread that made it.  When it is destroyed, it
+    frees what can be freed, with the locks that the module holds, as %Qore's own waits do; the free runs no %Qore or
+    module code.  Debug builds of %Qore assert that no %Qore code is entered in the scope.
+
+    Combined with the cancellation wakeup descriptor (see @ref interruptible_io_event_loop), the registration is made
+    before the scope and the check after it:
+
+    @code{.cpp}
+QoreCancelWakeupHelper cwh(xsink, "waiting for a message");
+if (*xsink) {
+    return QoreValue();
+}
+while (true) {
+    zmq_pollitem_t items[2] = {{sock, 0, ZMQ_POLLIN, 0}, {nullptr, cwh.fd(), ZMQ_POLLIN, 0}};
+    int rc;
+    {
+        // a quiescent wait: no Qore data is touched until zmq_poll() returns
+        QoreQuiescentWaitHelper qwh;
+        rc = zmq_poll(items, cwh.fd() >= 0 ? 2 : 1, -1);
+    }
+    // errors and cancellation are raised after the quiescent wait
+    if (rc < 0) {
+        if (errno == EINTR) {
+            continue;
+        }
+        return xsink->raiseErrnoException("MY-RECV-ERROR", errno, "zmq_poll() failed");
+    }
+    if (cwh.fd() >= 0 && items[1].revents && qore_cancel_wakeup_check(xsink, "waiting for a message")) {
+        return QoreValue();
+    }
+    if (items[0].revents) {
+        break;
+    }
+}
+    @endcode
+
+    A module that must still build with an earlier %Qore makes the helper only <tt>\#ifdef
+    _QORE_HAS_QUIESCENT_WAIT_HELPER</tt>.  A wrapper class that holds the helper only then is empty without it: give
+    it a user-provided constructor and destructor (<tt>MyWait() {}</tt>, <tt>~MyWait() {}</tt>, not
+    <tt>= default</tt>), or the compiler reports each of its objects as an unused variable, an error with
+    <tt>-Werror</tt>.  Modules are loaded with lazy symbol binding, so a module built with the
+    helper loads into an earlier %Qore library with the same module API and fails with a symbol lookup error at its
+    first wait; require the %Qore version that has it where that matters.
+
     @section interruptible_io_fork Child Processes Created with fork()
 
     A child process created with \c fork() runs only the thread that called \c fork().  A module registers fork
@@ -246,10 +319,11 @@ while (true) {
     - <tt>qore_pinned_path_open()</tt>, <tt>qore_pinned_path_unlink()</tt>, <tt>qore_pinned_path_rename()</tt>,
       <tt>qore_pinned_path_access()</tt> and <tt>qore_pinned_path_stat()</tt> act relative to the pinned directory, on
       a single name, without following a link (except for a path used by its name, which they use as the name is used
-      without the module API; an open of it follows links unless the module passes \c O_NOFOLLOW): a link that replaced the file after the check is not followed (the
-      operation is denied, \c FILESYSTEM-ACCESS-DENIED), and a directory of the path renamed or replaced after the
-      check does not change the directory that they act in.  A rename that gives a file a name that no file had at
-      the check does not replace a file that got the name since, unless the policy allows its deletion.
+      without the module API; an open of it follows links unless the module passes \c O_NOFOLLOW): a link that
+      replaced the file after the check is not followed (the operation is denied, \c FILESYSTEM-ACCESS-DENIED), and
+      a directory of the path renamed or replaced after the check does not change the directory that they act in.  A
+      rename that gives a file a name that no file had at the check does not replace a file that got the name since,
+      unless the policy allows its deletion.
     - A FIFO or a device at the path is not refused, as for core \c File: an open of a FIFO that has no reader for
       writing (or no writer for reading) blocks without \c O_NONBLOCK, and fails with \c ENXIO with it for
       writing; <tt>qore_pinned_path_access()</tt> does not open the file, and <tt>qore_pinned_path_stat()</tt> gives
@@ -324,7 +398,8 @@ while (true) {
     A library that opens files itself relative to a directory uses <tt>qore_pinned_path_dirfd()</tt> and
     <tt>qore_pinned_path_leaf()</tt> with \c openat() and \c O_NOFOLLOW; when <tt>qore_pinned_path_dirfd()</tt>
     returns -1 (a path used by its name, and always on Windows), it uses the name that
-    <tt>qore_pinned_path_leaf()</tt> returns, which is then the path as given, by itself.  What a pinned path does not protect:
+    <tt>qore_pinned_path_leaf()</tt> returns, which is then the path as given, by itself.  What a pinned path does not
+    protect:
 
     - a directory of the path that is moved after the check: the operations act in the directory moved, which the
       policy allowed when it was checked (a process that can move directories across the boundaries of a policy
@@ -360,6 +435,10 @@ if (fd < 0) {
 }
     @endcode
     A directory stream is opened on a moved descriptor with \c fdopendir(), and a \c FILE stream with \c fdopen().
+    For C++ stream I/O (\c std::istream / \c std::ostream), use \c QoreFdIStream or \c QoreFdOStream
+    (<tt>qore/QoreFdStreambuf.h</tt>, feature macro \c _QORE_HAS_FD_STREAMBUF) instead of \c std::ifstream or
+    \c std::ofstream: they open with \c O_CLOEXEC and pass the descriptor through
+    <tt>q_move_from_standard_descriptor()</tt>.
     The descriptors that a third-party library creates inside its own code are reached through the library's hooks
     where it has them (a socket-creation callback, for example); those that it has none for are covered only by the
     reopening of closed standard descriptors when a sandbox is activated.
@@ -639,6 +718,10 @@ if (fd < 0) {
     - Without a request, the wait must return the same results as before (readiness, timeouts).
     - \c examples/test/module-cpp-api/cancellable-poll/cancellable-poll.qtest in the source tree exercises both
       APIs from a test module's C++ code.
+    - A wait made with <tt>QoreQuiescentWaitHelper</tt> is tested with a debug build of %Qore: a thread blocked in it
+      is not listed by <tt>dbg_type_retirement_blockers()</tt>, and the declarations of a Program deleted meanwhile
+      are freed (<tt>dbg_type_retirement_info()</tt>); \c examples/test/module-cpp-api/quiescent-wait/quiescent-wait.qtest
+      checks it, with a test module's waits made with and without the helper.
 
     @since %Qore 3.0
 */
