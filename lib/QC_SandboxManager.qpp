@@ -1404,8 +1404,8 @@ sm.addFilesystemAllowedPath(path: "/data/uploads", access_modes: QSEC_READ | QSE
     @throw SANDBOX-CONFIG-ERROR the path lies outside the sandbox root
     @throw SANDBOX-PATH-ERROR the path contains a NUL character; see @ref path_nul_characters
 
-    @note the change governs the next check of everything that the manager governs, also when the manager is in
-    use (see @ref sandbox_live_rules); use
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
     @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::addFilesystemAllowedPath(string path, int access_modes) [flags=NAMED_ARGS] {
@@ -1430,8 +1430,8 @@ nothing SandboxManager::addFilesystemAllowedPath(string path, int access_modes) 
     @throw SANDBOX-PATH-ERROR the path cannot be canonicalized
     @throw SANDBOX-PATH-ERROR the path contains a NUL character; see @ref path_nul_characters
 
-    @note the change governs the next check of everything that the manager governs, also when the manager is in
-    use (see @ref sandbox_live_rules); use
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
     @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::addFilesystemDeniedPath(string path) [flags=NAMED_ARGS] {
@@ -1465,8 +1465,8 @@ sm.setFilesystemSandboxRoot(path: "/home/user/sandbox");
     @throw SANDBOX-PATH-ERROR the path cannot be canonicalized
     @throw SANDBOX-PATH-ERROR the path contains a NUL character; see @ref path_nul_characters
 
-    @note the change governs the next check of everything that the manager governs, also when the manager is in
-    use (see @ref sandbox_live_rules); use
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
     @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::setFilesystemSandboxRoot(string path) [flags=NAMED_ARGS] {
@@ -1486,8 +1486,8 @@ nothing SandboxManager::setFilesystemSandboxRoot(string path) [flags=NAMED_ARGS]
     If an allowed path rule equal to the root's (the same path with \c QSEC_ALL) was added separately, one of the two
     remains.  Does nothing if no root is set
 
-    @note the change governs the next check of everything that the manager governs, also when the manager is in
-    use (see @ref sandbox_live_rules); use
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
     @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::clearFilesystemSandboxRoot() {
@@ -1522,8 +1522,8 @@ nothing SandboxManager::clearFilesystemSandboxRoot() {
     @note The default policy is "deny" for maximum security. Setting this
     to @ref Qore::True "True" means only explicitly denied paths will be blocked.
 
-    @note the change governs the next check of everything that the manager governs, also when the manager is in
-    use (see @ref sandbox_live_rules); use
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
     @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::setFilesystemDefaultPolicy(bool allow) [flags=NAMED_ARGS] {
@@ -1748,8 +1748,8 @@ sm.addNetworkAllowedHost(host_pattern: "*.trusted-domain.org");
     @note A connection to a host name matching an allowed pattern is allowed unless an address that the name
     resolves to is in a denied IP range or the port is not allowed; see @ref sandbox_net_rules
 
-    @note the change governs the next check of everything that the manager governs, also when the manager is in
-    use (see @ref sandbox_live_rules); use
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
     @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::addNetworkAllowedHost(string host_pattern) [flags=NAMED_ARGS] {
@@ -1768,8 +1768,8 @@ sm.addNetworkAllowedIPRange(cidr: "203.0.113.0/24");   # IPv4
 sm.addNetworkAllowedIPRange(cidr: "2001:db8::/32");    # IPv6
     @endcode
 
-    @note the change governs the next check of everything that the manager governs, also when the manager is in
-    use (see @ref sandbox_live_rules); use
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
     @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::addNetworkAllowedIPRange(string cidr) [flags=NAMED_ARGS] {
@@ -1787,8 +1787,8 @@ nothing SandboxManager::addNetworkAllowedIPRange(string cidr) [flags=NAMED_ARGS]
 sm.addNetworkDeniedIPRange(cidr: "192.168.0.0/16");
     @endcode
 
-    @note the change governs the next check of everything that the manager governs, also when the manager is in
-    use (see @ref sandbox_live_rules); use
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
     @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::addNetworkDeniedIPRange(string cidr) [flags=NAMED_ARGS] {
@@ -1806,8 +1806,8 @@ sm.addNetworkAllowedPort(port: 443, protocol: QSEC_NET_TCP);  # HTTPS only
 sm.addNetworkAllowedPort(port: 53, protocol: QSEC_NET_ALL);   # DNS on both TCP and UDP
     @endcode
 
-    @note the change governs the next check of everything that the manager governs, also when the manager is in
-    use (see @ref sandbox_live_rules); use
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
     @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::addNetworkAllowedPort(int port, int protocol = QSEC_NET_ALL) [flags=NAMED_ARGS] {
@@ -1827,8 +1827,8 @@ nothing SandboxManager::addNetworkAllowedPort(int port, int protocol = QSEC_NET_
 sm.addNetworkAllowedPortRange(start_port: 80, end_port: 443, protocol: QSEC_NET_TCP);  # HTTP and HTTPS
     @endcode
 
-    @note the change governs the next check of everything that the manager governs, also when the manager is in
-    use (see @ref sandbox_live_rules); use
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
     @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::addNetworkAllowedPortRange(int start_port, int end_port, int protocol = QSEC_NET_ALL)
@@ -1875,8 +1875,8 @@ nothing SandboxManager::addNetworkAllowedPortRange(int start_port, int end_port,
 sm.blockPrivateNetworks();
     @endcode
 
-    @note the change governs the next check of everything that the manager governs, also when the manager is in
-    use (see @ref sandbox_live_rules); use
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
     @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::blockPrivateNetworks() {
@@ -1893,8 +1893,8 @@ nothing SandboxManager::blockPrivateNetworks() {
 sm.blockLocalhost();
     @endcode
 
-    @note the change governs the next check of everything that the manager governs, also when the manager is in
-    use (see @ref sandbox_live_rules); use
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
     @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::blockLocalhost() {
@@ -1908,8 +1908,8 @@ nothing SandboxManager::blockLocalhost() {
 sm.allowHTTPSOnly();
     @endcode
 
-    @note the change governs the next check of everything that the manager governs, also when the manager is in
-    use (see @ref sandbox_live_rules); use
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
     @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::allowHTTPSOnly() {
@@ -1934,8 +1934,8 @@ nothing SandboxManager::allowHTTPSOnly() {
 sm.setNetworkDefaultPolicy(allow: True);  # Allow by default, only deny listed
     @endcode
 
-    @note the change governs the next check of everything that the manager governs, also when the manager is in
-    use (see @ref sandbox_live_rules); use
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
     @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::setNetworkDefaultPolicy(bool allow) [flags=NAMED_ARGS] {
