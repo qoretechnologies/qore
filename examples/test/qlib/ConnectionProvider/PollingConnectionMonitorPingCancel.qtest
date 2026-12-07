@@ -93,7 +93,7 @@ class CancelPointMonitor inherits ConnectionProvider::PollingConnectionMonitor {
         #! one event for each ping result that the controller delivered, with its TID and the error that ended its
         #! handling
         Queue result_done();
-        #! one event for each call of scheduleNextPing()
+        #! one event for each call of scheduleNextPing(), with the connection name and the TID of the calling thread
         Queue scheduled();
         #! one event for each ping that could not be started or failed
         Queue results();
@@ -179,7 +179,7 @@ class CancelPointMonitor inherits ConnectionProvider::PollingConnectionMonitor {
 
     private scheduleNextPing(string name, date delay) {
         PollingConnectionMonitor::scheduleNextPing(name, delay);
-        scheduled.push(name);
+        scheduled.push({"name": name, "tid": gettid()});
     }
 
     private AbstractPollOperation startPollConnect(string name, AbstractConnection conn,
@@ -269,6 +269,12 @@ class PollingConnectionMonitorPingCancelTest inherits QUnit::Test {
             \testResultHandlerThrows());
         addTestCase("a first step that throws after the monitor dropped its ping has its operation aborted",
             \testFirstStepThrowsAfterRemoval());
+        addTestCase("a cancellation of a ping in its first step after the connection was replaced leaves the ping "
+            "of the new connection active", \testStaleCancel(), ("first-step", "update"));
+        addTestCase("a cancellation of a ping in its first step after the monitor was restarted leaves the ping of "
+            "the restarted monitor active", \testStaleCancel(), ("first-step", "restart"));
+        addTestCase("a cancellation pending when the result of a ping of a replaced connection is delivered leaves "
+            "the ping of the new connection active", \testStaleCancel(), ("result", "update"));
         set_return_value(main());
     }
 
@@ -278,14 +284,19 @@ class PollingConnectionMonitorPingCancelTest inherits QUnit::Test {
         return new HttpConnection(name, "test", "http://127.0.0.1:9/");
     }
 
+    #! Stops the monitor at the end of a test case, within the time limit of the test's waits
+    private stopMonitor(CancelPointMonitor m) {
+        # later ping starts wait on the gate
+        map m.gate.push(True), xrange(10);
+        hash<PollingConnectionMonitorStopInfo> info = m.stop(EventWait);
+        assertTrue(info.complete, sprintf("the ping tasks still running: %y", info.tasks));
+    }
+
     #! The thread running the first ping is cancelled at the given point; the ping ends, and the next one runs
     testCancel(string point, bool deferred) {
         string name = "pcm-cancel-" + point;
         CancelPointMonitor m(point);
-        on_exit {
-            map m.gate.push(True), xrange(10);
-            m.stop();
-        }
+        on_exit stopMonitor(m);
         m.add(conn(name));
 
         int tid = m.reached.get(EventWait);
@@ -311,7 +322,7 @@ class PollingConnectionMonitorPingCancelTest inherits QUnit::Test {
         assertEq("THREAD-CANCELLED", e.err);
         # the cancelled ping was ended, and the next one was scheduled before its handling ended (qore#8892)
         assertEq(1, m.scheduled.size(), "the next ping was scheduled");
-        assertEq(name, m.scheduled.get(EventWait));
+        assertEq({"name": name, "tid": tid}, m.scheduled.get(EventWait));
         # the next ping runs: it is refused while the cancelled one is active
         assertEq(name, m.entered.get(EventWait));
 
@@ -347,17 +358,21 @@ class PollingConnectionMonitorPingCancelTest inherits QUnit::Test {
     testResultHandlerThrows() {
         string name = "pcm-result-handler";
         CancelPointMonitor m("result-handler");
-        on_exit {
-            map m.gate.push(True), xrange(10);
-            m.stop();
-        }
+        on_exit stopMonitor(m);
         m.add(conn(name));
         hash<auto> e = m.result_done.get(EventWait);
         assertEq(name, e.name);
         assertEq("TEST-HANDLER-ERROR", e.err);
-        # add() scheduled the first ping twice (when it started monitoring and for the connection); the handling of
-        # the result scheduled the next one before it ended (qore#8892)
-        assertEq(3, m.scheduled.size(), "the next ping was scheduled");
+        # the handling of the result scheduled the next ping before it ended (qore#8892): the other schedulings are
+        # those of add(), in the thread of the test
+        list<hash<auto>> handler_scheduled = ();
+        while (!m.scheduled.empty()) {
+            hash<auto> s = m.scheduled.get(EventWait);
+            if (s.tid == e.tid) {
+                handler_scheduled += s;
+            }
+        }
+        assertEq(({"name": name, "tid": e.tid},), handler_scheduled, "the next ping was scheduled");
         assertEq(name, m.entered.get(EventWait));
         assertEq(0, m.ops[0].aborts.size(), "the operation ended in the controller");
     }
@@ -366,10 +381,7 @@ class PollingConnectionMonitorPingCancelTest inherits QUnit::Test {
     testFirstStepThrowsAfterRemoval() {
         string name = "pcm-removed-in-first-step";
         CancelPointMonitor m("removed-in-first-step");
-        on_exit {
-            map m.gate.push(True), xrange(10);
-            m.stop();
-        }
+        on_exit stopMonitor(m);
         m.add(conn(name));
         int tid = m.reached.get(EventWait);
         m.done.clear();
@@ -384,5 +396,64 @@ class PollingConnectionMonitorPingCancelTest inherits QUnit::Test {
         assertNothing(e.err);
         assertEq(1, m.ops[0].aborts.size(), "the operation of the dropped ping was aborted");
         assertEq(0, m.results.size(), "a dropped ping has no result");
+    }
+
+    #! The first ping is held at the given point while the monitor starts a ping of a new generation, then is cancelled
+    /** The first ping ends with a generation that is no longer current: its end must neither end the ping of the new
+        generation nor schedule another one (qore#8892)
+
+        @param point where the first ping is held: \c "first-step" (its thread is cancelled in a wait) or \c "result"
+        (the cancellation is pending when its result is handled)
+        @param how how the new generation starts: \c "update" replaces the connection with addOrUpdate(),
+        \c "restart" stops the monitor without waiting for the held ping and starts it again
+    */
+    testStaleCancel(string point, string how) {
+        string name = "pcm-stale-" + point + "-" + how;
+        CancelPointMonitor m(point);
+        on_exit stopMonitor(m);
+        m.add(conn(name));
+
+        int tid = m.reached.get(EventWait);
+        switch (how) {
+            case "update":
+                m.addOrUpdate(conn(name));
+                break;
+
+            case "restart": {
+                # the held ping is still running: its task is reported, in its first step
+                hash<PollingConnectionMonitorStopInfo> info = m.stop(0);
+                assertFalse(info.complete);
+                assertEq((name,), (map $1.name, info.tasks));
+                assertEq("dispatch", info.tasks[0].phase);
+                m.start();
+                break;
+            }
+        }
+        # the ping of the new generation is in its start, held at the gate
+        assertEq(name, m.entered.get(EventWait));
+        assertEq("I/O", m.getInfo().connections{name});
+        m.scheduled.clear();
+        m.done.clear();
+        m.result_done.clear();
+        assertTrue(cancel_thread(tid, "the test cancels the ping"));
+        if (point == "result") {
+            # the cancellation is raised when the handling of the result waits for the lock of the monitor
+            m.resume.push(True);
+        }
+
+        Queue q = point == "result" ? m.result_done : m.done;
+        hash<auto> e;
+        do {
+            e = q.get(EventWait);
+        } while (e.tid != tid);
+        assertEq(name, e.name);
+        assertEq("THREAD-CANCELLED", e.err);
+        # the end of the stale ping left the ping of the new generation alone
+        assertEq(0, m.scheduled.size(), "the end of the stale ping scheduled no ping");
+        assertEq("I/O", m.getInfo().connections{name}, "the ping of the new generation is still active");
+        assertEq(0, m.entered.size(), "no other ping started");
+        assertEq(0, m.results.size(), "a cancelled ping has no result");
+        # the operation of the stale ping was aborted if it was not given to the async I/O controller
+        assertEq(point == "first-step" ? 1 : 0, m.ops[0].aborts.size());
     }
 }
