@@ -2928,30 +2928,9 @@
         @ref HttpServer::HttpServerOptionInfo::request_query_log_masking "request_query_log_masking" selects
         (see @ref httpserverutil_query_log_masking;
         <a href="https://github.com/qoretechnologies/qore/issues/8627">issue 8627</a>)
-      - a logging failure no longer interrupts the server or its async I/O controller: the logging methods of the
-        server (@ref HttpServer::HttpServer::log() "HttpServer::log()",
-        @ref HttpServer::HttpServer::logError() "HttpServer::logError()",
-        @ref HttpServer::HttpServer::isLogInfoEnabled() "HttpServer::isLogInfoEnabled()") and of the controller drop
-        the errors of the application's logger, as those of the listeners did already, and the server, its listeners
-        and the controller call their logging methods, also those of a subclass that reimplements them and lets an
-        error escape, only through internal wrappers that drop the error, so that an internal log, error log or check
-        of the log level never cuts off a request, a stop, an add or a cleanup: a failing logger or logging method no
-        longer cut off a drain, a stop of the server or of a listener, or the handling of a connection that its client
-        closed (which left accepts and timers running, connections registered and open, persistent sessions and
-        delayed responses pending, drains waiting for their timeout and listeners listed, and made \c stop() raise
-        the logger's error), the routing of a request to a persistent session, a request (whose connection was closed
-        without a response instead of the 500 response to a handler's error, or got a 500 response instead of the 501
-        response to a request that no handler matches), the add of a listener (which kept a listener that could not be
-        started registered and counted, kept the listeners that a failed add started running, or failed the add of a
-        listener whose start notification raised), or \c sendHttpError() (which raised the error of the logging of a
-        failed send); an error of the logging of the message that a listener was removed is no longer reported as an
-        error of the removal; this covers the logging call: the arguments of a message are evaluated before it, by the
-        code that logs the message
-        (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
-      - compatibility: a subclass of @ref HttpServerAsyncIo::HttpAsyncSocketIoController "HttpAsyncSocketIoController"
-        that reimplements its \c log() method gets the format and the arguments of every message as they are; it got
-        the messages of the handling of accepted connections and of accept errors formatted already, with the format
-        \c "%s"
+      - @ref HttpServer::HttpServer::log() "HttpServer::log()", @ref HttpServer::HttpServer::logError() "logError()" and
+        @ref HttpServer::HttpServer::isLogInfoEnabled() "isLogInfoEnabled()" drop the logger's errors, so a failing
+        logger no longer interrupts the server
         (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
       - see @ref http1_7 for all changes
 

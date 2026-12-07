@@ -488,19 +488,9 @@ log("started listener on %s", lh.desc);
       @ref HttpServer::HttpServer::setRequestQueryLogMasking() "setRequestQueryLogMasking()" select the masking (see
       @ref httpserverutil_query_log_masking;
       <a href="https://github.com/qoretechnologies/qore/issues/8627">issue 8627</a>)
-    - a logging failure no longer interrupts the server: @ref HttpServer::HttpServer::log() "HttpServer::log()",
-      @ref HttpServer::HttpServer::logError() "HttpServer::logError()" and
-      @ref HttpServer::HttpServer::isLogInfoEnabled() "HttpServer::isLogInfoEnabled()" drop the errors of the
-      application's logger, as the listeners' logging methods did already, and the server, its listeners and its async
-      I/O controller call their logging methods (\c log(), \c logError(), \c logWarn() and \c isLogInfoEnabled(),
-      also those of a subclass that reimplements them and lets an error escape) only through internal wrappers that
-      drop the error, so that an internal log, error log or check of the log level never cuts off a request (whose
-      error response, such as the 500 response to a handler's error or the 501 response to a request that no handler
-      matches, is sent), a stop of the server or of a listener, an add of a listener (whose own error is the one that
-      is raised) or a cleanup, and \c sendHttpError() no longer raises an error of the logging of a failed send; an
-      error of the logging of the message that a listener was removed is no longer reported as an error of the
-      removal; this covers the logging call: the arguments of a message are evaluated before it, by the code that
-      logs the message
+    - @ref HttpServer::HttpServer::log() "HttpServer::log()", @ref HttpServer::HttpServer::logError() "logError()" and
+      @ref HttpServer::HttpServer::isLogInfoEnabled() "isLogInfoEnabled()" drop the errors of the application's
+      logger, as the listeners' logging methods did already, so a failing logger no longer interrupts the server
       (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
     - fixed a race where deleting an @ref HttpServer::HttpServer "HttpServer", @ref HttpServer::HttpListener "HttpListener",
       or internal helper object while another thread held a member lock or waited on a member \c Condition or \c WaitGroup
