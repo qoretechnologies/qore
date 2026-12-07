@@ -2945,7 +2945,13 @@
         started registered and counted, kept the listeners that a failed add started running, or failed the add of a
         listener whose start notification raised), or \c sendHttpError() (which raised the error of the logging of a
         failed send); an error of the logging of the message that a listener was removed is no longer reported as an
-        error of the removal
+        error of the removal; this covers the logging call: the arguments of a message are evaluated before it, by the
+        code that logs the message
+        (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
+      - compatibility: a subclass of @ref HttpServerAsyncIo::HttpAsyncSocketIoController "HttpAsyncSocketIoController"
+        that reimplements its \c log() method gets the format and the arguments of every message as they are; it got
+        the messages of the handling of accepted connections and of accept errors formatted already, with the format
+        \c "%s"
         (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
       - see @ref http1_7 for all changes
 

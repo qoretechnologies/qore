@@ -116,7 +116,12 @@ module HttpServerAsyncIo {
       escape, only through an internal wrapper that drops the error, so that an internal log never cuts off a request,
       a drain, a stop, an add or a removal of a listener, or a cleanup, such as the close of a listener's connections
       or of a connection that its client closed, which left connections registered and open, persistent sessions not
-      told to close, and drains that wait for their timeout
+      told to close, and drains that wait for their timeout; this covers the logging call: the arguments of a message
+      are evaluated before it, by the code that logs the message
+      (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
+    - compatibility: a subclass that reimplements the controller's \c log() gets the format and the arguments of
+      every message as they are; it got the messages of the handling of accepted connections and of accept errors
+      formatted already, with the format \c "%s"
       (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
 */
 

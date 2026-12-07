@@ -453,6 +453,13 @@ public class HttpAsyncSocketIoController {
     }
 
     private:internal {
+        #! True if the object is of this class, not of a subclass, so that its log() is this class's (see logIntern())
+        /** A subclass can reimplement log(), which then gets every message of the controller as it is; an object of
+            this class is logged with logImpl() directly, with no argument list (get_method_list() gives the methods
+            of the object's own class only, and logImpl() is one of this class's)
+        */
+        bool own_log;
+
         #! The secret of the session tokens of this controller (see getSessionToken()), as hex digits
         /** Random for each controller, so a token cannot be computed from the connection's internal key without the
             controller, which handlers do not get, and a token of one server means nothing to another
@@ -516,6 +523,7 @@ public class HttpAsyncSocketIoController {
         }
         self.controller = controller;
         self.logger = logger;
+        own_log = self.className() == "HttpAsyncSocketIoController" && inlist("logImpl", get_method_list(self));
         self.pool_opts = opts;
         max_header_size = opts.max_header_size ?? 0;
         io_operation_timeout = exists opts.io_operation_timeout
@@ -11384,6 +11392,12 @@ public class HttpAsyncSocketIoController {
         dropped, and printed on standard error with debugging enabled (@ref enable-debug "%enable-debug")
     */
     private:internal logIntern(int level, string fmt, ...) {
+        # the controller's own log(): its implementation is called as it is, with no argument list, so that a
+        # message that the logger does not enable costs one level check, as a direct call of log() did
+        if (own_log) {
+            logImpl(level, fmt, argv);
+            return;
+        }
         try {
             softlist<auto> args = (level, fmt);
             if (argv) {
@@ -11406,6 +11420,13 @@ public class HttpAsyncSocketIoController {
         module (a wrong format, for example) stays visible.
     */
     private log(int level, string fmt) {
+        logImpl(level, fmt, argv);
+    }
+
+    #! The implementation of log() of this class; an exception of the logger is not propagated (see log())
+    /** logIntern() calls it directly for an object of this class, whose log() is this one (see own_log)
+    */
+    private:internal logImpl(int level, string fmt, *list<auto> args) {
         try {
             # the message is formatted only if it is logged: this is called several times for every request
             if (logger && logger.isEnabledFor(level)) {
@@ -11413,7 +11434,7 @@ public class HttpAsyncSocketIoController {
                 # literal — re-passing it as Logger::log()'s format string would
                 # re-interpret any embedded "%XY" (e.g. URL-encoded "%2F") and
                 # collapse pure "%s" results to empty output
-                logger.log(level, "%s", vsprintf(fmt, argv));
+                logger.log(level, "%s", vsprintf(fmt, args));
             }
         } catch (hash<ExceptionInfo> ex) {
             # a logging failure is not the controller's (see above); debug runs show it

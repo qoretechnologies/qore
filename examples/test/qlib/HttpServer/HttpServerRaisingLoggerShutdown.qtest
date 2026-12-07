@@ -24,11 +24,16 @@
     - a subclass whose log() or logError() raises does not keep a listener that could not be added registered and
       counted, nor fail the add of a listener whose start notification failed, nor keep the listeners that a failed
       add started running, nor change the 500 response to the error of a handler into a closed connection, nor cut
-      off a request whose handler failed after it sent its response, a request of another handler that makes itself
-      persistent on the connection of a persistent session, or the session; nor does sendHttpError() raise its error
+      off a request of another handler that makes itself persistent on the connection of a persistent session, or the
+      session; nor does sendHttpError() raise its error
+    - a controller subclass whose log() raises does not cut off a request, and its log() gets the format and the
+      arguments of a message as they are
+    - an HttpListener subclass (see HttpServer::getListener()) whose log() raises does not cut off a request, on its
+      own message or on the server's, nor the stop of the listener
     The server, its listeners and the controller call the overridable logging methods only through wrappers that drop
     the error: an internal log, error log or check of the log level never cuts off a request, a stop, an add or a
-    cleanup.
+    cleanup (the logging call; the arguments of a message are evaluated before it).  handlerSentErrorTest is
+    behaviour coverage only: the error that it logs is the last step of the handling of its request.
 */
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -383,6 +388,99 @@ class RaisingLogServer inherits DrainServer {
     }
 }
 
+#! a controller whose log() raises on the messages that match a pattern, after it has recorded the call
+class RaisingLogController inherits TestController {
+    public {
+        #! the pattern of the messages on which log() raises; none: it raises on no message
+        *string raise_pattern;
+        #! the calls on which log() raised: the level, the format and the arguments as log() got them
+        Queue raised();
+    }
+
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger) : TestController(ctrl, logger) {
+    }
+
+    private log(int level, string fmt) {
+        string msg = vsprintf(fmt, argv);
+        *string pattern = raise_pattern;
+        if (pattern && regex(msg, pattern)) {
+            raised.push({"level": level, "fmt": fmt, "args": argv});
+            throw "LOG-ERROR", "the log fails";
+        }
+        TestController::log(level, "%s", msg);
+    }
+}
+
+#! a server whose async I/O controller is a RaisingLogController
+class ControllerLogServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+        asyncIo.stop();
+        asyncIo = new RaisingLogController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger);
+        asyncIo.start();
+    }
+
+    #! returns the controller
+    RaisingLogController io() {
+        return cast<RaisingLogController>(asyncIo);
+    }
+}
+
+#! a listener whose log(), logError() and logWarn() raise on the messages that match the pattern of its server
+class RaisingListener inherits HttpListener {
+    private {
+        ListenerRaisingServer srv;
+    }
+
+    constructor(ListenerRaisingServer srv, code<nothing(...)> handler, int id, Sequence ss,
+            *hash<HttpListenerOptionInfo> info) : HttpListener(srv, handler, id, ss, info) {
+        self.srv = srv;
+    }
+
+    log(string fmt, ...) {
+        string msg = vsprintf(fmt, argv);
+        srv.checkRaise(msg);
+        HttpListener::log("%s", msg);
+    }
+
+    logError(string fmt, ...) {
+        string msg = vsprintf(fmt, argv);
+        srv.checkRaise(msg);
+        HttpListener::logError("%s", msg);
+    }
+
+    logWarn(string fmt, ...) {
+        string msg = vsprintf(fmt, argv);
+        srv.checkRaise(msg);
+        HttpListener::logWarn("%s", msg);
+    }
+}
+
+#! a server whose listeners are RaisingListeners (see HttpServer::getListener())
+class ListenerRaisingServer inherits HttpServer {
+    public {
+        #! the pattern of the messages on which the listeners' logging methods raise; none: they raise on no message
+        *string raise_pattern;
+        #! the messages on which they raised
+        Queue raised();
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    #! raises an error on a message that matches the pattern, after it has recorded it
+    checkRaise(string msg) {
+        *string pattern = raise_pattern;
+        if (pattern && regex(msg, pattern)) {
+            raised.push(msg);
+            throw "LOG-ERROR", "the log fails";
+        }
+    }
+
+    private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
+        return new RaisingListener(self, \handleRequest(), id, seqSessions, info);
+    }
+}
+
 #! a logger whose isEnabledFor() raises an error for a level, when the test says so
 class EnabledRaisingLogger inherits Logger {
     public {
@@ -449,12 +547,16 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
             "that no handler matches", \noHandlerTest());
         addTestCase("a logError() that fails on the error of a handler does not keep the error response from being "
             "sent", \handlerErrorTest());
-        addTestCase("a logError() that fails on the error of a handler that sent its response does not cut off the "
-            "request", \handlerSentErrorTest());
+        addTestCase("behaviour coverage: a handler that fails after it sent its response, with a logError() that "
+            "fails on its error", \handlerSentErrorTest());
         addTestCase("a logError() that fails on the error of the send of an error response does not reach the caller "
             "of sendHttpError()", \sendHttpErrorTest());
         addTestCase("a log() that fails on the message of a persistence that is not granted does not cut off the "
             "request or the persistent session", \persistenceNotGrantedTest());
+        addTestCase("a controller subclass whose log() fails does not cut off a request, and gets the format and "
+            "arguments of the message", \controllerLogTest());
+        addTestCase("an HttpListener subclass whose log() fails does not cut off a request or the stop of the "
+            "listener", \listenerLogTest());
         set_return_value(main());
     }
 
@@ -1141,8 +1243,10 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         assertEq("HTTP/1.1 200 OK", get(h.port), "a request after them is answered");
     }
 
-    #! a subclass whose logError() raises on the error of a handler that sent its response through the socket of its
-    #! HTTP/1.1 request: the client gets the handler's response, and the server closes the connection (qore#8731)
+    #! behaviour coverage: a handler that fails after it sent its response through the socket of its HTTP/1.1
+    #! request, with a subclass whose logError() raises on its error: the client gets the handler's response, and the
+    #! server closes the connection; the error is logged as the last step of the handling of the request, so this
+    #! does not show the fix of qore#8731, which it was also right without
     handlerSentErrorTest() {
         RaisingLogServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
         on_exit {
@@ -1218,6 +1322,64 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         assertEq(1, srv.raised.size(), "log() was called on the message of the persistence, and raised");
         assertEq("session", client.send(NOTHING, "GET", "/session/next", NOTHING, False, \info).body,
             "the session continues");
+    }
+
+    #! a controller subclass whose log() raises on a message of every request: the request is answered, and log() gets
+    #! the format and the arguments of the message as they are (qore#8731)
+    controllerLogTest() {
+        ControllerLogServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
+        RaisingLogController ctl = srv.io();
+        on_exit {
+            remove ctl.raise_pattern;
+            srv.stopImmediate();
+        }
+        srv.setDefaultHandler("ok", new OkHandler());
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        ctl.raise_pattern = "^Header complete for keep-alive: ";
+        assertEq("HTTP/1.1 200 OK", get(h.port), "the request is answered when the controller's log() raises");
+        # the call was made before the response (hang guard only)
+        hash<auto> call = ctl.raised.get(HangGuard);
+        assertEq(LoggerLevel::DEBUG, call.level, "log() gets the level of the message");
+        assertEq("Header complete for keep-alive: %y", call.fmt, "log() gets the format of the message");
+        assertEq(1, call.args.size(), "log() gets the arguments of the message");
+        assertEq(Type::String, call.args[0].type(), "log() gets the argument of the message as it is");
+        assertEq("HTTP/1.1 200 OK", get(h.port), "the next request is answered");
+    }
+
+    #! an HttpListener subclass whose log() raises on the messages of a request (its own, and the server's message
+    #! that it logs) and on the message of its stop: the request is answered, and the stop returns with the listener
+    #! removed (qore#8731)
+    listenerLogTest() {
+        ListenerRaisingServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
+        on_exit {
+            remove srv.raise_pattern;
+            srv.stopImmediate();
+        }
+        srv.setDefaultHandler("ok", new OkHandler());
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        # the listener's own message of the request, and the server's message of the reply
+        srv.raise_pattern = "^cid [0-9]+ src |^sendReply: code=";
+        assertEq("HTTP/1.1 200 OK", get(h.port), "the request is answered when the listener's log() raises");
+        assertRegex("^cid [0-9]+ src ", srv.raised.get(HangGuard), "log() raised on the message of the request");
+        assertRegex("^sendReply: code=200", srv.raised.get(HangGuard), "log() raised on the server's message");
+
+        srv.raise_pattern = "^stopped listener$";
+        *hash<ExceptionInfo> err;
+        try {
+            srv.stopListenerID(h.id);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", errStr(err), "the stop of the listener returns without an error");
+        assertEq("stopped listener", srv.raised.get(HangGuard), "log() raised on the message of the stop");
+        assertFalse(srv.getListeners().hasKey(h.id), "the listener is removed");
+        assertEq("SOCKET-CONNECT-ERROR", get(h.port), "the listening socket is closed");
     }
 
     #! checks that a request to the given listener is answered and that its stop returns, with the listener removed

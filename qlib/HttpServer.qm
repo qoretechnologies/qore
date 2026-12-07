@@ -499,7 +499,8 @@ log("started listener on %s", lh.desc);
       matches, is sent), a stop of the server or of a listener, an add of a listener (whose own error is the one that
       is raised) or a cleanup, and \c sendHttpError() no longer raises an error of the logging of a failed send; an
       error of the logging of the message that a listener was removed is no longer reported as an error of the
-      removal
+      removal; this covers the logging call: the arguments of a message are evaluated before it, by the code that
+      logs the message
       (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
     - fixed a race where deleting an @ref HttpServer::HttpServer "HttpServer", @ref HttpServer::HttpListener "HttpListener",
       or internal helper object while another thread held a member lock or waited on a member \c Condition or \c WaitGroup
