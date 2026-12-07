@@ -8185,8 +8185,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
         # a response that does not end the exchange (a Server-Sent Events stream, a protocol upgrade, or an extended
         # CONNECT response) is never completely sent
-        if (after_send && ((rv.streaming && ext_connect) || (rv.sse_source && rv.sse_source.isUsed())
-                || rv.hdr."Content-Type" == MimeTypeSse
+        if (after_send && ((rv.streaming && ext_connect)
+                || (rv.sse_source ? rv.sse_source.isUsed() : rv.hdr."Content-Type" == MimeTypeSse)
                 || rv."code" == 101)) {
             if (async_response_out) {
                 remove async_response_out.after_send;
@@ -9337,7 +9337,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         };
         # the response is logged by the code that sends it, as above; an event stream and a protocol upgrade are sent by
         # sendReply() itself, which does not log them
-        if (rv."code" == 101 || rv.hdr."Content-Type" == MimeTypeSse || (rv.sse_source && rv.sse_source.isUsed())) {
+        if (rv."code" == 101
+                || (rv.sse_source ? rv.sse_source.isUsed() : rv.hdr."Content-Type" == MimeTypeSse)) {
             listener.logResponse(cx, rv);
         }
     }

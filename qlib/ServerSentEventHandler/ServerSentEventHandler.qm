@@ -96,7 +96,10 @@ hash<HttpHandlerResponseInfo> getEvents(hash<auto> cx, *hash<auto> ah) {
       <a href="https://github.com/qoretechnologies/qore/issues/8793">issue 8793</a>)
     - the \c heartbeat_msg handler option, which was listed as a known option but refused, sets the heartbeat
       message; it is converted to UTF-8 when the handler is created, and one that cannot be converted raises
-      \c SERVERSENTEVENTHANDLER-OPTION-ERROR
+      \c SERVERSENTEVENTHANDLER-OPTION-ERROR; it must be one or more comment lines (lines that start with \c ":")
+      followed by an empty line, ex: <tt>":hb\n\n"</tt>, as the message is sent between the events of a stream and
+      any other text would change them: an empty string, a line that is not a comment or a message without the empty
+      line is refused with the same error
     - the HTTP/1.x event stream of a handler that gets the socket of its request is set up without the
       connection's socket by
       @ref ServerSentEventHandler::ServerSentEventHandler::setupAsyncSseConnectionForRequest() "setupAsyncSseConnectionForRequest()":

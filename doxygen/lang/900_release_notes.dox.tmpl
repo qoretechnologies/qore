@@ -3170,6 +3170,8 @@
     - @ref serversenteventhandlerintro "ServerSentEventHandler" module
       - every SSE stream bounds the data held for its client, and a slow client is dropped instead of making the
         publisher wait or the server's memory grow (see @ref httpserverasyncio_sse_buffer)
+      - the \c heartbeat_msg option, which was refused as unknown, sets the heartbeat message: comment lines that end
+        with an empty line, checked when the handler is created
       - see @ref serversenteventhandler_v1_2_0 for all changes
 
     - @ref servicenowrestdataproviderintro "ServiceNowRestDataProvider" module

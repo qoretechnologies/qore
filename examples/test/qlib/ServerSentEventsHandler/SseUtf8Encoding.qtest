@@ -158,7 +158,7 @@ class CallbackSseHandler inherits AbstractHttpRequestHandler {
 #! A handler that is not a socket handler and returns its events as the message body of the response
 class BodySseHandler inherits AbstractHttpRequestHandler {
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
-        return makeResponse(200, expected_events().toString(), {"Content-Type": MimeTypeSse});
+        return makeResponse(200, expected_events().toString("UTF-8"), {"Content-Type": MimeTypeSse});
     }
 }
 
@@ -204,6 +204,7 @@ class SseUtf8EncodingTest inherits QUnit::Test {
         addTestCase("HTTP/1.1 stream of an event source", \h1EventSourceTest());
         addTestCase("HTTP/1.1 events of an event source sent by send_callback", \h1SendCallbackTest());
         addTestCase("HTTP/1.1 events in a message body", \h1BodyTest());
+        addTestCase("HTTP/1.1 and HTTP/2 event source fallback is sent completely", \fallbackSentTest());
         addTestCase("HTTP/1.1 stream with an event that cannot be converted", \h1UnconvertibleTest());
         addTestCase("HTTP/1.1 stream that ends with a send error", \h1SendErrorTest());
         addTestCase("HTTP/2 stream", \h2Test());
@@ -214,6 +215,12 @@ class SseUtf8EncodingTest inherits QUnit::Test {
         addTestCase("HTTP/1.1 event of a handler's send_callback in another encoding",
             \h1HandlerCallbackLatin1Test());
         addTestCase("ServerSentEventHandler heartbeat_msg option", \heartbeatMsgOptionTest());
+        addTestCase("ServerSentEventHandler heartbeat_msg without the empty line that ends it",
+            \heartbeatMsgNoEndTest());
+        addTestCase("ServerSentEventHandler heartbeat_msg that is not a comment", \heartbeatMsgNotCommentTest());
+        addTestCase("ServerSentEventHandler heartbeat_msg that is empty", \heartbeatMsgEmptyTest());
+        addTestCase("ServerSentEventHandler heartbeat_msg other invalid framing", \heartbeatMsgFramingTest());
+        addTestCase("ServerSentEventHandler heartbeat_msg valid framing", \heartbeatMsgValidTest());
         addTestCase("HTTP/1.1 stream with a heartbeat_msg in another encoding", \h1HeartbeatMsgTest());
         addTestCase("SseObservableBridge chunks are UTF-8", \bridgeChunkTest());
 
@@ -310,6 +317,21 @@ class SseUtf8EncodingTest inherits QUnit::Test {
         assertEq(200, rv.hdr.status_code);
         assertEq(MimeTypeSse + ";charset=utf-8", rv.hdr."content-type");
         assertEq(expected_events(), rv.body);
+    }
+
+    #! the response of an event source that is not sent as a stream is completely sent, whatever its Content-Type: the
+    #! result of its after_send callback is True and it is logged by the code that sent it, as the check of the
+    #! response of an event source is the state of the source (isUsed()) and not the text of the Content-Type header
+    #! (qore#8793: an event source response with the exact "text/event-stream" Content-Type reported False)
+    fallbackSentTest() {
+        # H1 and H2: the fallback of /observable/fallback is a 404 whose events the send_callback of the response
+        # sends; the Content-Type is not asserted here
+        hash<auto> rv = h1Get("/observable/fallback", True);
+        assertEq(404, rv.hdr.status_code);
+        assertEq(True, observable_handler.sent.get(StepTimeout));
+        rv = h2Get("/observable/fallback");
+        assertEq(404, rv.status_code);
+        assertEq(True, observable_handler.sent.get(StepTimeout));
     }
 
     #! an event that cannot be converted to UTF-8 raises SSE-EVENT-ERROR in the sender; the stream stays open
@@ -436,6 +458,40 @@ class SseUtf8EncodingTest inherits QUnit::Test {
             \new_sse_handler(), {"heartbeat_msg": 1});
     }
 
+    #! a comment without the empty line that ends it joins the comment to the first line of the next event
+    #! (":hb" + "data: y\nevent: x\n\n" is the comment line ":hbdata: y"), so that event is lost after every heartbeat
+    heartbeatMsgNoEndTest() {
+        checkBadHeartbeatMsg((":hb", ":hb\n", ":hb\r", ":hb\r\n", ":a\n:b"));
+    }
+
+    #! a line that is not a comment is dispatched to the clients as a message with every heartbeat
+    heartbeatMsgNotCommentTest() {
+        checkBadHeartbeatMsg(("data: injected\n\n", "event: x\n\n", "hb\n\n", ":a\ndata: injected\n\n", " :a\n\n"));
+    }
+
+    #! an empty message sends no bytes, so the heartbeat would silently stop
+    heartbeatMsgEmptyTest() {
+        checkBadHeartbeatMsg(("",));
+    }
+
+    #! an empty line is not a comment; the empty line must end the message
+    heartbeatMsgFramingTest() {
+        checkBadHeartbeatMsg(("\n", "\n\n", "\r\n\r\n", "\n:a\n\n", ":a\n\n:b", ":a\n\nx", ":a\n\ndata: injected\n\n"));
+    }
+
+    #! comment lines that end with an empty line, with each of the line ends of an event stream
+    heartbeatMsgValidTest() {
+        foreach string good in (
+                ":hb\n\n", ":\n\n", ":one\n:two\n\n", ":a\r:b\n\n", ":a\r\r", ":a\r\n\r\n", ":a\n\r",
+                ":a\r\n:b\r\n\r\n", ": data: x\n\n", ":hb " + Czech + "\n\n",
+            ) {
+            RegisteringSseHandler h({"heartbeat_msg": good});
+            assertEq(good, h.getConfiguredHeartbeatMsg());
+        }
+        # the default is accepted by the same rule
+        assertEq(":hb\n\n", new RegisteringSseHandler().getConfiguredHeartbeatMsg());
+    }
+
     #! a stream sends the configured heartbeat message as its UTF-8 bytes
     h1HeartbeatMsgTest() {
         string hb = ":hb " + Czech + "\n\n";
@@ -483,6 +539,16 @@ class SseUtf8EncodingTest inherits QUnit::Test {
                 <SseMessageInfo>{"data": bad});
             assertThrows("ENCODING-CONVERSION-ERROR", \bridge.encodeMessage(),
                 <SseMessageInfo>{"event": bad});
+        }
+    }
+
+    #! Checks that each message is refused as a heartbeat_msg, also when it is converted from another encoding
+    private checkBadHeartbeatMsg(list<string> msgs) {
+        foreach string bad in (msgs) {
+            assertThrows("SERVERSENTEVENTHANDLER-OPTION-ERROR", "heartbeat_msg.*comment lines", \new_sse_handler(),
+                {"heartbeat_msg": bad});
+            assertThrows("SERVERSENTEVENTHANDLER-OPTION-ERROR", "heartbeat_msg.*comment lines", \new_sse_handler(),
+                {"heartbeat_msg": convert_encoding(bad, "UTF-16LE")});
         }
     }
 
@@ -577,6 +643,21 @@ class SseUtf8EncodingTest inherits QUnit::Test {
             "content-type": http_get_field(resp.headers ?? {}, "content-type"),
             "body": body,
         };
+    }
+
+    #! Sends a GET request on a new HTTP/2 connection and reads the response to its end
+    private hash<auto> h2Get(string path) {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "request_timeout": StepTimeout,
+            "connect_timeout": StepTimeout,
+        });
+        on_exit delete mgr;
+        HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(sprintf("https://127.0.0.1:%d", h2_port), "GET",
+            path, {"Accept": MimeTypeSse});
+        on_exit stream.cancel();
+        return readStream(stream);
     }
 
     #! Sends a GET request, by default with Accept-Charset: iso-8859-1, on a new HTTP/1.1 connection
