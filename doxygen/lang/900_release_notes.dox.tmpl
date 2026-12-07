@@ -2726,6 +2726,12 @@
     current thread, so that a scope guard can tell a new exception leaving its scope from one that was already active
     when it was created (<a href="https://github.com/qoretechnologies/qore/issues/8823">issue 8823</a>).
 
+    @par Per-Thread CPU Time Functions
+    @ref Qore::get_thread_cpu_time_ns() "get_thread_cpu_time_ns()" and
+    @ref Qore::get_process_thread_cpu_times() "get_process_thread_cpu_times()" (returning
+    @ref Qore::ThreadCpuTimeInfo "ThreadCpuTimeInfo" hashes) expose OS per-thread CPU time on Linux and macOS
+    (<a href="https://github.com/qoretechnologies/qore/issues/8776">issue 8776</a>).
+
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
       @ref Qore::ParseOptions, which holds all 128 option bits; the constants of options beyond bit 63 are \c 0
