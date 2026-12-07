@@ -14820,7 +14820,7 @@ enum Http1ResponseSend : int {
     isSslVerifyModeSet(), getAcceptAllCertificates() and getSslPinnedCertificate().  isDataAvailable() tells whether
     data of the request's body that was not read is available (its chunked body before it is read, the rest of a body
     with a \c Content-Length that the server did not read), and isWriteFinished() whether what was sent on the
-    connection was written; both raise an exception once the request ended, as its reads and sends do. getCharset() and
+    connection was written; both raise an exception once the request ended, as its reads and sends do.  getCharset() and
     setCharset() are getEncoding() and setEncoding().  Every other method of Socket raises an exception: none runs on
     the object's own socket, which is not connected (qore#7567).
 

@@ -204,6 +204,42 @@ class SslPinnedCertTest inherits QUnit::Test {
         assertEq(NOTHING, r.err, "Strict, pinned: " + r.desc);
         r = unix_connect(pki.other_cert);
         checkMismatch(r, "Strict, another certificate pinned");
+
+        # a session that was set up with a pin keeps it: when the socket's pin is removed afterwards, a later
+        # verification setting is not re-applied to the session, which would be refused under Strict for want of a
+        # target host name
+        {
+            Counter done(1);
+            Queue stop_q();
+            background sub () {
+                on_exit done.dec();
+                try {
+                    Socket s = server.acceptSSL(10s);
+                    stop_q.get(10s);
+                    s.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the client ended the connection
+                }
+            }();
+            on_exit {
+                stop_q.push(True);
+                done.waitForZero();
+            }
+            Socket c();
+            on_exit c.close();
+            c.setSslPinnedCertificate(pki.localhost_cert);
+            c.connectUNIXSSL(path);
+            c.setSslPinnedCertificate();
+            *hash<ExceptionInfo> err;
+            try {
+                c.acceptAllCertificates(False);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            assertEq(NOTHING, err, sprintf("re-apply on a pinned session after the pin was removed: %y", err.desc));
+            assertTrue(c.verifyPeerCertificate() != X509_V_ERR_APPLICATION_VERIFICATION,
+                "the pinned session is not failed closed");
+        }
     }
 
     captureTest() {

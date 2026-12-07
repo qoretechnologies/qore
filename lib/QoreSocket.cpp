@@ -7383,8 +7383,12 @@ int SSLSocketHelper::reapplyVerifyMode(ExceptionSink* xsink, const char* mname) 
         // the process-wide mode applies to client connections only
         mode = qs.ssl_verify_mode;
     } else {
-        // the pin applies only to the session that it was set up for (not to the connection to an HTTPS proxy)
-        mode = getClientVerifyMode(xsink, mname, !pinned_cert_der.empty());
+        // a session set up with a pinned certificate is verified by the pin, which no verification setting changes
+        // (qore#8723): nothing is re-applied, also if the socket's pin was removed afterwards
+        if (!pinned_cert_der.empty()) {
+            return 0;
+        }
+        mode = getClientVerifyMode(xsink, mname, false);
         if (mode < 0) {
             // fail closed, as when the settings cannot be applied (qore#8538): the session must not keep a
             // verification that the settings of the socket refuse
