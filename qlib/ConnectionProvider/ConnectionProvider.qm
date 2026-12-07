@@ -958,9 +958,10 @@ public hashdecl FileLocationRedirect {
         without a value is accepted), as the default that applies without it is the connection's setting as well.
         The \c conn:// location handler raises \c LOCATION-ERROR for any other value.
 
-        @ref ConnectionProvider::FtpConnection "FtpConnection" fixes \c ssl_verify_cert in this way, so that a
-        location cannot turn off the TLS verification of the connection
-        (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
+        @ref ConnectionProvider::FtpConnection "FtpConnection" and @ref ConnectionProvider::HttpConnection
+        "HttpConnection" fix \c ssl_verify_cert in this way, so that a location cannot turn off the TLS verification
+        of the connection (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/8893">issue 8893</a>)
 
         @since ConnectionProvider 3.1
     */

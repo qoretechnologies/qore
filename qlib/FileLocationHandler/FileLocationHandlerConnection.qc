@@ -43,8 +43,9 @@ conn://<connection-name>/<path>[{<options>}]
       reusing those handlers' blocking, streaming, and polling implementations unchanged; the options of the
       location take precedence over those of the redirect, except for those that the redirect names in its
       \c fixed_opts: a location option with one of these names that sets another value than the connection's raises
-      \c LOCATION-ERROR (an \c ftp or \c ftps connection fixes \c ssl_verify_cert in this way;
-      <a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
+      \c LOCATION-ERROR (an FTP or HTTP connection fixes \c ssl_verify_cert in this way;
+      <a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8893">issue 8893</a>)
     - the connection provides a native handler object through
       \c ConnectionProvider::AbstractConnection::getFileLocationHandler()
 

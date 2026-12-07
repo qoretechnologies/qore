@@ -65,7 +65,9 @@ public namespace ConnectionProvider {
       (since %ConnectionProvider 3.1; see @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient::constructor()")
     - \c "ssl_verify_cert": if @ref True "True" then the server's certificate and host name will be verified; if
       @ref False "False", the server will not be verified; if not set, the process-wide TLS verification mode applies
-      (see set_global_tls_verify_mode()), which verifies the server by default
+      (see set_global_tls_verify_mode()), which verifies the server by default; the \c ssl_verify_cert option of a
+      \c conn:// file location cannot set another verification than the connection's
+      (<a href="https://github.com/qoretechnologies/qore/issues/8893">issue 8893</a>)
     - \c "timeout": transfer timeout to use in milliseconds (default: 45 seconds)
     - \c "username": The username for HTTP basic authentication; only used if no username or password is set in the
       URL and if the \c password option is also used
@@ -818,7 +820,9 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     /** @param path the path relative to any path in the connection URL
         @param write @ref True if the location will be written to
 
-        @return a @ref FileLocationRedirect hash for the connection's HTTP scheme
+        @return a @ref FileLocationRedirect hash for the connection's HTTP scheme; its \c fixed_opts names
+        \c ssl_verify_cert, so that the options of a \c conn:// location cannot set another TLS verification than the
+        connection's
 
         Connection options that the \c FileLocationHandler HTTP handler also understands are forwarded in the
         redirect so that TLS settings, timeouts, and any proxy configured on the connection are honored.
@@ -849,11 +853,14 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         }
 
         # forward only options that are actually set; a hash slice would include unset keys with no value, which
-        # the target handler would then treat as explicitly-supplied values
+        # the target handler would then treat as explicitly-supplied values; without ssl_verify_cert, the
+        # process-wide TLS verification mode applies, and a location option cannot set another verification than
+        # the connection's (qore#8893)
         return <FileLocationRedirect>{
             "scheme": urlh.protocol.val() ? urlh.protocol : "http",
             "location": authority + file_path,
-            "opts": map {$1: opts{$1}}, HttpFileLocationOptions, exists opts{$1},
+            "opts": (map {$1: opts{$1}}, HttpFileLocationOptions, exists opts{$1}),
+            "fixed_opts": ("ssl_verify_cert",),
         };
     }
 
