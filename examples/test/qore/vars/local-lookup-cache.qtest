@@ -14,7 +14,9 @@
     thread, through a cache of the entries found (ThreadLocalVariableData::findMaybe()); each case reads and writes
     locals whose entries the cache can hold while the stack changes under them: recursion that instantiates the same
     variables again, more locals than a block of the stack holds, exceptions that unwind frames, on_exit code, closures
-    and references, and other threads.  A debug build checks every hit of the cache against a search of the stack.
+    and references, other threads, and the parameters that the IR interpreter binds on the stack for its inlined calls,
+    which the ir, jit and tiered modes look up through the cache.  A debug build checks every hit of the cache against
+    a search of the stack.
 */
 class LocalLookupCacheTest inherits QUnit::Test {
     constructor() : Test("LocalLookupCacheTest", "1.0", \ARGV) {
@@ -28,6 +30,7 @@ class LocalLookupCacheTest inherits QUnit::Test {
         addTestCase("threads", \threads());
         addTestCase("entries of released instances reused", \reusedEntries());
         addTestCase("instances below the cached entry of the caller", \ownInstances());
+        addTestCase("parameters bound on the stack by inlined recursive calls", \stackBoundParams());
         set_return_value(main());
     }
 
@@ -234,6 +237,69 @@ class LocalLookupCacheTest inherits QUnit::Test {
         assertEq(15 + 5, f(5));
     }
 
+    #! A recursive function whose parameters are bound on the local variable stack (\c any parameters)
+    /** The IR interpreter runs a call of a function that it has the IR of in the caller's frame (an inlined call),
+        and binds the parameters that it cannot keep in slots of the callee's frame (an \c any parameter, for example)
+        on the local variable stack of the thread, where the callee looks them up; every level of a recursion then has
+        an entry of each parameter in the same frame of the stack.  Each level reads its parameters, whose values
+        depend on the level, past the top entries of the stack, before and after the recursive call, which reads its
+        own (qore#7936, qore#8763).
+    */
+    static any recAny(any n, any p1, any p2, any p3, any p4, any p5) {
+        if (n > 0) {
+            any r = LocalLookupCacheTest::recAny(n - 1, p1 - 1, p2 - 1, p3 - 1, p4 - 1, p5 - 1);
+            if (r != n - 1) {
+                throw "BAD-LOCAL", sprintf("level %d: the call returned %y", n, r);
+            }
+        }
+        if (p1 != n + 1 || p2 != n + 2 || p3 != n + 3 || p4 != n + 4 || p5 != n + 5) {
+            throw "BAD-LOCAL", sprintf("level %d: p1..p5: %y", n, (p1, p2, p3, p4, p5));
+        }
+        return n;
+    }
+
+    #! As recAny(), with parameters of both kinds: \c int parameters, which the IR interpreter can keep in slots, and
+    #! \c any parameters, which it binds on the stack
+    static int recMixed(int n, any p1, int p2, any p3, any p4, any p5) {
+        if (n > 0) {
+            int r = LocalLookupCacheTest::recMixed(n - 1, p1 - 1, p2 - 1, p3 - 1, p4 - 1, p5 - 1);
+            if (r != n - 1) {
+                throw "BAD-LOCAL", sprintf("level %d: the call returned %y", n, r);
+            }
+        }
+        if (p1 != n + 1 || p2 != n + 2 || p3 != n + 3 || p4 != n + 4 || p5 != n + 5) {
+            throw "BAD-LOCAL", sprintf("level %d: p1..p5: %y", n, (p1, p2, p3, p4, p5));
+        }
+        return n;
+    }
+
+    stackBoundParams() {
+        # a function, a static method and a closure that call themselves; each is called many times, so that the
+        # tiered mode also runs them after it has compiled them
+        code fa = any sub (any n, any p1, any p2, any p3, any p4, any p5) {
+            return local_lookup_cache_rec_any(n, p1, p2, p3, p4, p5);
+        };
+        code c;
+        c = any sub (any n, any p1, any p2, any p3, any p4, any p5) {
+            if (n > 0) {
+                any r = c(n - 1, p1 - 1, p2 - 1, p3 - 1, p4 - 1, p5 - 1);
+                if (r != n - 1) {
+                    throw "BAD-LOCAL", sprintf("closure level %d: the call returned %y", n, r);
+                }
+            }
+            if (p1 != n + 1 || p2 != n + 2 || p3 != n + 3 || p4 != n + 4 || p5 != n + 5) {
+                throw "BAD-LOCAL", sprintf("closure level %d: p1..p5: %y", n, (p1, p2, p3, p4, p5));
+            }
+            return n;
+        };
+        for (int i = 0; i < 300; ++i) {
+            assertEq(5, fa(5, 6, 7, 8, 9, 10));
+            assertEq(5, LocalLookupCacheTest::recAny(5, 6, 7, 8, 9, 10));
+            assertEq(5, LocalLookupCacheTest::recMixed(5, 6, 7, 8, 9, 10));
+            assertEq(5, c(5, 6, 7, 8, 9, 10));
+        }
+    }
+
     threads() {
         Counter c();
         list<int> results = ();
@@ -260,9 +326,9 @@ class LocalLookupCacheTest inherits QUnit::Test {
         here.  The locals are strings, which every execution mode reads from the stack in the AST interpreter, and
         each read of \c a has more than four entries of the stack above it (findMaybe() tries the top four before the
         cache), so that the reads go through the lookup cache in a release build too.  The compiled modes keep the
-        locals of a frame in native storage and look up on the stack only the parameters at the start of a frame (at
-        its top), so that the case runs there without a lookup through the cache; a debug build checks every hit of the
-        cache against a search of the stack in all modes.
+        locals of a frame in native storage, so that this case's locals are not looked up there; the parameters that
+        the IR interpreter binds on the stack for an inlined call are, through the cache, in the ir, jit and tiered
+        modes (see recAny()); a debug build checks every hit of the cache against a search of the stack in all modes.
     */
     static string reuse(int n) {
         string a = sprintf("a%d", n);
@@ -348,4 +414,18 @@ class LocalLookupCacheTest inherits QUnit::Test {
             }
         }
     }
+}
+
+#! A recursive function whose parameters are bound on the local variable stack; see LocalLookupCacheTest::recAny()
+any sub local_lookup_cache_rec_any(any n, any p1, any p2, any p3, any p4, any p5) {
+    if (n > 0) {
+        any r = local_lookup_cache_rec_any(n - 1, p1 - 1, p2 - 1, p3 - 1, p4 - 1, p5 - 1);
+        if (r != n - 1) {
+            throw "BAD-LOCAL", sprintf("function level %d: the call returned %y", n, r);
+        }
+    }
+    if (p1 != n + 1 || p2 != n + 2 || p3 != n + 3 || p4 != n + 4 || p5 != n + 5) {
+        throw "BAD-LOCAL", sprintf("function level %d: p1..p5: %y", n, (p1, p2, p3, p4, p5));
+    }
+    return n;
 }
