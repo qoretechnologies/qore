@@ -246,6 +246,24 @@ public:
 
     // pointer to parent namespace (nullptr if this is the root namespace or an unattached namespace)
     const qore_ns_private* parent = nullptr;
+
+    //! the namespace that this namespace is a copy of, if that one was not in the tree of a root namespace when it was
+    //! copied (qore#8665)
+    /** A binary module creates its namespaces in its initialization and adds a copy of them to each Program
+        (QoreNamespace::copy()); the builtin classes of a copy refer to the namespace that the module created, which
+        takes the location of the copy when the copy is added to the tree of a root namespace (see setLocation()).
+        For a copy of a copy, this is the namespace that the module created.  Only read when the copy is added (see
+        claimLocations()); the namespace that the module created lives as long as its classes, which the copy holds
+    */
+    const qore_ns_private* copied_from = nullptr;
+
+    //! the location of a namespace that is not in the tree of a root namespace, set once (qore#8665)
+    /** Set when the first copy of the namespace is added to the tree of a root namespace (setLocation()), to the path
+        of the copy there, and read with acquire semantics by getPath(): threads that add copies of a module's
+        namespaces to their Programs and threads that read the paths of the module's builtin classes run at the same
+        time.  The string is never changed once set and is freed with the namespace
+    */
+    mutable std::atomic<const std::string*> location{nullptr};
     q_ns_class_handler_t class_handler = nullptr;
 
     // namespace key-value store
@@ -281,7 +299,7 @@ public:
     // called when assimilating
     DLLLOCAL qore_ns_private(const char* n, const qore_ns_private& old)
         : name(n),
-            path(old.path),
+            path(old.getPathString()),
             decl_seq(old.decl_seq),
             ns(new QoreNamespace(this)),
             constant(this), pub(old.pub),
@@ -297,7 +315,8 @@ public:
 
     DLLLOCAL qore_ns_private(const qore_ns_private& old, const QoreParseOptions& po, QoreNamespace* ns)
         : name(old.name),
-            path(old.path),
+            // the location of a namespace that has one (qore#8665)
+            path(old.getPathString()),
             decl_seq(old.decl_seq),
             ns(ns),
             classList(old.classList, po, this),
@@ -313,6 +332,12 @@ public:
             builtin(old.builtin),
             imported(old.imported || (!old.root && !old.builtin)),
             class_handler(old.class_handler) {
+        // the copy of a namespace that is not in the tree of a root namespace (one that a binary module created)
+        // refers to it, so that the namespace takes the location of the copy when the copy is added to such a tree
+        // (qore#8665)
+        if (!old.root && !old.getRoot()) {
+            copied_from = old.copied_from ? old.copied_from : &old;
+        }
         if (!old.from_modules.empty()) {
             from_modules = old.from_modules;
         }
@@ -340,14 +365,23 @@ public:
 
     DLLLOCAL ~qore_ns_private();
 
+    //! returns the full namespace path with the leading "::": its location if it has one (qore#8665)
+    /** A namespace that a binary module created and that is not in the tree of a root namespace has the location of
+        its first copy added to such a tree once one is (see setLocation()); otherwise its path
+    */
+    DLLLOCAL const std::string& getPathString() const {
+        const std::string* loc = location.load(std::memory_order_acquire);
+        return loc ? *loc : path;
+    }
+
     // get the full namespace path with the leading "::"
     DLLLOCAL const char* getPath() const {
-        assert(!path.empty());
-        return path.c_str();
+        assert(!getPathString().empty());
+        return getPathString().c_str();
     }
 
     DLLLOCAL void getPath(std::string& str, bool anchored = false, bool need_next = false) const {
-        str = path;
+        str = getPathString();
         if (!anchored) {
             str.erase(0, 2);
         }
@@ -597,6 +631,32 @@ public:
         in any case, as one of them can have been given a parent while this namespace had another path.
     */
     DLLLOCAL void updatePathRecursive();
+
+    //! returns true if the namespace has its location: it is in the tree of a root namespace, or it is a namespace
+    //! that a binary module created whose copy was added to such a tree (qore#8665)
+    DLLLOCAL bool hasLocation() const {
+        return root || location.load(std::memory_order_acquire) || getRoot();
+    }
+
+    //! gives the namespaces that the namespaces of this tree are copies of the locations of their copies (qore#8665)
+    /** Called when the tree is added to the tree of a root namespace, with the paths of its namespaces updated (see
+        updatePathRecursive()): each namespace of the tree that is a copy of a namespace that a binary module created
+        (copied_from) gives it its path (setLocation()).
+
+        @param err the error if a namespace has another location already
+
+        @return 0 for OK, -1 if a namespace has another location; the namespaces before it in the tree keep the
+        locations set
+    */
+    DLLLOCAL int claimLocations(std::string& err) const;
+
+    //! sets the location of this namespace, which is not in the tree of a root namespace, once (qore#8665)
+    /** @param loc the path of a copy of the namespace in the tree of a root namespace
+        @param err the error if the namespace has another location already
+
+        @return 0 for OK (also if the namespace has this location already), -1 if it has another location
+    */
+    DLLLOCAL int setLocation(const std::string& loc, std::string& err) const;
 
     DLLLOCAL int parseAddPendingClass(const QoreProgramLocation* loc, const NamedScope& n, QoreClass* oc);
     DLLLOCAL int parseAddPendingClass(const QoreProgramLocation* loc, QoreClass* oc);

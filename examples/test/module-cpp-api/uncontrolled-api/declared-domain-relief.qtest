@@ -94,7 +94,7 @@ bypath_ret_ref: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional
 mod_ret_undeclared_ref: INVALID-FUNCTION-ACCESS: builtin function 'get_async_io_logger()'; functional domain: PROCESS_CONTROL
 caller_mod_cls_method_ref: INVALID-FUNCTION-ACCESS: builtin method '::Qore::SSLTrustStore::getStoreCount()'; functional domain: EXTERNAL_INFO
 caller_obj_method_ref: INVALID-FUNCTION-ACCESS: builtin method '::Qore::GetOpt::parse3(softlist<auto> arguments)'; functional domain: PROCESS_CONTROL
-caller_member: INVALID-FUNCTION-ACCESS: builtin member '::UncontrolledProbe::InfoFieldProbe::field'; functional domain: EXTERNAL_INFO
+caller_member: INVALID-FUNCTION-ACCESS: builtin member '::Qore::UncontrolledProbe::InfoFieldProbe::field'; functional domain: EXTERNAL_INFO
 create_own: 1
 create_builtin: 1
 create_own_args: 1
@@ -148,7 +148,7 @@ bypath_ret_ref: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional
 mod_ret_undeclared_ref: nothing
 caller_mod_cls_method_ref: INVALID-FUNCTION-ACCESS: builtin method '::Qore::SSLTrustStore::getStoreCount()'; functional domain: EXTERNAL_INFO
 caller_obj_method_ref: INVALID-FUNCTION-ACCESS: builtin method '::Qore::GetOpt::parse3(softlist<auto> arguments)'; functional domain: PROCESS_CONTROL
-caller_member: INVALID-FUNCTION-ACCESS: builtin member '::UncontrolledProbe::InfoFieldProbe::field'; functional domain: EXTERNAL_INFO
+caller_member: INVALID-FUNCTION-ACCESS: builtin member '::Qore::UncontrolledProbe::InfoFieldProbe::field'; functional domain: EXTERNAL_INFO
 create_own: 1
 create_builtin: 1
 create_own_args: 1

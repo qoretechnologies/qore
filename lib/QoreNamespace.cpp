@@ -33,6 +33,9 @@
 
 #include <algorithm>
 #include <unordered_set>
+#include <memory>
+#include <mutex>
+#include <string>
 
 #include "qore/intern/ParserSupport.h"
 #include "qore/intern/QoreRegexBase.h"
@@ -626,9 +629,16 @@ void QoreNamespace::addSystemClass(QoreClass* oc) {
     // published, and the marking event is completed after
     RuntimeMarkingHelper rmh(*priv);
     if (qore_class_private::get(*oc)->setNamespaceConditional(priv)) {
-        // generate builtin class signature
+        // generate builtin class signature: it names the location of the namespace of the class, which is not known
+        // yet for a namespace that a binary module creates in its initialization and adds to Programs later; for
+        // such a namespace, the signature names the namespace of the path that the class was created with, its
+        // documented location, if that path ends in its name, so that the classes of the same name in such namespaces
+        // created with the same path have different signatures (qore#8665); the signature is made once, before the
+        // class is published, and does not change when the namespace gets its location
         std::string path;
-        priv->getPath(path);
+        if (priv->hasLocation() || !qore_class_private::get(*oc)->getCreatedNamespacePath(path)) {
+            priv->getPath(path);
+        }
         qore_class_private::get(*oc)->finalizeBuiltin(path.c_str());
         if (rmh) {
             qore_class_private::get(*oc)->setProgramLocal(rmh.marked_types, rmh.marked_owners);
@@ -702,6 +712,9 @@ qore_ns_private::~qore_ns_private() {
     for (auto& i : typedefMap) {
         delete i.second;
     }
+
+    // the location set once by setLocation() (qore#8665)
+    delete location.load(std::memory_order_acquire);
 }
 
 //! Collects the mortal declarations of the namespace tree \a old that its copy \a copy (nullptr if the namespace was
@@ -1406,11 +1419,91 @@ void qore_ns_private::addNamespace(qore_ns_private* nns) {
     nns->updatePathRecursive();
 
     QoreModuleContext* qmc = get_module_context();
+
+    // a tree added to the tree of a root namespace gives the namespaces that its namespaces are copies of (the
+    // namespaces that a binary module created, which its builtin classes refer to) their locations (qore#8665)
+    if (getRoot()) {
+        std::string err;
+        if (nns->claimLocations(err)) {
+            if (qmc) {
+                // the namespace is not added: a module whose namespace initialization adds copies of one namespace
+                // at two locations cannot be loaded
+                std::unique_ptr<QoreNamespace> holder(nns->ns);
+                qmc->error("%s", err.c_str());
+                return;
+            }
+            // outside a module's namespace initialization there is no sink for the error: the namespace is added,
+            // and the namespace that it is a copy of keeps its first location
+        }
+    }
+
     if (qmc) {
         addModuleNamespace(nns, *qmc);
     } else {
         addCommitNamespaceIntern(nns);
     }
+}
+
+namespace {
+//! serializes the setting of namespace locations (qore#8665)
+/** A leaf lock: taken in qore_ns_private::setLocation() (from qore_ns_private::addNamespace(), under the runtime
+    namespace write lock of the Program that the namespace is added to, if any), which takes no other lock while
+    holding it; readers of a location do not take it (qore_ns_private::getPathString())
+*/
+std::mutex ns_location_lock;
+}
+
+//! Returns the error of a copy of a namespace at \a loc whose namespace has the location \a cur (qore#8665)
+static void ns_location_error(const std::string& path, const std::string& loc, const std::string& cur,
+        std::string& err) {
+    err = "cannot add a copy of namespace '";
+    err += path;
+    err += "' at '";
+    err += loc;
+    err += "': the namespace that it is a copy of is at '";
+    err += cur;
+    err += "'; a namespace that a module creates can be added to Programs at one location only";
+}
+
+int qore_ns_private::setLocation(const std::string& loc, std::string& err) const {
+    assert(!root);
+    assert(loc.rfind("::", 0) == 0);
+    // the location of a namespace is set once, by the first copy added to a Program: the copies added to the other
+    // Programs only compare it, without the lock
+    if (const std::string* cur = location.load(std::memory_order_acquire)) {
+        if (*cur == loc) {
+            return 0;
+        }
+        ns_location_error(path, loc, *cur, err);
+        return -1;
+    }
+    // made before the lock is taken: an allocation that fails leaves the namespace without a location
+    std::unique_ptr<std::string> nloc(new std::string(loc));
+    std::lock_guard<std::mutex> lck(ns_location_lock);
+    // another thread can have set it since it was read above
+    if (const std::string* cur = location.load(std::memory_order_relaxed)) {
+        if (*cur == loc) {
+            return 0;
+        }
+        ns_location_error(path, loc, *cur, err);
+        return -1;
+    }
+    // published once complete: readers load it with acquire semantics
+    location.store(nloc.release(), std::memory_order_release);
+    return 0;
+}
+
+int qore_ns_private::claimLocations(std::string& err) const {
+    // a namespace that is in the tree of a root namespace itself has its location there
+    if (copied_from && !copied_from->root && !copied_from->getRoot() && copied_from->setLocation(path, err)) {
+        return -1;
+    }
+    for (auto& i : nsl.nsmap) {
+        if (i.second->priv->claimLocations(err)) {
+            return -1;
+        }
+    }
+    return 0;
 }
 
 void qore_ns_private::updateDepthRecursive(unsigned ndepth) {

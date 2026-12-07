@@ -3655,6 +3655,11 @@
       @ref Qore::Reflection::Namespace::getPathName() "Namespace::getPathName()"
       (<a href="https://github.com/qoretechnologies/qore/issues/8785">issue 8785</a>)
 
+    - the builtin classes of a binary module's namespace added to Programs at another path than it was created with
+      report their location in @ref Qore::Reflection::Class::getPathName() "Class::getPathName()" and
+      @ref Qore::Reflection::Class::getNamespace() "Class::getNamespace()", and same-named such classes are no
+      longer taken for one another (<a href="https://github.com/qoretechnologies/qore/issues/8665">issue 8665</a>)
+
     - Server-Sent Events streams are always sent in UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the
       \c Accept-Charset of the request; an HTTP/1.x stream whose event could not be converted to the socket's encoding
       ended without an error (see @ref httpserverasyncio_sse_encoding)

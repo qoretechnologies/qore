@@ -8475,16 +8475,23 @@ void QoreClass::finalizeBuiltinWithoutRegistration() {
     // the signature names the namespace path of the class, from the path that the class was created with, in the form
     // of qore_ns_private::getPath() that QoreNamespace::addSystemClass() uses (no leading "::")
     std::string nspath;
-    const std::string& path = priv->path;
-    size_t len = priv->name.size();
-    if (path.size() > len + 2 && !path.compare(path.size() - len, len, priv->name)
-            && !path.compare(path.size() - len - 2, 2, "::")) {
-        nspath = path.substr(0, path.size() - len - 2);
-        if (!nspath.compare(0, 2, "::")) {
-            nspath.erase(0, 2);
-        }
-    }
+    priv->getCreatedNamespacePath(nspath);
     priv->finalizeBuiltin(nspath.c_str());
+}
+
+bool qore_class_private::getCreatedNamespacePath(std::string& nspath) const {
+    nspath.clear();
+    size_t len = name.size();
+    if (path.size() < len + 2 || path.compare(path.size() - len, len, name)
+            || path.compare(path.size() - len - 2, 2, "::")) {
+        return false;
+    }
+    nspath = path.substr(0, path.size() - len - 2);
+    if (!nspath.compare(0, 2, "::")) {
+        nspath.erase(0, 2);
+    }
+    // a path without a namespace names no location
+    return !nspath.empty();
 }
 
 int QoreClass::runtimeCheckInstantiateClass(ExceptionSink* xsink) const {

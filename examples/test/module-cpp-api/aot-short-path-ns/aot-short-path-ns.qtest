@@ -1,0 +1,438 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes started with their own execution modes
+# test-platform: macos - AOT code generation and linking of qcc modules, and binary module loading
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "aotspnprobe" and "aotspnconflict" test modules (aotspnprobe-module.cpp) are built into the build tree by
+# examples/test/module-cpp-api/CMakeLists.txt and are not installed, so QORE_MODULE_DIR must include the build tree
+# (run_tests.sh does this)
+
+%modern
+%no-child-restrictions
+
+%requires aotspnprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class AotShortPathNsTest
+
+#! Tests the paths of the declarations in namespaces that a binary module creates with short paths (qore#8665)
+/** A namespace that a binary module creates with <tt>new QoreNamespace("X")</tt> has the path \c "::X"; added to
+    another namespace, it is at the path of that namespace followed by its name.  The namespaces that a module creates
+    in its initialization are copied into each Program that loads it, and its builtin classes refer to the namespace
+    that the module created, not to the copy: that namespace takes the location of its first copy that is added to a
+    Program, and a copy added at another location is an error of the module's initialization.  Every path by which a
+    compiled module records a namespace, class, hashdecl, function or type is then the location of the declaration,
+    and the loader finds each declaration where the image recorded it.
+
+    The scripts run with the source modules and with the modules AOT-compiled with \c -O0 and \c -O3, in the default
+    execution mode and in every execution mode, and expect the same output, for:
+    - user classes (a subclass declared before its base class), a hashdecl, typed functions and a constant declared
+      in namespaces that \c aotspnprobe creates with short paths, under the root namespace and under \c Qore, and a
+      class of another namespace that inherits one of them
+    - two namespaces \c X with a class \c Cls each, under different parents: a user class inherits the right one,
+      and an object of one is not accepted for the other
+    - a builtin class in a namespace created at \c "::SpnQOuter::X" and added below \c Qore, with a user class at
+      \c ::SpnQOuter::X::Cls in the module that uses it
+    - the paths of these classes as reflection reports them
+    - \c aotspnconflict, which adds copies of one namespace to two locations: it cannot be loaded
+*/
+class AotShortPathNsTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string qlib_dir;
+
+        #! holds the modules and scripts
+        TmpDir tmp("qore-aot-short-path-ns-");
+
+        #! the directory with the source modules
+        string src_dir;
+        #! the directories with the AOT modules, by optimization level
+        hash<string, string> qmod_dirs;
+
+        #! the output of the script of the module with user declarations in namespaces with short paths
+        const ExpectedUserOutput = "UX: sub 2 base 1 h 7 id Sub c 3; QUX: sub 12 h 13 id QSub
+ext: v 4 is-base True id Ext h 9
+";
+
+        #! the output of the script of the module with classes inheriting the classes of two namespaces \c X
+        const ExpectedTwinOutput = "a 100 b 200 other 200
+b-is-other True b-is-outer False a-is-other False a-is-outer True
+takeOther(A): rejected; takeOther(B): 200
+";
+
+        #! the output of the script of the module with the class below \c Qore and its decoy
+        const ExpectedQoreOutput = "Q: 300 mk: 300 arg: 300 decoy: 999 q-is-builtin True q-is-decoy False
+";
+
+        #! the output of the script with the reflection paths of the classes
+        const ExpectedPathOutput = "SpnOuter::X::Cls
+SpnOther::X::Cls
+Qore::SpnQOuter::X::Cls
+SpnQOuter::X::Cls
+SpnOuter::X SpnOther::X Qore::SpnQOuter::X Qore::Reflection
+";
+    }
+
+    constructor() : QUnit::Test("AotShortPathNsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        src_dir = tmp.path + "/src";
+        mkdir(src_dir);
+        foreach string opt in ("O0", "O3") {
+            qmod_dirs{opt} = tmp.path + "/qmod-" + opt;
+            mkdir(qmod_dirs{opt});
+        }
+        writeFile(src_dir + "/SpnUMod.qm", userModuleCode());
+        writeFile(src_dir + "/SpnMod.qm", twinModuleCode());
+        writeFile(src_dir + "/SpnQMod.qm", qoreModuleCode());
+
+        foreach string opt in (("source",) + keys qmod_dirs) {
+            string sfx = opt == "source" ? "source modules" : "AOT modules -" + opt;
+            addTestCase("user declarations in namespaces with short paths, " + sfx, \userTest(), opt);
+            addTestCase("same-named classes in same-named namespaces, " + sfx, \twinTest(), opt);
+            addTestCase("a builtin class in a namespace created at another path, " + sfx, \qoreTest(), opt);
+        }
+        addTestCase("the paths of the classes", \pathTest());
+        addTestCase("a namespace added at two locations", \conflictTest());
+        set_return_value(main());
+    }
+
+    userTest(string opt) {
+        checkAllModes(opt, "SpnUMod", writeFile(tmp.path + "/user.q", userScriptCode()), ExpectedUserOutput);
+    }
+
+    twinTest(string opt) {
+        checkAllModes(opt, "SpnMod", writeFile(tmp.path + "/twin.q", twinScriptCode()), ExpectedTwinOutput);
+    }
+
+    qoreTest(string opt) {
+        checkAllModes(opt, "SpnQMod", writeFile(tmp.path + "/qore.q", qoreScriptCode()), ExpectedQoreOutput);
+    }
+
+    pathTest() {
+        string script = writeFile(tmp.path + "/path.q", pathScriptCode());
+        foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(src_dir, script, mode));
+            assertEq(ExpectedPathOutput, r.out, sprintf("%s (stderr: %s)", mode, r.stderr));
+            assertEq(0, r.rc, sprintf("%s: exit code", mode));
+        }
+    }
+
+    conflictTest() {
+        string script = writeFile(tmp.path + "/conflict.q", "%modern
+try {
+    load_module(\"aotspnconflict\");
+    print(\"loaded\\n\");
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"%s: %s\\n\", ex.err, ex.desc);
+}
+");
+        foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(src_dir, script, mode),
+                True);
+            string desc = sprintf("%s: %s", mode, r.out);
+            assertRegex("^MODULE-LOAD-ERROR: .*namespace '::SpnConflict' .*'::Qore::SpnConflict'.*"
+                "'::SpnConflict'", r.stdout, desc);
+            assertFalse(r.stdout =~ /^loaded$/m, desc);
+            assertEq(0, r.rc, sprintf("%s: exit code", mode));
+        }
+    }
+
+    #! runs \a script with the module \a name from source or AOT-compiled with \a opt in every mode and checks the
+    #! output
+    private checkAllModes(string opt, string name, string script, string expected) {
+        string dir;
+        if (opt == "source") {
+            dir = src_dir;
+        } else {
+            dir = qmod_dirs{opt};
+            compileModule(src_dir, name, dir, opt);
+        }
+        foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+            # the AOT module must load without a fallback to its source
+            string env = opt == "source" ? "" : "QORE_AOT_SOURCE_FALLBACK=0 ";
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(env + command(dir, script, mode));
+            string desc = sprintf("%s: %s, %s", name, opt, mode);
+            assertEq(expected, r.out, sprintf("%s (stderr: %s)", desc, r.stderr));
+            assertEq("", r.stderr, desc + ": stderr");
+            assertEq(0, r.rc, desc + ": exit code");
+            if (opt != "source") {
+                assertEq((), r.loader_warnings, desc + ": loader warnings");
+            }
+        }
+    }
+
+    #! the module with user declarations in the namespaces that aotspnprobe creates with short paths
+    private string userModuleCode() {
+        return "%modern
+%requires aotspnprobe
+
+module SpnUMod {
+    version = \"1.0\";
+    desc = \"a module for aot-short-path-ns.qtest\";
+    author = \"Qore Technologies, s.r.o.\";
+    license = \"MIT\";
+}
+
+public namespace SpnUser {
+public namespace UX {
+# declared before its base class
+public class Sub inherits Base {
+    int v() {
+        return 2;
+    }
+}
+public class Base {
+    int v() {
+        return 1;
+    }
+}
+public hashdecl H {
+    int a = 7;
+}
+public int sub useH(hash<H> h) {
+    return h.a;
+}
+public *Base sub idBase(*Base b) {
+    return b;
+}
+public const C = 3;
+}
+}
+
+public namespace Qore {
+public namespace SpnQUser {
+public namespace UX {
+public class QBase {
+    int v() {
+        return 11;
+    }
+}
+public class QSub inherits QBase {
+    int v() {
+        return 12;
+    }
+}
+public hashdecl QH {
+    int a = 13;
+}
+public int sub useQH(hash<QH> h) {
+    return h.a;
+}
+public *QBase sub idQBase(*QBase b) {
+    return b;
+}
+}
+}
+}
+
+public namespace SpnUMod {
+#! a class of another namespace inheriting a class of a namespace with a short path
+public class Ext inherits SpnUser::UX::Base {
+    int v() {
+        return 4;
+    }
+}
+
+public string sub run() {
+    return sprintf(\"UX: sub %d base %d h %d id %s c %d; QUX: sub %d h %d id %s\", (new SpnUser::UX::Sub()).v(),
+        (new SpnUser::UX::Base()).v(), SpnUser::UX::useH(<SpnUser::UX::H>{}),
+        SpnUser::UX::idBase(new SpnUser::UX::Sub()).className(), SpnUser::UX::C,
+        (new Qore::SpnQUser::UX::QSub()).v(), Qore::SpnQUser::UX::useQH(<Qore::SpnQUser::UX::QH>{}),
+        Qore::SpnQUser::UX::idQBase(new Qore::SpnQUser::UX::QSub()).className());
+}
+
+#! uses a class of this namespace that inherits a class of a namespace with a short path
+public string sub runExt() {
+    Ext e();
+    return sprintf(\"ext: v %d is-base %y id %s h %d\", e.v(), e instanceof SpnUser::UX::Base,
+        SpnUser::UX::idBase(e).className(), SpnUser::UX::useH(<SpnUser::UX::H>{\"a\": 9}));
+}
+}
+";
+    }
+
+    #! the script of the module with user declarations
+    private string userScriptCode() {
+        return "%modern
+%requires aotspnprobe
+%requires SpnUMod
+
+# the declarations of the module in the namespaces of aotspnprobe are not exported to this Program (qore#8708):
+# the module's functions use them
+printf(\"%s\\n%s\\n\", SpnUMod::run(), SpnUMod::runExt());
+";
+    }
+
+    #! the module with classes inheriting the classes of the two namespaces X with a class Cls each
+    private string twinModuleCode() {
+        return "%modern
+%requires aotspnprobe
+
+module SpnMod {
+    version = \"1.0\";
+    desc = \"a module for aot-short-path-ns.qtest\";
+    author = \"Qore Technologies, s.r.o.\";
+    license = \"MIT\";
+}
+
+public namespace SpnMod {
+public class A inherits SpnOuter::X::Cls {
+}
+public class B inherits SpnOther::X::Cls {
+}
+public int sub ta() {
+    return (new A()).t();
+}
+public int sub tb() {
+    return (new B()).t();
+}
+public SpnOther::X::Cls sub mkOther() {
+    return new SpnOther::X::Cls();
+}
+public int sub takeOther(SpnOther::X::Cls c) {
+    return c.t();
+}
+}
+";
+    }
+
+    #! the script of the module with the classes of the two namespaces X
+    private string twinScriptCode() {
+        return "%modern
+%requires aotspnprobe
+%requires SpnMod
+
+SpnMod::A a();
+SpnMod::B b();
+printf(\"a %d b %d other %d\\n\", SpnMod::ta(), SpnMod::tb(), SpnMod::mkOther().t());
+printf(\"b-is-other %y b-is-outer %y a-is-other %y a-is-outer %y\\n\", b instanceof SpnOther::X::Cls,
+    b instanceof SpnOuter::X::Cls, a instanceof SpnOther::X::Cls, a instanceof SpnOuter::X::Cls);
+string ra;
+try {
+    ra = sprintf(\"%d\", call_function(\\SpnMod::takeOther(), a));
+} catch (hash<ExceptionInfo> ex) {
+    ra = \"rejected\";
+}
+printf(\"takeOther(A): %s; takeOther(B): %d\\n\", ra, call_function(\\SpnMod::takeOther(), b));
+";
+    }
+
+    #! the module with a class inheriting the class below Qore, and a user class at the path that the namespace of
+    #! that class was created with
+    private string qoreModuleCode() {
+        return "%modern
+%requires aotspnprobe
+
+module SpnQMod {
+    version = \"1.0\";
+    desc = \"a module for aot-short-path-ns.qtest\";
+    author = \"Qore Technologies, s.r.o.\";
+    license = \"MIT\";
+}
+
+# a class at the path of the binary module's namespace as it was created (\"::SpnQOuter::X\"), not where it is
+public namespace SpnQOuter {
+public namespace X {
+public class Cls {
+    int t() {
+        return 999;
+    }
+}
+}
+}
+
+public namespace SpnQMod {
+public class Q inherits Qore::SpnQOuter::X::Cls {
+}
+
+public Qore::SpnQOuter::X::Cls sub mk() {
+    return new Qore::SpnQOuter::X::Cls();
+}
+
+public int sub useArg(Qore::SpnQOuter::X::Cls c) {
+    return c.t();
+}
+
+public string sub run() {
+    Q q();
+    return sprintf(\"Q: %d mk: %d arg: %d decoy: %d q-is-builtin %y q-is-decoy %y\", q.t(), mk().t(), useArg(q),
+        (new ::SpnQOuter::X::Cls()).t(), q instanceof Qore::SpnQOuter::X::Cls, q instanceof ::SpnQOuter::X::Cls);
+}
+}
+";
+    }
+
+    #! the script of the module with the class below Qore
+    private string qoreScriptCode() {
+        return "%modern
+%requires aotspnprobe
+%requires SpnQMod
+
+printf(\"%s\\n\", SpnQMod::run());
+";
+    }
+
+    #! the script printing the paths of the classes as reflection reports them
+    private string pathScriptCode() {
+        return "%modern
+%requires aotspnprobe
+%requires reflection
+%requires SpnQMod
+
+foreach string c in ((\"SpnOuter::X::Cls\", \"SpnOther::X::Cls\", \"Qore::SpnQOuter::X::Cls\",
+        \"::SpnQOuter::X::Cls\")) {
+    printf(\"%s\\n\", Class::forName(c).getPathName());
+}
+list<string> ns_paths;
+foreach string c in ((\"SpnOuter::X::Cls\", \"SpnOther::X::Cls\", \"Qore::SpnQOuter::X::Cls\",
+        \"Qore::Reflection::Class\")) {
+    ns_paths += Class::forName(c).getNamespace().getPathName();
+}
+printf(\"%s\\n\", ns_paths.join(\" \"));
+";
+    }
+
+    #! writes \a text to \a path and returns the path
+    private string writeFile(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(text);
+        return path;
+    }
+
+    #! the module path of a child: \a dir with the modules, the repository's qlib and the module path of this test
+    private string modulePath(string dir) {
+        *string env_dir = ENV.QORE_MODULE_DIR;
+        return env_dir ? dir + ":" + qlib_dir + ":" + env_dir : dir + ":" + qlib_dir;
+    }
+
+    #! AOT-compiles the module \a name in \a src to \a out_dir with the given optimization level
+    private compileModule(string src, string name, string out_dir, string opt) {
+        string qmod = out_dir + "/" + name + ".qmod";
+        if (is_file(qmod)) {
+            return;
+        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+            "DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s --module -%s --output %s %s", libqore_dir,
+            libqore_dir, libqore_dir, modulePath(src), qcc_bin, opt, qmod, src + "/" + name + ".qm"));
+        assertTrue(is_file(qmod), sprintf("compiled %s.qmod -%s: %s%s", name, opt, r.out, r.stderr));
+    }
+
+    #! the command running \a script in \a mode (the default execution mode if \c "default") with the modules in
+    #! \a dir
+    private string command(string dir, string script, string mode) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s -b --enable-debug "
+            "%s %s", libqore_dir, libqore_dir, libqore_dir, modulePath(dir), qore_bin,
+            mode == "default" ? "" : "--exec-mode=" + mode, script);
+    }
+}
