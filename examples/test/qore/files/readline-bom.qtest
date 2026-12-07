@@ -29,7 +29,7 @@ class ReadLineBomTest inherits QUnit::Test {
         const LinesEol = ("AB\n", "çd\r\n", "€\r", "z");
 
         #! the lines of the data of pipes: a carriage return that does not end the data is followed by a line feed,
-        #! as the character after one, read to look for a line feed, cannot be given back to a pipe
+        #! as the character after one, read to look for a line feed, is not given back to a pipe (qore#8914)
         const PipeText = "AB\nçd\r\n€\r\nz";
         #! the lines of PipeText without their ends
         const PipeLines = ("AB", "çd", "€", "z");
@@ -366,10 +366,30 @@ class ReadLineBomTest inherits QUnit::Test {
             binary data = c[1] + binary(convert_encoding("AB\nz", c[0]));
             File f();
             f.open2(writeFile(data), O_RDONLY, 0, c[0]);
-            list<string> file_lines = readLines(f, c[0], False, NOTHING, c[0] + " file with the other mark");
-            assertEq(file_lines, readLines(pipe(data, c[0]), c[0], False, NOTHING, c[0] + " pipe with the other mark"),
-                c[0] + " pipe with a mark of the other byte order");
+            # the lines, or the error of a read (U+FFFE0000 is not valid UTF-32)
+            auto file_result = rawLines(f);
+            auto pipe_result = rawLines(pipe(data, c[0]));
+            assertEq(file_result, pipe_result, c[0] + " pipe with a mark of the other byte order");
+            # the U+FFFE of UTF-16 is a character of the first line
+            if (c[0] =~ /^UTF-16/) {
+                assertEq(("\ufffeAB", "z"), pipe_result, c[0] + " pipe with a mark of the other byte order: lines");
+            } else {
+                assertEq("INVALID-ENCODING", pipe_result, c[0] + " pipe with a mark of the other byte order: error");
+            }
         }
+    }
+
+    #! returns the lines of a file in UTF-8 without their ends, or the error of the read of a line
+    private static auto rawLines(ReadOnlyFile f) {
+        list<string> rv = ();
+        try {
+            while (exists (*string line = f.readLine(False))) {
+                rv += convert_encoding(line, "UTF-8");
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return rv;
     }
 
     pipeShort() {
