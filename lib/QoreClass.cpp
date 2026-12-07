@@ -10096,7 +10096,7 @@ DLLLOCAL void qore_decl_path_test_hook(const char* name, int point) {
     namespace is attached to a root namespace, unless the thread holds its write lock; the lock keeps a thread that
     deletes the Program that owns it from destroying it (the hook can therefore not wait for that thread to finish)
 */
-extern "C" DLLEXPORT void qore_dbg_set_decl_path_hook(void (*hook)(const char*, int)) {
+extern "C" DLLLOCAL void qore_dbg_set_decl_path_hook(void (*hook)(const char*, int)) {
     decl_path_hook.store(hook, std::memory_order_release);
 }
 

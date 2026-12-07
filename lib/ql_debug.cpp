@@ -43379,7 +43379,7 @@ static QoreValue f_dbg_reference_bind_strict(const QoreListNode* params, Runtime
 // qore#8155's test hook setters (QoreClass.cpp)
 extern "C" void qore_dbg_set_class_ns_hook(void (*hook)(const QoreClass*, int));
 extern "C" void qore_dbg_set_root_ns_hook(void (*hook)(const QoreProgram*, int));
-extern "C" void qore_dbg_set_decl_path_hook(void (*hook)(const char*, int));
+extern "C" DLLLOCAL void qore_dbg_set_decl_path_hook(void (*hook)(const char*, int));
 
 namespace {
 //! the hold point "decl-ns-loaded" of the tests of qore#8592 on qore#8155's test hooks: holds the first reader of a
