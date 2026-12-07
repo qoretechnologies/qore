@@ -177,7 +177,7 @@ public class DeclOwnerLifetimeTest inherits QUnit::Test {
 
     #! a lookup that has entered the Program is waited for by its deletion; it reads the namespace of the class again
     #! once it has the read lock of the runtime namespace, which the deletion has cleared before it waits: the class
-    #! of a deleted Program has no methods to find then (qore#8592)
+    #! of a deleted Program has no static or callable methods to find then (qore#8592)
     enteredLookupTest() {
         skipIfNoDebugging();
         foreach string kind in ("callable", "static", "callable-static") {

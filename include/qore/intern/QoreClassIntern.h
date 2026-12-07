@@ -5928,7 +5928,8 @@ public:
 
     //! Returns true if the Program that owned the class through its namespace has been deleted: the class has no
     //! source Program, was not released by one, and the namespace that declared it has been destroyed with the
-    //! namespace tree of that Program; its methods are not found and its code does not run (qore#8592)
+    //! namespace tree of that Program; its static methods are not found, none of its methods is callable
+    //! (runtimeHasCallableMethod()) and its code does not run (qore#8592)
     DLLLOCAL bool ownerDeleted() const {
         return !spgm.load() && !released_spgm_id.load() && !hasNamespace() && namespaceIsDeleted();
     }

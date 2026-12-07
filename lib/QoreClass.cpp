@@ -7603,7 +7603,7 @@ const QoreMethod* QoreClass::findStaticMethod(const char* nme) const {
     // the namespace is used while the thread is in the Program that owns it (qore#8155)
     QoreNamespaceEntry ns_pgm_helper;
     const qore_ns_private* n = priv->enterNamespace(ns_pgm_helper);
-    // a class whose Program has been deleted has no methods to find (qore#8592)
+    // a class whose Program has been deleted has no static methods to find (qore#8592)
     if (!n && priv->ownerDeleted()) {
         return nullptr;
     }
@@ -7620,7 +7620,7 @@ const QoreMethod* QoreClass::findStaticMethod(const char* nme, ClassAccess& acce
     // the namespace is used while the thread is in the Program that owns it (qore#8155)
     QoreNamespaceEntry ns_pgm_helper;
     const qore_ns_private* n = priv->enterNamespace(ns_pgm_helper);
-    // a class whose Program has been deleted has no methods to find (qore#8592)
+    // a class whose Program has been deleted has no static methods to find (qore#8592)
     if (!n && priv->ownerDeleted()) {
         return nullptr;
     }
@@ -12529,7 +12529,7 @@ const QoreMethod* qore_class_private::runtimeFindCallableStaticMethod(const char
         // the namespace is used while the thread is in the Program that owns it (qore#8155)
         QoreNamespaceEntry ns_pgm_helper;
         const qore_ns_private* n = enterNamespace(ns_pgm_helper);
-        // a class whose Program has been deleted has no methods to find (qore#8592)
+        // a class whose Program has been deleted has no static methods to call (qore#8592)
         if (!n && ownerDeleted()) {
             return nullptr;
         }
@@ -12568,7 +12568,7 @@ bool qore_class_private::runtimeHasCallableMethod(const char* m, int mask) const
     // the namespace is used while the thread is in the Program that owns it (qore#8155)
     QoreNamespaceEntry ns_pgm_helper;
     const qore_ns_private* n = enterNamespace(ns_pgm_helper);
-    // a class whose Program has been deleted has no methods to find (qore#8592)
+    // a class whose Program has been deleted has no methods to call (qore#8592)
     if (!n && ownerDeleted()) {
         return false;
     }
