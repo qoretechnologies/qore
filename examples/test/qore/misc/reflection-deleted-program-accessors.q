@@ -28,6 +28,7 @@ public namespace N {
         }
     }
     public hashdecl H { int a; }
+    public sub fn(int a) {}
 }
 
 # returns a closure of this Program, which reads a value with a reflection object while the thread is in the Program
@@ -55,9 +56,11 @@ Enum e = Enum::forName(p, "N::E");
 Enum e2 = Enum::forName(p, "N::E");
 Enum oe = Enum::forName(other, "OE");
 TypedHash th = TypedHash::forName(p, "N::H");
+Function fn = Function::forName(p, "N::fn");
 StaticMember ksm = k.getStaticMember("sm");
 NormalMember knm = k.getNormalMember("m");
-NormalMember knm2 = Class::forName(p, "N::K2").getNormalMember("n");
+Class k2 = Class::forName(p, "N::K2");
+NormalMember knm2 = k2.getNormalMember("n");
 object ko = k.newObject();
 code reader = p.callFunction("get_reader");
 # the global variable's value, which GlobalVar::getValue() returns
@@ -104,6 +107,21 @@ hash<string, code> cases = {
     "AbstractMember::getDefaultValue()": auto sub () { return knm.getDefaultValue(); },
     "AbstractMember::getDefaultValue() of a static member": auto sub () { return ksm.getDefaultValue(); },
     "AbstractMember::getDefaultValue() of a class without objects": auto sub () { return knm2.getDefaultValue(); },
+    # the variants of a function, whose export check reads the function (issue #8836)
+    "Function::getVariants()": auto sub () { return fn.getVariants().size(); },
+    "Function::getVariant()": auto sub () { return fn.getVariant(IntType); },
+    "Function::getVariantArgs()": auto sub () { return fn.getVariantArgs(IntType); },
+    # the casts of a typed hash, whose checks read the typed hash and its namespace (issue #8836)
+    "TypedHash::doCast()": auto sub () { return th.doCast({"a": 1}); },
+    "TypedHash::doCastWithOverrides()": auto sub () { return th.doCastWithOverrides({"a": 1}, {"a": 2}); },
+    "TypedHash::doCastValues()": auto sub () { return th.doCastValues({"x": {"a": 1}}); },
+    "TypedHash::doCastValuesWithOverrides()": auto sub () {
+        return th.doCastValuesWithOverrides({"x": {"a": 1}}, {"x": {"a": 2}});
+    },
+    # the serialization of a class handle, which reads the class's path (of a class without objects, which is freed
+    # with the Program), and of a typed hash handle (issue #8836)
+    "Class serialization of a class without objects": auto sub () { return k2.serialize().size() > 0; },
+    "TypedHash serialization": auto sub () { return th.serialize().size() > 0; },
     # a value read while the thread is in the Program already, by its own code (the hold that the thread needs no
     # longer; after the deletion, the call of the Program's closure is refused before the accessor runs)
     "GlobalVar::getValue() in the Program": auto sub () { return reader(gv); },
@@ -116,8 +134,9 @@ sub run_cases(bool deleted) {
     foreach hash<auto> i in (cases.pairIterator()) {
         try {
             auto rv = i.value();
+            # an object is printed by its name, or by its class if it has none (a variant)
             printf("%s %s: %s\n", label, i.key, deleted ? "returned" : sprintf("%y", rv.typeCode() == NT_OBJECT
-                ? rv.getName() : rv));
+                ? (rv.hasCallableMethod("getName") ? rv.getName() : rv.className()) : rv));
         } catch (hash<ExceptionInfo> ex) {
             printf("%s %s: %s%s\n", label, i.key, ex.err, ex.desc =~ /has already been deleted/ ? ""
                 : " (" + ex.desc + ")");

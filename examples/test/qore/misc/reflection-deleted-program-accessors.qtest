@@ -69,6 +69,15 @@ class ReflectionDeletedProgramAccessorsTest inherits QUnit::Test {
             ("AbstractMember::getDefaultValue()", "1"),
             ("AbstractMember::getDefaultValue() of a static member", "3"),
             ("AbstractMember::getDefaultValue() of a class without objects", "1"),
+            ("Function::getVariants()", "1"),
+            ("Function::getVariant()", "\"FunctionVariant\""),
+            ("Function::getVariantArgs()", "\"FunctionVariant\""),
+            ("TypedHash::doCast()", "{a: 1}"),
+            ("TypedHash::doCastWithOverrides()", "{a: 2}"),
+            ("TypedHash::doCastValues()", "{x: {a: 1}}"),
+            ("TypedHash::doCastValuesWithOverrides()", "{x: {a: 2}}"),
+            ("Class serialization of a class without objects", "True"),
+            ("TypedHash serialization", "True"),
             ("GlobalVar::getValue() in the Program", "6"),
         );
 

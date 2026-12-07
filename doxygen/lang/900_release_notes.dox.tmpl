@@ -3727,10 +3727,14 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
-    - the @ref reflectionintro "reflection" accessors of the declarations and values of a deleted
-      @ref Qore::Program "Program" read freed memory and could crash; they now raise \c PROGRAM-ERROR
-      (<a href="https://github.com/qoretechnologies/qore/issues/8836">issue 8836</a>,
-      <a href="https://github.com/qoretechnologies/qore/issues/8856">issue 8856</a>)
+    - the @ref reflectionintro "reflection" accessors that look up, navigate or compare the namespaces, classes,
+      methods, constants, global variables, enums and typed hashes of a deleted @ref Qore::Program "Program" read freed
+      memory and could crash; they now raise \c PROGRAM-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8836">issue 8836</a>)
+
+    - serializing a @ref Qore::Reflection::Class "Class" object of a deleted @ref Qore::Program "Program" read the
+      freed class and could crash; it now raises \c PROGRAM-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8836">issue 8836</a>)
 
     - fixed @ref Qore::Socket::startPollConnectSsl() "Socket::startPollConnectSsl()" and
       @ref Qore::Socket::startPollUpgradeClientToSSL() "Socket::startPollUpgradeClientToSSL()" on a UNIX domain

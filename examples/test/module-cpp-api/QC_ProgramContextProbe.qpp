@@ -306,3 +306,11 @@ static hash<auto> ProgramContextProbe::holdProgram(Program[QoreProgram] program,
     }
     return rv.release();
 }
+
+//! Takes a QoreExternalProgramHold of no Program, which raises \c PROGRAM-ERROR (qore#8856)
+/** @throw PROGRAM-ERROR always: no Program was given to be held
+*/
+static nothing ProgramContextProbe::holdNullProgram() {
+    QoreExternalProgramHold hold(xsink, nullptr);
+    assert(*xsink);
+}

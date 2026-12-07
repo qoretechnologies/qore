@@ -1750,7 +1750,9 @@ public:
     /** @param xsink the exception sink for the exception raised if the Program cannot be held, and for the
         exceptions of a deletion of the Program by the current thread that is completed when the hold is released;
         must not be null, must hold no exception and must outlive the hold
-        @param pgm the Program to hold; the caller must hold a reference to it; if null, \c PROGRAM-ERROR is raised
+        @param pgm the Program to hold; the caller must keep the QoreProgram object allocated while the helper exists,
+        with a strong reference (QoreProgram::ref()) or a weak one (QoreProgram::depRef(), as reflection objects keep
+        the Program of their declarations); if null, \c PROGRAM-ERROR is raised
 
         @pre the current thread is a %Qore thread (is_valid_qore_thread())
     */

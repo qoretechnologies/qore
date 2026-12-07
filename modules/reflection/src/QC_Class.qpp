@@ -58,6 +58,11 @@
 static QoreHashNode* QoreReflectionClass_serializer(const QoreObject& self, const QoreReflectionClass& cls,
         QoreSerializationContext& context, RuntimeConfig& rc, ExceptionSink* xsink) {
     (void)rc;
+    // the class ptr is owned by the source Program, which frees it when it is deleted (qore#8836)
+    QoreExternalProgramContextHelper tch(xsink, cls.pgm);
+    if (*xsink) {
+        return nullptr;
+    }
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     rv->setKeyValue("cls", new QoreStringNode(cls.cls->getPath()), xsink);
     return rv.release();

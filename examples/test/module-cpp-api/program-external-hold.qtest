@@ -50,7 +50,13 @@ class ProgramExternalHoldTest inherits QUnit::Test {
         addTestCase("deletion while held", \deletionWhileHeld());
         addTestCase("exception of the deletion at release", \deletionExceptionAtRelease());
         addTestCase("deletion by another thread waits for the hold", \deletionByOtherThread());
+        addTestCase("no Program", \noProgram());
         set_return_value(main());
+    }
+
+    #! a hold of no Program is refused with PROGRAM-ERROR
+    noProgram() {
+        assertThrows("PROGRAM-ERROR", "no Program was given to be held", \ProgramContextProbe::holdNullProgram());
     }
 
     #! returns a new Program with a function that returns a value
