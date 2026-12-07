@@ -1229,12 +1229,13 @@ public hash<auto> sub rest_tls_options_for_other_server(*hash<auto> opts) {
 #! Returns the TLS options that a client gives to the client of a credential exchange with another server
 /** A credential exchange (an OAuth2 token request of a cloud credential, such as a GCP service account or Microsoft
     Entra client credentials, or the AWS STS \c AssumeRole request) sends credentials to a token endpoint, which is
-    another server than the client's: it has no opt-out, and it is given the options of
-    @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" for a URL of another origin of a pinned
-    client, whether or not the client is pinned:
+    another server than the client's: it has no opt-out, whether or not the client is pinned, and it is given:
     - the client's trust options (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions")
     - \c ssl_verify_cert @ref True "True" if the client has a setting that turns verification on (a
-      \c ssl_verify_mode other than \c SSL_VERIFY_NONE, or \c ssl_verify_cert @ref True "True"); without one, the
+      \c ssl_verify_mode other than \c SSL_VERIFY_NONE, or \c ssl_verify_cert @ref True "True") or a pinned
+      certificate (\c ssl_pinned_cert): the servers of a pinned client are never accepted without a check, so its
+      credential exchange is always verified, as its other servers are (see
+      @ref RestClient::rest_tls_options_for_other_server() "rest_tls_options_for_other_server()"); otherwise the
       exchange follows the process-wide TLS verification mode (see set_global_tls_verify_mode())
     - never the pinned certificate, the client certificate and key, or a setting that turns verification off, which
       are those of the client's own server
@@ -1248,7 +1249,7 @@ public hash<auto> sub rest_tls_options_for_other_server(*hash<auto> opts) {
     @code{.py}
 *hash<auto> opts = rest_credential_tls_options({"ssl_pinned_cert": pem, "ssl_verify_cert": False,
     "ssl_ca_file": "/etc/pki/ca.pem", "ssl_cert_path": "/etc/pki/client.pem"});
-# opts == {"ssl_ca_file": "/etc/pki/ca.pem"}
+# opts == {"ssl_ca_file": "/etc/pki/ca.pem", "ssl_verify_cert": True}
     @endcode
 
     @param opts the TLS options of the client, if any
@@ -1265,7 +1266,9 @@ public *hash<auto> sub rest_credential_tls_options(*hash<auto> opts) {
             rv{opt} = opts{opt};
         }
     }
-    if (opts.ssl_verify_cert === True
+    # a pinned client's credential exchange is always verified, whatever the process-wide mode, as are the other
+    # servers of a pinned client (rest_tls_options_for_other_server(), qore#8723)
+    if (opts.ssl_verify_cert === True || exists opts.ssl_pinned_cert
             || (exists opts.ssl_verify_mode && opts.ssl_verify_mode.toInt() != SSL_VERIFY_NONE)) {
         rv.ssl_verify_cert = True;
     }

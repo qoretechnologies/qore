@@ -202,7 +202,7 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
         addTestCase("a pinned certificate", \pinnedCertTest());
         addTestCase("a client certificate", \clientCertTest());
         addTestCase("streaming and asynchronous requests", \streamingTest());
-        addTestCase("a token endpoint verified under the Tolerant mode with ssl_verify_cert True",
+        addTestCase("a token endpoint verified under the Tolerant mode with ssl_verify_cert True or a pin",
             \tolerantTokenTest());
         addTestCase("the TLS options of the Entra token exchange", \otherOriginTest());
         addTestCase("invalid options are refused", \invalidOptionsTest());
@@ -434,9 +434,11 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
     }
 
     otherOriginTest() {
-        # the rule of a credential exchange: the trust options and a setting that turns verification on
+        # the rule of a credential exchange: the trust options and a setting that turns verification on, which a
+        # pinned client always has (qore#8723)
         SSLCertificate pin(TestCertificates::CertPem);
-        assertEq({"ssl_ca_file": "/ca.pem"}, RestClient::rest_credential_tls_options({"ssl_ca_file": "/ca.pem",
+        assertEq({"ssl_ca_file": "/ca.pem", "ssl_verify_cert": True}, RestClient::rest_credential_tls_options({
+            "ssl_ca_file": "/ca.pem",
             "ssl_pinned_cert": pin, "ssl_verify_cert": False, "accept_all_certs": True,
             "ssl_cert_data": TestCertificates::CertPem, "ssl_key_data": TestCertificates::KeyPem}));
         assertEq({"ssl_ca_path": "/ca", "ssl_verify_cert": True},
@@ -458,9 +460,9 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
         assertEq({"ssl_ca_file": "/ca.pem", "ssl_verify_cert": True}, probe.tokenTls());
         probe = new AzureEntraProbe(with(az, {"tls_options": {"ssl_verify_cert": False, "ssl_ca_path": "/ca",
             "ssl_pinned_cert": cert}}));
-        assertEq({"ssl_ca_path": "/ca"}, probe.tokenTls());
+        assertEq({"ssl_ca_path": "/ca", "ssl_verify_cert": True}, probe.tokenTls());
         probe = new AzureEntraProbe(with(az, {"tls_options": {"ssl_pinned_cert": cert}}));
-        assertEq(NOTHING, probe.tokenTls());
+        assertEq({"ssl_verify_cert": True}, probe.tokenTls());
         # the auth header of a request makes the token exchange with these options
         probe = new AzureEntraProbe(with(az, {"tls_options": {"ssl_verify_cert": True, "ssl_ca_file": "/ca.pem",
             "ssl_pinned_cert": cert, "ssl_cert_data": TestCertificates::CertPem,
@@ -539,6 +541,37 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
                 {"base_url": e.url, "force_refresh": True}, {"ssl_verify_cert": True, "ssl_ca_file": pki.ca_file});
         });
         assertEq(before + 1, e.count(False), "no request reached the untrusted Entra endpoint");
+
+        # a pinned client's credential exchange is always verified, also under the Tolerant mode: the servers of a
+        # pinned client are never accepted without a check (qore#8723)
+        GcpAuth::clearTokenCache();
+        checkRefused("trusted", {"ssl_pinned_cert": pki.localhost_cert, "ssl_ca_file": pki.ca_file}, token,
+            "Tolerant, pin, untrusted token endpoint", TlsVerifySelfSigned, "unknown");
+        {
+            GcpAuth::clearTokenCache();
+            int token_before = ep.unknown.count(False);
+            *hash<ExceptionInfo> err;
+            try {
+                VertexAiRestClient::VertexAiEmbedder emb(<EmbedderConfig>{"url": ep.trusted.url,
+                    "model": "text-embedding-005", "options": {"gcp_project_id": "p",
+                        "gcp_sa_json_path": sa_files.unknown, "ssl_ca_file": pki.ca_file,
+                        "ssl_pinned_cert": pki.localhost_cert}});
+                emb.encode("x");
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            assertEq(token_before, ep.unknown.count(False), "VertexAiEmbedder, Tolerant, pin: the token endpoint is "
+                "refused");
+            assertRegex("^GCP-AUTH-ERROR", err ? tls_error_text(err) : "", "VertexAiEmbedder, Tolerant, pin");
+        }
+        before = e.count(False);
+        assertThrows("AZURE-AUTH-ERROR", "verify error 18", sub () {
+            AzureAuth::getEntraTokenClientCredentials("t", "c", "s", "scope3",
+                {"base_url": e.url, "force_refresh": True},
+                RestClient::rest_credential_tls_options({"ssl_pinned_cert": pki.localhost_cert,
+                    "ssl_ca_file": pki.ca_file}));
+        }, NOTHING, "Entra, Tolerant, pin");
+        assertEq(before, e.count(False), "no request of a pinned client reached the untrusted Entra endpoint");
     }
 
     invalidOptionsTest() {
