@@ -1237,8 +1237,8 @@ hashdecl DataProviderDiscoveryStateInfo {
     - getAppAction() and getAppActionEx() resolve the one action, and getActions(), getActionsEx(), getActionHash(),
       getActionHashEx(), getActionsForScheme() and the \c searchAppAction*() methods resolve the actions of the
       application they return; if a callback fails, they throw an \c ACTION-OUTPUT-TYPE-ERROR exception once every
-      action they return has been attempted, and each call attempts a failed callback again (a call by code that no
-      sandbox governs; see below)
+      action they return has been attempted, and each call attempts a failed callback again (a call by code that may
+      publish what it builds; see below)
     - getAllActions(), searchActionRegex() and searchActionSubstr() resolve the output types that have not been
       attempted yet and never throw for an output type that cannot be built: a callback that failed is not attempted
       again by them, and its action is returned with \c get_output_type and no \c output_type
@@ -6074,6 +6074,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @throw DATA-PROVIDER-LAZY-INIT-ERROR a reader that a sandbox governs needs an output type resolved and is
         loading a module (only if @p scoped is @ref True), or there is no catalog worker
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it resolved the output types
+        @throw SHARED-INIT-CYCLE a job that the reader would wait for waits, directly or through others, for this thread
     */
     private:internal static resolveOutputTypes(*softlist<string> scope_apps, *string scope_action, bool scoped = False,
             *bool retry_failed, *list<string> only_keys) {
@@ -6992,8 +6993,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 }
             }
             if (!DataProviderActionCatalog::startLazyWorker(job)) {
-                throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("%s cannot be initialized for code that a sandbox "
-                    "governs: the catalog worker %s", DataProviderActionCatalog::describeJob(job),
+                throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("%s cannot be initialized on a thread that a sandbox "
+                    "governs or that may not change a process-wide registry: the catalog worker %s",
+                    DataProviderActionCatalog::describeJob(job),
                     lazy_worker_shutdown ? "has been stopped" : "is not available");
             }
             lazy_job_waiting{id} = True;

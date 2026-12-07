@@ -378,7 +378,6 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         assertTrue(rv.resolved);
     }
 
-    #! Two sandboxed readers of an action whose callback blocks: the second waits for the job of the first
     #! Checks that a reader whose sandbox cannot be determined has the worker resolve the output type (it fails closed)
     /** SandboxManager::isSandboxed() reports such a reader as not governed; it may not change a process-wide registry
         all the same (SandboxManager::isProcessWideRegistrationAllowed()), and the catalog follows that rule
@@ -411,6 +410,7 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         assertPublishedByHost(app);
     }
 
+    #! Two sandboxed readers of an action whose callback blocks: the second waits for the job of the first
     private concurrentTest(bool fail) {
 %ifdef QoreDebug
         string app = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
