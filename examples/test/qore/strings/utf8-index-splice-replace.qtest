@@ -1,0 +1,232 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class Utf8IndexSpliceReplaceTest
+
+#! Differential, invalid-UTF-8, and scan-byte regression tests for index(), splice()/extract(),
+#! and replace(start, end) single-walk + ASCII-prefix cache optimizations (qore#8830).
+class Utf8IndexSpliceReplaceTest inherits QUnit::Test {
+    constructor() : Test("Utf8IndexSpliceReplaceTest", "1.0", \ARGV) {
+        addTestCase("index/find parity across ASCII, UTF-8, negative pos, and UTF-16BE", \indexParityTest());
+        addTestCase("splice/extract parity across all overloads and negative offsets", \spliceParityTest());
+        addTestCase("replace(start, end) parity across ASCII, UTF-8, and negative bounds", \replaceParityTest());
+        addTestCase("invalid UTF-8 raises INVALID-ENCODING", \invalidUtf8Test());
+        addTestCase("single-walk and ASCII-prefix cache scan-byte budgets (fail-first on base)",
+            \scanBytesRegressionTest());
+        addTestCase("uncached ASCII-prefix parity", \uncachedParityTest());
+        set_return_value(main());
+    }
+
+    indexParityTest() {
+        # Pure ASCII UTF-8
+        string a = "abc;def;ghi;jkl";
+        assertEq(3, a.find(";"));
+        assertEq(3, index(a, ";", 0));
+        assertEq(3, a.find(";", 3));
+        assertEq(7, a.find(";", 4));
+        assertEq(11, a.find(";", -5));
+        assertEq(-1, a.find(";", -3));
+        assertEq(3, a.find(";", -100));
+        assertEq(-1, a.find(";", 15));
+        assertEq(-1, a.find(";", 100));
+        assertEq(0, a.find("", 0));
+        assertEq(5, a.find("", 5));
+
+        # Multi-byte UTF-8 ("é" = 2B, "€" = 3B, "😀" = 4B)
+        string u = "éa;€b;😀c;d";
+        # chars: 0:é 1:a 2:; 3:€ 4:b 5:; 6:😀 7:c 8:; 9:d (len 10)
+        assertEq(10, u.length());
+        assertEq(2, u.find(";"));
+        assertEq(2, u.find(";", 2));
+        assertEq(5, u.find(";", 3));
+        assertEq(5, u.find(";", 5));
+        assertEq(8, u.find(";", 6));
+        assertEq(8, u.find(";", 8));
+        assertEq(-1, u.find(";", 9));
+        assertEq(-1, u.find(";", 10));
+        assertEq(6, u.find("😀", 0));
+        assertEq(6, u.find("😀", 5));
+        assertEq(6, u.find("😀", 6));
+        assertEq(-1, u.find("😀", 7));
+        assertEq(8, u.find(";", -2));
+        assertEq(5, u.find(";", -5));
+        assertEq(2, u.find(";", -100));
+
+        # Non-UTF-8 multibyte (UTF-16BE)
+        string u16 = convert_encoding("éa;€b;c", "UTF-16BE");
+        assertEq(2, index(u16, ";", 0));
+        assertEq(2, index(u16, ";", 2));
+        assertEq(5, index(u16, ";", 3));
+        assertEq(-1, index(u16, ";", 6));
+    }
+
+    spliceParityTest() {
+        # 1-arg splice/extract on ASCII and UTF-8
+        string a1 = "abcdef";
+        assertEq("def", extract a1, 3);
+        assertEq("abc", a1);
+
+        string a2 = "abcdef";
+        assertEq("ef", extract a2, -2);
+        assertEq("abcd", a2);
+
+        string u1 = "éa€b😀c";
+        assertEq("b😀c", extract u1, 3);
+        assertEq("éa€", u1);
+
+        string u2 = "éa€b😀c";
+        assertEq("😀c", extract u2, -2);
+        assertEq("éa€b", u2);
+
+        string u3 = "éa€";
+        splice u3, 10;
+        assertEq("éa€", u3);
+
+        # 2-arg splice/extract
+        string u4 = "éa€b😀c";
+        assertEq("€b", extract u4, 2, 2);
+        assertEq("éa😀c", u4);
+
+        string u5 = "éa€b😀c";
+        assertEq("a€b", extract u5, 1, -2);
+        assertEq("é😀c", u5);
+
+        string u6 = "éa€b😀c";
+        assertEq("€b", extract u6, -4, 2);
+        assertEq("éa😀c", u6);
+
+        # 3-arg splice/extract (shrink, grow, equal, past-end append, negative)
+        string u7 = "éa€b😀c";
+        assertEq("€b", extract u7, 2, 2, "XYZ");
+        assertEq("éaXYZ😀c", u7);
+
+        string u8 = "éa€b😀c";
+        splice u8, 2, 2, "!";
+        assertEq("éa!😀c", u8);
+
+        string u9 = "éa€";
+        splice u9, 10, 2, "😀";
+        assertEq("éa€😀", u9);
+
+        string u10 = "éa€b😀c";
+        splice u10, -3, 2, "Q";
+        assertEq("éa€Qc", u10);
+    }
+
+    replaceParityTest() {
+        # Pure ASCII with start and end
+        assertEq("a:b:c;d", replace("a;b;c;d", ";", ":", 0, 4));
+        assertEq("a;b:c;d", replace("a;b;c;d", ";", ":", 2, 4));
+        assertEq("a;b:c:d", replace("a;b;c;d", ";", ":", 2, -1));
+        assertEq("a;b;c;d", replace("a;b;c;d", ";", ":", 5, 2));
+
+        # Multi-byte UTF-8 with start and end
+        string u = "é;a;€;😀;b";
+        # chars: 0:é 1:; 2:a 3:; 4:€ 5:; 6:😀 7:; 8:b
+        assertEq("é;a:€:😀;b", replace(u, ";", ":", 2, 6));
+        assertEq("é;a:€:😀:b", replace(u, ";", ":", 2));
+        assertEq("é:a:€;😀;b", replace(u, ";", ":", 0, 4));
+        assertEq("é;a;€:😀:b", replace(u, ";", ":", -4, -1));
+        assertEq(u, replace(u, ";", ":", 100, 200));
+        assertEq(u, replace(u, ";", ":", -100, 5));
+    }
+
+    invalidUtf8Test() {
+        # Invalid UTF-8 in index()
+        string bad_start = (<c328> + ("a;b").toBinary()).toString("UTF-8");
+        assertThrows("INVALID-ENCODING", sub () { int i = bad_start.find(";", 1); assertEq(-1, i); });
+
+        string bad_mid = (("éa").toBinary() + <80> + ("b;c").toBinary()).toString("UTF-8");
+        assertThrows("INVALID-ENCODING", sub () { int i = bad_mid.find(";", 1); assertEq(-1, i); });
+
+        # Mid-character match (continuation byte needle) in index()
+        string hay = "éa€b";
+        string cont = (<a9> + ("a").toBinary()).toString("UTF-8");
+        assertThrows("INVALID-ENCODING", sub () { int i = hay.find(cont, 0); assertEq(-1, i); });
+    }
+
+    scanBytesRegressionTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_get_string_scan_bytes() requires a debug build");
+        }
+        code<int()> scanned = int sub () {
+            return call_function("dbg_get_string_scan_bytes");
+        };
+
+        int n = 200000;
+
+        # 1. Pure-ASCII UTF-8: replace(start, end) must use ASCII-prefix cache (0 scan bytes after cached)
+        string ascii = strmul("a", n) + ";abcd";
+        string src = ";";
+        string tgt = ":";
+        assertEq(n + 5, ascii.length());
+        assertEq(1, src.length());
+        assertEq(1, tgt.length());
+        int b0 = scanned();
+        string r0 = replace(ascii, src, tgt, n - 10, n + 4);
+        int d0 = scanned() - b0;
+        assertEq(strmul("a", n) + ":abcd", r0);
+        assertEq(0, d0, "pure-ASCII replace(start, end) scans 0 bytes after prefix is cached");
+
+        # 2. Non-ASCII-prefixed UTF-8 ("é" + 200k 'a' + ";abcd"):
+        #    index() starting near the end must walk the prefix ONCE (<= n + 64), NOT twice (~2*n).
+        string mb = "é" + strmul("a", n) + ";abcd";
+        int b1 = scanned();
+        int idx1 = mb.find(";", n - 10);
+        int d1 = scanned() - b1;
+        assertEq(n + 1, idx1);
+        assertTrue(d1 <= n + 64, sprintf("mb.find(';', n-10) scanned %d bytes (expected <= %d, 1 walk)", d1, n + 64));
+
+        # 3. splice() overloads on non-ASCII-prefixed UTF-8: 1 walk (<= n + 64), NOT 2-4 walks (~400k-800k).
+        string s1 = "é" + strmul("a", n) + ";abcd";
+        int b2 = scanned();
+        splice s1, n + 1;
+        int d2 = scanned() - b2;
+        assertEq(n + 1, s1.length());
+        assertTrue(d2 <= n + 64, sprintf("splice(s, n+1) scanned %d bytes (expected <= %d, 1 walk)", d2, n + 64));
+
+        string s2 = "é" + strmul("a", n) + ";abcd";
+        int b3 = scanned();
+        splice s2, n - 10, 5;
+        int d3 = scanned() - b3;
+        assertEq(n + 1, s2.length());
+        assertTrue(d3 <= n + 64, sprintf("splice(s, n-10, 5) scanned %d bytes (expected <= %d, 1 walk)", d3, n + 64));
+
+        string s3 = "é" + strmul("a", n) + ";abcd";
+        int b4 = scanned();
+        splice s3, n - 10, 5, "Z";
+        int d4 = scanned() - b4;
+        assertEq(n + 2, s3.length());
+        assertTrue(d4 <= n + 64, sprintf("splice(s, n-10, 5, 'Z') scanned %d bytes (expected <= %d, 1 walk)", d4, n + 64));
+
+        # 4. replace(start, end) on non-ASCII-prefixed UTF-8: 1 walk (<= n + 64), NOT 2 walks (~400k).
+        string rmb = "é" + strmul("a", n) + ";abcd";
+        int b5 = scanned();
+        string rout = replace(rmb, ";", ":", n - 10, n + 4);
+        int d5 = scanned() - b5;
+        assertEq("é" + strmul("a", n) + ":abcd", rout);
+        assertTrue(d5 <= n + 64, sprintf("replace(rmb, ';', ':', n-10, n+4) scanned %d bytes (expected <= %d, 1 walk)", d5, n + 64));
+    }
+
+    uncachedParityTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_set_ascii_prefix_cache() requires a debug build");
+        }
+        bool prev = call_function("dbg_set_ascii_prefix_cache", False);
+        on_exit call_function("dbg_set_ascii_prefix_cache", prev);
+
+        string s = "é" + strmul("a", 500) + ";😀b;cd";
+        assertEq(501, s.find(";", 100));
+        assertEq(504, s.find(";", 502));
+        assertEq(502, s.find("😀", 100));
+        assertEq("é" + strmul("a", 500) + ":😀b;cd", replace(s, ";", ":", 490, 503));
+        string sc = s;
+        splice sc, 501, 2, "X";
+        assertEq("é" + strmul("a", 500) + "Xb;cd", sc);
+    }
+}
