@@ -21,27 +21,35 @@ CTYPE_FUNCS = (
     "tolower", "toupper",
 )
 _CTYPE_NAMES = "|".join(CTYPE_FUNCS)
-# Match both direct call forms (`tolower(...)`, `std::tolower(...)`, `::tolower(...)`)
-# and by-name / address forms (`::tolower`, `std::tolower`, `&isalpha`, `tolower)`, `tolower,`, `= tolower;`),
+# Match direct call forms (`tolower(...)`, `std::tolower(...)`, `::tolower(...)`)
+# and ALL by-name / address / macro / ternary / brace / EOL forms:
+#   `::tolower`, `std::tolower`, `&isalpha`, `tolower)`, `tolower,`, `{isdigit, isalpha}`,
+#   `#define X isdigit`, `x?isdigit:isalpha`, `return isdigit` at EOL, etc.,
 # while ignoring member accesses (`.tolower(`, `->tolower(`) and `qore_*` wrappers.
 CTYPE_RE = re.compile(
     r"(?<!qore_)(?<![A-Za-z0-9_>.])(?:"
     r"(?:std::|::)\s*(?:" + _CTYPE_NAMES + r")\b"
     r"|&\s*(?:(?:std::|::)\s*)?(?:" + _CTYPE_NAMES + r")\b"
     r"|(?:" + _CTYPE_NAMES + r")\s*\("
-    r"|(?<=[,(=\s])(?:" + _CTYPE_NAMES + r")(?=\s*[,);])"
+    r"|(?<=[,(=?{\s:])(?:" + _CTYPE_NAMES + r")(?=\s*(?:[,);}:]|$))"
     r")"
 )
 
-# Only the qore_* inline wrapper definitions in QoreLib.h and qpp.cpp's standalone
-# build-tool wrappers may call std::is*/std::to* directly.
+# Only the qore_* inline wrapper definitions in QoreLib.h and standalone tools/vendored-fork files
+# (lib/qpp.cpp, modules/linenoise/src/linenoise/linenoise.cpp) may call std::is*/is*/std::to*/to* directly.
 ALLOWED_WRAPPER_RE = re.compile(
     r"^\s*static\s+inline\s+(?:bool|char)\s+qore_(?:" + "|".join(CTYPE_FUNCS) + r")\s*\(\s*unsigned\s+char\s+c\s*\)"
 )
 ALLOWED_WRAPPER_FILES = {
     "include/qore/QoreLib.h",
     "lib/qpp.cpp",
+    "modules/linenoise/src/linenoise/linenoise.cpp",
 }
+
+# Vendored third-party code and generated tree-sitter grammars under modules/ are excluded from the scan:
+# - modules/json/third-party: vendored upstream jsoncons library
+# - modules/astparser/grammars, node_modules: generated tree-sitter parser.c and JS deps
+EXCLUDED_MODULE_DIRS = {"third-party", "grammars", "node_modules"}
 
 # Qore builtin function declarations in .qpp files (not C++ ctype calls).
 QPP_DECL_RE = re.compile(r"^\s*(?:string|nothing)\s+(?:tolower|toupper)\s*\(")
@@ -114,8 +122,15 @@ def find_ctype_violations(text: str, rel: str) -> list[str]:
 class TestNoPlainCharCtype(unittest.TestCase):
     def test_no_raw_ctype_calls_in_lib_and_include(self) -> None:
         violations: list[str] = []
-        for sub in ("include", "lib"):
-            for dp, _, fns in os.walk(REPO_ROOT / sub):
+        # Top-level CLI sources (command-line.cpp, qore-main.cpp, qcc-main.cpp, etc.)
+        for path in sorted(REPO_ROOT.glob("*.cpp")) + sorted(REPO_ROOT.glob("*.h")):
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            violations.extend(find_ctype_violations(path.read_text(encoding="utf-8", errors="replace"), rel))
+        # Core headers, libqore, and in-tree binary modules (excluding vendored third-party / generated grammars)
+        for sub in ("include", "lib", "modules"):
+            for dp, dns, fns in os.walk(REPO_ROOT / sub):
+                if sub == "modules":
+                    dns[:] = [d for d in dns if d not in EXCLUDED_MODULE_DIRS]
                 for fn in sorted(fns):
                     if not fn.endswith((".h", ".hpp", ".cpp", ".cc", ".c", ".qpp", ".lpp", ".ypp")):
                         continue
@@ -126,12 +141,12 @@ class TestNoPlainCharCtype(unittest.TestCase):
         self.assertEqual(
             violations,
             [],
-            f"Found {len(violations)} raw ctype call(s) in include/ or lib/; "
+            f"Found {len(violations)} raw ctype call(s) in top-level/include/lib/modules; "
             f"use qore_is*/qore_to* helpers from <qore/QoreLib.h>:\n" + "\n".join(violations[:40]),
         )
 
     def test_scanner_catches_call_and_by_name_forms(self) -> None:
-        # Must flag every direct call and by-name / address form, including the old Http2Session.cpp:4398 line
+        # Must flag every direct call and by-name / address / macro / brace / ternary / EOL form
         bad_samples = [
             "int x = tolower(c);",
             "int x = std::isalpha(c);",
@@ -143,10 +158,15 @@ class TestNoPlainCharCtype(unittest.TestCase):
             "auto fn = &std::isalnum;",
             "std::all_of(s.begin(), s.end(), isdigit);",
             "apply(tolower, s);",
+            "int (*tbl[])(int) = {isdigit, isalpha};",
+            "#define MY_ISDIGIT isdigit",
+            "auto p = flag ?\n    isdigit\n    : isalpha;",
+            "auto p = flag?isdigit:isalpha;",
+            "auto p = octal ? yaml_core_is_octal : isxdigit;",
         ]
         for sample in bad_samples:
             hits = find_ctype_violations(sample, "lib/sample.cpp")
-            self.assertEqual(len(hits), 1, f"expected scanner to flag {sample!r}, got {hits!r}")
+            self.assertGreaterEqual(len(hits), 1, f"expected scanner to flag {sample!r}, got {hits!r}")
 
         # Must NOT flag safe qore_* helpers, member methods, comments, or string literals
         ok_samples = [
