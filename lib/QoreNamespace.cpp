@@ -283,6 +283,7 @@ const TypedHashDecl* hashdeclDataBreakpointHit = nullptr;
 const TypedHashDecl* hashdeclDataBreakpointInfo = nullptr;
 //! the cancellation request of a thread (THREAD-CANCELLED); see qore_make_thread_cancel_info()
 const TypedHashDecl* hashdeclThreadCancelInfo = nullptr;
+const TypedHashDecl* hashdeclThreadCpuTimeInfo = nullptr;
 // password hashing; see QorePasswordHash.h
 const TypedHashDecl* hashdeclPasswordHashOptions = nullptr;
 const TypedHashDecl* hashdeclPasswordHashInfo = nullptr;
@@ -2343,6 +2344,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclIsoWeekInfo = init_hashdecl_IsoWeekInfo(qns);
     hashdeclCallStackInfo = init_hashdecl_CallStackInfo(qns);
     hashdeclThreadCancelInfo = init_hashdecl_ThreadCancelInfo(qns);
+    hashdeclThreadCpuTimeInfo = init_hashdecl_ThreadCpuTimeInfo(qns);
     hashdeclExceptionInfo = init_hashdecl_ExceptionInfo(qns);
     hashdeclStatementInfo = init_hashdecl_StatementInfo(qns);
     // DataBreakpointHit and DataBreakpointInfo have a DataBreakpointTarget member
