@@ -3135,6 +3135,45 @@ static bool SandboxManager::isProcessWideRegistrationAllowedFor(auto value) [fla
     return qore_process_wide_registration_of_allowed(&value, 1);
 }
 
+//! Returns @ref True if what the current thread's code creates now records its provenance: a sandbox or restrictions of the creating code
+/** An object of a module's class (and a value that holds one) that the calling code creates now records the sandbox
+    that governs the code (also a trusted (governed) one, unless callDetached() leaves it out) and every restriction
+    of the creating code, of any functional domain (see @ref sandbox_manager_classes), also those of a restricted
+    %Program that calls code without restrictions of its own, such as a closure of the host's code that it is given,
+    and the restrictions for the creation of Programs that the thread carries.  Such a value cannot be registered for
+    every caller of the process by trusted code (isProcessWideRegistrationAllowedFor()).
+
+    Trusted infrastructure that builds a value for its caller and publishes it for every caller of the process (a
+    process-wide cache) uses it to decide whether the calling code may build the value itself, or trusted code must
+    build it (on a thread of its own, for example), so that the published value records nothing of the caller: unlike
+    isRestricted() and isCallerRestricted(), it also covers code that is not restricted itself but runs for code that
+    is.
+
+    It reveals only whether the calling code is restricted or governed, so it is not restricted itself.
+
+    @return @ref True if an object of a module's class that the calling code creates now records a sandbox or
+    restrictions of the code that creates it, @ref False if it records neither; this answers only for the provenance of
+    sandboxes and restrictions: a call reference can still be marked as untrusted for host attestation
+
+    @par Example:
+    @code{.py}
+# a process-wide cache: values that would record the caller's restrictions are built by trusted code instead
+if (SandboxManager::recordsCreationProvenance()) {
+    return getFromTrustedBuilder(key);
+}
+return cache{key} = build(key);
+    @endcode
+
+    @see
+    - isProcessWideRegistrationAllowedFor()
+    - isCallerRestricted()
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::recordsCreationProvenance() [flags=RET_VALUE_ONLY] {
+    return qore_creation_records_provenance();
+}
+
 //! Publishes a value to every %Program of the process: registers it process-wide and freezes the objects of the given classes that it reaches
 /** For a process-wide registry or cache that publishes a value, such as a model of objects that the code of every
     %Program reads (see @ref sandbox_published_objects).  One walk of the value, which waits for no lock, makes both:

@@ -96,6 +96,11 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         addTestCase("a reader whose sandbox cannot be determined", \failClosedTest());
         addTestCase("a reader restricted with PO_NO_UNCONTROLLED_APIS and no sandbox", \restrictedReaderTest());
         addTestCase("library module code that reads for a restricted Program", \restrictedCallerTest());
+        addTestCase("a reader restricted with PO_NO_DATABASE and no sandbox", \restrictedOtherDomainReaderTest());
+        addTestCase("host code called by a Program restricted with PO_NO_UNCONTROLLED_APIS",
+            \hostCodeForRestrictedProgramTest());
+        addTestCase("host code called by a Program restricted with PO_NO_DATABASE",
+            \hostCodeForOtherDomainProgramTest());
         set_return_value(main());
     }
 
@@ -452,21 +457,76 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the reader");
     }
 
-    #! Returns a Program restricted with PO_NO_UNCONTROLLED_APIS, which no sandbox governs, that reads the catalog
-    /** It reads the catalog itself, and through the library module DeferredOutputTypeModuleReader, which trusted code
-        loaded
+    #! Checks that a reader restricted with another domain than uncontrolled APIs has the worker resolve the type
+    /** What it builds on its thread would record any restriction of it, not only PO_NO_UNCONTROLLED_APIS
+        (SandboxManager::recordsCreationProvenance()) (qore#8804)
     */
-    private Program getRestrictedReader() {
+    restrictedOtherDomainReaderTest() {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        Program reader = getRestrictedReader(PO_NO_DATABASE);
+        hash<auto> rv = reader.callFunction("get_action", app);
+        assertTrue(rv.resolved, "the restricted reader gets the output type");
+        assertFalse(rv.callback, "the restricted reader gets no callback");
+        assertPublishedByHost(app);
+        assertEq(1, Calls::tids{app + "/act"}.size());
+        assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the reader");
+    }
+
+    #! Checks that host code called by a restricted Program has the worker resolve the output type
+    hostCodeForRestrictedProgramTest() {
+        hostCodeForProgramTest(PO_NO_UNCONTROLLED_APIS);
+    }
+
+    #! Checks that host code called by a Program restricted with another domain has the worker resolve the type
+    hostCodeForOtherDomainProgramTest() {
+        hostCodeForProgramTest(PO_NO_DATABASE);
+    }
+
+    #! Host code (a closure of this Program) that a restricted Program calls reads the catalog
+    /** The host code is not restricted itself, and nor is the DataProvider code that it calls; what it creates while
+        the restricted Program is on the stack records the Program's restrictions, though, so the worker builds what is
+        published (qore#8804)
+    */
+    private hostCodeForProgramTest(int po) {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        Program reader = getRestrictedReader(po);
+        code read = hash<auto> sub () {
+            hash<DataProviderActionInfo> info = DataProviderActionCatalog::getAppActionEx(app, "act");
+            return {"resolved": exists info.output_type, "callback": exists info.get_output_type};
+        };
+        hash<auto> rv = reader.callFunction("call_host", read);
+        assertTrue(rv.resolved, "the host code gets the output type");
+        assertFalse(rv.callback, "the host code gets no callback");
+        assertPublishedByHost(app);
+        assertEq(1, Calls::tids{app + "/act"}.size());
+        assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the reader");
+
+        # host code that no restricted Program calls reads the published type
+        rv = read();
+        assertTrue(rv.resolved);
+        assertEq(1, Calls::count{app + "/act"});
+    }
+
+    #! Returns a Program restricted with the given option, which no sandbox governs, that reads the catalog
+    /** It reads the catalog itself, through the library module DeferredOutputTypeModuleReader, which trusted code
+        loaded, and through host code that it is given
+    */
+    private Program getRestrictedReader(int po = PO_NO_UNCONTROLLED_APIS) {
         string mod = normalize_dir(get_script_dir()) + "/DeferredOutputTypeModuleReader.qm";
         load_module(mod);
-        Program reader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_UNCONTROLLED_APIS, True);
+        Program reader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | po, True);
         reader.loadModule(mod);
         reader.parse("%requires DataProvider\n"
             "hash<auto> sub get_action(string app) {\n"
             "    hash<DataProviderActionInfo> info = DataProviderActionCatalog::getAppActionEx(app, \"act\");\n"
             "    return {\"resolved\": exists info.output_type, \"callback\": exists info.get_output_type};\n"
             "}\n"
-            "bool sub read_via_module(string app) { return DeferredOutputTypeModuleReader::read(app); }\n",
+            "bool sub read_via_module(string app) { return DeferredOutputTypeModuleReader::read(app); }\n"
+            "hash<auto> sub call_host(code read) { return read(); }\n",
             "restricted-deferred-output-type");
         return reader;
     }

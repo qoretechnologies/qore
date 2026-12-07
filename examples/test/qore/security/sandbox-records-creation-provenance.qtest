@@ -1,0 +1,123 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxRecordsCreationProvenanceTest
+
+#! SandboxManager::recordsCreationProvenance() (qore#8804)
+/** It tells whether a value created now on the current thread would record a sandbox or the restrictions of the code
+    that created it, whatever their functional domain, also when the host's code runs for a restricted Program
+*/
+
+#! an object of the host
+class HostBox {
+}
+
+#! the host's code: reports whether what it creates now records provenance
+bool sub host_records() {
+    return SandboxManager::recordsCreationProvenance();
+}
+
+#! the host's code: creates an object of the host's class
+HostBox sub host_new() {
+    return new HostBox();
+}
+
+class SandboxRecordsCreationProvenanceTest inherits QUnit::Test {
+    constructor() : Test("SandboxRecordsCreationProvenanceTest", "1.0") {
+        addTestCase("the host's own code records nothing", \hostTest());
+        addTestCase("code of an unrestricted Program records nothing", \unrestrictedTest());
+        addTestCase("code restricted with PO_NO_UNCONTROLLED_APIS records its restrictions", \uncontrolledApisTest());
+        addTestCase("code restricted in another functional domain records its restrictions", \otherDomainTest());
+        addTestCase("the host's code that a restricted Program calls records its restrictions",
+            \hostCodeForRestrictedTest());
+        addTestCase("code that a trusted sandbox governs records it, except in callDetached()", \trustedGovernedTest());
+        addTestCase("the answer matches the registration check of a value created in the same place",
+            \registrationCheckTest());
+        set_return_value(main());
+    }
+
+    hostTest() {
+        assertFalse(SandboxManager::recordsCreationProvenance());
+        assertFalse(host_records());
+    }
+
+    unrestrictedTest() {
+        assertFalse(getProgram(0).callFunction("check"));
+    }
+
+    uncontrolledApisTest() {
+        assertTrue(getProgram(PO_NO_UNCONTROLLED_APIS).callFunction("check"));
+    }
+
+    otherDomainTest() {
+        foreach int po in ((PO_NO_DATABASE, PO_NO_FILESYSTEM, PO_NO_NETWORK)) {
+            assertTrue(getProgram(po).callFunction("check"), sprintf("parse options 0x%x", po));
+        }
+    }
+
+    hostCodeForRestrictedTest() {
+        assertTrue(getProgram(PO_NO_DATABASE).callFunction("check_host"), "an imported host function");
+        assertTrue(getProgram(PO_NO_DATABASE).callFunction("call", \host_records()), "a host call reference");
+        assertTrue(getProgram(PO_NO_DATABASE).callFunction("call",
+            bool sub () { return SandboxManager::recordsCreationProvenance(); }), "a host closure");
+        assertFalse(getProgram(0).callFunction("call", \host_records()), "for an unrestricted Program");
+    }
+
+    trustedGovernedTest() {
+        Program tenant = getProgram(0, getTrustedManager());
+        assertTrue(tenant.callFunction("check"));
+        assertTrue(tenant.callFunction("check_host"));
+        assertFalse(tenant.callFunction("check_detached"), "in callDetached()");
+    }
+
+    registrationCheckTest() {
+        Program tenant = getProgram(0, getTrustedManager());
+        hash<auto> direct = tenant.callFunction("compare");
+        assertTrue(direct.records);
+        assertEq(!direct.records, direct.allowed, "created directly");
+        hash<auto> detached = tenant.callFunction("compare_detached");
+        assertFalse(detached.records);
+        assertEq(!detached.records, detached.allowed, "created in callDetached()");
+    }
+
+    #! Returns a manager that governs trusted code: it allows uncontrolled APIs
+    private SandboxManager getTrustedManager() {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        return sm;
+    }
+
+    #! Returns a Program with the given restrictions and sandbox that calls the API
+    private Program getProgram(int po, *SandboxManager sm) {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | po, True);
+        p.importFunction("host_records");
+        p.importFunction("host_new");
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        p.parse("bool sub check() { return SandboxManager::recordsCreationProvenance(); }\n"
+            "bool sub check_host() { return host_records(); }\n"
+            "bool sub call(code c) { return c(); }\n"
+            "bool sub check_detached() {\n"
+            "    return SandboxManager::callDetached(bool sub () { return SandboxManager::recordsCreationProvenance(); });\n"
+            "}\n"
+            "hash<auto> sub compare() {\n"
+            "    return {\"records\": SandboxManager::recordsCreationProvenance(),\n"
+            "        \"allowed\": SandboxManager::isProcessWideRegistrationAllowedFor(host_new())};\n"
+            "}\n"
+            "hash<auto> sub compare_detached() {\n"
+            "    return SandboxManager::callDetached(hash<auto> sub () {\n"
+            "        return {\"records\": SandboxManager::recordsCreationProvenance(),\n"
+            "            \"allowed\": SandboxManager::isProcessWideRegistrationAllowedFor(host_new())};\n"
+            "    });\n"
+            "}\n", "provenance-checker");
+        return p;
+    }
+}

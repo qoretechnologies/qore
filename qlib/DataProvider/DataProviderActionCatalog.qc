@@ -1333,14 +1333,17 @@ AbstractDataProviderType output_type = action.output_type;
     start fails, the reader gets \c DATA-PROVIDER-LAZY-INIT-ERROR and can retry the pending registration.
     At the pool limit, readers queue for an existing worker.
     Every decision on where the code of a registration runs uses Qore::SandboxManager::isSandboxed(), so a
-    registration that code restricted with @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" makes is
-    deferred as for any code that no sandbox governs, and its callbacks, which run in that code's own Program with
-    its restrictions, run when a reader needs them, also on the catalog worker for a reader that may not publish
-    what it builds; what they build records those restrictions, as the action that the code registered does.  A
-    reader that may not publish what it builds is handled as a sandboxed reader: also a reader restricted with \c PO_NO_UNCONTROLLED_APIS, or that acts for code that is, with or
-    without a sandbox (see DataProviderSandboxState::mayPublishShared()): the worker runs the trusted registrations,
-    output types and dynamic options (see checkAppActionOptions()) that it needs, and delivers the changes that it
-    makes to the listeners (qore#8804).  There is no worker when the module was loaded first by code that may not
+    registration that code restricted with parse options (ex: @ref Qore::PO_NO_UNCONTROLLED_APIS
+    "PO_NO_UNCONTROLLED_APIS") makes is deferred as for any code that no sandbox governs, and its callbacks, which run
+    in that code's own Program with its restrictions, run when a reader needs them, also on the catalog worker for a
+    reader that may not publish what it builds; what they build records those restrictions, wherever they run, as
+    the action that the code registered does, and never the reader's (qore#8853).  A reader that may not publish what
+    it builds is handled as a sandboxed reader: also a reader whose creations record restrictions of any functional
+    domain, with or without a sandbox, including code that is not restricted itself but that a restricted Program
+    calls, such as a closure of the host's code (Qore::SandboxManager::recordsCreationProvenance(), see
+    DataProviderSandboxState::mayPublishShared()): the worker runs the trusted registrations, output types and dynamic
+    options (see checkAppActionOptions()) that it needs, and delivers the changes that it makes to the listeners
+    (qore#8804).  There is no worker when the module was loaded first by code that may not
     create the worker's capability (restricted with \c PO_NO_UNCONTROLLED_APIS, or sandboxed code loading the module
     by path): then every deferred registration runs when it is registered, and so do the callbacks of an action.
     registerLazyValue() builds other shared values, such as types built from a vendored API description, on their
@@ -2560,6 +2563,11 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     */
     private:internal static deliverCatalogChanges() {
         if (lck.lockOwner()) {
+            return;
+        }
+        # nothing changed since the last delivery, as after most sections: the revision only advances, and a thread
+        # that advances it delivers when it releases the lock
+        if (catalog_revision == notified_revision) {
             return;
         }
         # a thread that may not publish what it builds, as a thread that a sandbox governs or restricted code, leaves
@@ -4423,9 +4431,12 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         # thread of another reader, where it could block other tenants or trusted code, and their failure fails the
         # registration; without a catalog worker (see initLazyWorker()) they run now as well, as a reader that may not
         # build them (see mayPublishBuiltValue()) could not have them built later, but a callback that fails is kept,
-        # and its failure is reported when a reader needs what it builds, as for a deferred callback; they run on the
-        # action with its defaults set, as they do later
+        # and its failure is retained when the action is registered (see retainRegistrationFailures()): it is reported
+        # when a reader needs what it builds, as for a deferred callback, also to a reader that may not build it; they
+        # run on the action with its defaults set, as they do later
         bool governed = DataProviderActionCatalog::isGoverned();
+        *hash<ExceptionInfo> output_type_failure;
+        *hash<ExceptionInfo> options_failure;
         # the registration as given, if a callback completed it now: registering it again is a duplicate registration
         *hash<DataProviderActionInfo> completed_registration;
         if (!lazy_worker_start || governed) {
@@ -4440,6 +4451,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                         if (governed) {
                             rethrow;
                         }
+                        output_type_failure = ex;
                     }
                 } else {
                     remove action.get_output_type;
@@ -4456,6 +4468,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                     if (governed) {
                         rethrow;
                     }
+                    options_failure = ex;
                 }
             }
             if (action != given) {
@@ -4488,6 +4501,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 if (completed_registration) {
                     completed_registrations{action.app}{action.action} = completed_registration;
                 }
+                DataProviderActionCatalog::retainRegistrationFailures(action, output_type_failure, options_failure);
                 return;
             }
             # the definition of an action that a callback completed is compared with the registration that the
@@ -4532,6 +4546,16 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 }
                 DataProviderActionCatalog::clearSuccessfulInitializationState(
                     action.app, action.action);
+                # the failure of a callback of the registered action that ran again now is retained as for its first
+                # registration; if it did not fail now, its retained failure is gone, and it is resolved again when
+                # a reader needs it, so that no reader gets the action without its output type and without an error
+                if (output_type_failure || options_failure) {
+                    DataProviderActionCatalog::retainRegistrationFailures(act, output_type_failure, options_failure);
+                }
+                if (!output_type_failure && act.get_output_type
+                        && resolve_output_types{action.app}{action.action} === False) {
+                    resolve_output_types{action.app}{action.action} = True;
+                }
                 return;
             }
             list<string> diff = ();
@@ -4569,6 +4593,25 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         }
         DataProviderActionCatalog::clearSuccessfulInitializationState(
             action.app, action.action);
+        DataProviderActionCatalog::retainRegistrationFailures(action, output_type_failure, options_failure);
+    }
+
+    #! Retains the failures of the callbacks that ran when an action was registered without a catalog worker; lck is held
+    /** The action is registered with the callbacks that failed, which a reader that may publish what it builds calls
+        again when it needs what they build, as a deferred callback that failed; a reader that may not (see
+        mayPublishBuiltValue()) gets the failure instead, as there is no catalog worker to call them for it, rather
+        than a \c DATA-PROVIDER-LAZY-INIT-ERROR that hides it
+    */
+    private:internal static retainRegistrationFailures(hash<DataProviderActionInfo> action,
+            *hash<ExceptionInfo> output_type_failure, *hash<ExceptionInfo> options_failure) {
+        if (output_type_failure && action.get_output_type) {
+            DataProviderActionCatalog::recordOutputTypeFailure(action.app, action.action, action.get_output_type,
+                output_type_failure);
+        }
+        if (options_failure && action.get_dynamic_options) {
+            DataProviderActionCatalog::retainOptionsFailure(action.app, action.action,
+                DataProviderActionCatalog::getOptionsGeneration(action.app, action.action), options_failure);
+        }
     }
 
     #! Replaces an action that a stopped run of the lazy registration running now registered; lck is held
@@ -6050,13 +6093,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         it ran is not retained.
 
         A caller that may not publish what it builds (a caller that a sandbox governs, also a trusted (governed)
-        sandbox, that may not change a process-wide registry, also when its sandbox cannot be determined, or that is
-        restricted with @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" or acts for code that is) calls
+        sandbox, that may not change a process-wide registry, also when its sandbox cannot be determined, or whose
+        creations record restrictions, also as code that a restricted Program calls, see mayPublishBuiltValue()) calls
         no callback: the callback was registered by code that no sandbox governs (code that a sandbox governs builds
         the options of an action when it registers it, see registerAction()), and what it would create on the
         caller's thread would record the caller's sandbox or restrictions (qore#7745, qore#8804); a callback that
-        code restricted only with \c PO_NO_UNCONTROLLED_APIS registered runs in that code's own Program, wherever it
-        runs, so what it builds records those restrictions, as the action that the code registered does.  The catalog worker
+        code restricted only with parse options registered runs in that code's own Program, wherever it runs, so what
+        it builds records those restrictions, as the action that the code registered does (qore#8853).  The catalog worker
         builds and publishes the options for it, and the caller waits for it, as for a deferred output type (see
         @ref dataprovider_deferred_output_types); a caller whose options another job of the worker builds already
         waits for that job, so that the callback of an action runs in at most one job at a time.  A caller that is
@@ -6360,8 +6403,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         revision, so retrying it does not invalidate a discovery snapshot.
 
         A reader that may not publish what it builds (mayPublishBuiltValue(): a reader that a sandbox governs, also a
-        trusted (governed) sandbox, that may not change a process-wide registry, or that is restricted with
-        @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" or acts for code that is) calls no callback:
+        trusted (governed) sandbox, that may not change a process-wide registry, or whose creations record
+        restrictions, also as code that a restricted Program calls) calls no callback:
         every deferred output type was registered by code that no sandbox governs (code that a sandbox governs builds
         the output type of an action when it registers it, see registerAction()), and the type that a callback builds
         on the reader's thread would record the reader's sandbox (qore#7745) or restrictions, and be published for
@@ -6404,8 +6447,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                         return;
                     }
                     throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("the deferred output types of %s have not been "
-                        "built, and a thread that may not build them (a thread that a sandbox governs, or that is "
-                        "restricted with PO_NO_UNCONTROLLED_APIS) cannot wait for them while it is loading a module",
+                        "built, and a thread that may not build them (a thread that a sandbox governs, or whose "
+                        "creations record restrictions) cannot wait for them while it is loading a module",
                         DataProviderActionCatalog::describeOutputTypeScope(scope_apps, scope_action));
                 }
                 # only the keys that this reader's job attempted count: a job that it waited for can end without
@@ -7030,7 +7073,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         A reader that may publish what it builds (see mayPublishBuiltValue()) runs the registrations on its own
         thread, as the module would have run them when it was loaded.  A reader that may not, as a sandboxed reader
-        or a reader restricted with @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" (qore#8804), runs
+        or a reader whose creations record restrictions (qore#8804), runs
         only those made by such code, of which there are none, as they run when they are made (see
         registerLazyAppActions()): what a
         registration that trusted code made creates, which every reader of the catalog shares afterwards, would keep
@@ -7041,7 +7084,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         wait, and the registrations run to their end for every reader.
 
         Such a thread that is loading a module is refused with \c DATA-PROVIDER-LAZY-INIT-ERROR when trusted
-        registrations are pending (since %DataProvider 3.14 also a thread restricted with \c PO_NO_UNCONTROLLED_APIS,
+        registrations are pending (since %DataProvider 3.14 also a thread whose creations record restrictions,
         which ran them itself before): it cannot run them itself, and it cannot wait for the worker, because a
         registration can load a module, and the module that this thread is loading cannot be loaded by another thread
         until this thread has loaded it, whose wait the module loader does not see, so the threads would wait for
@@ -7065,9 +7108,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             if (DataProviderActionCatalog::hasTrustedPending(app, what, action)) {
                 if (get_module_context_path()) {
                     throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("the deferred registrations of application %y "
-                        "have not run, and a thread that may not run them (a thread that a sandbox governs, or that "
-                        "is restricted with PO_NO_UNCONTROLLED_APIS) cannot wait for them while it is loading a "
-                        "module", app);
+                        "have not run, and a thread that may not run them (a thread that a sandbox governs, or whose "
+                        "creations record restrictions) cannot wait for them while it is loading a module", app);
                 }
                 hash<auto> job = {"app": app, "what": what};
                 if (exists action) {
@@ -7378,8 +7420,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             if (!DataProviderActionCatalog::startLazyWorker(job)) {
                 throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("%s cannot be initialized on a thread that may not "
-                    "publish what it builds (a thread that a sandbox governs, that is restricted with "
-                    "PO_NO_UNCONTROLLED_APIS or that may not change a process-wide registry): the catalog worker %s",
+                    "publish what it builds (a thread that a sandbox governs, whose creations record restrictions "
+                    "or that may not change a process-wide registry): the catalog worker %s",
                     DataProviderActionCatalog::describeJob(job),
                     lazy_worker_shutdown ? "has been stopped" : "is not available");
             }
@@ -7622,9 +7664,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Returns @ref True if the current thread may publish a value that it built in the catalog
     /** The catalog is shared by every caller of the process, so it gets no value built by code that a sandbox
         governs (isGoverned()), that may not change a process-wide registry (the rule of the other process-wide
-        registries, which also fails closed: a thread whose sandbox cannot be determined publishes nothing), or that
-        is restricted with @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" or acts for code that is,
-        with or without a sandbox (DataProviderSandboxState::mayPublishShared()) (qore#8803, qore#8804).  Such a
+        registries, which also fails closed: a thread whose sandbox cannot be determined publishes nothing), or whose
+        creations record restrictions of any functional domain, with or without a sandbox, also as code that a
+        restricted Program calls (Qore::SandboxManager::recordsCreationProvenance(),
+        DataProviderSandboxState::mayPublishShared()) (qore#8803, qore#8804).  Such a
         thread also runs no callback or deferred registration that trusted code registered, and calls no catalog
         change listener: the catalog worker does
     */
