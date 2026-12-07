@@ -572,6 +572,10 @@ if (!info.complete) {
         @param start_pending wait until the next cycle to poll
 
         @throw MONITOR-CONNECTION-ERROR the connection does not support the connection polling API
+
+        @note The pings of a connection that is replaced are cancelled, and the new connection is stored, also when
+        the calling thread is cancelled (@ref Qore::cancel_thread() "cancel_thread()") during the call: the
+        cancellation is raised after the connection has been stored
     */
     addOrUpdate(AbstractConnection conn, *hash<auto> other, *bool start_pending) {
         # Pin @c m across this method: see @ref pcm_lock_pin
@@ -581,45 +585,62 @@ if (!info.complete) {
             throw "MONITOR-CONNECTION-ERROR", sprintf("Connection %y does not support the polling API and cannot be "
                 "added to the polling connection monitor", name);
         }
-        bool need_cancel;
-        list<CancellationScope> start_scopes;
-        {
-            AutoLock al(m);
-            if (*hash<PollInfo> info = cache{name}) {
-                # if the connection has already been added, then ignore
-                if (info.conn == conn) {
+        # once the pings of the entry that is replaced have been made stale, the entry must be replaced, or the
+        # connection would no longer be pinged: the replacement runs with the cancellation of the thread deferred (the
+        # waits for m and the cancellation of the pings are cancellation points); a cancellation is raised by the
+        # first cancellation point after it
+        defer_thread_cancel(\replaceEntry(), conn, other, start_pending);
+    }
+
+    #! Adds the entry of a connection or replaces the entry of the same name; called with the cancellation of the thread deferred, without the lock held
+    /** The entry is replaced while the lock is held, when it has neither a timer nor an active ping: a ping that is
+        active on the entry that is replaced is made stale and cancelled outside the lock (as the cancellation can
+        call back into the monitor), and the entry is checked again, as a ping can become active on it meanwhile (by
+        a call of start(), whose timer is due at once, or by another call of addOrUpdate())
+
+        @param conn the connection to be monitored
+        @param other a free-form hash to be stored alongside the connection
+        @param start_pending wait until the next cycle to poll
+    */
+    private:internal replaceEntry(AbstractConnection conn, *hash<auto> other, *bool start_pending) {
+        string name = conn.getName();
+        # messages queued by deferLog() under the lock are emitted after it is released
+        on_exit flushDeferredLogs();
+        while (True) {
+            # the starts of the pings that are cancelled
+            list<CancellationScope> start_scopes;
+            {
+                m.lock();
+                on_exit m.unlock();
+                *hash<PollInfo> info = cache{name};
+                if (info) {
+                    # if the connection has already been added, then ignore
+                    if (info.conn == conn) {
+                        return;
+                    }
+                    # cancel existing timer
+                    if (info.timer_id) {
+                        if (controller.cancelTimer(info.timer_id)) {
+                            task_cnt.dec();
+                        }
+                        delete cache{name}.timer_id;
+                    }
+                    # every ping of the entry is stale from now on: the end of a ping while the lock is released
+                    # below, such as its result or its abandonment after an exception, must not handle its outcome
+                    # or schedule a ping for the entry that is replaced
+                    cache{name}.ping_gen = nextGen();
+                }
+                if (!info.ping_active) {
+                    addOrUpdateIntern(conn, other, start_pending);
                     return;
                 }
-                # cancel existing timer
-                if (info.timer_id) {
-                    if (controller.cancelTimer(info.timer_id)) {
-                        task_cnt.dec();
-                    }
-                    delete cache{name}.timer_id;
-                }
-                # every ping of the entry is stale from now on, before the lock is released: the end of a ping in
-                # the window until the entry is replaced below, such as its result or its abandonment after an
-                # exception, must not handle its outcome or schedule a ping for the entry that is replaced
-                cache{name}.ping_gen = nextGen();
-                # mark for cancellation outside the lock
-                if (info.ping_active) {
-                    cache{name}.ping_active = False;
-                    need_cancel = True;
-                    start_scopes = takeStartScopes(name);
-                }
+                # the ping is cancelled outside the lock, and the entry is checked again
+                cache{name}.ping_active = False;
+                start_scopes = takeStartScopes(name);
             }
-        }
-        # Cancel outside the lock to avoid deadlock with callbacks
-        if (need_cancel) {
+            # Cancel outside the lock to avoid deadlock with callbacks
             cancelStartScopes(start_scopes);
             controller.cancelByOwner("pcm:" + name);
-        }
-        {
-            # messages queued by deferLog() under the lock are emitted after it is released
-            on_exit flushDeferredLogs();
-            m.lock();
-            on_exit m.unlock();
-            addOrUpdateIntern(conn, other, start_pending);
         }
     }
 
@@ -714,21 +735,15 @@ if (!info.complete) {
         }
     }
 
-    #! Adds or updates an existing connection that is already being monitored
+    #! Adds or updates an existing connection that is already being monitored; called with the lock held
     /** @param conn the connection to be monitored; must support the connection polling API
         @param other a free-form hash to be stored alongside the connection
         @param start_pending wait until the next cycle to poll
+
+        The entry that it replaces, if any, has neither a timer nor an active ping (see replaceEntry())
     */
     private addOrUpdateIntern(AbstractConnection conn, *hash<auto> other, *bool start_pending) {
         string name = conn.getName();
-        # the timer of the entry that is replaced, if one was scheduled since addOrUpdate() cancelled it (by a call
-        # of start() while the lock was released), is cancelled: its ID would be lost with the entry, and a stop
-        # would wait for its task until it fired
-        if (*int timer_id = cache{name}.timer_id) {
-            if (controller.cancelTimer(timer_id)) {
-                task_cnt.dec();
-            }
-        }
         cache{name} = <PollInfo>{
             "conn": conn,
             "other": other,
@@ -1410,7 +1425,8 @@ hashdecl PollInfo {
     # whether a ping is in progress: from its start until its outcome is handled
     bool ping_active = False;
 
-    # the generation of the entry's current ping, unique in the monitor, for invalidating stale async results
+    # the current generation of the entry (of its ping, if any), unique in the monitor, for invalidating stale
+    # async results
     int ping_gen = 0;
 
     # active repeat timer ID
