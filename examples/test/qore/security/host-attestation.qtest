@@ -32,12 +32,28 @@ class HostAttestationTest inherits QUnit::Test {
     public {
         #! the output of the worker
         const Expected = (
+            # the host's registration of a callback bound to its own object before the attestation exists (qore#7882)
+            "registration-main-before=host",
+            "registration-restricted-thread-before=host",
+            "registration-unrestricted-thread-before=host",
             "module-create-before=HOST-ATTESTATION-ERROR",
             "module-create-after=HOST-ATTESTATION-ERROR",
             "early-thread=UNKNOWN-ROOT",
             "early-thread-create=HOST-ATTESTATION-ERROR",
             "early-thread-child=UNKNOWN-ROOT",
             "early-ref-replay=UNTRUSTED-FRAME",
+            # the host's registration of a callback bound to its own object keeps the object the host's (qore#7882):
+            # the attestation's tag of a reference that the host created on a tenant's thread is no provenance
+            "registration-main-after=host",
+            "registration-restricted-thread-after=host",
+            "registration-unrestricted-thread-after=host",
+            "registration-restricted-thread-early=host",
+            "registration-unrestricted-thread-early=host",
+            # a method of the host's library object that a host reference calls under a reference to library code
+            # that restricted code created runs for the restricted code; the attestation's tag of the host reference
+            # does not change that
+            "lent-modref-clean-ref=1",
+            "lent-modref-tagged-ref=1",
             "host-direct=OK",
             "host-free=1",
             "host-module=OK",
@@ -338,6 +354,10 @@ class HostAttestationTest inherits QUnit::Test {
             "embedder-mark-library-thread=-1",
             "embedder-mark-library-thread-tenant=-1",
             "sandboxed-caller-hidden=UNTRUSTED-FRAME",
+            "class-restricted=UNTRUSTED-FRAME",
+            "class-sandboxed=UNTRUSTED-FRAME",
+            "class-unlisted=DISALLOWED-FRAME",
+            "class-host=OK",
             "governed-closure-tagged=TAINTED-PROVENANCE,tagged:True",
         );
 

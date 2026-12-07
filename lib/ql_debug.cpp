@@ -51943,13 +51943,15 @@ static QoreValue f_dbg_attest_mark_library_thread_clean(const QoreListNode* para
     the signal that ended it, or -1 if it ended otherwise; raises DBG-WAITPID-ERROR if it cannot be waited for
 */
 static QoreValue f_dbg_waitpid(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    const pid_t pid = static_cast<pid_t>(get_param_value(params, 0).getAsBigInt());
-    // a child of this process only: no process group or any child
-    if (pid <= 0) {
-        xsink->raiseException("DBG-WAITPID-ERROR", "dbg_waitpid() takes the PID of a child process; got %d",
-            static_cast<int>(pid));
+    const int64 arg = get_param_value(params, 0).getAsBigInt();
+    // a child of this process only: no process group or any child, and no value that pid_t cannot hold (which the
+    // conversion would turn into another PID)
+    if (arg <= 0 || arg > static_cast<int64>(std::numeric_limits<pid_t>::max())) {
+        xsink->raiseException("DBG-WAITPID-ERROR", "dbg_waitpid() takes the PID of a child process; got " QLLD,
+            arg);
         return QoreValue();
     }
+    const pid_t pid = static_cast<pid_t>(arg);
     int status = 0;
     pid_t rc_pid;
     while ((rc_pid = ::waitpid(pid, &status, 0)) < 0 && errno == EINTR) {
@@ -52601,6 +52603,39 @@ static QoreValue f_dbg_call_with_sandboxed_caller_record(const QoreListNode* par
     if (*xsink) {
         return QoreValue();
     }
+    return call->invoke(nullptr, xsink);
+}
+
+//! Runs a call in the code context of a class of another Program, while the thread's Program stays the current one
+//! (qore#8257)
+/** Enters the user code context of class \a cls of Program \a p (the current Program if not given), as code of the
+    class does (its current class), without a switch of the Program, so that no frame of the call chain is \a p's,
+    and invokes \a call there: a builtin method that \a call references then has the class as its calling class
+    (qore_calling_class_is_restricted()).  Qore code cannot reach this state with a class of another Program (the code
+    of a class runs in its source Program, qore#7202); it pins the check of the calling class in the host
+    attestation's walk of the call chain.  DEBUG builds only.
+*/
+static QoreValue f_dbg_call_in_class_context(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    // no Program: the current Program
+    const QoreObject* pgm_obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(pgm_obj
+        ? static_cast<QoreProgram*>(pgm_obj->getReferencedPrivateData(CID_PROGRAM, xsink))
+        : getProgram()->programRefSelf(), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    // the name can be an inline short string
+    QoreStringDataHelper name(get_param_value(params, 1));
+    const QoreClass* cls = pgm->findClass(name.c_str(), xsink);
+    if (!cls) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-CALL-IN-CLASS-CONTEXT-ERROR", "class '%s' not found", name.c_str());
+        }
+        return QoreValue();
+    }
+    const ResolvedCallReferenceNode* call = get_param_value(params, 2).get<const ResolvedCallReferenceNode>();
+    CodeContextHelper class_context(xsink, CT_USER, "dbg_call_in_class_context", nullptr,
+        qore_class_private::get(*cls));
     return call->invoke(nullptr, xsink);
 }
 
@@ -53331,6 +53366,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_call_with_sandboxed_caller_record", f_dbg_call_with_sandboxed_caller_record,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, autoTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "caller",
         codeTypeInfo, QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_call_in_class_context", f_dbg_call_in_class_context, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        autoTypeInfo, 3, QC_PROGRAM->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "pgm",
+        stringTypeInfo, QORE_PARAM_NO_ARG, "cls", codeTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_inherited_member_initializer", f_dbg_inherited_member_initializer, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "resolve");
     qns.addBuiltinVariant("dbg_sandbox_cpu_used", f_dbg_sandbox_cpu_used, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

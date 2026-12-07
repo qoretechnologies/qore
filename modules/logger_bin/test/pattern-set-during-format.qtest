@@ -1,0 +1,92 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class LoggerPatternSetDuringFormatTest
+
+#! a pattern whose field resolution sets a new pattern while the pattern is formatted
+class ResettingPattern inherits LoggerPattern {
+    public {
+        int calls = 0;
+    }
+
+    constructor() : LoggerPattern("%a-%b-%c") {
+    }
+
+    private *string resolveField(auto data, string key, *string option) {
+        ++calls;
+        # the parsed pattern that format() iterates is replaced (and was released) here (qore#8061)
+        setPattern("%x %y %z %x %y %z");
+        return key;
+    }
+}
+
+#! a pattern that resolves each field to its key, in Qore code that runs while the pattern is formatted
+class KeyPattern inherits LoggerPattern {
+    constructor() : LoggerPattern("%a%b") {
+    }
+
+    private *string resolveField(auto data, string key, *string option) {
+        return key;
+    }
+}
+
+public class LoggerPatternSetDuringFormatTest inherits QUnit::Test {
+    constructor() : Test("LoggerPatternSetDuringFormatTest", "1.0", \ARGV) {
+        addTestCase("set during format", \setDuringFormatTest());
+        addTestCase("set while formatted in other threads", \setInOtherThreadsTest());
+        set_return_value(main());
+    }
+
+    #! a pattern set by the code that formats it applies to the next format(); the current one formats the pattern
+    #! that it started with
+    setDuringFormatTest() {
+        ResettingPattern p();
+        assertEq("a-b-c", p.format(1));
+        assertEq(3, p.calls);
+        assertEq("%x %y %z %x %y %z", p.getPattern());
+        assertEq("x y z x y z", p.format(1));
+    }
+
+    #! format() and setPattern() of the same pattern in different threads: each format() gives the text of one of the
+    #! patterns
+    setInOtherThreadsTest() {
+        KeyPattern p();
+        Counter start(1);
+        Counter done(2);
+        list<string> results = ();
+        Mutex m();
+        background sub () {
+            on_exit done.dec();
+            start.waitForZero();
+            for (int i = 0; i < 2000; ++i) {
+                p.setPattern((i % 2) ? "%a%b" : "%c%d%e");
+            }
+        }();
+        background sub () {
+            on_exit done.dec();
+            start.waitForZero();
+            for (int i = 0; i < 2000; ++i) {
+                string s = p.format(1);
+                m.lock();
+                on_exit m.unlock();
+                results += s;
+            }
+        }();
+        start.dec();
+        done.waitForZero();
+        assertEq(2000, results.size());
+        foreach string s in (results) {
+            if (s != "ab" && s != "cde") {
+                assertEq("ab or cde", s);
+                break;
+            }
+        }
+    }
+}
