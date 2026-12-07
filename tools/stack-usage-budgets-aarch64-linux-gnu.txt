@@ -35,14 +35,16 @@
 @target aarch64-linux-gnu
 
 # measured in CI's arm64 images (GCC 15.2, release, single compilation unit; Ubuntu and Alpine give the same frames
-# but for QoreIRInterpreter::execute, 3488 and 3504 B): the larger, plus the margin of tools/stack-usage-budgets.txt
-# (QoreIRInterpreter::execute 160 B, less than the 528 B of one array more in its frame; the others about 5%, at
-# least 32 B)
+# but for QoreIRInterpreter::execute, 3488 and 3504 B when calibrated): the larger, plus the margin of
+# tools/stack-usage-budgets.txt (QoreIRInterpreter::execute 160 B, less than the 528 B of one array more in its frame;
+# the others about 5%, at least 32 B); QoreIRInterpreter::execute is 3616 B (Ubuntu) and 3600 B (Alpine) since
+# qore#8725, 48 B under its budget
 3664 QoreIRInterpreter::execute
-# the inline function and static method calls: 832 B each (qore#8725; 768 and 784 B when calibrated) plus the margin:
-# since the calibration their frames hold the context of the callee's frame (qore#7079: the body runs without the
-# caller's object, as a call of it does; the function's CalleeContextHelper, 72 B, the static method's
-# CalleeProgramContextHelper, 80 B), and the function's frame the clearing of the thread's closure environment (16 B)
+# the inline function and static method calls: 832 B each since qore#8725 (768 and 784 B when calibrated) plus 32 B,
+# the smallest margin: since the calibration their frames hold the context of the callee's frame (qore#7079: the body
+# runs without the caller's object, as a call of it does; the function's CalleeContextHelper, the static method's
+# CalleeProgramContextHelper), and the function's frame the clearing of the thread's closure environment; the frames
+# grew by 64 and 48 B, less than those objects, as other parts of them got smaller
 864 tryExecuteInterpreterInlineIRFunction
 864 tryExecuteInterpreterInlineIRStaticMethod
 80 evalAndRef
