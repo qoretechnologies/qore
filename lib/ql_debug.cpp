@@ -2003,6 +2003,38 @@ static QoreValue f_dbg_type_wait_entries(const QoreListNode* params, RuntimeConf
 #endif
 }
 
+//! Arms (\a arm True: returns 0) or disarms (returns the number counted meanwhile) the count of the entries into Qore
+//! code in a quiescent wait or while retired declarations are freed, which are then counted instead of asserted
+//! (qore#8758); returns -1 in a release build, which checks nothing
+static QoreValue f_dbg_quiescent_wait_misuse(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return qore_dbg_quiescent_wait_misuse(get_param_value(params, 0).getAsBool());
+#else
+    return -1;
+#endif
+}
+
+//! Arms (\a arm True) or disarms the setting of \c errno by every free of retired declarations, as a failing system
+//! call in the free would, so that a test can check that the callers that must keep \c errno do (qore#8758); returns
+//! the previous setting (0 or 1), -1 in a release build
+static QoreValue f_dbg_type_retirement_clobber_errno(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    return static_cast<int64>(qore_dbg_type_retirement_clobber_errno(get_param_value(params, 0).getAsBool()));
+#else
+    return -1;
+#endif
+}
+
+//! Returns the number of quiescent waits that the calling thread is in (qore#8758); -1 in a release build
+static QoreValue f_dbg_quiescent_wait_depth(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return static_cast<int64>(qore_quiescent_wait_depth());
+#else
+    return -1;
+#endif
+}
+
 //! Returns the number of frames of the calling thread that hold a type read through a derived type (issue #6419)
 static QoreValue f_dbg_type_unsafe_frames(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return static_cast<int64>(qore_type_unsafe_frames());
@@ -30831,6 +30863,32 @@ static QoreValue f_dbg_module_cleanup_wait_handles(const QoreListNode* params, R
         where ? where.c_str() : nullptr, get_param_value(params, 1).getAsBigInt());
 }
 
+//! Debug-only: starts a foreign thread that registers, sets its name and ends without deregistering (qore#8714)
+/** @return NOTHING if the thread could not be started or could not register, otherwise a hash: \c tid (the TID of
+    the thread, whose entry stays active) and \c watched (true if the end of the thread was watched while it ran)
+*/
+static QoreValue f_dbg_foreign_thread_end_unregistered(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    // the string can be an inline short string, which has no node (issue #7038)
+    QoreStringDataHelper name(get_param_value(params, 0));
+    bool reserved = get_param_value(params, 1).getAsBool();
+    bool reuse_ids = get_param_value(params, 2).getAsBool();
+    bool watched;
+    int tid = qore_dbg_foreign_thread_end_unregistered(name.c_str(), reserved, reuse_ids, watched);
+    if (tid < 0) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("tid", tid, xsink);
+    h->setKeyValue("watched", watched, xsink);
+    return h.release();
+}
+
+//! Debug-only: true if the thread with the given TID is active and its end is watched (qore#8714)
+static QoreValue f_dbg_thread_end_watched(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_thread_end_watched(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+}
+
 //! Debug-only: reads the name of a thread; while the descriptor of the read of another thread's name is open, runs a
 //! child with the arguments given (qore#8692)
 /** @return NOTHING if the thread does not exist or on a platform other than Linux, otherwise a hash: \c name, \c fd
@@ -53461,6 +53519,12 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_type_wait_entries", f_dbg_type_wait_entries, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_quiescent_wait_misuse", f_dbg_quiescent_wait_misuse, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "arm");
+    qns.addBuiltinVariant("dbg_quiescent_wait_depth", f_dbg_quiescent_wait_depth, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_type_retirement_clobber_errno", f_dbg_type_retirement_clobber_errno, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "arm");
     qns.addBuiltinVariant("dbg_trusted_build_hides_nothing", f_dbg_trusted_build_hides_nothing, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_class_owner_module_test", f_dbg_class_owner_module_test, QCF_NO_FLAGS,
@@ -53936,6 +54000,13 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",
         timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms",
         stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "where");
+    qns.addBuiltinVariant("dbg_foreign_thread_end_unregistered", f_dbg_foreign_thread_end_unregistered,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashOrNothingTypeInfo, 3,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "name",
+        softBoolTypeInfo, QORE_PARAM_NO_ARG, "reserved",
+        softBoolTypeInfo, QORE_PARAM_NO_ARG, "reuse_ids");
+    qns.addBuiltinVariant("dbg_thread_end_watched", f_dbg_thread_end_watched, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 1, softBigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_thread_name_query_child", f_dbg_thread_name_query_child, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashOrNothingTypeInfo, 2,
         softBigIntTypeInfo, QORE_PARAM_NO_ARG, "tid",
