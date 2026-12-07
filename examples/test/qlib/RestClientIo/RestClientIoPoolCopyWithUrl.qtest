@@ -15,6 +15,7 @@
 %requires HttpServer
 %requires HttpClientIo
 %requires RestClientIo
+%requires json
 
 %exec-class RestClientIoPoolCopyWithUrlTest
 
@@ -40,6 +41,7 @@ class PathEndpoint inherits AbstractHttpRequestHandler {
         delete server;
     }
 
+    #! the response has the request path, which the server gives without the leading slash
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         return makeResponse(200, make_json({"path": hdr.path}), {"Content-Type": MimeTypeJson});
     }
@@ -103,8 +105,8 @@ class RestClientIoPoolCopyWithUrlTest inherits QUnit::Test {
         assertTrue(copy_pool.acquire() == copy_pool);
         copy_pool.release();
         # requests go to the new URL; the original keeps its own
-        assertEq("/b/x", copy_pool.restGet("/x").body.path);
-        assertEq("/a/x", pool.restGet("/x").body.path);
+        assertEq("b/x", copy_pool.restGet("/x").body.path);
+        assertEq("a/x", pool.restGet("/x").body.path);
         return copy_pool;
     }
 
@@ -113,7 +115,7 @@ class RestClientIoPoolCopyWithUrlTest inherits QUnit::Test {
         RestClientIoPool copy = checkCopy(pool, PoolOpts);
         # the copy shares the lifetime owner of the manager, so it outlives the original
         delete pool;
-        assertEq("/b/y", copy.restGet("/y").body.path);
+        assertEq("b/y", copy.restGet("/y").body.path);
         copy.shutdown();
     }
 
@@ -128,7 +130,7 @@ class RestClientIoPoolCopyWithUrlTest inherits QUnit::Test {
         RestClientIoPool copy2 = cast<RestClientIoPool>(copy.copyWithUrl(ep.url("/c")));
         assertEq(PoolOpts, copy2.getPoolOptions());
         assertTrue(copy2.getConnectionManager() == mgr);
-        assertEq("/c/z", copy2.restGet("/z").body.path);
+        assertEq("c/z", copy2.restGet("/z").body.path);
     }
 
     noPoolOptions() {
