@@ -2036,22 +2036,27 @@ DIR* qore_opendir_internal(const char* path) {
 #endif
 }
 
+bool qore_read_stream_internal(FILE* f, std::string& contents) {
+    contents.clear();
+    char buf[8192];
+    while (true) {
+        size_t n = fread(buf, 1, sizeof(buf), f);
+        if (n) {
+            contents.append(buf, n);
+        }
+        if (n < sizeof(buf)) {
+            return !ferror(f);
+        }
+    }
+}
+
 bool qore_read_file_internal(const char* path, std::string& contents) {
     contents.clear();
     std::unique_ptr<FILE, int (*)(FILE*)> f(qore_fopen_internal(path, "rb"), fclose);
     if (!f) {
         return false;
     }
-    char buf[8192];
-    while (true) {
-        size_t n = fread(buf, 1, sizeof(buf), f.get());
-        if (n) {
-            contents.append(buf, n);
-        }
-        if (n < sizeof(buf)) {
-            return !ferror(f.get());
-        }
-    }
+    return qore_read_stream_internal(f.get(), contents);
 }
 
 int qore_move_from_standard_descriptor_intern(int fd, bool reserved) {

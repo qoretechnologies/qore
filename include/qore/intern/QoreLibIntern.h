@@ -2176,6 +2176,16 @@ DLLLOCAL DIR* qore_opendir_internal(const char* path);
 */
 DLLLOCAL bool qore_read_file_internal(const char* path, std::string& contents);
 
+//! Reads a stream to its end (qore#8732)
+/** @param f the stream, which stays open
+    @param contents the contents read (replaced)
+
+    @return true if the stream was read to its end, false if a read failed
+
+    @throw std::bad_alloc the contents could not be allocated
+*/
+DLLLOCAL bool qore_read_stream_internal(FILE* f, std::string& contents);
+
 #ifdef DEBUG
 //! The moves of standard descriptors made in a thread (debug builds, tests; qore#8540)
 struct QoreDbgStdMoveRecord {

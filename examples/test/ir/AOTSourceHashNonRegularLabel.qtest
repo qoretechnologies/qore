@@ -23,8 +23,9 @@
     does, so the sibling is imported.
 
     The script compiled calls a function that only the sibling declares, so it compiles only if the sibling is
-    imported.  Each compile is bounded with timeout(1) (gtimeout on macOS) and an address-space limit, so that a check
-    that does not end fails the case instead of the test run.
+    imported; a regular source that changed since the sibling was compiled is still hashed, and the out-of-date
+    sibling is not imported.  Each compile is bounded with timeout(1) (gtimeout on macOS) and, outside of sanitizer
+    runs, an address-space limit, so that a check that does not end fails the case instead of the test run.
 */
 class AOTSourceHashNonRegularLabelTest inherits QUnit::Test {
     public {
@@ -36,6 +37,9 @@ class AOTSourceHashNonRegularLabelTest inherits QUnit::Test {
 
         #! the source of the sibling
         const SiblingSource = "%new-style\npublic int sub sibling_value() { return 8732; }\n";
+
+        #! a changed source of the sibling, which no longer declares the function that the script needs
+        const ChangedSiblingSource = "%new-style\npublic int sub sibling_other() { return 8732; }\n";
 
         #! the source of the script compiled, which needs the sibling's function
         const ScriptSource = "%new-style\nint sub script_value() { return sibling_value(); }\n";
@@ -52,9 +56,11 @@ class AOTSourceHashNonRegularLabelTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTSourceHashNonRegularLabelTest", "1.0", \ARGV) {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", quote(libqore_dir), quote(libqore_dir));
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", quote(libqore_dir),
+            quote(libqore_dir), quote(libqore_dir));
 
         addTestCase("a regular source is checked", \regularSource());
+        addTestCase("a changed regular source makes the sibling out of date", \changedSource());
         addTestCase("a source replaced by a named pipe gives no source hash", \fifoSource());
         addTestCase("a source replaced by a link to /dev/zero gives no source hash", \deviceSource());
         set_return_value(main());
@@ -84,16 +90,30 @@ class AOTSourceHashNonRegularLabelTest inherits QUnit::Test {
         assertRegex("sibling_value", r.out, "the error names the sibling's function");
     }
 
+    #! the sibling's source changed since it was compiled: its source hash differs from the one that the object
+    #! records, so the out-of-date sibling is not imported and the script does not compile
+    changedSource() {
+        TmpDir tmp("qore-aot-source-hash-");
+        hash<auto> r = compileWithSibling(tmp.path, sub (string source) {
+            write(source, ChangedSiblingSource);
+        });
+        assertNeq(124, r.rc, "the compile ends within the time limit: " + r.out);
+        assertNeq(0, r.rc, "the out-of-date sibling is not imported: " + r.out);
+        assertRegex("sibling_value", r.out, "the error names the sibling's function");
+    }
+
     #! the sibling's source is now a named pipe without a writer
     fifoSource() {
         if (!HAVE_UNIX_FILEMGT) {
             testSkip("named pipes need UNIX file management");
         }
         TmpDir tmp("qore-aot-source-hash-");
-        checkSibling(tmp.path, sub (string source) {
+        hash<auto> r = checkSibling(tmp.path, sub (string source) {
             unlink(source);
             assertEq(0, mkfifo(source), "the named pipe is made");
-        });
+        }, True);
+        assertRegex("sibling.qc: the source of the AOT object is not a regular file", r.out,
+            "the verbose output says that the staleness of the sibling is not checked");
     }
 
     #! the sibling's source is now a link to /dev/zero
@@ -102,15 +122,28 @@ class AOTSourceHashNonRegularLabelTest inherits QUnit::Test {
             testSkip("/dev/zero is needed");
         }
         TmpDir tmp("qore-aot-source-hash-");
-        checkSibling(tmp.path, sub (string source) {
+        hash<auto> r = checkSibling(tmp.path, sub (string source) {
             unlink(source);
             symlink("/dev/zero", source);
-        });
+        }, True);
+        assertRegex("sibling.qc: the source of the AOT object is not a regular file", r.out,
+            "the verbose output says that the staleness of the sibling is not checked");
     }
 
     #! compiles the sibling in \a dir, changes its source with \a change, and compiles the script with the sibling's
-    #! directory
-    private checkSibling(string dir, code change) {
+    #! directory, which must import the sibling; returns the result of the script's compile, with verbose AOT output
+    #! if \a verbose is set
+    private hash<auto> checkSibling(string dir, code change, *bool verbose) {
+        hash<auto> r = compileWithSibling(dir, change, verbose);
+        assertNeq(124, r.rc, "the compile ends within the time limit: " + r.out);
+        assertEq(0, r.rc, "the script is compiled with the sibling's function: " + r.out);
+        assertTrue(is_file(dir + DirSep + "script.qo"), "the script's object is written");
+        return r;
+    }
+
+    #! compiles the sibling in \a dir, changes its source with \a change, and compiles the script with the sibling's
+    #! directory; returns the result of the script's compile
+    private hash<auto> compileWithSibling(string dir, code change, *bool verbose) {
         if (!timeout_cmd) {
             testSkip("timeout(1) is needed to bound the compiles");
         }
@@ -130,16 +163,18 @@ class AOTSourceHashNonRegularLabelTest inherits QUnit::Test {
 
         change(sibling);
 
-        r = compile(sprintf("%s -c -L %s -o %s %s", quote(qcc), quote(lib), quote(script_qo), quote(script)));
-        assertNeq(124, r.rc, "the compile ends within the time limit: " + r.out);
-        assertEq(0, r.rc, "the script is compiled with the sibling's function: " + r.out);
-        assertTrue(is_file(script_qo), "the script's object is written");
+        return compile(sprintf("%s -c -L %s -o %s %s", quote(qcc), quote(lib), quote(script_qo), quote(script)),
+            verbose);
     }
 
     #! runs a compile with the time and memory limits; returns its exit code and output
-    private hash<auto> compile(string cmd) {
-        hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("ulimit -v %d; %s %d %s </dev/null",
-            MemoryLimitKb, quote(timeout_cmd), TimeLimit, cmd), NOTHING, env);
+    private hash<auto> compile(string cmd, *bool verbose) {
+        # sanitizers reserve address space of their own, so it is not limited under them
+        string limit = (!ENV.ASAN_OPTIONS && !ENV.TSAN_OPTIONS && !ENV.MSAN_OPTIONS)
+            ? sprintf("ulimit -v %d 2>/dev/null; ", MemoryLimitKb)
+            : "";
+        hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s %d %s </dev/null", limit,
+            quote(timeout_cmd), TimeLimit, cmd), NOTHING, verbose ? env + " QORE_AOT_VERBOSE=1" : env);
         return {"rc": r.rc, "out": r.out};
     }
 
