@@ -143,7 +143,9 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
     */
     private:internal shareEntry() {
         shared = True;
-        if (SandboxManager::createsSharedObjects() && !SandboxManager::isSharedObject(self)) {
+        # shareObject() only sets the mark, so marking an entry again changes nothing; the class declares no copy()
+        # method, as a copy of a shared entry is refused to restricted code (qore#8245)
+        if (SandboxManager::createsSharedObjects()) {
             SandboxManager::shareObject(self);
         }
     }
@@ -156,7 +158,13 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         fails stores nothing
     */
     private:internal freezeShared(AbstractDataProviderType type) {
-        if (shared && SandboxManager::createsSharedObjects()) {
+        if (shared) {
+            # what every caller gets cannot be stored unpublished: code that cannot create shared objects (restricted,
+            # or acting for restricted code) is refused, whatever its other checks admitted (qore#8245)
+            if (!SandboxManager::createsSharedObjects()) {
+                throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("data provider type %y cannot be stored in the "
+                    "process-wide type cache by code that is restricted or acts for restricted code", path);
+            }
             # every type and field that it holds must be marked: one that sandboxed code created cannot be, and its
             # creator could delete it from the cache (qore#7740)
             Priv::freeze_for_shared(type);
@@ -342,7 +350,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         }
         *AbstractDataProviderType rv = self.type;
         freezeShared(type);
-        if (info && shared && SandboxManager::createsSharedObjects()) {
+        if (info && shared) {
             # every caller of the cache gets the information too: published before it is stored (qore#8245)
             DataProviderSandboxState::publish("data provider type information", path, info,
                 DataProviderSandboxState::TypeClasses);

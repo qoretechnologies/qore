@@ -1892,7 +1892,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - registered factories and the types of the process-wide type cache are published to every %Program, and the
       type cache and its entries are shared objects, so that restricted code cannot change, delete, copy or serialize
       them (see @ref sandbox_published_objects); the scheme lookup and generic API call callbacks follow the rule of
-      the other process-wide registrations for the values that they set
+      the other process-wide registrations for the values that they set, so code that a trusted sandbox governs can
+      also clear them; a deferred registration of trusted code runs on the catalog's worker also for a reader that
+      only parse options restrict, and the factories and types of a module outside the library directories that
+      restricted code loads first are refused with the module, its file and the remedy
       (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @section dataprovider_v3_13 DataProvider v3.13

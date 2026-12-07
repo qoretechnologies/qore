@@ -1866,9 +1866,14 @@ authenticate();
     keeps changing, are not frozen, but get the shared mark when trusted code creates them, so that restricted code
     cannot change, delete, copy or serialize them, also through their own methods.  A module that is not library code
     takes the restrictions of the code that loads it first (see @ref sandbox_module_init): if restricted code loads it
-    first, its classes are declared by restricted code, which a publication refuses, so its factories cannot be
-    registered (\c DATA-PROVIDER-REGISTRATION-DENIED, which names the module and its file); install such a module in a
-    directory of library code, or load it first from code that is not restricted.
+    first, its classes are declared by restricted code, which a publication refuses, so its factories and types cannot
+    be registered (\c DATA-PROVIDER-REGISTRATION-DENIED, which names the module and its file); install such a module in
+    a directory of library code, or load it first from code that is not restricted.  This also applies to a module
+    that an entry of \c QORE_DATA_PROVIDERS given as a path names, which the code that reads the environment variable
+    loads.  A deferred registration that trusted code made (see
+    @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()") never runs on the thread
+    of a sandboxed or restricted reader, also one that only parse options restrict: the catalog's worker runs it as
+    trusted code while the reader waits, so that what it registers is published with the provenance of trusted code.
 
     @since %Qore 3.0
 

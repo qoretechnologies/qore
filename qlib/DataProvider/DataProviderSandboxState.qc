@@ -116,8 +116,9 @@ class DataProviderSandboxState {
     #! a sandbox governs if the value records the provenance of a sandbox (qore#8245)
     /** As checkRegistrationOf(), without its exception for a deferred initialization: the value is then published
         (see publish()), which registers it with the admission of the calling code.  A deferred initialization that
-        trusted code registered runs on a thread that no sandbox governs (the reader's own thread if no sandbox governs
-        the reader, else the catalog worker; see DataProviderActionCatalog), where it is admitted as trusted code; one
+        trusted code registered runs on a thread that no sandbox governs and that is not restricted (the reader's own
+        thread if the reader is neither, else the catalog worker; see DataProviderActionCatalog), where it is admitted
+        as trusted code; one
         that code that a trusted (governed) sandbox registered runs when it is registered, detached from that sandbox,
         and is admitted by the governed rules
 

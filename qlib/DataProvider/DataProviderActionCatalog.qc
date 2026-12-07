@@ -6480,8 +6480,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         Each pending registration runs once, and an exception it raises is retained as an initialization failure (see
         doInit()); lazy registrations run as doLazyInit() describes.
 
-        A reader that no sandbox governs runs the registrations on its own thread, as the module would have run them
-        when it was loaded.  A sandboxed reader runs only those made under a sandbox, of which there are none, as they
+        A reader that no sandbox governs and that is not restricted runs the registrations on its own thread, as the
+        module would have run them when it was loaded; a reader that restricting parse options restrict is served as
+        a sandboxed reader is (see needsTrustedRunner()), as what it creates records its restrictions.  A sandboxed reader runs only those made under a sandbox, of which there are none, as they
         run when they are made (see registerLazyAppActions()): what a
         registration that trusted code made creates, which every reader of the catalog shares afterwards, would keep
         the reader's sandbox, including its interrupts (an object created while serving sandboxed code keeps that
@@ -6490,14 +6491,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         it (see initLazyWorker()).  The reader waits for the worker; an interrupt or limit of the reader ends only its
         wait, and the registrations run to their end for every reader.
 
-        A sandboxed thread that is loading a module is refused with \c DATA-PROVIDER-LAZY-INIT-ERROR when trusted
+        A sandboxed or restricted thread that is loading a module is refused with \c DATA-PROVIDER-LAZY-INIT-ERROR when trusted
         registrations are pending: it cannot run them itself, and it cannot wait for the worker, because a
         registration can load a module, and the module that this thread is loading cannot be loaded by another thread
         until this thread has loaded it, whose wait the module loader does not see, so the threads would wait for
         each other for ever.  Without a worker, as after the worker was stopped at the end of the process, a
-        sandboxed reader is refused as well.  The registrations stay pending for the next reader.
+        sandboxed or restricted reader is refused as well.  The registrations stay pending for the next reader.
 
-        @throw DATA-PROVIDER-LAZY-INIT-ERROR a sandboxed reader needs a trusted registration and is loading a module,
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR a sandboxed or restricted reader needs a trusted registration and is loading a module,
         or there is no worker
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the worker ended before it ran the registrations
     */
@@ -6508,12 +6509,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         DataProviderActionCatalog::checkFork();
         int filter = RunAll;
-        # a sandboxed reader runs no registration that trusted code made: the catalog worker does (see initPending())
-        if (DataProviderActionCatalog::isGoverned() && !DataProviderActionCatalog::isLazyWorker()) {
+        # a sandboxed or restricted reader runs no registration that trusted code made: the catalog worker does (see
+        # initPending())
+        if (DataProviderActionCatalog::needsTrustedRunner() && !DataProviderActionCatalog::isLazyWorker()) {
             if (DataProviderActionCatalog::hasTrustedPending(app, what, action)) {
                 if (get_module_context_path()) {
                     throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("the deferred registrations of application %y "
-                        "have not run, and a sandboxed thread that is loading a module cannot run them or wait for "
+                        "have not run, and a sandboxed or restricted thread that is loading a module cannot run them or "
+                        "wait for "
                         "them", app);
                 }
                 hash<auto> job = {"app": app, "what": what};
@@ -6951,6 +6954,23 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     */
     private:internal static bool isGoverned() {
         return SandboxManager::isSandboxed();
+    }
+
+    #! Returns @ref True if a deferred registration that trusted code made must not run on the current thread
+    /** That is, if a sandbox governs the current thread's code (see isGoverned()), if the code is restricted or acts
+        for restricted code (Qore::SandboxManager::createsSharedObjects() is @ref False), or if the code that calls
+        the catalog is restricted from any functional domain (Qore::SandboxManager::isCallerRestricted()), as a reader
+        with restricting parse options and no sandbox is: the objects that the registration created on such a thread
+        would record the reader's restrictions, so their publication in the process-wide catalog would be refused, and
+        the app would fail for every caller (qore#8245); the catalog worker runs it as trusted code.
+
+        Called only when a registration is pending.  Qore::SandboxManager::isCallChainFreeOfRestrictedCode() does not
+        serve here: it is @ref False also for trusted code on a thread whose origin is not attested, and in a module's
+        initialization
+    */
+    private:internal static bool needsTrustedRunner() {
+        return DataProviderActionCatalog::isGoverned() || !SandboxManager::createsSharedObjects()
+            || SandboxManager::isCallerRestricted(-1);
     }
 
     #! Starts a catalog worker if needed before queuing a job; lazy_worker_lck is held

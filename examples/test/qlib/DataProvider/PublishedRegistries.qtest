@@ -202,6 +202,17 @@ string sub clear_lookup() {
     return run(sub () { DataProvider::DataProviderActionCatalog::clearSchemeLookupCallback(); return 'cleared'; });
 }
 ";
+        #! loads a module by its path; returns 'loaded' or the error
+        const LoadSource = "
+string sub load_it(string path) {
+    try {
+        load_module(path);
+        return 'loaded';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+";
     }
 
     constructor() : QUnit::Test("DataProviderPublishedRegistriesTest", "1.0") {
@@ -213,9 +224,19 @@ string sub clear_lookup() {
         addTestCase("a busy publication fails the registration, which stores nothing", \busyTest());
         addTestCase("a trusted deferred registration is published on the worker for a restricted reader",
             \deferredTest());
+        addTestCase("a trusted deferred registration runs on the worker for a reader that a trusted sandbox governs",
+            \governedReaderTest());
+        addTestCase("a trusted deferred registration runs on the worker for a reader with restricting parse options",
+            \restrictedReaderTest());
+        addTestCase("a failing trusted deferred registration fails for the reader only as it does for trusted code",
+            \restrictedReaderFailureTest());
+        addTestCase("a reader with restricting parse options in a module load leaves a trusted deferred registration "
+            "pending", \restrictedReaderModuleLoadTest());
         addTestCase("process-wide callbacks follow the value-aware registration rule", \callbackTest());
         addTestCase("restricted code cannot register the factories of a module outside of library code",
             \outOfLibraryTest());
+        addTestCase("restricted code cannot register the types of a module outside of library code",
+            \outOfLibraryTypeTest());
         addTestCase("restricted code can register the factories of a library module", \libraryModuleTest());
         set_return_value(main());
     }
@@ -373,6 +394,31 @@ string sub clear_lookup() {
         assertEq(t, DataProvider::getType(path));
     }
 
+    #! a trusted deferred registration that a reader governed by a trusted (governed) sandbox needs runs on the
+    #! catalog worker
+    /** The reader is not restricted, but on its thread what the registration creates would record the provenance of
+        its sandbox, so its publication would be refused (qore#8245)
+    */
+    governedReaderTest() {
+        string app = new_name("q8245-gpending");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string name = new_name("q8245-gfactory");
+        init_tids = ();
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            init_tids += gettid();
+            DataProvider::registerFactory(host_factory(name));
+            host_app_init(app)();
+        });
+        Program p = tenant(manager("trusted"));
+        int reader_tid = p.callFunction("tid");
+        assertEq("True", p.callFunction("read_app", app));
+        assertEq(1, init_tids.size());
+        assertNeq(reader_tid, init_tids[0], "not on the reader's thread");
+        AbstractDataProviderFactory f = DataProvider::getFactoryEx(name);
+        assertTrue(SandboxManager::isSharedObject(f), "factory");
+        assertFalse(SandboxManager::isFromSandboxedProgram(f), "factory provenance");
+    }
+
     deferredTest() {
         string app = new_name("q8245-pending");
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
@@ -406,6 +452,108 @@ string sub clear_lookup() {
         assertEq("\"registered\"", p.callFunction("pending_app", other));
         on_exit DataProviderActionCatalog::deregisterDynamicApp(other);
         assertTrue(exists DataProviderActionCatalog::getApp(other));
+    }
+
+    #! a reader that parse options restrict (no sandbox): what it creates records its restrictions
+    private static Program restrictedReader(*string extra) {
+        Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        foreach string f in (("host_factory", "host_type", "host_holding_type", "host_app_init", "host_lookup")) {
+            p.importFunction(f);
+        }
+        p.importClass("HostHoldingType");
+        p.parse(TenantSource + (extra ?? ""), "restricted-reader");
+        return p;
+    }
+
+    #! a trusted deferred registration that a reader with restricting parse options needs runs on the catalog worker
+    /** On the reader's own thread, what the registration creates would record the reader's restrictions, so its
+        publication would be refused and the app would fail for every caller (qore#8245)
+    */
+    restrictedReaderTest() {
+        string app = new_name("q8245-ppending");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string name = new_name("q8245-pfactory");
+        string path = "/qore/test/" + new_name("q8245-ptype");
+        string cpath = "/qore/test/" + new_name("q8245-pctype");
+        init_tids = ();
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            init_tids += gettid();
+            DataProvider::registerFactory(host_factory(name));
+            DataProvider::registerType(path, host_type("q8245"));
+            # a type stored in the cache directly
+            DataProviderTypeCache cache = DataProvider::getTypeCache();
+            cache.registerOrReplaceType(cpath, host_type("q8245-c"));
+            host_app_init(app)();
+        });
+        Program p = restrictedReader();
+        int reader_tid = p.callFunction("tid");
+        assertEq("True", p.callFunction("read_app", app));
+        assertEq(1, init_tids.size());
+        assertNeq(reader_tid, init_tids[0], "not on the reader's thread");
+        # registered and published with the provenance of trusted code
+        AbstractDataProviderFactory f = DataProvider::getFactoryEx(name);
+        assertTrue(SandboxManager::isSharedObject(f), "factory");
+        assertFalse(SandboxManager::isFromRestrictedProgram(f), "factory provenance");
+        AbstractDataProviderType t = DataProvider::getType(path);
+        assertTrue(SandboxManager::isSharedObject(t), "type");
+        assertFalse(SandboxManager::isFromRestrictedProgram(t), "type provenance");
+        assertTrue(SandboxManager::isSharedObject(DataProvider::getType(cpath)), "cached type");
+        # and the app exists for every caller
+        assertTrue(exists DataProviderActionCatalog::getApp(app), "trusted reader");
+    }
+
+    #! a trusted deferred registration that fails for a reader with restricting parse options fails as it does for
+    #! a trusted reader: the reader's restrictions play no part
+    restrictedReaderFailureTest() {
+        string app = new_name("q8245-pfpending");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        init_tids = ();
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            init_tids += gettid();
+            throw "Q8245-INIT-ERROR", "the init fails";
+        });
+        Program p = restrictedReader();
+        int reader_tid = p.callFunction("tid");
+        assertEq("False", p.callFunction("read_app", app));
+        assertEq(1, init_tids.size());
+        assertNeq(reader_tid, init_tids[0], "not on the reader's thread");
+        list<hash<DataProviderInitializationFailureInfo>> failures =
+            DataProviderActionCatalog::getInitializationFailures((app,));
+        assertEq(1, failures.size());
+        assertEq("Q8245-INIT-ERROR", failures[0].error, "the init's own error is retained, not a refusal");
+    }
+
+    #! a reader with restricting parse options that loads a module cannot run a trusted deferred registration or wait
+    #! for the worker (the module that it loads cannot be loaded by another thread meanwhile): it is refused, and the
+    #! registration stays pending for the next reader
+    restrictedReaderModuleLoadTest() {
+        string app = new_name("q8245-pmpending");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        init_tids = ();
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            init_tids += gettid();
+            host_app_init(app)();
+        });
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string mod = "Q8245ReaderInLoad";
+        string path = dir + DirSep + mod + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(sprintf("%%modern
+%%requires DataProvider
+module %s {
+    version = \"1.0\"; desc = \"qore#8245 fixture\"; author = \"Qore Technologies\"; license = \"MIT\";
+    init = sub () { DataProvider::DataProviderActionCatalog::getApp(%y); };
+}
+", mod, app));
+        f.close();
+        Program p = restrictedReader(LoadSource);
+        assertRegex("^DATA-PROVIDER-LAZY-INIT-ERROR: ", p.callFunction("load_it", path));
+        assertEq((), init_tids, "not run");
+        # nothing sticks: the next reader runs it
+        assertEq("True", restrictedReader().callFunction("read_app", app));
+        assertEq(1, init_tids.size());
     }
 
     callbackTest() {
@@ -465,8 +613,7 @@ public class Factory inherits AbstractDataProviderFactory {
 
     #! loads the module at the given path in the Program; returns 'loaded' or the error
     private static string loadIn(Program p, string path) {
-        p.parse("string sub load_it(string path) { try { load_module(path); return 'loaded'; } "
-            "catch (hash<ExceptionInfo> ex) { return ex.err + ': ' + ex.desc; } }", "load");
+        p.parse(LoadSource, "load");
         return p.callFunction("load_it", path);
     }
 
@@ -502,6 +649,53 @@ public class Factory inherits AbstractDataProviderFactory {
         path = writeFactoryModule(dir, mod, "q8245-unrestricted");
         load_module(path);
         assertTrue(SandboxManager::isSharedObject(DataProvider::getFactoryEx("q8245-unrestricted")));
+    }
+
+    #! writes a module that registers a type of a class that it declares
+    private static string writeTypeModule(string dir, string mod, string type_path) {
+        string path = dir + DirSep + mod + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(sprintf("%%modern
+%%requires DataProvider
+module %s {
+    version = \"1.0\"; desc = \"qore#8245 fixture\"; author = \"Qore Technologies\"; license = \"MIT\";
+    init = sub () { DataProvider::registerType(%y, new %s::T()); };
+}
+public namespace %s {
+public class T inherits HashDataType {
+    constructor() : HashDataType(\"q8245-module-type\") {
+    }
+}
+}
+", mod, type_path, mod, mod));
+        f.close();
+        return path;
+    }
+
+    #! A type of a class that restricted code declared, as a module that is not library code and that restricted code
+    #! loads first declares, is refused with the module, its file and the remedy, as a factory is (qore#8245)
+    outOfLibraryTypeTest() {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+
+        string mod = "Q8245PoRestrictedType";
+        string type_path = "/qore/test/" + new_name("q8245-po-type");
+        string path = writeTypeModule(dir, mod, type_path);
+        Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        string result = loadIn(p, path);
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: ", result);
+        assertTrue(result.find(sprintf("the type's class is declared by module %y (%s)", mod, path)) >= 0,
+            "the module and its file: " + result);
+        assertRegex("install the module in a directory of library code", result, "the remedy");
+        assertFalse(exists DataProvider::getType(type_path), "nothing is registered");
+
+        # code that is not restricted registers the type of such a module, which is published
+        mod = "Q8245UnrestrictedType";
+        type_path = "/qore/test/" + new_name("q8245-type");
+        path = writeTypeModule(dir, mod, type_path);
+        load_module(path);
+        assertTrue(SandboxManager::isSharedObject(DataProvider::getType(type_path)));
     }
 
     #! The factory of a library module that restricted code loads first is published: the module is library code

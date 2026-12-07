@@ -950,6 +950,95 @@ def shared_trusted_problems(listed, comments, paths=None):
     return problems
 
 
+#! the class of the registries whose objects are frozen when they are registered
+FROZEN_ON_PUBLISH = "frozen-on-publish"
+
+#! the groups of handed-out-live registries whose migration step of qore#8245 has landed: a registry of such a group
+#! that publishes what it stores cannot be listed as handed out live again (publication_problems()); a registry of a
+#! group still to migrate may publish ahead of its step (as the Hl7v2 schema registry marks its schemas); each step
+#! adds its group
+MIGRATED_GROUPS = {"a"}
+
+
+def publishing_names(listed, comments, paths=None):
+    """Returns the names whose call publishes or marks what a store stores: the publication calls, the helpers of the
+    list that call one (by their qualified names), and, to a fixed point, the share lines and the stores of the
+    shared-trusted-mutable registries that call one of them (by their own names, as they are called as methods)."""
+    names = set(PUBLICATION_CALLS)
+    names |= {key[1] for key, v in listed.items() if v[0] == "helper"
+              and calls_any(definition_code(key[0], key[1], paths) or "", PUBLICATION_CALLS)}
+    candidates = {key: definition_code(key[0], key[1], paths) for key, v in listed.items()
+                  if v[0] == "share" or (v[0] in ("entry", "unchecked") and v[1].split("+")[0] == SHARED_TRUSTED
+                                         and not comments.get(key, "").startswith(STORES_NO_OBJECT))}
+    done = set()
+    changed = True
+    while changed:
+        changed = False
+        for key, code in candidates.items():
+            if key not in done and code is not None and calls_any(code, names):
+                done.add(key)
+                names.add(key[1].split("::")[-1])
+                changed = True
+    return names
+
+
+def publication_problems(listed, comments, paths=None):
+    """Returns the problems of the publication of what the registries store (qore#8245).
+
+    - each store (entry or unchecked line) of a frozen-on-publish registry publishes what it stores: it calls one of
+      publishing_names(), unless its line says that it "# stores no object"
+    - a store that publishes (calls one of publishing_names()) belongs to a frozen-on-publish or shared-trusted-mutable
+      registry, so that the class of a registry follows its code, or to a handed-out-live registry of a group that is
+      still to migrate (not in MIGRATED_GROUPS)
+    - a line that says that it "# stores no object" publishes nothing
+    - each class with a store of a shared-trusted-mutable registry that stores an object has a share line of its own
+      that calls SandboxManager::shareObject(), where its objects are created"""
+    names = publishing_names(listed, comments, paths)
+    problems = []
+    for key, (kind, cls, n, reg) in sorted(listed.items(), key=lambda kv: kv[1][2]):
+        if kind not in ("entry", "unchecked"):
+            continue
+        code = definition_code(key[0], key[1], paths)
+        if code is None:
+            continue
+        base = cls.split("+")[0]
+        no_object = comments.get(key, "").startswith(STORES_NO_OBJECT)
+        publishes = calls_any(code, names)
+        if no_object:
+            if publishes:
+                problems.append("line %d: %s says that it \"# %s\" but publishes or marks what it stores" %
+                                (n, key[1], STORES_NO_OBJECT))
+            continue
+        if base == FROZEN_ON_PUBLISH and not publishes:
+            problems.append("line %d: %s stores in %s registry %s without publishing what it stores" %
+                            (n, key[1], FROZEN_ON_PUBLISH, reg))
+        elif publishes and base not in (FROZEN_ON_PUBLISH, SHARED_TRUSTED) \
+                and not (base.startswith("handed-out-live:") and base.split(":", 1)[1] not in MIGRATED_GROUPS):
+            problems.append("line %d: %s publishes what it stores in registry %s, whose class is %s, not %s or %s" %
+                            (n, key[1], reg, cls, FROZEN_ON_PUBLISH, SHARED_TRUSTED))
+    # the classes of the stores of the shared-trusted-mutable registries, and their creation sites
+    creators = {}
+    for key, v in listed.items():
+        if v[0] == "share" and "::" in key[1]:
+            code = definition_code(key[0], key[1], paths)
+            if code is not None and calls_any(code, ("SandboxManager::shareObject",)):
+                creators.setdefault((v[3], key[0], key[1].rsplit("::", 1)[0]), []).append(v[2])
+    seen = set()
+    for key, (kind, cls, n, reg) in sorted(listed.items(), key=lambda kv: kv[1][2]):
+        if kind not in ("entry", "unchecked") or cls.split("+")[0] != SHARED_TRUSTED or "::" not in key[1] \
+                or comments.get(key, "").startswith(STORES_NO_OBJECT):
+            continue
+        owner = key[1].rsplit("::", 1)[0]
+        if (reg, key[0], owner) in seen:
+            continue
+        seen.add((reg, key[0], owner))
+        if (reg, key[0], owner) not in creators:
+            problems.append("line %d: class %s stores objects in registry %s but has no share line that marks its "
+                            "objects as shared objects where they are created (calls SandboxManager::shareObject())"
+                            % (n, owner, reg))
+    return problems
+
+
 def member_initializers(path):
     """Returns the members of classes whose initializer the file (relative to the repository) defines (Class::member):
     an initializer of a static member runs once, when the module is initialized."""
@@ -1369,6 +1458,10 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
             # a check and a helper count; a gate (even one whose callers the scan follows) and no call do not
             self.assertEqual({("u.qc", "U::setA"), ("u.qc", "U::setB")},
                              directly_checked(listed, keys, {"u.qc": path}))
+
+    def test_publication(self):
+        self.assertEqual([], publication_problems(read_list(), list_comments()),
+                         "registries whose publication the list does not match (qore#8245)")
 
     def test_shared_trusted_registries(self):
         self.assertEqual([], shared_trusted_problems(read_list(), list_comments()),
