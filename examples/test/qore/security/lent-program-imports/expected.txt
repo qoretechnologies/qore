@@ -1,6 +1,7 @@
 host, the host Program's own code: own True string
 host, the imported function: trusted True string
 host, the function imported from a module: module True string
+host, its own function imported by its own code: own True string
 borrower, the host Program's own code: own False INVALID-FUNCTION-ACCESS
 borrower, the imported function, called directly: trusted True string
 borrower, the imported function, called by the host Program's code: trusted True string
@@ -17,3 +18,15 @@ borrower, a static method of a class imported from a module, called directly: mo
 borrower, a static method of a class imported from a module, called by the host Program's code: module False string
 borrower, a reference to the function imported from a module from get_call_reference(), in the call: module False string
 borrower, the same reference, called after the call: module False string
+borrower, create_object() of the imported class in the call: CREATE-OBJECT-ERROR
+borrower, importFunction() of the host's function by name in the call: FUNCTION-IMPORT-ERROR
+borrower, importFunction() with one argument by name in the call: FUNCTION-IMPORT-ERROR
+borrower, importFunction() through call_function_args() in the call: FUNCTION-IMPORT-ERROR
+borrower, importFunction() through a reference from get_call_reference() in the call, called after it: FUNCTION-IMPORT-ERROR
+borrower, importFunction() through a reference from Program::getCallReference(): FUNCTION-IMPORT-ERROR
+borrower, importFunction() by the host Program's own code in the call: FUNCTION-IMPORT-ERROR
+borrower, importClass() of the host's class by name in the call: CLASS-IMPORT-ERROR
+borrower, importGlobalVariable() of the host's global by name in the call: PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION
+borrower, importGlobalVariable() under another name by name in the call: PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION
+borrower, importHashDecl() of the host's hashdecl by name in the call: HASHDECL-IMPORT-ERROR
+borrower, importFunction() of the borrower's own function: borrower own

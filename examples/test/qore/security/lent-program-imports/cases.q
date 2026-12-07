@@ -66,11 +66,18 @@ string sub own_calls_method() { TrustedInfo t(); return t.info(); }
 string sub own_ref_import() { return get_call_reference(\"trusted_info\")(); }
 string sub own_calls_module_import() { return module_info(); }
 string sub own_calls_module_class() { return ImportedModuleInfo::staticInfo(); }
+# what the host Program's own code can be imported from it: a class, a global variable and a hashdecl
+class HostClass { static string s() { return \"own-class \" + probe(); } }
+our hash<auto> host_global = {\"a\": 1};
+hashdecl HostHash { string a = \"x\"; }
+# its own code imports its own function into another Program and calls it there
+string sub own_imports_into(Program x) { x.importFunction(\"own\", \"own_h\"); return x.callFunction(\"own_h\"); }
 ";
 
 #! the borrower's code: each case through a method of the host Program's object
 const CallerCode = "%new-style
 string sub t(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+string sub borrower_own() { return \"borrower own\"; }
 hash<auto> sub run(Program hp) {
     hash<auto> rv;
     rv.\"the host Program's own code\" = t(string sub () { return hp.callFunction(\"own\"); });
@@ -113,6 +120,70 @@ hash<auto> sub run(Program hp) {
     rv.\"a reference to the function imported from a module from get_call_reference(), in the call\" = t(
         string sub () { mref = hp.callFunction(\"get_call_reference\", \"module_info\"); return mref(); });
     rv.\"the same reference, called after the call\" = t(string sub () { return mref(); });
+    # an object of a class that the host Program imported, made by name in the call
+    rv.\"create_object() of the imported class in the call\" = t(string sub () {
+        object o = hp.callFunction(\"create_object\", \"TrustedInfo\");
+        return o.info();
+    });
+    # imports from the host Program into a Program of the borrower, made in the call (qore#8782): each would give the
+    # borrower the host Program's own code, answering for it outside of the call
+    Program x1(PO_NEW_STYLE);
+    rv.\"importFunction() of the host's function by name in the call\" = t(string sub () {
+        hp.callFunction(\"call_object_method\", x1, \"importFunction\", \"own\", \"own2\");
+        return x1.callFunction(\"own2\");
+    });
+    Program x2(PO_NEW_STYLE);
+    rv.\"importFunction() with one argument by name in the call\" = t(string sub () {
+        hp.callFunction(\"call_object_method\", x2, \"importFunction\", \"own\");
+        return x2.callFunction(\"own\");
+    });
+    Program x3(PO_NEW_STYLE);
+    rv.\"importFunction() through call_function_args() in the call\" = t(string sub () {
+        hp.callFunction(\"call_function_args\", \"call_object_method\", (x3, \"importFunction\", \"own\", \"own3\"));
+        return x3.callFunction(\"own3\");
+    });
+    Program x4(PO_NEW_STYLE);
+    rv.\"importFunction() through a reference from get_call_reference() in the call, called after it\" = t(
+        string sub () {
+            code ref = hp.callFunction(\"get_call_reference\", \"call_object_method\");
+            ref(x4, \"importFunction\", \"own\", \"own4\");
+            return x4.callFunction(\"own4\");
+        });
+    Program x5(PO_NEW_STYLE);
+    rv.\"importFunction() through a reference from Program::getCallReference()\" = t(string sub () {
+        hp.getCallReference(\"call_object_method\")(x5, \"importFunction\", \"own\", \"own5\");
+        return x5.callFunction(\"own5\");
+    });
+    Program x6(PO_NEW_STYLE);
+    rv.\"importFunction() by the host Program's own code in the call\" = t(string sub () {
+        return hp.callFunction(\"own_imports_into\", x6);
+    });
+    Program x7(PO_NEW_STYLE);
+    rv.\"importClass() of the host's class by name in the call\" = t(string sub () {
+        hp.callFunction(\"call_object_method\", x7, \"importClass\", \"HostClass\", \"HC2\");
+        return x7.callStaticMethod(\"HC2\", \"s\");
+    });
+    Program x8(PO_NEW_STYLE);
+    rv.\"importGlobalVariable() of the host's global by name in the call\" = t(string sub () {
+        hp.callFunction(\"call_object_method\", x8, \"importGlobalVariable\", \"host_global\");
+        return \"imported\";
+    });
+    Program x9(PO_NEW_STYLE);
+    rv.\"importGlobalVariable() under another name by name in the call\" = t(string sub () {
+        hp.callFunction(\"call_object_method\", x9, \"importGlobalVariable\", \"host_global\", \"hg2\");
+        return \"imported\";
+    });
+    Program x10(PO_NEW_STYLE);
+    rv.\"importHashDecl() of the host's hashdecl by name in the call\" = t(string sub () {
+        hp.callFunction(\"call_object_method\", x10, \"importHashDecl\", \"HostHash\");
+        return \"imported\";
+    });
+    # the borrower's own import from its own Program is not a lent call
+    Program x11(PO_NEW_STYLE);
+    rv.\"importFunction() of the borrower's own function\" = t(string sub () {
+        x11.importFunction(\"borrower_own\");
+        return x11.callFunction(\"borrower_own\");
+    });
     return rv;
 }
 ";
@@ -139,6 +210,9 @@ p.parse(CallerCode, "caller");
 printf("host, the host Program's own code: %s\n", hp.callFunction("own"));
 printf("host, the imported function: %s\n", hp.callFunction("trusted_info"));
 printf("host, the function imported from a module: %s\n", hp.callFunction("module_info"));
+# the host Program's own import into another Program, not in a lent call: a host grant
+Program hx(PO_NEW_STYLE);
+printf("host, its own function imported by its own code: %s\n", hp.callFunction("own_imports_into", hx));
 hash<auto> rv = p.callFunction("run", hp);
 foreach hash<auto> i in (rv.pairIterator()) {
     printf("borrower, %s: %s\n", i.key, i.value);
