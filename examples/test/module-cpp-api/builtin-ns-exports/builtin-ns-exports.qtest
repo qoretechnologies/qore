@@ -25,13 +25,13 @@
     <tt>ExpProbe::BUILTIN_CONST</tt>, and nested builtin subnamespace <tt>ExpProbe::BuiltinSub</tt> with
     <tt>ExpProbe::BuiltinSub::subf()</tt>) and <tt>Qore::ExpProbeQ</tt> (with builtin function
     <tt>Qore::ExpProbeQ::f()</tt>).  The fixture user modules (\c BnsQore, \c BnsBin, \c BnsBinReexp, \c BnsBinChain,
-    \c BnsBinChainDup, \c BnsPrivOnly, \c BnsEmptySub, \c BnsPrivOverload, \c BnsEnumCollide, \c BnsRefl,
-    \c BnsScoped, and \c BnsNone) exercise public and private declarations of all kinds in \c Qore,
-    <tt>Qore::ExpProbeQ</tt>, \c ExpProbe, <tt>ExpProbe::BuiltinSub</tt>, and <tt>Qore::Reflection</tt>, including
-    reexport, chained shell extension, empty public subnamespaces, private-only additions, private overloads of
-    builtin functions, out-of-line scoped declarations, collision rejection in \c addModuleNamespace(),
-    \c PO_NO_INHERIT_SYSTEM_HASHDECLS, runtime \c importClass()/\c importHashDecl(), and public \c thread_local
-    rejection.
+    \c BnsBinChainDup, \c BnsPrivOnly, \c BnsVarOnly, \c BnsVarImport, \c BnsEmptySub, \c BnsPrivOverload,
+    \c BnsEnumCollide, \c BnsRefl, \c BnsScoped, and \c BnsNone) exercise public and private declarations of all
+    kinds in \c Qore, <tt>Qore::ExpProbeQ</tt>, \c ExpProbe, <tt>ExpProbe::BuiltinSub</tt>, and
+    <tt>Qore::Reflection</tt>, including reexport, chained shell extension, empty public subnamespaces,
+    private-only additions, private overloads of builtin functions, out-of-line scoped declarations, collision
+    rejection in \c addModuleNamespace(), \c PO_NO_INHERIT_SYSTEM_HASHDECLS, runtime
+    \c importClass()/\c importHashDecl(), and public \c thread_local rejection.
 
     Each case runs \c cases.q (against \c expected.txt), \c isolated.q (against \c isolated-expected.txt), and
     \c collisions.q (against \c collisions-expected.txt) with source modules and with AOT-compiled \c -O0 and \c -O3
@@ -43,7 +43,7 @@ class BuiltinNsExportsTest inherits QUnit::Test {
         #! the user modules compiled for AOT (in dependency order; BnsScoped uses out-of-line syntax forbidden by
         #! qcc's PO_STRONG_ENCAPSULATION and is exercised in source mode via scoped.q)
         const Modules = ("BnsQore", "BnsBin", "BnsBinReexp", "BnsBinChain", "BnsBinChainDup",
-            "BnsPrivOnly", "BnsEmptySub", "BnsEnumCollide", "BnsRefl", "BnsNone");
+            "BnsPrivOnly", "BnsVarOnly", "BnsVarImport", "BnsEmptySub", "BnsEnumCollide", "BnsRefl", "BnsNone");
     }
 
     private {
