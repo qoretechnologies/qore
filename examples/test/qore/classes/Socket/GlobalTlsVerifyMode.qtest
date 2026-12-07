@@ -48,6 +48,11 @@ class GlobalTlsVerifyModeTest inherits QUnit::Test {
         addTestCase("without a target host name: Strict refuses an unset client, an explicit SSL_VERIFY_PEER "
             "verifies the chain only", \noTargetTest());
         addTestCase("an established connection is not affected by a change of the mode", \establishedTest());
+        addTestCase("an established client connection re-applies the process-wide mode", \liveClientReapplyTest());
+        addTestCase("an established client connection without a target host name re-applies the process-wide mode",
+            \liveNoTargetReapplyTest());
+        addTestCase("an established server connection re-applies only the mode set on the socket",
+            \liveServerReapplyTest());
         addTestCase("the server side is not affected", \serverTest());
         addTestCase("PO_NO_PROCESS_CONTROL refuses the setter", \processControlTest());
         addTestCase("concurrent changes of the mode and connections", \concurrencyTest());
@@ -368,6 +373,213 @@ class GlobalTlsVerifyModeTest inherits QUnit::Test {
         assertEq(Rounds, results.unset.size());
         assertEq(0, (select results.unset, $1 != "OK" && $1 != "SOCKET-SSL-ERROR").size(),
             "an unset client connects or fails verification: " + (results.unset.join(", ")));
+    }
+
+    #! An established client connection re-applies the verification that the socket sets up now (qore#8721)
+    /** A client that sets no mode verifies under TlsVerifyMode::Strict: re-applying its settings
+        (acceptAllCertificates(False), resetSslVerifyMode()) on an established connection loads its CA certificates,
+        whose failure is raised and leaves the connection failing every verification; under TlsVerifyMode::Tolerant,
+        or with an explicit SSL_VERIFY_NONE, nothing is loaded
+    */
+    liveClientReapplyTest() {
+        string missing_ca = tmp.path + "/missing-ca.pem";
+        foreach TlsVerifyMode mode in (TlsVerifyMode::Strict, TlsVerifyMode::Tolerant) {
+            set_global_tls_verify_mode(mode);
+            bool strict = mode == TlsVerifyMode::Strict;
+
+            # an unset client that accepted all certificates
+            withLiveClient(sub (Socket c) {
+                c.acceptAllCertificates();
+                c.setSslCaLocations(missing_ca);
+            }, sub (Socket c) {
+                assertFalse(c.isSslVerifyModeSet());
+                *string err = getError(\c.acceptAllCertificates(), False);
+                assertEq(strict ? "SOCKET-SSL-ERROR" : NOTHING, err, sprintf("%y: acceptAllCertificates(False)",
+                    mode));
+                assertEq(strict, c.verifyPeerCertificate() == X509_V_ERR_APPLICATION_VERIFICATION,
+                    sprintf("%y: acceptAllCertificates(False): %y", mode, c.verifyPeerCertificate()));
+            });
+
+            # a client whose explicit SSL_VERIFY_NONE is removed
+            withLiveClient(sub (Socket c) {
+                c.setSslVerifyMode(SSL_VERIFY_NONE);
+                c.setSslCaLocations(missing_ca);
+            }, sub (Socket c) {
+                *string err = getError(\c.resetSslVerifyMode());
+                assertFalse(c.isSslVerifyModeSet());
+                assertEq(strict ? "SOCKET-SSL-ERROR" : NOTHING, err, sprintf("%y: resetSslVerifyMode()", mode));
+                assertEq(strict, c.verifyPeerCertificate() == X509_V_ERR_APPLICATION_VERIFICATION,
+                    sprintf("%y: resetSslVerifyMode(): %y", mode, c.verifyPeerCertificate()));
+            });
+
+            # an explicit SSL_VERIFY_NONE wins
+            withLiveClient(sub (Socket c) {
+                c.setSslVerifyMode(SSL_VERIFY_NONE);
+                c.acceptAllCertificates();
+                c.setSslCaLocations(missing_ca);
+            }, sub (Socket c) {
+                c.acceptAllCertificates(False);
+                assertNeq(X509_V_ERR_APPLICATION_VERIFICATION, c.verifyPeerCertificate(),
+                    sprintf("%y: explicit SSL_VERIFY_NONE", mode));
+            });
+        }
+    }
+
+    #! An established client connection without a target host name cannot follow TlsVerifyMode::Strict (qore#8721)
+    /** Re-applying the settings of a client that sets no mode on a connection over a UNIX domain socket refuses the
+        verification of the process-wide mode, as a new connection would, and leaves the connection failing every
+        verification
+    */
+    liveNoTargetReapplyTest() {
+%ifdef Windows
+        testSkip("UNIX-domain sockets are not available on Windows");
+%endif
+        TestSocketDir socket_dir();
+        string path = socket_dir.path + "/tls.sock";
+        Socket server();
+        server.setCertificate(pki.localhost_cert);
+        server.setPrivateKey(pki.localhost_key);
+        server.bindUNIX(path);
+        server.listen();
+
+        code unix_test = sub (code setup, code test) {
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                try {
+                    Socket s = server.acceptSSL(10s);
+                    on_exit s.close();
+                    # the connection is kept until the client closes it
+                    s.recv(1, 10s);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the client closed the connection
+                }
+            }();
+            on_exit done.waitForZero();
+            Socket c();
+            on_exit c.close();
+            setup(c);
+            c.connectUNIXSSL(path);
+            test(c);
+        };
+
+        foreach TlsVerifyMode mode in (TlsVerifyMode::Strict, TlsVerifyMode::Tolerant) {
+            set_global_tls_verify_mode(mode);
+            bool strict = mode == TlsVerifyMode::Strict;
+            unix_test(sub (Socket c) { c.setSslVerifyMode(SSL_VERIFY_NONE); }, sub (Socket c) {
+                hash<auto> r = getErrorInfo(\c.resetSslVerifyMode());
+                assertEq(strict ? "SOCKET-SSL-ERROR" : NOTHING, r.err, sprintf("%y: resetSslVerifyMode()", mode));
+                if (strict) {
+                    assertRegex("resetSslVerifyMode.*no target host name", r.desc);
+                }
+                assertEq(strict, c.verifyPeerCertificate() == X509_V_ERR_APPLICATION_VERIFICATION,
+                    sprintf("%y: resetSslVerifyMode(): %y", mode, c.verifyPeerCertificate()));
+            });
+            unix_test(sub (Socket c) { c.acceptAllCertificates(); }, sub (Socket c) {
+                hash<auto> r = getErrorInfo(\c.acceptAllCertificates(), False);
+                assertEq(strict ? "SOCKET-SSL-ERROR" : NOTHING, r.err, sprintf("%y: acceptAllCertificates(False)",
+                    mode));
+                if (strict) {
+                    assertRegex("acceptAllCertificates.*no target host name", r.desc);
+                }
+                assertEq(strict, c.verifyPeerCertificate() == X509_V_ERR_APPLICATION_VERIFICATION,
+                    sprintf("%y: acceptAllCertificates(False): %y", mode, c.verifyPeerCertificate()));
+            });
+        }
+    }
+
+    #! An established server connection re-applies only the mode set on the socket (qore#8721)
+    /** The process-wide mode applies to client connections only: a server connection that sets no mode does not
+        verify its client, so re-applying its settings loads no CA certificates; an explicit SSL_VERIFY_PEER does
+    */
+    liveServerReapplyTest() {
+        string missing_ca = tmp.path + "/missing-ca.pem";
+        Socket server = makeServer(pki.localhost_cert, pki.localhost_key);
+        int port = server.getPort();
+        Counter done(1);
+        hash<auto> res;
+        background sub () {
+            on_exit done.dec();
+            try {
+                Socket s = server.acceptSSL(10s);
+                on_exit s.close();
+                s.setSslCaLocations(missing_ca);
+                res.accept_all = getError(\s.acceptAllCertificates(), False);
+                res.reset = getError(\s.resetSslVerifyMode());
+                res.verify = s.verifyPeerCertificate();
+                res.peer = getError(\s.setSslVerifyMode(), SSL_VERIFY_PEER);
+                s.send("done");
+                try {
+                    # the connection is kept until the client closes it
+                    s.recv(1, 10s);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the client closed the connection
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                res.err = ex.err + ": " + ex.desc;
+            }
+        }();
+        Socket c();
+        c.setSslVerifyMode(SSL_VERIFY_NONE);
+        c.connectSSL("127.0.0.1:" + port, 10s);
+        *string reply;
+        try {
+            reply = c.recv(4, 10s);
+        } catch (hash<ExceptionInfo> ex) {
+            reply = ex.err;
+        }
+        c.close();
+        done.waitForZero();
+        assertEq("done", reply);
+        assertEq(NOTHING, res.err);
+        assertEq(NOTHING, res.accept_all, "acceptAllCertificates(False) on a server connection");
+        assertEq(NOTHING, res.reset, "resetSslVerifyMode() on a server connection");
+        assertEq(NOTHING, res.verify, "a server connection without a client certificate");
+        assertEq("SOCKET-SSL-ERROR", res.peer, "explicit SSL_VERIFY_PEER on a server connection");
+    }
+
+    #! Calls the code with the arguments; returns the code of the exception raised, if any
+    private *string getError(code c, ...) {
+        return callForError(c, argv).err;
+    }
+
+    #! Calls the code with the arguments; returns the code and the description of the exception raised, if any
+    private hash<auto> getErrorInfo(code c, ...) {
+        return callForError(c, argv);
+    }
+
+    #! Calls the code with the arguments; returns the code and the description of the exception raised, if any
+    private hash<auto> callForError(code c, *list<auto> args) {
+        try {
+            call_function_args(c, args);
+            return {};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc};
+        }
+    }
+
+    #! Connects a TLS client to a server that keeps the connection until the client closes it, then calls \a test
+    private withLiveClient(code setup, code test) {
+        Socket server = makeServer(pki.localhost_cert, pki.localhost_key);
+        int port = server.getPort();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                Socket s = server.acceptSSL(10s);
+                on_exit s.close();
+                # the connection is kept until the client closes it
+                s.recv(1, 10s);
+            } catch (hash<ExceptionInfo> ex) {
+                # the client closed the connection
+            }
+        }();
+        on_exit done.waitForZero();
+        Socket c();
+        on_exit c.close();
+        setup(c);
+        c.connectSSL("127.0.0.1:" + port, 10s);
+        test(c);
     }
 
     #! Returns a listening TLS server socket on 127.0.0.1

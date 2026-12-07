@@ -120,6 +120,9 @@ module HttpClientDataProvider {
     @section httpclientdataprovider_relnotes Release Notes
 
     @subsection httpclientdataprovider_v1_2 HttpClientDataProvider v1.2
+    - the \c ssl_verify_cert option has no default value: without it, the process-wide TLS verification mode
+      applies (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies the server
+      by default (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)
     - @ref HttpClientDataProvider::HttpClientDataProvider::getHttpConnection() "getHttpConnection()" is in the
       @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from the network cannot call it
       (<a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)

@@ -5289,7 +5289,7 @@ int qore_reference_fast_resolution_enter(const QoreProgram* pgm, const lvalue_re
     return rc;
 }
 
-LocalVarValue* thread_try_instantiate_lvar() noexcept {
+LocalVarValue* thread_try_instantiate_lvar(const LocalVar* local) noexcept {
     ThreadLocalProgramData* tlpd = thread_data.get()->tlpd;
     assert(tlpd && "thread_try_instantiate_lvar called without tlpd - missing ProgramThreadCountContextHelper");
 #ifdef DEBUG
@@ -5303,6 +5303,7 @@ LocalVarValue* thread_try_instantiate_lvar() noexcept {
     if (__builtin_expect(!var, 0)) {
         return nullptr;
     }
+    tlpd->lvstack.noteInstantiated(local, var);
     // Set declaration order for proper cleanup ordering (issue #5168)
     var->setDeclOrder(tlpd->getNextVarOrder());
     return var;
@@ -5325,7 +5326,7 @@ int LocalVar::instantiateClosureSelf(QoreObject* value, ExceptionSink* xsink) co
     return 0;
 }
 
-LocalVarValue* thread_instantiate_lvar(QoreValue nval) {
+LocalVarValue* thread_instantiate_lvar(QoreValue nval, const LocalVar* local) {
     ThreadLocalProgramData* tlpd = thread_data.get()->tlpd;
     assert(tlpd && "thread_instantiate_lvar called without tlpd - missing ProgramThreadCountContextHelper");
 #ifdef DEBUG
@@ -5341,6 +5342,7 @@ LocalVarValue* thread_instantiate_lvar(QoreValue nval) {
     if (__builtin_expect(!var, 0)) {
         ThreadLocalVariableData::failInstantiation(nval);
     }
+    tlpd->lvstack.noteInstantiated(local, var);
     // Set declaration order for proper cleanup ordering (issue #5168)
     var->setDeclOrder(tlpd->getNextVarOrder());
     return var;

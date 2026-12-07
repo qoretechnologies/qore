@@ -5169,18 +5169,23 @@ DLLLOCAL void advance_on_block_exit();
 
 //! returns the next entry of the current thread's local variable stack, for a variable that takes no value it owns
 //! (self, LocalVar::instantiateSelf()), or nullptr if the stack cannot grow; it is then unchanged (qore#8470)
-/** A variable that takes a value uses thread_instantiate_lvar(QoreValue), which releases the value if the stack cannot
+/** A variable that takes a value uses thread_instantiate_lvar(QoreValue, const LocalVar*), which releases the value if the stack cannot
     grow.  The debug hook of dbg_fail_local_var_instantiation() makes it fail as well
+
+    @param local the variable that the entry is for, which the lookup cache of the stack records (#7936)
 */
-DLLLOCAL LocalVarValue* thread_try_instantiate_lvar() noexcept;
+DLLLOCAL LocalVarValue* thread_try_instantiate_lvar(const LocalVar* local) noexcept;
 //! raises MEMORY-ALLOCATION-ERROR for a self variable that could not be instantiated (LocalVar::instantiateSelf(),
 //! qore#8470) and returns -1
 DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD int thread_fail_self_instantiation(ExceptionSink* xsink) noexcept;
 //! returns the next entry of the current thread's local variable stack for a variable that takes \a nval
 /** @throw std::bad_alloc if the stack cannot grow; it is then unchanged, and \a nval is released
     (thread_discard_unbound_value(), qore#8324)
+
+    @param nval the value of the variable
+    @param local the variable that the entry is for, which the lookup cache of the stack records (#7936)
 */
-DLLLOCAL LocalVarValue* thread_instantiate_lvar(QoreValue nval);
+DLLLOCAL LocalVarValue* thread_instantiate_lvar(QoreValue nval, const LocalVar* local);
 //! releases the value of a local variable whose instantiation failed, which the variable took (qore#8324)
 /** A local variable takes its value also when its instantiation fails with std::bad_alloc (LocalVar::instantiate()):
     the value is released then, so that it is not lost while the exception propagates.  A destructor that this runs

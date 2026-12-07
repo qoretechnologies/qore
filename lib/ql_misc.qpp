@@ -1053,6 +1053,7 @@ nothing set_async_io_logger(*LoggerInterfaceBase logger) [dom=PROCESS;flags=NAME
     qore_set_async_io_logger(const_cast<QoreObject*>(logger), xsink);
 }
 
+// process-wide registry getter (qore#8245)
 //! Returns the current global async I/O logger, or @ref nothing "NOTHING"
 /** @par Example:
     @code{.py}
@@ -4809,6 +4810,7 @@ nothing set_global_var_value(string name, auto value) [flags=NAMED_ARGS] {
    q_get_runtime_call_program(runtime_cfg)->setGlobalVarValue(name->c_str(), value.refSelf(), xsink);
 }
 
+// process-wide registry getter (qore#8245)
 //! returns the given global module option
 /** @par Example:
     @code
@@ -4917,6 +4919,7 @@ nothing set_app_registry(string key, auto value) [dom=PROCESS;flags=NAMED_ARGS] 
     qore_set_app_registry(key_str->c_str(), value.refSelf());
 }
 
+// process-wide registry getter (qore#8245)
 //! gets a value from the application registry
 /** @par Example:
     @code

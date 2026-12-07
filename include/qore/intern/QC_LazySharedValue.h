@@ -209,6 +209,7 @@ public:
         }
     }
 
+    // process-wide registry getter (qore#8245)
     //! Returns the value, building it the first time
     DLLLOCAL QoreValue get(int64 timeout_ms, ExceptionSink* xsink) {
         // the published value is read without the lock

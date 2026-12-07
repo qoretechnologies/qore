@@ -1667,8 +1667,8 @@ qore_ns_private* QoreNamespaceList::runtimeAdd(QoreNamespace* ns, qore_ns_privat
 }
 
 void QoreNamespace::clear(ExceptionSink* xsink) {
-    ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), xsink);
-    priv->clearConstants(**l);
+    ConstantReleaseList l(xsink);
+    priv->clearConstants(l);
     priv->clearData(xsink);
     priv->deleteData(xsink);
 }
@@ -1693,9 +1693,10 @@ void QoreNamespace::purge(ExceptionSink* xsink) {
 
 void qore_ns_private::purgeAll(ExceptionSink* xsink) {
     {
-        // the values of the constants are released when the list goes out of scope, while the classes still exist
-        ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), xsink);
-        clearConstants(**l);
+        // the values of the constants are released when the list goes out of scope, while the classes still exist,
+        // and then their entries are deleted (qore#8590)
+        ConstantReleaseList l(xsink);
+        clearConstants(l);
         clearData(xsink);
         deleteData(xsink);
     }
@@ -1780,9 +1781,15 @@ int QoreNamespaceList::parseInitGlobalVars() {
     return err;
 }
 
-void QoreNamespaceList::clearConstants(QoreListNode& l) {
+void QoreNamespaceList::clearConstants(ConstantReleaseList& l) {
     for (nsmap_t::iterator i = nsmap.begin(), e = nsmap.end(); i != e; ++i)
         i->second->priv->clearConstants(l);
+}
+
+void QoreNamespaceList::collectConstantValues(std::vector<QoreValue>& l) const {
+    for (auto& i : nsmap) {
+        i.second->priv->collectConstantValues(l);
+    }
 }
 
 void QoreNamespaceList::clearData(ExceptionSink* xsink) {
@@ -4335,7 +4342,7 @@ int qore_ns_private::parseInitGlobalVars() {
     return err;
 }
 
-void qore_ns_private::clearConstants(QoreListNode& l) {
+void qore_ns_private::clearConstants(ConstantReleaseList& l) {
     // clear constants
     constant.clear(l);
     // clear/finalize class constants
@@ -4350,10 +4357,26 @@ void qore_ns_private::clearConstants(QoreListNode& l) {
     AutoLocker al(kvlck);
     for (auto& i : kvmap) {
         if (i.second.needsRef()) {
-            l.push(i.second, nullptr);
+            l.getValues().push(i.second, nullptr);
         }
     }
     kvmap.clear();
+}
+
+void qore_ns_private::collectConstantValues(std::vector<QoreValue>& l) const {
+    constant.collectValues(l);
+    classList.collectConstantValues(l);
+    nsl.collectConstantValues(l);
+    for (QoreNamespace* rns : retained_ns) {
+        rns->priv->collectConstantValues(l);
+    }
+    // namespace properties are cleared with the constants
+    AutoLocker al(kvlck);
+    for (auto& i : kvmap) {
+        if (i.second.needsRef()) {
+            l.push_back(i.second);
+        }
+    }
 }
 
 void qore_ns_private::clearData(ExceptionSink* xsink) {

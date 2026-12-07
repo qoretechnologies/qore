@@ -999,6 +999,26 @@ static QoreValue f_dbg_unowned_program_local_names(const QoreListNode* params, R
     return qore_dbg_unowned_program_local_names();
 }
 
+//! Returns the lists of the DBI option name rule (see q_dbi_option_name_rule_hash()) (qore#8811)
+static QoreValue f_dbg_dbi_option_name_rule(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return q_dbi_option_name_rule_hash();
+}
+
+//! Returns True if the option name names a credential under the DBI option name rule without the given entry of one
+//! of its lists (see q_dbi_option_name_is_sensitive_without()), for the test that each entry is needed (qore#8811)
+static QoreValue f_dbg_dbi_option_name_is_sensitive_without(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringValueHelper name(get_hard_value_param(params, 0));
+    QoreStringValueHelper list(get_hard_value_param(params, 1));
+    QoreStringValueHelper entry(get_hard_value_param(params, 2));
+    int rc_val = q_dbi_option_name_is_sensitive_without(name->c_str(), list->c_str(), entry->c_str());
+    if (rc_val < 0) {
+        return xsink->raiseException("DBG-DBI-OPTION-NAME-RULE-ERROR", "the option name rule has no entry '%s' in a "
+            "list '%s'", entry->c_str(), list->c_str());
+    }
+    return rc_val > 0;
+}
+
 //! Makes an instance of the generic hashdecl DbgRtNs::DbgRtGen of the calling Program with the type argument of the
 //! name given (\c "string" or \c "float"); returns True if it took its references at once, or NOTHING if it could not
 //! be made because an allocation failed (\a fail: the take of its references fails) (qore#7680)
@@ -35856,6 +35876,12 @@ static QoreValue f_dbg_run_reference_type_cache_tests(const QoreListNode* params
     return make_unit_test_result(c, xsink);
 }
 
+//! Debug-only: returns the number of instructions that the IR pass that releases the reads of locals before their
+//! writes has visited in the process (qore_ir_dbg_release_reads_steps(), #8812)
+static QoreValue f_dbg_ir_release_reads_steps(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_ir_dbg_release_reads_steps();
+}
+
 //! Debug-only: returns the numbers of the recorded IR inline call sites that inline their calls and of those that a
 //! debugger attached to their callees' Program suspended (qore_ir_suspend_inline_states(), issue #6473)
 static QoreValue f_dbg_ir_inline_site_states(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -48542,16 +48568,17 @@ static int dbg_pin_flags(const QoreListNode* l, const std::map<std::string, int>
     return rv;
 }
 
+// the name tables are never destroyed: code run at exit can use them (qore#8450)
 static const std::map<std::string, int>& dbg_pin_qsec_names() {
-    static const std::map<std::string, int> names = {
+    static const QoreNeverDestroyed<const std::map<std::string, int>> names(std::map<std::string, int> {
         {"read", QSEC_READ}, {"write", QSEC_WRITE}, {"create", QSEC_CREATE}, {"delete", QSEC_DELETE},
         {"execute", QSEC_EXECUTE}, {"pin-query", 1 << 30},
-    };
-    return names;
+    });
+    return names.value;
 }
 
 static const std::map<std::string, int>& dbg_pin_open_names() {
-    static const std::map<std::string, int> names = {
+    static const QoreNeverDestroyed<const std::map<std::string, int>> names(std::map<std::string, int> {
         {"O_RDONLY", O_RDONLY}, {"O_WRONLY", O_WRONLY}, {"O_RDWR", O_RDWR}, {"O_CREAT", O_CREAT},
         {"O_EXCL", O_EXCL}, {"O_TRUNC", O_TRUNC}, {"O_APPEND", O_APPEND},
 #ifndef _Q_WINDOWS
@@ -48571,8 +48598,8 @@ static const std::map<std::string, int>& dbg_pin_open_names() {
 #ifdef O_ASYNC
         {"O_ASYNC", O_ASYNC},
 #endif
-    };
-    return names;
+    });
+    return names.value;
 }
 
 //! Debug-only: checks a path with the filesystem policy of the calling code and pins it with qore_pin_path()
@@ -51605,6 +51632,27 @@ static QoreValue f_dbg_background_start_failures(const QoreListNode* params, Run
     return h.release();
 }
 
+//! Reads a value of a constant of the current Program through a constant path reference (qore#8741)
+/** constant: the name of the constant; keys: the path in its value, strings for hash keys and non-negative integers
+    for list indexes.  AOT code holds such a reference when it was compiled with a reference into the value of a
+    constant whose initializer had not run yet; a test reads one at the teardown of a Program, when the values of
+    its constants were released (qore_dbg_read_constant_path())
+*/
+static QoreValue f_dbg_read_constant_path(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreStringNode* name = get_param_value(params, 0).get<const QoreStringNode>();
+    const QoreListNode* keys = HARD_QORE_VALUE_LIST(params, 1);
+    return qore_dbg_read_constant_path(name->c_str(), keys, xsink);
+}
+
+//! Converts a constant of the current Program to a string, in both ways, through a reference to a constant that was
+//! not initialized yet, as AOT code holds one (qore#8741)
+/** constant: the name of the constant; returns a list of the two strings (qore_dbg_read_constant_as_strings())
+*/
+static QoreValue f_dbg_read_constant_as_strings(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_read_constant_as_strings(get_param_value(params, 0).get<const QoreStringNode>()->c_str(), xsink);
+}
+
 //! Makes the n-th instantiation of a local variable in the current thread fail with std::bad_alloc (qore#8447)
 /** n: the instantiation that fails from now on, 1 for the next one; 0 disarms the hook.  The instantiations of local
     and closure-bound variables are counted (LocalVar::instantiate()), as when the thread's stack of local or closure
@@ -51786,7 +51834,9 @@ struct DbgEmbedderThreadArg {
     std::string error;
 };
 
-extern "C" void* dbg_embedder_thread(void* arg) {
+// internal linkage: a function with C language linkage is external even in an unnamed namespace, so it would be
+// exported from libqore; pthread_create() takes a function with C++ linkage here as everywhere in the library
+static void* dbg_embedder_thread(void* arg) {
     DbgEmbedderThreadArg* a = static_cast<DbgEmbedderThreadArg*>(arg);
     a->register_rc = q_register_foreign_thread();
     if (a->register_rc != QFT_OK) {
@@ -53196,6 +53246,11 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_rt_gen_instance", f_dbg_rt_gen_instance, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolOrNothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "arg", boolTypeInfo, QORE_PARAM_NO_ARG, "fail");
     qns.addBuiltinVariant("run_debug_unit_tests", f_run_debug_unit_tests, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_dbi_option_name_rule", f_dbg_dbi_option_name_rule, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo);
+    qns.addBuiltinVariant("dbg_dbi_option_name_is_sensitive_without", f_dbg_dbi_option_name_is_sensitive_without,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "name", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "list", stringTypeInfo, QORE_PARAM_NO_ARG, "entry");
 #ifdef DEBUG
     qns.addBuiltinVariant("dbg_run_datasource_pending_tests", f_dbg_run_datasource_pending_tests, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
@@ -53285,6 +53340,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "threads", bigIntTypeInfo, QORE_PARAM_NO_ARG, "iterations");
     qns.addBuiltinVariant("dbg_ir_inline_site_states", f_dbg_ir_inline_site_states, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo);
+    qns.addBuiltinVariant("dbg_ir_release_reads_steps", f_dbg_ir_release_reads_steps, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_run_reference_type_cache_tests", f_dbg_run_reference_type_cache_tests, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_fail_next_module_init_barrier_records", f_dbg_fail_next_module_init_barrier_records,
@@ -53358,6 +53415,10 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "site", bigIntTypeInfo, QoreValue((int64)1), "n");
     qns.addBuiltinVariant("dbg_background_start_failures", f_dbg_background_start_failures, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_read_constant_path", f_dbg_read_constant_path, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        autoTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "constant", listTypeInfo, QORE_PARAM_NO_ARG, "keys");
+    qns.addBuiltinVariant("dbg_read_constant_as_strings", f_dbg_read_constant_as_strings, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, listTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "constant");
     qns.addBuiltinVariant("dbg_fail_local_var_instantiation", f_dbg_fail_local_var_instantiation,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     qns.addBuiltinVariant("dbg_local_var_instantiation_failures", f_dbg_local_var_instantiation_failures,

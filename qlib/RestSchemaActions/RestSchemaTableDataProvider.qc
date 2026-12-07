@@ -472,6 +472,7 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
         return table;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the record type
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
         if (exists table.record_type) {

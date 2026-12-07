@@ -143,6 +143,7 @@ printf(\"sum=%d held=%y waited=%y pending=%d while_waiting=<%s> continued=%y hel
             "the teardown waited for the compile stopped at the start of its lowering");
         assertRegex(" while_waiting=<> ", r.output,
             "no constant or global variable of the Program was deleted while its code was being lowered");
+        # an object that only a constant holds is still destroyed before the variables (qore#8590)
         assertRegex(" continued=True held_llvm=True deleted_while_held=<constant,global> continued_llvm=True "
             "discarded=1", r.output,
             "the Program's data was deleted after the lowering, and the compile was detached and discarded");
