@@ -241,6 +241,7 @@ public class YamlTagHandlerRegistry {
         }
     }
 
+    # process-wide registry getter (qore#8245)
     #! Finds a handler for a given tag
     /** @param tag the full YAML tag (e.g., "!myapp:date")
 
@@ -288,6 +289,7 @@ class GlobalTagRegistryHolder {
         static YamlTagHandlerRegistry instance = new YamlTagHandlerRegistry(True);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the global tag handler registry singleton
     /** @return the singleton YamlTagHandlerRegistry instance
     */
@@ -296,6 +298,7 @@ class GlobalTagRegistryHolder {
     }
 }
 
+# process-wide registry getter (qore#8245)
 #! Returns the global tag handler registry singleton
 /** The global registry is shared across the entire Qore process and provides
     a central place to register custom tag handlers.

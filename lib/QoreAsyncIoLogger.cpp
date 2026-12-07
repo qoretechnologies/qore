@@ -66,6 +66,7 @@ void qore_set_async_io_logger(QoreObject* logger_obj, ExceptionSink* xsink) {
     }
 }
 
+// process-wide registry getter (qore#8245)
 QoreObject* qore_get_async_io_logger_object() {
     AutoLocker al(async_io_logger_lock);
     if (async_io_logger) {
