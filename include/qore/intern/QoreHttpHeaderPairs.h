@@ -216,14 +216,14 @@ DLLLOCAL inline std::string qore_http_media_type(const char* content_type) {
     if (semicolon != std::string::npos) {
         rv.resize(semicolon);
     }
-    while (!rv.empty() && isspace(static_cast<unsigned char>(rv.back()))) {
+    while (!rv.empty() && qore_isspace(rv.back())) {
         rv.pop_back();
     }
-    while (!rv.empty() && isspace(static_cast<unsigned char>(rv.front()))) {
+    while (!rv.empty() && qore_isspace(rv.front())) {
         rv.erase(0, 1);
     }
     for (char& c : rv) {
-        c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+        c = static_cast<char>(qore_tolower(c));
     }
     return rv;
 }
