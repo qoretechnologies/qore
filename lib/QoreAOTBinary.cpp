@@ -2408,6 +2408,7 @@ private:
     size_t tail_pos;
 
     DLLLOCAL QoreValue resolvePath(ExceptionSink* xsink) const {
+        assertLive();
         ConstantEntry* ce = getConstantEntry();
         if (!ce->checkRuntimeDomain(xsink)) {
             return QoreValue();
@@ -2562,13 +2563,12 @@ QoreValue qore_dbg_read_constant_as_strings(const char* name, ExceptionSink* xsi
     {
         bool del = false;
         QoreString* str = node->getAsString(del, 0, xsink);
+        // frees an owned result on every path, also when the conversion raised an exception
+        TempString holder(del ? str : nullptr);
         if (*xsink) {
             return QoreValue();
         }
         rv->push(new QoreStringNode(str ? str->c_str() : ""), xsink);
-        if (del) {
-            delete str;
-        }
     }
     return rv.release();
 }
