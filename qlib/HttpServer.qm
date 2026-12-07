@@ -15436,6 +15436,10 @@ class Http1HandlerSocket inherits Qore::Socket {
         refuse("setSslPinnedCertificate");
     }
 
+    nothing setSslPinnedCertificate(binary der) {
+        refuse("setSslPinnedCertificate");
+    }
+
     nothing setWarningQueue(int warning_ms, int warning_bytes, Queue queue, auto argument, timeout min_ms = 1s) {
         refuse("setWarningQueue");
     }
