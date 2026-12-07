@@ -199,6 +199,13 @@ public:
     //! the thread that called fork(); the name of another thread is read under it (qore#8692)
     pid_t os_tid = 0;
 #endif
+    //! true while the thread of the entry is known to be running: set by the thread itself when it is activated, if
+    //! the end of the thread is watched (qore_watch_thread_end()), and cleared when the thread ends with the entry
+    //! still active (a foreign thread that ends without q_deregister_foreign_thread()); then ptid, and os_tid on
+    //! Linux, can name another thread, and are not used to read the name of the thread (qore#8714); also cleared when
+    //! the entry is released or abandoned in a fork child, and when a reserved foreign thread leaves it; only changed
+    //! under QoreThreadList::lck
+    bool os_thread_live = false;
     tid_node* tidnode;
     ThreadData* thread_data;
     unsigned char status;
@@ -970,6 +977,27 @@ public:
     //! @param vis if not nullptr, the visibility of the calling code: a thread that it may not see is not found,
     //! decided under the same lock as the read (qore#6750)
     DLLLOCAL int getThreadName(int tid, QoreString& str, const QoreThreadVisibility* vis = nullptr);
+
+    //! Records that the calling thread has ended, if the entry with the given TID is still active for it; acquires
+    //! lck (qore#8714)
+    /** Called from the destructor of the thread end key (see qore_watch_thread_end()) of a thread that ends; uses
+        only the lock and the entry, not the thread's data or any other thread-local storage, whose destructors can
+        have run already
+
+        @param tid the TID that the thread was activated with (the value of its thread end key)
+        @param self the thread, which is running: no other running thread has the same \c pthread_t
+    */
+    DLLLOCAL void threadEnded(int tid, pthread_t self) noexcept;
+
+#ifdef DEBUG
+    //! Test hook: true if the thread with the TID is active and its end is watched (qore#8714); acquires lck
+    DLLLOCAL bool dbgEndWatched(int tid);
+
+    //! Test hook: gives the IDs saved in the active entry of the TID (its pthread_t, and its kernel thread ID on Linux)
+    //! to the calling thread, as when the system gives the IDs of a thread that has ended to a new thread (qore#8714);
+    //! returns false if the entry is not active; acquires lck
+    DLLLOCAL bool dbgReuseThreadIds(int tid);
+#endif
 
 protected:
     //! Clears all cancellation state for the given thread; lck must be held

@@ -12,6 +12,7 @@
 %requires reflection
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
+%requires ../TestInterpreter.qm
 
 %try-module xml
 %define NoXml
@@ -20,7 +21,16 @@
 %exec-class NestedNamespacePathTest
 
 namespace Outer {
+    #! an enum in a nested namespace: its member namespace is Outer::NsPathEnum
+    enum NsPathEnum {
+        A = 1,
+    }
+
     namespace Mid {
+        #! an enum in a namespace nested twice: its member namespace is Outer::Mid::NsPathEnum2
+        enum NsPathEnum2 {
+            B = 2,
+        }
     }
 }
 
@@ -39,6 +49,12 @@ class NsPathSer inherits Serializable {
     from the namespace that it is added to, and so are the paths that are derived from it: the namespace paths of the
     classes and hashdecls in it, their reflection paths, and the hashdecl name in serialized data, which
     deserialization finds the hashdecl by.
+
+    This also applies to the member namespace of an enum, which is created with the enum's name: of a parsed enum in a
+    nested namespace, of a builtin enum (\c Qore::ExecMode, \c Qore::DateUnit), and of a builtin enum that a module
+    adds to a namespace that is in a Program already; and to the \c Qore and \c Qore::Option namespaces that a Program
+    created with @ref Qore::PO_NO_SYSTEM_API "PO_NO_SYSTEM_API" gets, which are attached to its root namespace, so
+    that a namespace added below them is indexed there.
 */
 class NestedNamespacePathTest inherits QUnit::Test {
     constructor() : QUnit::Test("NestedNamespacePathTest", "1.0", \ARGV) {
@@ -48,6 +64,12 @@ class NestedNamespacePathTest inherits QUnit::Test {
         addTestCase("a chain added to the root namespace", \rootTest());
         addTestCase("a class in a nested namespace", \classTest());
         addTestCase("a hashdecl in a nested namespace: reflection and serialization", \hashDeclTest());
+        addTestCase("the member namespaces of parsed enums", \parsedEnumTest());
+        addTestCase("the member namespaces of builtin enums", \builtinEnumTest());
+        addTestCase("the member namespace of a builtin enum added at run time", \runtimeEnumTest());
+        addTestCase("Qore and Qore::Option in a Program without the system API", \noSystemApiTest());
+        addTestCase("a namespace added to Qore in a Program without the system API", \noSystemApiAddTest());
+        addTestCase("a module loaded into a Program without the system API", \noSystemApiModuleTest());
         set_return_value(main());
     }
 
@@ -126,6 +148,97 @@ class NestedNamespacePathTest inherits QUnit::Test {
         assertEq(hpath, Serializable::serializeToData(h2)."_index"."0"."_hash");
         # the binary form too
         assertEq(2, Serializable::deserialize(Serializable::serialize(h)).x);
+    }
+
+    parsedEnumTest() {
+        hash<string, string> paths;
+        foreach string p in ("Outer::NsPathEnum", "Outer::Mid::NsPathEnum2") {
+            paths{p} = Namespace::forName(p).getPathName();
+        }
+        assertEq({
+            "Outer::NsPathEnum": "Outer::NsPathEnum",
+            "Outer::Mid::NsPathEnum2": "Outer::Mid::NsPathEnum2",
+        }, paths);
+        assertEq("Outer::Mid", Namespace::forName("Outer::Mid::NsPathEnum2").getParentNamespace().getPathName());
+        # the member constants are in the member namespace
+        assertEq("Outer::Mid::NsPathEnum2",
+            Constant::forName("Outer::Mid::NsPathEnum2::B").getNamespace().getPathName());
+    }
+
+    builtinEnumTest() {
+        hash<string, string> paths;
+        foreach string p in ("Qore::ExecMode", "Qore::DateUnit") {
+            paths{p} = Namespace::forName(p).getPathName();
+        }
+        assertEq({
+            "Qore::ExecMode": "Qore::ExecMode",
+            "Qore::DateUnit": "Qore::DateUnit",
+        }, paths);
+        assertEq("Qore", Namespace::forName("Qore::DateUnit").getParentNamespace().getPathName());
+    }
+
+    runtimeEnumTest() {
+        # an enum that a module adds to a namespace that is attached to the Program's root namespace: its member
+        # namespace is created with the enum's name and added to that namespace directly, not with
+        # QoreNamespace::addNamespace()
+        assertTrue(cpp_api_add_system_enum("Outer::Mid", "NsPathRtEnum"));
+        Namespace ns = Namespace::forName("Outer::Mid::NsPathRtEnum");
+        assertEq("NsPathRtEnum", ns.getName());
+        assertEq("Outer::Mid::NsPathRtEnum", ns.getPathName());
+        assertEq("Outer::Mid", ns.getParentNamespace().getPathName());
+        assertEq("Outer::Mid::NsPathRtEnum",
+            Constant::forName("Outer::Mid::NsPathRtEnum::Two").getNamespace().getPathName());
+    }
+
+    noSystemApiTest() {
+        # the Qore and Qore::Option namespaces that a Program without the system API is created with
+        Program pgm(PO_NO_SYSTEM_API);
+        Namespace opt = Namespace::forName(pgm, "Qore::Option");
+        assertEq("Option", opt.getName());
+        assertEq("Qore::Option", opt.getPathName());
+        *Namespace qore_ns = opt.getParentNamespace();
+        assertEq("Qore", qore_ns.getPathName());
+        assertEq("Qore", Namespace::forName(pgm, "Qore").getPathName());
+        # Qore is in the Program's root namespace
+        *Namespace root = qore_ns.getParentNamespace();
+        assertEq(True, root.isRoot());
+        assertEq(NOTHING, root.getParentNamespace());
+    }
+
+    noSystemApiAddTest() {
+        Program pgm(PO_NO_SYSTEM_API);
+        # a namespace that a module adds to Qore at run time is in the Program's indexes: its hashdecl is found by its
+        # name alone, which is looked up in the index of the root namespace
+        assertEq(True, cpp_api_add_namespace_to_program(pgm, "Qore", "NsPathNoSys", "NsPathNoSysHash"));
+        Namespace ns = Namespace::forName(pgm, "Qore::NsPathNoSys");
+        assertEq("Qore::NsPathNoSys", ns.getPathName());
+        assertEq("Qore", ns.getParentNamespace().getPathName());
+        TypedHash th = TypedHash::forName(pgm, "NsPathNoSysHash");
+        assertEq("Qore::NsPathNoSys::NsPathNoSysHash", th.getPathName());
+        assertEq("Qore::NsPathNoSys::NsPathNoSysHash", TypedHash::forName(pgm, "Qore::NsPathNoSys::NsPathNoSysHash")
+            .getPathName());
+    }
+
+    noSystemApiModuleTest() {
+        # in a process of its own, which has not loaded the module: a Program created with PO_NO_SYSTEM_API inherits
+        # the features of the Program that creates it, so loading a module that this one has loaded adds nothing
+        string script = get_script_dir() + "/nested-namespace-path-nosys.q";
+        int rc;
+        string out = backquote(sprintf("%s %s 2>&1", quote(TestInterpreter::qore_interpreter()), quote(script)), \rc);
+        assertEq(0, rc, out);
+        assertEq((
+            "qore-parent-root: True",
+            "option: Qore::Option",
+            "module: Qore::CppApiTest",
+            "module-parent: Qore",
+            "added: True",
+            "hashdecl: Qore::NsPathNoSys::NsPathNoSysHash",
+        ), (select out.split("\n"), $1 != ""), out);
+    }
+
+    #! quotes a value for the shell
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
     }
 }
 

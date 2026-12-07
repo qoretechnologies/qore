@@ -6312,6 +6312,15 @@ void qore_ns_private::runtimeAssimilate(QoreNamespace* ans) {
         // this namespace owns it now: its parent namespace, if it was a subnamespace of a namespace that was added, is
         // deleted after the merge
         pns->parent = this;
+        // it is a namespace of the same name added at the location of this one, so it has the path of this one
+        // (qore#8785); its path was usually set from the same parent when it was added (qore_ns_private::addNamespace()
+        // or, for a namespace below it, the recursion of updatePathRecursive()), but not if it was added to a
+        // namespace in a module's namespace initialization and merged into another one added there with the same name
+        // before that one got its final parent; updatePathRecursive() cannot be used, as it is not a namespace below
+        // this one, and its namespaces were moved to this one above; it is not visible to other threads
+        if (pns->path != path) {
+            pns->path = path;
+        }
         retained_ns.push_back(ns_ptr.get());
         ns_ptr.release();
     }
