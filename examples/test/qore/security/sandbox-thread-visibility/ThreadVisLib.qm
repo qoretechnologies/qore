@@ -32,4 +32,9 @@ public list<string> sub stack_tids() {
 public *string sub thread_name(int tid) {
     return get_thread_name(tid);
 }
+
+#! per-thread OS CPU times as the caller may see them (qore#8776)
+public list<hash<ThreadCpuTimeInfo>> sub process_thread_cpu_times() {
+    return get_process_thread_cpu_times();
+}
 }

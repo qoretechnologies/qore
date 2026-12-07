@@ -1747,6 +1747,12 @@
     makes on its own with the sandbox policies in force then, as an open of the connection is checked (see
     @ref sandbox_dbi_reconnect; issue #8669).
 
+    @par Blocking Waits of Binary Modules No Longer Keep the Declarations of Deleted Programs
+    \c QoreQuiescentWaitHelper (C++ API, \c _QORE_HAS_QUIESCENT_WAIT_HELPER) lets the blocking waits of a binary module
+    free the classes, hashdecls and enums of deleted %Programs, as the waits of %Qore's builtins do; before, a thread in
+    a module's wait kept them, so a process that loaded and deleted %Programs grew without bound (see
+    @ref interruptible_io_quiescent; <a href="https://github.com/qoretechnologies/qore/issues/8758">issue 8758</a>).
+
     @par Debuggers Can Move a Thread to Another Statement
     At a step event in an AST frame, @ref Qore::DebugProgram::jumpThread() "DebugProgram::jumpThread()" can move
     execution to another statement in the current block or an enclosing block of the same function (\c thread/jump
@@ -2731,6 +2737,12 @@
     @ref Qore::active_exception_count() "active_exception_count()" returns the number of exceptions active on the
     current thread, so that a scope guard can tell a new exception leaving its scope from one that was already active
     when it was created (<a href="https://github.com/qoretechnologies/qore/issues/8823">issue 8823</a>).
+
+    @par Per-Thread CPU Time Functions
+    @ref Qore::get_thread_cpu_time_ns() "get_thread_cpu_time_ns()" and
+    @ref Qore::get_process_thread_cpu_times() "get_process_thread_cpu_times()" (returning
+    @ref Qore::ThreadCpuTimeInfo "ThreadCpuTimeInfo" hashes) expose OS per-thread CPU time on Linux and macOS
+    (<a href="https://github.com/qoretechnologies/qore/issues/8776">issue 8776</a>).
 
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
@@ -3720,6 +3732,11 @@
       socket, which always failed because an empty server name was sent
       (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)
 
+    - a namespace created with a short name and added to another (\c Qore::Xml::Option, \c Qore::Sysconf, \c Qore::odbc,
+      \c Qore::Pathconf, \c Qore::Confstr, \c Qore::Markdown, \c Qore::Option without the system API) had a short path in
+      @ref Qore::Reflection::Namespace::getPathName() "Namespace::getPathName()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8785">issue 8785</a>)
+
     - Server-Sent Events streams are always sent in UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the
       \c Accept-Charset of the request; an HTTP/1.x stream whose event could not be converted to the socket's encoding
       ended without an error (see @ref httpserverasyncio_sse_encoding)
@@ -3761,6 +3778,11 @@
       <tt>CONSTRAINT</tt> / <tt>FROM</tt> / deferral attributes, and aligning ordinary-SQL <tt>WHEN</tt> templates
       re-created triggers on every run (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19")
       (<a href="https://github.com/qoretechnologies/qore/issues/8824">issue 8824</a>)
+
+    - PostgreSQL trigger descriptions named the table without its schema in the <tt>ON</tt> clause even when outside
+      <tt>search_path</tt>; descriptions now qualify off-path tables, <tt>PgsqlTrigger::getCreateSql()</tt> uses its
+      table argument, and alignment compares triggers with both <tt>ON</tt> targets normalized to the aligned table
+      (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19") (<a href="https://github.com/qoretechnologies/qore/issues/8825">issue 8825</a>)
 
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was

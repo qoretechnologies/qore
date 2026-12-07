@@ -717,7 +717,7 @@ private:
     //! Cleans up active dispatch state after a callback raised an exception (*xsink set): removes @a sid from
     //! @ref buffered_dispatch, @ref stream_actions, and @ref notify_streams, drops queued responses and action refs
     //! outside @ref stream_lock with a clean ExceptionSink, and releases the stream's records
-    DLLLOCAL void cleanupDispatchOnException(int64_t stream_id, const std::string& sid);
+    DLLLOCAL void cleanupDispatchOnException(int64_t stream_id, const std::string& sid, ExceptionSink* xsink);
 
     //! Reports the response header events of the streams whose header arrived, before their responses are dispatched
     /** Takes every response header recorded by the QUIC session: the header of a registered request is reported to
