@@ -20,6 +20,11 @@ to the target (`qore_lent_call_needs_record()` in `lib/thread.cpp`): no record i
 information, if the target is restricted itself and has a temporary directory of its own, or if the target is the
 borrower's own Program.  A helper that cannot push refuses the call (`outOfMemory()`).
 
+The host attestation's walk of the chain (`qore_walk_call_chain()`, `design/host-attestation.md`) counts each record's
+target and borrower as frames and fails while `lent_program_info_failed` is not 0: `HostAttestation::check()` answers
+for the borrower inside a lent call, also in trusted code that a carried reference runs; the records must stay frames
+of the walk.
+
 ## Who the record applies to
 
 - `qore_lent_program_record()`: the record whose target is the nearest Program on the stack that is not a module's
