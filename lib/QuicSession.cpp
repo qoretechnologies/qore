@@ -1755,11 +1755,17 @@ static std::string quic_ticket_cache_key(const char* host, uint16_t port, int ss
     std::string key = std::string(host) + ":" + std::to_string(port) + "|v" + std::to_string(ssl_verify_mode);
     if (!pinned_der.empty()) {
         QoreOpenSSLErrorScope err_scope;
-        key += "|k";
-        if (!quic_append_sha256_hex(key, reinterpret_cast<const unsigned char*>(pinned_der.data()),
+        std::string digest;
+        if (quic_append_sha256_hex(digest, reinterpret_cast<const unsigned char*>(pinned_der.data()),
                 pinned_der.size())) {
-            // without a digest, the pin itself identifies the connection
-            key += pinned_der;
+            key += "|k" + digest;
+        } else {
+            // without a digest, the pin itself identifies the connection: the key has the DER bytes of the pin, which
+            // are as exact as the digest; they are given with their length, so that no bytes of the certificate can
+            // be taken for the fields that follow (a ticket is then resumed only by a connection with the same pin
+            // and the same other settings, as with the digest), and they are not secret: the certificate is the one
+            // that the server presents to every client
+            key += "|K" + std::to_string(pinned_der.size()) + ":" + pinned_der;
         }
     }
     if (sock) {

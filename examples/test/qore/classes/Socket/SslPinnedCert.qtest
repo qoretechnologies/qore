@@ -81,6 +81,12 @@ class SslPinnedCertTest inherits QUnit::Test {
         assertNothing(c.getSslPinnedCertificate(), "cleared with NOTHING");
         c.setSslPinnedCertificate(cert: cert);
         assertEq(cert.getDER(), c.getSslPinnedCertificate().getDER(), "named argument");
+        # a certificate in DER format
+        SSLCertificate other(pki.other_cert);
+        c.setSslPinnedCertificate(other.getDER());
+        assertEq(other.getDER(), c.getSslPinnedCertificate().getDER(), "set with a DER binary");
+        c.setSslPinnedCertificate(der: cert.getDER());
+        assertEq(cert.getDER(), c.getSslPinnedCertificate().getDER(), "DER, named argument");
     }
 
     invalidPinTest() {
@@ -95,6 +101,16 @@ class SslPinnedCertTest inherits QUnit::Test {
                 assertRegex("setSslPinnedCertificate.*PEM", ex.desc);
                 # the value is not shown
                 assertFalse(ex.desc =~ /PRIVATE KEY/, ex.desc);
+            }
+        }
+        foreach binary bad in ((binary(), binary("not a certificate"), new SSLCertificate(pki.localhost_cert).getDER()
+                .substr(0, 100))) {
+            try {
+                c.setSslPinnedCertificate(bad);
+                assertTrue(False, sprintf("invalid DER of %d bytes is refused", bad.size()));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SOCKET-SSL-ERROR", ex.err);
+                assertRegex("setSslPinnedCertificate.*DER", ex.desc);
             }
         }
         # the pin is not changed by a refused value
@@ -113,6 +129,11 @@ class SslPinnedCertTest inherits QUnit::Test {
             c.setSslPinnedCertificate(new SSLCertificate(pki.other_cert));
         });
         assertEq(NOTHING, r.err, "Strict, a host name that is not in the certificate: " + r.desc);
+        # the pin in DER format
+        r = connect(pki.other_cert, pki.other_key, sub (Socket c) {
+            c.setSslPinnedCertificate(new SSLCertificate(pki.other_cert).getDER());
+        });
+        assertEq(NOTHING, r.err, "Strict, DER pin: " + r.desc);
         # a self-signed certificate
         r = connect(TestCertificates::CertPem, TestCertificates::KeyPem, sub (Socket c) {
             c.setSslPinnedCertificate(TestCertificates::CertPem);
