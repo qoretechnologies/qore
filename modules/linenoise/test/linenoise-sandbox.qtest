@@ -134,7 +134,8 @@ class LinenoiseSandboxTest inherits QUnit::Test {
             Program tenant = LinenoiseSandboxTest::tenant(func, Calls{func}, True);
             assertThrows("SANDBOX-REGISTRATION-ERROR", \tenant.callFunction(), ("t_" + func,), func);
         }
-        # a callback that the host created: the tenant's call returns after binding the key
+        # a callback that the host created: bind_key() raises no error for the tenant (the module has no function
+        # that reads a key binding, so the test shows that the call is accepted, not the binding itself)
         Program tenant = LinenoiseSandboxTest::tenant("bind_host_key",
             "Linenoise::bind_key(\"ctrl-x\", host_key_callback()); return True;", True);
         assertEq(True, tenant.callFunction("t_bind_host_key"));
