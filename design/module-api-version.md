@@ -139,6 +139,10 @@ function under API 2.4 (#8669): a DBI driver checks a reconnect that it makes on
 declaration or layout changes, and a driver built with the previous headers does not use it (it reconnects to the
 checked addresses without checking them again).
 
+`QoreURL::hasPort()` adds a nonvirtual exported member function under API 2.4 (#8710): whether a URL gives a port,
+also port 0, which `getPort()` returns as for no port; the layout of the class is unchanged, and a module built with the
+previous headers does not use it.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

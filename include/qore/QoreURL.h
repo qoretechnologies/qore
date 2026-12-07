@@ -376,8 +376,10 @@ public:
     */
     DLLEXPORT int getPort() const;
 
-    //! returns true if the URL gives a port, also port 0, for which getPort() returns 0 as for no port
-    /** @since %Qore 3.0
+    //! returns true if the URL gives a port, including port 0
+    /** @return true if the URL gives a port, including port 0 (getPort() returns 0 both for port 0 and for no port)
+
+        @since %Qore 3.0
     */
     DLLEXPORT bool hasPort() const;
 
