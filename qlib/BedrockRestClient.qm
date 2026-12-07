@@ -165,7 +165,8 @@ hash<ChatResponse> r = p.chat((
     @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options", which include client
     certificates and a pinned certificate, or else the same TLS options from \c provider_options;
     @ref BedrockRestClient::BedrockEmbedder "BedrockEmbedder" takes them from \c options.  The STS \c AssumeRole
-    exchange takes only their trust options.
+    exchange takes only their trust options and \c ssl_verify_cert @ref True "True" (see
+    @ref awsrestclient_tls_verification).
 
     @section bedrockrestclientrelnotes Release Notes
 
@@ -2155,7 +2156,7 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
                 }
                 # the TLS options of LlmBackendConfig::tls_options, or else those of provider_options; the AWS client
                 # verifies its TLS peer unless they opt out, and its STS AssumeRole exchange, another server, takes
-                # only their trust options and is always verified
+                # only their trust options and ssl_verify_cert True (see AwsRestClientBase::assumeRole())
                 opts += getClientTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions});
                 # the RestClientIo option for the response deadline is "timeout" (not the connection manager's
                 # "request_timeout"), as for the other LLM clients

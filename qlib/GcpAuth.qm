@@ -96,8 +96,12 @@ module GcpAuth {
     endpoint: with the system's default CA certificates (which honor \c SSL_CERT_FILE and \c SSL_CERT_DIR), or
     with a private CA given with the \a trust argument of the token functions (\c ssl_trust_store,
     \c ssl_ca_file or \c ssl_ca_path; see @ref RestClient::rest_service_tls_options() "rest_service_tls_options()").
-    There is no opt-out for the token exchanges, which carry credentials; the metadata server is reached with plain
-    HTTP.
+    There is no opt-out for the token exchanges, which carry credentials: \c ssl_verify_cert @ref True "True" in
+    \a trust makes the exchange verify the endpoint also under the
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" process-wide mode, and any other verification setting in it is
+    ignored; without it, the exchange follows the process-wide TLS verification mode (see
+    @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies by default.  The metadata
+    server is reached with plain HTTP.
 
     Credential types and the fields of token responses are validated, and authentication errors never include
     secrets. Token requests have bounded timeouts and do not follow redirects, metadata-server tokens are cached
@@ -244,7 +248,8 @@ sub checkEndpointAccess(string endpoint) {
         - \c force_refresh (\c bool): bypass the cache
     @param trust the trust options that verify the TLS certificate of the token endpoint: \c ssl_trust_store,
         \c ssl_ca_file or \c ssl_ca_path (see @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions");
-        without them, the system's default CA certificates are used; the token endpoint is always verified
+        without them, the system's default CA certificates are used; \c ssl_verify_cert @ref True "True" verifies
+        the token endpoint also under the Tolerant process-wide TLS verification mode, and there is no opt-out
 
     @return the bearer access token (without the \c "Bearer " prefix)
 
@@ -410,8 +415,9 @@ public string sub getAccessTokenFromMetadataServer(list<string> scopes,
     @param trust the trust options that verify the TLS certificate of the token endpoint of a credential file:
         \c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path (see
         @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions"); without them, the system's default CA
-        certificates are used; the token endpoint is always verified; not used for the metadata server, which is
-        reached with plain HTTP
+        certificates are used; \c ssl_verify_cert @ref True "True" verifies the token endpoint also under the
+        Tolerant process-wide TLS verification mode, and there is no opt-out; not used for the metadata server,
+        which is reached with plain HTTP
 
     @return the bearer access token
 
@@ -540,7 +546,8 @@ public *string sub getQuotaProject(*string location, *string project) {
         - \c force_refresh (\c bool): bypass the cache
     @param trust the trust options that verify the TLS certificate of the token endpoint: \c ssl_trust_store,
         \c ssl_ca_file or \c ssl_ca_path (see @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions");
-        without them, the system's default CA certificates are used; the token endpoint is always verified
+        without them, the system's default CA certificates are used; \c ssl_verify_cert @ref True "True" verifies
+        the token endpoint also under the Tolerant process-wide TLS verification mode, and there is no opt-out
 
     @return the bearer access token (without the \c "Bearer " prefix)
 
@@ -632,13 +639,15 @@ hash<auto> sub parseCredentialText(string text) {
     \c /token/ — which the Google token endpoint rejects with HTTP 404.  This
     helper splits the endpoint URL so the request hits the exact path.
 
-    The token endpoint's TLS certificate and host name are always verified, with the trust options of \a trust if
+    The token endpoint's TLS certificate and host name are verified, with the trust options of \a trust if
     given, or with the system's default CA certificates (see
-    @ref RestClient::rest_service_tls_options() "rest_service_tls_options()").
+    @ref RestClient::rest_service_tls_options() "rest_service_tls_options()"), according to the process-wide TLS
+    verification mode, or always if \a trust gives \c ssl_verify_cert @ref True "True"; there is no opt-out.
 
     @param token_uri the full token endpoint URL
     @param form the form parameters to send url-encoded
-    @param trust the trust options (\c ssl_trust_store, \c ssl_ca_file, \c ssl_ca_path), if any
+    @param trust the trust options (\c ssl_trust_store, \c ssl_ca_file, \c ssl_ca_path) and
+    \c ssl_verify_cert @ref True "True", if any
 
     @return the @ref RestClientIo response hash
 */
@@ -653,13 +662,18 @@ hash<auto> sub postTokenForm(string token_uri, hash<auto> form, *hash<auto> trus
     string base = sprintf("%s://%s%s", url.protocol ?? "https", format_url_host(url.host),
         exists url.port ? sprintf(":%d", url.port) : "");
     string req_path = url.path ?? "/token";
-    RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options({
+    hash<auto!> opts = {
         "url": base,
         "data": "url",
         "timeout": 30s,
         "connect_timeout": 10s,
         "max_redirects": 0,
-    }, trust));
+    };
+    # a setting of the caller that turns verification on is kept; an opt-out is never taken (qore#8724)
+    if (trust.ssl_verify_cert === True) {
+        opts.ssl_verify_cert = True;
+    }
+    RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options(opts, trust));
     return rest.restPost(req_path, form, {
         "Content-Type": "application/x-www-form-urlencoded",
     });

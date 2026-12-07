@@ -203,8 +203,8 @@ provider.deleteCachedContent(cache.name);
     @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options", which include client
     certificates and a pinned certificate, or else the same TLS options from \c provider_options;
     @ref VertexAiRestClient::VertexAiEmbedder "VertexAiEmbedder" takes them from \c options.  The token exchange of a
-    service-account file verifies its token endpoint with the trust options among them only, without an opt-out, a
-    pinned certificate or a client certificate (see @ref gcpauthintro "GcpAuth").
+    service-account file takes the trust options and \c ssl_verify_cert @ref True "True" among them only, without an
+    opt-out, a pinned certificate or a client certificate (see @ref gcpauthintro "GcpAuth").
 
     @section vertexairestclientrelnotes Release Notes
 
@@ -711,11 +711,11 @@ hash<ChatResponse> r = provider.chat(
 
     #! Returns the bearer token (ADC/service-account) plus optional quota-project header
     *hash<auto> getRequestHeaders(*hash<QoreLlmUtils::LlmRequestOptions> opts) {
-        # the token endpoint, another server, is always verified, with the trust options of
-        # LlmBackendConfig::tls_options or else of provider_options, if any; the pinned certificate, the client
-        # certificate and a verification opt-out are those of the Vertex AI endpoint
-        *hash<auto> tls = getClientTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions});
-        string token = GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING, tls{RestClient::ServiceTlsTrustOptions});
+        # the token endpoint, another server, takes only the trust options of LlmBackendConfig::tls_options or else
+        # of provider_options and ssl_verify_cert True; the pinned certificate, the client certificate and a
+        # verification opt-out are those of the Vertex AI endpoint (qore#8723)
+        string token = GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING,
+            getOtherOriginTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions}));
         return vertexAuthHeaders(token, quota_project_id);
     }
 
