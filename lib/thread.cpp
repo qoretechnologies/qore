@@ -14392,10 +14392,9 @@ QoreProgram* qore_get_information_calling_program() {
 
 //! returns true if a lent call of \a target from the calling code is recorded (see QoreLentProgramInfoHelper), with
 //! the borrower of the record in \a borrower; decided in the context of the calling code
-/** Always inlined: every call of a Program through its Program object decides it (QoreLentProgramInfoHelper::init()),
-    which out of line cost a lent call 31 instructions more (qore#8690); QoreCarriedLentCall::captureFor() has its
-    own copy
-*/
+//! Always inlined: once a Program has had a restriction, every lent call decides it
+//! (QoreLentProgramInfoHelper::init()), which out of line cost a lent call 31 instructions more (qore#8690);
+//! QoreCarriedLentCall::captureFor() gets its own inlined copy
 static QORE_INTERN_ALWAYS_INLINE bool qore_lent_call_needs_record(ThreadData* t, QoreProgram* target,
         const QoreProgram*& borrower) {
     // the code of a Program that is not a module's and is not restricted from external information, with no other

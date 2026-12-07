@@ -14,15 +14,19 @@ int sub run_x(code<int(int)> c, int n) {
 }
 Program p(PO_NEW_STYLE);
 p.parse("int sub f(int a) { return a + 1; } code sub mk() { return int sub (int a) { return a + 1; }; }", "xpgm");
-# the borrower of the lent calls: its loop calls the host Program through its Program object
-Program r(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
-# (its sum is not named t: the layouts of cgmin.sh add their statements after each "int t = 0;" of the script)
-string lent_code = "int sub run(Program p, int n) { int sum = 0; for (int i = 0; i < n; ++i) { "
-    + "sum += p.callFunction(\"f\", i); } return sum; }";
-r.parse(lent_code, "xpgm-lent");
+# the borrower of the lent calls, made only for xlc: a Program restricted from external information sets a flag of the
+# process that calls through references and closures read, so xfr and xcl run without one, as before row xlc
+# (its sum is not named t: the layouts of cgmin.sh add their statements after each "int t = 0;" of the script, so
+# they do not reach its loop, which only the script and environment pads move)
+Program sub lent_borrower() {
+    Program r(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+    r.parse("int sub run(Program p, int n) { int sum = 0; for (int i = 0; i < n; ++i) { "
+        + "sum += p.callFunction(\"f\", i); } return sum; }", "xpgm-lent");
+    return r;
+}
 int n = ENV.N.toInt();
 switch (ENV.L) {
     case "xfr": run_x(p.getCallReference("f"), n); break;
     case "xcl": run_x(p.callFunction("mk"), n); break;
-    case "xlc": r.callFunction("run", p, n); break;
+    case "xlc": lent_borrower().callFunction("run", p, n); break;
 }
