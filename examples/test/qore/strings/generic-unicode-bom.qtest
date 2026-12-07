@@ -74,6 +74,7 @@ class GenericUnicodeBomTest inherits QUnit::Test {
         addTestCase("later stream text", \testLaterStreamText());
         addTestCase("later file text", \testLaterFileText());
         addTestCase("later pipe text", \testLaterPipeText());
+        addTestCase("later text in an explicit byte order", \testLaterExplicitText());
         addTestCase("writes", \testWrites());
         addTestCase("parse_xml", \testParseXml());
         set_return_value(main());
@@ -528,6 +529,59 @@ class GenericUnicodeBomTest inherits QUnit::Test {
             list<binary> l = readPipe(tmp.path + DirSep + sprintf("p%d", ++n), "UTF-8", <610a>, mark + <620a>);
             assertEq(<610a>, l[0], "UTF-8 pipe read(2), mark " + mark.toHex());
             assertEq(mark + <620a>, l[1], "UTF-8 pipe read(-1), mark " + mark.toHex());
+        }
+    }
+
+    #! a byte order mark is removed only at the start of the text in an encoding with an explicit byte order too
+    /** File::read() of a regular file or a pipe in UTF-16LE, UTF-16BE, UTF-32LE or UTF-32BE removes the byte order
+        mark at the start of the file, and keeps a U+FEFF at the start of a later read as a character, so that the
+        text read does not depend on how it is split into reads; release 2.2.1 removed it from every read (qore#8686
+        fix-up 3)
+    */
+    testLaterExplicitText() {
+        TmpDir tmp("qore-generic-unicode-bom-");
+        int n = 0;
+        foreach list<auto> l in (("UTF-16LE", <fffe>), ("UTF-16BE", <feff>), ("UTF-32LE", <fffe0000>),
+                ("UTF-32BE", <0000feff>)) {
+            string enc = l[0];
+            binary bom = l[1];
+            *string reason = encoding_cannot_convert(enc, Text);
+            if (reason) {
+                printf("skipping %s: %s\n", enc, reason);
+                continue;
+            }
+            binary first = bom + binary(convert_encoding("a\n", enc));
+            binary rest = bom + binary(convert_encoding("b\n", enc));
+            string path = tmp.path + DirSep + sprintf("f%d", ++n);
+            {
+                File out();
+                out.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+                out.write(first + rest);
+                out.close();
+            }
+            File file();
+            file.open2(path, O_RDONLY, 0, enc);
+            # the first read drops the byte order mark at the start of the file
+            assertEq(<610a>, binary(convert_encoding(file.read(2), "UTF-8")), enc + " file read(2)");
+            # a later read keeps the U+FEFF at its start
+            assertEq(<efbbbf620a>, binary(convert_encoding(file.read(-1), "UTF-8")), enc + " file read(-1)");
+            file.close();
+            # the same text in one read
+            file.open2(path, O_RDONLY, 0, enc);
+            assertEq(<610aefbbbf620a>, binary(convert_encoding(file.read(-1), "UTF-8")), enc + " file read(-1) whole");
+            file.close();
+            # after the position is set back to the start, the mark is at the start of the text again
+            file.open2(path, O_RDONLY, 0, enc);
+            file.read(2);
+            file.setPos(0);
+            assertEq(<610a>, binary(convert_encoding(file.read(2), "UTF-8")), enc + " file read(2) at the start again");
+            file.close();
+
+            if (!Platform.Windows) {
+                list<binary> r = readPipe(tmp.path + DirSep + sprintf("p%d", ++n), enc, first, rest);
+                assertEq(<610a>, r[0], enc + " pipe read(2)");
+                assertEq(<efbbbf620a>, r[1], enc + " pipe read(-1)");
+            }
         }
     }
 
