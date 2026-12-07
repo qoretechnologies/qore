@@ -2916,6 +2916,8 @@
         <a href="https://github.com/qoretechnologies/qore/issues/6400">issue 6400</a>)
       - delivers only the files under the polled directory by their real paths (see @ref filepoller_confinement)
         (<a href="https://github.com/qoretechnologies/qore/issues/7873">issue 7873</a>)
+      - a host can close a poller and know when its last file event has returned (see @ref filepoller_close;
+        <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
       - see @ref file_poller_2_1 for all changes
 
     - @ref fixedlengthutilintro "FixedLengthUtil" module
@@ -2956,6 +2958,8 @@
         gives them; they were ignored (<a href="https://github.com/qoretechnologies/qore/issues/7888">issue 7888</a>)
       - @ref FtpPoller::FtpPoller::getLastError() "getLastError()" returns the last poller error even without a logger
         (see @ref ftppollererrors; <a href="https://github.com/qoretechnologies/qore/issues/7995">issue 7995</a>)
+      - a host can close a poller and know when its last file event has returned (see @ref ftppoller_close;
+        <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
       - see @ref ftppollerv2_2 for all changes
 
     - @ref gmaildataproviderintro "GmailDataProvider" module
@@ -4869,6 +4873,9 @@
       @ref Qore::format_bounded() "format_bounded()" (issue #6117)
     - a started @ref filepollerintro "FilePoller" or @ref ftppollerintro "FtpPoller" poller whose last reference is
       dropped is now destroyed, which stops its polling thread; before, the thread kept the poller alive
+    - @ref FilePoller::FilePoller::stopNoWait() "FilePoller::stopNoWait()" and
+      @ref FtpPoller::FtpPoller::stopNoWait() "FtpPoller::stopNoWait()" called in a file event no longer deadlock with
+      a concurrent \c stop() (<a href="https://github.com/qoretechnologies/qore/issues/8832">issue 8832</a>)
     - a @ref background "background expression" nested in another one that calls methods of the object no longer
       crashes the AST interpreter: the calls are made on the object of the code that started the outer one (issue
       #5971)

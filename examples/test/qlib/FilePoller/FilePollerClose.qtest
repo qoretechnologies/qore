@@ -1,0 +1,538 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - polling threads, their wake-up and end, closed through a host's thread capability
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires FilePoller
+
+%requires ../../TestInterpreter.qm
+
+%exec-class FilePollerCloseTest
+
+#! A host of the close contract of producers: records registrations, requests and completions in its log
+class TestHost {
+    public {
+        #! the events, in order; the pollers' file events are pushed here too
+        Queue log();
+        #! refuses registrations once set
+        bool closing = False;
+        #! calls the request inside the registration, as a host that closes while the registration is made can
+        bool request_in_register = False;
+    }
+
+    private {
+        Mutex m();
+        int seq = 0;
+        hash<string, code> requests = {};
+        hash<string, int> completions = {};
+    }
+
+    #! the capability: registers a close request; returns the completion
+    code register(code<nothing()> request) {
+        int id;
+        {
+            AutoLock al(m);
+            if (closing) {
+                throw "LOCK-ERROR", "cannot register a producer for a service that is unloading";
+            }
+            id = ++seq;
+            requests{id} = request;
+        }
+        log.push("registered " + id);
+        if (request_in_register) {
+            request();
+            log.push("requested in registration " + id);
+        }
+        TestHost host = self;
+        return sub () {
+            host.complete(id);
+        };
+    }
+
+    complete(int id) {
+        {
+            AutoLock al(m);
+            ++completions{id};
+        }
+        log.push("completed " + id);
+    }
+
+    #! closes: refuses new registrations and calls every request
+    closeAll() {
+        hash<string, code> reqs;
+        {
+            AutoLock al(m);
+            closing = True;
+            reqs = requests;
+        }
+        map $1(), reqs.iterator();
+        log.push("close returned");
+    }
+
+    #! calls the request of one registration
+    request(int id) {
+        code r;
+        {
+            AutoLock al(m);
+            r = requests{id};
+        }
+        r();
+    }
+
+    int completed(int id) {
+        AutoLock al(m);
+        return completions{id} ?? 0;
+    }
+
+    hash<auto> caps() {
+        return {"register_producer_close": \register()};
+    }
+}
+
+#! A poller whose file event is logged and can be held until it is released
+class ClosePoller inherits FilePoller {
+    private {
+        TestHost host;
+        *Counter release;
+        *code<nothing(ClosePoller)> event_hook;
+    }
+
+    constructor(string dir, TestHost host, *Counter release, *code<nothing(ClosePoller)> event_hook)
+            : FilePoller(dir, "^close-", {"poll_interval": 1}) {
+        self.host = host;
+        self.release = release;
+        self.event_hook = event_hook;
+    }
+
+    #! holds the poller's lock, as stop() does while it waits for the polling thread
+    lockPoller() {
+        m.lock();
+    }
+
+    unlockPoller() {
+        m.unlock();
+    }
+
+    singleFileEvent(hash<FilePollerFileEventInfo> event) {
+        host.log.push("event " + event.name);
+        if (event_hook) {
+            event_hook(self);
+        }
+        if (release) {
+            release.waitForZero();
+        }
+        host.log.push("returned " + event.name);
+    }
+}
+
+#! An observer of a poller data provider whose events are logged and held until they are released
+class CloseObserver inherits DataProvider::Observer {
+    private {
+        TestHost host;
+        Counter release;
+    }
+
+    constructor(TestHost host, Counter release) {
+        self.host = host;
+        self.release = release;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        host.log.push("event " + data_.name);
+        release.waitForZero();
+        host.log.push("returned " + data_.name);
+    }
+}
+
+#! Tests of the close contract of FilePoller (qore#8815)
+/** No sleeps and no polling: the cases hand off between threads with Queues and Counter gates; the first poll of a started poller runs
+    at once
+*/
+class FilePollerCloseTest inherits QUnit::Test {
+    constructor() : QUnit::Test("FilePollerClose", "1.0", \ARGV) {
+        addTestCase("a host's close request during a file event completes the run after it returns",
+            \inFlightTest());
+        addTestCase("a host that is closing refuses the start with its own error", \hostClosingTest());
+        addTestCase("a host's request during the registration stops the start", \requestInRegistrationTest());
+        addTestCase("a stop from a file event completes the run after the event returns", \stopFromEventTest());
+        addTestCase("a file event stops its poller while the poller's lock is held (issue 8832)",
+            \stopNoWaitLockTest());
+        addTestCase("each start is a run: a late request of a run does not stop the next one", \restartTest());
+        addTestCase("an inline run is closed by the host's request", \inlineTest());
+        addTestCase("a poll in the caller's thread after a run delivers its files", \runOnceAfterRunTest());
+        addTestCase("a poller data provider keeps the contract of the host in which it is created",
+            \dataProviderTest());
+        addTestCase("a restricted Program's poller is registered and closed by the host", \restrictedProgramTest());
+        set_return_value(main());
+    }
+
+    #! the registration is made in start() (and observersReady()): it is in the log when they return
+    private assertRegistered(TestHost host, int id) {
+        assertGt(0, host.log.size(), "the run was registered when the poller was started");
+        assertEq("registered " + id, host.log.get(HangGuard));
+    }
+
+    #! releases the file events held on a gate; once open, the gate holds no event (a failed case opens it, so that
+    #! every event of the poll returns and the stop does not wait for them)
+    static openGate(Counter gate) {
+        if (gate.getCount() > 0) {
+            gate.dec();
+        }
+    }
+
+    #! a hang guard only, never a timing assertion: a broken close fails the case instead of hanging the test
+    const HangGuard = 30s;
+
+    private ClosePoller makePoller(TestHost host, string dir, *Counter release,
+            *code<nothing(ClosePoller)> event_hook) {
+        ThreadCapabilityScope scope(host.caps());
+        return new ClosePoller(dir, host, release, event_hook);
+    }
+
+    private touch(string path) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.close();
+    }
+
+    inFlightTest() {
+        TmpDir dir("FilePollerClose-");
+        touch(dir.path + "/close-a");
+        touch(dir.path + "/close-b");
+        TestHost host();
+        Counter release(1);
+        ClosePoller fp = makePoller(host, dir.path, release);
+        fp.start();
+        on_exit fp.stop();
+        # a failed case releases the file event in progress, so that the stop does not wait for it
+        on_exit FilePollerCloseTest::openGate(release);
+        assertRegistered(host, 1);
+        string event = host.log.get(HangGuard);
+        assertRegex("^event close-[ab]$", event);
+        # the host closes while the event runs: its request returns at once
+        host.closeAll();
+        assertEq("close returned", host.log.get(HangGuard));
+        assertEq(0, host.completed(1), "the file event in progress holds the run");
+        FilePollerCloseTest::openGate(release);
+        string name = event.substr(6);
+        assertEq("returned " + name, host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard), "the run completes when the polling thread has ended");
+        assertEq(1, host.completed(1));
+        # the other file of the poll was not delivered: it is kept
+        string other = name == "close-a" ? "close-b" : "close-a";
+        assertTrue(is_file(dir.path + "/" + other), "the file not yet delivered is kept");
+        assertEq(0, host.log.size(), "no other file event");
+        fp.waitStop();
+    }
+
+    hostClosingTest() {
+        TmpDir dir("FilePollerClose-");
+        TestHost host();
+        Queue started();
+        ClosePoller fp;
+        {
+            ThreadCapabilityScope scope(host.caps() + {
+                "start_thread": int sub (code c) {
+                    started.push(True);
+                    return background c();
+                },
+            });
+            fp = new ClosePoller(dir.path, host);
+        }
+        host.closing = True;
+        assertThrows("LOCK-ERROR", "cannot register a producer for a service that is unloading", \fp.start());
+        assertEq(0, started.size(), "no thread was started");
+        assertEq(0, host.log.size());
+        # the poller is stopped: stop() returns at once, and a later start is refused the same way
+        fp.stop();
+        assertThrows("LOCK-ERROR", \fp.start());
+        assertThrows("LOCK-ERROR", \fp.startInline());
+        assertEq(0, started.size());
+    }
+
+    #! the host's request can come before the registration returns: the run flag is set before the registration, so
+    #! the request is not lost, and the start is refused; the host is told of the completion once
+    requestInRegistrationTest() {
+        TmpDir dir("FilePollerClose-");
+        TestHost host();
+        host.request_in_register = True;
+        Queue started();
+        ClosePoller fp;
+        {
+            ThreadCapabilityScope scope(host.caps() + {
+                "start_thread": int sub (code c) {
+                    started.push(True);
+                    return background c();
+                },
+            });
+            fp = new ClosePoller(dir.path, host);
+        }
+        assertThrows("FILEPOLLER-ERROR", "the poller was closed while it was being started", \fp.start());
+        assertEq(0, started.size(), "no thread was started");
+        assertEq(1, host.completed(1), "the host was told of the completion");
+        assertRegistered(host, 1);
+        assertEq("requested in registration 1", host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard));
+        # stopped: stop() returns at once
+        fp.stop();
+        assertEq(0, host.log.size());
+    }
+
+    stopFromEventTest() {
+        TmpDir dir("FilePollerClose-");
+        touch(dir.path + "/close-a");
+        TestHost host();
+        Counter release(1);
+        ClosePoller fp = makePoller(host, dir.path, release, sub (ClosePoller p) {
+            p.stopNoWait();
+            host.log.push("stopped in event");
+        });
+        fp.start();
+        # the event calls stopNoWait(): the cleanup does not hold the poller's lock while it waits for the thread,
+        # so that a failed case does not deadlock where issue 8832 is not fixed
+        on_exit {
+            fp.stopNoWait();
+            fp.waitStop();
+        }
+        # a failed case releases the file event in progress, so that the stop does not wait for it
+        on_exit FilePollerCloseTest::openGate(release);
+        assertRegistered(host, 1);
+        assertEq("event close-a", host.log.get(HangGuard));
+        assertEq("stopped in event", host.log.get(HangGuard));
+        assertEq(0, host.completed(1), "the event in progress holds the run");
+        FilePollerCloseTest::openGate(release);
+        assertEq("returned close-a", host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard));
+        fp.waitStop();
+    }
+
+    #! stop() holds the poller's lock while it waits for the polling thread: stopNoWait() in a file event must not
+    #! wait for the lock (issue 8832); the test holds the lock as stop() does
+    stopNoWaitLockTest() {
+        TmpDir dir("FilePollerClose-");
+        touch(dir.path + "/close-a");
+        TestHost host();
+        Counter go(1);
+        Queue stopped();
+        Queue entered();
+        ClosePoller fp = makePoller(host, dir.path, NOTHING, sub (ClosePoller p) {
+            entered.push(True);
+            go.waitForZero();
+            p.stopNoWait();
+            stopped.push(True);
+        });
+        fp.start();
+        # the event calls stopNoWait(): the cleanup does not hold the poller's lock while it waits for the thread,
+        # so that a failed case does not deadlock where issue 8832 is not fixed
+        on_exit {
+            fp.stopNoWait();
+            fp.waitStop();
+        }
+        # a failed case lets the event go on, so that the stop does not wait for it
+        on_exit FilePollerCloseTest::openGate(go);
+        # the event is waited for directly, so that the check of the lock does not depend on the registration
+        entered.get(HangGuard);
+        fp.lockPoller();
+        {
+            on_exit fp.unlockPoller();
+            FilePollerCloseTest::openGate(go);
+            # the bound only makes the deadlock fail instead of hang
+            assertTrue(stopped.get(30s), "stopNoWait() returned while the poller's lock was held");
+        }
+        assertRegistered(host, 1);
+        assertEq("event close-a", host.log.get(HangGuard));
+        assertEq("returned close-a", host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard));
+        fp.waitStop();
+    }
+
+    restartTest() {
+        TmpDir dir("FilePollerClose-");
+        TestHost host();
+        Counter release(1);
+        ClosePoller fp = makePoller(host, dir.path, release);
+        fp.start();
+        # stops the poller also when the case fails before its own stop
+        on_exit fp.stop();
+        assertRegistered(host, 1);
+        fp.stop();
+        assertEq("completed 1", host.log.get(HangGuard), "the stopped run has completed");
+        fp.start();
+        on_exit fp.stop();
+        # a failed case releases the file event in progress, so that the stop does not wait for it
+        on_exit FilePollerCloseTest::openGate(release);
+        assertRegistered(host, 2);
+        # the request of the first run, which raced its end: the second run goes on
+        host.request(1);
+        touch(dir.path + "/close-a");
+        assertEq("event close-a", host.log.get(HangGuard), "the second run still polls");
+        assertEq(0, host.completed(2));
+        host.request(2);
+        FilePollerCloseTest::openGate(release);
+        assertEq("returned close-a", host.log.get(HangGuard));
+        assertEq("completed 2", host.log.get(HangGuard));
+        assertEq(1, host.completed(1));
+    }
+
+    inlineTest() {
+        TmpDir dir("FilePollerClose-");
+        touch(dir.path + "/close-a");
+        TestHost host();
+        Counter release(1);
+        ClosePoller fp = makePoller(host, dir.path, release);
+        Queue ended();
+        background FilePollerCloseTest::runInline(fp, ended);
+        on_exit {
+            FilePollerCloseTest::openGate(release);
+            fp.stopNoWait();
+        }
+        # the inline run registers in its own thread
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq("event close-a", host.log.get(HangGuard));
+        host.closeAll();
+        assertEq("close returned", host.log.get(HangGuard));
+        assertEq(0, host.completed(1));
+        FilePollerCloseTest::openGate(release);
+        assertEq("returned close-a", host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard), "the inline run completes when startInline() returns");
+        assertEq("ended", ended.get(HangGuard));
+    }
+
+    private static runInline(ClosePoller fp, Queue ended) {
+        on_exit ended.push("ended");
+        fp.startInline();
+    }
+
+    #! a run that was closed stops delivering files only in its own thread: a later poll in the caller's thread is
+    #! not the run's
+    runOnceAfterRunTest() {
+        TmpDir dir("FilePollerClose-");
+        TestHost host();
+        ClosePoller fp = makePoller(host, dir.path);
+        fp.start();
+        on_exit fp.stop();
+        assertRegistered(host, 1);
+        host.closeAll();
+        assertEq("close returned", host.log.get(HangGuard));
+        fp.waitStop();
+        assertEq("completed 1", host.log.get(HangGuard));
+        touch(dir.path + "/close-a");
+        assertTrue(fp.runOnce(), "the poll found the file");
+        assertEq("event close-a", host.log.get(HangGuard));
+        assertEq("returned close-a", host.log.get(HangGuard));
+    }
+
+    dataProviderTest() {
+        TmpDir dir("FilePollerClose-");
+        touch(dir.path + "/close-a");
+        TestHost host();
+        Counter release(1);
+        FileDelayedPollerDataProvider fp;
+        {
+            ThreadCapabilityScope scope(host.caps());
+            fp = new FileDelayedPollerDataProvider({
+                "path": dir.path,
+                "poll_interval": 1,
+            });
+        }
+        fp.registerObserver(new CloseObserver(host, release));
+        on_exit fp.stopEvents();
+        # a failed case releases the file event in progress, so that the stop does not wait for it
+        on_exit FilePollerCloseTest::openGate(release);
+        fp.observersReady();
+        assertRegistered(host, 1);
+        assertEq("event close-a", host.log.get(HangGuard));
+        host.closeAll();
+        assertEq("close returned", host.log.get(HangGuard));
+        assertEq(0, host.completed(1), "the observer's event in progress holds the run");
+        FilePollerCloseTest::openGate(release);
+        assertEq("returned close-a", host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard));
+    }
+
+    #! a host whose restricted Program (PO_NO_THREAD_CONTROL) loads FilePoller first and creates a poller in the
+    #! host's scope: the capability's guard accepts the module's close request, and the host closes the poller
+    /** The module's requirement is set when it is first loaded, so the restricted Program must load it first: the
+        check runs in a child process whose main Program does not load the module
+    */
+    restrictedProgramTest() {
+        TmpDir dir("FilePollerCloseRestricted-");
+        string script = dir.path + "/restricted.q";
+        File f();
+        f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(RestrictedScript);
+        f.close();
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string module_dir = get_script_dir() + "/../../../../qlib"
+            + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
+        string out = backquote(sprintf("QORE_MODULE_DIR=%s %s -b %s %s 2>&1", module_dir, qore_bin, script,
+            dir.path));
+        # the result lines; the loader can warn of modules that the restricted Program loads from source
+        list<string> lines = select out.split("\n"), $1 =~ /^host: /;
+        assertEq((
+            "host: registered 1",
+            "host: completed 1",
+            "host: stop returned",
+            "host: start while closing: LOCK-ERROR",
+        ), lines, out);
+    }
+
+    private {
+        #! a host whose restricted Program loads FilePoller first and creates a poller in the host's scope
+        const RestrictedScript = "%new-style
+%require-types
+%strict-args
+Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_THREAD_CONTROL);
+p.loadModule(\"FilePoller\");
+p.parse(\"class RestrictedPoller inherits FilePoller::FilePoller {
+    constructor(string dir) : FilePoller::FilePoller(dir, \\\".*\\\", {\\\"poll_interval\\\": 1}) {}
+    singleFileEvent(hash<FilePoller::FilePollerFileEventInfo> event) {}
+}
+object sub make(string dir) { return new RestrictedPoller(dir); }\", \"restricted\");
+string dir = ARGV[0];
+Queue log();
+hash<string, code> requests();
+bool closing = False;
+code reg = code sub (code request) {
+    if (closing) {
+        throw \"LOCK-ERROR\", \"the host is closing\";
+    }
+    int id = requests.size() + 1;
+    requests{id} = request;
+    log.push(\"registered \" + id);
+    return sub () { log.push(\"completed \" + id); };
+};
+object fp;
+{
+    ThreadCapabilityScope scope({\"register_producer_close\": reg});
+    fp = p.callFunction(\"make\", dir);
+}
+fp.start();
+printf(\"host: %s\\n\", log.size() ? log.get() : \"not registered\");
+if (!requests) {
+    fp.stop();
+    exit(1);
+}
+closing = True;
+call_function(requests{\"1\"});
+printf(\"host: %s\\n\", log.get(30s));
+fp.stop();
+printf(\"host: stop returned\\n\");
+try {
+    fp.start();
+    printf(\"host: start while closing: started\\n\");
+    fp.stop();
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"host: start while closing: %s\\n\", ex.err);
+}
+";
+    }
+}

@@ -25,6 +25,8 @@
 %requires qore >= 2.0
 %modern
 
+%requires ProducerClose
+
 module FilePoller {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
@@ -160,9 +162,35 @@ module FilePoller {
       in its module header, so when it is loaded from the module path, the \c "sleep" option is not required in
       @ref FilePoller::FilePoller::constructor() "FilePoller::constructor()"
 
+    @section filepoller_close Closing a Poller from a Host
+
+    A poller keeps the close contract of producers of the @ref producercloseintro "ProducerClose" module: each start
+    (@ref FilePoller::FilePoller::start() "start()" or @ref FilePoller::FilePoller::startInline() "startInline()") is a
+    run that is registered with the host before the polling thread is started, if the host offers the
+    \c "register_producer_close" capability (@ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope") when
+    the poller is created:
+    - a host that is closing refuses the registration, and @ref FilePoller::FilePoller::start() "start()" raises the
+      host's error unchanged; no thread is started
+    - the host's close request stops the polling thread without waiting, as
+      @ref FilePoller::FilePoller::stopNoWait() "stopNoWait()" does; it can be made from any thread, also from a file
+      event handler; the files of the poll that were not delivered yet are kept for the next poll
+    - the run completes, and the host is told so once, when the polling thread has ended: after the file event in
+      progress, if any, has returned, and after the thread has released the poller; a run that ends by itself (a
+      stop, or an error of the poll) completes in the same way
+
+    The data providers of the module (@ref FilePoller::FilePollerDataProvider "FilePollerDataProvider",
+    @ref FilePoller::FileDelayedPollerDataProvider "FileDelayedPollerDataProvider") create their poller when they are
+    created, so they keep the contract of the host in which they are created.
+
     @section file_poller_relnotes FilePoller Release Notes
 
     @subsection file_poller_2_1 FilePoller v2.1
+    - a host can close a poller and know when its last file event has returned: each start is registered with the
+      host's \c "register_producer_close" capability (see @ref filepoller_close;
+      <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
+    - fixed a deadlock: @ref FilePoller::FilePoller::stopNoWait() "stopNoWait()" called by a file event no longer waits
+      for the poller's lock, which @ref FilePoller::FilePoller::stop() "stop()" holds while it waits for the polling
+      thread (<a href="https://github.com/qoretechnologies/qore/issues/8832">issue 8832</a>)
     - security fix: a poller delivers only the files under its directory by their real paths: a symbolic link that
       leads outside of the directory is left out and reported, also if an entry is replaced by one after it was
       listed; added @ref FilePoller::FilePoller::callConfined() "FilePoller::callConfined()" and
@@ -307,15 +335,18 @@ class FilePollerThreadRef {
         Qore::Thread::WaitGroup sc;
         Qore::Thread::Mutex sleep_m;
         Qore::Thread::Condition sleep_cond;
+        #! the close contract of the polling run (qore#8815)
+        ProducerClose::ProducerCloseRun run;
     }
 
     constructor(FilePoller p, FilePollerRunState state, Qore::Thread::WaitGroup sc, Qore::Thread::Mutex sleep_m,
-            Qore::Thread::Condition sleep_cond) {
+            Qore::Thread::Condition sleep_cond, ProducerClose::ProducerCloseRun run) {
         poller := p;
         self.state = state;
         self.sc = sc;
         self.sleep_m = sleep_m;
         self.sleep_cond = sleep_cond;
+        self.run = run;
     }
 }
 
@@ -411,6 +442,12 @@ public class FilePoller {
 
         #! optional start thread closure
         *code<int(code<nothing()>)> start_thread;
+
+        #! the close contract of the poller (qore#8815)
+        ProducerClose::ProducerCloseControl close_ctl;
+
+        #! the close contract of the current or last polling run (qore#8815)
+        *ProducerClose::ProducerCloseRun close_run;
 
         #! optional sleep closure
         *code<nothing(int)> sleep;
@@ -521,6 +558,8 @@ public class FilePoller {
         if (cap) {
             start_thread = cap;
         }
+        # the host's registration of the close contract of producers, if any (qore#8815)
+        close_ctl = new ProducerClose::ProducerCloseControl();
     }
 
     #! stops the polling operation if in progress and destroys the object
@@ -741,17 +780,37 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
 
         sc.wait();
 
+        # the run flag is set before the run is registered: the host can call the close request as soon as the run
+        # is registered, and the request's clearing of the flag must not be overwritten (qore#8815)
         run_state.run = True;
+        on_error run_state.run = False;
+
+        # the run is registered with the host before the thread is started; a host that is closing refuses it with
+        # its own error, and nothing is started (qore#8815)
+        ProducerClose::ProducerCloseRun run = close_ctl.open(FilePoller::closeRequestFactory(run_state,
+            sleep_m, sleep_cond));
+        # the thread is counted before it is started, so that the run completes only after it has ended
+        if (!run.threadStarted()) {
+            run.finish();
+            throw "FILEPOLLER-ERROR", "the poller was closed while it was being started";
+        }
+        {
+            AutoLock al(sleep_m);
+            close_run = run;
+        }
+
         sc.add();
-        # a thread that is not started leaves the poller stopped, so that stop() does not wait for it
+        # a thread that is not started leaves the poller stopped, so that stop() does not wait for it, and its run
+        # completed
         on_error {
-            run_state.run = False;
             sc.done();
+            run.threadNotStarted();
+            run.finish();
         }
 
         # the thread holds the poller only by a weak reference between its polls, so that the poller's destructor
         # runs, and stops it, when the owner drops its last reference
-        FilePollerThreadRef ref(self, run_state, sc, sleep_m, sleep_cond);
+        FilePollerThreadRef ref(self, run_state, sc, sleep_m, sleep_cond, run);
         return tid = (start_thread
             ? call_function(start_thread, FilePoller::threadBody(ref))
             : FilePoller::startThread(ref));
@@ -771,14 +830,12 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
         if (gettid() == tid && sc.getCount())
             throw "THREAD-ERROR", sprintf("cannot call %s::stop() from the event thread (%d)", self.className(), tid);
 
+        # the close request runs outside of the lock: the run's completion can call the host, which can release the
+        # poller
+        requestCloseUnlocked();
+
         m.lock();
         on_exit m.unlock();
-
-        {
-            AutoLock al(sleep_m);
-            run_state.run = False;
-            sleep_cond.broadcast();
-        }
 
         sc.wait();
     }
@@ -789,14 +846,41 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
         - waitStop()
     */
     stopNoWait() {
-        m.lock();
-        on_exit m.unlock();
+        requestCloseUnlocked();
+    }
 
+    #! Stops the polling thread without waiting and asks the run to close (qore#8815); the poller's lock is not held
+    private requestCloseUnlocked() {
+        *ProducerClose::ProducerCloseRun crun;
+        # the poller's lock is not taken: stop() holds it while it waits for the polling thread, and a file event can
+        # call stopNoWait() then (issue 8832)
         {
             AutoLock al(sleep_m);
             run_state.run = False;
             sleep_cond.broadcast();
+            crun = close_run;
         }
+        # the run is asked to close, as by the host's request, whose signal is the same as above
+        if (crun) {
+            crun.requestClose();
+        }
+    }
+
+    #! Returns the code that makes the close request of a polling run (qore#8815)
+    /** The request is the poller's code, which the host calls: it stops the thread without waiting, and refers to no
+        poller
+    */
+    private static code<code<nothing()>(ProducerClose::ProducerCloseRun)> closeRequestFactory(FilePollerRunState state,
+            Qore::Thread::Mutex sleep_m, Qore::Thread::Condition sleep_cond) {
+        return code<nothing()> sub (ProducerClose::ProducerCloseRun run) {
+            return sub () {
+                run.requestClose(sub () {
+                    AutoLock al(sleep_m);
+                    state.run = False;
+                    sleep_cond.broadcast();
+                });
+            };
+        };
     }
 
     #! Waits indefinitely for the polling operation to stop
@@ -828,8 +912,27 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
                 throw "FILEPOLLER-ERROR", sprintf("the polling thread is already running in TID %d", tid);
             }
 
+            # the run flag is set before the run is registered, so that a close request is never overwritten; the
+            # inline run is registered with the host as a run in the calling thread (qore#8815)
             run_state.run = True;
+            on_error run_state.run = False;
+            ProducerClose::ProducerCloseRun crun = close_ctl.open(FilePoller::closeRequestFactory(run_state,
+                sleep_m, sleep_cond));
+            if (!crun.threadStarted()) {
+                crun.finish();
+                throw "FILEPOLLER-ERROR", "the poller was closed while it was being started";
+            }
+            {
+                AutoLock al(sleep_m);
+                close_run = crun;
+            }
             tid = gettid();
+        }
+        ProducerClose::ProducerCloseRun crun = close_run;
+        crun.threadRunning();
+        on_exit {
+            crun.finish();
+            crun.threadEnded();
         }
         sc.add();
         run();
@@ -896,6 +999,13 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
         destructor has run, so a subclass that cannot poll then stops the poller in its own destructor.
     */
     private static pollThread(FilePollerThreadRef ref) {
+        ref.run.threadRunning();
+        # the run completes after the thread has released the poller and the stop wait (qore#8815): the last on_exit
+        # runs first
+        on_exit {
+            ref.run.finish();
+            ref.run.threadEnded();
+        }
         on_exit ref.sc.done();
         # a thread that ends with an exception leaves the poller stopped, so that it can be started again
         on_error ref.state.run = False;
@@ -1018,6 +1128,11 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
     */
     fileEvent(list<hash<FilePollerFileEventInfo>> files) {
         foreach hash<FilePollerFileEventInfo> event in (files) {
+            # a run that is closing delivers no more files in its thread; they are kept for the next poll; a poll in
+            # another thread, such as runOnce() after the run, is not the run's (qore#8815)
+            if (close_run && close_run.inRun() && close_run.isClosing()) {
+                break;
+            }
             logInfo("got file: %y", event.name);
             logDebug("file info: %y", event);
             singleFileEvent(event);
