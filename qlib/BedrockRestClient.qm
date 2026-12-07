@@ -165,6 +165,15 @@ hash<ChatResponse> r = p.chat((
     @ref BedrockRestClient::BedrockEmbedder "BedrockEmbedder" take the same TLS options from \c provider_options and
     \c options.
 
+    The \c ssl_pinned_cert option of a client or connection pins the certificate of the Bedrock Runtime server
+    (\c bedrock-runtime.\{region\}), which is then accepted if and only if its certificate is the pinned one (see
+    @ref restclient_service_tls).  The control-plane endpoint (\c bedrock.\{region\}), which the connection ping and
+    the control-plane actions of the %BedrockDataProvider module use, is another server: the pin is not applied to it,
+    nor is an opt-out given with the pin, which relies on it (see
+    @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"); it is verified with the trust options
+    of the client and the process-wide TLS verification mode.  The same holds for a runtime client whose shared
+    connection manager pins the certificate: its control-plane requests use a connection manager of their own.
+
     @section bedrockrestclientrelnotes Release Notes
 
     @subsection bedrockrestclient_v1_2 BedrockRestClient v1.2
@@ -691,9 +700,13 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
 
         AbstractRestClient runtime = cast<AbstractRestClient>(getAsync());
         # for restricted code that was lent the connection, from its creator's file and location options (qore#7499)
-        AbstractRestClient control = new AwsRestClient::AwsRestClientIo(
-            getLentTargetSource().getConnectionOptions() + {
-                "url": BedrockRestConnection::getControlPlaneUrl(runtime.getUrl()),
+        hash<auto> conn_opts = getLentTargetSource().getConnectionOptions();
+        string control_url = BedrockRestConnection::getControlPlaneUrl(runtime.getUrl());
+        # the control-plane endpoint is another server: the certificate pinned with ssl_pinned_cert, which is that of
+        # the runtime server, is not given to it, nor are the opt-outs that rely on it (qore#8723)
+        AbstractRestClient control = new AwsRestClient::AwsRestClientIo((conn_opts - RestClient::ServiceTlsOptions)
+            + RestClient::rest_tls_options_for_url(conn_opts, runtime.getUrl(), control_url) + {
+                "url": control_url,
             });
         try {
             hash<RestClient::RestResponseInfo> response = control.restGet("/foundation-models");

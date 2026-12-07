@@ -25,13 +25,19 @@
 #! Contains all public definitions in the BedrockDataProvider module
 public namespace BedrockDataProvider {
 #! Routes Bedrock control-plane and runtime paths to their regional endpoints
-/** Both endpoints use the same SigV4 service name and connection manager.  A single routing client lets
-    schema-derived runtime actions use control-plane reference-data listings without leaking endpoint
-    selection into action implementations.
+/** Both endpoints use the same SigV4 service name.  A single routing client lets schema-derived runtime actions use
+    control-plane reference-data listings without leaking endpoint selection into action implementations.
+
+    The control-plane client shares the connection manager of the runtime client unless the runtime's requests are
+    checked with a pinned certificate (\c ssl_pinned_cert of the client or of its shared connection manager): the pin
+    is that of the runtime server, so a control-plane endpoint of another origin gets a connection manager of its own
+    and the TLS options of @ref RestClientIo::RestClientIo::getTlsOptionsForUrl() "getTlsOptionsForUrl()", without the
+    pin and the opt-outs that rely on it (qore#8723).
 */
 public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo {
     private {
-        #! Control-plane client sharing this client's connection manager
+        #! Control-plane client, which shares this client's connection manager unless the manager pins the runtime's
+        #! certificate
         *AwsRestClient::AwsRestClientIo control;
 
         #! Retains the supplied manager's owner for this router and every child action using it
@@ -52,8 +58,25 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         string control_url = opts.bedrock_control_url
             ?? BedrockRestClient::BedrockRestConnection::getControlPlaneUrl(getUrl());
         if (control_url != getUrl()) {
-            control = new AwsRestClient::AwsRestClientIo((opts - "bedrock_control_url")
-                + {"url": control_url}, getConnectionManager());
+            # the TLS options of the control-plane endpoint: a certificate pinned for the runtime server is not
+            # given to a control-plane endpoint of another origin, nor are the opt-outs that rely on it (qore#8723)
+            hash<auto> tls_opts = getTlsOptionsForUrl(control_url);
+            hash<auto> control_opts = (opts - "bedrock_control_url" - RestClient::ServiceTlsOptions) + tls_opts
+                + {"url": control_url};
+            HttpClientIo::HttpClientConnectionManager mgr = getConnectionManager();
+            if (mgr.getSslPinnedCertificate() && !exists tls_opts.ssl_pinned_cert) {
+                # the manager checks every server with its pin, so the control-plane client gets a manager of its
+                # own; it verifies with the trust store of a shared manager when the options have no trust option
+                if (control_opts{RestClient::ServiceTlsTrustOptions}.empty()) {
+                    *SSLTrustStore ts = mgr.getSslTrustStore();
+                    if (ts) {
+                        control_opts.ssl_trust_store = ts;
+                    }
+                }
+                control = new AwsRestClient::AwsRestClientIo(control_opts);
+            } else {
+                control = new AwsRestClient::AwsRestClientIo(control_opts, mgr);
+            }
         }
     }
 
