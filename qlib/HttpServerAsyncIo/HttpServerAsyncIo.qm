@@ -32,6 +32,8 @@
 %requires HttpServerUtil
 %requires AsyncSocketIo
 %requires WebSocketUtil
+# the controller checks whether a subclass reimplements its log() (see the HttpAsyncSocketIoController constructor and its own_log member)
+%requires reflection
 
 module HttpServerAsyncIo {
     # NOTE: this module has never been released; version starts at 1.0
@@ -117,6 +119,16 @@ module HttpServerAsyncIo {
     converted raises \c SSE-EVENT-ERROR in the code that sends it, nothing is sent, and the stream stays open.  An
     HTTP/1.x stream that ends because a send fails for any other reason than the end of the connection logs the
     error through its warning callback, and keeps it in the \c error_info key of its output.
+
+    A response with an event stream \c Content-Type that is not a stream is sent as follows:
+    - the response of an event source that is not sent as a stream (for example an error response of
+      \c ServerSentEventHandler::sseObservableResponse()) is sent by its \c send_callback, which gives the UTF-8
+      bytes of the events, with \c charset=utf-8 in its \c Content-Type
+    - a text message body is sent in the \c charset of its \c Content-Type, or in UTF-8 with \c charset=utf-8 if it
+      has none
+    - the chunks of a handler's own \c send_callback are sent as they are: the bytes of a string in its own encoding,
+      which the server does not convert; a handler that sends event stream text with a \c send_callback gives UTF-8
+      text or bytes and declares \c charset=utf-8 itself (as \c A2aServerHandler does)
 
     @section httpserverasyncio_relnotes Release Notes
 

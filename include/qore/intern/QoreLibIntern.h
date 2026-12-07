@@ -2143,6 +2143,21 @@ DLLLOCAL extern std::atomic<void (*)(bool waiting)> qore_dbg_cloexec_window_wait
 #endif
 #endif
 
+#ifndef _Q_WINDOWS
+//! Opens a file that the library reads or writes for itself: close-on-exec, never on a standard descriptor number
+/** As \c open() with \a flags (\c O_CLOEXEC is added), retried on \c EINTR, with the descriptor moved as with
+    qore_move_internal_descriptor(); the one open of qore_fopen_internal() and qore_read_file_internal() (qore#8540,
+    qore#8732).  POSIX only.
+
+    @param path the file
+    @param flags the flags of \c open()
+    @param mode the mode of a file created
+
+    @return the descriptor, or -1 with errno set
+*/
+DLLLOCAL int qore_open_internal(const char* path, int flags, int mode = 0666);
+#endif
+
 //! Opens a stream on a file that the library reads or writes for itself, never on a standard descriptor number
 //! (qore#8540)
 /** As \c fopen() with \a mode (\c "r", \c "rb", \c "re", \c "w", \c "wb"; the stream's descriptor is always
@@ -2173,6 +2188,16 @@ DLLLOCAL DIR* qore_opendir_internal(const char* path);
     @throw std::bad_alloc the contents could not be allocated (the file is closed)
 */
 DLLLOCAL bool qore_read_file_internal(const char* path, std::string& contents);
+
+//! Reads a stream to its end (qore#8732)
+/** @param f the stream, which stays open
+    @param contents the contents read (replaced)
+
+    @return true if the stream was read to its end, false if a read failed
+
+    @throw std::bad_alloc the contents could not be allocated
+*/
+DLLLOCAL bool qore_read_stream_internal(FILE* f, std::string& contents);
 
 #ifdef DEBUG
 //! The moves of standard descriptors made in a thread (debug builds, tests; qore#8540)

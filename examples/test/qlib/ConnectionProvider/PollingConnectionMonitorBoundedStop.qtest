@@ -1,0 +1,790 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-platform: macos - cancellation scopes, thread cancellation and the thread pool tasks of the async I/O controller
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires AsyncSocketIo
+%requires ConnectionProvider
+
+%exec-class PollingConnectionMonitorBoundedStopTest
+
+#! A controller that reports when a stop of a monitor waits for its processing
+class ProbeController inherits AsyncSocketIo::AsyncSocketIoController {
+    public {
+        #! one event for each call of waitForProcessing()
+        Queue waits();
+    }
+
+    private {
+        Mutex lck();
+        #! if True, the next call of waitForProcessing() waits for release() first
+        bool hold_next = False;
+        Queue hold();
+    }
+
+    #! The next call of waitForProcessing() waits for release() before it waits for the controller
+    holdNext() {
+        AutoLock al(lck);
+        hold_next = True;
+    }
+
+    #! Releases a call held by holdNext()
+    release() {
+        hold.push(True);
+    }
+
+    bool waitForProcessing(*timeout to) {
+        bool held;
+        {
+            AutoLock al(lck);
+            held = hold_next;
+            hold_next = False;
+        }
+        waits.push(gettid());
+        if (held) {
+            hold.get();
+        }
+        return AsyncSocketIoController::waitForProcessing(to);
+    }
+}
+
+#! A poll operation that records its steps; with a notifier, its I/O waits for the notifier, which is never signaled
+class ProbeOperation inherits Qore::AbstractPollOperation {
+    public {
+        #! one event for each call of continuePoll()
+        Queue polls();
+        #! one event for each call of abort()
+        Queue aborts();
+        #! if set, the first step waits for a value on this queue after its event
+        *Queue first_step_gate;
+    }
+
+    private {
+        *EventNotifier notifier;
+        bool done = False;
+        bool stepped = False;
+    }
+
+    constructor(*EventNotifier notifier) {
+        self.notifier = notifier;
+    }
+
+    string getGoal() {
+        return "probe";
+    }
+
+    string getState() {
+        return done ? "done" : "probing";
+    }
+
+    bool goalReached() {
+        return False;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        polls.push(gettid());
+        if (first_step_gate && !stepped) {
+            stepped = True;
+            first_step_gate.get();
+        }
+        if (notifier && !done) {
+            return <SocketPollInfo>{
+                "events": SOCK_POLLIN,
+                "socket": notifier,
+            };
+        }
+        done = True;
+    }
+
+    abort() {
+        done = True;
+        aborts.push(gettid());
+    }
+}
+
+#! A monitor whose ping start waits on a gate and then returns a probe operation, also when it was cancelled
+/** A start that returns normally after the monitor cancelled it, as one does that swallows the cancellation or that
+    has no cancellation point after the request
+*/
+class ReturningMonitor inherits ConnectionProvider::PollingConnectionMonitor {
+    public {
+        Queue entered();
+        Queue gate();
+        #! the error that ended the wait on the gate, or "RELEASED"
+        Queue ended();
+        #! the operations returned, in the order of the starts
+        list<ProbeOperation> ops();
+        #! one event for each ping that could not be started or failed
+        Queue results();
+        #! if True, the start returns an operation whose I/O waits without end
+        bool io = False;
+        #! if set, the first step of the operations waits for a value on this queue
+        *Queue first_step_gate;
+        #! if False, the start returns at once
+        bool wait = True;
+    }
+
+    constructor(AsyncSocketIo::AsyncSocketIoController ctl, date ping_to) : PollingConnectionMonitor(ctl) {
+        ping_timeout = ping_to;
+    }
+
+    private AbstractPollOperation startPollConnect(string name, AbstractConnection conn,
+            hash<PollingConnectionMonitorPingStartInfo> info) {
+        ProbeOperation op(io ? new EventNotifier() : NOTHING);
+        op.first_step_gate = first_step_gate;
+        ops += op;
+        entered.push(name);
+        if (wait) {
+            try {
+                gate.get();
+                ended.push("RELEASED");
+            } catch (hash<ExceptionInfo> ex) {
+                # the cancellation is swallowed: the start returns its operation
+                ended.push(ex.err);
+            }
+        }
+        return op;
+    }
+
+    private failedToStartPing(string name, hash<ExceptionInfo> ex) {
+        PollingConnectionMonitor::failedToStartPing(name, ex);
+        results.push({"name": name, "ex": ex});
+    }
+
+    private handlePingFailed(string name, date delta, hash<ExceptionInfo> ex) {
+        PollingConnectionMonitor::handlePingFailed(name, delta, ex);
+        results.push({"name": name, "ex": ex});
+    }
+}
+
+#! A monitor whose ping start blocks on a gate until the test releases it
+class GateMonitor inherits ConnectionProvider::PollingConnectionMonitor {
+    public {
+        #! one event for each ping start that began
+        Queue entered();
+        #! the ping starts wait for a value on this queue
+        Queue gate();
+        #! one event for each ping start that ended
+        Queue ended();
+        #! one event for each ping that could not be started
+        Queue results();
+        #! if False, the start releases its cancellation scope, as work without cancellation points
+        bool cooperative = True;
+        #! if True, the start throws at once
+        bool immediate = False;
+    }
+
+    constructor(AsyncSocketIo::AsyncSocketIoController ctl, date ping_to) : PollingConnectionMonitor(ctl) {
+        ping_timeout = ping_to;
+    }
+
+    #! Releases every start that waits on the gate, also one that begins later
+    releaseAll() {
+        map gate.push(True), xrange(10);
+    }
+
+    private AbstractPollOperation startPollConnect(string name, AbstractConnection conn,
+            hash<PollingConnectionMonitorPingStartInfo> info) {
+        entered.push({
+            "name": name,
+            "info": info,
+            "tid": gettid(),
+            "scope_tid": info.scope.getThreadId(),
+            "scope_active": info.scope.isActive(),
+            "now": now_us(),
+        });
+        if (immediate) {
+            throw "TEST-START-INFO", name;
+        }
+        if (!cooperative) {
+            # opts out of the bound of the start, as work that has no cancellation points
+            info.scope.release();
+        }
+        try {
+            gate.get();
+        } catch (hash<ExceptionInfo> ex) {
+            ended.push({
+                "name": name,
+                "err": ex.err,
+                "own": info.scope.isOwn(ex),
+                "expired": info.scope.isExpired(),
+            });
+            rethrow;
+        }
+        ended.push({"name": name, "err": "RELEASED"});
+        throw "TEST-START-RELEASED", name;
+    }
+
+    private failedToStartPing(string name, hash<ExceptionInfo> ex) {
+        PollingConnectionMonitor::failedToStartPing(name, ex);
+        results.push({"name": name, "ex": ex});
+    }
+}
+
+#! A monitor that overrides only the startPollConnect() variant without the bound of the start
+class LegacyGateMonitor inherits ConnectionProvider::PollingConnectionMonitor {
+    public {
+        Queue entered();
+        Queue gate();
+        Queue results();
+    }
+
+    constructor(date ping_to) : PollingConnectionMonitor(getGlobalAsyncIoController()) {
+        ping_timeout = ping_to;
+    }
+
+    private AbstractPollOperation startPollConnect(string name, AbstractConnection conn) {
+        entered.push(name);
+        gate.get();
+        throw "TEST-START-RELEASED", name;
+    }
+
+    private failedToStartPing(string name, hash<ExceptionInfo> ex) {
+        PollingConnectionMonitor::failedToStartPing(name, ex);
+        results.push({"name": name, "ex": ex});
+    }
+}
+
+class PollingConnectionMonitorBoundedStopTest inherits QUnit::Test {
+    public {
+        #! a ping timeout that does not end while a test runs
+        const Unbounded = 1D;
+
+        #! the time limit of the waits of the test for events that must come
+        const EventWait = 60s;
+
+        #! the margin allowed for a bounded stop to return after its timeout, for a loaded machine
+        const ReturnMargin = 30s;
+    }
+
+    constructor() : Test("PollingConnectionMonitorBoundedStopTest", "1.0", \ARGV) {
+        addTestCase("stop(timeout) and stopClear(timeout) return by the timeout and report a blocked start",
+            \testStopTimeoutReportsBlockedStart());
+        addTestCase("stop() without a timeout waits for a blocked start to end", \testStopWithoutTimeoutWaits());
+        addTestCase("stopping the monitor cancels a start before its I/O", \testStopCancelsStart());
+        addTestCase("removing or replacing a connection cancels its start before its I/O",
+            \testRemoveReplaceCancelsStart());
+        addTestCase("the ping timeout bounds the start of a ping", \testPingTimeoutBoundsStart());
+        addTestCase("the ping timeout bounds a start that overrides only the variant without the bound",
+            \testLegacyOverrideBounded());
+        addTestCase("the start gets its bound and runs in its own cancellation scope", \testStartInfo());
+        addTestCase("a ping timeout of 0 or less leaves the start without a deadline, still cancellable",
+            \testNonPositivePingTimeout());
+        addTestCase("bounded stops of an idle or stopped monitor, and timeouts of 0 or less",
+            \testIdleAndNonPositiveTimeouts());
+        addTestCase("monitoring stays stopped while a stop without a timeout waits, after a bounded stop returned",
+            \testBoundedStopDuringUnboundedStop());
+        addTestCase("a bounded stop during another stop waits for the cancellation of the other stop's pings",
+            \testBoundedStopDuringStopWaitsForIo());
+        addTestCase("a start that returns after the monitor cancelled the ping gets no I/O",
+            \testStartReturnsAfterCancel());
+        addTestCase("a ping cancelled during the first step of its I/O is aborted and not given to the controller",
+            \testCancelDuringFirstStep());
+        set_return_value(main());
+    }
+
+    #! returns a connection that supports the polling API; it is never connected, as the starts of the test do not
+    #! call it
+    static HttpConnection conn(string name) {
+        return new HttpConnection(name, "test", "http://127.0.0.1:9/");
+    }
+
+    testStopTimeoutReportsBlockedStart() {
+        GateMonitor m(getGlobalAsyncIoController(), Unbounded);
+        m.cooperative = False;
+        on_exit {
+            m.releaseAll();
+            m.stop();
+        }
+        m.add(conn("pcm-blocked"));
+        hash<auto> e = m.entered.get(EventWait);
+        assertEq("pcm-blocked", e.name);
+
+        date t0 = now_us();
+        hash<PollingConnectionMonitorStopInfo> r = m.stop(250ms);
+        date elapsed = now_us() - t0;
+        assertEq("hash<PollingConnectionMonitorStopInfo>", r.fullType());
+        assertFalse(r.complete, "a blocked start is not waited for beyond the timeout");
+        assertTrue(elapsed < 250ms + ReturnMargin, sprintf("returned after %y", elapsed));
+        assertEq(1, r.tasks.size());
+        assertEq("pcm-blocked", r.tasks[0].name);
+        assertEq("start", r.tasks[0].phase);
+        assertEq("hash<PollingConnectionMonitorTaskInfo>", r.tasks[0].fullType());
+        assertTrue(r.tasks[0].started <= now_us());
+        assertGe(1, r.outstanding);
+        assertTrue(r.io_processed, "no ping was in its I/O");
+        assertFalse(m.running(), "monitoring has stopped");
+        # the start was not cancelled by the stop: it released its scope
+        assertEq(0, m.ended.size());
+
+        # a second stop with no wait at all reports it again
+        foreach auto to in ((0, -1, 0s, -1s)) {
+            r = m.stop(to);
+            assertFalse(r.complete, sprintf("timeout %y", to));
+            assertEq(("pcm-blocked",), (map $1.name, r.tasks), sprintf("timeout %y", to));
+            assertEq("start", r.tasks[0].phase);
+        }
+
+        # stopClear() with a timeout reports it and removes the connections
+        r = m.stopClear(100ms);
+        assertFalse(r.complete);
+        assertEq(("pcm-blocked",), (map $1.name, r.tasks));
+        assertEq(0, (m.getInfo().connections ?? {}).size());
+
+        # once released, the start ends without a result, as the monitor was stopped, and a stop reports no task
+        m.gate.push(True);
+        assertEq("RELEASED", m.ended.get(EventWait).err);
+        r = m.stop(EventWait);
+        assertTrue(r.complete);
+        assertEq(0, r.outstanding);
+        assertEq((), r.tasks);
+        assertEq(0, m.results.size(), "the result of a ping of a stopped monitor is discarded");
+    }
+
+    testStopWithoutTimeoutWaits() {
+        ProbeController ctl();
+        GateMonitor m(ctl, Unbounded);
+        m.cooperative = False;
+        on_exit {
+            m.releaseAll();
+            m.stop();
+        }
+        m.add(conn("pcm-wait"));
+        assertEq("pcm-wait", m.entered.get(EventWait).name);
+
+        Queue stopped();
+        background sub () {
+            try {
+                m.stop();
+                stopped.push({"ended": m.ended.size()});
+            } catch (hash<ExceptionInfo> ex) {
+                stopped.push({"ex": ex});
+            }
+        }();
+        # the stop has stopped monitoring and waits for its tasks
+        ctl.waits.get(EventWait);
+        m.gate.push(True);
+        hash<auto> h = stopped.get(EventWait);
+        assertNothing(h.ex);
+        assertEq(1, h.ended, "stop() returned only after the blocked start had ended");
+        assertFalse(m.running());
+        assertTrue(m.stop(0).complete);
+    }
+
+    testStopCancelsStart() {
+        foreach bool clear in ((False, True)) {
+            GateMonitor m(getGlobalAsyncIoController(), Unbounded);
+            on_exit {
+                m.releaseAll();
+                m.stop();
+            }
+            m.add(conn("pcm-cancel"));
+            assertEq("pcm-cancel", m.entered.get(EventWait).name);
+            # an unbounded stop: it returns only because it cancels the start
+            if (clear) {
+                m.stopClear();
+            } else {
+                m.stop();
+            }
+            # the start ended before the stop returned
+            assertEq(1, m.ended.size());
+            hash<auto> e = m.ended.get(EventWait);
+            assertEq("THREAD-CANCELLED", e.err);
+            assertTrue(e.own, "the start was ended by the request of its own scope");
+            assertFalse(e.expired, "the scope was requested by the stop, not by its deadline");
+            assertEq(0, m.results.size(), "a cancelled start is not a failed ping");
+
+            # with a timeout too: a new connection restarts monitoring and is pinged at once (start() would ping the
+            # connection pinged last only after the ping repeat period)
+            if (!clear) {
+                assertTrue(m.removeConnection("pcm-cancel"));
+            }
+            m.add(conn("pcm-cancel-2"));
+            assertEq("pcm-cancel-2", m.entered.get(EventWait).name);
+            hash<PollingConnectionMonitorStopInfo> r = clear ? m.stopClear(EventWait) : m.stop(EventWait);
+            assertTrue(r.complete);
+            assertEq((), r.tasks);
+            e = m.ended.get(EventWait);
+            assertEq("THREAD-CANCELLED", e.err);
+            assertTrue(e.own);
+            assertEq(0, m.results.size());
+        }
+    }
+
+    testRemoveReplaceCancelsStart() {
+        GateMonitor m(getGlobalAsyncIoController(), Unbounded);
+        m.setAutostart(False);
+        m.start();
+        on_exit {
+            m.releaseAll();
+            m.stop();
+        }
+
+        # removed
+        m.add(conn("pcm-remove"));
+        assertEq("pcm-remove", m.entered.get(EventWait).name);
+        assertTrue(m.removeConnection("pcm-remove"));
+        hash<auto> e = m.ended.get(EventWait);
+        assertEq("pcm-remove", e.name);
+        assertEq("THREAD-CANCELLED", e.err);
+        assertTrue(e.own);
+
+        # replaced: the start of the old connection is cancelled, and the new connection is pinged
+        m.add(conn("pcm-replace"));
+        assertEq("pcm-replace", m.entered.get(EventWait).name);
+        HttpConnection replacement = conn("pcm-replace");
+        m.addOrUpdate(replacement);
+        e = m.ended.get(EventWait);
+        assertEq("pcm-replace", e.name);
+        assertEq("THREAD-CANCELLED", e.err);
+        assertTrue(e.own);
+        # the start of the replacement
+        assertEq("pcm-replace", m.entered.get(EventWait).name);
+        m.gate.push(True);
+        hash<auto> res = m.results.get(EventWait);
+        assertEq("pcm-replace", res.name);
+        assertEq("TEST-START-RELEASED", res.ex.err, "the ping of the replacement is handled");
+        assertEq(0, m.results.size(), "the cancelled start of the old connection has no result");
+
+        hash<PollingConnectionMonitorStopInfo> r = m.stop(EventWait);
+        assertTrue(r.complete);
+    }
+
+    testPingTimeoutBoundsStart() {
+        GateMonitor m(getGlobalAsyncIoController(), 200ms);
+        on_exit {
+            m.releaseAll();
+            m.stop();
+        }
+        HttpConnection c = conn("pcm-timeout");
+        m.add(c);
+        assertEq("pcm-timeout", m.entered.get(EventWait).name);
+        hash<auto> res = m.results.get(EventWait);
+        assertEq("pcm-timeout", res.name);
+        assertEq("PING-START-TIMEOUT", res.ex.err);
+        assertRegex("THREAD-CANCELLED", res.ex.desc);
+        hash<auto> e = m.ended.get(EventWait);
+        assertEq("THREAD-CANCELLED", e.err);
+        assertTrue(e.own);
+        assertTrue(e.expired, "the scope was requested by its deadline");
+        assertFalse(c.up, "a start that timed out is a failed ping");
+        assertTrue(exists c.last_check, "the connection was checked");
+        # the monitor still runs
+        assertTrue(m.running());
+        hash<PollingConnectionMonitorStopInfo> r = m.stop(EventWait);
+        assertTrue(r.complete);
+    }
+
+    testLegacyOverrideBounded() {
+        LegacyGateMonitor m(200ms);
+        on_exit {
+            map m.gate.push(True), xrange(10);
+            m.stop();
+        }
+        m.add(conn("pcm-legacy"));
+        assertEq("pcm-legacy", m.entered.get(EventWait));
+        hash<auto> res = m.results.get(EventWait);
+        assertEq("pcm-legacy", res.name);
+        assertEq("PING-START-TIMEOUT", res.ex.err);
+
+        # and a stop cancels it
+        LegacyGateMonitor m2(Unbounded);
+        on_exit {
+            map m2.gate.push(True), xrange(10);
+            m2.stop();
+        }
+        m2.add(conn("pcm-legacy2"));
+        assertEq("pcm-legacy2", m2.entered.get(EventWait));
+        hash<PollingConnectionMonitorStopInfo> r = m2.stop(EventWait);
+        assertTrue(r.complete, "the stop cancelled the start of an override of the variant without the bound");
+        assertEq(0, m2.results.size());
+    }
+
+    testStartInfo() {
+        GateMonitor m(getGlobalAsyncIoController(), Unbounded);
+        m.immediate = True;
+        on_exit m.stop();
+        m.add(conn("pcm-info"));
+        hash<auto> e = m.entered.get(EventWait);
+        hash<auto> res = m.results.get(EventWait);
+        assertEq("TEST-START-INFO", res.ex.err);
+        assertEq("hash<PollingConnectionMonitorPingStartInfo>", e.info.fullType());
+        assertEq(Unbounded, e.info.timeout);
+        assertTrue(e.info.deadline > e.now, "the deadline is after the start");
+        assertTrue(e.info.deadline <= e.now + Unbounded, "the deadline is no later than the ping timeout from now");
+        assertEq(e.tid, e.scope_tid, "the scope belongs to the thread of the start");
+        assertTrue(e.scope_active, "the scope is active during the start");
+        assertFalse(e.info.scope.isActive(), "the scope is released when the start returns");
+        assertFalse(e.info.scope.isRequested());
+        assertTrue(m.stop(EventWait).complete);
+    }
+
+    testNonPositivePingTimeout() {
+        foreach date to in ((0s, -1s)) {
+            GateMonitor m(getGlobalAsyncIoController(), to);
+            on_exit {
+                m.releaseAll();
+                m.stop();
+            }
+            m.add(conn("pcm-no-timeout"));
+            hash<auto> e = m.entered.get(EventWait);
+            assertNothing(e.info.deadline, sprintf("ping timeout %y: no deadline", to));
+            assertEq(to, e.info.timeout);
+            # the start blocks until the stop cancels it: it did not time out at once
+            hash<PollingConnectionMonitorStopInfo> r = m.stop(EventWait);
+            assertTrue(r.complete);
+            e = m.ended.get(EventWait);
+            assertEq("THREAD-CANCELLED", e.err);
+            assertTrue(e.own);
+            assertFalse(e.expired, sprintf("ping timeout %y: the scope has no deadline", to));
+            assertEq(0, m.results.size(), "the start did not fail");
+        }
+    }
+
+    testIdleAndNonPositiveTimeouts() {
+        GateMonitor m(getGlobalAsyncIoController(), Unbounded);
+        # never started
+        foreach auto to in ((1s, 0, -1, 0s, -5s)) {
+            hash<PollingConnectionMonitorStopInfo> r = m.stop(to);
+            assertTrue(r.complete, sprintf("stop(%y)", to));
+            assertEq(0, r.outstanding);
+            assertEq((), r.tasks);
+            assertTrue(r.io_processed);
+            r = m.stopClear(to);
+            assertTrue(r.complete, sprintf("stopClear(%y)", to));
+        }
+        # stopped twice, then started again
+        m.immediate = True;
+        on_exit m.stop();
+        m.add(conn("pcm-idle"));
+        m.entered.get(EventWait);
+        m.results.get(EventWait);
+        assertTrue(m.running());
+        assertTrue(m.stop(EventWait).complete);
+        assertTrue(m.stop(EventWait).complete);
+        assertFalse(m.running());
+        # started again: the new connection is pinged at once
+        m.start();
+        assertTrue(m.running());
+        m.add(conn("pcm-idle2"));
+        assertEq("pcm-idle2", m.entered.get(EventWait).name);
+        assertEq("pcm-idle2", m.results.get(EventWait).name);
+        hash<PollingConnectionMonitorStopInfo> r = m.stopClear(0);
+        assertEq(0, (m.getInfo().connections ?? {}).size());
+        assertFalse(m.running());
+        # the task that handled the result may still be ending: wait for it
+        if (!r.complete) {
+            assertTrue(m.stop(EventWait).complete);
+        }
+    }
+
+    #! A bounded stop returns while a stop without a timeout waits: the latter keeps monitoring stopped
+    /** The waiting stop must still return once the task it waits for ends: add() and start() must not start
+        monitoring meanwhile, whose pings it would then wait for
+    */
+    testBoundedStopDuringUnboundedStop() {
+        ProbeController ctl();
+        GateMonitor m(ctl, Unbounded);
+        # the start is not cancelled by the stops: the stop without a timeout waits until the test releases it
+        m.cooperative = False;
+        on_exit {
+            m.releaseAll();
+            m.stop();
+        }
+        m.add(conn("pcm-a"));
+        assertEq("pcm-a", m.entered.get(EventWait).name);
+
+        Queue stopped();
+        background sub () {
+            try {
+                m.stop();
+                stopped.push({"running": m.running(), "entered": m.entered.size()});
+            } catch (hash<ExceptionInfo> ex) {
+                stopped.push({"ex": ex});
+            }
+        }();
+        # the stop without a timeout is in progress: it waits for the controller and then for the blocked start
+        ctl.waits.get(EventWait);
+
+        foreach auto to in ((0, 100ms)) {
+            hash<PollingConnectionMonitorStopInfo> r = m.stop(to);
+            assertFalse(r.complete, sprintf("stop(%y)", to));
+            assertEq(("pcm-a",), (map $1.name, r.tasks), sprintf("stop(%y)", to));
+        }
+        assertEq(0, stopped.size(), "the stop without a timeout still waits");
+
+        # monitoring is still stopped: add() and addOrUpdate() do not restart it, and start() is refused
+        m.add(conn("pcm-b"));
+        m.addOrUpdate(conn("pcm-c"));
+        # (running() is True until the stop that ended monitoring returns)
+        assertFalse(m.getInfo().active, "add() did not restart monitoring while a stop is in progress");
+        assertEq({"pcm-a": "idle", "pcm-b": "idle", "pcm-c": "idle"}, m.getInfo().connections);
+        assertThrows("MONITOR-START-ERROR", "being stopped", \m.start());
+
+        # the stop without a timeout returns once the start ends, and monitoring was not restarted
+        m.gate.push(True);
+        hash<auto> h = stopped.get(EventWait);
+        assertNothing(h.ex);
+        assertFalse(h.running);
+        assertEq(0, h.entered, "no connection was pinged while the monitor was being stopped");
+        assertFalse(m.running());
+
+        # once every stop has returned, monitoring can be started again
+        m.start();
+        assertTrue(m.running());
+        hash<auto> e = m.entered.get(EventWait);
+        assertTrue(inlist(e.name, ("pcm-a", "pcm-b", "pcm-c")), sprintf("pinged %y", e.name));
+    }
+
+    #! A bounded stop that runs while another stop is in progress waits for the cancellation of that stop's pings
+    /** The other stop has cancelled the ping in its I/O and waits (held by the test) for the controller to process
+        the cancellation: the bounded stop's result must cover that cancellation too
+    */
+    testBoundedStopDuringStopWaitsForIo() {
+        ProbeController ctl();
+        ReturningMonitor m(ctl, Unbounded);
+        m.io = True;
+        m.wait = False;
+        on_exit {
+            ctl.release();
+            m.stop();
+        }
+        m.add(conn("pcm-io"));
+        assertEq("pcm-io", m.entered.get(EventWait));
+        ProbeOperation op = m.ops[0];
+        # the first step runs in the task of the ping; the second in the controller, once the ping is in its I/O
+        op.polls.get(EventWait);
+        op.polls.get(EventWait);
+        assertEq({"pcm-io": "I/O"}, m.getInfo().connections);
+
+        # a stop without a timeout cancels the ping and is held in its wait for the controller
+        ctl.holdNext();
+        Queue stopped();
+        background sub () {
+            try {
+                m.stop();
+                stopped.push(True);
+            } catch (hash<ExceptionInfo> ex) {
+                stopped.push(ex);
+            }
+        }();
+        int stop_tid = ctl.waits.get(EventWait);
+        assertTrue(stop_tid != gettid());
+
+        # a bounded stop meanwhile waits for the controller to process the cancellation of the other stop
+        hash<PollingConnectionMonitorStopInfo> r = m.stop(EventWait);
+        assertEq(1, ctl.waits.size(), "the bounded stop waited for the controller");
+        assertEq(gettid(), ctl.waits.get(EventWait));
+        assertTrue(r.io_processed);
+        assertTrue(r.complete);
+        assertEq((), r.tasks);
+        # the ping was cancelled in its I/O: the controller aborts its operation
+        op.aborts.get(EventWait);
+        assertEq(0, m.results.size(), "a cancelled ping has no result");
+
+        ctl.release();
+        assertEq(True, stopped.get(EventWait));
+    }
+
+    #! A start that returns its operation after the monitor cancelled the ping: the operation is aborted, not run
+    testStartReturnsAfterCancel() {
+        # a start that is not cancelled: its operation's I/O runs (the control of the cases below)
+        {
+            ReturningMonitor m(getGlobalAsyncIoController(), Unbounded);
+            on_exit {
+                map m.gate.push(True), xrange(10);
+                m.stop();
+            }
+            m.add(conn("pcm-ret"));
+            assertEq("pcm-ret", m.entered.get(EventWait));
+            m.gate.push(True);
+            assertEq("RELEASED", m.ended.get(EventWait));
+            ProbeOperation op = m.ops[0];
+            op.polls.get(EventWait);
+            # the operation ends at its first step without reaching its goal: a failed ping
+            hash<auto> res = m.results.get(EventWait);
+            assertEq("PING-FAILED", res.ex.err);
+            assertEq(0, op.aborts.size());
+        }
+
+        foreach string how in (("stop(0)", "stop(timeout)", "removeConnection()", "addOrUpdate()")) {
+            ReturningMonitor m(getGlobalAsyncIoController(), Unbounded);
+            on_exit {
+                map m.gate.push(True), xrange(10);
+                m.stop();
+            }
+            m.add(conn("pcm-ret"));
+            assertEq("pcm-ret", m.entered.get(EventWait), how);
+            ProbeOperation op = m.ops[0];
+            switch (how) {
+                case "stop(0)":
+                    m.stop(0);
+                    break;
+                case "stop(timeout)":
+                    assertTrue(m.stop(EventWait).complete, how);
+                    break;
+                case "removeConnection()":
+                    assertTrue(m.removeConnection("pcm-ret"), how);
+                    break;
+                case "addOrUpdate()":
+                    m.addOrUpdate(conn("pcm-ret"));
+                    # the start of the replacement
+                    assertEq("pcm-ret", m.entered.get(EventWait), how);
+                    break;
+            }
+            # the start swallowed the cancellation and returned its operation
+            assertEq("THREAD-CANCELLED", m.ended.get(EventWait), how);
+            if (how == "addOrUpdate()") {
+                # the ping of the replacement is not affected: its operation runs
+                m.gate.push(True);
+                assertEq("RELEASED", m.ended.get(EventWait), how);
+                assertEq("PING-FAILED", m.results.get(EventWait).ex.err, how);
+                assertEq(2, m.ops.size(), how);
+                assertEq(1, m.ops[1].polls.size(), how);
+                assertEq(0, m.ops[1].aborts.size(), how);
+            }
+            # every ping task has ended once a stop without a timeout returns
+            m.stop();
+            assertEq(0, op.polls.size(), how + ": the operation of the cancelled ping got no I/O");
+            assertEq(1, op.aborts.size(), how + ": the operation of the cancelled ping was aborted");
+            assertEq(0, m.results.size(), how + ": a cancelled ping has no result");
+        }
+    }
+
+    #! A ping that the monitor cancels while the first step of its I/O runs, before its operation is given to the
+    #! controller: the operation is aborted after that step, and gets no further I/O
+    testCancelDuringFirstStep() {
+        foreach string how in (("stop(0)", "removeConnection()")) {
+            ReturningMonitor m(getGlobalAsyncIoController(), Unbounded);
+            m.io = True;
+            m.wait = False;
+            m.first_step_gate = new Queue();
+            on_exit {
+                map m.first_step_gate.push(True), xrange(10);
+                m.stop();
+            }
+            m.add(conn("pcm-step"));
+            assertEq("pcm-step", m.entered.get(EventWait), how);
+            ProbeOperation op = m.ops[0];
+            # the first step runs in the task of the ping, and waits on the gate
+            op.polls.get(EventWait);
+            if (how == "stop(0)") {
+                hash<PollingConnectionMonitorStopInfo> r = m.stop(0);
+                assertEq(("pcm-step",), (map $1.name, r.tasks), how);
+                assertEq("dispatch", r.tasks[0].phase, how);
+            } else {
+                assertTrue(m.removeConnection("pcm-step"), how);
+            }
+            assertEq(0, op.aborts.size(), how);
+            m.first_step_gate.push(True);
+            # every ping task has ended once a stop without a timeout returns
+            m.stop();
+            assertEq(1, op.aborts.size(), how + ": the operation of the cancelled ping was aborted");
+            assertEq(0, op.polls.size(), how + ": the controller ran no step of the operation");
+            assertEq(0, m.results.size(), how + ": a cancelled ping has no result");
+        }
+    }
+}

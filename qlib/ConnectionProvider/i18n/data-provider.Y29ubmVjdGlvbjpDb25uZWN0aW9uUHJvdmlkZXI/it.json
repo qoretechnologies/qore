@@ -343,9 +343,21 @@
           "source": "The location of the private key file",
           "message": "Posizione del file della chiave privata"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.desc": {
+          "source": "The X.509 certificate pinned for the server in PEM format (string) or in DER format (binary); if set, the server is accepted if and only if its certificate is this certificate, without verifying the certificate chain and the host name; the pin takes precedence over `ssl_verify_cert`",
+          "message": "Il certificato X.509 fissato per il server in formato PEM (stringa) o in formato DER (binario); se impostato, il server viene accettato se e solo se il suo certificato è questo certificato, senza verificare la catena di certificati e il nome host; il fissaggio ha la precedenza su `ssl_verify_cert`"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.display_name": {
+          "source": "Pinned server certificate",
+          "message": "Certificato del server fissato"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.short_desc": {
+          "source": "The certificate pinned for the server",
+          "message": "Il certificato fissato per il server"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.desc": {
-          "source": "if `True` then the server's certificate will only be accepted if it's verified",
-          "message": "se `True` allora il certificato del server verrà accettato solo se verificato"
+          "source": "If `True`, the certificate chain and the host name of the server are verified; if `False`, the server is not verified; if not set, the process-wide TLS verification mode applies, which verifies the server by default",
+          "message": "Se `True`, vengono verificati la catena di certificati e il nome host del server; se `False`, il server non viene verificato; se non è impostato, si applica la modalità di verifica TLS dell'intero processo, che per impostazione predefinita verifica il server"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.display_name": {
           "source": "SSL verify certificate",

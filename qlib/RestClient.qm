@@ -182,7 +182,16 @@ printf("%Y\n", ans.body);
       \c AssumeRole) take only the trust options of the client and are always verified
     - a client that uses a caller's shared
       @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager", or a client object supplied by
-      the caller (ex: a \c restclient option), keeps its own TLS settings
+      the caller (ex: a \c restclient option), keeps its own TLS settings; a
+      @ref restclientiointro "RestClientIo" client with \c ssl_trust_store or \c ssl_pinned_cert refuses a shared
+      manager that does not use the same trust store or pin the same certificate
+    - the \c ssl_pinned_cert option pins the certificate of the server (an @ref Qore::SSLCertificate "SSLCertificate"
+      object or a certificate in PEM or DER format): the server is accepted if and only if its certificate is the
+      pinned one, whatever its issuer and host name, and the pin takes precedence over all other TLS options and the
+      process-wide mode (see @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient::constructor()"); a client
+      that a service client creates for another server, such as a token endpoint or another service of the provider,
+      takes its TLS options with @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()", without
+      the pin and the opt-outs that rely on it
 
     @par Example:
     @code{.py}
@@ -222,6 +231,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       the TLS verification policy of the cloud and AI service clients, which verify their TLS peers by default and
       follow the process-wide TLS verification mode when they do not set verification themselves (see
       @ref restclient_service_tls)
+    - the clients and connections take the \c ssl_pinned_cert option, which pins the certificate of the server, and
+      @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" gives the TLS options of a client to a
+      client for another server without the pin (see @ref restclient_service_tls;
+      <a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>)
     - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
       path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
     - added @ref RestClient::RestClient::setUrlPathMask() "RestClient::setUrlPathMask()": its owner can give a client
@@ -974,11 +987,12 @@ public const ServiceTlsTrustOptions = ("ssl_trust_store", "ssl_ca_file", "ssl_ca
 #! The options that select whether a cloud or AI service client verifies its TLS peer
 /** An explicit value of one of these options in the caller's own options is the caller's choice and is kept by
     @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" (unless it is called with
-    \a force = @ref True "True")
+    \a force = @ref True "True"); \c ssl_pinned_cert, the certificate pinned for the server, takes precedence over
+    the others and is kept also then (qore#8723)
 
     @since RestClient 2.7
 */
-public const ServiceTlsVerifyOptions = ("ssl_verify_cert", "ssl_verify_mode", "accept_all_certs");
+public const ServiceTlsVerifyOptions = ("ssl_verify_cert", "ssl_verify_mode", "accept_all_certs", "ssl_pinned_cert");
 
 #! All the TLS options of a cloud or AI service client that a caller can give
 /** @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions" and
@@ -1103,6 +1117,60 @@ public hash<auto> sub rest_service_tls_options(hash<auto> opts, *hash<auto> trus
     }
     # without an explicit setting, the client follows the process-wide TLS verification mode, which verifies the
     # server by default (qore#8721)
+    return rv;
+}
+
+#! Returns the TLS options that a client gives to a client that it creates for another URL
+/** A client that creates another client for a URL (ex: a token endpoint, or the endpoint of another service of the
+    same provider) gives it its TLS options (@ref RestClient::ServiceTlsOptions "ServiceTlsOptions") with this
+    function, as the certificate pinned with \c ssl_pinned_cert is that of the client's own server:
+    - for a URL of the client's origin (scheme, host and port), the client's TLS options are returned
+    - for a URL of another origin, which is another server, the client's trust options
+      (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions") are returned and:
+      - for a client without \c ssl_pinned_cert, its verification options too (\c ssl_verify_cert,
+        \c ssl_verify_mode and \c accept_all_certs), also an opt-out
+      - for a client with \c ssl_pinned_cert, neither the pin nor the verification opt-outs (\c ssl_verify_cert
+        @ref False "False", \c ssl_verify_mode \c SSL_VERIFY_NONE, \c accept_all_certs @ref True "True"), which rely on
+        the pin; only a setting that turns verification on is returned (a \c ssl_verify_mode other than
+        \c SSL_VERIFY_NONE, or else \c ssl_verify_cert @ref True "True"), and without one, the new client follows
+        the process-wide TLS verification mode (see set_global_tls_verify_mode())
+
+    @par Example:
+    @code{.py}
+hash<auto> opts = rest_tls_options_for_url({"ssl_pinned_cert": pem, "ssl_verify_cert": False,
+    "ssl_ca_file": "/etc/pki/ca.pem"}, "https://api.example.com", "https://auth.example.com/token");
+# opts == {"ssl_ca_file": "/etc/pki/ca.pem"}
+    @endcode
+
+    @param opts the options of the client
+    @param client_url the URL of the client
+    @param url the URL of the new client
+
+    @return the TLS options for the new client; other options are not returned
+
+    @since RestClient 2.7 (qore#8723)
+*/
+public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_url, string url) {
+    hash<auto> rv = {};
+    foreach string opt in (ServiceTlsTrustOptions) {
+        if (exists opts{opt}) {
+            rv{opt} = opts{opt};
+        }
+    }
+    if (!exists opts.ssl_pinned_cert || HttpRedirectFollower::isSameOrigin(client_url, url)) {
+        foreach string opt in (ServiceTlsVerifyOptions) {
+            if (exists opts{opt}) {
+                rv{opt} = opts{opt};
+            }
+        }
+        return rv;
+    }
+    # a pinned client's verification opt-outs rely on the pin, which is not given for another server
+    if (exists opts.ssl_verify_mode && opts.ssl_verify_mode.toInt() != SSL_VERIFY_NONE) {
+        rv.ssl_verify_mode = opts.ssl_verify_mode;
+    } else if (opts.ssl_verify_cert.toBool()) {
+        rv.ssl_verify_cert = True;
+    }
     return rv;
 }
 
@@ -1594,7 +1662,12 @@ class RestClientResponseOutputStream inherits Qore::OutputStream {
       an HTTPS \c CONNECT tunnel, so it never sees the secret
     - only the grant types given when the object was created can use it
     - the request is made with a client of its own: no logger, header, signer or other setting of the client that uses
-      the object takes part in it
+      the object takes part in it, also no certificate that the client or its connection manager pins with
+      \c ssl_pinned_cert, not even for a token endpoint of the client's origin: a pin replaces the verification of the
+      certificate chain and the host name, and the code that uses the object, which can be restricted, must not be
+      able to replace the verification that the trusted code that created the object chose; a token endpoint that
+      only a pin would accept (ex: with a self-signed certificate) is trusted by giving its certificate, or that of its
+      CA, with \c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path when the object is created (qore#8723)
     - the server's certificate is verified with an in-memory @ref Qore::SSLTrustStore "SSLTrustStore" made when the
       object was created: from the CA certificates given, or else from those that TLS connections trust by default at
       that time (@ref Qore::SSLTrustStore::getDefault() "SSLTrustStore::getDefault()"); the request reads no file, so
@@ -2369,7 +2442,9 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         - \c oauth2_sealed_credentials: a @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials" object
           that trusted code created: the client makes its token requests with it and never gives its secret out; it
           replaces \c oauth2_client_secret and \c oauth2_token_url, and cannot be replaced once set
-          (qoretechnologies/qore#7248)
+          (qoretechnologies/qore#7248); its token requests are verified with its own trust store, never with the
+          \c ssl_pinned_cert of the client or of its connection manager, also for a token endpoint of the client's
+          origin (see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials")
         - \c oauth2_grant_type: the OAuth2 grant type; ignored if the \c token option is set; possible values:
           - \c authorization_code: requires \c oauth2_client_id, \c oauth2_client_secret, \c oauth2_auth_url, as well
             as \c oauth2_token_url; note that this grant type cannot be handled automatically but rather must be

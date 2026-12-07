@@ -255,8 +255,8 @@ private:
                 // https://en.wikipedia.org/wiki/File_URI_scheme#Windows
                 if (sbuf.size() >= 3 &&
                     ((sbuf[0] == '/' || sbuf[0] == '\\')
-                        && (isalpha(static_cast<unsigned char>(sbuf[1])) && sbuf[2] == ':'
-                            && !isdigit(static_cast<unsigned char>(sbuf[3]))))
+                        && (qore_isalpha(sbuf[1]) && sbuf[2] == ':'
+                            && !qore_isdigit(sbuf[3])))
                     && sbuf.find('@') == std::string::npos) {
                     path = new QoreStringNode(sbuf.c_str() + 1);
                     return 0;
@@ -267,8 +267,8 @@ private:
         // if there is no scheme or the scheme is file://, see if the rest of the URL is a Windows UNC path
         if ((!protocol_lwr || *protocol_lwr == "file")
             && (sbuf.size() >= 2
-            && ((isalpha(static_cast<unsigned char>(sbuf[0])) && sbuf[1] == ':'
-                    && !isdigit(static_cast<unsigned char>(sbuf[2])))
+            && ((qore_isalpha(sbuf[0]) && sbuf[1] == ':'
+                    && !qore_isdigit(sbuf[2]))
                 || (sbuf[0] == '\\' && sbuf[1] == '\\')
                 || (sbuf[0] == '/' && sbuf[1] == '/'))
             && sbuf.find('@') == std::string::npos)) {
@@ -447,7 +447,7 @@ private:
             }
             std::string port_str;
             for (size_t i = port_start + 1; i < sbuf.size(); ++i) {
-                if (!isdigit(static_cast<unsigned char>(sbuf[i]))) {
+                if (!qore_isdigit(sbuf[i])) {
                     // the port text is not given: it can be the start of a password with a raw '#', '/' or '?',
                     // which ends the authority (qore#8827)
                     if (xsink) {
@@ -555,7 +555,7 @@ static size_t q_url_scheme_end(const std::string& str) {
     // "://" after the password of a URL without a scheme ("user:pw#://x@h") would otherwise leave the password before
     // the text that is masked (qore#8827)
     size_t start = str.find("://");
-    if (start == std::string::npos || !start || !isalpha(static_cast<unsigned char>(str[0]))
+    if (start == std::string::npos || !start || !qore_isalpha(str[0])
             || strspn(str.c_str(), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-.") != start) {
         return 0;
     }
@@ -588,15 +588,15 @@ static bool q_url_legacy_password_span(const std::string& url, size_t& pos, size
         base = protocol_separator + 3;
         std::string protocol = url.substr(0, protocol_separator);
         for (char& c : protocol) {
-            c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+            c = qore_tolower(c);
         }
         file_or_none = protocol == "file";
         // a Windows path in a file:// URL ("file:///c:/dir")
         if (file_or_none) {
             std::string rest = url.substr(base);
             if (rest.size() >= 3 && (rest[0] == '/' || rest[0] == '\\')
-                    && isalpha(static_cast<unsigned char>(rest[1])) && rest[2] == ':'
-                    && !isdigit(static_cast<unsigned char>(rest[3])) && rest.find('@') == std::string::npos) {
+                    && qore_isalpha(rest[1]) && rest[2] == ':'
+                    && !qore_isdigit(rest[3]) && rest.find('@') == std::string::npos) {
                 return false;
             }
         }
@@ -604,8 +604,8 @@ static bool q_url_legacy_password_span(const std::string& url, size_t& pos, size
     std::string sbuf = url.substr(base);
     // a Windows or UNC path without a scheme or in a file:// URL
     if (file_or_none && sbuf.size() >= 2
-            && ((isalpha(static_cast<unsigned char>(sbuf[0])) && sbuf[1] == ':'
-                    && !isdigit(static_cast<unsigned char>(sbuf[2])))
+            && ((qore_isalpha(sbuf[0]) && sbuf[1] == ':'
+                    && !qore_isdigit(sbuf[2]))
                 || (sbuf[0] == '\\' && sbuf[1] == '\\')
                 || (sbuf[0] == '/' && sbuf[1] == '/'))
             && sbuf.find('@') == std::string::npos) {
@@ -940,8 +940,8 @@ bool QoreUriReference::isValidAuthority(const std::string& authority) {
     for (; p < end; ++p) {
         const unsigned char c = static_cast<unsigned char>(*p);
         if (c == '%') {
-            if (end - p < 3 || !isxdigit(static_cast<unsigned char>(p[1]))
-                    || !isxdigit(static_cast<unsigned char>(p[2]))) {
+            if (end - p < 3 || !qore_isxdigit(p[1])
+                    || !qore_isxdigit(p[2])) {
                 return false;
             }
             p += 2;
@@ -957,12 +957,12 @@ bool QoreUriReference::isValidAuthority(const std::string& authority) {
 
 bool QoreUriReference::isValidScheme(const char* str, size_t len) {
     // RFC 3986 section 3.1: scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )
-    if (!len || !isalpha(static_cast<unsigned char>(str[0]))) {
+    if (!len || !qore_isalpha(str[0])) {
         return false;
     }
     for (size_t i = 1; i < len; ++i) {
         const unsigned char c = static_cast<unsigned char>(str[i]);
-        if (!isalnum(c) && c != '+' && c != '-' && c != '.') {
+        if (!qore_isalnum(c) && c != '+' && c != '-' && c != '.') {
             return false;
         }
     }
@@ -1313,8 +1313,8 @@ static int uri_check_strict(const char* what, const QoreString& value, Exception
                 "a URI reference cannot contain control or space characters", what, (int)c, (long long)i);
             return -1;
         }
-        if (c == '%' && (i + 2 >= len || !isxdigit(static_cast<unsigned char>(p[i + 1]))
-                || !isxdigit(static_cast<unsigned char>(p[i + 2])))) {
+        if (c == '%' && (i + 2 >= len || !qore_isxdigit(p[i + 1])
+                || !qore_isxdigit(p[i + 2]))) {
             xsink->raiseException("RESOLVE-URL-ERROR", "%s '%s' has a malformed percent-encoded octet at byte "
                 "offset %lld", what, q_mask_url_password(p).c_str(), (long long)i);
             return -1;

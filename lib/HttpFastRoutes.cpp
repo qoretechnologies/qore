@@ -91,13 +91,18 @@ bool is_token_char(unsigned char c) {
     return c && strchr("!#$%&'*+-.^_`|~", c);
 }
 
+static inline unsigned char ascii_tolower(unsigned char c) {
+    return (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c + ('a' - 'A')) : c;
+}
+
 bool iequals(std::string_view a, const char* b) {
     size_t len = strlen(b);
     if (a.size() != len) {
         return false;
     }
     for (size_t i = 0; i < len; ++i) {
-        if (tolower(static_cast<unsigned char>(a[i])) != tolower(static_cast<unsigned char>(b[i]))) {
+        if (ascii_tolower(static_cast<unsigned char>(a[i]))
+                != ascii_tolower(static_cast<unsigned char>(b[i]))) {
             return false;
         }
     }

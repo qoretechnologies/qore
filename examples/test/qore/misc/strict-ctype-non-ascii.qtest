@@ -1,0 +1,36 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class StrictCtypeNonAsciiTest
+
+#! Exercises non-inlined library ctype call sites with non-ASCII bytes (>= 0x80) so UB on plain
+#! signed char aborts under LD_PRELOAD strict_ctype.so on unfixed builds (qore#8767).
+#! Note: GCC inlines isdigit() on Linux/glibc without importing a libc symbol, so isdigit-only sites
+#! (e.g. DBI.cpp, sprintf, parse_hex_string) are enforced statically by test_no_plain_char_ctype.py.
+class StrictCtypeNonAsciiTest inherits QUnit::Test {
+    constructor() : Test("StrictCtypeNonAsciiTest", "1.0", \ARGV) {
+        addTestCase("date() with non-ASCII bytes (qore_date_private.cpp isalpha)", \testDateParsing());
+        addTestCase("scanner directive env var with non-ASCII bytes (scanner.lpp:449 isalnum)",
+            \testScannerEnvVarExpansion());
+        set_return_value(main());
+    }
+
+    testDateParsing() {
+        # lib/qore_date_private.cpp: qore_isalpha(*str) on non-ASCII bytes
+        assertThrows("INVALID-DATE", \date(), ("é",));
+        assertThrows("INVALID-DATE", \date(), ("2026-01-01+é",));
+        assertEq(2026-01-01Z, date("2026-01-01Z"));
+    }
+
+    testScannerEnvVarExpansion() {
+        # lib/scanner.lpp:449: qore_isalnum() while scanning $ENVVAR in %append-module-path
+        Program p(PO_NEW_STYLE);
+        p.parse("%modern\n%append-module-path $aé\nint sub f() { return 7; }\n", "non-ascii-scanner");
+        assertEq(7, p.callFunction("f"));
+    }
+}
