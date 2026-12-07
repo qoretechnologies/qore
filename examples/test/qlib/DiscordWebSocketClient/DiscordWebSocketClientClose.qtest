@@ -195,19 +195,17 @@ class DiscordWebSocketClientCloseTest inherits QUnit::Test {
         assertEq("op " + DiscordWebSocketClient::DOP_IDENTIFY, handler.server_log.get(HangGuard));
 
         host.closeAll();
+        # the run completes once the heartbeat thread's code ended; the thread logs its end only after its code
+        # returned, so its log has no order with the completion, which another thread makes (qore#8815)
         list<string> l = ();
-        while (True) {
-            *string e = host.log.get(HangGuard);
-            push l, e;
-            if (e == "completed 1") {
-                break;
-            }
+        while (!l.contains("completed 1") || !l.contains("thread ended")) {
+            push l, host.log.get(HangGuard);
         }
-        assertEq(1, (select l, $1 == "thread ended").size(),
-            sprintf("the heartbeat thread ended before the run completed: %y", l));
+        assertEq(1, (select l, $1 == "thread ended").size(), sprintf("the heartbeat thread ended: %y", l));
         assertEq(0, (select l, $1 == "thread started").size(), sprintf("no thread is started after the request: %y",
             l));
         assertEq(1, host.completed(1));
-        assertEq(0, host.log.size(), "nothing is logged after the completion");
+        assertEq(0, host.log.size(), "nothing is logged after the completion and the end of the thread");
+        assertNothing(c.getInfo().heartbeat_tid, "the client has no heartbeat thread");
     }
 }
