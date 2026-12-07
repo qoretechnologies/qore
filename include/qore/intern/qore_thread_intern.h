@@ -946,7 +946,7 @@ struct QoreCallerCode {
 
     //! no code, with \a dom unset: for the member of a call (CodeEvaluationHelper) that the capture of the code making
     //! it sets, both fields together, before it is read; a store of \a dom on every call is saved, and \a dom is never
-    //! read without a Program
+    //! read without a Program; such a value must not be copied before the capture sets it
     DLLLOCAL explicit QoreCallerCode(NoDomInit) : pgm(nullptr) {
     }
 };

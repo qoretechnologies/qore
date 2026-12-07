@@ -90,8 +90,8 @@ rest (class domain, builtins) is checked as before.
   untyped calls and references of its tagged code; the caller's closure run on a module thread stays refused; an
   untagged method using `thread_yield()` works for the restricted caller by every route).  Review fixes: the
   iterator helper of `foreach` (`AbstractIteratorHelper::getCheckVariant()`), the type-based lookups
-  (`checkVariantDomain()`) and `runtimeGetCallVariants()` pass the current Program, which is the calling code's
-  there (no switch).  Reflection's own domain check (`QoreReflectionCaller::allowsDomain()`) relieves the caller's
+  (`checkVariantDomain()`) and `runtimeGetCallVariants()` decide the calling code from the current Program, which is
+  the calling code's there (no switch; `runtime_caller_code_program()`, qore#8634).  Reflection's own domain check (`QoreReflectionCaller::allowsDomain()`) relieves the caller's
   options for the module's own code when the module call override is the module's Program
   (`qore_relieve_running_module_code_declared_domains()`, qore#8643), as `create_object()` and the by-name `new` paths
   do (`qore_class_private::runtimeCheckInstantiateClassByName()`); the caller's options themselves are not relieved,
@@ -180,10 +180,13 @@ rest (class domain, builtins) is checked as before.
   reaches the module's Program only with the marker, and the restrictions of that code are refused by #7202 in any
   case.  Tests: `ut_module_trust_relief_uses_decided_domains()` (`run_unit_tests()`; domains applied between the
   decision and the relief by the DEBUG hook `qore_dbg_after_caller_code_decision`, for both captures, a variant fixed
-  by the caller and a call of the function), `ut_module_trust_relieves_own_code_only()` (`run_unit_tests()`; the
+  by the caller, a call of the function, an iterator method (`AbstractIteratorHelper::getCheckVariant()`) and the
+  builtin code serving a member access (`qore_check_builtin_member_code_domain()`), each making exactly one decision
+  in the container), `ut_module_trust_relieves_own_code_only()` (`run_unit_tests()`; the
   states, as both captures take them, the options taken before a call enters another Program,
-  and the three checks that take the calling code's Program from the current Program, `runtimeGetCallVariants()`,
-  `checkVariantDomain()` and `qore_check_fixed_call_variant_domains()`, with `is_file()`), and in
+  and the four checks that take the calling code's Program from the current Program, `runtimeGetCallVariants()`,
+  `checkVariantDomain()`, `qore_check_fixed_call_variant_domains()` and `AbstractIteratorHelper::getCheckVariant()`,
+  with `is_file()`), and in
   `declared-domain-relief.qtest` the module code that uses the builtin code of the domain of a class that another
   module owns (a member read, an object created), for a restricted caller, sandboxed or not, with the source and AOT
   modules in every mode, and as a guard the code of a tenant's class that the host imports into the module's

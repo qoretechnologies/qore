@@ -83,6 +83,7 @@
 #include <memory>
 #include "qore/intern/QC_Counter.h"
 #include "qore/intern/QC_CancellationScope.h"
+#include "qore/intern/AbstractIteratorHelper.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QC_LazySharedValue.h"
 #include "qore/intern/QC_Datasource.h"
@@ -7021,9 +7022,16 @@ static void ut_module_trust_relieves_own_code_only(UnitTestCounters& c) {
 
 //! the Program whose module's domains the hook of ut_module_trust_relief_uses_decided_domains() applies, once
 static std::atomic<QoreProgram*> dbg_decided_domains_target{nullptr};
+//! the Program whose decisions the hook of ut_module_trust_relief_uses_decided_domains() counts
+static std::atomic<const QoreProgram*> dbg_decided_domains_counted{nullptr};
+//! the number of decisions made in dbg_decided_domains_counted while the hook is set
+static std::atomic<int> dbg_decided_domains_captures{0};
 
 //! applies the filesystem domain to the module of dbg_decided_domains_target once its decision has read the domains
 static void dbg_apply_domains_after_decision(const QoreProgram* pgm) {
+    if (pgm && pgm == dbg_decided_domains_counted.load(std::memory_order_acquire)) {
+        dbg_decided_domains_captures.fetch_add(1, std::memory_order_acq_rel);
+    }
     QoreProgram* target = dbg_decided_domains_target.load(std::memory_order_acquire);
     if (target && target == pgm && dbg_decided_domains_target.compare_exchange_strong(target, nullptr)) {
         qore_program_private::setModuleOwnDomains(*target, QDOM_FILESYSTEM, true);
@@ -7034,6 +7042,8 @@ static void dbg_apply_domains_after_decision(const QoreProgram* pgm) {
 class DbgDecidedDomainsHook {
 public:
     DLLLOCAL DbgDecidedDomainsHook(QoreProgram* target) {
+        dbg_decided_domains_captures.store(0, std::memory_order_release);
+        dbg_decided_domains_counted.store(target, std::memory_order_release);
         dbg_decided_domains_target.store(target, std::memory_order_release);
         qore_dbg_after_caller_code_decision.store(dbg_apply_domains_after_decision, std::memory_order_release);
     }
@@ -7041,11 +7051,18 @@ public:
     DLLLOCAL ~DbgDecidedDomainsHook() {
         qore_dbg_after_caller_code_decision.store(nullptr, std::memory_order_release);
         dbg_decided_domains_target.store(nullptr, std::memory_order_release);
+        dbg_decided_domains_counted.store(nullptr, std::memory_order_release);
     }
 
     //! true if the hook applied the domains
     DLLLOCAL bool applied() const {
         return !dbg_decided_domains_target.load(std::memory_order_acquire);
+    }
+
+    //! the number of decisions made in the target Program since the hook was set; one means that the domains were
+    //! applied after the decision of the check under test and not after an earlier one
+    DLLLOCAL int captures() const {
+        return dbg_decided_domains_captures.load(std::memory_order_acquire);
     }
 };
 
@@ -7056,7 +7073,11 @@ public:
 // (qore_dbg_after_caller_code_decision) applies them right after the decision has read them, for each of the
 // captures: the take of a call (runtime_take_call_caller_parse_options()), the read of an operation decided as a
 // call (runtime_get_call_caller_parse_options()) and the decision from the current Program
-// (runtime_caller_code_program(), here in qore_check_fixed_call_variant_domains()) (qore#8778)
+// (runtime_caller_code_program(), here in qore_check_fixed_call_variant_domains() and in
+// AbstractIteratorHelper::getCheckVariant()), and the checks that relieve with them: a call of the function
+// (CodeEvaluationHelper) and the builtin code serving a member access (qore_check_builtin_member_code_domain());
+// each check makes exactly one decision in the container, so the domains are applied after the decision of the
+// check under test (qore#8778)
 static void ut_module_trust_relief_uses_decided_domains(UnitTestCounters& c) {
     ExceptionSink xsink;
     const QoreParseOptions fs(PO_NO_FILESYSTEM);
@@ -7075,15 +7096,30 @@ static void ut_module_trust_relief_uses_decided_domains(UnitTestCounters& c) {
     }
     UT_ASSERT(c, is_file_v && (is_file_v->getFunctionality() & QDOM_FILESYSTEM), "decided domains: is_file(string) "
         "has the filesystem domain");
+    // FileLineIterator, a builtin class of the filesystem domain, and its next() method
+    const QoreClass* fli = nullptr;
+    {
+        ExceptionSink cxsink;
+        fli = host->findClass("Qore::FileLineIterator", &cxsink);
+        UT_ASSERT(c, fli && !cxsink, "decided domains: FileLineIterator is found");
+        cxsink.clear();
+    }
+    const QoreMethod* fli_next = fli ? fli->findLocalMethod("next") : nullptr;
+    UT_ASSERT(c, fli_next, "decided domains: FileLineIterator::next() is found");
+    UT_ASSERT(c, fli && (fli->getDomain() & QDOM_FILESYSTEM), "decided domains: FileLineIterator has the filesystem "
+        "domain");
     enum Capture {
         Take,
         Get,
         FixedVariant,
         Call,
+        Iterator,
+        Member,
     };
-    for (Capture capture : {Take, Get, FixedVariant, Call}) {
+    for (Capture capture : {Take, Get, FixedVariant, Call, Iterator, Member}) {
         const char* what = capture == Take ? "the take of a call" : (capture == Get ? "the read of an operation"
-            : (capture == FixedVariant ? "a variant fixed by the caller" : "a call of the function"));
+            : (capture == FixedVariant ? "a variant fixed by the caller" : (capture == Call ? "a call of the function"
+            : (capture == Iterator ? "an iterator method" : "builtin code serving a member access"))));
         // a Program container that a library module is loaded into, restricted from the filesystem, whose module's
         // domains are not applied yet
         QoreProgram* cont = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_IN_MODULE)
@@ -7131,10 +7167,37 @@ static void ut_module_trust_relief_uses_decided_domains(UnitTestCounters& c) {
                         ValueHolder rv(is_file->evalFunction(nullptr, *args, cont, rc_get_tls_ref(), &cxsink),
                             &cxsink);
                         const QoreValue err = cxsink ? cxsink.getExceptionErr() : QoreValue();
+                        const QoreValue desc = cxsink ? cxsink.getExceptionDesc() : QoreValue();
                         UT_ASSERT(c, err.getType() == NT_STRING
+                            && *err.get<const QoreStringNode>() == "INVALID-FUNCTION-ACCESS"
+                            && desc.getType() == NT_STRING
+                            && strstr(desc.get<const QoreStringNode>()->c_str(), "is_file"),
+                            (std::string("decided domains: the call is refused by the check of the variant of "
+                            "is_file(): ") + what).c_str());
+                        cxsink.clear();
+                    }
+                } else if (capture == Iterator) {
+                    // the variant of an iterator method that the iterator helper checks for the calling code
+                    if (fli_next) {
+                        ExceptionSink ixsink;
+                        const QoreExternalMethodVariant* v = AbstractIteratorHelper::getCheckVariant(&ixsink,
+                            "foreach", fli_next);
+                        const QoreValue err = ixsink ? ixsink.getExceptionErr() : QoreValue();
+                        UT_ASSERT(c, !v && err.getType() == NT_STRING
                             && *err.get<const QoreStringNode>() == "INVALID-FUNCTION-ACCESS",
                             (std::string("decided domains: the call is refused: ") + what).c_str());
-                        cxsink.clear();
+                        ixsink.clear();
+                    }
+                } else if (capture == Member) {
+                    // builtin code of the filesystem domain serving a member access of a class that no Program owns
+                    if (fli) {
+                        ExceptionSink mxsink;
+                        rc = qore_check_builtin_member_code_domain(QDOM_FILESYSTEM, *fli, "m", &mxsink);
+                        const QoreValue err = mxsink ? mxsink.getExceptionErr() : QoreValue();
+                        UT_ASSERT(c, rc && err.getType() == NT_STRING
+                            && *err.get<const QoreStringNode>() == "INVALID-FUNCTION-ACCESS",
+                            (std::string("decided domains: the access is refused: ") + what).c_str());
+                        mxsink.clear();
                     }
                 } else {
                     if (capture == Take) {
@@ -7150,6 +7213,8 @@ static void ut_module_trust_relief_uses_decided_domains(UnitTestCounters& c) {
                 }
                 UT_ASSERT(c, hook.applied(), (std::string("decided domains: the hook applied the domains after the "
                     "decision: ") + what).c_str());
+                UT_ASSERT(c, hook.captures() == 1, (std::string("decided domains: the check made one decision in the "
+                    "container, so the domains were applied after its own: ") + what).c_str());
                 UT_ASSERT(c, qore_program_private::getModuleTrustedDomains(*cont) & QDOM_FILESYSTEM,
                     (std::string("decided domains: the container has the domain once the hook ran: ")
                     + what).c_str());

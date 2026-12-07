@@ -5177,7 +5177,7 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
     checked against the restrictions of the caller (of the creator for a call through a call reference, which has no
     \a user_dom_code), as the domains declared on a user variant are.
 
-    Called only for a call that entered another Program (\a user_dom_code is not the current Program \a pgm) or
+    Called only for a call that entered another Program (the Program of \a user_dom_code is not \a pgm) or
     that is made through a call reference, and for a variant with functional domains (\a vflags).  A builtin function
     and a variant that module code may call without the restrictions it inherits from its caller
     (QCF_CALLER_RESTRICTION_RELIEF, which only static builtin methods have) are checked as before.
