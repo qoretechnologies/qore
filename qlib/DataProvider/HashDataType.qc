@@ -278,10 +278,10 @@ auto v = t.getDefaultValue();
                     remove default_value;
                 }
             };
-            if (SandboxManager::isSharedObject(self) || SandboxManager::isRegisteredObject(self)) {
+            if (SandboxManager::isSharedObject(self)) {
                 SandboxManager::updateSharedObject(self, record);
             } else {
-                record();
+                Priv::write_unshared_cache(self, record);
             }
         }
         return default_value;

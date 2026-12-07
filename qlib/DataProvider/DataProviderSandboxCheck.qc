@@ -176,15 +176,17 @@ public final class DataProviderSandboxCheck {
         return d;
     }
 
-    #! Stores what the check caches, in an update scope if the object is shared or registered (qore#7882)
+    #! Stores what the check caches, in an update scope if the object is shared
     /** A check that a process-wide registration accepted with the object that holds it caches its state for every
-        caller, also a restricted one; the cache holds only what the check computes from the catalog
+        caller, also a restricted one; the cache holds only what the check computes from the catalog.  A check that is
+        registered but not shared gets no update scope: code that a sandbox governs stores it with the checks of a
+        registered object (qore#8934)
     */
     private:internal cache(code c) {
-        if (SandboxManager::isSharedObject(self) || SandboxManager::isRegisteredObject(self)) {
+        if (SandboxManager::isSharedObject(self)) {
             SandboxManager::updateSharedObject(self, c);
         } else {
-            c();
+            Priv::write_unshared_cache(self, c);
         }
     }
 }

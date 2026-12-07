@@ -1,4 +1,4 @@
-# Update scopes of shared and registered objects (qore#8245)
+# Update scopes of shared objects (qore#8245)
 
 A shared object (`SandboxManager::shareObject()`, the mark that a publication sets with
 `SandboxManager::freezePublishedObjects()`) and a registered object (the mark of a process-wide registration) cannot
@@ -16,13 +16,17 @@ of `qore_update_shared_object()`, and `@ref sandbox_shared_objects` / `@ref sand
 
 `qore_object_private::checkOpenSharedUpdateScope()`, `runSharedUpdate()` and `runSharedUpdateNative()`
 (`lib/QoreObject.cpp`):
-- the object is shared or registered
+- the object is shared: a registered object that is not shared gets no scope (qore#8934), as the class code that
+  writes in a scope tests the shared mark only; code that a sandbox governs changes such an object with the checks
+  of a registered object (`qore_registered_caller_decision()`), which refuse it to store an object that no
+  registration accepted
+- the update may share objects (`qore_caller_may_share_objects()`) only in the scope of a shared object (qore#8934)
 - the code that opens the scope is not restricted, and no restricted code was entered since the innermost open scope
   of the thread opened (a scope is not opened by code that restricted code called in a scope)
 - a Qore update is a closure that a method of a class of the object created in the code of the calling Program, whose
   Program is not restricted; it runs in one scope only
 - a change of the object in the scope is exempt from the shared and registered rules only while no restricted code
-  (for a registered object: no code that a sandbox governs) has been entered since the scope opened, and only for the
+  (for the registered rule: no code that a sandbox governs) has been entered since the scope opened, and only for the
   code of the scope's Program; a thread that the scope starts does not inherit it
 
 ## The rule that the core does not enforce

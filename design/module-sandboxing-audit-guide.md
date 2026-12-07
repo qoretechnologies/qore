@@ -1138,12 +1138,16 @@ Further rules of the generic path:
   `qore/security/sandbox-registered-before-store.qtest` (`hostFromTenantTest`) checks that classification, so that a
   change that makes the barrier reachable fails a test and gets one of its own
 - an update scope exempts a change only if no code that any sandbox governs, also trusted (governed) code, was
-  entered since the scope opened (`qore_thread_sandboxed_entered_since(marker, true)`); a registered object can open
-  one as a shared object can.  Library code that fills a cache of its own object, or freezes it, for its caller (who
-  can be restricted) does so in an update scope when the object is shared or registered, as every host registration
-  marks its graph: `AbstractDataProviderType::freeze()`, `AbstractDataField::freeze()`, the caches of
-  `DataProviderSandboxCheck`, `HashDataType`, `OpenApi3`, `Swagger` and `RestSchemaValidator`; a cache write outside a
-  scope is refused to restricted code once a registration has marked the object
+  entered since the scope opened (`qore_thread_sandboxed_entered_since(marker, true)`).  Only a shared object opens a
+  scope (qore#8934): the class code that writes a cache in a scope tests the shared mark only (a caller's data goes to
+  the per-Program cache only for a shared object), so a scope for a registered object that is not shared (one that
+  restricted code created and host code registered) let restricted readers store their own objects in it and change
+  what every reader gets.  Library code that fills a cache of its own object, or freezes it, for its caller uses a
+  scope when the object is shared and writes directly otherwise: `AbstractDataProviderType::freeze()`,
+  `AbstractDataField::freeze()`, the caches of `DataProviderSandboxCheck`, `HashDataType`, `OpenApi3`, `Swagger` and
+  `RestSchemaValidator`; for a registered object that is not shared, code that a sandbox governs then makes the write
+  with the checks of a registered object (plain data passes, an object that no registration accepted is refused), so
+  a restricted read of such an object can fail with `SANDBOX-REGISTRATION-ERROR` (fails closed)
 - a path that follows a reference that a member of a registered object holds is refused to governed code, and leaves
   the registered write for host code
 

@@ -261,8 +261,9 @@ DLLEXPORT bool qore_object_is_registered(const QoreObject* obj);
     the change is refused only if that walk cannot finish.  Call it first, with no lock held that such a walk can wait
     for (it waits for the locks of the objects that it reads).
 
-    It fails closed: a change is refused if the governing sandbox cannot be resolved.  A change that the object's own
-    class code makes in an update scope for it (qore_update_shared_object()) is allowed, as for a shared object.
+    It fails closed: a change is refused if the governing sandbox cannot be resolved.  An update scope
+    (qore_update_shared_object()) is only for a shared object: a registered object that is not shared gets none, and
+    its changes by code that a sandbox governs are checked as above.
 
     @param obj the object that the method changes
     @param kind the kind of the change

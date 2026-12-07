@@ -3756,11 +3756,12 @@ static nothing SandboxManager::releaseProgramCacheValues(object owner) {
 
     @return the value that \a update returns
 
-    @note An object that a process-wide registration accepted (isRegisteredObject()) can be updated in a scope too, by
-    the code of its own class: a registered object is changed in it only if no code that a sandbox governs was entered
-    since the scope opened (see @ref sandbox_registered_objects)
+    @note An update scope is only for a shared object: an object that a process-wide registration accepted
+    (isRegisteredObject()) and that is not shared gets none, and code that a sandbox governs changes it only with the
+    checks of @ref sandbox_registered_objects "registered objects"; a class that caches state in a registered object
+    that is not shared writes it without a scope (see isSharedObject())
 
-    @throw SHARED-OBJECT-ERROR \a obj is neither shared nor registered; the calling code is sandboxed; \a update is not a closure that a
+    @throw SHARED-OBJECT-ERROR \a obj is not shared; the calling code is sandboxed; \a update is not a closure that a
     method of a class of \a obj created in the code of the calling %Program, or it has already run in an update
     scope
 

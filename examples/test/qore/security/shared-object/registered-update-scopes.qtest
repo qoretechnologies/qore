@@ -1,0 +1,218 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%new-style
+%require-types
+%strict-args
+%enable-all-warnings
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires OpenApi3
+%requires DataProvider
+%requires json
+%requires reflection
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+
+%exec-class RegisteredUpdateScopesTest
+
+#! Test for qore#8934: an update scope is only for a shared object
+/** An object that a process-wide registration accepted and that is not shared (restricted code created it and host
+    code registered it) gets no update scope, neither with SandboxManager::updateSharedObject() nor with
+    qore_update_shared_object(): the class code that writes its caches in a scope tests the shared mark only, so a
+    scope would let restricted readers store their own objects in it and change what every reader of the registered
+    object gets.  Code that a sandbox governs then changes such an object only with the checks of a registered
+    object, which refuse it to store an object that no registration accepted: a typed read of a schema document that
+    restricted code built and host code registered fails closed (its methods run as the code of the restricted
+    Program, which cannot cache its schema objects in it).  The same document created by host code (shared and
+    registered) keeps its behaviour.
+*/
+class RegisteredUpdateScopesTest inherits QUnit::Test {
+    public {
+        #! the tenant's code: builds a document, gives it its own schema object, and changes a type that it gets
+        const TenantCode = "
+%new-style
+%require-types
+%strict-args
+%requires OpenApi3
+%requires DataProvider
+%requires json
+%requires cppapiuser
+
+our list<auto> keep = ();
+
+object sub make_doc() {
+    return OpenApi3Loader::fromString(make_json({
+        \"openapi\": \"3.0.0\",
+        \"info\": {\"title\": \"x\", \"version\": \"1\"},
+        \"paths\": {},
+        \"components\": {\"schemas\": {\"Thing\": {\"type\": \"object\",
+            \"properties\": {\"name\": {\"type\": \"string\"}}}}},
+    }), True);
+}
+
+object sub make_unowned_probe() {
+    return Qore::CppApiTest::SharedObjectProbe::createUnowned(False);
+}
+
+# the tenant gives the document a schema object of its own as the items of an array type
+string sub plant(object doc) {
+    object own = make_doc();
+    object items = own.components.schemas.Thing;
+    keep += (own, items);
+    try {
+        object t = doc.getType(\"/tenant\", \"array\", NOTHING, items, True, True);
+        keep += t;
+        return sprintf(\"cached: registered %y\", SandboxManager::isRegisteredObject(t));
+    } catch (hash<ExceptionInfo> ex) {
+        return \"refused: \" + ex.err;
+    }
+}
+
+# the tenant changes the type of a reference that the document builds for it
+string sub change_ref_type(object doc) {
+    try {
+        object t = doc.getTypeForReference(\"Thing\");
+        keep += t;
+        t.addField(new QoreDataField(\"tenant\", \"x\", AbstractDataProviderType::get(\"string\")));
+        return \"changed\";
+    } catch (hash<ExceptionInfo> ex) {
+        return \"refused: \" + ex.err;
+    }
+}
+";
+    }
+
+    private {
+        int seq;
+    }
+
+    constructor() : QUnit::Test("registered update scopes", "1.0", \ARGV) {
+        addTestCase("a registered schema document that is not shared refuses the tenant's objects",
+            \registeredDocumentTest());
+        addTestCase("a registered schema document that is not shared gets no update scope",
+            \registeredDocumentScopeTest());
+        addTestCase("a registered object that is not shared gets no C++ update scope", \registeredCppScopeTest());
+        addTestCase("a shared and registered schema document keeps its behaviour (control)", \sharedDocumentTest());
+        addTestCase("an unregistered schema document built by the tenant reads normally (control)",
+            \unregisteredDocumentTest());
+        addTestCase("a shared object gets an update scope (control)", \sharedScopeTest());
+        set_return_value(main());
+    }
+
+    private Program tenant() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse(TenantCode, "tenant");
+        return p;
+    }
+
+    private string registry() {
+        return sprintf("qore-8934-%d-%d", getpid(), ++seq);
+    }
+
+    #! a document that the tenant built and that the host registered: registered, not shared
+    private object registeredDoc(Program p) {
+        object doc = p.callFunction("make_doc");
+        assertFalse(SandboxManager::isSharedObject(doc));
+        SandboxManager::checkProcessWideRegistrationOf(registry(), doc);
+        assertTrue(SandboxManager::isRegisteredObject(doc));
+        assertFalse(SandboxManager::isSharedObject(doc));
+        return doc;
+    }
+
+    private list<string> typemapKeys(object doc) {
+        auto tm = cast<Reflection::NormalMember>(Reflection::Class::forName("OpenApi3::OpenApi3Schema")
+            .getMember("typemap")).getValue(doc);
+        return keys tm ?? ();
+    }
+
+    registeredDocumentTest() {
+        Program p = tenant();
+        object doc = registeredDoc(p);
+        # the tenant cannot store a type built from its own schema object in the registered document
+        assertEq("refused: SANDBOX-REGISTRATION-ERROR", p.callFunction("plant", doc));
+        foreach string k in (typemapKeys(doc)) {
+            assertFalse(k =~ /^\/tenant/, k);
+        }
+        # another tenant cannot change what the registered document builds for every reader
+        Program p2 = tenant();
+        assertRegex("^refused: ", p2.callFunction("change_ref_type", doc));
+        # the document's methods run as the code of its Program (the tenant's), so a type build that would cache the
+        # tenant's schema objects in it is refused also when the host reads it (fails closed), and nothing that a
+        # tenant added is there to be read
+        # the refusal names the cause and the remedy
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "registered by a process-wide registration but not shared.*"
+            "create or share the object with host code", sub () { doc.getTypeForReference("Thing"); });
+        foreach string k in (typemapKeys(doc)) {
+            assertFalse(k =~ /^\/tenant/, k);
+        }
+    }
+
+    registeredDocumentScopeTest() {
+        Program p = tenant();
+        object doc = registeredDoc(p);
+        # refused because the object is not shared, before the closure is checked
+        assertThrows("SHARED-OBJECT-ERROR", "is not shared", sub () {
+            SandboxManager::updateSharedObject(doc, sub () {});
+        });
+    }
+
+    registeredCppScopeTest() {
+        Program p = tenant();
+        object probe = p.callFunction("make_unowned_probe");
+        assertFalse(SandboxManager::isSharedObject(probe));
+        SandboxManager::checkProcessWideRegistrationOf(registry(), probe);
+        assertTrue(SandboxManager::isRegisteredObject(probe));
+        assertThrows("SHARED-OBJECT-ERROR", "is not shared", sub () {
+            Qore::CppApiTest::SharedObjectProbe::updateObject(probe);
+        });
+        # the same for a registered document
+        object doc = registeredDoc(p);
+        assertThrows("SHARED-OBJECT-ERROR", "is not shared", sub () {
+            Qore::CppApiTest::SharedObjectProbe::updateObject(doc);
+        });
+    }
+
+    sharedDocumentTest() {
+        Program hp(PO_NEW_STYLE);
+        hp.parse(TenantCode, "host");
+        object doc = hp.callFunction("make_doc");
+        assertTrue(SandboxManager::isSharedObject(doc));
+        SandboxManager::checkProcessWideRegistrationOf(registry(), doc);
+        assertTrue(SandboxManager::isRegisteredObject(doc));
+        Program p = tenant();
+        # the tenant's items go to its own cache, not to the shared document
+        assertEq("cached: registered False", p.callFunction("plant", doc));
+        foreach string k in (typemapKeys(doc)) {
+            assertFalse(k =~ /^\/tenant/, k);
+        }
+        Program p2 = tenant();
+        assertEq("refused: SANDBOX-REGISTRATION-ERROR", p2.callFunction("change_ref_type", doc));
+        assertEq(("name",), keys doc.getTypeForReference("Thing").getFields());
+    }
+
+    unregisteredDocumentTest() {
+        Program p = tenant();
+        object doc = p.callFunction("make_doc");
+        assertFalse(SandboxManager::isSharedObject(doc));
+        assertFalse(SandboxManager::isRegisteredObject(doc));
+        # the same document, not registered, caches its types as before, for the tenant and for the host
+        assertRegex("^cached: ", p.callFunction("plant", doc));
+        assertEq(("name",), keys doc.getTypeForReference("Thing").getFields());
+    }
+
+    sharedScopeTest() {
+        object probe = Qore::CppApiTest::SharedObjectProbe::createUnowned(True);
+        assertTrue(SandboxManager::isSharedObject(probe));
+        hash<auto> h = Qore::CppApiTest::SharedObjectProbe::updateObject(probe);
+        assertTrue(h.can_share);
+    }
+}

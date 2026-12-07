@@ -165,6 +165,15 @@ object itself, never from data that a caller gives; every scope of the library a
 with the class of what it writes and checked by `examples/test/runner/test_shared_update_scopes.py` (see
 `design/shared-update-scopes.md`).
 
+Only a shared object gets an update scope (qore#8934).  An object that restricted code created and host code
+registered is registered but not shared: its class code writes its caches without a scope, so code that a sandbox
+governs, including the object's own methods when its Program is the restricted one, writes them with the checks of a
+registered object, and a cache that would hold an object that no registration accepted is refused (fails closed).
+The schema modules (`update_shared_cache()` in OpenApi3, Swagger and RestSchemaValidator) and DataProvider
+(`Priv::write_unshared_cache()`) report that refusal as `SANDBOX-REGISTRATION-ERROR` naming the cause and the remedy:
+create or share the object with host code, publish it with `freezePublishedObjects()`, or use it without registering
+it.
+
 ## Test hooks (DEBUG builds, `lib/ql_debug.cpp`)
 
 - `dbg_publication_busy_next(int n)`: the n-th try-lock of the next publication of the thread reports busy (counted in

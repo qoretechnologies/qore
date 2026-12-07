@@ -356,16 +356,32 @@ public namespace OpenApi3 {
     @ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()").  Each caller computes the
     new state of the cache from the object itself, never from data that its caller gives.
 
+    An object that a process-wide registration accepted and that is not shared gets no update scope: code that a
+    sandbox governs changes it with the checks of a registered object, which refuse it to store an object that no
+    registration accepted (qore#8934)
+
     @param obj the object whose cache is updated
     @param update a closure created by a method of a class of \a obj in this module
 
     @return the value that \a update returns
 */
 auto sub update_shared_cache(object obj, code update) {
-    if (SandboxManager::isSharedObject(obj) || SandboxManager::isRegisteredObject(obj)) {
+    if (SandboxManager::isSharedObject(obj)) {
         return SandboxManager::updateSharedObject(obj, update);
     }
-    return update();
+    if (!SandboxManager::isRegisteredObject(obj)) {
+        return update();
+    }
+    # a registered object that is not shared: the write is checked as a change of a registered object, which is
+    # refused to code that a sandbox governs if it stores an object that no registration accepted (qore#8934)
+    try {
+        return update();
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err == "SANDBOX-REGISTRATION-ERROR" && ex.desc !~ /^an object of class '[^']*' cannot store a cache/) {
+            throw ex.err, sprintf("an object of class '%s' cannot store a cache that it builds for this caller: it is registered by a process-wide registration but not shared, as code that a sandbox restricts created it, so its class code gets no update scope and the cache is stored with the checks of a registered object (qore#8934); create or share the object with host code (or publish it with SandboxManager::freezePublishedObjects()), or use it without registering it: %s", obj.className(), ex.desc), ex.arg;
+        }
+        rethrow;
+    }
 }
 
 #! Schema objects whose composition type the current thread is building
