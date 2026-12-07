@@ -40,6 +40,21 @@
 #include <algorithm>
 #include <cassert>
 #include <cctype>
+
+// Safe ctype wrappers taking unsigned char (qore#8767; qpp is a standalone build tool)
+static inline bool qore_isalnum(unsigned char c) { return std::isalnum(c) != 0; }
+static inline bool qore_isalpha(unsigned char c) { return std::isalpha(c) != 0; }
+static inline bool qore_iscntrl(unsigned char c) { return std::iscntrl(c) != 0; }
+static inline bool qore_isdigit(unsigned char c) { return std::isdigit(c) != 0; }
+static inline bool qore_isgraph(unsigned char c) { return std::isgraph(c) != 0; }
+static inline bool qore_islower(unsigned char c) { return std::islower(c) != 0; }
+static inline bool qore_isprint(unsigned char c) { return std::isprint(c) != 0; }
+static inline bool qore_ispunct(unsigned char c) { return std::ispunct(c) != 0; }
+static inline bool qore_isspace(unsigned char c) { return std::isspace(c) != 0; }
+static inline bool qore_isupper(unsigned char c) { return std::isupper(c) != 0; }
+static inline bool qore_isxdigit(unsigned char c) { return std::isxdigit(c) != 0; }
+static inline char qore_tolower(unsigned char c) { return static_cast<char>(std::tolower(c)); }
+static inline char qore_toupper(unsigned char c) { return static_cast<char>(std::toupper(c)); }
 #include <cerrno>
 #include <cstdarg>
 #include <cstdio>
@@ -324,7 +339,7 @@ static void emit_stub_default_body(FILE* fp, const std::string& return_type) {
 }
 
 static bool idchar(const char c) {
-    return isalnum(c) || c == '_';
+    return qore_isalnum(c) || c == '_';
 }
 
 // Heuristic for detecting a file-scope signature line that is
@@ -382,7 +397,7 @@ static bool is_orphan_abstract_line(const std::string& line) {
 }
 
 static bool idnschar(const char c) {
-    return isalnum(c) || c == '_' || c == ':';
+    return qore_isalnum(c) || c == '_' || c == ':';
 }
 
 static std::string json_escape_string(const std::string& s) {
@@ -608,9 +623,9 @@ static void log(LogLevel ll, const char* fmt, ...) {
     fflush(stdout);
 }
 
-void toupper(std::string& str) {
+void qore_toupper(std::string& str) {
     for (unsigned i = 0; i < str.size(); ++i)
-        str[i] = toupper(str[i]);
+        str[i] = qore_toupper(str[i]);
 }
 
 static bool whitespace(int c) {
@@ -724,9 +739,9 @@ class PreprocessorState {
         }
 
         // Handle integer literal
-        if (isdigit(expr[pos])) {
+        if (qore_isdigit(expr[pos])) {
             size_t num_start = pos;
-            while (pos < expr.size() && isdigit(expr[pos])) ++pos;
+            while (pos < expr.size() && qore_isdigit(expr[pos])) ++pos;
             std::string num_str = expr.substr(num_start, pos - num_start);
             return std::stoi(num_str) != 0;
         }
@@ -975,7 +990,7 @@ public:
 
         std::string directive;
         pos = 0;
-        while (pos < trimmed.size() && isalpha(trimmed[pos])) {
+        while (pos < trimmed.size() && qore_isalpha(trimmed[pos])) {
             directive += trimmed[pos++];
         }
 
@@ -1063,7 +1078,7 @@ static std::string qpp_strip_comments_and_literals(const std::string& line);
 //! returns true if the line starts with an identifier, or with an or-nothing type ('*' and an identifier)
 static bool qpp_line_starts_with_identifier(const std::string& line) {
     size_t i = (!line.empty() && line[0] == '*') ? 1 : 0;
-    return i < line.size() && (isalpha(static_cast<unsigned char>(line[i])) || line[i] == '_');
+    return i < line.size() && (qore_isalpha(line[i]) || line[i] == '_');
 }
 
 //! returns true if the line has a ';' outside square brackets: a statement, as a declaration has a ';' only in its
@@ -1090,7 +1105,7 @@ static bool qpp_line_starts_with_statement_keyword(const std::string& line) {
         "new", "throw", "sizeof", "goto", "using", "typedef", "template", "namespace", "class", "struct", "enum",
         "union", "extern", "friend", "operator"};
     size_t e = 0;
-    while (e < line.size() && (isalnum(static_cast<unsigned char>(line[e])) || line[e] == '_')) {
+    while (e < line.size() && (qore_isalnum(line[e]) || line[e] == '_')) {
         ++e;
     }
     for (const char* k : keywords) {
@@ -1108,7 +1123,7 @@ static bool qpp_line_starts_with_statement_keyword(const std::string& line) {
 //! returns the start of the identifier that ends at \a end in \a line (\a end if there is none)
 static size_t qpp_identifier_start(const std::string& line, size_t end) {
     size_t start = end;
-    while (start > 0 && (isalnum(static_cast<unsigned char>(line[start - 1])) || line[start - 1] == '_')) {
+    while (start > 0 && (qore_isalnum(line[start - 1]) || line[start - 1] == '_')) {
         --start;
     }
     return start;
@@ -1142,7 +1157,7 @@ static bool qpp_line_is_qore_declaration(const std::string& orig_line) {
     }
     // the name before '('
     size_t end = paren;
-    while (end > 0 && isspace(static_cast<unsigned char>(line[end - 1]))) {
+    while (end > 0 && qore_isspace(line[end - 1])) {
         --end;
     }
     size_t start = qpp_identifier_start(line, end);
@@ -1154,7 +1169,7 @@ static bool qpp_line_is_qore_declaration(const std::string& orig_line) {
         return true;
     }
     // or the return type is before it
-    return isspace(static_cast<unsigned char>(line[start - 1])) || line[start - 1] == '*'
+    return qore_isspace(line[start - 1]) || line[start - 1] == '*'
         || line[start - 1] == '>';
 }
 
@@ -1179,7 +1194,7 @@ static std::string qpp_line_method_class(const std::string& orig_line) {
     }
     // the method name before '('
     size_t end = paren;
-    while (end > 0 && isspace(static_cast<unsigned char>(line[end - 1]))) {
+    while (end > 0 && qore_isspace(line[end - 1])) {
         --end;
     }
     size_t name_start = qpp_identifier_start(line, end);
@@ -1202,7 +1217,7 @@ static std::string qpp_line_method_class(const std::string& orig_line) {
         }
     }
     // the class name starts the line or follows the return type
-    if (start > 0 && !isspace(static_cast<unsigned char>(line[start - 1])) && line[start - 1] != '*'
+    if (start > 0 && !qore_isspace(line[start - 1]) && line[start - 1] != '*'
             && line[start - 1] != '&' && line[start - 1] != '>') {
         return std::string();
     }
@@ -1212,11 +1227,11 @@ static std::string qpp_line_method_class(const std::string& orig_line) {
 //! returns true if the "'" at \a i is a digit separator ("1'000"): the word before it is a number
 static bool qpp_is_digit_separator(const std::string& line, size_t i) {
     size_t start = i;
-    while (start > 0 && (isalnum(static_cast<unsigned char>(line[start - 1])) || line[start - 1] == '_'
+    while (start > 0 && (qore_isalnum(line[start - 1]) || line[start - 1] == '_'
             || line[start - 1] == '\'')) {
         --start;
     }
-    return start < i && isdigit(static_cast<unsigned char>(line[start]));
+    return start < i && qore_isdigit(line[start]);
 }
 
 //! returns true if the '"' at \a i starts a raw string literal (R"delim(...)delim", also with the prefixes u8, u, U
@@ -1232,7 +1247,7 @@ static bool qpp_raw_string_start(const std::string& line, size_t i, std::string&
         --k;
     }
     // the prefix is not the end of an identifier ("FOOR"")
-    if (k && (isalnum(static_cast<unsigned char>(line[k - 1])) || line[k - 1] == '_')) {
+    if (k && (qore_isalnum(line[k - 1]) || line[k - 1] == '_')) {
         return false;
     }
     // the delimiter: at most 16 characters, none of them a space, a parenthesis, a backslash or a quote
@@ -1244,7 +1259,7 @@ static bool qpp_raw_string_start(const std::string& line, size_t i, std::string&
             body = j + 1;
             return true;
         }
-        if (isspace(static_cast<unsigned char>(c)) || c == ')' || c == '\\' || c == '"') {
+        if (qore_isspace(c) || c == ')' || c == '\\' || c == '"') {
             break;
         }
     }
@@ -1308,7 +1323,7 @@ static std::string qpp_strip_comments_and_literals(const std::string& line) {
 
 //! returns true if the character can be part of an identifier
 static bool qpp_idchar(char c) {
-    return isalnum(static_cast<unsigned char>(c)) || c == '_';
+    return qore_isalnum(c) || c == '_';
 }
 
 //! returns true if the text in brackets is a qpp attribute list: items separated by ';' that are "name=value" or the
@@ -1326,7 +1341,7 @@ static bool qpp_is_attribute_list(const std::string& text) {
                 std::string name(item, 0, eq);
                 trim(name);
                 // "name=value": a name that is an identifier (not "a == b" or "i <= n")
-                if (name.empty() || !(isalpha(static_cast<unsigned char>(name[0])) || name[0] == '_')
+                if (name.empty() || !(qore_isalpha(name[0]) || name[0] == '_')
                         || (eq + 1 < item.size() && item[eq + 1] == '=')) {
                     return false;
                 }
@@ -1366,7 +1381,7 @@ static bool qpp_line_has_qpp_only_syntax(const std::string& orig_line) {
     }
     // the name before '('
     size_t name_end = paren;
-    while (name_end > 0 && isspace(static_cast<unsigned char>(line[name_end - 1]))) {
+    while (name_end > 0 && qore_isspace(line[name_end - 1])) {
         --name_end;
     }
     size_t name_start = name_end;
@@ -1380,7 +1395,7 @@ static bool qpp_line_has_qpp_only_syntax(const std::string& orig_line) {
     if (line[0] == '*' || !line.compare(0, 8, "nothing ") || !line.compare(0, 8, "nothing\t")) {
         size_t i = line[0] == '*' ? 1 : 7;
         if (line[0] == '*') {
-            if (i >= line.size() || !(isalpha(static_cast<unsigned char>(line[i])) || line[i] == '_')) {
+            if (i >= line.size() || !(qore_isalpha(line[i]) || line[i] == '_')) {
                 return false;
             }
             while (i < line.size() && (qpp_idchar(line[i]) || line[i] == ':')) {
@@ -1400,7 +1415,7 @@ static bool qpp_line_has_qpp_only_syntax(const std::string& orig_line) {
             }
         }
         // whitespace, then the name (possibly with its class) and '('
-        if (i < name_start && i < line.size() && isspace(static_cast<unsigned char>(line[i]))) {
+        if (i < name_start && i < line.size() && qore_isspace(line[i])) {
             size_t j = line.find_first_not_of(" \t", i);
             if (j != std::string::npos && j <= name_start
                     && line.find_first_of("(),;=", j) == paren) {
@@ -1412,7 +1427,7 @@ static bool qpp_line_has_qpp_only_syntax(const std::string& orig_line) {
     if (name_start >= 2 && !line.compare(name_start - 2, 2, "::") && name_start >= 3
             && line[name_start - 3] == '>') {
         size_t lt = line.rfind('<', name_start - 3);
-        if (lt != std::string::npos && (!lt || isspace(static_cast<unsigned char>(line[lt - 1]))
+        if (lt != std::string::npos && (!lt || qore_isspace(line[lt - 1])
                 || line[lt - 1] == '*' || line[lt - 1] == '&')) {
             bool word = lt + 1 < name_start - 3;
             for (size_t k = lt + 1; k < name_start - 3; ++k) {
@@ -1476,7 +1491,7 @@ static bool qpp_line_has_qpp_only_syntax(const std::string& orig_line) {
                 }
             }
             size_t k = line.find_first_not_of(" \t", j);
-            if (k != j && k != std::string::npos && (isalpha(static_cast<unsigned char>(line[k])) || line[k] == '_')) {
+            if (k != j && k != std::string::npos && (qore_isalpha(line[k]) || line[k] == '_')) {
                 return true;
             }
         }
@@ -1499,11 +1514,11 @@ static bool qpp_line_is_class_constant(const std::string& orig_line) {
     if (sep == std::string::npos || !sep || lhs.find_first_of(" \t") != std::string::npos) {
         return false;
     }
-    if (!isalpha(static_cast<unsigned char>(lhs[0])) && lhs[0] != '_') {
+    if (!qore_isalpha(lhs[0]) && lhs[0] != '_') {
         return false;
     }
     for (size_t i = 1; i < sep; ++i) {
-        if (!isalnum(static_cast<unsigned char>(lhs[i])) && lhs[i] != '_') {
+        if (!qore_isalnum(lhs[i]) && lhs[i] != '_') {
             return false;
         }
     }
@@ -1525,10 +1540,10 @@ static bool qpp_line_is_qore_constant(const std::string& line) {
         return false;
     }
     size_t i = line.find_first_not_of(" \t", 6);
-    if (i == std::string::npos || !(isalpha(static_cast<unsigned char>(line[i])) || line[i] == '_')) {
+    if (i == std::string::npos || !(qore_isalpha(line[i]) || line[i] == '_')) {
         return false;
     }
-    while (i < line.size() && (isalnum(static_cast<unsigned char>(line[i])) || line[i] == '_')) {
+    while (i < line.size() && (qore_isalnum(line[i]) || line[i] == '_')) {
         ++i;
     }
     i = line.find_first_not_of(" \t", i);
@@ -1644,11 +1659,11 @@ public:
             }
             return;
         }
-        if (!d.compare(0, 2, "if") && d.size() > 2 && (isspace(static_cast<unsigned char>(d[2])) || d[2] == '(')) {
+        if (!d.compare(0, 2, "if") && d.size() > 2 && (qore_isspace(d[2]) || d[2] == '(')) {
             // "#if 0" and "#if false", also in parentheses ("#if(0)")
             std::string cond;
             for (char c : d.substr(2)) {
-                if (!isspace(static_cast<unsigned char>(c)) && c != '(' && c != ')') {
+                if (!qore_isspace(c) && c != '(' && c != ')') {
                     cond += c;
                 }
             }
@@ -3044,7 +3059,7 @@ static int get_qore_type(const std::string& qt, std::string& cppt) {
             if (prc > 0) {
                 std::string class_name;
                 get_type_name(class_name, pbase);
-                toupper(class_name);
+                qore_toupper(class_name);
 
                 std::string type_vec;
                 if (make_type_vec_expr(pargs, type_vec)) {
@@ -3061,7 +3076,7 @@ static int get_qore_type(const std::string& qt, std::string& cppt) {
                     error("invalid type '%s'\n", qt.c_str());
                     return -1;
                 }
-                toupper(qc);
+                qore_toupper(qc);
                 qc = "QC_" + qc;
                 qc += on ? "->getOrNothingTypeInfo()" : "->getTypeInfo()";
             }
@@ -3311,9 +3326,9 @@ static int get_val_type(const std::string& str) {
             if (ptrrd)
                 ptrrd = false;
 
-            if (isdigit(c))
+            if (qore_isdigit(c))
                 pint = true;
-            else if (isupper(c) || c == '_' || (i != start && islower(c)))
+            else if (qore_isupper(c) || c == '_' || (i != start && qore_islower(c)))
                 pucus = true;
             else if (c == '.')
                 pdec = true;
@@ -3596,7 +3611,7 @@ static int get_qore_value(const std::string& qv, std::string& v, const char* cna
 int dom_get(strlist_t& dom, const std::string& str) {
     get_string_list(dom, str);
     for (strlist_t::iterator di = dom.begin(), e = dom.end(); di != e; ++di) {
-        toupper(*di);
+        qore_toupper(*di);
         if (dmap.find(*di) == dmap.end() && dnmap.find(*di) == dnmap.end()) {
             error("unknown domain code: '%s'; domains must be listed separated by commas and without the QDOM_ prefix\n", (*di).c_str());
             return -1;
@@ -3621,7 +3636,7 @@ static void dom_output_cpp(FILE* fp, const strlist_t& dom) {
 int flags_get(strlist_t& flags, const std::string& str) {
     get_string_list(flags, str);
     for (strlist_t::iterator fi = flags.begin(), e = flags.end(); fi != e; ++fi) {
-        toupper(*fi);
+        qore_toupper(*fi);
         if (fset.find(*fi) == fset.end()) {
             error("unknown code flag: '%s'; code flags must be listed separated by commas and without the QCF_ prefix\n", (*fi).c_str());
             return -1;
@@ -4283,7 +4298,7 @@ public:
         if (!qv.empty() && get_val_type(qv) == T_INT) {
             bool any_digit = false;
             for (char c : qv) {
-                if (isdigit(static_cast<unsigned char>(c))) {
+                if (qore_isdigit(c)) {
                     any_digit = true;
                     break;
                 }
@@ -4413,7 +4428,7 @@ protected:
                 //HARD_QORE_OBJ_DATA(cert, QoreSSLCertificate, args, 0, CID_SSLCERTIFICATE, "Socket::setCertificate()", "SSLCertificate", xsink);
                 std::string cid;
                 get_type_name(cid, p.type);
-                toupper(cid);
+                qore_toupper(cid);
 
                 if (p.type[0] == '!') {
                     fprintf(fp,
@@ -5647,7 +5662,7 @@ public:
             {
                 std::string trimmed = line;
                 trim(trimmed);
-                if (!line.empty() && !isspace(static_cast<unsigned char>(line[0]))
+                if (!line.empty() && !qore_isspace(line[0])
                         && (qpp_line_is_qore_constant(trimmed) || (qpp_line_is_qore_declaration(trimmed)
                             && qpp_line_has_qpp_only_syntax(trimmed)))) {
                     error("%s:%d: '%s': a constant or a function in a group must have a leading doc comment "
@@ -6215,7 +6230,7 @@ public:
                             name.c_str(), tp.c_str());
                         valid = false;
                     }
-                    if (tp.empty() || (!isalpha(tp[0]) && tp[0] != '_')) {
+                    if (tp.empty() || (!qore_isalpha(tp[0]) && tp[0] != '_')) {
                         error("%s:%d: hashdecl '%s' has invalid type parameter name '%s'\n", fileName, lineNumber,
                             name.c_str(), tp.c_str());
                         valid = false;
@@ -7984,7 +7999,7 @@ public:
                         error("class '%s' has duplicate type parameter '%s'\n", name.c_str(), p.c_str());
                         valid = false;
                     }
-                    if (p.empty() || (!isalpha(p[0]) && p[0] != '_')) {
+                    if (p.empty() || (!qore_isalpha(p[0]) && p[0] != '_')) {
                         error("class '%s' has invalid type parameter name '%s'\n", name.c_str(), p.c_str());
                         valid = false;
                         continue;
@@ -8467,7 +8482,7 @@ public:
 
         std::string UC;
         for (unsigned i = 0; i < name.size(); ++i)
-            UC += toupper(name[i]);
+            UC += qore_toupper(name[i]);
 
         TypeParamContext type_param_context(type_params, UC);
 
@@ -8481,7 +8496,7 @@ public:
             lname.erase(nl - 1);
             char c = lname[1];
             lname.erase(0, 2);
-            lname.insert((unsigned)0, (unsigned)1, (char)toupper(c));
+            lname.insert((unsigned)0, (unsigned)1, (char)qore_toupper(c));
             lname.insert(0, "Pseudo");
         }
 
@@ -8564,7 +8579,7 @@ public:
             }
             if (prc > 0) {
                 get_type_name(vp, pbase);
-                toupper(vp);
+                qore_toupper(vp);
 
                 std::string vp_type;
                 if (get_qore_type(vparents[i], vp_type)) {
@@ -8581,7 +8596,7 @@ public:
                 vp.assign(vparents[i], 1, vparents[i].size() - 2);
             else
                 get_type_name(vp, vparents[i]);
-            toupper(vp);
+            qore_toupper(vp);
             if (is_pseudo)
                 vp.insert(0, "PSEUDO");
             fprintf(fp, "\n    // set parent class\n    assert(QC_%s);\n    QC_%s->addBuiltinVirtualBaseClass(QC_%s);\n", vp.c_str(), UC.c_str(), vp.c_str());
@@ -9530,9 +9545,9 @@ protected:
         std::string cname(lhs, sep + 2);
         trim(cn);
         trim(cname);
-        bool ident = !cname.empty() && (isalpha(static_cast<unsigned char>(cname[0])) || cname[0] == '_');
+        bool ident = !cname.empty() && (qore_isalpha(cname[0]) || cname[0] == '_');
         for (char c : cname) {
-            if (!isalnum(static_cast<unsigned char>(c)) && c != '_') {
+            if (!qore_isalnum(c) && c != '_') {
                 ident = false;
             }
         }

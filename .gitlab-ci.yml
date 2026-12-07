@@ -482,6 +482,7 @@ test-ubuntu-amd64:
     - amd64
   variables:
     TEST_TIMEOUT: "600"
+    QORE_TEST_STRICT_CTYPE: "1"
   script:
     - test/docker_test/test-ubuntu.sh
   artifacts:

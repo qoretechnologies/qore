@@ -2003,6 +2003,38 @@ static QoreValue f_dbg_type_wait_entries(const QoreListNode* params, RuntimeConf
 #endif
 }
 
+//! Arms (\a arm True: returns 0) or disarms (returns the number counted meanwhile) the count of the entries into Qore
+//! code in a quiescent wait or while retired declarations are freed, which are then counted instead of asserted
+//! (qore#8758); returns -1 in a release build, which checks nothing
+static QoreValue f_dbg_quiescent_wait_misuse(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return qore_dbg_quiescent_wait_misuse(get_param_value(params, 0).getAsBool());
+#else
+    return -1;
+#endif
+}
+
+//! Arms (\a arm True) or disarms the setting of \c errno by every free of retired declarations, as a failing system
+//! call in the free would, so that a test can check that the callers that must keep \c errno do (qore#8758); returns
+//! the previous setting (0 or 1), -1 in a release build
+static QoreValue f_dbg_type_retirement_clobber_errno(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    return static_cast<int64>(qore_dbg_type_retirement_clobber_errno(get_param_value(params, 0).getAsBool()));
+#else
+    return -1;
+#endif
+}
+
+//! Returns the number of quiescent waits that the calling thread is in (qore#8758); -1 in a release build
+static QoreValue f_dbg_quiescent_wait_depth(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return static_cast<int64>(qore_quiescent_wait_depth());
+#else
+    return -1;
+#endif
+}
+
 //! Returns the number of frames of the calling thread that hold a type read through a derived type (issue #6419)
 static QoreValue f_dbg_type_unsafe_frames(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return static_cast<int64>(qore_type_unsafe_frames());
@@ -3320,6 +3352,80 @@ static void ut_qorefile_open_sandbox_policy(UnitTestCounters& c) {
     rmdir(inside_dir);
     rmdir(outside_dir);
 }
+
+#ifndef _Q_WINDOWS
+//! true if the descriptor is close-on-exec
+static bool ut_fd_is_cloexec(int fd) {
+    int flags = fcntl(fd, F_GETFD);
+    return flags != -1 && (flags & FD_CLOEXEC);
+}
+
+// the files that the library opens for itself (sources, hosts files, AOT labels, the QORE_SCAN_STATS file) are opened
+// through qore_open_internal(): close-on-exec and never on a standard descriptor number (qore#8540, qore#8732)
+static void ut_internal_open_cloexec(UnitTestCounters& c) {
+    char dir_template[] = "/tmp/qore-ut-internal-open-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    UT_ASSERT(c, dir, "the test directory is created");
+    if (!dir) {
+        return;
+    }
+    std::string dir_str(dir);
+    std::string path = dir_str + "/file.txt";
+    // the directory and its file are removed however the test ends
+    struct Cleanup {
+        const std::string& dir;
+        const std::string& path;
+        ~Cleanup() {
+            unlink(path.c_str());
+            rmdir(dir.c_str());
+        }
+    };
+    Cleanup cleanup{dir_str, path};
+
+    int fd = qore_open_internal(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    UT_ASSERT(c, fd > 2, "qore_open_internal() creates the file above the standard descriptors");
+    if (fd >= 0) {
+        UT_ASSERT(c, ut_fd_is_cloexec(fd), "qore_open_internal() creates the file close-on-exec");
+        UT_ASSERT_EQ(c, 5, (int)write(fd, "8732\n", 5), "the file is written");
+        close(fd);
+    }
+
+    fd = qore_open_internal(path.c_str(), O_RDONLY);
+    UT_ASSERT(c, fd > 2, "qore_open_internal() opens the file above the standard descriptors");
+    if (fd >= 0) {
+        UT_ASSERT(c, ut_fd_is_cloexec(fd), "qore_open_internal() opens the file close-on-exec");
+        close(fd);
+    }
+
+    {
+        std::unique_ptr<FILE, int (*)(FILE*)> f(qore_fopen_internal(path.c_str(), "r"), fclose);
+        UT_ASSERT(c, (bool)f, "qore_fopen_internal() opens the file");
+        if (f) {
+            UT_ASSERT(c, fileno(f.get()) > 2, "qore_fopen_internal() opens it above the standard descriptors");
+            UT_ASSERT(c, ut_fd_is_cloexec(fileno(f.get())), "qore_fopen_internal() opens the file close-on-exec");
+        }
+    }
+    {
+        std::unique_ptr<DIR, int (*)(DIR*)> d(qore_opendir_internal(dir_str.c_str()), closedir);
+        UT_ASSERT(c, (bool)d, "qore_opendir_internal() opens the directory");
+        if (d) {
+            UT_ASSERT(c, dirfd(d.get()) > 2, "qore_opendir_internal() opens it above the standard descriptors");
+            UT_ASSERT(c, ut_fd_is_cloexec(dirfd(d.get())), "qore_opendir_internal() opens it close-on-exec");
+        }
+    }
+
+    std::string contents;
+    UT_ASSERT(c, qore_read_file_internal(path.c_str(), contents), "qore_read_file_internal() reads the file");
+    UT_ASSERT(c, contents == "8732\n", "qore_read_file_internal() reads the whole file");
+
+    errno = 0;
+    std::string missing = dir_str + "/missing";
+    int missing_fd = qore_open_internal(missing.c_str(), O_RDONLY);
+    int missing_errno = errno;
+    UT_ASSERT_EQ(c, -1, missing_fd, "qore_open_internal() fails for a missing file");
+    UT_ASSERT_EQ(c, ENOENT, missing_errno, "qore_open_internal() sets errno");
+}
+#endif
 
 #ifndef _Q_WINDOWS
 // the sandbox filesystem policy is checked for the file actually opened, which can differ from the one that the name
@@ -30831,6 +30937,32 @@ static QoreValue f_dbg_module_cleanup_wait_handles(const QoreListNode* params, R
         where ? where.c_str() : nullptr, get_param_value(params, 1).getAsBigInt());
 }
 
+//! Debug-only: starts a foreign thread that registers, sets its name and ends without deregistering (qore#8714)
+/** @return NOTHING if the thread could not be started or could not register, otherwise a hash: \c tid (the TID of
+    the thread, whose entry stays active) and \c watched (true if the end of the thread was watched while it ran)
+*/
+static QoreValue f_dbg_foreign_thread_end_unregistered(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    // the string can be an inline short string, which has no node (issue #7038)
+    QoreStringDataHelper name(get_param_value(params, 0));
+    bool reserved = get_param_value(params, 1).getAsBool();
+    bool reuse_ids = get_param_value(params, 2).getAsBool();
+    bool watched;
+    int tid = qore_dbg_foreign_thread_end_unregistered(name.c_str(), reserved, reuse_ids, watched);
+    if (tid < 0) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("tid", tid, xsink);
+    h->setKeyValue("watched", watched, xsink);
+    return h.release();
+}
+
+//! Debug-only: true if the thread with the given TID is active and its end is watched (qore#8714)
+static QoreValue f_dbg_thread_end_watched(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_thread_end_watched(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+}
+
 //! Debug-only: reads the name of a thread; while the descriptor of the read of another thread's name is open, runs a
 //! child with the arguments given (qore#8692)
 /** @return NOTHING if the thread does not exist or on a platform other than Linux, otherwise a hash: \c name, \c fd
@@ -39657,6 +39789,84 @@ static void ut_ir_redundant_phi_release_dropped(UnitTestCounters& c) {
     UT_ASSERT_EQ(c, (size_t)0, value_releases, "the Phi's release is dropped, not made a release of the value");
 }
 
+//! QoreString::convertEncoding() of a string in a generic Unicode encoding to its own encoding (qore#8709)
+/** A string that starts with a byte order mark is converted: the mark gives the byte order and is removed, and the
+    result is big-endian without a mark; any other string, and a string with a mark in an explicit-endian encoding,
+    is copied unchanged.  No Qore-level function reaches this path: QoreStringNode::convertEncoding() handles the
+    string values.
+*/
+static void ut_generic_bom_same_encoding(UnitTestCounters& c) {
+    // converts the bytes in the encoding to the same encoding; the result, or nullptr with the exception in xsink
+    auto conv = [](const char* bytes, size_t len, const QoreEncoding* enc, ExceptionSink& xsink)
+            -> std::unique_ptr<QoreString> {
+        QoreString s(bytes, len, enc);
+        return std::unique_ptr<QoreString>(s.convertEncoding(enc, &xsink));
+    };
+    // true if the string has the given bytes and encoding
+    auto is = [](const std::unique_ptr<QoreString>& s, const char* bytes, size_t len, const QoreEncoding* enc)
+            -> bool {
+        return s && s->getEncoding() == enc && s->size() == len && !memcmp(s->c_str(), bytes, len);
+    };
+    ExceptionSink xsink;
+
+    // UTF-16 with a byte order mark in either byte order: big-endian text without the mark
+    std::unique_ptr<QoreString> r = conv("\xff\xfe\x41\x00", 4, QCS_UTF16, xsink);
+    UT_ASSERT(c, !xsink && is(r, "\x00\x41", 2, QCS_UTF16), "UTF-16 LE BOM to UTF-16");
+    r = conv("\xfe\xff\x00\x41", 4, QCS_UTF16, xsink);
+    UT_ASSERT(c, !xsink && is(r, "\x00\x41", 2, QCS_UTF16), "UTF-16 BE BOM to UTF-16");
+    // a string that is only a byte order mark is empty
+    r = conv("\xff\xfe", 2, QCS_UTF16, xsink);
+    UT_ASSERT(c, !xsink && is(r, "", 0, QCS_UTF16), "UTF-16 BOM alone to UTF-16");
+    // without a byte order mark, the string is copied unchanged
+    r = conv("\x00\x41", 2, QCS_UTF16, xsink);
+    UT_ASSERT(c, !xsink && is(r, "\x00\x41", 2, QCS_UTF16), "UTF-16 without a BOM to UTF-16");
+    // a byte order mark in an explicit-endian encoding is a character, and the string is copied unchanged
+    r = conv("\xff\xfe\x41\x00", 4, QCS_UTF16LE, xsink);
+    UT_ASSERT(c, !xsink && is(r, "\xff\xfe\x41\x00", 4, QCS_UTF16LE), "UTF-16LE with a BOM to UTF-16LE");
+    // a byte order mark and an odd byte: the conversion fails
+    r = conv("\xff\xfe\x41", 3, QCS_UTF16, xsink);
+    bool conv_error = false;
+    if (xsink.isException()) {
+        QoreStringValueHelper err(xsink.getExceptionErr());
+        conv_error = !strcmp(err->c_str(), "ENCODING-CONVERSION-ERROR");
+    }
+    xsink.clear();
+    UT_ASSERT(c, !r && conv_error, "UTF-16 LE BOM and an odd byte: ENCODING-CONVERSION-ERROR");
+
+    // UTF-32, an encoding created on the fly
+    const QoreEncoding* utf32 = QEM.findCreate("UTF-32");
+    r = conv("\xff\xfe\x00\x00\x41\x00\x00\x00", 8, utf32, xsink);
+    UT_ASSERT(c, !xsink && is(r, "\x00\x00\x00\x41", 4, utf32), "UTF-32 LE BOM to UTF-32");
+    xsink.clear();
+
+    // the value helpers with the encoding of a string with a byte order mark convert it too; one without a mark is
+    // used as it is
+    SimpleRefHolder<QoreStringNode> le(new QoreStringNode("\xff\xfe\x41\x00", 4, QCS_UTF16));
+    QoreValue lev(static_cast<const AbstractQoreNode*>(*le));
+    {
+        QoreStringValueHelper h(lev, QCS_UTF16, &xsink);
+        UT_ASSERT(c, !xsink && h->getEncoding() == QCS_UTF16 && h->size() == 2 && !memcmp(h->c_str(), "\x00\x41", 2),
+            "QoreStringValueHelper: UTF-16 LE BOM to UTF-16");
+    }
+    {
+        QoreStringNodeValueHelper h(lev, QCS_UTF16, &xsink);
+        UT_ASSERT(c, !xsink && h->getEncoding() == QCS_UTF16 && h->size() == 2 && !memcmp(h->c_str(), "\x00\x41", 2),
+            "QoreStringNodeValueHelper: UTF-16 LE BOM to UTF-16");
+    }
+    SimpleRefHolder<QoreStringNode> nb(new QoreStringNode("\x00\x41", 2, QCS_UTF16));
+    QoreValue nbv(static_cast<const AbstractQoreNode*>(*nb));
+    {
+        QoreStringNodeValueHelper h(nbv, QCS_UTF16, &xsink);
+        UT_ASSERT(c, !xsink && *h == *nb, "QoreStringNodeValueHelper: UTF-16 without a BOM is not converted");
+    }
+    {
+        QoreStringValueHelper h(nbv, QCS_UTF16, &xsink);
+        UT_ASSERT(c, !xsink && *h == static_cast<const QoreString*>(*nb),
+            "QoreStringValueHelper: UTF-16 without a BOM is not converted");
+    }
+    xsink.clear();
+}
+
 static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     UnitTestCounters c;
     ut_local_discard(c);
@@ -39672,10 +39882,12 @@ static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfi
     ut_program_system_option_changes(c);
     ut_library_names_encoding(c);
     ut_stateful_string_api(c);
+    ut_generic_bom_same_encoding(c);
     ut_qorefile_timed_read_contract(c);
     ut_qorefile_open_sandbox_policy(c);
 #ifndef _Q_WINDOWS
     ut_opened_file_policy(c);
+    ut_internal_open_cloexec(c);
 #endif
     ut_rsection_try_notify_does_not_block_on_writer(c);
     ut_dgc_scan_generation(c);
@@ -41441,6 +41653,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_qorefile_open_sandbox_policy(c);
 #ifndef _Q_WINDOWS
     ut_opened_file_policy(c);
+    ut_internal_open_cloexec(c);
 #endif
     ut_rsection_try_notify_does_not_block_on_writer(c);
     ut_dgc_scan_generation(c);
@@ -53461,6 +53674,12 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_type_wait_entries", f_dbg_type_wait_entries, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_quiescent_wait_misuse", f_dbg_quiescent_wait_misuse, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "arm");
+    qns.addBuiltinVariant("dbg_quiescent_wait_depth", f_dbg_quiescent_wait_depth, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_type_retirement_clobber_errno", f_dbg_type_retirement_clobber_errno, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "arm");
     qns.addBuiltinVariant("dbg_trusted_build_hides_nothing", f_dbg_trusted_build_hides_nothing, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_class_owner_module_test", f_dbg_class_owner_module_test, QCF_NO_FLAGS,
@@ -53936,6 +54155,13 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",
         timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms",
         stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "where");
+    qns.addBuiltinVariant("dbg_foreign_thread_end_unregistered", f_dbg_foreign_thread_end_unregistered,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashOrNothingTypeInfo, 3,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "name",
+        softBoolTypeInfo, QORE_PARAM_NO_ARG, "reserved",
+        softBoolTypeInfo, QORE_PARAM_NO_ARG, "reuse_ids");
+    qns.addBuiltinVariant("dbg_thread_end_watched", f_dbg_thread_end_watched, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 1, softBigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_thread_name_query_child", f_dbg_thread_name_query_child, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashOrNothingTypeInfo, 2,
         softBigIntTypeInfo, QORE_PARAM_NO_ARG, "tid",

@@ -286,7 +286,7 @@ int QoreRegexSubst::concat(ExceptionSink& xsink, QoreString* cstr, PCRE2_SIZE* o
             } else {
                 cstr->concat('\\');
             }
-        } else if (*ptr == '$' && ptr + 1 < end && isdigit(static_cast<unsigned char>(ptr[1]))) {
+        } else if (*ptr == '$' && ptr + 1 < end && qore_isdigit(ptr[1])) {
             int num = 0;
             ++ptr;
             do {
@@ -298,7 +298,7 @@ int QoreRegexSubst::concat(ExceptionSink& xsink, QoreString* cstr, PCRE2_SIZE* o
                     num = num * 10 + (*ptr - '0');
                 }
                 ++ptr;
-            } while (ptr < end && isdigit(static_cast<unsigned char>(*ptr)));
+            } while (ptr < end && qore_isdigit(*ptr));
             int pos = num * 2;
             if (pos >= 0 && pos < olen && num < rc && ovector[pos] != -1) {
                 concat_case(xsink, cstr, target + ovector[pos], ovector[pos + 1] - ovector[pos],
