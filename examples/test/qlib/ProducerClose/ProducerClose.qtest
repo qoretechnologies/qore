@@ -25,6 +25,8 @@ class TestHost {
         bool closing = False;
         #! calls the request inside the registration, as a host that closes while the registration is made can
         bool request_in_register = False;
+        #! returns no code from the registration (a host that breaks the contract)
+        bool return_non_code = False;
     }
 
     private {
@@ -33,7 +35,7 @@ class TestHost {
     }
 
     #! the capability: registers a close request; returns the completion
-    code register(code<nothing()> request) {
+    auto register(code<nothing()> request) {
         int id;
         {
             AutoLock al(m);
@@ -47,6 +49,9 @@ class TestHost {
         if (request_in_register) {
             request();
             log.push("requested in registration " + id);
+        }
+        if (return_non_code) {
+            return 1;
         }
         TestHost host = self;
         return sub () {
@@ -108,6 +113,21 @@ class TestState {
     }
 }
 
+#! The state of a test producer's run that reports its destruction
+class DestructState {
+    private {
+        Queue destroyed;
+    }
+
+    constructor(Queue destroyed) {
+        self.destroyed = destroyed;
+    }
+
+    destructor() {
+        destroyed.push("destroyed");
+    }
+}
+
 #! Tests of the close contract of producers (qore#8815)
 /** No sleeps and no polling: each case hands off between threads with Queues, and checks that an event has not
     happened yet only after the event that must precede it
@@ -127,7 +147,11 @@ class ProducerCloseTest inherits QUnit::Test {
         addTestCase("a request after completion does not signal the next run", \lateRequestTest());
         addTestCase("a request during the registration completes the run once it is registered",
             \requestInRegistrationTest());
-        addTestCase("the explicit option wins over the capability", \optionTest());
+        addTestCase("a host's registration that returns no code closes the run", \nonCodeRegistrationTest());
+        addTestCase("a failed registration keeps no reference to the producer's state", \failedRegistrationTest());
+        addTestCase("the close signal can call the run's methods", \signalCallsRunTest());
+        addTestCase("a completion during the close signal is the only one", \twoCompletersTest());
+        addTestCase("a call reference is refused as the close request", \callReferenceTest());
         addTestCase("a sandboxed caller cannot have the host call its code", \sandboxTest());
         addTestCase("misuse is refused", \misuseTest());
         set_return_value(main());
@@ -154,8 +178,9 @@ class ProducerCloseTest inherits QUnit::Test {
         ProducerCloseRun run = openRun(ctl, st);
         assertFalse(run.getInfo().registered);
         assertEq(5, run.call(auto sub () { return 5; }));
-        run.close();
-        run.close();
+        code<nothing()> signal = sub () { st.signals.push("signal"); };
+        assertTrue(run.requestClose(signal));
+        assertFalse(run.requestClose(signal));
         assertEq("signal", st.signals.get());
         assertEq(0, st.signals.size(), "one signal for two requests");
         assertTrue(run.isClosed());
@@ -256,7 +281,7 @@ class ProducerCloseTest inherits QUnit::Test {
         Queue order();
         background run.call(auto sub () {
             # the producer's own stop, as a callback can call it
-            run.close();
+            run.requestClose(sub () { st.signals.push("signal"); });
             order.push("closed in callback");
             # still in the callback: not completed
             order.push(host.completed(1));
@@ -312,9 +337,10 @@ class ProducerCloseTest inherits QUnit::Test {
         TestState st();
         ProducerCloseRun run = openRun(ctl, st);
         # in a callback of the run
+        # bounded waits: if the refusal regressed, the wait would return False instead of waiting forever
         *string err = run.call(*string sub () {
             try {
-                run.waitClosed();
+                return sprintf("waited: %y", run.waitClosed(100ms));
             } catch (hash<ExceptionInfo> ex) {
                 return ex.err;
             }
@@ -325,7 +351,7 @@ class ProducerCloseTest inherits QUnit::Test {
         Queue result();
         background ProducerCloseTest::waitInThread(run, result);
         assertEq("PRODUCER-CLOSE-ERROR", result.get());
-        run.close();
+        run.requestClose();
         assertTrue(run.waitClosed());
     }
 
@@ -334,8 +360,7 @@ class ProducerCloseTest inherits QUnit::Test {
         on_exit run.threadEnded();
         assertInThread(run);
         try {
-            run.waitClosed();
-            result.push("waited");
+            result.push(sprintf("waited: %y", run.waitClosed(100ms)));
         } catch (hash<ExceptionInfo> ex) {
             result.push(ex.err);
         }
@@ -432,25 +457,127 @@ class ProducerCloseTest inherits QUnit::Test {
         assertEq(1, host.completed(1), "the host is told once");
     }
 
-    optionTest() {
+    #! a host that returns no code from its registration has no completion that the run could call: open() raises
+    #! an error, and the run is closed, so the host's request does nothing
+    nonCodeRegistrationTest() {
         TestHost host();
-        TestHost other();
-        ProducerCloseControl none;
-        ProducerCloseControl explicit;
-        {
-            ThreadCapabilityScope scope(host.caps());
-            none = new ProducerCloseControl({"register_producer_close": NOTHING});
-            explicit = new ProducerCloseControl({"register_producer_close": \other.register()});
-        }
-        assertFalse(none.hasHost(), "NOTHING given explicitly: no registration");
+        host.return_non_code = True;
+        ProducerCloseControl ctl = makeControl(host);
         TestState st();
-        openRun(none, st);
-        openRun(explicit, st);
-        assertEq(0, host.log.size(), "the capability was not used");
-        assertEq("registered 1", other.log.get());
-        assertThrows("PRODUCER-CLOSE-ERROR", sub () {
-            ProducerCloseControl bad({"register_producer_close": 1});
+        assertThrows("PRODUCER-CLOSE-ERROR", "the host's registration returned type \"integer\"", \openRun(),
+            (ctl, st));
+        assertEq("registered 1", host.log.get());
+        host.request(1);
+        assertEq(0, st.signals.size(), "the run was closed: the request did not signal it");
+        assertEq(0, host.completed(1));
+    }
+
+    #! a registration that the host refuses leaves no reference to the producer's state: the run keeps no request
+    failedRegistrationTest() {
+        TestHost host();
+        ProducerCloseControl ctl = makeControl(host);
+        host.closing = True;
+        Queue destroyed();
+        {
+            DestructState state(destroyed);
+            assertThrows("LOCK-ERROR", \ctl.open(), ProducerCloseTest::stateRequestFactory(state));
+        }
+        assertEq(1, destroyed.size(), "the state was destroyed with its scope");
+    }
+
+    private static code<code<nothing()>(ProducerCloseRun)> stateRequestFactory(DestructState state) {
+        return code<nothing()> sub (ProducerCloseRun run) {
+            return sub () {
+                run.requestClose(sub () { remove state; });
+            };
+        };
+    }
+
+    #! the callback that returns during the close signal completes the run; the close request checks completion
+    #! again when the signal returns, and must not complete it a second time
+    twoCompletersTest() {
+        TestHost host();
+        ProducerCloseControl ctl = makeControl(host);
+        Queue entered();
+        Queue release();
+        Queue returned();
+        ProducerCloseRun run = ctl.open(code<nothing()> sub (ProducerCloseRun r) {
+            return sub () {
+                r.requestClose(sub () {
+                    release.push(True);
+                    # the callback has returned and has completed the run; the bound only makes a deadlock (a signal
+                    # that runs under the run's lock, which the callback needs to return) fail instead of hang
+                    returned.get(30s);
+                });
+            };
         });
+        assertEq("registered 1", host.log.get());
+        background ProducerCloseTest::callbackThread(run, entered, release, returned);
+        entered.get();
+        host.closeAll();
+        assertEq("completed 1", host.log.get(), "completed by the callback that returned");
+        assertEq("close returned", host.log.get());
+        assertEq(1, host.completed(1), "one completion");
+    }
+
+    private static callbackThread(ProducerCloseRun run, Queue entered, Queue release, Queue returned) {
+        run.call(sub () {
+            entered.push(True);
+            release.get();
+        });
+        returned.push(True);
+    }
+
+    #! the signal runs outside of the run's lock: it can call the run's methods
+    signalCallsRunTest() {
+        TestHost host();
+        ProducerCloseControl ctl = makeControl(host);
+        Queue seen();
+        ProducerCloseRun run = ctl.open(code<nothing()> sub (ProducerCloseRun r) {
+            return sub () {
+                r.requestClose(sub () {
+                    seen.push(r.getInfo().closing);
+                    seen.push(r.isClosing());
+                    seen.push(r.enter());
+                });
+            };
+        });
+        assertEq("registered 1", host.log.get());
+        host.request(1);
+        assertTrue(seen.get(), "getInfo() in the signal");
+        assertTrue(seen.get(), "isClosing() in the signal");
+        assertFalse(seen.get(), "enter() in the signal: the run is closing");
+        assertEq("completed 1", host.log.get());
+        assertTrue(run.isClosed());
+    }
+
+    #! a call reference as the close request would have the host call a method of an object that the caller chose;
+    #! it is refused, with and without a host, before the host sees it
+    callReferenceTest() {
+        TestHost host();
+        foreach bool with_host in ((True, False)) {
+            ProducerCloseControl ctl = with_host ? makeControl(host) : new ProducerCloseControl();
+            ProducerCloseRun other();
+            list<code> makers = (
+                code<nothing()> sub (ProducerCloseRun r) { return \r.requestClose(); },
+                code<nothing()> sub (ProducerCloseRun r) { return \other.requestClose(); },
+                code<nothing()> sub (ProducerCloseRun r) { return \other.finish(); },
+                code<nothing()> sub (ProducerCloseRun r) { return \ProducerCloseTest::staticRequest(); },
+            );
+            foreach code maker in (makers) {
+                assertThrows("PRODUCER-CLOSE-ERROR", "must be a closure", \ctl.open(), maker,
+                    sprintf("host: %y, maker %d", with_host, $#));
+            }
+        }
+        assertEq(0, host.log.size(), "the host registered nothing");
+        # the run keeps no code that a caller could set
+        ProducerCloseRun run();
+        foreach string method in (("setRequest", "setDone", "close", "setDoneIntern")) {
+            assertFalse(run.hasCallableMethod(method), method);
+        }
+    }
+
+    static staticRequest() {
     }
 
     #! sandboxed code cannot have the host call its code: the capability is not visible to it, and its code passed
@@ -460,17 +587,47 @@ class ProducerCloseTest inherits QUnit::Test {
         Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
         p.loadModule("ProducerClose");
         p.parse("
+string sub try_open(ProducerClose::ProducerCloseControl ctl, code maker) {
+    try {
+        ctl.open(maker);
+        return \"opened\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 hash<auto> sub try_register(*ProducerClose::ProducerCloseControl given) {
     hash<auto!> rv = {\"visible\": exists get_thread_capability(\"register_producer_close\")};
     ProducerClose::ProducerCloseControl ctl = given ?? new ProducerClose::ProducerCloseControl();
     rv.has_host = ctl.hasHost();
+    # its own closure
+    rv.open = try_open(ctl, code<nothing()> sub (ProducerClose::ProducerCloseRun run) {
+        return sub () { run.requestClose(); };
+    });
+    # a run of its own, made to call its code, given as a call reference to a method of the module
+    ProducerClose::ProducerCloseRun r2();
+    r2.enter();
+    rv.r2_request_close = try_open(ctl, code<nothing()> sub (ProducerClose::ProducerCloseRun run) {
+        return \\r2.requestClose();
+    });
+    rv.r2_finish = try_open(ctl, code<nothing()> sub (ProducerClose::ProducerCloseRun run) {
+        return \\r2.finish();
+    });
+    rv.r2_leave = try_open(ctl, code<nothing()> sub (ProducerClose::ProducerCloseRun run) {
+        return \\r2.leave();
+    });
+    rv.self_request_close = try_open(ctl, code<nothing()> sub (ProducerClose::ProducerCloseRun run) {
+        return \\run.requestClose();
+    });
+    # an opener of its own, which takes the host's capability in the host's scope
+    ProducerClose::ProducerCloseRun opener(True);
     try {
-        ctl.open(code<nothing()> sub (ProducerClose::ProducerCloseRun run) {
+        opener.openRun(code<nothing()> sub (ProducerClose::ProducerCloseRun run) {
             return sub () { run.requestClose(); };
         });
-        rv.open = \"opened\";
+        rv.own_opener = \"opened\";
     } catch (hash<ExceptionInfo> ex) {
-        rv.open = ex.err;
+        rv.own_opener = ex.err;
     }
     return rv;
 }
@@ -485,20 +642,24 @@ hash<auto> sub try_register(*ProducerClose::ProducerCloseControl given) {
             ThreadCapabilityScope scope(host.caps());
             rv = p.callFunction("try_register");
         }
-        assertEq({
+        hash<auto> expected = {
             "visible": False,
             "has_host": True,
             "open": "THREAD-CAPABILITY-ERROR",
-        }, rv);
+            "r2_request_close": "PRODUCER-CLOSE-ERROR",
+            "r2_finish": "PRODUCER-CLOSE-ERROR",
+            "r2_leave": "PRODUCER-CLOSE-ERROR",
+            "self_request_close": "PRODUCER-CLOSE-ERROR",
+            "own_opener": "THREAD-CAPABILITY-ERROR",
+        };
+        assertEq(expected, rv);
 
         # a control of trusted code given to sandboxed code: the guard refuses the request just the same
         ProducerCloseControl trusted = makeControl(host);
         rv = p.callFunction("try_register", trusted);
-        assertEq({
-            "visible": False,
-            "has_host": True,
-            "open": "THREAD-CAPABILITY-ERROR",
-        }, rv);
+        # the sandboxed code's own opener is created outside of the host's scope here: it has no host, and opens a
+        # local run
+        assertEq(expected + {"own_opener": "opened"}, rv);
         assertEq(0, host.log.size(), "the host registered no sandboxed code");
 
         # the same control registers trusted code
@@ -513,7 +674,6 @@ hash<auto> sub try_register(*ProducerClose::ProducerCloseControl given) {
         ProducerCloseRun run = openRun(ctl, st);
         assertThrows("PRODUCER-CLOSE-ERROR", \run.leave());
         assertThrows("PRODUCER-CLOSE-ERROR", \run.threadEnded());
-        assertThrows("PRODUCER-CLOSE-ERROR", \run.setRequest(), sub () {});
         # a callback that throws is still released
         assertThrows("CB-ERROR", \run.call(), auto sub () { throw "CB-ERROR"; });
         assertEq(0, run.getInfo().in_flight);
