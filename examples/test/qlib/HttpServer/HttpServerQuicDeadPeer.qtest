@@ -695,6 +695,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         # and therefore cannot see this defect at all.
         HttpClientIo::HttpClientConnectionManager mgr(
             <HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_verify_mode": SSL_VERIFY_NONE,
                 "protocol": "h3",
                 "logger": mLogger,
                 # must exceed the handler's silence, or the operation-level

@@ -260,13 +260,16 @@ public class SseAsyncConnectTest inherits QUnit::Test {
 
     sseConnectHttp2Test() {
         string url = "https://127.0.0.1:" + h2_port;
-        SseConnectPollOperation poller = SseConnectPollOperation::create(url, {"http_version": "2.0"});
+        # the server's certificate is self-signed: the test is not about its verification (qore#8721)
+        SseConnectPollOperation poller = SseConnectPollOperation::create(url, {"http_version": "2.0",
+            "ssl_verify_cert": False});
         hash<auto> result = drivePoll(poller);
         assertEq(200, result.code);
         assertEq("h2", result.protocol);
 
         ServerSentEventConnection conn("test-sse-h2", "test", "sses://127.0.0.1:" + h2_port, {}, {
             "http_version": "2.0",
+            "ssl_verify_cert": False,
         });
         result = drivePoll(conn.startPollConnect(logger));
         assertEq("h2", result.protocol);

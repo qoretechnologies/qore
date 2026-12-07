@@ -248,7 +248,8 @@ our *string locked_result;
 
 #! a host appender that registers itself when it processes its open event, which open() gives it while the
 #! appender's lock is held (qore#7848); the layout of an appender is released after the lock since qore#7950, so that
-#! a layout's destructor no longer runs with the lock held
+#! a layout's destructor no longer runs with the lock held; the visitor of the appender does not take that lock, so
+#! the registration is made (qore#8061)
 class HostRegisteringAppender inherits LoggerAppenderWithLayout {
     public {
         #! set to register the appender at the next open event
@@ -1499,16 +1500,16 @@ string sub check_no_value() {
         assertNothing(get_app_registry("q7848-tenant-layout"));
         check("logger_tenant_appender", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
         assertNothing(get_app_registry("q7848-tenant-appender"));
-        # an appender registered while its lock is held (by the current thread, in open()) cannot be read: refused;
-        # with its lock free, the same appender is registered
+        # an appender registered while its lock is held (by the current thread, in open()) is read by its visitor,
+        # which takes only the lock of the fields that it reads (qore#8061): registered; with its lock free, the same
+        # appender is registered again under another key
         locked_result = NOTHING;
         current_sm = manager("trusted");
         Program p = tenant(current_sm);
         assertEq("\"registered\"", p.callFunction("logger_locked"));
         remove current_sm;
-        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*builtin class 'LoggerAppender.*' that cannot be checked",
-            locked_result ?? "");
-        assertNothing(get_app_registry("q7848-locked"));
+        assertEq("registered", locked_result);
+        assertEq("HostRegisteringAppender", get_app_registry("q7848-locked").className());
         assertEq("HostRegisteringAppender", get_app_registry("q7848-unlocked").className());
         # a logger whose appender object was deleted keeps using the appender's filters and layout, which the walk
         # cannot read: refused, with a tenant's filter and also with only the host's

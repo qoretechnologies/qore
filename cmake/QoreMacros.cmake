@@ -3123,6 +3123,38 @@ FUNCTION (_qore_qmod_source_check_target)
     endforeach()
 ENDFUNCTION (_qore_qmod_source_check_target)
 
+# Sets _out to _value with each ',' and '>' outside a generator expression written as $<COMMA> and $<ANGLE-R>, so that
+# the value can be an argument of another generator expression (a literal comma would separate its arguments, and a
+# literal '>' end it); the generator expressions of the value are kept as they are (#8654 review S12)
+FUNCTION (_qore_qmod_escape_genex_argument _out _value)
+    set(_rv "")
+    set(_depth 0)
+    string(LENGTH "${_value}" _len)
+    set(_i 0)
+    while (_i LESS _len)
+        string(SUBSTRING "${_value}" ${_i} 2 _two)
+        if ("${_two}" STREQUAL "$<")
+            math(EXPR _depth "${_depth} + 1")
+            string(APPEND _rv "$<")
+            math(EXPR _i "${_i} + 2")
+            continue()
+        endif()
+        string(SUBSTRING "${_value}" ${_i} 1 _c)
+        if (_depth GREATER 0)
+            if ("${_c}" STREQUAL ">")
+                math(EXPR _depth "${_depth} - 1")
+            endif()
+        elseif ("${_c}" STREQUAL ",")
+            set(_c "$<COMMA>")
+        elseif ("${_c}" STREQUAL ">")
+            set(_c "$<ANGLE-R>")
+        endif()
+        string(APPEND _rv "${_c}")
+        math(EXPR _i "${_i} + 1")
+    endwhile()
+    set(${_out} "${_rv}" PARENT_SCOPE)
+ENDFUNCTION (_qore_qmod_escape_genex_argument)
+
 # Emit AOT-build rules for a user module producing a .qmod via qcc.
 #
 # Gated on QORE_BUILD_AOT_MODULES; uses the in-tree qcc target when building
@@ -3469,19 +3501,22 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
         # takes for it: the one in the current source directory if it exists there, otherwise the one in the current
         # binary directory (the output of a command, for example); a name that can be a target is known to be one only
         # when the build system is generated, as the target can be defined after the module.  An entry with a
-        # generator expression is keyed by each file of the list that it gives (none for an empty value), a relative
-        # one resolved by the tool as CMake resolves it, in the current source directory if it exists there, else in
-        # the current binary directory.
+        # generator expression is keyed by each file of the list that it gives (none for an empty value); a relative
+        # one by both files that CMake can take for it, the one in the current source directory and the one in the
+        # current binary directory, as CMake decides when it generates the build system and the tool runs later.
         if (_qmod_compile_depends)
             list(APPEND _qmod_cache_launcher --source-content-dir=${CMAKE_CURRENT_SOURCE_DIR}
                 --source-content-binary-dir=${CMAKE_CURRENT_BINARY_DIR})
         endif()
         foreach(_qmod_cache_source IN LISTS _qmod_compile_depends)
             if ("${_qmod_cache_source}" MATCHES "\\$<")
+                # (a ',' or '>' of the value outside its generator expressions is literal text, which would end the
+                # arguments of the generator expressions here)
+                _qore_qmod_escape_genex_argument(_qmod_cache_arg "${_qmod_cache_source}")
                 # one argument per element: COMMAND_EXPAND_LISTS splits the value at the separators of the join
-                set(_qmod_cache_join "$<JOIN:${_qmod_cache_source},$<SEMICOLON>--source-content=>")
+                set(_qmod_cache_join "$<JOIN:${_qmod_cache_arg},$<SEMICOLON>--source-content=>")
                 list(APPEND _qmod_cache_launcher
-                    "$<$<NOT:$<STREQUAL:${_qmod_cache_source},>>:--source-content=${_qmod_cache_join}>")
+                    "$<$<NOT:$<STREQUAL:${_qmod_cache_arg},>>:--source-content=${_qmod_cache_join}>")
                 continue()
             endif()
             if (IS_ABSOLUTE "${_qmod_cache_source}")

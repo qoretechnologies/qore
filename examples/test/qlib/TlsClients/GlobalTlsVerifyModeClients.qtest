@@ -1,0 +1,274 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - TLS client handshakes of the protocol clients with OpenSSL certificate verification
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires Pop3Client
+%requires ImapClient
+%requires SmtpClient
+%requires RedisDataProvider
+%requires MemcachedDataProvider
+%requires MllpUtil
+%requires FtpClientIo
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class GlobalTlsVerifyModeClientsTest
+
+#! A TLS server on 127.0.0.1 that records whether the TLS handshake of each connection succeeded
+class RecordingTlsServer {
+    private {
+        Socket server();
+        Counter done();
+        Mutex m();
+        list<bool> results = ();
+        #! what the server sends before the handshake, and the line that it waits for then (explicit TLS)
+        *string greeting;
+        *string upgrade_reply;
+    }
+
+    constructor(string cert, string key, *string greeting, *string upgrade_reply) {
+        self.greeting = greeting;
+        self.upgrade_reply = upgrade_reply;
+        server.setCertificate(cert);
+        server.setPrivateKey(key);
+        server.bind("127.0.0.1:0");
+        server.listen();
+    }
+
+    int getPort() {
+        return server.getPort();
+    }
+
+    #! Accepts one connection in the background
+    expectConnection() {
+        done.inc();
+        background sub () {
+            on_exit done.dec();
+            bool ok;
+            try {
+                Socket s;
+                if (greeting) {
+                    s = server.accept(10s);
+                    s.send(greeting);
+                    # the command that starts TLS: read up to the end of its line
+                    string line;
+                    while (line !~ /\r\n$/) {
+                        line += s.recv(1, 10s);
+                    }
+                    s.send(upgrade_reply);
+                    s.upgradeServerToSSL(10s);
+                } else {
+                    s = server.acceptSSL(10s);
+                }
+                ok = True;
+                s.close();
+            } catch (hash<ExceptionInfo> ex) {
+                ok = False;
+            }
+            m.lock();
+            on_exit m.unlock();
+            results += ok;
+        }();
+    }
+
+    #! Waits for the connections and returns whether their handshakes succeeded
+    list<bool> getResults() {
+        done.waitForZero();
+        m.lock();
+        on_exit m.unlock();
+        list<bool> rv = results;
+        results = ();
+        return rv;
+    }
+}
+
+#! Tests the process-wide TLS verification mode with the protocol clients and their ssl_verify_cert option (qore#8721)
+/** Each client connects to a TLS server whose certificate is not trusted: with TlsVerifyMode::Strict (the default), a
+    client that does not set the option refuses the server, and \c ssl_verify_cert False connects; with
+    TlsVerifyMode::Tolerant, a client that does not set the option connects, and \c ssl_verify_cert True refuses the
+    server.
+*/
+class GlobalTlsVerifyModeClientsTest inherits QUnit::Test {
+    private {
+        *TmpDir tmp;
+        *ServiceTlsPki pki;
+    }
+
+    constructor() : QUnit::Test("GlobalTlsVerifyModeClientsTest", "1.0") {
+        addTestCase("Pop3Client", \pop3Test());
+        addTestCase("ImapClient", \imapTest());
+        addTestCase("SmtpClient", \smtpTest());
+        addTestCase("RedisClient", \redisTest());
+        addTestCase("MemcachedClient", \memcachedTest());
+        addTestCase("MllpClient", \mllpTest());
+        addTestCase("FtpClient", \ftpTest());
+        addTestCase("FtpClientIo", \ftpClientIoTest());
+        addTestCase("invalid option values", \invalidOptionTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (ServiceTlsPki::unavailable()) {
+            return;
+        }
+        tmp = new TmpDir("tls-clients-");
+        pki = new ServiceTlsPki(tmp.path);
+    }
+
+    setUp() {
+        if (!pki) {
+            testSkip(ServiceTlsPki::unavailable());
+        }
+    }
+
+    tearDown() {
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+    }
+
+    #! Runs the four cases with a client factory; the factory takes the client's ssl_verify_cert option
+    private checkClient(string name, code connect, *string greeting, *string upgrade_reply) {
+        RecordingTlsServer server(pki.localhost_cert, pki.localhost_key, greeting, upgrade_reply);
+        int port = server.getPort();
+        # the expected handshake result in each combination
+        list<hash<auto>> cases = (
+            {"mode": TlsVerifyMode::Strict, "opts": {}, "ok": False},
+            {"mode": TlsVerifyMode::Strict, "opts": {"ssl_verify_cert": False}, "ok": True},
+            {"mode": TlsVerifyMode::Tolerant, "opts": {}, "ok": True},
+            {"mode": TlsVerifyMode::Tolerant, "opts": {"ssl_verify_cert": True}, "ok": False},
+        );
+        foreach hash<auto> c in (cases) {
+            set_global_tls_verify_mode(c.mode);
+            server.expectConnection();
+            *string err;
+            try {
+                connect(port, c.opts);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err + ": " + ex.desc;
+            }
+            string label = sprintf("%s %s %y", name, c.mode == TlsVerifyMode::Strict ? "Strict" : "Tolerant",
+                c.opts);
+            assertEq((c.ok,), server.getResults(), label + ": " + (err ?? "no error"));
+            if (!c.ok) {
+                assertRegex("verify", err ?? "", label + ": the client reports the verification error");
+            }
+        }
+    }
+
+    pop3Test() {
+        checkClient("Pop3Client", sub (int port, hash<auto> opts) {
+            Pop3Client pop3("pop3s://127.0.0.1:" + port, {"username": "u", "password": "p",
+                "connect_timeout": 10000, "io_timeout": 10000} + opts);
+            assertEq(opts.ssl_verify_cert, pop3.getInfo().ssl_verify_cert);
+            assertEq(exists opts.ssl_verify_cert, pop3.createSocket().isSslVerifyModeSet());
+            pop3.connect();
+        });
+    }
+
+    imapTest() {
+        checkClient("ImapClient", sub (int port, hash<auto> opts) {
+            ImapClient imap("imaps://127.0.0.1:" + port, {"username": "u", "password": "p",
+                "connect_timeout": 10000, "io_timeout": 10000} + opts);
+            assertEq(opts.ssl_verify_cert, imap.getInfo().ssl_verify_cert);
+            assertEq(exists opts.ssl_verify_cert, imap.createSocket().isSslVerifyModeSet());
+            imap.connect();
+        });
+    }
+
+    smtpTest() {
+        checkClient("SmtpClient", sub (int port, hash<auto> opts) {
+            SmtpClient smtp("smtps://127.0.0.1:" + port, {"connect_timeout": 10000, "read_timeout": 10000} + opts);
+            assertEq(opts.ssl_verify_cert, smtp.getInfo().ssl_verify_cert);
+            assertEq(exists opts.ssl_verify_cert, smtp.createSocket().isSslVerifyModeSet());
+            smtp.connect();
+        });
+    }
+
+    redisTest() {
+        checkClient("RedisClient", sub (int port, hash<auto> opts) {
+            RedisClient redis({"host": "127.0.0.1", "port": port, "tls": True, "connect_timeout": 10s,
+                "timeout": 10s, "no_connect": True} + opts);
+            assertEq(opts.ssl_verify_cert, redis.getSslVerifyCert());
+            redis.connect();
+            redis.disconnect();
+        });
+    }
+
+    memcachedTest() {
+        checkClient("MemcachedClient", sub (int port, hash<auto> opts) {
+            MemcachedClient mc({"url": "memcacheds://127.0.0.1:" + port, "connect_timeout": 10s,
+                "io_timeout": 10s} + opts);
+            assertEq(opts.ssl_verify_cert, mc.getSslVerifyCert());
+            mc.connect();
+            mc.disconnect();
+        });
+    }
+
+    mllpTest() {
+        checkClient("MllpClient", sub (int port, hash<auto> opts) {
+            MllpClient mllp("mllps://127.0.0.1:" + port, True, {"connect_timeout": 10s, "timeout": 10s} + opts);
+            mllp.disconnect();
+        });
+    }
+
+    ftpTest() {
+        # explicit TLS: the server answers the greeting and AUTH TLS, then starts the handshake
+        checkClient("FtpClient", sub (int port, hash<auto> opts) {
+            FtpClient ftp("ftps://u:p@127.0.0.1:" + port);
+            ftp.setTimeout(10s);
+            if (exists opts.ssl_verify_cert) {
+                ftp.setSslVerifyCert(opts.ssl_verify_cert);
+            }
+            assertEq(opts.ssl_verify_cert, ftp.getSslVerifyCert());
+            ftp.connect();
+        }, "220 ready\r\n", "234 go ahead\r\n");
+
+        FtpClient ftp();
+        ftp.setSslVerifyCert(True);
+        assertTrue(ftp.getSslVerifyCert());
+        ftp.setSslVerifyCert();
+        assertNothing(ftp.getSslVerifyCert(), "NOTHING returns to the process-wide mode");
+    }
+
+    ftpClientIoTest() {
+        # the control operation takes the setting; the connection is made when the operation is driven
+        checkClient("FtpClientIo", sub (int port, hash<auto> opts) {
+            FtpClientPollOperation op("127.0.0.1", port, True, True, "u", "p", NOTHING, opts.ssl_verify_cert);
+            AbstractPollOperation poll_op = op.getCurrentPollOp();
+            # drive the control operation until it fails (the server closes the connection after the handshake)
+            while (!poll_op.goalReached()) {
+                *hash<SocketPollInfo> info = poll_op.continuePoll();
+                if (!info) {
+                    break;
+                }
+                if (!Socket::poll((info,), 10s)) {
+                    throw "FTP-TEST-ERROR", "the FTP control operation timed out";
+                }
+            }
+        }, "220 ready\r\n", "234 go ahead\r\n");
+    }
+
+    invalidOptionTest() {
+        assertThrows("POP3-CONFIG-ERROR", sub () {
+            Pop3Client pop3("pop3s://127.0.0.1:1", {"username": "u", "password": "p", "ssl_verify_cert": 1});
+        });
+        assertThrows("IMAP-CONFIG-ERROR", sub () {
+            ImapClient imap("imaps://127.0.0.1:1", {"username": "u", "password": "p", "ssl_verify_cert": "x"});
+        });
+        assertThrows("REDIS-OPTION-ERROR", sub () {
+            RedisClient redis({"host": "127.0.0.1", "no_connect": True, "ssl_verify_cert": 1});
+        });
+        assertThrows("MEMCACHED-OPTION-ERROR", sub () {
+            MemcachedClient mc({"host": "127.0.0.1", "ssl_verify_cert": 1});
+        });
+        assertThrows("MLLP-OPTION-ERROR", sub () {
+            MllpClient mllp("mllps://127.0.0.1:1", False, {"ssl_verify_cert": 1});
+        });
+    }
+}

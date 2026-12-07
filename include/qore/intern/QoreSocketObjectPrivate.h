@@ -444,6 +444,9 @@ public:
     //! Sets the SSL verification mode, raising SOCKET-SSL-ERROR if a live TLS session cannot apply it (qore#8538)
     DLLLOCAL void setSslVerifyMode(int mode, ExceptionSink* xsink);
 
+    //! Returns the verification mode set on the socket, or QORE_SSL_VERIFY_MODE_UNSET if none is set (qore#8721)
+    DLLLOCAL int getSslVerifyModeSetting(ExceptionSink* xsink);
+
     //! Sets whether all peer certificates are accepted, raising SOCKET-SSL-ERROR if a live TLS session cannot apply
     //! verification settings when disabling accept-all (qore#8538)
     DLLLOCAL void acceptAllCertificates(bool accept_all, ExceptionSink* xsink);

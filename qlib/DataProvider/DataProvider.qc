@@ -561,6 +561,7 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
         module_host_hooks{module} = hooks;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the hooks that the host gives a module, if any (setModuleHostHooks())
     /** For a module's own trusted code, typically its initialization; code that a sandbox governs cannot read them.
 
@@ -578,6 +579,7 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
         return module_host_hooks{module};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the global data provider logger
     /** The logger is process-wide and set by trusted code: code that is sandboxed or acts for sandboxed code does not
         get the logger object, as if no logger were set, so that it cannot change the host's logger or use it
@@ -740,6 +742,7 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
         });
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the given data provider factory or @ref nothing if not present
     static *AbstractDataProviderFactory getFactory(string name) {
         DataProvider::checkRequest();
@@ -763,6 +766,7 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
         return factory_cache{name};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the given data provider factory or throws an exception if not present
     /** @param name the name of the data provider to retrieve
 
@@ -1144,6 +1148,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         return DataProviderSandboxState::mayRegisterShared();
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the data provider cache
     /** The cache is process-wide: sandboxed code cannot change it (see checkSharedRegistration())
     */
@@ -1197,6 +1202,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         }
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the given data provider type or @ref nothing if not present
     /** @param path a \c "/" separated path for the type; trailing path elements can be a path into fields
 
@@ -1210,6 +1216,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         return type_cache.getTypeImpl(path, False, \DataProvider::tryLoadTypeFromPath());
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the given data provider type or throws an exception if not present
     /** @param path a \c "/" separated path for the type; trailing path elements can be a path into fields
 
@@ -1225,6 +1232,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         return type_cache.getTypeImpl(path, True, \DataProvider::tryLoadTypeFromPath());
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the root type entry
     static DataProviderTypeEntry getTypeRoot() {
         return type_cache.getRoot();
@@ -2230,9 +2238,21 @@ if (action.data_provider_info) {
     }
 
     #! Shuts down background services related to data providers
-    /** @since DataProvider 3.0
+    /** Runs and removes every shutdown handler registered with registerShutdownHandler(); for the host's code, before
+        the process exits
+
+        @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs, also a trusted (governed) sandbox, cannot shut
+        down the services: they are shared by every caller of the process, and the handlers are the host's code
+        @throw DATA-PROVIDER-CALLBACK-ERROR code that is restricted or acts for restricted code and that no sandbox
+        governs (such as a method of a class that restricted code declared) cannot shut down the services
+
+        @since DataProvider 3.0
     */
-    static shutdown() {
+    static shutdown() [dom=PROCESS_CONTROL] {
+        # the services and the registry of their handlers are process-wide, and the handlers are the code of the host,
+        # which would run on the caller's thread (qore#8805)
+        SandboxManager::checkProcessWideRegistration("shut down data provider services");
+        DataProvider::checkNotRestricted("shut down data provider services", NOTHING);
         foreach hash<auto> i in ((remove smap).pairIterator()) {
             try {
                 i.value();

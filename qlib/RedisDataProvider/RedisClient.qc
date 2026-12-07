@@ -91,6 +91,9 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         #! TLS/SSL context options
         *hash<auto> ssl_opts;
 
+        #! The TLS verification setting; NOTHING = the process-wide TLS verification mode applies (qore#8721)
+        *bool ssl_verify_cert;
+
         #! Whether we are connected
         bool connected = False;
     }
@@ -126,7 +129,12 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         - \c timeout: operation timeout (default: 30s)
         - \c tls: whether to use TLS (default: False)
         - \c ssl_opts: TLS/SSL context options
+        - \c ssl_verify_cert: @ref True "True": verify the certificate chain and the host name of the server in TLS
+          connections; @ref False "False": do not verify the server; if not given, the process-wide TLS verification
+          mode applies (see set_global_tls_verify_mode()), which verifies the server by default
         - \c no_connect: if @ref True "True", the client is not connected by the constructor (default: False)
+
+        @throw REDIS-OPTION-ERROR the \c ssl_verify_cert option is not a boolean
 
         @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
             the network cannot create the client; a client that the host created and lent connects for the code that
@@ -158,6 +166,13 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         }
         if (opts.ssl_opts) {
             ssl_opts = opts.ssl_opts;
+        }
+        if (exists opts.ssl_verify_cert) {
+            if (opts.ssl_verify_cert.typeCode() != NT_BOOLEAN) {
+                throw "REDIS-OPTION-ERROR", sprintf("the ssl_verify_cert option must be a boolean; got type %y",
+                    opts.ssl_verify_cert.type());
+            }
+            ssl_verify_cert = opts.ssl_verify_cert;
         }
         # Auto-connect unless disabled
         if (!opts.no_connect) {
@@ -226,6 +241,23 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         }
     }
 
+    #! Sets the verification of the server in TLS connections made afterwards
+    /** @param verify @ref True "True": verify the certificate chain and the host name of the server;
+        @ref False "False": do not verify the server; @ref nothing: the process-wide TLS verification mode applies
+        (see set_global_tls_verify_mode()), which verifies the server by default
+    */
+    setSslVerifyCert(*bool verify) {
+        ssl_verify_cert = verify;
+    }
+
+    #! Returns the verification setting of the server in TLS connections
+    /** @return @ref True "True" if the server is verified, @ref False "False" if not, or @ref nothing if the
+        process-wide TLS verification mode applies
+    */
+    *bool getSslVerifyCert() {
+        return ssl_verify_cert;
+    }
+
     #! Connects to the Redis server
     /** Establishes a connection to the Redis server and performs authentication
         and database selection if configured.
@@ -242,6 +274,12 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
 
         sock.setSendTimeout(io_timeout);
         sock.setRecvTimeout(io_timeout);
+        # an explicit TLS verification setting; without one, the process-wide mode applies (qore#8721)
+        if (exists ssl_verify_cert) {
+            sock.setSslVerifyMode(ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
+        } else {
+            sock.resetSslVerifyMode();
+        }
 
         string target = sprintf("%s:%d", host, port);
         try {

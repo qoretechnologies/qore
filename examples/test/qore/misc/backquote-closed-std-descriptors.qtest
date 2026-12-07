@@ -1,0 +1,100 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the pipe of a backquote command and the standard output of its process when the standard descriptors of the process were closed by native code
+# test-exec-mode: children - the checks run in child processes that set their own --exec-mode, whose native code closes standard descriptors
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+# the children close standard descriptors with the "cppapiuser" test module, which is built into the build tree and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+
+%exec-class BackquoteClosedStdDescriptorsTest
+
+#! The output of a command is captured when standard descriptors were closed after initialization (qore#8661)
+/** A host or a module can close the standard descriptors 0, 1 and 2 after the library was initialized; the pipe that
+    the output of a backquote command is read from then takes the lowest free numbers.  The command's process makes its
+    standard output from the pipe's write end and closes both ends, so an end numbered 1 closed its standard output,
+    and its output was lost.  The library moves the ends of the pipe above the standard descriptors.
+
+    The cases run in child processes whose standard descriptors are /dev/null and whose native code closes some of them
+    after the library was initialized, in each execution mode: the backquote operator and backquote() capture the whole
+    output and the exit code.  With a debug library, a child also holds a command at its pipe (dbg_backquote_hold())
+    and reports the numbers of the pipe's own descriptors, which must be above the standard descriptors: an end left on
+    0 or 2 does not change the command's output, but it is a standard descriptor of the process while the pipe exists.
+*/
+class BackquoteClosedStdDescriptorsTest inherits QUnit::Test {
+    public {
+        #! the descriptors that the children close: "1" makes the pipe's read end 1, "0,1" and "all" make its ends 0
+        #! and 1, "0,2" makes them 0 and 2; "0" and "2" take one end each
+        const Closed = ("0", "1", "2", "0,1", "0,2", "all");
+
+        #! the execution modes of the children
+        const Modes = ("ast", "ir", "jit", "tiered");
+    }
+
+    constructor() : QUnit::Test("backquote with closed standard descriptors", "1.0") {
+        foreach string closed in (Closed) {
+            addTestCase(sprintf("the output of a command is captured when descriptors %s were closed", closed),
+                \closedTest(), closed);
+        }
+        set_return_value(main());
+    }
+
+    closedTest(string closed) {
+        foreach string mode in (Modes) {
+            hash<string, string> r = runChild(closed, mode);
+            string label = sprintf("closed %s/%s", closed, mode);
+            assertEq(NOTHING, r.error, label + ": no error");
+            assertEq("\"operator-output\"", r.op, label + ": the operator captures the output");
+            assertEq("\"function-output\"", r.func, label + ": backquote() captures the output");
+            assertEq("3", r.code, label + ": backquote() gives the exit code");
+            assertEq("80000", r.size, label + ": the whole output is read");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertEq("\"held-output\"", r.held, label + ": the held command's output is captured");
+                *list<*string> ends = (r.pipe ?? "") =~ x/^"([0-9]+),([0-9]+)"$/;
+                assertEq(2, ends.size(), sprintf("%s: the pipe's descriptors are reported: %y", label, r.pipe));
+                foreach *string end in (ends) {
+                    assertGt(2, end.toInt(), sprintf("%s: the pipe's descriptor %s is not a standard descriptor",
+                        label, end));
+                }
+            }
+        }
+    }
+
+    #! runs the child with the given descriptors closed in the given mode, and returns its results
+    private hash<string, string> runChild(string closed, string mode) {
+        TmpDir dir("backquote-closed-std-");
+        string out = dir.path + "/result.txt";
+        list<string> opts = ("--enable-debug", "--exec-mode=" + mode);
+        if (mode == "tiered") {
+            opts += ("--jit-ir-threshold=3", "--jit-jit-threshold=10");
+        }
+        # the standard descriptors are /dev/null (the child closes some of them): no case can reach a terminal
+        string cmd = sprintf("'%s' -b %s '%s/backquote-closed-std-descriptors-child.q' '%s' %s </dev/null >/dev/null "
+            "2>&1", TestInterpreter::qore_interpreter(), opts.join(" "), get_script_dir(), out, closed);
+        string label = sprintf("closed %s/%s", closed, mode);
+        assertEq(0, system(cmd), label + ": the child ended");
+        hash<string, string> rv;
+        if (is_file(out)) {
+            foreach string line in (ReadOnlyFile::readTextFile(out).split("\n")) {
+                if (line) {
+                    *list<auto> w = regex_extract(line, "^([^ ]+) (.*)$");
+                    assertTrue(exists w, sprintf("%s: the child reported a result line: %y", label, line));
+                    if (w) {
+                        rv{w[0]} = w[1];
+                    }
+                }
+            }
+        }
+        assertGt(0, rv.size(), label + ": the child reported");
+        return rv;
+    }
+}

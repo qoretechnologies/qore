@@ -264,7 +264,8 @@ class FtpClientIoTest inherits QUnit::Test {
     */
     testCompositeFtps() {
         # secure control channel and secure data channel
-        FtpClientIo::FtpClientPollOperation op("127.0.0.1", port, True, True, "user", "pass");
+        # the server's certificate is self-signed: the test is not about its verification (qore#8721)
+        FtpClientIo::FtpClientPollOperation op("127.0.0.1", port, True, True, "user", "pass", NOTHING, False);
         driveComposite(op);
         assertTrue(op.isLoggedIn(), "FTPS login should complete over the TLS control channel");
         assertTrue(op.getControlOp().isSecure(), "the control channel should be TLS");

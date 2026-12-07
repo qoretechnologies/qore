@@ -365,6 +365,7 @@ public class SpeechProviderRegistry {
         remove synthesizer_cache{mode};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the transcriber factory for the given mode, lazy-loading if needed
     static *AbstractTranscriberFactory getTranscriberFactory(string mode) {
         if (transcriber_cache{mode}) {
@@ -384,6 +385,7 @@ public class SpeechProviderRegistry {
         return transcriber_cache{mode};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the transcriber factory for the given mode, or throws
     static AbstractTranscriberFactory getTranscriberFactoryEx(string mode) {
         *AbstractTranscriberFactory f = getTranscriberFactory(mode);
@@ -396,6 +398,7 @@ public class SpeechProviderRegistry {
         return f;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the synthesizer factory for the given mode, lazy-loading if needed
     static *AbstractSpeechSynthesizerFactory getSynthesizerFactory(string mode) {
         if (synthesizer_cache{mode}) {
@@ -415,6 +418,7 @@ public class SpeechProviderRegistry {
         return synthesizer_cache{mode};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the synthesizer factory for the given mode, or throws
     static AbstractSpeechSynthesizerFactory getSynthesizerFactoryEx(string mode) {
         *AbstractSpeechSynthesizerFactory f = getSynthesizerFactory(mode);

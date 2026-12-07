@@ -57,6 +57,9 @@ ALLOWLIST = {
 UNRESOLVED_ALLOWLIST = {
     # the test module registers the option names that a test gives it, none of which is a secret
     ("examples/test/module-cpp-api/datasource-option-setter/dsoptprobe-module.cpp", "opt"),
+    # the test driver registers the option names of the test of the option name rule, declared not sensitive on
+    # purpose, to test which of them Qore masks by their names (qore#8811)
+    ("modules/dbi_test/src/dbi_test-module.cpp", "optname"),
 }
 
 STRING = r'"(?:[^"\\\n]|\\.)*"'

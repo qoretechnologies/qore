@@ -316,10 +316,12 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
         }
         hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts({
             "protocol": protocol,
-            # HTTPClient does not verify server certificates by default, whereas HttpClientIo does
-            "ssl_verify_mode": options.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE,
             "redirect_passthru": options.redirect_passthru.toBool(),
         });
+        # without ssl_verify_cert, the process-wide TLS verification mode applies, as with HTTPClient (qore#8721)
+        if (exists options.ssl_verify_cert) {
+            mgr_opts.ssl_verify_mode = options.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
+        }
         if (options.connect_timeout) {
             mgr_opts.connect_timeout = options.connect_timeout;
         }
@@ -367,8 +369,11 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
             "error_passthru": http.getErrorPassthru(),
             "pre_encoded_urls": http.getPreEncodedUrls(),
             "assume_encoding": http.getAssumedEncoding(),
-            "ssl_verify_cert": config.ssl_verify_cert.toBool(),
         };
+        # an unset option stays unset: the process-wide TLS verification mode applies (qore#8721)
+        if (exists config.ssl_verify_cert) {
+            rv.ssl_verify_cert = config.ssl_verify_cert.toBool();
+        }
         if (config.username.val()) {
             rv.username = config.username;
             rv.password = config.password;
