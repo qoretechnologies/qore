@@ -95,6 +95,7 @@ public class FileLocationHandlerEnvFilterTest inherits QUnit::Test {
 
     #! Runs the child script with the given list of connections in the environment and returns its results
     private hash<string, bool> runChild(string mode, string connections) {
+        # live-provider-optin: the list of connection names (no credential) is saved and restored around the case
         *string previous = getenv("QORE_FILE_LOCATION_CONNECTIONS");
         on_exit {
             if (exists previous) {
