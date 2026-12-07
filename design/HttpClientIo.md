@@ -533,6 +533,15 @@ the monotonic clock (`clock_get_monotonic_us()`), and waits are rounded up to mi
 request may be sent again is decided by the stream's `requestDeadlineExpired()` flag, not by comparing
 clocks after a wait.
 
+The creation of a connection to a key is claimed (`creating`, under `create_mutex`) by one request at a time;
+the others wait on `create_cond` for its result.  Every release of a claim (`releaseCreation()`, the end of a
+background race, the teardown and removal of an asynchronous race), the handover of a race to the background and
+the closing of a race's candidates (`heCloseLegs()`) run with the cancellation of the thread deferred
+(`defer_thread_cancel()`): the lock of the release is a cancellation point,
+which raises a pending cancellation again, so a creation that a cancellation ended would otherwise keep its claim,
+and later requests would wait for a creation that nobody makes (qore#8891).  `getConnection()` sets up the release
+before it takes the claim, so no cancellation point lies between them.
+
 ## Module Registration
 
 ### CMakeLists.txt

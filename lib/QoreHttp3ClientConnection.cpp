@@ -68,7 +68,8 @@ Http3ClientConnection::Http3ClientConnection(const char* target_host, int target
         QoreSSLPrivateKey* client_key,
         const std::string& ssl_ca_file,
         const std::string& ssl_ca_path,
-        QoreSSLTrustStore* ssl_trust_store)
+        QoreSSLTrustStore* ssl_trust_store,
+        const std::string& ssl_pinned_cert_der)
     : HttpClientConnectionBase(target_host, target_port, /* ssl_required (always for H3) */ true),
       max_concurrent_streams_(max_concurrent_streams),
       ssl_verify_mode_(ssl_verify_mode),
@@ -76,6 +77,7 @@ Http3ClientConnection::Http3ClientConnection(const char* target_host, int target
       ssl_ca_file_(ssl_ca_file),
       ssl_ca_path_(ssl_ca_path),
       ssl_trust_store_(ssl_trust_store),
+      ssl_pinned_cert_der_(ssl_pinned_cert_der),
       client_cert_(client_cert),
       client_key_(client_key) {
     // a reference of its own: the connection can outlive its manager
@@ -177,6 +179,14 @@ int Http3ClientConnection::buildAndSubmit(ExceptionSink* xsink) {
     if (ssl_trust_store_) {
         // an in-memory trust store, which takes precedence over the CA locations (qoretechnologies/qore#7248)
         qore_socket_object_private(sock_priv_raw).setSslTrustStoreForAsyncPoll(ssl_trust_store_, xsink);
+        if (*xsink) {
+            return -1;
+        }
+    }
+    if (!ssl_pinned_cert_der_.empty()) {
+        // the certificate pinned for the server, which the QUIC session checks instead of the certificate chain and
+        // the host name (qore#8723); the socket is not submitted yet
+        qore_socket_object_private(sock_priv_raw).setSslPinnedCertForAsyncPoll(ssl_pinned_cert_der_, xsink);
         if (*xsink) {
             return -1;
         }

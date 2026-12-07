@@ -65,7 +65,8 @@ class ServiceTlsPolicyTest inherits QUnit::Test {
 
     constantsTest() {
         assertEq(("ssl_trust_store", "ssl_ca_file", "ssl_ca_path"), ServiceTlsTrustOptions);
-        assertEq(("ssl_verify_cert", "ssl_verify_mode", "accept_all_certs"), ServiceTlsVerifyOptions);
+        assertEq(("ssl_verify_cert", "ssl_verify_mode", "accept_all_certs", "ssl_pinned_cert"),
+            ServiceTlsVerifyOptions);
         assertEq(ServiceTlsTrustOptions + ServiceTlsVerifyOptions, ServiceTlsOptions);
     }
 

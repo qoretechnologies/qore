@@ -40,7 +40,11 @@ conn://<connection-name>/<path>[{<options>}]
     Resolution proceeds in tiers:
     - the connection returns a \c ConnectionProvider::FileLocationRedirect hash naming an existing scheme, and
       dispatch re-enters that scheme's handler; this covers the local filesystem, FTP, SFTP, and plain HTTP,
-      reusing those handlers' blocking, streaming, and polling implementations unchanged
+      reusing those handlers' blocking, streaming, and polling implementations unchanged; the options of the
+      location take precedence over those of the redirect, except for those that the redirect names in its
+      \c fixed_opts: a location option with one of these names that sets another value than the connection's raises
+      \c LOCATION-ERROR (an \c ftp or \c ftps connection fixes \c ssl_verify_cert in this way;
+      <a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
     - the connection provides a native handler object through
       \c ConnectionProvider::AbstractConnection::getFileLocationHandler()
 
@@ -314,7 +318,8 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
                 "handler": handler,
                 "scheme": redirect.scheme,
                 "location": redirect.location,
-                "opts": passOptions(scheme, conn_name, path, handler, opts, write, redirect.opts),
+                "opts": passOptions(scheme, conn_name, path, handler, opts, write, redirect.opts,
+                    redirect.fixed_opts),
                 "conn_opts": redirect.opts,
             };
         }
@@ -368,16 +373,21 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         @param opts the location options
         @param write @ref True if the location will be written to
         @param add options supplied by the connection, which the location options override
+        @param fixed the options of \a add that the location options cannot change: a location option with one of
+        these names is accepted only if its converted value is the one in \a add, and is refused if \a add has no
+        value for it (qore#8744)
 
         @return the options to pass to the target handler
 
-        @throw LOCATION-ERROR an option is not supported by the target handler
+        @throw LOCATION-ERROR an option is not supported by the target handler; a location option sets another value
+        for an option of \a fixed
 
         @note The location reported in an option error is built from the connection name and path rather than
         from the target location, which may carry credentials
     */
     private *hash<auto> passOptions(string scheme, string conn_name, string path,
-            AbstractFileLocationHandler handler, *hash<auto> opts, bool write, *hash<auto> add) {
+            AbstractFileLocationHandler handler, *hash<auto> opts, bool write, *hash<auto> add,
+            *list<string> fixed) {
         # options declared by this handler are consumed here; everything else is passed through to the target
         hash<auto> pass = (opts ?? {}) - (keys ConnectionLocationOpts);
         # ... except options that this handler and the target both declare, which must be forwarded
@@ -389,9 +399,18 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         }
 
         # NOTE: options from the location string take precedence over options supplied by the connection; the
-        # caller wrote the former explicitly
-        return FileLocationHandler::checkOptions(sprintf("%s://%s/%s", scheme, conn_name, path), handler,
-            add + pass, !write);
+        # caller wrote the former explicitly, except for the options that the connection fixes
+        string loc = sprintf("%s://%s/%s", scheme, conn_name, path);
+        *hash<auto> rv = FileLocationHandler::checkOptions(loc, handler, add + pass, !write);
+        foreach string key in (fixed) {
+            # the converted value of the location's option must be the connection's (qore#8744)
+            if (pass.hasKey(key) && rv{key} !== add{key}) {
+                throw "LOCATION-ERROR", sprintf("location %y: connection %y sets the %y option of its locations; "
+                    "the location's %y option cannot set another value; use a connection with that setting instead",
+                    loc, conn_name, key, key);
+            }
+        }
+        return rv;
     }
 
     #! Returns the file API registered for the given application, if any
