@@ -510,6 +510,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         #! dbgSetCreationClaimedHook(); qore#8309)
         static *code<nothing(string)> dbg_creation_claimed_hook;
 
+        #! The test hook called at the points of a step of an async happy-eyeballs race where a failure ends the race
+        #! (see dbgSetAsyncRaceStepHook(); qore#8891)
+        static *code<nothing(string, string)> dbg_async_race_step_hook;
+
         #! The code called once when the first request is submitted on a connection (see setFirstConnectionCallback())
         *code<nothing()> first_connection_callback;
 
@@ -2870,6 +2874,26 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
             "managers", hook);
         dbg_creation_claimed_hook = hook;
     }
+
+    #! Sets the test hook called in a step of an async happy-eyeballs race; a debug build of the library only
+    #! (qore#8891)
+    /** For tests: the hook is process-wide (called for every manager in the process), so only trusted code with
+        process control can set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, called with the pool key and the point of the step in the thread of the step, with the
+        lock of the async races held, or @ref nothing to remove it: \c "claim" (startAsyncHE(): the race and its HTTP/3
+        candidate are registered, before the lock of the creation claims), \c "single" (startSingleConnectionAsync():
+        the connection is created, before the lock of the pool), \c "commit" (before the winner is committed),
+        \c "finish" (before the winner is pooled), \c "pooled" (the winner is pooled, with the lock of the pool held);
+        a cancellation of the thread in the hook stays pending, while any other exception fails the step there
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+    */
+    static dbgSetAsyncRaceStepHook(*code<nothing(string, string)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the async race step hook of HTTP client connection "
+            "managers", hook);
+        dbg_async_race_step_hook = hook;
+    }
     #! @endcond
 %endif
 
@@ -2952,6 +2976,23 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         } catch (hash<ExceptionInfo> hex) {
             log(LoggerLevel::ERROR, "the creation-claimed test hook raised an exception: %s",
                 get_exception_string(hex));
+        }
+    }
+
+    #! Calls the async race step test hook, if any (a debug build of the library only; qore#8891)
+    /** A cancellation of the thread in the hook stays pending and is raised by the next cancellation point of the
+        step, as one delivered there would be; any other exception of the hook fails the step at the point
+    */
+    private callAsyncRaceStepHook(string key, string point) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING || !dbg_async_race_step_hook) {
+            return;
+        }
+        try {
+            dbg_async_race_step_hook(key, point);
+        } catch (hash<ExceptionInfo> hex) {
+            if (hex.err != "THREAD-CANCELLED") {
+                rethrow;
+            }
         }
     }
 
@@ -4802,6 +4843,14 @@ printf("%d connection(s) migrated\n", migrated);
         its own cancelable controller submission and, on each wake, calls this
         method again — the race is advanced one step per call.
 
+        A step that fails, also with a cancellation of the calling thread, ends the race: its candidates are closed
+        (except a winner that the step already pooled) and its claim of the creation of the origin's connection is
+        released (the other callers driving the same race then start a new one).  Between steps, the race belongs to
+        the callers that drive it: one that stops calling this method before the race ends (when its operation is
+        cancelled, or when a cancellation is raised in its wait for the lock of the races, before the step) must call
+        @ref abandonAsyncHEForUrl(), or the race keeps its candidates and its claim, and the synchronous requests for
+        the origin wait for the claim until their connect timeout or their deadline (qore#8891).
+
         @param url the target URL (only scheme, host, and port are used)
         @param conn_out set to the connection the caller should track for
         failure detection (the H3 candidate while a race is in progress, or the
@@ -4945,6 +4994,14 @@ printf("%d connection(s) migrated\n", migrated);
         # async_race_lock -> {pool_lock | create_mutex} (never the reverse; the
         # sync path never takes async_race_lock), so this cannot deadlock.
         AutoLock arl(async_race_lock);
+        # A step of a race that fails, also with a cancellation of the thread (the locks of the claims and of the commit
+        # of a winner are cancellation points), ends the race: it could otherwise be left half-advanced, with its losers
+        # closed and its winner not pooled, and it would keep its claim of the creation until a caller abandons it.
+        # Idempotent: a race that the step already ended (heAsyncTerminal(), heStartAsyncLeg(), finishAsyncRace() once
+        # its winner is pooled or at shutdown), or a call that started none, leaves nothing to end.  A cancellation in
+        # the wait for the lock above is raised before the step and leaves the race as the last step left it, for the
+        # next call or abandonAsyncHEForUrl() (qore#8891)
+        on_error defer_thread_cancel(\abandonAsyncRaceLocked(), key);
 
         if (async_races.hasKey(key)) {
             # Brand-new-key race already in flight — advance it one step
@@ -5008,6 +5065,16 @@ printf("%d connection(s) migrated\n", migrated);
 
     #! Internal: tears down any in-flight async happy-eyeballs race for a key; see @ref abandonAsyncHEByKey()
     private abandonAsyncHEByKeyIntern(string key) {
+        # The wait for the lock cannot be interrupted by a cancellation (it runs deferred), but it is bounded and cannot
+        # deadlock: the holders of async_race_lock are a step of a race (acquireConnectionAsyncIntern()), the race
+        # timers' callbacks, isUnresolvedRaceLeg() and closeAllIntern().  Holding it, they take only pool_lock and
+        # create_mutex, whose holders never take async_race_lock nor wait on the network (a waiter on create_cond
+        # releases create_mutex), create and submit connections (the host is resolved by the connection's poll
+        # operation, not here), close connections (which waits only for the calls in progress on the connection, short
+        # and non-blocking, and for the connection's I/O thread to cancel and close its operation; the manager's code
+        # runs on callback workers, never on an I/O thread), add and cancel timers (which wait for no callback) and
+        # notify notifiers.  None waits on the network or on the caller of a race; the only code of another party that
+        # runs then is the manager's logger (log(), as below), which the application provides.
         AutoLock al(async_race_lock);
         if (!async_races.hasKey(key)) {
             return;
@@ -5036,6 +5103,16 @@ printf("%d connection(s) migrated\n", migrated);
     private *EventNotifier startSingleConnectionAsync(hash<auto> url_info, string key,
             string protocol, reference<*HttpClientConnection> conn_out) {
         HttpClientConnection conn = createConnection(url_info, key, protocol);
+        # a connection that a failure leaves outside the pool, also with a cancellation in the wait for the pool's lock,
+        # is closed: it belongs to nobody (one that the shutdown closed keeps its reason; qore#8891)
+        bool pooled;
+        on_error if (!pooled && !conn.isClosed()) {
+            defer_thread_cancel(sub () {
+                recordClose(conn, "its creation failed");
+                try { conn.close(); } catch () {}
+            });
+        }
+        callAsyncRaceStepHook(key, "single");
         {
             AutoWriteLock al(pool_lock);
             if (shutdown) {
@@ -5047,6 +5124,7 @@ printf("%d connection(s) migrated\n", migrated);
                 pool{key} = ();
             }
             push pool{key}, conn;
+            pooled = True;
             conn.setControllerRef(controller);
             submitConnectionToController(key, conn);
             # Reserve+release under the same lock so the pool-scan path can't
@@ -5104,6 +5182,11 @@ printf("%d connection(s) migrated\n", migrated);
         race.started = now_us();
         race.url_info = url_info;
         race.key = key;
+        # the race owns its HTTP/3 candidate from here on: it is registered before the lock of the claims, a
+        # cancellation point, so that a failure from here on ends it with its candidate closed (see
+        # acquireConnectionAsyncIntern(); qore#8891)
+        async_races{key} = race;
+        callAsyncRaceStepHook(key, "claim");
         # Coordinate with the sync per-key creating{} gate so a concurrent sync
         # getConnection() for the same brand-new key waits on create_cond and
         # then reuses our pooled winner instead of starting a duplicate race.
@@ -5113,7 +5196,6 @@ printf("%d connection(s) migrated\n", migrated);
                 race.creating_claim = claimCreationLocked(key);
             }
         }
-        async_races{key} = race;
 
         # Stagger: H3 gets a head start before H2 begins.  The timer wakes the
         # caller (which re-enters advanceAsyncHE) so H2 still starts even if H3
@@ -5165,6 +5247,7 @@ printf("%d connection(s) migrated\n", migrated);
                 int h3_state = race.h3conn.getConnectionState();
                 if (h3_state == HttpClientConnectionState::Ready) {
                     heAbandonTimers(race);
+                    callAsyncRaceStepHook(key, "commit");
                     heCommitWinner(race.h3conn, race.h3conn, NOTHING, NOTHING, key);
                     finishAsyncRace(key, race.h3conn);
                     conn_out = race.h3conn;
@@ -5207,6 +5290,7 @@ printf("%d connection(s) migrated\n", migrated);
                 w = h1;
             }
             if (w) {
+                callAsyncRaceStepHook(key, "commit");
                 heCommitWinner(w, race.h3conn, h2, h1, key);
                 finishAsyncRace(key, w);
                 conn_out = w;
@@ -5454,6 +5538,14 @@ printf("%d connection(s) migrated\n", migrated);
         path).  @note Caller holds async_race_lock.
     */
     private finishAsyncRace(string key, HttpClientConnection winner) {
+        callAsyncRaceStepHook(key, "finish");
+        # once the winner is pooled, other callers can take it as soon as the pool's lock is released: a failure from
+        # then on ends the race without closing it (the teardown of acquireConnectionAsyncIntern() then finds no race;
+        # qore#8891)
+        bool pooled;
+        on_error if (pooled) {
+            removeAsyncRaceLocked(key);
+        }
         {
             AutoWriteLock al(pool_lock);
             if (shutdown) {
@@ -5465,6 +5557,8 @@ printf("%d connection(s) migrated\n", migrated);
                 pool{key} = ();
             }
             push pool{key}, winner;
+            pooled = True;
+            callAsyncRaceStepHook(key, "pooled");
             winner.setControllerRef(controller);
             submitConnectionToController(key, winner);
             if (winner.tryReserveStream()) {
