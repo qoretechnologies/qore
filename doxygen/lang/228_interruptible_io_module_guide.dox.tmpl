@@ -360,6 +360,10 @@ if (fd < 0) {
 }
     @endcode
     A directory stream is opened on a moved descriptor with \c fdopendir(), and a \c FILE stream with \c fdopen().
+    For C++ stream I/O (\c std::istream / \c std::ostream), use \c QoreFdIStream or \c QoreFdOStream
+    (<tt>qore/QoreFdStreambuf.h</tt>, feature macro \c _QORE_HAS_FD_STREAMBUF) instead of \c std::ifstream or
+    \c std::ofstream: they open with \c O_CLOEXEC and pass the descriptor through
+    <tt>q_move_from_standard_descriptor()</tt>.
     The descriptors that a third-party library creates inside its own code are reached through the library's hooks
     where it has them (a socket-creation callback, for example); those that it has none for are covered only by the
     reopening of closed standard descriptors when a sandbox is activated.
