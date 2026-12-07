@@ -101,6 +101,9 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         addTestCase("options are not published into an action registered again with the same call reference",
             \sameCallbackTest());
         addTestCase("a caller whose sandbox cannot be determined gets the options for itself", \failClosedTest());
+        addTestCase("a sandboxed caller gets the retained failure of the callback", \sandboxedFailureTest());
+        addTestCase("a restricted caller gets the retained failure of the callback", \restrictedFailureTest());
+        addTestCase("callers that may not publish wait for the job that builds the options", \mergedJobTest());
         set_return_value(main());
     }
 
@@ -263,6 +266,108 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         assertPublished(app, "options built for trusted code");
     }
 
+    sandboxedFailureTest() {
+        Program reader = getReader();
+        reader.setSandboxManager(new SandboxManager());
+        failureTest(reader);
+    }
+
+    restrictedFailureTest() {
+        failureTest(getReader(PO_NO_UNCONTROLLED_APIS));
+    }
+
+    #! Checks that the catalog worker calls a failing callback once for callers that may not publish what they build
+    /** They get the retained failure, so that they cannot keep the shared worker busy with the callback; a caller that
+        may publish calls it again, and so does a caller of the action registered again (qore#8804)
+    */
+    private failureTest(Program reader) {
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        string key = app + "/act";
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        registerAction(app, sub (reference<hash<DataProviderActionInfo>> info) {
+            Calls::tids{key} += gettid();
+            throw "FIXTURE-ERROR", sprintf("call %d", ++Calls::count{key});
+        });
+
+        for (int i = 0; i < 5; ++i) {
+            hash<auto> rv = reader.callFunction("get_error", app);
+            assertEq("FIXTURE-ERROR", rv.err, "the caller gets the callback's failure");
+            assertEq("call 1", rv.desc, "the caller gets the failure of the first call");
+        }
+        assertEq(1, Calls::count{key}, "the callback was called once");
+        assertTrue(Calls::tids{key}[0] != gettid(), "the catalog worker ran the callback");
+
+        # a caller that may publish calls the callback again
+        assertThrows("FIXTURE-ERROR", "call 2", \DataProviderActionCatalog::checkAppActionOptions(), (app, "act"));
+        assertEq(2, Calls::count{key});
+        hash<auto> rv = reader.callFunction("get_error", app);
+        assertEq("call 2", rv.desc, "the caller gets the failure retained last");
+        assertEq(2, Calls::count{key});
+
+        # the action registered again has its callback called again, also for such a caller
+        DataProviderActionCatalog::deregisterDynamicApp(app);
+        registerApp(app);
+        registerAction(app, Calls::get(app, "act"));
+        rv = reader.callFunction("get", app);
+        assertEq("options built for trusted code", rv.desc);
+        assertEq(3, Calls::count{key});
+        assertPublished(app, "options built for trusted code");
+    }
+
+    #! Checks that a caller that may not publish waits for the job of the catalog worker that builds the options of
+    #! the action already, instead of queuing another one that would call the callback again (qore#8804)
+    mergedJobTest() {
+%ifdef QoreDebug
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        string key = app + "/act";
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        Queue entered();
+        Counter gate(1);
+        registerAction(app, sub (reference<hash<DataProviderActionInfo>> info) {
+            ++Calls::count{key};
+            entered.push(True);
+            gate.waitForZero();
+            info.desc = "options built for trusted code";
+        });
+
+        int waits = DataProviderActionCatalog::getOutputTypeWaits();
+        Queue results();
+        int started = 0;
+        on_exit {
+            if (gate.getCount()) {
+                gate.dec();
+            }
+            while (started--) {
+                results.get(60s);
+            }
+        }
+        list<Program> readers = (getReader(PO_NO_UNCONTROLLED_APIS), getReader());
+        readers[1].setSandboxManager(new SandboxManager());
+        background results.push(readers[0].callFunction("get", app));
+        ++started;
+        # the first caller's job runs the callback
+        assertTrue(entered.get(60s));
+        background results.push(readers[1].callFunction("get", app));
+        ++started;
+        # the second caller waits for the job of the first
+        assertTrue(DataProviderActionCatalog::waitForOutputTypeWaits(waits + 1, 60s));
+        gate.dec();
+
+        for (int i = 0; i < 2; ++i) {
+            hash<auto> rv = results.get(60s);
+            --started;
+            assertEq("options built for trusted code", rv.desc, "each caller gets the options");
+            assertFalse(rv.callback);
+        }
+        assertEq(1, Calls::count{key}, "the callback was called once");
+        assertPublished(app, "options built for trusted code");
+%else
+        testSkip("the test needs the catalog worker's test hooks, which only debug builds have");
+%endif
+    }
+
     #! Checks that a caller that may not publish what it builds gets the options that the catalog worker built
     /** The callback runs on the worker, where no sandbox governs it and no restriction of the caller applies, and the
         worker publishes the options for every caller (qore#8804)
@@ -295,6 +400,14 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
             "hash<auto> sub get(string app) {\n"
             "    hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, \"act\");\n"
             "    return {\"desc\": info.desc, \"callback\": exists info.get_dynamic_options};\n"
+            "}\n"
+            "hash<auto> sub get_error(string app) {\n"
+            "    try {\n"
+            "        DataProviderActionCatalog::checkAppActionOptions(app, \"act\");\n"
+            "        return {};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {\"err\": ex.err, \"desc\": ex.desc};\n"
+            "    }\n"
             "}\n", "reader-dynamic-options");
         return reader;
     }

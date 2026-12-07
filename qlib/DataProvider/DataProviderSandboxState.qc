@@ -64,7 +64,9 @@ class DataProviderSandboxState {
         declarations of a name that it does not own; an action it registered would be decided by the declarations of
         an app it does not own, and a file API it registered would be attached to such an app.  Code that is
         restricted or acts for restricted code (Qore::SandboxManager::isRestricted(), also through a policy barrier
-        or a system-policy capability) therefore registers nothing in the process-wide catalog: no app, pending app,
+        or a system-policy capability: a restricting sandbox governs it; code restricted only with parse options, as
+        @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS", that no sandbox governs registers as any code
+        that no sandbox governs) therefore registers nothing in the process-wide catalog: no app, pending app,
         action, pending or lazy action registration, file API, factory or type; modules register them in their
         initialization, which no sandbox governs.  It cannot remove them either: a dynamic app, a file API or a
         discovery inventory provider that it removed would be removed for every caller.
