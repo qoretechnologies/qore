@@ -124,6 +124,8 @@ class FtpPollerTest inherits QUnit::Test {
         addTestCase("the data provider's sort options order the file events", \dataProviderSortTest());
         addTestCase("an observer refusal keeps the file and polling", \observerRefusalTest());
         addTestCase("a post-transfer error stops polling", \postTransferErrorStopsTest());
+        addTestCase("a poller stopped by a post-transfer error in startInline() can be started again",
+            \restartAfterInlinePostTransferErrorTest());
         addTestCase("a deleted object in the post-transfer code stops a started poller, which can be started again",
             \deletedObjectPostTransferTest());
         addTestCase("relative paths", \relativePathTest());
@@ -819,6 +821,58 @@ class FtpPollerTest inherits QUnit::Test {
         assertEq(0, done.waitForZero(30s), "polling stopped after the post-transfer error");
         assertEq("POST-ERROR", stop_ex.err);
         assertEq((basename(tf.path),), poller.files);
+    }
+
+    # an inline run that a post-transfer error ended leaves the poller stopped: start() starts a new polling thread,
+    # which polls (qore#8852)
+    private restartAfterInlinePostTransferErrorTest() {
+        FtpServer serv(getPort(), m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+
+        TmpDir tmp_dir();
+        serv.setPwd(tmp_dir.path);
+        int port = serv.getPort();
+
+        # the files are deleted by the poller; the directory is removed with them
+        File f();
+        f.open2(tmp_dir.path + DirSep + "restart-1.txt", O_CREAT | O_TRUNC | O_WRONLY);
+        f.close();
+
+        FailingPostFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {
+            "path": tmp_dir.path,
+            "poll_interval": 1,
+            "error_delay": 1,
+            "delete_remote_file": True,
+        });
+
+        # runs the poller inline in another thread, which ends when polling stops
+        Counter done(1);
+        *hash<ExceptionInfo> stop_ex;
+        int inline_tid;
+        background sub () {
+            on_exit done.dec();
+            inline_tid = gettid();
+            try {
+                poller.startInline();
+            } catch (hash<ExceptionInfo> ex) {
+                stop_ex = ex;
+            }
+        }();
+        on_exit poller.stop();
+
+        # only guards against a hang
+        assertEq(0, done.waitForZero(30s), "polling stopped after the post-transfer error");
+        assertEq("POST-ERROR", stop_ex.err);
+        assertEq("restart-1.txt", poller.events.get(30s));
+
+        # the post-transfer handling succeeds from now on; a new file is delivered only if a new run polls
+        poller.fail_post = False;
+        f.open2(tmp_dir.path + DirSep + "restart-2.txt", O_CREAT | O_TRUNC | O_WRONLY);
+        f.close();
+        int tid = poller.start();
+        assertNeq(inline_tid, tid, "start() started a new polling thread instead of returning the ended run's TID");
+        # the first file was deleted before its post-transfer handling failed
+        assertEq("restart-2.txt", poller.events.get(30s), "the new run polls and delivers the new file");
     }
 
     #! without the option, a poller created in a host's capability scope starts its thread with the host's
@@ -2445,6 +2499,10 @@ class EventCollectingFtpPoller inherits FtpPoller {
 class FailingPostFtpPoller inherits FtpPoller {
     public {
         list<string> files();
+        #! gets the name of each file delivered
+        Queue events();
+        #! the post-transfer handling fails while set
+        bool fail_post = True;
     }
 
     constructor(FtpClient ftp, hash<auto> opts) : FtpPoller(ftp, opts) {
@@ -2452,10 +2510,13 @@ class FailingPostFtpPoller inherits FtpPoller {
 
     singleFileEvent(hash<FtpPollerFileEventInfo> fih) {
         files += fih.name;
+        events.push(fih.name);
     }
 
     postSingleFileEvent(hash<FtpPollerFileEventInfo> fih) {
-        throw "POST-ERROR", sprintf("cannot dispose of %y", fih.name);
+        if (fail_post) {
+            throw "POST-ERROR", sprintf("cannot dispose of %y", fih.name);
+        }
     }
 }
 

@@ -1208,16 +1208,19 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
         (qore#8815)
     */
     private:internal runInline(FilePollerRunState state) {
+        # however the run ends (also with an error that is raised to the caller), its flag is cleared, so that the
+        # poller is stopped and start() starts a new run (qore#8852)
+        on_exit {
+            AutoLock al(sleep_m);
+            state.run = False;
+        }
+
         while (state.run) {
             try {
                 pollOnce();
                 sleepRun(state, poll_interval);
             } catch (hash<ExceptionInfo> ex) {
                 logInfo("cannot get file list from %y: %s: %s", path, ex.desc, ex.err);
-                {
-                    AutoLock al(sleep_m);
-                    state.run = False;
-                }
                 break;
             }
         }

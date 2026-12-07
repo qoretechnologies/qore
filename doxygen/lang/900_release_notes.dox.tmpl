@@ -4918,6 +4918,10 @@
     - @ref FilePoller::FilePoller::stopNoWait() "FilePoller::stopNoWait()" and
       @ref FtpPoller::FtpPoller::stopNoWait() "FtpPoller::stopNoWait()" called in a file event no longer deadlock with
       a concurrent \c stop() (<a href="https://github.com/qoretechnologies/qore/issues/8832">issue 8832</a>)
+    - an @ref FtpPoller::FtpPoller::startInline() "FtpPoller::startInline()" run that an error of the post-transfer
+      code ended no longer leaves the poller marked as running, so a later \c start() starts a new polling thread
+      instead of returning the ended run's thread ID
+      (<a href="https://github.com/qoretechnologies/qore/issues/8852">issue 8852</a>)
     - a @ref background "background expression" nested in another one that calls methods of the object no longer
       crashes the AST interpreter: the calls are made on the object of the code that started the outer one (issue
       #5971)
