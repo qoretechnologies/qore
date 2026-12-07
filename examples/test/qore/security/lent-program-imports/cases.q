@@ -65,6 +65,7 @@ string sub own_calls_method() { TrustedInfo t(); return t.info(); }
 # the host Program's own code makes references to the imported function by name in the call
 string sub own_ref_import() { return get_call_reference(\"trusted_info\")(); }
 string sub own_calls_module_import() { return module_info(); }
+string sub own_calls_module_class() { return ImportedModuleInfo::staticInfo(); }
 ";
 
 #! the borrower's code: each case through a method of the host Program's object
@@ -102,6 +103,16 @@ hash<auto> sub run(Program hp) {
     rv.\"a function imported from a module, called by the host Program's code\" = t(string sub () {
         return hp.callFunction(\"own_calls_module_import\");
     });
+    rv.\"a static method of a class imported from a module, called directly\" = t(string sub () {
+        return hp.callStaticMethod(\"ImportedModuleInfo\", \"staticInfo\");
+    });
+    rv.\"a static method of a class imported from a module, called by the host Program's code\" = t(string sub () {
+        return hp.callFunction(\"own_calls_module_class\");
+    });
+    code mref;
+    rv.\"a reference to the function imported from a module from get_call_reference(), in the call\" = t(
+        string sub () { mref = hp.callFunction(\"get_call_reference\", \"module_info\"); return mref(); });
+    rv.\"the same reference, called after the call\" = t(string sub () { return mref(); });
     return rv;
 }
 ";

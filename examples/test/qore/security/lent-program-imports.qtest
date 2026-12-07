@@ -21,12 +21,12 @@
     of the host as the borrower would (qore#7678).  A function that the host Program imported from a trusted Program
     (Program::importFunction()) and the methods of a class that it imported from it (Program::importClass()) run in
     the Program that compiled them, so they answer for that Program, called directly by the borrower, called by the
-    host Program's own code in the call, or through a reference that Program::getCallReference() gave the borrower:
-    the host that lends a Program is responsible for what it imported into it; so do references to the imported
-    function that get_call_reference() makes by name in the call.  A function imported from a module's Program
-    (LentImportsModule.qm) is module code, which acts for its caller, so it answers as the borrower.  In the same
-    call, the host Program's own code answers as the borrower before and after the imported function, so the test
-    fails if the rule breaks in either direction.
+    host Program's own code in the call, or through a reference that Program::getCallReference(), or
+    get_call_reference() by name in the call, gave the borrower: the host that lends a Program is responsible for what
+    it imported into it.  A function or a class imported from a module's Program (LentImportsModule.qm) is module code,
+    which acts for its caller, so it answers as module code that the borrower calls does.  In the same call, the host
+    Program's own code answers as the borrower before and after the imported function, so the test fails if the rule
+    breaks in either direction.
 
     The worker (\c lent-program-imports/cases.q) prints each case for a sandboxed and for a restricted caller; every
     execution mode of the Programs, the IR tier and qcc executables must print \c lent-program-imports/expected.txt.

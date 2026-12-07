@@ -27,8 +27,17 @@ public namespace LentImportsModule {
         return sprintf("module %y %s", SandboxManager::callerMayReadExternalInfo(), h);
     }
 
-    #! imports moduleInfo() from this module's Program into the given Program as \c module_info()
+    #! a class of the module, which the host Program imports
+    public class ModuleInfo {
+        static string staticInfo() {
+            return moduleInfo();
+        }
+    }
+
+    #! imports moduleInfo() as \c module_info() and ModuleInfo as \c ImportedModuleInfo from this module's Program
+    #! into the given Program (which already has the module's own names, as every Program does)
     public sub importInto(Program hp) {
         hp.importFunction("LentImportsModule::moduleInfo", "module_info");
+        hp.importClass("LentImportsModule::ModuleInfo", "ImportedModuleInfo");
     }
 }

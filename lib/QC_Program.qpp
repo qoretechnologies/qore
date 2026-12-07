@@ -2694,7 +2694,7 @@ pgm.importFunction("log");
     it in any case.  A call after the Program it is imported from has been deleted raises \c PROGRAM-ERROR.  An
     imported function is a host grant: it answers for the Program it is imported from also inside a lent call, when
     code restricted from external information calls the importing Program through its Program object, unless it is
-    module code, which answers as that caller there (see @ref sandbox_lent_program_information)
+    module code, which acts for that caller there as any module code does (see @ref sandbox_lent_program_information)
 
     @since %Qore 0.8.4 the function name can include a namespace path (ex \c "Namespace::func")
  */
@@ -2745,7 +2745,7 @@ pgm.importFunction("service_log", "log");
     it in any case.  A call after the Program it is imported from has been deleted raises \c PROGRAM-ERROR.  An
     imported function is a host grant: it answers for the Program it is imported from also inside a lent call, when
     code restricted from external information calls the importing Program through its Program object, unless it is
-    module code, which answers as that caller there (see @ref sandbox_lent_program_information)
+    module code, which acts for that caller there as any module code does (see @ref sandbox_lent_program_information)
 
     @since
     - %Qore 0.8.4 the function name can include a namespace path (ex \c "Namespace::func")
@@ -2885,7 +2885,7 @@ pgm.importClass("MyNamespace::MyClass");
     that they create, wherever they are called (since %Qore 3.0; such closures ran in the Program of their object
     before).  An imported class is a host grant: its methods answer for the Program it is imported from also inside
     a lent call, when code restricted from external information calls the importing Program through its Program
-    object, unless it is a module's class, whose methods answer as that caller there (see
+    object, unless it is a module's class, whose methods act for that caller there as any module code does (see
     @ref sandbox_lent_program_information)
 
     @param reexport if @ref True "True", the imported class is marked for re-export to child Programs created when modules are required transitively from this Program — i.e. when this Program is the parent in a module-loader child-Program creation, qore_program_private::inheritParseImports() will propagate the imported class so the child's parse can resolve unqualified references to it.  Default is @ref False "False" (no re-export), which preserves the historical "imports stay local" semantic and avoids diamond conflicts with namespace-merged public classes that the host never opted to expose.

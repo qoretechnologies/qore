@@ -2618,8 +2618,12 @@ pgm.setTempDir(tmp);
     of the call, described below) or the lent %Program's own code calls it during the call; the lent %Program's own
     code still answers as the borrower before and after it.  A host that lends a %Program is responsible for what it
     imported into it, as for what its code returns (qore#8782).  Module code acts for its caller, also when the
-    %Program imported it from a module's %Program: in such a call it answers as the borrower, as above.  When the
-    record of the call cannot be made (out of memory), every call of the code answers as the borrower (fails closed).
+    %Program imported it from a module's %Program: in such a call it answers as any module code that the %Program's
+    code calls (see above: @ref Qore::SandboxManager::callerMayReadExternalInfo()
+    "SandboxManager::callerMayReadExternalInfo()" returns @ref False "False" there, while the functions of the
+    external-information domain that it uses itself are not refused).  When the record of the call cannot be made
+    (out of memory), all code that runs in the call, imported functions and classes included, answers as the borrower
+    (fails closed).
 
     @anchor sandbox_lent_program_callables
     A callable that a builtin makes from a name in such a call is part of the call, not a hand-out: a call reference
@@ -2628,9 +2632,10 @@ pgm.setTempDir(tmp);
     <tt>hp.callFunction("get_call_reference", "f")</tt>), and a call reference that
     @ref Qore::Program::getCallReference() "Program::getCallReference()" gives to code restricted from external
     information, carry the record of the call: each of their calls answers as the borrower (except a call of an
-    imported function, a host grant, as above), wherever, whenever and by whatever code it is made (on another
-    thread, after the call returned, or by trusted code that the borrower gave the reference to).  What cannot carry the record is refused when a builtin makes it by name in such a call (fails
-    closed): a call reference to a method of an object (\c CALL-REFERENCE-ERROR), and an object of a class of a
+    imported function or class that is a host grant, as above), wherever, whenever and by whatever code it is made (on
+    another thread, after the call returned, or by trusted code that the borrower gave the reference to).  What cannot
+    carry the record is refused when a builtin makes it by name in such a call (fails closed): a call reference to a
+    method of an object (\c CALL-REFERENCE-ERROR), and an object of a class of a
     %Program that answers for the host, made with @ref Qore::create_object() "create_object()" or
     @ref Qore::create_object_args() "create_object_args()", with the constructors of the reflection API (such as
     <tt>Class::newObject()</tt>), from a class name in the data of

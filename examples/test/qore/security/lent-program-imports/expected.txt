@@ -13,3 +13,7 @@ borrower, a reference to the imported function from get_call_reference() in the 
 borrower, a reference to the imported function from get_call_reference() called by the borrower: trusted True string
 borrower, a function imported from a module, called directly: module False string
 borrower, a function imported from a module, called by the host Program's code: module False string
+borrower, a static method of a class imported from a module, called directly: module False string
+borrower, a static method of a class imported from a module, called by the host Program's code: module False string
+borrower, a reference to the function imported from a module from get_call_reference(), in the call: module False string
+borrower, the same reference, called after the call: module False string
