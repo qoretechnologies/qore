@@ -360,10 +360,6 @@ string sub delete_nested(object h) {
     }
 }
 
-string sub change_detached() {
-    return run(sub () { kept.reg_detached.registry.v = new TApp(); });
-}
-
 object sub tenant_host_app() {
     return host_new_app();
 }
@@ -728,12 +724,14 @@ string sub delete_object(object h) {
         hash<auto> k = kept(p);
         assertTrue(SandboxManager::isRegisteredObject(k.detached), "object marked");
         assertTrue(SandboxManager::isRegisteredObject(k.detached.client.pool), "graph marked");
-        # registered by the tenant itself (governed): the object is marked, and the tenant cannot attach to it
-        assertEq("ok", p.callFunction("register_detached", key("detached-tenant")), "registered");
+        # registered by the tenant itself (governed): a callback bound to an object is refused, whoever created it
+        # (qore#8245), and nothing is marked
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*a call reference to a method bound to an object.*register a "
+            "function, a static method or a closure built in trusted code", p.callFunction("register_detached",
+            key("detached-tenant")), "refused");
+        assertNothing(get_app_registry(key("detached-tenant")), "not registered");
         k = kept(p);
-        assertTrue(SandboxManager::isRegisteredObject(k.reg_detached), "object marked (governed)");
-        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("change_detached"), "change refused");
-        assertEq((1, 2), kept(p).reg_detached.registry.v, "unchanged");
+        assertFalse(SandboxManager::isRegisteredObject(k.reg_detached), "object not marked (governed)");
     }
 
     #! the object of a callback created in a detached call passes every other condition: the mark of its detached
@@ -808,13 +806,16 @@ string sub delete_object(object h) {
     }
 
     #! a registration of governed code of a callback that it created in a detached call, bound to an object that the
-    #! host created and gave it, marks the object: the check of a governed registration follows every bound object
+    #! host created and gave it, is refused: governed code registers no callback bound to an object (qore#8245), and
+    #! nothing is marked
     governedHostObjectTest() {
         Program p = tenant();
         HostApp a();
-        assertEq("ok", p.callFunction("register_held", key("governed-held"), a));
-        assertTrue(SandboxManager::isRegisteredObject(a), "the object is marked");
-        assertTrue(SandboxManager::isRegisteredObject(a.client.pool), "its graph is marked");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*a call reference to a method bound to an object",
+            p.callFunction("register_held", key("governed-held"), a));
+        assertNothing(get_app_registry(key("governed-held")), "not registered");
+        assertFalse(SandboxManager::isRegisteredObject(a), "the object is not marked");
+        assertFalse(SandboxManager::isRegisteredObject(a.client.pool), "its graph is not marked");
     }
 
     #! each call reference of a chain is judged on its own

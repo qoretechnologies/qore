@@ -1187,7 +1187,13 @@ authenticate();
     that it holds no Qore value, object or code, or registers a visitor of the values that it holds, which are then
     checked (\c Queue, \c LazySharedValue and \c LazySharedMap); an object with the private data of any other builtin
     class (also \c File, \c Socket, \c HTTPClient, \c Datasource, iterators, and the loggers of the \c logger_bin
-    module) is refused to code that a sandbox governs, as the check cannot see what it holds.  The no-value form
+    module) is refused to code that a sandbox governs, as the check cannot see what it holds.  A callback that code a
+    sandbox governs registers, anywhere in the value, is accepted only if it is bound to no object (a call reference
+    to a function or a static method) or is a closure built by code that no sandbox governs; a call reference to a
+    method bound to an object, or to a pseudo-method of an object, is refused whoever created it (also in
+    \c callDetached() or by the host), as every later caller of the registry would reach the object, and so is a
+    callback of @ref Qore::SandboxManager::bindCall() "SandboxManager::bindCall()" whose own callback is one; the
+    objects that an accepted closure captured or is bound to are not frozen by the registration.  The no-value form
     @ref Qore::SandboxManager::checkProcessWideRegistration() "SandboxManager::checkProcessWideRegistration()"
     (\c qore_check_process_wide_registration(), \c QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION) refuses code that any
     sandbox governs, for a registry that cannot name the values that it stores.  Where the registration is only a
