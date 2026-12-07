@@ -313,9 +313,14 @@ private:
 
     //! removes a byte order mark from the given text if it is at the start of the text of the stream
     /** After the start, U+FEFF is a character (a zero width no-break space), and the byte order is known
+
+        @param str the text read
+        @param resolved true if a byte order mark at the start of the text was resolved, and consumed if there was
+        one, before the text was read (see resolveStartByteOrder()): a U+FEFF at the start of the text read is then a
+        character after the mark (qore#8779)
     */
-    DLLLOCAL QoreStringNode* removeStartBom(QoreStringNode* str) {
-        return text_started ? str : q_remove_bom(str, enc);
+    DLLLOCAL QoreStringNode* removeStartBom(QoreStringNode* str, bool resolved = false) {
+        return text_started || resolved ? str : q_remove_bom(str, enc);
     }
 
     //! applies the encoding_errors option to text read
@@ -401,15 +406,12 @@ private:
         // a byte order mark, ex: "UTF-32") is given by a byte order mark at its start
         char start[4];
         size_t start_len = 0;
+        // true if a byte order mark at the start of the text was resolved here
+        bool resolved = false;
         if (text_started) {
             // a byte order mark is resolved only at the start of the text: after it, U+FEFF is a character
         } else {
-            if (enc == QCS_UTF16) {
-                if (resolveUtf16ByteOrder(start, start_len, xsink)) {
-                    return nullptr;
-                }
-            } else if (!qore_encoding_private::get(*enc)->swapped_bom.empty()
-                    && resolveByteOrder(start, start_len, xsink)) {
+            if (resolveStartByteOrder(start, start_len, resolved, xsink)) {
                 return nullptr;
             }
             // without a byte order mark, the text is read in the explicit big-endian encoding of a generic Unicode
@@ -424,7 +426,7 @@ private:
         if (!width) {
             // the line ends of the encoding are not code units of one width: a line feed ends the line
             QoreString nl("\n");
-            SimpleRefHolder<QoreStringNode> rv(readLineEolIntern(&nl, trim, xsink, start, start_len));
+            SimpleRefHolder<QoreStringNode> rv(readLineEolIntern(&nl, trim, xsink, start, start_len, resolved));
             return rv.release();
         }
         const size_t w = width;
@@ -454,14 +456,14 @@ private:
                 if (got) {
                     str->concat(unit, got);
                 }
-                return str->empty() ? nullptr : removeStartBom(str.release());
+                return str->empty() ? nullptr : removeStartBom(str.release(), resolved);
             }
             if (!memcmp(unit, wide_lf.data(), w)) {
                 line_terminator = "\n";
                 if (!trim) {
                     str->concat(unit, w);
                 }
-                return removeStartBom(str.release());
+                return removeStartBom(str.release(), resolved);
             }
             if (!memcmp(unit, wide_cr.data(), w)) {
                 line_terminator = "\r";
@@ -485,7 +487,7 @@ private:
                         str->concat(next, w);
                     }
                 }
-                return removeStartBom(str.release());
+                return removeStartBom(str.release(), resolved);
             }
             str->concat(unit, w);
         }
@@ -494,9 +496,11 @@ private:
     //! Reads one line ending with the given end-of-line marker; the byte order of the text is checked by the caller
     /** @param pre bytes already read that start the line, if any
         @param pre_len the number of bytes in \a pre
+        @param pre_resolved true if the caller resolved a byte order mark at the start of the text (see
+        resolveStartByteOrder())
     */
     DLLLOCAL QoreStringNode* readLineEolIntern(const QoreString* eol, bool trim, ExceptionSink* xsink,
-            const char* pre = nullptr, size_t pre_len = 0) {
+            const char* pre = nullptr, size_t pre_len = 0, bool pre_resolved = false) {
         if (useDecoder(false)) {
             return readDecoderLine(eol, trim, xsink);
         }
@@ -511,20 +515,17 @@ private:
         // end-of-line marker is converted to the encoding of the stream
         char start[4];
         size_t start_len = 0;
-        if (pre_len) {
-            // the caller resolved the byte order with these bytes
+        // true if a byte order mark at the start of the text was resolved by the caller or here
+        bool resolved = pre_resolved;
+        if (pre_len || pre_resolved) {
+            // the caller resolved the byte order, with these bytes
             assert(pre_len <= sizeof start);
             memcpy(start, pre, pre_len);
             start_len = pre_len;
         } else if (text_started) {
             // a byte order mark is resolved only at the start of the text: after it, U+FEFF is a character
         } else {
-            if (enc == QCS_UTF16) {
-                if (resolveUtf16ByteOrder(start, start_len, xsink)) {
-                    return nullptr;
-                }
-            } else if (!qore_encoding_private::get(*enc)->swapped_bom.empty()
-                    && resolveByteOrder(start, start_len, xsink)) {
+            if (resolveStartByteOrder(start, start_len, resolved, xsink)) {
                 return nullptr;
             }
             // without a byte order mark, the text is read in the explicit big-endian encoding of a generic Unicode
@@ -563,7 +564,7 @@ private:
             if (trim) {
                 str->terminate(str->size() - eolsize);
             }
-            return removeStartBom(str.release());
+            return removeStartBom(str.release(), resolved);
         };
 
         // bytes read to resolve the byte order that are not a byte order mark belong to the line
@@ -585,7 +586,7 @@ private:
             if (*xsink)
                 return 0;
             if (!rc)
-                return str->empty() ? 0 : removeStartBom(str.release());
+                return str->empty() ? 0 : removeStartBom(str.release(), resolved);
 
             if (add_byte(c)) {
                 return finish_line();
@@ -978,6 +979,15 @@ protected:
             byte_order_checked = true;
             return holder.release();
         }
+        // a byte order mark consumed at the start of the text is not in the text read, and decides its byte order:
+        // the sample starts with it, so that a U+FFFE or U+FEFF after it (ex: fe ff after the UTF-16LE mark ff fe) is
+        // not taken for the start of the text (qore#8779)
+        if (sample.empty() && text_read && start_bytes.size() >= 2
+                && q_get_unicode_byte_order(reinterpret_cast<const unsigned char*>(start_bytes.data()),
+                    start_bytes.size()).bom) {
+            return checkSample(reinterpret_cast<const unsigned char*>(start_bytes.data()), start_bytes.size(), code,
+                xsink) ? nullptr : holder.release();
+        }
         sample.append(str->c_str(), QORE_MIN(str->size(), QORE_UNICODE_BYTE_ORDER_SAMPLE - sample.size()));
         if (checkSample(reinterpret_cast<const unsigned char*>(sample.data()), sample.size(), code, xsink)) {
             return nullptr;
@@ -1000,6 +1010,32 @@ protected:
     }
 
 private:
+    //! Resolves the byte order at the start of the text of a stream in a generic Unicode encoding
+    /** In the generic \c "UTF-16" encoding (see resolveUtf16ByteOrder()) or a Unicode encoding created on the fly
+        with a byte order mark (ex: \c "UTF-32"; see resolveByteOrder()), a byte order mark at the start is consumed
+        and gives the byte order; any other encoding is left, and its byte order mark is removed from the text read
+        (see removeStartBom())
+
+        @param start receives the bytes read that are not a byte order mark; must have space for four bytes
+        @param start_len receives the number of bytes in \a start
+        @param resolved set to true if the encoding is a generic Unicode encoding, whose start was resolved: the text
+        read after it does not start with its byte order mark, and U+FEFF at its start is a character
+        @param xsink exception sink
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int resolveStartByteOrder(char* start, size_t& start_len, bool& resolved, ExceptionSink* xsink) {
+        if (enc == QCS_UTF16) {
+            resolved = true;
+            return resolveUtf16ByteOrder(start, start_len, xsink);
+        }
+        if (!qore_encoding_private::get(*enc)->swapped_bom.empty()) {
+            resolved = true;
+            return resolveByteOrder(start, start_len, xsink);
+        }
+        return 0;
+    }
+
     //! Resolves the byte order of a stream in the generic UTF-16 encoding from a byte order mark
     /** If the next bytes are a UTF-16 byte order mark, they are consumed, and the encoding of the stream is set to
         UTF-16LE or UTF-16BE accordingly; otherwise the bytes read are returned to the caller as content, the text

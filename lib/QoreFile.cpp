@@ -2569,8 +2569,17 @@ QoreStringNode* QoreFile::getchar(ExceptionSink* xsink) {
     }
 
     // a character read after the start of the file is not the start of a text, which can start with a byte order
-    // mark (qore#8686)
-    const QoreEncoding* enc = priv->getTextEncoding();
+    // mark (qore#8686); at the start of a regular file, a byte order mark is consumed and gives the byte order of the
+    // characters read (in a generic encoding, ex: "UTF-16", of the text after it), as with readLine() (qore#8779)
+    const QoreEncoding* enc;
+    if (priv->atTextStart()) {
+        enc = priv->getLineEncoding(xsink);
+        if (!enc) {
+            return nullptr;
+        }
+    } else {
+        enc = priv->getTextEncoding();
+    }
     SimpleRefHolder<QoreStringNode> str(new QoreStringNode(enc));
 
     int c = priv->readChar(xsink);
