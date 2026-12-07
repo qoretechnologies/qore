@@ -492,7 +492,10 @@ log("started listener on %s", lh.desc);
       @ref HttpServer::HttpServer::logError() "HttpServer::logError()" drop the errors of the application's logger, as
       the listeners' logging did already, so that a logger that fails no longer cuts off a drain, a stop, the stop of a
       listener or the cleanup of a listener that could not be added; an error of the logger on the message that a
-      listener was removed is no longer reported as an error of the removal
+      listener was removed is no longer reported as an error of the removal; the checks of the log level
+      (@ref HttpServer::HttpServer::isLogInfoEnabled() "HttpServer::isLogInfoEnabled()" and those of the listeners)
+      drop the logger's errors too, so that a logger whose \c isEnabledFor() raises no longer cuts off a request,
+      whose connection was closed without a response, or the stop of a listener
       (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
     - fixed a race where deleting an @ref HttpServer::HttpServer "HttpServer", @ref HttpServer::HttpListener "HttpListener",
       or internal helper object while another thread held a member lock or waited on a member \c Condition or \c WaitGroup
@@ -4816,12 +4819,20 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
     /** Reimplement in a subclass that reimplements @ref log() and can tell that the message will not be logged.
 
         This implementation returns @ref True if a logger allowing informational messages is set, or if no logger is
-        set, as a subclass can reimplement @ref log() without one.
+        set, as a subclass can reimplement @ref log() without one.  An exception of the logger is not propagated, as in
+        @ref log(): a logging failure never interrupts the server's logic, such as the handling of a request or the
+        stop of a listener (qore#8731); @ref True is returned then, and @ref log(), which drops the logger's errors,
+        decides.  A subclass that reimplements this method should not let failures escape either.
 
         @since HttpServer 1.7
     */
     bool isLogInfoEnabled() {
-        return !logger || logger.isEnabledFor(LoggerLevel::INFO);
+        try {
+            return !logger || logger.isEnabledFor(LoggerLevel::INFO);
+        } catch () {
+            # a logging failure is not the server's (see above)
+            return True;
+        }
     }
 
     #! called to log information to the registered log code
@@ -10119,9 +10130,19 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
 
     # Returns True if informational messages of this listener will be logged
+    # an exception of the listener's logger is not propagated: a logging failure never interrupts the handling of a
+    # request or the stop of the listener (qore#8731); True is returned then, and log(), which drops the logger's
+    # errors, decides
     private bool isLogInfoEnabled() {
-        # nothing is logged through a server that has been destroyed (qore#6508)
-        return logger ? logger.isEnabledFor(LoggerLevel::INFO) : serverLogInfoEnabled();
+        if (!logger) {
+            # nothing is logged through a server that has been destroyed (qore#6508)
+            return serverLogInfoEnabled();
+        }
+        try {
+            return logger.isEnabledFor(LoggerLevel::INFO);
+        } catch () {
+            return True;
+        }
     }
 
     doLogRecvBody(*data body, hash<auto> cx, hash<auto> hdr, hash<auto> info) {
@@ -10564,7 +10585,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             return serv.isLogInfoEnabled();
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "OBJECT-ALREADY-DELETED") {
-                rethrow;
+                # a reimplementation of HttpServer::isLogInfoEnabled() in a subclass that raises: a logging failure
+                # never interrupts the handling of a request or the stop of the listener (qore#8731); the server's
+                # log(), which the message goes to, decides
+                return True;
             }
         }
         return False;
@@ -11487,9 +11511,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
     log(string fmt, ...) {
         # this is called several times for every request: the message is built only if it is logged, by the
-        # listener's logger or, for a listener without one, by the server's
-        if (logger ? !logger.isEnabledFor(LoggerLevel::INFO) : !serverLogInfoEnabled()) {
-            return;
+        # listener's logger or, for a listener without one, by the server's; an exception of the logger is not
+        # propagated (qore#8731): the message is then built, and its logging below drops the logger's errors
+        try {
+            if (logger ? !logger.isEnabledFor(LoggerLevel::INFO) : !serverLogInfoEnabled()) {
+                return;
+            }
+        } catch () {
         }
         softlist<auto> args = fmt;
         if (argv) {

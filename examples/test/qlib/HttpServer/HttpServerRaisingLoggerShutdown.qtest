@@ -18,7 +18,9 @@
       session told to close, so that a drain does not wait for it)
     The controller's and the server's logging helpers drop the errors of the logger, so that a logging failure never
     interrupts their logic.  Also:
-    - a logger whose isEnabledFor() raises does not cut off the routing of a request to a persistent session
+    - a logger whose isEnabledFor() raises does not cut off the routing of a request to a persistent session, nor,
+      at the info level, a request or the stop of a listener (the server's logger, a listener's own logger, and a
+      subclass whose isLogInfoEnabled() raises)
     - a subclass whose log() or logError() raises does not keep a listener that could not be added registered and
       counted, nor fail the add of a listener whose start notification failed, nor keep the listeners that a failed
       add started running
@@ -272,6 +274,15 @@ class RaisingLogServer inherits DrainServer {
         Queue raised();
         #! when set, the start notification of a listener fails
         bool fail_started;
+        #! when set, isLogInfoEnabled() raises
+        bool fail_info_enabled;
+    }
+
+    bool isLogInfoEnabled() {
+        if (fail_info_enabled) {
+            throw "LOG-ERROR", "the log level cannot be checked";
+        }
+        return DrainServer::isLogInfoEnabled();
     }
 
     constructor(hash<HttpServerOptionInfo> opts) : DrainServer(opts) {
@@ -312,20 +323,23 @@ class RaisingLogServer inherits DrainServer {
     }
 }
 
-#! a logger whose isEnabledFor() raises an error for the debug level, when the test says so
+#! a logger whose isEnabledFor() raises an error for a level, when the test says so
 class EnabledRaisingLogger inherits Logger {
     public {
-        #! when set, isEnabledFor() raises for the debug level
+        #! when set, isEnabledFor() raises for the level
         bool fail;
+        #! the level for which isEnabledFor() raises
+        int fail_level;
         #! the number of calls that raised
         Counter raised();
     }
 
-    constructor() : Logger("test", LoggerLevel::getLevelInfo()) {
+    constructor(int fail_level = LoggerLevel::DEBUG) : Logger("test", LoggerLevel::getLevelInfo()) {
+        self.fail_level = fail_level;
     }
 
     bool isEnabledFor(int level) {
-        if (fail && level == LoggerLevel::DEBUG) {
+        if (fail && level == fail_level) {
             raised.inc();
             throw "LOGGER-ERROR", "the level cannot be checked";
         }
@@ -365,6 +379,12 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
             \listenerStartedErrorTest());
         addTestCase("a logError() that fails on the error of an add does not keep the listeners added running",
             \failedAddTest());
+        addTestCase("a server logger whose isEnabledFor() fails at the info level does not cut off a request or the "
+            "stop of a listener", \serverInfoLevelTest());
+        addTestCase("a listener logger whose isEnabledFor() fails at the info level does not cut off a request or "
+            "the stop of the listener", \listenerInfoLevelTest());
+        addTestCase("a subclass whose isLogInfoEnabled() fails does not cut off a request or the stop of a listener",
+            \serverInfoEnabledTest());
         set_return_value(main());
     }
 
@@ -942,6 +962,85 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         assertEq(0, srv.getRunningListenerCount(), "no listener is counted as running");
         assertEq(1, srv.raised.size(), "logError() was called on the error of the add, and raised");
         assertEq("TEST-ERROR", err.err, "the add raises the error of the second listener, not that of logError()");
+    }
+
+    #! a server logger whose isEnabledFor() raises at the info level, which the server and its listener (which has no
+    #! logger of its own) check before they log: the server tells that its messages are to be prepared, a request is
+    #! answered, and the stop of the listener returns, with the listener removed (qore#8731)
+    serverInfoLevelTest() {
+        EnabledRaisingLogger logger(LoggerLevel::INFO);
+        DrainServer srv(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": 0s});
+        on_exit {
+            logger.fail = False;
+            srv.stopImmediate();
+        }
+        srv.setDefaultHandler("ok", new OkHandler());
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        logger.fail = True;
+        *hash<ExceptionInfo> err;
+        bool enabled;
+        try {
+            enabled = srv.isLogInfoEnabled();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", errStr(err), "isLogInfoEnabled() returns without an error");
+        assertTrue(enabled, "the messages are prepared, and log() decides");
+        checkInfoLevelListener(srv, h, \logger.raised);
+    }
+
+    #! a listener's own logger whose isEnabledFor() raises at the info level, which the listener checks before it
+    #! logs: a request is answered, and the stop of the listener returns, with the listener removed (qore#8731)
+    listenerInfoLevelTest() {
+        EnabledRaisingLogger logger(LoggerLevel::INFO);
+        DrainServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
+        on_exit {
+            logger.fail = False;
+            srv.stopImmediate();
+        }
+        srv.setDefaultHandler("ok", new OkHandler());
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
+            "logger": logger});
+        srv.waitForAsyncIo();
+
+        logger.fail = True;
+        checkInfoLevelListener(srv, h, \logger.raised);
+    }
+
+    #! a subclass whose isLogInfoEnabled() raises, which the listener checks before it logs: a request is answered,
+    #! and the stop of the listener returns, with the listener removed (qore#8731)
+    serverInfoEnabledTest() {
+        RaisingLogServer srv = newRaisingLogServer();
+        on_exit {
+            srv.fail_info_enabled = False;
+            srv.stopImmediate();
+        }
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        srv.fail_info_enabled = True;
+        checkInfoLevelListener(srv, h);
+    }
+
+    #! checks that a request to the given listener is answered and that its stop returns, with the listener removed
+    private checkInfoLevelListener(HttpServer srv, hash<auto> h, *reference<Counter> raised) {
+        assertEq("HTTP/1.1 200 OK", get(h.port), "the request is answered");
+        if (exists raised) {
+            assertGt(0, raised.getCount(), "the logger raised on the info level");
+        }
+        *hash<ExceptionInfo> err;
+        try {
+            srv.stopListenerID(h.id);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertFalse(srv.getListeners().hasKey(h.id), "the listener is removed");
+        assertEq("SOCKET-CONNECT-ERROR", get(h.port), "the listening socket is closed");
+        assertEq("", errStr(err), "the stop of the listener returns without an error");
     }
 
     #! returns a server whose log() and logError() raise on the messages that the test says, with no listener
