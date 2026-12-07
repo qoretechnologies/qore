@@ -490,6 +490,67 @@ set(QORE_QM_SOURCE_INSTALL_COMPONENT source-modules)
                 for name, content in resources.items():
                     self.assertEqual(content, (installed / name).read_text())
 
+    def test_module_dir_catalogs_removed(self):
+        # catalogs are installed only into the catalog tree; the catalog directories that a copy of the sources left
+        # beside the installed sources are removed by the install, which never updates them (qore#8869); the legacy
+        # qore_user_modules() installs no catalogs
+        for registration in ('qore_user_module("qlib/Fixture")',
+                             'qore_external_user_module("qlib/Fixture" "")'):
+            for destdir in (False, True):
+                with self.subTest(registration=registration, destdir=destdir), tempfile.TemporaryDirectory(
+                        prefix="qore-module-dir-catalogs-") as directory:
+                    root = Path(directory)
+                    source = root / "source with spaces"
+                    module = source / "qlib/Fixture"
+                    (module / "i18n/fixture-domain").mkdir(parents=True)
+                    (module / "Fixture.qm").write_text("%modern\n")
+                    (module / "i18n/fixture-domain/en-US.json").write_text('{"current": "message"}\n')
+                    (source / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.14...3.31)
+project(ModuleDirCatalogs NONE)
+include("{ROOT.as_posix()}/cmake/QoreMacros.cmake")
+set(QORE_BUILD_AOT_MODULES OFF)
+set(DOXYGEN_FOUND FALSE)
+set(CMAKE_DISABLE_FIND_PACKAGE_Doxygen TRUE)
+set(QORE_USER_MODULES_DIR share/qore-modules/)
+set(QORE_CATALOG_DIR share/qore/i18n)
+set(QORE_QM_SOURCE_INSTALL_COMPONENT source-modules)
+{registration}
+''')
+                    build = root / "build-debug"
+                    prefix = root / "install"
+                    env = os.environ.copy()
+                    env.pop("DESTDIR", None)
+                    staged = prefix
+                    if destdir:
+                        env["DESTDIR"] = str(root / "stage")
+                        staged = Path(str(root / "stage") + str(prefix))
+                    modules = staged / "share/qore-modules"
+                    # what a copy of an earlier generation of the sources left: a split-dir and a flat catalog
+                    # directory of the module, and one of another module, which is not this install's to remove
+                    for path in ("Fixture/i18n/fixture-domain/en-US.json", "Fixture/i18n/dropped-domain/en-US.json",
+                                 "Fixture.i18n/fixture-domain.en-US.json", "Other/i18n/other-domain/en-US.json"):
+                        (modules / path).parent.mkdir(parents=True, exist_ok=True)
+                        (modules / path).write_text('{"stale": "message"}\n')
+                    for command in ([CMAKE, "-S", str(source), "-B", str(build),
+                                     f"-DCMAKE_INSTALL_PREFIX={prefix}"],
+                                    [CMAKE, "--install", str(build), "--component", "source-modules"]):
+                        result = subprocess.run(command, capture_output=True, text=True, timeout=30, env=env)
+                        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                        self.assertNotIn("Warning", result.stderr)
+                    self.assertIn("Removing stale module catalogs: ", result.stdout)
+                    # the module directory is given with a trailing slash, as an installed Qore's configuration does
+                    self.assertNotIn("//", result.stdout.split("Removing stale module catalogs: ", 1)[1].splitlines()[0])
+                    self.assertEqual({"Fixture.qm"}, {path.name for path in (modules / "Fixture").iterdir()})
+                    self.assertFalse((modules / "Fixture.i18n").exists())
+                    self.assertTrue((modules / "Other/i18n/other-domain/en-US.json").is_file())
+                    self.assertEqual('{"current": "message"}\n',
+                                     (staged / "share/qore/i18n/fixture-domain/en-US/Fixture.json").read_text())
+                    # with nothing left to remove, the next install reports no removal
+                    result = subprocess.run([CMAKE, "--install", str(build), "--component", "source-modules"],
+                                            capture_output=True, text=True, timeout=30, env=env)
+                    self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                    self.assertNotIn("Removing stale module catalogs", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
