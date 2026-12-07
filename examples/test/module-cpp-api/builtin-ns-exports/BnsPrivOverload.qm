@@ -1,0 +1,27 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# attempts to declare a private user overload of a binary module's builtin function (Qore::ExpProbeQ::f):
+# exercises parse-time rejection without mutating the shared builtin QoreFunction (qore#8708)
+
+%modern
+%requires exportprobe
+
+module BnsPrivOverload {
+    version = "1.0";
+    desc = "declares a private user overload of a builtin function";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace Qore {
+    public namespace ExpProbeQ {
+        int sub f(int x) {
+            return x + 100;
+        }
+        public int sub gPrivOverload() {
+            return f(7) + f();
+        }
+    }
+}

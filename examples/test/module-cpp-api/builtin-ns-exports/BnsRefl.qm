@@ -1,0 +1,23 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# extends the file-scope static QoreNamespace of the reflection binary module (qore#8708)
+
+%modern
+%requires reflection
+
+module BnsRefl {
+    version = "1.0";
+    desc = "declares a public function in Qore::Reflection";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace Qore {
+    public namespace Reflection {
+        public int sub rhelper() {
+            return 77;
+        }
+    }
+}

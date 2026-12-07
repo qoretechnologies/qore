@@ -31,6 +31,7 @@ class LocalLookupCacheTest inherits QUnit::Test {
         addTestCase("entries of released instances reused", \reusedEntries());
         addTestCase("instances below the cached entry of the caller", \ownInstances());
         addTestCase("parameters bound on the stack by inlined recursive calls", \stackBoundParams());
+        addTestCase("a recursive instance method", \recursiveMethod());
         set_return_value(main());
     }
 
@@ -235,6 +236,28 @@ class LocalLookupCacheTest inherits QUnit::Test {
             return LocalLookupCacheTest::rec(n) + base;
         };
         assertEq(15 + 5, f(5));
+
+        # a closure that calls itself: each call instantiates the closure's locals again, and reads them past the top
+        # entries of the stack before and after the call
+        code g;
+        g = int sub (int n) {
+            int a = n * 10;
+            int w1 = 1; int w2 = 2; int w3 = 3; int w4 = 4; int w5 = 5;
+            if (a != n * 10 || w1 + w2 + w3 + w4 + w5 != 15) {
+                throw "BAD-LOCAL", sprintf("level %d before the call: a: %d", n, a);
+            }
+            if (n > 0) {
+                int r = g(n - 1);
+                int y1 = 7; int y2 = 8; int y3 = 9; int y4 = 10; int y5 = 11;
+                if (a != n * 10 || r != (n - 1) * 10 || y1 + y2 + y3 + y4 + y5 != 45) {
+                    throw "BAD-LOCAL", sprintf("level %d after the call: a: %d r: %d", n, a, r);
+                }
+            }
+            return a;
+        };
+        for (int i = 0; i < 5; ++i) {
+            assertEq(50, g(5));
+        }
     }
 
     #! A recursive function whose parameters are bound on the local variable stack (\c any parameters)
@@ -271,6 +294,29 @@ class LocalLookupCacheTest inherits QUnit::Test {
             throw "BAD-LOCAL", sprintf("level %d: p1..p5: %y", n, (p1, p2, p3, p4, p5));
         }
         return n;
+    }
+
+    #! As recAny(), as an instance method, with a local of its own: each level reads its parameters and the local,
+    #! whose values depend on the level, past the top entries of the stack before and after the recursive call
+    any recMethod(any n, any p1, any p2, any p3, any p4, any p5) {
+        any a = n * 10;
+        if (n > 0) {
+            any r = recMethod(n - 1, p1 - 1, p2 - 1, p3 - 1, p4 - 1, p5 - 1);
+            if (r != n - 1) {
+                throw "BAD-LOCAL", sprintf("method level %d: the call returned %y", n, r);
+            }
+        }
+        if (a != n * 10 || p1 != n + 1 || p2 != n + 2 || p3 != n + 3 || p4 != n + 4 || p5 != n + 5) {
+            throw "BAD-LOCAL", sprintf("method level %d: a: %y p1..p5: %y", n, a, (p1, p2, p3, p4, p5));
+        }
+        return n;
+    }
+
+    #! a recursive instance method, called many times, so that the tiered mode also runs it after it has compiled it
+    recursiveMethod() {
+        for (int i = 0; i < 300; ++i) {
+            assertEq(5, recMethod(5, 6, 7, 8, 9, 10));
+        }
     }
 
     stackBoundParams() {

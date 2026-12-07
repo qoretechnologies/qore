@@ -767,6 +767,13 @@ authenticate();
     @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO":
     - <b>created with the restriction</b>: also when the %Program inherits it, as a child of restricted code does,
       or takes it from the code that creates it (see @ref Qore::Program::constructor() "Program::constructor()")
+    - <b>of a module</b>: a module that is not library code and inherits the restriction from the %Program that loads
+      it first, and a library module to which a module parse option mask adds it (see
+      @ref module_parse_option_masks), have empty variables; a library module that declares the \c EXTERNAL_INFO
+      @ref function_domains "functional domain" (the \c domains key under @ref user_module_declarations) does not:
+      the declared domain removes the restriction before the module's code runs, its initialization included, and
+      the variables get the process's values, the same for every caller whichever %Program loads the module first
+      (qore#6954, qore#8766)
     - <b>restricted later</b>: a %Program whose own options get the restriction after it was created
       (@ref Qore::Program::setParseOptions() "Program::setParseOptions()",
       @ref Qore::Program::replaceParseOptions() "Program::replaceParseOptions()", the
@@ -2000,6 +2007,8 @@ authenticate();
     @ref Qore::get_thread_name() "get_thread_name()" returns @ref nothing "NOTHING" for its TID,
     @ref Qore::thread_join() "thread_join()" returns @ref True "True" at once, and
     @ref Qore::cancel_thread() "cancel_thread()" returns @ref False "False" and delivers no request.
+    @ref Qore::get_process_thread_cpu_times() "get_process_thread_cpu_times()" raises \c SANDBOX-ACCESS-DENIED,
+    because OS threads cannot be mapped to visible %Qore TIDs.
 
     Of the async I/O controller it gets only the settings
     (@ref Qore::AsyncIoController::getInfo() "AsyncIoController::getInfo()"; \c getCacheSize() raises

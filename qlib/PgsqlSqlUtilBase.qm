@@ -267,6 +267,14 @@ $function$
     matching declaration aligns cleanly without SQL, while a conflicting definition with the same name raises
     \c TRIGGER-ERROR naming both tables and definitions.
 
+    Trigger descriptions qualify the <tt>ON</tt> table target with its schema when the table is not visible on the
+    connection's <tt>search_path</tt> (<tt>pg_catalog.pg_table_is_visible()</tt>) and leave visible tables unqualified
+    so descriptions taken on the <tt>search_path</tt> remain schema-neutral for cross-schema alignment;
+    @ref PgsqlSqlUtilBase::PgsqlTrigger::getCreateSql() "PgsqlTrigger::getCreateSql()" uses the \a table_name argument
+    as the <tt>ON</tt> target, and alignment compares triggers with both <tt>ON</tt> targets normalized to the aligned
+    table so any template that would create the identical trigger aligns without SQL
+    (<a href="https://github.com/qoretechnologies/qore/issues/8825">issue 8825</a>).
+
     See @subpage pgsql_relnotes "Release Notes" for the changes in each version.
 */
 /** @page pgsql_relnotes Release Notes
@@ -304,6 +312,13 @@ $function$
       cannot parse (it uses a column that the template adds) is treated as different, so the trigger is created
       again
       (<a href="https://github.com/qoretechnologies/qore/issues/8824">issue 8824</a>)
+    - fixed describing PostgreSQL triggers on tables outside the connection's <tt>search_path</tt>, which omitted the
+      schema from the <tt>ON</tt> clause so recreating the trigger failed or targeted the wrong table; descriptions now
+      qualify the <tt>ON</tt> target when <tt>pg_table_is_visible()</tt> is false (keeping visible tables unqualified
+      for cross-schema template reuse), @ref PgsqlSqlUtilBase::PgsqlTrigger::getCreateSql() "PgsqlTrigger::getCreateSql()"
+      uses its \a table_name argument, and alignment compares triggers with both <tt>ON</tt> targets normalized to the
+      aligned table so off-path descriptions reused across schemas converge without repeated drop/create
+      (<a href="https://github.com/qoretechnologies/qore/issues/8825">issue 8825</a>)
     - fixed multi-byte UTF-8 character offset handling when parsing PostgreSQL trigger sources
       (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - implemented the \c "nowait" and \c "skip_locked" modes of the SqlUtil
@@ -1315,6 +1330,98 @@ bool sub pgsql_when_expression_error(string sqlstate) {
         "when_end": close_paren + 1,
         "when_clause": nsrc.substr(tail_pos, close_paren + 1 - tail_pos),
     };
+}
+
+# reads one SQL identifier (quoted or unquoted) starting at pos; returns {"raw": ..., "end": ...} or NOTHING
+*hash<auto> sub pgsql_read_sql_ident(string sql, int pos, int len) {
+    if (pos >= len) {
+        return;
+    }
+    if (sql[pos] == "\"") {
+        int close = pgsql_skip_sql_quoted(sql, pos, len);
+        return {"raw": sql.substr(pos, close - pos + 1), "end": close + 1};
+    }
+    int i = pos;
+    while (i < len && sql[i] !~ /[\s.,();'"\/-]/) {
+        ++i;
+    }
+    if (i == pos) {
+        return;
+    }
+    return {"raw": sql.substr(pos, i - pos), "end": i};
+}
+
+# locates the ON <target> table identifier in a trigger source (skipping quotes, line comments, and block comments;
+# requires whitespace on both sides of the ON keyword); returns {"start", "end", "raw_schema", "raw_table"} or NOTHING
+*hash<auto> sub pgsql_find_trigger_on_target(string src) {
+    int len = src.length();
+    int on_end = -1;
+    for (int i = 0; i < len; ++i) {
+        string c = src[i];
+        if (c == "'" || c == "\"") {
+            i = pgsql_skip_sql_quoted(src, i, len);
+            continue;
+        }
+        if (c == "-" && i + 1 < len && src[i + 1] == "-") {
+            int nl = src.find("\n", i + 2);
+            if (nl < 0) {
+                break;
+            }
+            i = nl;
+            continue;
+        }
+        if (c == "/" && i + 1 < len && src[i + 1] == "*") {
+            int close = src.find("*/", i + 2);
+            if (close < 0) {
+                break;
+            }
+            i = close + 1;
+            continue;
+        }
+        if (c =~ /\s/ && i + 3 < len && src.substr(i + 1, 2).lwr() == "on" && src[i + 3] =~ /\s/) {
+            on_end = i + 3;
+            break;
+        }
+    }
+    if (on_end < 0) {
+        return;
+    }
+    int pos = on_end;
+    while (pos < len && src[pos] =~ /\s/) {
+        ++pos;
+    }
+    *hash<auto> first = pgsql_read_sql_ident(src, pos, len);
+    if (!first) {
+        return;
+    }
+    int target_end = first.end;
+    *string raw_schema;
+    string raw_table = first.raw;
+    if (target_end < len && src[target_end] == ".") {
+        *hash<auto> second = pgsql_read_sql_ident(src, target_end + 1, len);
+        if (!second) {
+            return;
+        }
+        raw_schema = first.raw;
+        raw_table = second.raw;
+        target_end = second.end;
+    }
+    return {
+        "start": pos,
+        "end": target_end,
+        "raw_schema": raw_schema,
+        "raw_table": raw_table,
+    };
+}
+
+# replaces the ON <target> table identifier in a trigger source with table_name (qore#8825);
+# note: requires whitespace between ON and the target identifier (e.g. `on"t"` without whitespace is left unchanged)
+string sub pgsql_replace_trigger_on_target(string src, string table_name) {
+    *hash<auto> found = pgsql_find_trigger_on_target(src);
+    if (!found) {
+        return src;
+    }
+    return src.substr(0, found.start) + table_name + src.substr(found.end);
 }
 
 #! PostgreSQL savepoint helper
@@ -2697,13 +2804,15 @@ public class PgsqlTrigger inherits SqlUtil::AbstractTrigger {
 
     #! returns a string that can be used to create the trigger in the database
     /** If \c src begins with \c "constraint " (case-insensitive), emits \c "create constraint trigger ...";
-        otherwise emits \c "create trigger ...".
+        otherwise emits \c "create trigger ...".  When \a table_name is non-empty, replaces the \c ON target in
+        \c src with \a table_name so the trigger is always created on the requested table (qore#8825).
     */
     softlist<string> getCreateSql(string table_name, *hash opt) {
-        if (*list<*string> m = (src =~ x/^\s*constraint\s+(.+)$/si)) {
+        string create_src = table_name.val() ? pgsql_replace_trigger_on_target(src, table_name) : src;
+        if (*list<*string> m = (create_src =~ x/^\s*constraint\s+(.+)$/si)) {
             return sprintf("create constraint trigger %s %s", pgsql_get_sql_identifier(name), m[0]);
         }
-        return sprintf("create trigger %s %s", pgsql_get_sql_identifier(name), src);
+        return sprintf("create trigger %s %s", pgsql_get_sql_identifier(name), create_src);
     }
 
     #! returns a string that can be used to drop the trigger from the database
@@ -6612,6 +6721,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             + "tg.tginitdeferred as tginitdeferred, "
             + "case when tg.tgconstrrelid <> 0 then tg.tgconstrrelid::regclass::text else null end as constr_rel, "
             + "(tg.tgqual is not null) as has_when, "
+            + "pg_catalog.pg_table_is_visible(tg.tgrelid) as table_visible, "
             + "pg_catalog.pg_get_triggerdef(tg.oid) as triggerdef "
             "from pg_catalog.pg_trigger tg "
             "where tg.tgrelid = %v::regclass and not tg.tgisinternal "
@@ -6718,7 +6828,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             string src = sprintf("%s%s %s on %s%s%s%s for each %s%s %s",
                 constraint_prefix ?? "",
                 action_timing, events.join(" or "),
-                getSqlTableName(),
+                row.table_visible ? getSqlTableName() : getSqlName(),
                 from_clause ? " " + from_clause : "",
                 deferral_clause ? " " + deferral_clause : "",
                 referencing_clause ? " " + referencing_clause : "",
@@ -6829,11 +6939,23 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         spurious drop/create)
     */
     private bool triggersEqualImpl(AbstractTrigger template_trig, AbstractTrigger db_trig) {
-        if (template_trig.equal(db_trig)) {
+        # Normalize both ON targets to the table being aligned, matching PgsqlTrigger::getCreateSql() (qore#8825):
+        # a template that would create the identical trigger on this table compares equal, while any difference in
+        # body, events, timing, WHEN, function, arguments, or REFERENCING still compares unequal.
+        string fq = getSqlName();
+        string qtsrc = pgsql_replace_trigger_on_target(template_trig.src, fq);
+        AbstractTrigger qtemplate = (qtsrc == template_trig.src)
+            ? template_trig
+            : new PgsqlTrigger(template_trig.name, qtsrc);
+        string qdsrc = pgsql_replace_trigger_on_target(db_trig.src, fq);
+        AbstractTrigger qdb = (qdsrc == db_trig.src)
+            ? db_trig
+            : new PgsqlTrigger(db_trig.name, qdsrc);
+        if (qtemplate.equal(qdb)) {
             return True;
         }
-        *hash<auto> tparts = pgsql_parse_trigger_when_parts(template_trig.src);
-        if (!tparts || !pgsql_parse_trigger_when_parts(db_trig.src)) {
+        *hash<auto> tparts = pgsql_parse_trigger_when_parts(qtemplate.src);
+        if (!tparts || !pgsql_parse_trigger_when_parts(qdb.src)) {
             return False;
         }
         *string canonical = canonicalizeTriggerWhenOnServer(template_trig.name, tparts);
@@ -6843,7 +6965,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             # invalid in the target schema is reported by the CREATE TRIGGER when the SQL is executed)
             return False;
         }
-        return (new PgsqlTrigger(template_trig.name, canonical)).equal(db_trig);
+        return (new PgsqlTrigger(template_trig.name, canonical)).equal(qdb);
     }
 
     #! deparses a template trigger's WHEN clause on the PostgreSQL server inside a rolled-back savepoint/transaction

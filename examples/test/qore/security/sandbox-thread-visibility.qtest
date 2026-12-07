@@ -186,6 +186,8 @@ nothing sub submit_gated(Queue started, Counter gate) {
 }
 hash<auto> sub info() { return AsyncIoController::getInfo(); }
 int sub cache_size() { return AsyncIoController::getCacheSize(); }
+list<hash<ThreadCpuTimeInfo>> sub process_thread_cpu_times() { return get_process_thread_cpu_times(); }
+auto sub call_code(code c) { return c(); }
 nothing sub aio_flush() { AsyncIoController::flushCallbacks(); }
 nothing sub aio_flush_owner(string owner) { AsyncIoController::flushCallbacksByOwner(owner); }
 bool sub wait_processing(timeout t) { return AsyncIoController::waitForProcessing(t); }
@@ -199,6 +201,7 @@ list<int> sub thread_ids() { return ThreadVisLib::thread_ids(); }
 int sub thread_count() { return ThreadVisLib::thread_count(); }
 list<string> sub stack_tids() { return ThreadVisLib::stack_tids(); }
 *string sub thread_name(int tid) { return ThreadVisLib::thread_name(tid); }
+list<hash<ThreadCpuTimeInfo>> sub process_thread_cpu_times() { return ThreadVisLib::process_thread_cpu_times(); }
 ";
     }
 
@@ -232,6 +235,8 @@ list<string> sub stack_tids() { return ThreadVisLib::stack_tids(); }
         addTestCase("a thread that runs a tenant's code and calls back into the host", \hostCallbackStackTest());
         addTestCase("a flush of an owner of another tenant's work", \aioFlushOwnerTest());
         addTestCase("a TID that a thread of the host takes meanwhile", \tidReuseTest());
+        addTestCase("get_process_thread_cpu_times restricted thread view (qore#8776)",
+            \processThreadCpuTimesRestrictedViewTest());
         set_return_value(main());
     }
 
@@ -441,6 +446,22 @@ list<string> sub stack_tids() { return ThreadVisLib::stack_tids(); }
         assertEq(1, r.callFunction("thread_count"), "R: count");
         assertEq((own.toString(),), r.callFunction("stack_tids"), "R: call stacks");
         assertEq(NOTHING, r.callFunction("thread_name", h), "R: name");
+
+        # get_process_thread_cpu_times() through the library: host succeeds; R is refused (qore#8776)
+        try {
+            list<hash<ThreadCpuTimeInfo>> host_cpu = ThreadVisLib::process_thread_cpu_times();
+            assertTrue(host_cpu.size() > 0, "host through library: process thread CPU times");
+            if (Option::HAVE_THREAD_NAME) {
+                assertTrue(inlist("tv-host-lib", (map $1.name, host_cpu)),
+                    "host through library: sees host thread name");
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "UNSUPPORTED-OPERATION-ERROR") {
+                rethrow;
+            }
+        }
+        assertThrows("SANDBOX-ACCESS-DENIED", sub () { r.callFunction("process_thread_cpu_times"); },
+            NOTHING, "R through library: get_process_thread_cpu_times refused");
     }
 
     aioInfoTest() {
@@ -693,6 +714,45 @@ list<string> sub stack_tids() { return ThreadVisLib::stack_tids(); }
         host_done.waitForZero(HangGuard);
         rv.host_result = host_result;
         return rv;
+    }
+
+    #! get_process_thread_cpu_times() refuses every caller with a restricted thread view (qore#8776)
+    processThreadCpuTimesRestrictedViewTest() {
+        # 1. Sandboxed callers (isolated, governed, with and without domain)
+        foreach Program p in ((a, b, g, gd)) {
+            assertThrows("SANDBOX-ACCESS-DENIED", sub () { p.callFunction("process_thread_cpu_times"); },
+                NOTHING, "sandboxed tenant " + $#);
+        }
+
+        # 2. Code that a trusted build runs for a tenant (SandboxManager::createTrustedBuildCall):
+        #    qore_caller_is_sandboxed() is False inside the trusted build, but qore_caller_tenant_id() is set
+        {
+            code trusted_cpu = SandboxManager::createTrustedBuildCall(auto sub () {
+                return get_process_thread_cpu_times();
+            });
+            assertThrows("SANDBOX-ACCESS-DENIED", sub () { a.callFunction("call_code", trusted_cpu); },
+                NOTHING, "trusted build running for tenant A");
+            # The same trusted build called directly by the unrestricted host succeeds
+            try {
+                list<hash<ThreadCpuTimeInfo>> host_res = trusted_cpu();
+                assertTrue(host_res.size() > 0, "trusted build called by host succeeds");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "UNSUPPORTED-OPERATION-ERROR") {
+                    rethrow;
+                }
+            }
+        }
+
+        # 3. A Program created by a sandboxed tenant (carries creator restriction without its own SandboxManager)
+        {
+            Program child = a.callFunction("call_code", Program sub () {
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern\nauto sub f() { return get_process_thread_cpu_times(); }", "tenant-child");
+                return p;
+            });
+            assertThrows("SANDBOX-ACCESS-DENIED", sub () { child.callFunction("f"); },
+                NOTHING, "Program created by sandboxed tenant");
+        }
     }
 
     #! Returns a tenant: a Program with a sandbox, an isolation domain if given, and governed only if \a governed

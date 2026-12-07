@@ -84,6 +84,8 @@ public:
         @param client_key optional mTLS client private key (ref'd by ctor)
         @param ssl_ca_file a PEM file with the CA certificates to verify the server with instead of the default CAs
         @param ssl_ca_path a directory with the CA certificates to verify the server with instead of the default CAs
+        @param ssl_trust_store an in-memory trust store to verify the server with, if any (ref'd by ctor)
+        @param ssl_pinned_cert_der the DER bytes of the certificate pinned for the server, if any (qore#8723)
     */
     DLLLOCAL Http3ClientConnection(const char* target_host, int target_port,
         int max_concurrent_streams, ExceptionSink* xsink,
@@ -94,7 +96,8 @@ public:
         QoreSSLPrivateKey* client_key = nullptr,
         const std::string& ssl_ca_file = std::string(),
         const std::string& ssl_ca_path = std::string(),
-        QoreSSLTrustStore* ssl_trust_store = nullptr);
+        QoreSSLTrustStore* ssl_trust_store = nullptr,
+        const std::string& ssl_pinned_cert_der = std::string());
 
     DLLLOCAL virtual ~Http3ClientConnection();
 
@@ -224,6 +227,8 @@ private:
     std::string ssl_ca_path_;
     //! An in-memory trust store, if set; the connection holds a reference
     QoreSSLTrustStore* ssl_trust_store_ = nullptr;
+    //! The DER bytes of the certificate pinned for the server; empty = no pin (qore#8723)
+    std::string ssl_pinned_cert_der_;
     QoreSSLCertificate* client_cert_ = nullptr;
     QoreSSLPrivateKey* client_key_ = nullptr;
 

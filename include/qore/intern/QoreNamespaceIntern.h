@@ -244,6 +244,13 @@ public:
     */
     bool module_owned = false;
 
+    //! True if this namespace or a descendant may hold a user-declared item or subnamespace that module merge could
+    //! export (qore#8708)
+    /** Conservative cache used by isExportedNamespace() to skip scanning unmodified builtin namespaces (such as
+        Qore::) on every module import; never false when hasUserExports() is true.
+    */
+    bool may_have_user_exports = false;
+
     // pointer to parent namespace (nullptr if this is the root namespace or an unattached namespace)
     const qore_ns_private* parent = nullptr;
     q_ns_class_handler_t class_handler = nullptr;
@@ -312,6 +319,7 @@ public:
             pub(old.builtin ? true : false),
             builtin(old.builtin),
             imported(old.imported || (!old.root && !old.builtin)),
+            may_have_user_exports(old.may_have_user_exports),
             class_handler(old.class_handler) {
         if (!old.from_modules.empty()) {
             from_modules = old.from_modules;
@@ -590,6 +598,15 @@ public:
     DLLLOCAL void runtimeAssimilate(QoreNamespace* ns);
 
     DLLLOCAL void updateDepthRecursive(unsigned ndepth);
+
+    //! sets the path of this namespace and of the namespaces below it from the path of its parent (qore#8785)
+    /** A namespace that a binary module creates with a short path (<tt>new QoreNamespace("Option")</tt>, path
+        \c "::Option") is at the path of the namespace that it is added to followed by its name, as a namespace created
+        with its full path is: each place that gives a namespace a parent calls this, so that the stored path of every
+        namespace is its location in its tree.  A path is written only if it changes; the namespaces below are visited
+        in any case, as one of them can have been given a parent while this namespace had another path.
+    */
+    DLLLOCAL void updatePathRecursive();
 
     DLLLOCAL int parseAddPendingClass(const QoreProgramLocation* loc, const NamedScope& n, QoreClass* oc);
     DLLLOCAL int parseAddPendingClass(const QoreProgramLocation* loc, QoreClass* oc);
@@ -965,6 +982,14 @@ public:
         return ns.priv->pub && !ns.priv->builtin;
     }
 
+    //! Marks this namespace and its ancestor chain as possibly holding user declarations (qore#8708)
+    DLLLOCAL void markMayHaveUserExports() {
+        for (qore_ns_private* p = this; p && !p->may_have_user_exports;
+                p = const_cast<qore_ns_private*>(p->parent)) {
+            p->may_have_user_exports = true;
+        }
+    }
+
     //! Returns true if importing the namespace's Program as a module would export anything from the namespace
     /** Only the namespace's own exportable declarations count, and those of its subnamespaces; declarations the
         Program received by importing modules are not exported again.
@@ -973,11 +998,22 @@ public:
 
     //! Returns true if a subnamespace is exported when this namespace's Program is imported as a module
     /** A namespace created only to hold declarations imported from modules has nothing of its own to export, so
-        it is not exported either.  Namespaces the Program declared itself are always exported when public, so
-        the check walks only imported namespaces.
+        it is not exported either.  A builtin namespace is exported only when a user module has added exportable
+        declarations or subnamespaces to it (never its own builtin contents); the conservative
+        \a may_have_user_exports flag avoids scanning unmodified builtin namespaces on every module import
+        (qore#8708).  Namespaces the Program declared itself are always exported when public.
     */
     DLLLOCAL static bool isExportedNamespace(const QoreNamespace& ns) {
-        return isUserPublic(ns) && (!ns.priv->imported || ns.priv->hasUserExports());
+        if (!ns.priv->pub) {
+            return false;
+        }
+        if (!ns.priv->builtin && !ns.priv->imported) {
+            return true;
+        }
+        if (ns.priv->builtin && !ns.priv->may_have_user_exports) {
+            return false;
+        }
+        return ns.priv->hasUserExports();
     }
 
 private:
@@ -2911,10 +2947,18 @@ public:
             : qore_ns_private(old, po, ns), pgm(pgm) {
         assert(pgm);
         if ((po & PO_SYSTEM_INHERITANCE_OPTIONS) == PO_SYSTEM_INHERITANCE_OPTIONS) {
-            // create empty Qore namespace
+            // create empty Qore namespace with an empty Option namespace in it, attached as any namespace added to
+            // another: with their parents, depths and paths ("Qore::Option", not "Option"); a namespace below Qore
+            // in such a Program is then in the tree of this root namespace (getRoot()), so that namespaces added to
+            // it later are indexed here and written under the runtime namespace write lock (qore#8785)
             qoreNS = new QoreNamespace("Qore");
             nsl.nsmap.insert(nsmap_t::value_type("Qore", qoreNS));
-            qoreNS->priv->nsl.nsmap.insert(nsmap_t::value_type("Option", new QoreNamespace("Option")));
+            qoreNS->priv->parent = this;
+            QoreNamespace* option_ns = new QoreNamespace("Option");
+            qoreNS->priv->nsl.nsmap.insert(nsmap_t::value_type("Option", option_ns));
+            option_ns->priv->parent = qoreNS->priv;
+            qoreNS->priv->updateDepthRecursive(depth + 1);
+            qoreNS->priv->updatePathRecursive();
         } else {
             qoreNS = nsl.find("Qore");
         }
