@@ -53,6 +53,7 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         addTestCase("credential hygiene", \credentialHygieneTest());
         addTestCase("connection filter", \connectionFilterTest());
         addTestCase("redirect construction", \redirectConstructionTest());
+        addTestCase("options fixed by the connection", \fixedOptionTest());
         addTestCase("tier 2 data provider read", \tier2ReadTest());
         addTestCase("tier 2 data provider write", \tier2WriteTest());
         addTestCase("tier 2 url poller", \tier2UrlPollerTest());
@@ -486,6 +487,9 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         }, "f.txt", False);
         assertEq("ftps", r.scheme);
         assertEq("ftp.example.com/base/f.txt", r.location);
+        # the TLS verification is the connection's, also without a setting (qore#8744)
+        assertEq(("ssl_verify_cert",), r.fixed_opts);
+        assertFalse(exists r.opts);
 
         # credentials supplied as options rather than in the URL are merged in
         r = p.callFunction("redirect", "ConnectionProvider::FtpConnection", {
@@ -987,6 +991,45 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
     }
 
     #! Runs the given call and returns the exception it raises
+    #! The options of a location cannot set another TLS verification than that of an ftps connection (qore#8744)
+    fixedOptionTest() {
+        # the spellings of another setting than the connection's, which is the default when it has none
+        hash<string, list<string>> refused = {
+            "ftps-verify": ("false", "0", "no"),
+            "ftps-noverify": ("true", "1", "yes"),
+            "ftps-default": ("true", "false"),
+        };
+        foreach hash<auto> i in (refused.pairIterator()) {
+            foreach string v in (i.value) {
+                string loc = sprintf("conn://%s/f.txt{ssl_verify_cert=%s}", i.key, v);
+                hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(), (loc,));
+                assertEq("LOCATION-ERROR", ex.err, loc + ": " + ex.desc);
+                assertEq(sprintf("location \"conn://%s/f.txt\": connection %y sets the \"ssl_verify_cert\" option of its "
+                    "locations; the location's \"ssl_verify_cert\" option cannot set another value; use a connection "
+                    "with that setting instead", i.key, i.key), ex.desc, loc);
+                # the connection's password is not given
+                assertEq(-1, get_exception_string(ex).find("ftppass"), loc);
+            }
+        }
+
+        # the connection's own setting is accepted: the read fails only when the client connects to the port, on
+        # which nothing listens
+        foreach string loc in ("conn://ftps-verify/f.txt{ssl_verify_cert=yes}",
+                "conn://ftps-noverify/f.txt{ssl_verify_cert=false}", "conn://ftps-verify/f.txt",
+                "conn://ftps-default/f.txt") {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(), (loc,));
+            assertEq(-1, ex.desc.find("ssl_verify_cert"), loc + ": " + ex.err + ": " + ex.desc);
+            assertRegex("connect", ex.err + ": " + ex.desc, loc);
+        }
+
+        # a value that is not a boolean is refused as such
+        hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://ftps-verify/f.txt{ssl_verify_cert=verify}",));
+        assertEq("LOCATION-ERROR", ex.err);
+        assertRegex("option \"ssl_verify_cert\" was passed with string \"verify\", which is not a boolean value",
+            ex.desc);
+    }
+
     private hash<ExceptionInfo> getError(code call, *softlist<auto> args) {
         try {
             call_function_args(call, args);
