@@ -290,7 +290,12 @@ struct qore_qf_private {
         A read made without the lock (ReadOnlyFile::read(), FileInputStream) that a seek of the File to the start of
         the file overtakes (made between the system call of the read and its note here) sets it after the seek
         cleared it, so that the File is taken to be after the start at offset 0, and a byte order mark there is read
-        as text, until the next seek or reset of the text.  The position of a File read and positioned in two threads
+        as text, until the next seek or reset of the text.  In a generic Unicode encoding (\c "UTF-16", \c "UTF-32"),
+        if no byte order was taken from a mark before (line_bom_enc: the racing read started after the start of the
+        file, ex: after setPos() to another offset), the text is then also read in the big-endian byte order (see
+        getTextEncoding()): after a little-endian mark, the mark and the text after it are read with the wrong byte
+        order, which gives wrong characters in \c "UTF-16" and an \c INVALID-ENCODING exception in \c "UTF-32".
+        The position of a File read and positioned in two threads
         at once is not defined anyway; the flag is not given a count of the seeks, which every read would pay for in
         every encoding, for this case
     */
