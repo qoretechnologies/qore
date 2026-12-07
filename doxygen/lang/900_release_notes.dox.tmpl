@@ -4625,9 +4625,9 @@
     - @ref Qore::ReadOnlyFile::readLine() "ReadOnlyFile::readLine()" with an end of line marker ends a line only where
       the marker starts at a character boundary, where a marker byte inside a character of a double-byte encoding
       such as \c Shift_JIS ended the line in the character (issue #6648)
-    - @ref Qore::ReadOnlyFile::readLine() "ReadOnlyFile::readLine()" reads a byte order mark at the start of a file in
-      a Unicode encoding, which gives the byte order of the lines read in \c "UTF-16" and \c "UTF-32", where it
-      returned the mark in the first line and read little-endian text big-endian (issue #8689)
+    - @ref Qore::ReadOnlyFile::readLine() "ReadOnlyFile::readLine()" reads a byte order mark at the start of a file, a
+      pipe or stdin in a Unicode encoding, which gives the byte order of the lines read in \c "UTF-16" and \c "UTF-32",
+      where it returned the mark in the first line and read little-endian text big-endian (issues #8689 and #8899)
     - reflection (such as @ref Qore::Reflection::NormalMethod::call() "NormalMethod::call()") uses the methods and
       members that an object's class inherits through a class inherited with
       @ref private_inheritance "private:internal", where it raised \c METHOD-ERROR or \c MEMBER-ERROR (issue #6644)
