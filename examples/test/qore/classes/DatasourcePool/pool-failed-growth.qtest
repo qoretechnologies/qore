@@ -1,0 +1,284 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires dbitest
+
+%exec-class DatasourcePoolFailedGrowthTest
+
+#! A connection whose open failed is not handed out ahead of an open, idle connection (qore#8911)
+/** When a pool grew by a connection and the open of that connection failed, the closed connection went to the free
+    list, and a connection released later was put behind it.  The next caller took the closed connection, the pool
+    opened it again, and when the cause of the first failure persisted (a connection limit of the server, a refused
+    network destination) the caller was refused although an open connection of the pool was idle.
+
+    The "dbitest" mock driver needs no server: DbiTest::fail_next_open() makes the next open of a connection fail,
+    DbiTest::get_call_stats() counts the connections the driver opened, dbg_dsp_storage_info() (debug builds) reports
+    the connections of a pool, and the "live-connections" option of a connection reports the open connections of the
+    driver in the process.
+*/
+class DatasourcePoolFailedGrowthTest inherits QUnit::Test {
+    public {
+        const ConnStr = "dbitest:u/p@db";
+    }
+
+    private {
+        #! a connection of the driver that reports the driver's open connections
+        Datasource monitor(ConnStr);
+    }
+
+    constructor() : QUnit::Test("DatasourcePoolFailedGrowthTest", "1.0", \ARGV) {
+        addTestCase("an idle open connection serves the caller after a failed growth", \testIdleAfterFailedGrowth());
+        addTestCase("the pool grows again after a failed growth", \testGrowthAfterFailure());
+        addTestCase("a closed connection is opened when no open connection is free", \testReopenWhenNoneOpen());
+        addTestCase("open connections are taken before several closed ones", \testSeveralClosed());
+        addTestCase("a failed reopen leaves the open connections usable", \testFailedReopen());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        monitor.open();
+    }
+
+    setUp() {
+        DbiTest::fail_next_open(False);
+    }
+
+    tearDown() {
+        DbiTest::fail_next_open(False);
+    }
+
+    int liveConnections() {
+        return monitor.getOption("live-connections");
+    }
+
+    int opens() {
+        return DbiTest::get_call_stats().opens;
+    }
+
+    #! checks the number of connections of the pool, in a debug build, which has dbg_dsp_storage_info()
+    private assertConnections(int n, DatasourcePool pool) {
+        hash<auto> info;
+        try {
+            # registered only in debug builds, so it is called by name
+            info = call_function("dbg_dsp_storage_info", pool);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "NO-FUNCTION" || ex.err == "UNDEFINED-FUNCTION-CALL") {
+                return;
+            }
+            rethrow;
+        }
+        assertEq(n, info.connections);
+    }
+
+    #! checks that the failure armed with DbiTest::fail_next_open() was not used by an open, and uses it
+    private assertFailedOpenArmed() {
+        Datasource probe(ConnStr);
+        assertThrows("DBI-TEST-OPEN-ERROR", \probe.open());
+    }
+
+    #! holds a connection of the pool in another thread until the returned code is called
+    /** @return a call that releases the connection and waits for the thread to end; calls after the first one do
+        nothing
+    */
+    private code holdConnection(DatasourcePool pool) {
+        Counter held(1);
+        Queue release();
+        Counter done(1);
+        hash<auto> state = {"err": NOTHING};
+        background sub () {
+            on_exit done.dec();
+            try {
+                pool.beginTransaction();
+                pool.select("select");
+            } catch (hash<ExceptionInfo> ex) {
+                state.err = ex.err;
+                held.dec();
+                return;
+            }
+            held.dec();
+            release.get();
+            pool.rollback();
+        }();
+        held.waitForZero();
+        if (state.err) {
+            done.waitForZero();
+            throw "HOLD-ERROR", sprintf("the holding thread could not take a connection: %s", state.err);
+        }
+        # the connection is released once, also when an assertion fails before the test releases it
+        bool released = False;
+        return sub () {
+            if (released) {
+                return;
+            }
+            released = True;
+            release.push(True);
+            done.waitForZero();
+        };
+    }
+
+    #! runs a statement in another thread whose connection open fails
+    /** @return the error the thread raised, or NOTHING if it was served
+    */
+    private *string failedGrowth(DatasourcePool pool) {
+        *string err;
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                pool.select("select");
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+        }();
+        done.waitForZero();
+        return err;
+    }
+
+    testIdleAfterFailedGrowth() {
+        DatasourcePool pool(sprintf("%s{min=1,max=2}", ConnStr));
+        assertConnections(1, pool);
+        code release = holdConnection(pool);
+        on_exit release();
+
+        # B: the pool grows, and the new connection cannot be opened
+        DbiTest::fail_next_open();
+        assertEq("DBI-TEST-OPEN-ERROR", failedGrowth(pool));
+        assertConnections(2, pool);
+
+        # A releases its open connection: it is put behind the closed one
+        release();
+
+        # C: the server still refuses connections; C is served on A's open connection without an open
+        DbiTest::fail_next_open();
+        int opened = opens();
+        int live = liveConnections();
+        assertEq(2, pool.select("select").id.size());
+        assertEq(opened, opens());
+        assertEq(live, liveConnections());
+        assertFailedOpenArmed();
+        delete pool;
+    }
+
+    testGrowthAfterFailure() {
+        DatasourcePool pool(sprintf("%s{min=1,max=2}", ConnStr));
+        int live = liveConnections();
+        code release = holdConnection(pool);
+        on_exit release();
+
+        DbiTest::fail_next_open();
+        assertEq("DBI-TEST-OPEN-ERROR", failedGrowth(pool));
+        release();
+        # the idle open connection serves the next caller
+        assertEq(2, pool.select("select").id.size());
+        assertEq(live, liveConnections());
+
+        # two connections are held at once: the second one is the one whose open failed, which is opened now
+        int opened = opens();
+        code release1 = holdConnection(pool);
+        on_exit release1();
+        code release2 = holdConnection(pool);
+        on_exit release2();
+        assertEq(opened + 1, opens());
+        assertEq(live + 1, liveConnections());
+        assertConnections(2, pool);
+        release1();
+        release2();
+
+        # both connections are open and free
+        opened = opens();
+        assertEq(2, pool.select("select").id.size());
+        assertEq(opened, opens());
+        delete pool;
+        assertEq(live - 1, liveConnections());
+    }
+
+    testReopenWhenNoneOpen() {
+        DatasourcePool pool(sprintf("%s{min=1,max=2}", ConnStr));
+        code release = holdConnection(pool);
+        on_exit release();
+
+        DbiTest::fail_next_open();
+        assertEq("DBI-TEST-OPEN-ERROR", failedGrowth(pool));
+
+        # the open connection is still held, so the closed one is opened for the next caller
+        int opened = opens();
+        assertEq(2, pool.select("select").id.size());
+        assertEq(opened + 1, opens());
+        release();
+        delete pool;
+    }
+
+    testSeveralClosed() {
+        DatasourcePool pool(sprintf("%s{min=1,max=3}", ConnStr));
+        int live = liveConnections();
+        code release = holdConnection(pool);
+        on_exit release();
+
+        # B grows the pool and waits in the driver's open, so that D grows it again; both opens fail
+        DbiTest::block_next_open();
+        *string berr;
+        Counter bdone(1);
+        background sub () {
+            on_exit bdone.dec();
+            try {
+                pool.select("select");
+            } catch (hash<ExceptionInfo> ex) {
+                berr = ex.err;
+            }
+        }();
+        # the open is let go and B's thread ended, also when an assertion fails before
+        on_exit {
+            DbiTest::release_open();
+            bdone.waitForZero();
+        }
+        DbiTest::wait_open_blocked();
+        DbiTest::fail_next_open();
+        assertEq("DBI-TEST-OPEN-ERROR", failedGrowth(pool));
+        DbiTest::fail_next_open();
+        DbiTest::release_open();
+        bdone.waitForZero();
+        assertEq("DBI-TEST-OPEN-ERROR", berr);
+        assertConnections(3, pool);
+
+        # A's open connection is freed behind the two closed ones
+        release();
+
+        # the open connection serves every caller while the closed ones stay closed
+        int opened = opens();
+        for (int i = 0; i < 5; ++i) {
+            DbiTest::fail_next_open();
+            assertEq(2, pool.select("select").id.size());
+            assertFailedOpenArmed();
+        }
+        assertEq(opened, opens());
+        assertEq(live, liveConnections());
+        delete pool;
+    }
+
+    testFailedReopen() {
+        DatasourcePool pool(sprintf("%s{min=1,max=2}", ConnStr));
+        int live = liveConnections();
+        code release = holdConnection(pool);
+        on_exit release();
+
+        DbiTest::fail_next_open();
+        assertEq("DBI-TEST-OPEN-ERROR", failedGrowth(pool));
+        # the open connection is held: the closed one is opened again, and that fails again
+        DbiTest::fail_next_open();
+        assertEq("DBI-TEST-OPEN-ERROR", failedGrowth(pool));
+        release();
+
+        # the open connection serves the caller
+        int opened = opens();
+        assertEq(2, pool.select("select").id.size());
+        assertEq(opened, opens());
+        assertEq(live, liveConnections());
+        delete pool;
+    }
+}

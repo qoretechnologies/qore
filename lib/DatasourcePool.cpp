@@ -801,7 +801,17 @@ Datasource* DatasourcePool::getDSIntern(bool& new_ds, int64& wait_total, Excepti
     // see if there is a datasource free
     while (true) {
         if (!free_list.get().empty()) {
-            int fi = free_list.get().front();
+            free_list_t& fl = free_list.get();
+            // an open connection is taken before a closed one: a connection whose open failed (a growth connection
+            // the server refused, for example) is closed, and opening it again can fail again, while an open
+            // connection behind it in the list serves the caller (qore#8911); the connections on the list are held by
+            // no thread, so their state is read with the pool lock held
+            free_list_t::iterator fli = std::find_if(fl.begin(), fl.end(),
+                [this](int idx) { return pool[idx]->isOpen(); });
+            if (fli == fl.end()) {
+                fli = fl.begin();
+            }
+            int fi = *fli;
             // DEBUG
             //printf("DSP::getDS() assigning tid %d index %d from free list (%N)\n", $tid, $i, $.p[$i]);
 
@@ -813,7 +823,7 @@ Datasource* DatasourcePool::getDSIntern(bool& new_ds, int64& wait_total, Excepti
                 qore_raise_allocation_failure(xsink, "a DatasourcePool connection allocation");
                 return nullptr;
             }
-            free_list.get().pop_front();
+            fl.erase(fli);
             ds = pool[fi];
             tid_list[fi] = tid;
 

@@ -3775,6 +3775,11 @@
       freed class and could crash; it now raises \c PROGRAM-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/8836">issue 8836</a>)
 
+    - a @ref Qore::SQL::DatasourcePool "DatasourcePool" could give a thread a closed connection whose open had failed
+      while an open connection was free, so the thread got the error of opening it again (see
+      @ref datasourcepool_failed_open)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8911">issue 8911</a>)
+
     - fixed @ref Qore::Socket::startPollConnectSsl() "Socket::startPollConnectSsl()" and
       @ref Qore::Socket::startPollUpgradeClientToSSL() "Socket::startPollUpgradeClientToSSL()" on a UNIX domain
       socket, which always failed because an empty server name was sent
