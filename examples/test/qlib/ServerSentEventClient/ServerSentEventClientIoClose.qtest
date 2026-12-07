@@ -291,6 +291,9 @@ class ServerSentEventClientIoCloseTest inherits QUnit::Test {
                 \requestInIdleReadTest(), v);
         }
         addTestCase("a disconnect during the open of connect() ends the connect at once", \disconnectInOpenTest());
+        addTestCase("a disconnect after run registration and before publication stops the connect",
+            \disconnectAfterRegisterTest());
+        addTestCase("a connect() during a held reopen cancels the reopen at once", \connectCancelsReopenTest());
         addTestCase("a run whose stream ends without a reconnect completes", \streamEndTest());
         addTestCase("a host's request between a reopen and its connected event: the event is not raised",
             \requestAfterReopenTest());
@@ -797,6 +800,85 @@ class ServerSentEventClientIoCloseTest inherits QUnit::Test {
         assertEq("requested", host.log.get(HangGuard));
         assertEq("closed", host.log.get(HangGuard), "no connected event: the reopened stream is closed");
         assertEq("completed 1", host.log.get(HangGuard));
+        assertEq(0, host.log.size(), "no other event");
+    }
+
+    #! s6: a disconnect() landing after connect() registers its run and before close_run publication stops the connect
+    #! (qore#8815)
+    disconnectAfterRegisterTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for ServerSentEventClientIo::dbgSetConnectHook()");
+        }
+        TestHost host();
+        ServerSentEventClientIo client = makeClient(host);
+        client.registerObserver(new LogObserver(host));
+        Counter first_reg(1);
+        Counter first_disc(1);
+        Counter go(1);
+        Queue parked();
+        call_static_method("ServerSentEventClient::ServerSentEventClientIo", "dbgSetConnectHook",
+                sub (string stage) {
+            if (stage == "after-register" && first_reg.getCount()) {
+                first_reg.dec();
+                parked.push(True);
+                go.waitForZero(HangGuard);
+            } else if (stage == "disconnect-before-op-lock" && first_disc.getCount()) {
+                first_disc.dec();
+                ServerSentEventClientIoCloseTest::openGate(go);
+            }
+        });
+        on_exit {
+            call_static_method("ServerSentEventClient::ServerSentEventClientIo", "dbgSetConnectHook");
+            ServerSentEventClientIoCloseTest::openGate(go);
+            client.disconnect();
+        }
+        int requests = handler.requests();
+        ServerSentEventClientIoCloseTest::inThread(host, "connect", \client.connect());
+        assertRegistered(host, 1);
+        assertTrue(parked.get(HangGuard), "connect is held after registration and before close_run publication");
+        ServerSentEventClientIoCloseTest::inThread(host, "disconnect", \client.disconnect());
+        list<string> l = logNext(host, 3);
+        assertEq("completed 1", l[0]);
+        assertRegex("^connect: SSE-ERROR: .*closed while it was connecting", l[1]);
+        assertEq("disconnect returned", l[2]);
+        assertEq(1, host.completed(1));
+        assertFalse(client.isOpen(), "client stays closed after disconnect()");
+        assertEq(requests, handler.requests(), "no HTTP request was made");
+        assertEq(0, host.log.size(), "no other event");
+    }
+
+    #! sibling: connect() called while the event thread is blocked in a held reopen cancels the reopen immediately
+    connectCancelsReopenTest() {
+        TestHost host();
+        ServerSentEventClientIo client = makeClient(host, {"reconnect": True, "reconnect_delay": 0, "timeout": 1h});
+        client.registerObserver(new LogObserver(host));
+        Counter hold(1);
+        on_exit {
+            ServerSentEventClientIoCloseTest::openGate(hold);
+            client.disconnect();
+        }
+        client.connect();
+        assertRegistered(host, 1);
+        assertEq("connected", host.log.get(HangGuard));
+        QueueInputStream stream = handler.streams.get(HangGuard);
+        handler.hold = hold;
+        stream.end();
+        assertEq("closed", host.log.get(HangGuard));
+        assertTrue(client.reconnect());
+        assertTrue(handler.held.get(HangGuard), "the reopen's request is held by the server");
+        # clear handler.hold so the new connect() succeeds immediately while the old reopen stays held on hold
+        remove handler.hold;
+        ServerSentEventClientIoCloseTest::inThread(host, "connect2", \client.connect());
+        assertEq(("completed 1", "connect2 returned", "connected", "registered 2"), logNext(host, 4));
+        assertEq(1, host.completed(1));
+        assertTrue(client.isOpen());
+        stream = handler.streams.get(HangGuard);
+        stream.sendEvent("one");
+        assertEq("event one", host.log.get(HangGuard));
+        ServerSentEventClientIoCloseTest::openGate(hold);
+        host.request(2);
+        assertEq("closed", host.log.get(HangGuard));
+        assertEq("completed 2", host.log.get(HangGuard));
         assertEq(0, host.log.size(), "no other event");
     }
 }

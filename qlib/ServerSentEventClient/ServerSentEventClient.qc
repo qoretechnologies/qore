@@ -125,11 +125,8 @@ class SseClientRunState {
             s = remove scope;
         }
         if (s) {
-            try {
-                s.cancel("the client was closed by its host");
-            } catch (hash<ExceptionInfo> ex) {
-                # the scope was released meanwhile: its connect has ended
-            }
+            # CancellationScope::cancel() returns False (never throws) for an already-released scope
+            s.cancel("the client was closed by its host");
         }
     }
 
@@ -184,6 +181,12 @@ public class ServerSentEventClient inherits Logger::LoggerWrapper, ConnectionPro
         Mutex connect_m();
         #! the run and run state of each reconnect thread, by TID; protected by \c m (qore#8815)
         hash<string, list<auto>> reconnect_runs = {};
+        #! states of connects in progress that have not yet published as \c run_state, keyed by a monotonic ID;
+        #! protected by \c m so requestCloseRun() signals them and a disconnect() between registration and publication
+        #! is never lost (qore#8815)
+        hash<string, SseClientRunState> pending_states = {};
+        #! monotonic key counter for \c pending_states; protected by \c m
+        int pending_seq = 0;
         HTTPClient hc;
         bool stop;
 
@@ -224,6 +227,9 @@ public class ServerSentEventClient inherits Logger::LoggerWrapper, ConnectionPro
 
         #! the test hook that a reconnect thread calls before each attempt (see dbgSetReconnectHook())
         static *code<nothing()> dbg_reconnect_hook;
+
+        #! the test hook called at connect/reconnect race points (see dbgSetConnectHook())
+        static *code<nothing(string)> dbg_connect_hook;
 
         #! Unique sse connection ID; -1 when not connected
         int cid = -1;
@@ -362,6 +368,19 @@ ServerSentEventClient sse(\event(), {
         SandboxManager::checkProcessWideRegistrationOf("set the reconnect hook of server-sent event clients", hook);
         ServerSentEventClient::dbgCheckProcessControl("reconnect hook");
         dbg_reconnect_hook = hook;
+    }
+
+    #! Sets the test hook called at connect/reconnect race points; a debug build of the library only
+    /** For tests of the close contract (qore#8815): holds a reconnect thread before \c connect_m or
+        \c reconnectPreamble(), an ending event thread before \c startReconnect(), or a connect between run
+        registration and publication.  Process-wide, with the restrictions of dbgSetLoopHook()
+
+        @param hook the hook, called with a stage name, or @ref nothing to remove it
+    */
+    static dbgSetConnectHook(*code<nothing(string)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the connect hook of server-sent event clients", hook);
+        ServerSentEventClient::dbgCheckProcessControl("connect hook");
+        dbg_connect_hook = hook;
     }
 
     #! Checks that the caller may set a process-wide test hook: process control is not restricted
@@ -635,6 +654,11 @@ sse.connect();
         # current run
         ProducerClose::ProducerCloseRun run;
         SseClientRunState state;
+        *string pending_key;
+        on_exit if (exists pending_key) {
+            AutoLock al(m);
+            remove pending_states{pending_key};
+        }
         if (!reconnect) {
             {
                 AutoLock al(m);
@@ -645,6 +669,13 @@ sse.connect();
             # the previous run is closed: its reconnect thread, if any, stops
             requestCloseRun();
             state = new SseClientRunState();
+            # register the state before close_ctl.open() so any disconnect() or later connect() that lands during or
+            # after registration signals it before run_state/close_run are published (qore#8815 s6)
+            {
+                AutoLock al(m);
+                pending_key = (++pending_seq).toString();
+                pending_states{pending_key} = state;
+            }
             # registered with the host before the connection is made, so that a host that is closing refuses it with
             # its own error, and nothing is connected
             run = close_ctl.open(ServerSentEventClient::closeRequestFactory(state, m, sleep_cond));
@@ -674,6 +705,11 @@ sse.connect();
                 run.threadNotStarted();
             }
         }
+        # test hook (a debug build of the library only): between run registration / reconnect check and connect_m
+        # (see dbgSetConnectHook())
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_connect_hook) {
+            call_function(dbg_connect_hook, reconnect ? "reconnect-before-lock" : "after-register");
+        }
 
         hash<auto> h;
         # the event thread raises the stream's events only once the connected event has been raised below, on every
@@ -686,13 +722,21 @@ sse.connect();
         on_exit connect_m.unlock();
         {
             AutoLock al(m);
-            if (hc.isOpen()) {
-                disconnectUnlocked();
-            }
-
-            # the host's request made meanwhile stops the connect
+            # check stop and run ownership BEFORE any disconnect, so a stale reconnect thread or a closed connect
+            # never tears down a newer run's connection (qore#8815 B5)
             if (state.stop || (reconnect && run != close_run)) {
                 raiseError("the client for %y was closed while it was %s", hc.getSafeURL(), closed_desc);
+            }
+            if (hc.isOpen() || (tid && tid != gettid())) {
+                disconnectUnlocked();
+                # waitTidCleared() releases m while waiting for the previous event thread: re-check before publishing
+                if (state.stop || (reconnect && run != close_run)) {
+                    raiseError("the client for %y was closed while it was %s", hc.getSafeURL(), closed_desc);
+                }
+            }
+            if (exists pending_key) {
+                remove pending_states{pending_key};
+                remove pending_key;
             }
             run_state = state;
             close_run = run;
@@ -754,7 +798,7 @@ sse.connect();
             # complete.
             Counter started(1);
             code<nothing()> fn = ServerSentEventClient::makeEventLoopClosure(self, started, connected, thread_end,
-                run);
+                run, state);
             updateTid(start_thread ? start_thread(fn) : background fn());
             thread_started = True;
             started.waitForZero();
@@ -774,14 +818,18 @@ sse.connect();
     #! Asks the current run to close and stops its threads without waiting (qore#8815)
     private requestCloseRun() {
         *ProducerClose::ProducerCloseRun run;
-        SseClientRunState state;
+        list<SseClientRunState> states = ();
         {
             AutoLock al(m);
-            state = run_state;
+            states += run_state;
+            if (pending_states) {
+                states += pending_states.values();
+            }
             run = close_run;
         }
-        # ends the HTTP request of a connect in progress
-        state.signal();
+        # ends the HTTP request of a connect in progress, and stops any connect that has registered its run but has
+        # not yet published it
+        map $1.signal(), states;
         {
             AutoLock al(m);
             sleep_cond.broadcast();
@@ -833,7 +881,11 @@ sse.connect();
     */
     private disconnectIntern(*bool destroy) {
         AutoLock al(m);
+        disconnectInternUnlocked();
+    }
 
+    #! Disconnects the event stream; must be called with \c m held
+    private disconnectInternUnlocked() {
         # called from an event callback of the client in a thread that is not the event thread (the connected event
         # raised by connect()), the event thread is only told to stop: it waits for the callback to return
         if (tid && tid != gettid() && close_run && close_run.inRun()) {
@@ -1267,8 +1319,8 @@ sse.setEventQueue();
         @c isDataAvailable poll), then returns, allowing the destructor
         to fire between iterations.
     */
-    private int eventLoopOnce() {
-        if (stop || run_state.stop) {
+    private int eventLoopOnce(*SseClientRunState state) {
+        if (stop || (state ?? run_state).stop) {
             logInfo("SSE I/O thread stopping on user request");
             return 1;
         }
@@ -1319,9 +1371,10 @@ sse.setEventQueue();
         @since ServerSentEventClient 1.1
     */
     private static code<nothing()> makeEventLoopClosure(ServerSentEventClient w,
-            Counter started, Counter connected, SseClientThreadEnd thread_end, ProducerClose::ProducerCloseRun run) {
+            Counter started, Counter connected, SseClientThreadEnd thread_end, ProducerClose::ProducerCloseRun run,
+            SseClientRunState state) {
         return sub () {
-            ServerSentEventClient::runEventLoop(remove w, started, connected, thread_end, run);
+            ServerSentEventClient::runEventLoop(remove w, started, connected, thread_end, run, state);
         };
     }
 
@@ -1358,7 +1411,7 @@ sse.setEventQueue();
         @since ServerSentEventClient 1.1
     */
     private static runEventLoop(ServerSentEventClient client0, Counter started, Counter connected,
-            SseClientThreadEnd thread_end, ProducerClose::ProducerCloseRun run) {
+            SseClientThreadEnd thread_end, ProducerClose::ProducerCloseRun run, SseClientRunState state) {
         # the thread is a thread of its run until it ends; a reconnect thread that it starts is counted before
         on_exit run.threadEnded();
         run.threadRunning();
@@ -1384,7 +1437,7 @@ sse.setEventQueue();
             }
             int rv;
             try {
-                rv = client.eventLoopOnce();
+                rv = client.eventLoopOnce(state);
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "OBJECT-ALREADY-DELETED") {
                     # the client is being destroyed, and its destructor waits for this thread
@@ -1417,7 +1470,7 @@ sse.setEventQueue();
         # also need the weak-ref invocation pattern to be safe).
         try {
             if (client) {
-                client.eventLoopShutdown();
+                client.eventLoopShutdown(run, state);
             } else {
                 thread_end.threadEnded();
             }
@@ -1436,7 +1489,7 @@ sse.setEventQueue();
         @ref runEventLoop via the weak ref, so it briefly re-strengthens
         @c self for the method-invocation duration only.
     */
-    private eventLoopShutdown() {
+    private eventLoopShutdown(*ProducerClose::ProducerCloseRun run, *SseClientRunState state) {
         closingConnection();
 
         if (hc.isOpen()) {
@@ -1444,17 +1497,27 @@ sse.setEventQueue();
             hc.close();
         }
 
+        bool stopped;
+        bool do_reconn;
         {
             m.lock();
             on_exit m.unlock();
+            SseClientRunState eff_state = state ?? run_state;
+            stopped = stop || eff_state.stop || (run && run != close_run);
+            do_reconn = reconnect && !stopped;
             clearTid();
-            logDebug("SSE I/O thread with TID %d terminating", gettid());
         }
+        logDebug("SSE I/O thread with TID %d terminating", gettid());
 
-        if (reconnect && !stop && !run_state.stop) {
-            startReconnect();
+        if (do_reconn) {
+            # test hook (a debug build of the library only): between clearTid() and startReconnect() (see
+            # dbgSetConnectHook())
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_connect_hook) {
+                call_function(dbg_connect_hook, "before-start-reconnect");
+            }
+            startReconnect(run, state);
         } else {
-            if (stop || run_state.stop) {
+            if (stopped) {
                 logInfo("Disconnected sse connection on external request");
             } else {
                 logInfo("Disconnected sse connection; reconnect flag not set");
@@ -1469,26 +1532,29 @@ sse.setEventQueue();
         @c remove on first execution.  The reconnect thread therefore
         does not keep this client alive on its own.
     */
-    private startReconnect() {
-        # the reconnect thread is a thread of the current run, counted before it is started, so that the run does
-        # not complete between the end of the event thread and the reconnect (qore#8815)
-        *ProducerClose::ProducerCloseRun run;
-        SseClientRunState state;
+    private startReconnect(*ProducerClose::ProducerCloseRun run, *SseClientRunState state) {
+        # the reconnect thread is a thread of its own run, counted before it is started, so that the run does not
+        # complete between the end of the event thread and the reconnect, and an ending event thread of a replaced run
+        # never spawns a reconnect thread in a newer run (qore#8815)
+        *ProducerClose::ProducerCloseRun eff_run;
+        SseClientRunState eff_state;
+        bool stopped;
         {
             AutoLock al(m);
-            run = close_run;
-            state = run_state;
+            eff_run = run ?? close_run;
+            eff_state = state ?? run_state;
+            stopped = eff_state.stop || (run && run != close_run);
         }
-        if (!run || !run.threadStarted()) {
+        if (stopped || !eff_run || !eff_run.threadStarted()) {
             logInfo("Disconnected sse connection; the client was closed: no reconnect");
             return;
         }
-        code<nothing()> fn = ServerSentEventClient::makeReconnectClosure(self, run, state);
+        code<nothing()> fn = ServerSentEventClient::makeReconnectClosure(self, eff_run, eff_state);
         int tid;
         try {
             tid = start_thread ? start_thread(fn) : background fn();
         } catch (hash<ExceptionInfo> ex) {
-            run.threadNotStarted();
+            eff_run.threadNotStarted();
             rethrow;
         }
         logInfo("Disconnected sse connection; starting reconnect in TID %d", tid);
@@ -1573,6 +1639,10 @@ sse.setEventQueue();
                 logInfo("Reconnect: the client was closed or connected again; no reconnect");
                 return;
             }
+            # test hook (a debug build of the library only): before reconnectPreamble() (see dbgSetConnectHook())
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_connect_hook) {
+                call_function(dbg_connect_hook, "reconnect-preamble");
+            }
             reconnectPreamble();
 
             # connect to the new gateway
@@ -1622,11 +1692,15 @@ sse.setEventQueue();
 
     #! Executes before a reconnect
     private reconnectPreamble() {
-        # disconnect if still connected; not a connection of another run (qore#8815)
-        if (reconnectRunStopped()) {
-            return;
+        # disconnect if still connected; check and disconnect under one lock so a new run's connection is not
+        # closed (qore#8815 B5)
+        {
+            AutoLock al(m);
+            if (reconnectRunStoppedUnlocked()) {
+                return;
+            }
+            disconnectInternUnlocked();
         }
-        disconnectIntern();
         # log connect with URL
         string sseurl = hc.getURL();
         sseurl =~ s/^http/sse/;

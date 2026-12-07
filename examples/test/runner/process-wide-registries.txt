@@ -642,9 +642,11 @@ getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator
 entry never-handed-out+code qlib/SGLangDataProvider/SGLangDataProvider.qc SGLangDataProvider::registerChild
 entry never-handed-out+code qlib/SalesforceRestDataProvider/SalesforceRestDataProvider.qc SalesforceRestDataProvider::registerChild
 gate - qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgCheckProcessControl
+entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetConnectHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetEventHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetLoopHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetReconnectHook
+entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetConnectHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetReopenHook
 entry never-handed-out+code qlib/SharePointDataProvider/SharePointDataProvider.qc SharePointDataProvider::registerChild
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::clear

@@ -90,11 +90,8 @@ class SseIoRunState {
             reader.cancel();
         }
         if (scope) {
-            try {
-                scope.cancel("the client was closed by its host");
-            } catch (hash<ExceptionInfo> ex) {
-                # the scope was released meanwhile: its open has ended
-            }
+            # CancellationScope::cancel() returns False (never throws) for an already-released scope
+            scope.cancel("the client was closed by its host");
         }
     }
 }
@@ -155,8 +152,12 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         #! The current run of the producer close contract, if any
         *ProducerClose::ProducerCloseRun close_run;
 
-        #! The state of the current run, set with \c close_run before its event stream is opened (qore#8815)
+        #! The state of the current run, published before close_ctl.open() so disconnect() never misses a registered run
+        #! (qore#8815)
         *SseIoRunState close_state;
+
+        #! Number of non-in-run disconnect() calls in progress waiting for op_lock; protected by \c m (qore#8815)
+        int disconnect_pending = 0;
 
         #! TID of the event thread; set and cleared by the event thread itself
         *int tid;
@@ -210,6 +211,9 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         #! the test hook that the event thread calls after a reopen, before its connected event (see
         #! dbgSetReopenHook())
         static *code<nothing()> dbg_reopen_hook;
+
+        #! the test hook called at connect/disconnect race points (see dbgSetConnectHook())
+        static *code<nothing(string)> dbg_connect_hook;
     }
 
     public {
@@ -369,6 +373,22 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         }
         dbg_reopen_hook = hook;
     }
+
+    #! Sets the test hook called at connect/disconnect race points; a debug build of the library only
+    /** For tests of the close contract (qore#8815): holds connect() after registration and signals when disconnect()
+        reaches op_lock.  Process-wide, with the restrictions of dbgSetReopenHook()
+
+        @param hook the hook, called with a stage name, or @ref nothing to remove it
+    */
+    static dbgSetConnectHook(*code<nothing(string)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the connect hook of server-sent event clients", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the connect hook of server-sent event clients from a context with "
+                "restricted process control";
+        }
+        dbg_connect_hook = hook;
+    }
     #! @endcond
 %endif
 
@@ -421,9 +441,24 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             request_body = opts.body;
         }
 
-        # the run has a state of its own; it is registered with the host before the stream is opened, so that a host
-        # that is closing refuses it with its own error, and nothing is connected (qore#8815)
+        # the run has a state of its own; publish close_state before close_ctl.open() so any disconnect() landing
+        # during or right after registration signals this run's state and is never lost (qore#8815 s6)
         SseIoRunState state();
+        {
+            AutoLock al1(m);
+            if (disconnect_pending) {
+                throw "SSE-ERROR", sprintf("the client for %y was closed while it was connecting", getSafeUrl());
+            }
+            close_state = state;
+            remove close_run;
+        }
+        on_error {
+            AutoLock al1(m);
+            # op_lock is held across connect(), so no other connect() can have replaced close_state
+            remove close_state;
+        }
+        # registered with the host before the stream is opened, so that a host that is closing refuses it with its own
+        # error, and nothing is connected (qore#8815)
         ProducerClose::ProducerCloseRun run = close_ctl.open(ServerSentEventClientIo::closeRequestFactory(state, m,
             stop_cond));
         # the run's event thread is counted before the stream is opened: the run then completes only after the
@@ -439,12 +474,18 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         if (!counted) {
             throw "SSE-ERROR", sprintf("the client for %y was closed while it was connecting", getSafeUrl());
         }
-        # the run is the client's run before the stream is opened: a disconnect() made during the open closes it,
-        # which ends the open at once instead of waiting for the server
+        # test hook (a debug build of the library only): after registration, before publishing close_run (see
+        # dbgSetConnectHook())
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_connect_hook) {
+            call_function(dbg_connect_hook, "after-register");
+        }
+        # check whether disconnect() or the host stopped the run meanwhile before publishing close_run
         {
             AutoLock al1(m);
+            if (state.stop) {
+                throw "SSE-ERROR", sprintf("the client for %y was closed while it was connecting", getSafeUrl());
+            }
             close_run = run;
-            close_state = state;
         }
 
         HttpClientStreamingIo::SseStreamReader reader = openStreamInRun(state, False);
@@ -520,7 +561,13 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             if ((tid && tid == gettid()) || (run && run.inRun())) {
                 requestStopUnlocked();
                 in_run = True;
+            } else {
+                ++disconnect_pending;
             }
+        }
+        on_exit if (!in_run) {
+            AutoLock al(m);
+            --disconnect_pending;
         }
         # the close request runs outside of the lock: the run's completion can call the host, which can release the
         # client
@@ -529,6 +576,11 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         }
         if (in_run) {
             return;
+        }
+        # test hook (a debug build of the library only): after signaling under m, before waiting on op_lock (see
+        # dbgSetConnectHook())
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_connect_hook) {
+            call_function(dbg_connect_hook, "disconnect-before-op-lock");
         }
         AutoLock al(op_lock);
         stopEventThread();
@@ -668,12 +720,9 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         }
     }
 
-    #! Tells the event thread to stop; must be called with @ref m held
+    #! Tells the event thread to stop and cancels any active reader or in-flight open; must be called with @ref m held
     private requestStopUnlocked() {
-        run_state.stop = True;
-        if (run_state.reader) {
-            run_state.reader.cancel();
-        }
+        run_state.signalUnlocked();
         stop_cond.broadcast();
     }
 
