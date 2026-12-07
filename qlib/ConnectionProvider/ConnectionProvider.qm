@@ -212,24 +212,26 @@ set QORE_CONNECTION_PROVIDERS=MyConnectionProvider;OtherConnectionProvider
 $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
     @endverbatim
 
-    @subsection connectionprovider_bool_options Boolean Connection Options Given as Strings
+    @subsection connectionprovider_bool_options Boolean Connection Options and Attributes Given as Strings
 
-    A connection option of type \c bool can be given as a string, for example from a form field or a configuration
-    file; the string is converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()", which accepts
-    only the following spellings (letters in any case, without surrounding whitespace):
+    A connection option of type \c bool, and the \c monitor, \c enabled, \c locked and \c debug_data attributes of a
+    connection, can be given as a string, for example from a form field or a configuration file; the string is
+    converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()", which accepts only the following
+    spellings (letters in any case, without surrounding whitespace):
 
     |!Value|!Accepted strings
-    |@ref True "True"|\c "true", \c "on", \c "yes", \c "y", a string beginning with \c "enable", or a decimal \
-     integer (with an optional sign) other than zero (ex: \c "1")
-    |@ref False "False"|\c "false", \c "off", \c "no", \c "n", a string beginning with \c "disable", or a \
-     decimal integer (with an optional sign) equal to zero (ex: \c "0")
+    |@ref True "True"|\c "true", \c "on", \c "yes", \c "y", \c "enable" followed by letters only (ex: \
+     \c "enabled"), or a decimal integer (with an optional sign) other than zero (ex: \c "1")
+    |@ref False "False"|\c "false", \c "off", \c "no", \c "n", \c "disable" followed by letters only (ex: \
+     \c "disabled"), or a decimal integer (with an optional sign) equal to zero (ex: \c "0")
 
-    Any other string, including an empty string and a string that contains only whitespace, raises
-    \c CONNECTION-OPTION-ERROR, which names the option and, unless the option is \c sensitive, the value; it is never
-    taken as @ref False "False", which, for an option such as \c ssl_verify_cert, would turn TLS verification off.
-    To leave an option without a value, so that it takes its default value or, for \c ssl_verify_cert, the
-    process-wide TLS verification mode (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"),
-    leave it out or give it no value (@ref nothing).
+    Any other string, including an empty string and a string that contains only whitespace, is never taken as
+    @ref False "False", which, for an option such as \c ssl_verify_cert, would turn TLS verification off: for an
+    option, it raises \c CONNECTION-OPTION-ERROR, which names the option and, unless the option is \c sensitive, the
+    value, and for an attribute, \c OPTION-ARG-ERROR, which names the attribute and the value.  To leave an option
+    or attribute without a value, so that it takes its default value or, for \c ssl_verify_cert, the process-wide
+    TLS verification mode (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), leave it out
+    or give it no value (@ref nothing).
 
     @subsection connectionprovider_presentation Connection Form Translations
 
@@ -270,10 +272,10 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
 
 
     @section connectionprovider_3_1 ConnectionProvider 3.1
-    - a connection option of type \c bool given as a string that is not one of the spellings of a boolean value
-      (see @ref connectionprovider_bool_options), including an empty or whitespace-only string, raises
-      \c CONNECTION-OPTION-ERROR instead of being taken as @ref False "False", which, for \c ssl_verify_cert, turned
-      TLS verification off (<a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
+    - a connection option of type \c bool or a \c monitor, \c enabled, \c locked or \c debug_data connection
+      attribute given as a string that is not one of the spellings of a boolean value (see
+      @ref connectionprovider_bool_options), including an empty or whitespace-only string, raises an error instead of
+      being taken as @ref False "False", which, for \c ssl_verify_cert, turned TLS verification off (<a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
     - English @ref connectionprovider_presentation "connection option labels" use sentence case,
       for example, "Kerberos service principal" (issue #8120)
     - a connection records whether the code that created it may load Java and Python classes and native code, and
