@@ -1,0 +1,171 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the end of a thread is seen with the destructor of a POSIX thread-specific key, and the name of another thread is read with the platform's thread name API
+
+/*  thread-name-ended-foreign.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class ThreadNameEndedForeignTest
+
+#! get_thread_name() never gives the name of another thread for a foreign thread that ended without deregistering
+/** A foreign thread that ends without q_deregister_foreign_thread() leaves its entry active; the IDs saved in it (the
+    pthread_t, and the kernel thread ID on Linux) can then be given to a new thread.  The end of every thread is
+    recorded by the destructor of a thread-specific key that the thread sets when it registers, and the name of a
+    thread whose end was recorded is never read (qore#8714).
+
+    The debug hook dbg_foreign_thread_end_unregistered() starts a foreign thread that registers, sets its name and
+    ends without deregistering; with \c reuse_ids, the IDs saved in its entry are then given to the calling thread, as
+    when the system gives them to a new thread.  The entry of such a thread is never released, as in the misuse that
+    the test reproduces.
+*/
+class ThreadNameEndedForeignTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ThreadNameEndedForeignTest", "1.0", \ARGV) {
+        addTestCase("the IDs of a foreign thread that ended without deregistering are reused", \reusedTest());
+        addTestCase("the IDs of a reserved foreign thread that ended without deregistering are reused",
+            \reusedReservedTest());
+        addTestCase("a foreign thread that ended without deregistering has no name", \endedTest());
+        addTestCase("the end of running threads is watched", \watchedTest());
+        addTestCase("a TID with no thread has no name", \noThreadTest());
+        set_return_value(main());
+    }
+
+    #! runs the code given in a thread with the name given, and returns what it returns
+    private auto runInNamedThread(string name, code test) {
+        auto rv;
+        *hash<ExceptionInfo> ex;
+        int tid = background sub () {
+            try {
+                set_thread_name(name);
+                rv = test();
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+        }();
+        thread_join(tid);
+        if (ex) {
+            throw ex.err, ex.desc, ex.arg;
+        }
+        return rv;
+    }
+
+    private checkPrerequisites() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build (dbg_foreign_thread_end_unregistered())");
+        }
+        if (!Option::HAVE_THREAD_NAME) {
+            testSkip("the platform has no thread names");
+        }
+    }
+
+    #! a foreign thread that ended without deregistering, whose IDs a running thread has now
+    private reusedCheck(bool reserved) {
+        checkPrerequisites();
+        string live_name = reserved ? "live-8714-r" : "live-8714";
+        hash<auto> h = runInNamedThread(live_name, hash<auto> sub () {
+            *hash<auto> r = call_function("dbg_foreign_thread_end_unregistered",
+                reserved ? "ended-8714-r" : "ended-8714", reserved, True);
+            assertEq("hash", r.type(), "the foreign thread registered");
+            # read while the thread with the reused IDs runs
+            return r + {"name": get_thread_name(r.tid)};
+        });
+        assertTrue(h.watched, "the end of the foreign thread was watched while it ran");
+        assertFalse(call_function("dbg_thread_end_watched", h.tid), "the end of the foreign thread was recorded");
+        # the entry is still active, but names no thread
+        assertTrue(inlist(h.tid, thread_list()), "the entry of the foreign thread is still active");
+        assertNothing(h.name, "the name of the thread that has the reused IDs is not given");
+        assertNothing(get_thread_name(h.tid));
+    }
+
+    reusedTest() {
+        reusedCheck(False);
+    }
+
+    reusedReservedTest() {
+        reusedCheck(True);
+    }
+
+    endedTest() {
+        checkPrerequisites();
+        *hash<auto> r = call_function("dbg_foreign_thread_end_unregistered", "ended-8714-n", False, False);
+        assertEq("hash", r.type(), "the foreign thread registered");
+        assertTrue(r.watched);
+        assertFalse(call_function("dbg_thread_end_watched", r.tid));
+        # a lookup fails cleanly, without an exception
+        assertNothing(get_thread_name(r.tid));
+    }
+
+    watchedTest() {
+        checkPrerequisites();
+        # the main thread
+        assertTrue(call_function("dbg_thread_end_watched", gettid()));
+        # a background thread, also while it reads its own name by its TID, and its name read by another thread
+        Counter named(1);
+        Counter done(1);
+        hash<auto> own;
+        int tid = background sub () {
+            # the waiting thread is released however the checks end
+            bool released;
+            on_exit {
+                if (!released) {
+                    named.dec();
+                }
+            }
+            set_thread_name("watched-8714");
+            own = {
+                "watched": call_function("dbg_thread_end_watched", gettid()),
+                "name": get_thread_name(gettid()),
+            };
+            released = True;
+            named.dec();
+            done.waitForZero();
+        }();
+        {
+            on_exit {
+                done.dec();
+                thread_join(tid);
+            }
+            named.waitForZero();
+            assertTrue(own.watched);
+            assertEq("watched-8714", own.name);
+            assertTrue(call_function("dbg_thread_end_watched", tid));
+            assertEq("watched-8714", get_thread_name(tid));
+        }
+        # a thread that has ended and released its entry
+        assertFalse(call_function("dbg_thread_end_watched", tid));
+        assertNothing(get_thread_name(tid));
+    }
+
+    noThreadTest() {
+        assertNothing(get_thread_name(-1));
+        assertNothing(get_thread_name(0));
+        assertNothing(get_thread_name(1000000));
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertFalse(call_function("dbg_thread_end_watched", -1));
+            assertFalse(call_function("dbg_thread_end_watched", 1000000));
+        }
+    }
+}
