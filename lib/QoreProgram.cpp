@@ -3498,9 +3498,15 @@ public:
     }
 
     void visit(QoreValue v) {
-        switch (v.getType()) {
+        // the type is the node's own, so that the node of each case is never null (see
+        // QoreConstantOnlyObjectFinder::visit())
+        AbstractQoreNode* n = v.getInternalNode();
+        if (!n) {
+            return;
+        }
+        switch (n->getType()) {
             case NT_OBJECT: {
-                QoreObject* o = v.get<QoreObject>();
+                QoreObject* o = static_cast<QoreObject*>(n);
                 if (o->reference_count() > 1 && o->isValid()
                         && qore_class_private::get(*o->getClass())->ownedByProgram(pgm)
                         && seen.insert(o).second) {
@@ -3509,7 +3515,7 @@ public:
                 break;
             }
             case NT_LIST: {
-                const QoreListNode* l = v.get<const QoreListNode>();
+                const QoreListNode* l = static_cast<const QoreListNode*>(n);
                 if (!seen.insert(l).second) {
                     break;
                 }
@@ -3520,7 +3526,7 @@ public:
                 break;
             }
             case NT_HASH: {
-                const QoreHashNode* h = v.get<const QoreHashNode>();
+                const QoreHashNode* h = static_cast<const QoreHashNode*>(n);
                 if (!seen.insert(h).second) {
                     break;
                 }
@@ -3629,10 +3635,18 @@ private:
     }
 
     void visit(QoreValue v, size_t parent) {
+        // the type is the node's own, so that the node of each case is never null: the type of the value does not
+        // show the compiler that get<T>() returns a node, as the type of an enum value is that of its base value,
+        // which it does not see, and get<T>() returns nullptr for a base value that is not a node (qore#8898); an
+        // enum's base value is never a container, an object or a closure, so such a value is skipped here as before
+        AbstractQoreNode* n = v.getInternalNode();
+        if (!n) {
+            return;
+        }
         size_t i;
-        switch (v.getType()) {
+        switch (n->getType()) {
             case NT_OBJECT: {
-                QoreObject* o = v.get<QoreObject>();
+                QoreObject* o = static_cast<QoreObject*>(n);
                 // an object being destroyed is not deleted again: its deletion would fail and leave it as it is, and
                 // the caller would find it again forever
                 if (o->isCurrent()) {
@@ -3641,7 +3655,7 @@ private:
                 break;
             }
             case NT_LIST: {
-                const QoreListNode* l = v.get<const QoreListNode>();
+                const QoreListNode* l = static_cast<const QoreListNode*>(n);
                 if (addRef(l, nullptr, l->reference_count(), parent, i)) {
                     ConstListIterator li(l);
                     while (li.next()) {
@@ -3651,7 +3665,7 @@ private:
                 break;
             }
             case NT_HASH: {
-                const QoreHashNode* h = v.get<const QoreHashNode>();
+                const QoreHashNode* h = static_cast<const QoreHashNode*>(n);
                 if (addRef(h, nullptr, h->reference_count(), parent, i)) {
                     ConstHashIterator hi(h);
                     while (hi.next()) {
@@ -3661,7 +3675,7 @@ private:
                 break;
             }
             case NT_RUNTIME_CLOSURE: {
-                const QoreClosureBase* c = v.get<const QoreClosureBase>();
+                const QoreClosureBase* c = static_cast<const QoreClosureBase*>(n);
                 if (addRef(c, nullptr, c->reference_count(), parent, i)) {
                     if (cvv_vec_t* cvec = c->getCvec()) {
                         for (ClosureVarValue* cvv : *cvec) {
