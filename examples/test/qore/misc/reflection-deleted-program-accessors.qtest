@@ -17,8 +17,9 @@
 #! Regression test for issue #8836: the reflection accessors of a deleted Program raise PROGRAM-ERROR
 /** A reflection object keeps its Program object, but not the namespaces, classes and symbols of the Program, which
     are freed when it is deleted.  The accessors that looked up or navigated them without entering the Program read
-    freed memory: GlobalVar::getNamespace(), Constant::getNamespace() and Class::getConstant() crashed, and the
-    Namespace lookups raised UNKNOWN-* errors from freed data.  Each accessor now enters the Program first and raises
+    freed memory: GlobalVar::getNamespace(), Constant::getNamespace(), Class::getConstant() and the getClass() and
+    getMethod() accessors of methods, method variants and class members crashed, and the Namespace lookups raised
+    UNKNOWN-* errors from freed data.  Each accessor now enters the Program first and raises
     PROGRAM-ERROR, as the other accessors of the reflection objects do.
 
     The driver (reflection-deleted-program-accessors.q) runs each case while the Program exists and after it is

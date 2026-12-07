@@ -123,10 +123,10 @@ bool AbstractMethodVariant::isConstMethod() [flags=RET_VALUE_ONLY] {
 
     @par Example:
     @code{.py}
-AbbstractMethod m = v.getMethod();
+AbstractMethod m = v.getMethod();
     @endcode
 
-    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
+    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the method has been destroyed
  */
 AbstractMethod AbstractMethodVariant::getMethod() [flags=RET_VALUE_ONLY] {
     // get read access to program object; its classes and methods are freed when it is deleted (qore#8836)
