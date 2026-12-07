@@ -304,6 +304,12 @@ static const QoreTypeInfo* getExprTypeInfo(const QoreValue& val) {
         if (auto* var_ref = dynamic_cast<const VarRefNode*>(node)) {
             return var_ref->getTypeInfo();
         }
+        if (auto* self_ref = dynamic_cast<const SelfVarrefNode*>(node)) {
+            return self_ref->getMemberTypeInfo();
+        }
+        if (auto* static_ref = dynamic_cast<const StaticClassVarRefNode*>(node)) {
+            return static_ref->vi.getTypeInfo();
+        }
         if (auto* cast_op = dynamic_cast<const QoreCastOperatorNode*>(node)) {
             // Cast operators should return their target type, not the generic 'auto' type
             return cast_op->getCastTypeInfo();
@@ -2371,8 +2377,6 @@ bool QoreIRLowering::lowerReturnStatement(const ReturnStatement* ret_stmt, std::
     if (handed_over) {
         // the value can be one that a handler handed over (see above)
         ret->value_parse_type = nullptr;
-    } else if (auto* self_ref = dynamic_cast<const SelfVarrefNode*>(expr.getInternalNode())) {
-        ret->value_parse_type = self_ref->getMemberTypeInfo();
     } else if (!expr.hasNode()) {
         ret->value_parse_type = expr.getFullTypeInfo();
     } else {
@@ -12937,21 +12941,6 @@ static bool qore_ir_incdec_may_name_operator(const QoreTypeInfo* ti) {
         && ti != numberOrNothingTypeInfo && ti != softNumberTypeInfo && ti != softNumberOrNothingTypeInfo;
 }
 
-//! Returns the declared type of an lvalue of ++ or --, or its parse type
-/** A member that a method names without "self." and a static class variable have the declared type of the member or
-    variable, which getExprTypeInfo() does not give
-*/
-static const QoreTypeInfo* qore_ir_incdec_lvalue_type(const QoreValue& lvexp) {
-    const AbstractQoreNode* node = lvexp.getInternalNode();
-    if (auto* self_ref = dynamic_cast<const SelfVarrefNode*>(node)) {
-        return self_ref->getMemberTypeInfo();
-    }
-    if (auto* static_ref = dynamic_cast<const StaticClassVarRefNode*>(node)) {
-        return static_ref->vi.getTypeInfo();
-    }
-    return getExprTypeInfo(lvexp);
-}
-
 // documented in QoreIRLowering.h
 QoreIRValue QoreIRLowering::lowerPreIncDec(const QoreValue& expr, const QoreValue& lvexp, bool int_op, bool increment,
         bool post, const QoreProgramLocation* loc, std::string& error) {
@@ -13013,7 +13002,7 @@ QoreIRValue QoreIRLowering::lowerPreIncDec(const QoreValue& expr, const QoreValu
         // operation where the type cannot raise it
         LVUnaryOp unary_op = increment ? LVUnaryOp::PreInc : LVUnaryOp::PreDec;
         bool ref_rv = true;
-        if (post && qore_ir_incdec_may_name_operator(qore_ir_incdec_lvalue_type(lvexp))) {
+        if (post && qore_ir_incdec_may_name_operator(getExprTypeInfo(lvexp))) {
             unary_op = increment ? LVUnaryOp::PostInc : LVUnaryOp::PostDec;
             ref_rv = false;
         }
@@ -13336,15 +13325,9 @@ QoreIRValue QoreIRLowering::lowerPlus(const QoreValue& expr, std::string& error)
     QoreIROpcode op = selectNumericOpcode(plus->getLeft(), plus->getRight(),
         QoreIROpcode::AddInt, QoreIROpcode::AddFloat, QoreIROpcode::AddAny,
         QoreIROpcode::AddNumber);
-    // Use timeout-aware opcode when one operand is typed as timeout (int ms convention)
-    if (op == QoreIROpcode::AddAny) {
-        const QoreTypeInfo* lti = getExprTypeInfo(plus->getLeft());
-        const QoreTypeInfo* rti = getExprTypeInfo(plus->getRight());
-        if ((lti && (QoreTypeInfo::equal(lti, timeoutTypeInfo) || QoreTypeInfo::equal(lti, timeoutOrNothingTypeInfo)))
-                || (rti && (QoreTypeInfo::equal(rti, timeoutTypeInfo)
-                    || QoreTypeInfo::equal(rti, timeoutOrNothingTypeInfo)))) {
-            op = QoreIROpcode::AddTimeout;
-        }
+    // Use timeout-aware opcode when parse-init marked a timeout/date variant
+    if (op == QoreIROpcode::AddAny && plus->hasTimeoutVariant()) {
+        op = QoreIROpcode::AddTimeout;
     }
     return lowerBinaryOpOrInvoke(op, expr, left, right, plus->loc, error);
 }
@@ -13367,15 +13350,9 @@ QoreIRValue QoreIRLowering::lowerMinus(const QoreValue& expr, std::string& error
     QoreIROpcode op = selectNumericOpcode(minus->getLeft(), minus->getRight(),
         QoreIROpcode::SubInt, QoreIROpcode::SubFloat, QoreIROpcode::SubAny,
         QoreIROpcode::SubNumber);
-    // Use timeout-aware opcode when one operand is typed as timeout (int ms convention)
-    if (op == QoreIROpcode::SubAny) {
-        const QoreTypeInfo* lti = getExprTypeInfo(minus->getLeft());
-        const QoreTypeInfo* rti = getExprTypeInfo(minus->getRight());
-        if ((lti && (QoreTypeInfo::equal(lti, timeoutTypeInfo) || QoreTypeInfo::equal(lti, timeoutOrNothingTypeInfo)))
-                || (rti && (QoreTypeInfo::equal(rti, timeoutTypeInfo)
-                    || QoreTypeInfo::equal(rti, timeoutOrNothingTypeInfo)))) {
-            op = QoreIROpcode::SubTimeout;
-        }
+    // Use timeout-aware opcode when parse-init marked a timeout/date variant
+    if (op == QoreIROpcode::SubAny && minus->hasTimeoutVariant()) {
+        op = QoreIROpcode::SubTimeout;
     }
     return lowerBinaryOpOrInvoke(op, expr, left, right, minus->loc, error);
 }
