@@ -97,6 +97,12 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
         addTestCase("only the plan's top-level report makes the runner drop a log", \runnerReportChecks());
         addTestCase("a least-privilege user migrates a table in its own schema", \leastPrivilege(), (False,));
         addTestCase("a least-privilege user migrates another owner's table", \leastPrivilege(), (True,));
+        addTestCase("a least-privilege user migrates another owner's table without comments (primary key mode)",
+            \leastPrivilege(), (True, "nocomment"));
+        addTestCase("a least-privilege user migrates another owner's table without comments (rowid mode)",
+            \leastPrivilege(), (True, "nocomment-rowid"));
+        addTestCase("a least-privilege user migrates another owner's table with a log and no comments without "
+            "COMMENT ANY TABLE", \leastPrivilege(), (True, "log"));
         addTestCase("the preflight names each missing privilege of a table in the user's own schema",
             \privilegeChecks(), (False,));
         addTestCase("the preflight names each missing privilege of another owner's table",
@@ -783,7 +789,11 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
             True, {"timestamp_source_zones": {name: {"stamp": "+05:00"}}});
         assertEq("TIMESTAMP(6) WITH TIME ZONE", ds.selectRow("select data_type from user_tab_columns where "
             "table_name=%v and column_name='STAMP'", name.upr()).data_type);
-        assertEq(1, ds.selectRow("select count(*) n from user_mview_logs where master=%v", name.upr()).n);
+        # the table has one log, of the kind that it had
+        list<hash<auto>> logs = ds.selectRows("select primary_key, rowids from user_mview_logs where master=%v",
+            name.upr());
+        assertEq(({"primary_key": "YES", "rowids": "NO"},), (map $1{"primary_key", "rowids"}, logs),
+            "the table keeps a primary key log");
         assertEq(0, ds.selectRow("select count(*) n from user_objects where object_name like 'QORE_TZ_%'").n);
     }
 
@@ -858,7 +868,16 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
 
     #! A user with exactly the documented privileges migrates a table; without some of them, the preflight
     #! refuses with their names
-    private leastPrivilege(bool other_schema) {
+    /** @param other_schema the table is another owner's
+        @param variant the table of another owner: NOTHING: with a primary key and a comment; \c "nocomment": with
+        a primary key and no comment, \c "nocomment-rowid": without a primary key (rowid mode) and no comment: the log
+        that the plan creates needs COMMENT ANY TABLE; \c "log": with a primary key, a materialized view log and no
+        comment: COMMENT ANY TABLE is not needed
+    */
+    private leastPrivilege(bool other_schema, *string variant) {
+        bool comment = !variant;
+        bool rowid = variant == "nocomment-rowid";
+        bool has_log = variant == "log";
         Datasource ds = connection();
         if (!ENV.QORE_DB_CONNSTR_ORACLE_SYS) {
             testSkip("QORE_DB_CONNSTR_ORACLE_SYS is required to create users with the documented privileges");
@@ -871,8 +890,9 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
         if (other_schema) {
             grants = ("create session", "create any table", "alter any table", "drop any table", "lock any table",
                 "select any table", "create any index", "create any trigger");
-            # granted after the refusal: roles are enabled when a session starts
-            withheld = ("comment any table", "select_catalog_role");
+            # granted after the refusal: roles are enabled when a session starts; COMMENT ANY TABLE is needed for
+            # the comments of the table and for the log that the plan creates on a table without one
+            withheld = has_log ? ("select_catalog_role",) : ("comment any table", "select_catalog_role");
         } else {
             grants = ("create session", "create table");
             withheld = ("create materialized view", "create trigger");
@@ -890,11 +910,17 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
             closeConnection(owner_ds);
         }
         string name = "tz_lp_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
-        owner_ds.execRaw("create table " + name + " (id number primary key, stamp timestamp(6), q number)");
+        owner_ds.execRaw("create table " + name + " (id number" + (rowid ? "" : " primary key")
+            + ", stamp timestamp(6), q number)");
         owner_ds.execRaw("create index " + name + "_q on " + name + " (q)");
         owner_ds.execRaw("create trigger " + name + "_t before insert on " + name + " for each row begin "
             + ":new.q := nvl(:new.q, 0); end;");
-        owner_ds.execRaw("comment on table " + name + " is 'least privilege'");
+        if (comment) {
+            owner_ds.execRaw("comment on table " + name + " is 'least privilege'");
+        }
+        if (has_log) {
+            owner_ds.execRaw("create materialized view log on " + name + " with primary key");
+        }
         owner_ds.execRaw("insert into " + name + " (id, stamp) values (1, timestamp '2026-07-14 12:00:00')");
         owner_ds.commit();
         on_exit if (other_schema) {
@@ -931,8 +957,11 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
             + "and table_name=%v and column_name='STAMP'", owner, name.upr()).data_type);
         assertEq(1, admin.selectRow("select count(*) n from all_triggers where owner=%v and table_name=%v",
             owner, name.upr()).n);
-        assertEq("least privilege", admin.selectRow("select comments from all_tab_comments where owner=%v and "
-            + "table_name=%v", owner, name.upr()).comments);
+        assertEq(comment ? "least privilege" : "", admin.selectRow("select comments from all_tab_comments "
+            + "where owner=%v and table_name=%v", owner, name.upr()).comments ?? "");
+        # a log that the table had is kept, and the plan's own log goes with the old copy
+        assertEq(has_log ? 1 : 0, admin.selectRow("select count(*) n from all_mview_logs where log_owner=%v and "
+            + "master=%v", owner, name.upr()).n);
         # the trigger still runs (the owner inserts: the migration privileges include no INSERT on another owner's table)
         owner_ds.execRaw("insert into " + name + " (id) values (2)");
         assertEq(0, owner_ds.selectRow("select q from " + name + " where id=2").q);

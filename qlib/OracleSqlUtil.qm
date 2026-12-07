@@ -85,9 +85,10 @@ module OracleSqlUtil {
       CREATE TRIGGER (also when the table has no trigger);
     - for another owner's table: EXECUTE on @c DBMS_REDEFINITION, CREATE ANY TABLE, ALTER ANY TABLE,
       DROP ANY TABLE, LOCK ANY TABLE, SELECT ANY TABLE, CREATE ANY INDEX, CREATE ANY TRIGGER, the role
-      @c SELECT_CATALOG_ROLE and, if the table or one of its columns has a comment, COMMENT ANY TABLE (Oracle's
-      documented list is not enough: @c DBMS_METADATA needs the role and the interim's comments need
-      COMMENT ANY TABLE).
+      @c SELECT_CATALOG_ROLE and, if the table has no materialized view log or the table or one of its columns has
+      a comment, COMMENT ANY TABLE (Oracle's documented list is not enough: @c DBMS_METADATA needs the role, and
+      COMMENT ANY TABLE is needed for the interim's comments and for the materialized view log that the operation
+      creates on a table without one, which Oracle comments).
 
     The module's tests migrate tables with users that hold exactly these privileges, and check that the preflight
     names each missing one. Where the administrator that the tests use (@c SYSTEM) cannot grant EXECUTE on
@@ -142,7 +143,9 @@ module OracleSqlUtil {
     before it starts the redefinition: if another session creates a log at the same moment, the operation's
     @c CREATE @c MATERIALIZED @c VIEW @c LOG fails with ORA-12000, the operation removes its interim table and the
     other session's log is kept. The operation only ever drops a log that it created itself, and only if the table's
-    log is still that object (a log that another session replaced is kept). A log that the operation created is not
+    log is still that object (a log that another session replaced is kept), with one exception that it cannot
+    detect: if another session drops the operation's log and creates its own in the moment between the operation's
+    @c CREATE and its reading of the new log's object id, the operation takes that log for its own. A log that the operation created is not
     copied to the table that replaces the original; it goes away with the old copy.
     If a failure leaves the log that the operation created and the table is locked until the failed call ends, the
     plan cannot drop the log itself and raises ORA-20014 with the original error and the statement
@@ -154,9 +157,14 @@ module OracleSqlUtil {
     (ORA-00054), and the note then gives the statement to run later; run the drop yourself after a saved plan fails
     this way. If the process ends between the failure and that separate call, the log remains on the table and
     nothing reports it
-    later: check @c ALL_MVIEW_LOGS for the table after such a failure. If the cleanup itself fails, the error
+    later: check @c ALL_MVIEW_LOGS for the table after such a failure, and drop the log that the operation created
+    before retrying (the same applies when the process or its session ends during the redefinition, before the
+    operation can clean up): a retry takes a log that it finds on the table for one that existed before the
+    operation, keeps it, and copies it to the new table. If the cleanup itself fails, the error
     (ORA-20005) names the log that the operation created, if any, with the statement to drop it. A log that existed
-    before the operation is kept. If the
+    before the operation is kept: after a successful migration, the table has Oracle's copy of it, a new object with
+    the same options, and Oracle requires the next refresh of each materialized view that depends on it to be a
+    complete refresh. If the
     final synchronization raises an error, SqlUtil checks the live column type before discarding the
     interim. An uncertain or completed switch leaves the old copy available for inspection.
     The next alignment raises @c TIMESTAMP-ZONE-ALIGNMENT-RECOVERY if the reserved interim name still
