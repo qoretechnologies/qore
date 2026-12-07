@@ -30,6 +30,7 @@
 */
 
 #include "qore/intern/QoreRuntimeDiagnostic.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/AssertStatement.h"
 #include "qore/intern/QoreJITIncludes.h"
@@ -21322,14 +21323,14 @@ static Var* qore_rt_resolve_global_slot_aot(QoreAOTContext* ctx, int32_t idx, Ex
     Var* var = slot.load(std::memory_order_acquire);
     if (var) {
         if (trace_slot()) {
-            fprintf(stderr, "[qore-aot-global] slot=%d name=%s cached var=%p\n",
+            qore_stderr_printf("[qore-aot-global] slot=%d name=%s cached var=%p\n",
                 idx, slot_name(), static_cast<void*>(var));
         }
         return var;
     }
     if (static_cast<size_t>(idx) >= ctx->global_names.size() || ctx->global_names[idx].empty()) {
         if (trace_slot()) {
-            fprintf(stderr, "[qore-aot-global] slot=%d has no global name\n", idx);
+            qore_stderr_printf("[qore-aot-global] slot=%d has no global name\n", idx);
         }
         return nullptr;
     }
@@ -21347,7 +21348,7 @@ static Var* qore_rt_resolve_global_slot_aot(QoreAOTContext* ctx, int32_t idx, Ex
         if (var) {
             slot.store(var, std::memory_order_release);
             if (trace_slot()) {
-                fprintf(stderr, "[qore-aot-global] slot=%d name=%s resolved var=%p\n",
+                qore_stderr_printf("[qore-aot-global] slot=%d name=%s resolved var=%p\n",
                     idx, slot_name(), static_cast<void*>(var));
             }
             return var;
@@ -21355,7 +21356,7 @@ static Var* qore_rt_resolve_global_slot_aot(QoreAOTContext* ctx, int32_t idx, Ex
     }
 
     if (trace_slot()) {
-        fprintf(stderr, "[qore-aot-global] slot=%d name=%s unresolved\n", idx, slot_name());
+        qore_stderr_printf("[qore-aot-global] slot=%d name=%s unresolved\n", idx, slot_name());
     }
 
     bool required = static_cast<size_t>(idx) < ctx->global_required_imports.size()
@@ -21381,7 +21382,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_global_aot(QoreAOTContext* ctx, int32
             ? ctx->global_names[idx].c_str() : "";
         if (!*trace || strstr(name, trace)) {
             QoreValue v = fromBits(rv);
-            fprintf(stderr, "[qore-aot-global] load slot=%d name=%s var=%p value=%s%s\n",
+            qore_stderr_printf("[qore-aot-global] load slot=%d name=%s var=%p value=%s%s\n",
                 idx, name, static_cast<void*>(var), v.getTypeName(), v.isNothing() ? " (NOTHING)" : "");
         }
     }
@@ -22129,17 +22130,18 @@ static void qore_rt_trace_aot_prelink(QoreAOTContext* ctx, int32_t slot,
     if (!qore_rt_aot_trace_link_relocs()) {
         return;
     }
-    fprintf(stderr, "[qore-aot-prelink] helper=%s slot=%d kind=%s action=%s type=%s",
+    QoreDiagnosticLine line;
+    line.printf("[qore-aot-prelink] helper=%s slot=%d kind=%s action=%s type=%s",
         helper ? helper : "<unknown>", slot, target_kind ? target_kind : "unknown",
         action ? action : "unknown", qore_rt_aot_expr_type(ctx, slot));
     const QoreProgramLocation* loc = qore_rt_aot_expr_loc(ctx, slot);
     if (loc) {
-        fprintf(stderr, " loc=%s:%d", loc->getFileValue(), loc->start_line);
+        line.printf(" loc=%s:%d", loc->getFileValue(), loc->start_line);
     }
     if (reason && *reason) {
-        fprintf(stderr, " reason=%s", reason);
+        line.printf(" reason=%s", reason);
     }
-    fputc('\n', stderr);
+    line.write();
 }
 
 static uint64_t qore_rt_raise_aot_prelink_error(QoreAOTContext* ctx, int32_t slot,
@@ -26845,7 +26847,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_ref_foreach_get_entry(uint64_t state_ptr, 
     static constinit QoreEnvFlag trace_ref_foreach_env("QORE_AOT_TRACE_REF_FOREACH");
     const bool trace_ref_foreach = trace_ref_foreach_env.get();
     if (trace_ref_foreach) {
-        fprintf(stderr, "[ref-foreach] get_entry state=%p l_tlist=%p index=%ld "
+        qore_stderr_printf("[ref-foreach] get_entry state=%p l_tlist=%p index=%ld "
             "entry_type=%d\n",
             (void*)state, (const void*)(state ? state->l_tlist : nullptr),
             (long)index, (int)entry.getType());
