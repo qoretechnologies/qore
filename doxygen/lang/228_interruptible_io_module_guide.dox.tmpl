@@ -246,10 +246,11 @@ while (true) {
     - <tt>qore_pinned_path_open()</tt>, <tt>qore_pinned_path_unlink()</tt>, <tt>qore_pinned_path_rename()</tt>,
       <tt>qore_pinned_path_access()</tt> and <tt>qore_pinned_path_stat()</tt> act relative to the pinned directory, on
       a single name, without following a link (except for a path used by its name, which they use as the name is used
-      without the module API; an open of it follows links unless the module passes \c O_NOFOLLOW): a link that replaced the file after the check is not followed (the
-      operation is denied, \c FILESYSTEM-ACCESS-DENIED), and a directory of the path renamed or replaced after the
-      check does not change the directory that they act in.  A rename that gives a file a name that no file had at
-      the check does not replace a file that got the name since, unless the policy allows its deletion.
+      without the module API; an open of it follows links unless the module passes \c O_NOFOLLOW): a link that
+      replaced the file after the check is not followed (the operation is denied, \c FILESYSTEM-ACCESS-DENIED), and
+      a directory of the path renamed or replaced after the check does not change the directory that they act in.  A
+      rename that gives a file a name that no file had at the check does not replace a file that got the name since,
+      unless the policy allows its deletion.
     - A FIFO or a device at the path is not refused, as for core \c File: an open of a FIFO that has no reader for
       writing (or no writer for reading) blocks without \c O_NONBLOCK, and fails with \c ENXIO with it for
       writing; <tt>qore_pinned_path_access()</tt> does not open the file, and <tt>qore_pinned_path_stat()</tt> gives
@@ -324,7 +325,8 @@ while (true) {
     A library that opens files itself relative to a directory uses <tt>qore_pinned_path_dirfd()</tt> and
     <tt>qore_pinned_path_leaf()</tt> with \c openat() and \c O_NOFOLLOW; when <tt>qore_pinned_path_dirfd()</tt>
     returns -1 (a path used by its name, and always on Windows), it uses the name that
-    <tt>qore_pinned_path_leaf()</tt> returns, which is then the path as given, by itself.  What a pinned path does not protect:
+    <tt>qore_pinned_path_leaf()</tt> returns, which is then the path as given, by itself.  What a pinned path does not
+    protect:
 
     - a directory of the path that is moved after the check: the operations act in the directory moved, which the
       policy allowed when it was checked (a process that can move directories across the boundaries of a policy
