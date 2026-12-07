@@ -166,6 +166,10 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
         addTestCase("four blocked sandboxed readers' jobs run at once, on four workers", \workerPoolGrowthTest());
         addTestCase("listeners are called on a catalog worker, never on a sandboxed reader's thread",
             \listenerThreadTest());
+        addTestCase("a reader restricted with PO_NO_UNCONTROLLED_APIS has a worker run trusted registrations",
+            \restrictedWorkerTest());
+        addTestCase("without a worker, an action's callbacks run when it is registered", \noWorkerCallbacksTest());
+        addTestCase("a change that restricted code makes is delivered by a worker", \restrictedChangeDeliveryTest());
         addTestCase("a listener runs under no tenant's policy", \listenerPolicyTest());
         addTestCase("sandboxed code makes no catalog change", \governedChangeDeliveryTest());
         addTestCase("a worker's change is delivered when the reader stopped waiting", \interruptedReaderDeliveryTest());
@@ -1253,6 +1257,105 @@ printf(\"first reader: %y\\n\", result.get());
 %else
         testSkip("the test needs the catalog worker's test hooks, which only debug builds have");
 %endif
+    }
+
+    #! A reader restricted with PO_NO_UNCONTROLLED_APIS, which no sandbox governs, is handled as a sandboxed reader
+    /** It runs no registration that trusted code made, and calls no listener: what they create on its thread would
+        record its restrictions (qore#8804)
+    */
+    restrictedWorkerTest() {
+%ifdef QoreDebug
+        string app = registerApp("SafeRestrictedWorker");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        Queue run_tids();
+        DataProviderActionCatalog::registerPendingAppAction(app, "pending-a", sub () {
+            run_tids.push(gettid());
+            LazyAppActionsSafetyTest::registerAction(app, "pending-a");
+        });
+        SafetyListener listener();
+        int id = DataProviderActionCatalog::addCatalogChangeListener(listener);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
+        Program reader(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        reader.parse("%requires DataProvider\n"
+            "sub read(string app) { DataProviderActionCatalog::getActions(app, False); }\n", "restricted-reader");
+        Counter done(1);
+        Queue errors();
+        Queue tids();
+        background LazyAppActionsSafetyTest::readInWithTid(reader, app, done, errors, tids);
+        assertEq(0, done.waitForZero(Deadline));
+        assertEq(0, errors.size());
+        int reader_tid = tids.get();
+        list<int> workers = DataProviderActionCatalog::getLazyWorkers();
+        assertEq(1, run_tids.size(), "the registration ran once");
+        int run_tid = run_tids.get();
+        assertTrue(inlist(run_tid, workers), "a worker ran the registration");
+        assertTrue(run_tid != reader_tid, "the registration did not run on the reader's thread");
+        list<int> calls = listener.getTids();
+        assertTrue(calls.size() > 0, "the change was delivered");
+        assertEq((), (map $1, calls, !inlist($1, workers)), "every call ran on a worker");
+        assertFalse(inlist(reader_tid, calls), "no call ran on the reader's thread");
+        assertEq(("pending-a",), map $1.action, DataProviderActionCatalog::getActions(app, False));
+%else
+        testSkip("the test needs the catalog worker's test hooks, which only debug builds have");
+%endif
+    }
+
+    #! A catalog change that code restricted with PO_NO_UNCONTROLLED_APIS makes is delivered by a catalog worker
+    /** The listeners are trusted code, which would run for the restricted code on its thread (qore#8804)
+    */
+    restrictedChangeDeliveryTest() {
+        string app = registerApp("SafeRestrictedChange");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        QueueListener listener(get_script_path());
+        int id = DataProviderActionCatalog::addCatalogChangeListener(listener);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
+        Program writer(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        writer.parse("%requires DataProvider\n"
+            "int sub reg(string app) {\n"
+            "    DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app, \"action\": \"act\",\n"
+            "        \"path\": \"/act\", \"display_name\": \"act\", \"short_desc\": \"act\", \"desc\": \"act\",\n"
+            "        \"action_code\": DPAT_API});\n"
+            "    return gettid();\n"
+            "}\n", "restricted-writer");
+        int writer_tid = writer.callFunction("reg", app);
+        assertEq(("act",), map $1.action, DataProviderActionCatalog::getActionsNoInit(app));
+        # the change is delivered, on another thread than the restricted code's
+        hash<auto> call = listener.calls.get(Deadline);
+        assertTrue(call.tid != writer_tid, "the listener did not run on the restricted code's thread");
+        assertEq((), DataProviderActionCatalog::getCatalogChangeListenerFailures(id));
+    }
+
+    #! Without a catalog worker, the callbacks of an action run when the action is registered
+    /** A reader that may not build them, as a restricted or sandboxed reader, could not have them built later
+        (qore#8804)
+    */
+    noWorkerCallbacksTest() {
+        hash<auto> r = runChild("no-worker-callbacks", "
+%requires reflection
+# the process has no worker, as when the module was loaded first by code that may not create its capability
+StaticMember starter = Class::forName(\"DataProviderActionCatalog\").getStaticMember(\"lazy_worker_start\");
+starter.setValue();
+string app = register_lazy(\"NoWorkerCallbacks\");
+list<int> calls = ();
+DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app, \"action\": \"act\",
+    \"path\": \"/act\", \"display_name\": \"act\", \"short_desc\": \"act\", \"desc\": \"registered\",
+    \"action_code\": DPAT_API,
+    \"get_output_type\": AbstractDataProviderType sub () { calls += 1; return new HashDataType(); },
+    \"get_dynamic_options\": sub (reference<hash<DataProviderActionInfo>> info) { calls += 2; info.desc = \"built\"; },
+});
+hash<DataProviderActionInfo> registered = (map $1, DataProviderActionCatalog::getActionsNoInit(app),
+    $1.action == \"act\")[0];
+printf(\"registered: %y %y %y %y %y\\n\", calls, exists registered.output_type, exists registered.get_output_type,
+    registered.desc, exists registered.get_dynamic_options);
+Program reader(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+reader.parse(\"%requires DataProvider\\nstring sub read(string app) { \"
+    \"hash<DataProviderActionInfo> i = DataProviderActionCatalog::getAppActionEx(app, 'act'); \"
+    \"hash<DataProviderActionInfo> o = DataProviderActionCatalog::checkAppActionOptions(app, 'act'); \"
+    \"return sprintf('%y %y', exists i.output_type, o.desc); }\\n\", \"reader\");
+printf(\"reader: %s %y\\n\", reader.callFunction(\"read\", app), calls);
+");
+        assertEq(0, r.rc, r.output);
+        assertLines(("registered: [1, 2] True False \"built\" False", "reader: True \"built\" [1, 2]"), r.output);
     }
 
     listenerPolicyTest() {
