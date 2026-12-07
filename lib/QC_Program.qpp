@@ -1827,7 +1827,8 @@ Program pgm();
     @throw PROGRAM-OPTION-ERROR invalid parse options used
     @throw PROGRAM-ERROR the restrictions of the calling code could not be resolved (see
     @ref program_creator_restrictions), or the new Program would be a child (not independent) of the Program of a
-    lent call of it, which would inherit its code and data (see @ref sandbox_lent_program_information)
+    lent call of it, which would inherit its code and data, or of any Program while the record of a lent call cannot
+    be made (see @ref sandbox_lent_program_information)
 
     @note since %Qore 3.0, if a binary module cannot copy its data in the current %Program to the new %Program, the
     constructor raises the exception of the module, and no %Program is created
@@ -1906,7 +1907,8 @@ Program pgm(opts);
     @throw PROGRAM-OPTION-ERROR invalid parse options used
     @throw PROGRAM-ERROR the restrictions of the calling code could not be resolved (see
     @ref program_creator_restrictions), or the new Program would be a child (not independent) of the Program of a
-    lent call of it, which would inherit its code and data (see @ref sandbox_lent_program_information)
+    lent call of it, which would inherit its code and data, or of any Program while the record of a lent call cannot
+    be made (see @ref sandbox_lent_program_information)
 
     @note if a binary module cannot copy its data in the current %Program to the new %Program, the constructor
     raises the exception of the module, and no %Program is created

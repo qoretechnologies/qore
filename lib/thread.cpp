@@ -14753,11 +14753,12 @@ bool qore_carried_lent_call_applied(ThreadData* td, const void* ref) {
 }
 
 #ifdef DEBUG
-//! true if the next record of a lent Program call that a call reference carries cannot be pushed (qore#8782)
-static std::atomic<bool> dbg_carried_lent_record_fails{false};
+//! true if the next record of a lent Program call that a call reference carries cannot be pushed in this thread
+//! (qore#8782)
+static thread_local bool dbg_carried_lent_record_fails = false;
 
 void qore_dbg_fail_next_carried_lent_record() {
-    dbg_carried_lent_record_fails.store(true, std::memory_order_seq_cst);
+    dbg_carried_lent_record_fails = true;
 }
 #endif
 
@@ -14774,7 +14775,8 @@ void QoreCarriedLentCallHelper::push(const QoreCarriedLentCall& rec, const void*
     if (rec.target) {
         try {
 #ifdef DEBUG
-            if (dbg_carried_lent_record_fails.exchange(false, std::memory_order_seq_cst)) {
+            if (dbg_carried_lent_record_fails) {
+                dbg_carried_lent_record_fails = false;
                 throw std::bad_alloc();
             }
 #endif

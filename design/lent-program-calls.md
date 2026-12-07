@@ -55,7 +55,10 @@ of the walk.
   by both `Program` constructors before the child is created): a child inherits the public functions, classes, global
   variables, constants and hashdecls of its parent, and, whatever its options (`PO_NO_USER_API` included), the
   typedefs and enums of the root namespace (qore#8910), which can name a class that is not public; they would answer
-  for the target in the child as an import would.  Only an independent Program, which has no parent, is allowed.
+  for the target in the child as an import would.  Only an independent Program, which has no parent, is allowed;
+  `ProgramControl::createEvalProgram()` of the target, whose child inherits all of its code, is refused too.  Module
+  code's child of its module's Program is allowed, as its parent is not the target (but not while a record could not
+  be pushed).
 
 ## Work and callables
 

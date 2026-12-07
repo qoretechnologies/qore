@@ -2562,8 +2562,8 @@ enum qore_dbg_program_entry_site_e : int {
 //! Makes the next step of an entry into another Program at \a site throw std::bad_alloc; several sites can be armed,
 //! each fails once; -1 disarms all of them
 DLLLOCAL void qore_dbg_fail_next_program_entry(int site);
-//! makes the push of the next record of a lent Program call that a call reference carries fail, so that the call
-//! answers as for a borrower that is not known (qore#8782)
+//! makes the push of the next record of a lent Program call that a call reference carries in the calling thread fail,
+//! so that the call answers as for a borrower that is not known (qore#8782)
 DLLLOCAL void qore_dbg_fail_next_carried_lent_record();
 //! Holds the next background thread that releases its TID for up to \a ms milliseconds before it leaves
 //! thread_counter, or until the static objects are destroyed (issue #6405)

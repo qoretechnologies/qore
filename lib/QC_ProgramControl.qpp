@@ -182,7 +182,8 @@ auto v = pgm.callFunction("eval");
     @throw OPTION-ERROR the new Program would have @ref modern "%modern" and a compatibility option that it does not
     allow, given or from this Program (see @ref modern_option_consistency)
     @throw PROGRAM-ERROR this Program is being parsed, or has been deleted, or the restrictions of the calling code
-    could not be resolved (see @ref program_creator_restrictions)
+    could not be resolved (see @ref program_creator_restrictions), or the calling code runs in a lent call of this
+    Program (see @ref sandbox_lent_program_information)
 
     @note if a binary module cannot copy its data in this %Program to the new %Program, the exception of the module
     is raised, and no %Program is created
@@ -195,6 +196,10 @@ Program ProgramControl::createEvalProgram(softint parse_options = PO_DEFAULT) [f
         return QoreValue();
     }
     if (qore_program_private::checkSystemParseOptions(parse_options, xsink)) {
+        return QoreValue();
+    }
+    // not a child of the Program of a lent call, which would inherit all of its code (qore#8782)
+    if (qore_lent_call_check_child_program(p, xsink)) {
         return QoreValue();
     }
     // the namespace of this Program is copied when the new Program is created: the Program is held while it is
