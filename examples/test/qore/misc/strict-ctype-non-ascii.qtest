@@ -75,10 +75,13 @@ class StrictCtypeNonAsciiTest inherits QUnit::Test {
         }, NOTHING, True);
         assertTrue(sid > 0);
 
-        int deadline = clock_get_monotonic_us() + 5000000;
-        while (!srv_op.goalReached() && clock_get_monotonic_us() < deadline) {
+        # Event-driven loopback pump until the server receives the CONNECT request
+        for (int step = 0; step < 64 && !srv_op.goalReached(); ++step) {
             *hash<SocketPollInfo> cinfo = cli_op.continuePoll();
             *hash<SocketPollInfo> sinfo = srv_op.continuePoll();
+            if (srv_op.goalReached()) {
+                break;
+            }
             list<hash<SocketPollInfo>> polls = ();
             if (cinfo) {
                 push polls, cinfo;
@@ -87,13 +90,39 @@ class StrictCtypeNonAsciiTest inherits QUnit::Test {
                 push polls, sinfo;
             }
             if (polls) {
-                Socket::poll(polls, 50ms);
+                Socket::poll(polls, 5s);
             }
         }
         assertTrue(srv_op.goalReached(), "server received HTTP/2 CONNECT request");
 
-        # Lowercases "X-Non-Ascii-é" via qore_tolower() in submitConnectResponse() without UB
-        server.submitHttp2ConnectResponse(sid, 200, {"X-Non-Ascii-é": "1"});
-        assertTrue(server.isOpen());
+        # Lowercases header names via qore_tolower() in submitConnectResponse() without UB;
+        # nghttp2 drops non-ASCII header names on the wire per RFC 9113, while "X-Mixed-Case"
+        # is lowercased to "x-mixed-case" and delivered to the client.
+        server.submitHttp2ConnectResponse(sid, 200, {"X-Non-Ascii-é": "1", "X-Mixed-Case": "ok"});
+
+        # Flush the server's CONNECT response and pump until the client receives it
+        AbstractPollOperation flush_op = server.startPollHttp2Flush();
+        *hash<auto> resp;
+        for (int step = 0; step < 64 && !resp; ++step) {
+            *hash<SocketPollInfo> finfo = flush_op.goalReached() ? NOTHING : flush_op.continuePoll();
+            *hash<SocketPollInfo> cinfo = cli_op.continuePoll();
+            resp = cli_op.getOutput();
+            if (resp) {
+                break;
+            }
+            list<hash<SocketPollInfo>> polls = ();
+            if (finfo) {
+                push polls, finfo;
+            }
+            if (cinfo) {
+                push polls, cinfo;
+            }
+            if (polls) {
+                Socket::poll(polls, 5s);
+            }
+        }
+        assertTrue(exists resp, "client received HTTP/2 CONNECT response");
+        assertEq(200, resp.status_code, "HTTP/2 CONNECT response status");
+        assertEq("ok", resp.headers."x-mixed-case", "client received lowercased response header");
     }
 }

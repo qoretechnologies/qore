@@ -844,7 +844,7 @@ static bool apply_parse_option_flags(QoreParseOptions& po, std::string& error) {
         if (name.rfind("PO_", 0) == 0) {
             name.erase(0, 3);
             std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) {
-                return c == '_' ? '-' : static_cast<char>(qore_tolower(c));
+                return c == '_' ? '-' : static_cast<char>(std::tolower(c));
             });
         }
         QoreParseOptions opt = ParseOptionMap::find_code(name.c_str());
@@ -2153,7 +2153,7 @@ static char symbol_kind(const llvm::object::SymbolRef& sym) {
         c = 'R';
     }
     if (!(flags & llvm::object::SymbolRef::SF_Global) && c >= 'A' && c <= 'Z') {
-        c = static_cast<char>(qore_tolower(c));
+        c = static_cast<char>(std::tolower(c));
     }
     return c;
 }
@@ -7873,7 +7873,7 @@ static void read_make_depfile_inputs(const std::string& depfile,
             escaped = true;
             continue;
         }
-        if (qore_isspace(c)) {
+        if (std::isspace(static_cast<unsigned char>(c))) {
             if (!token.empty()) {
                 out.push_back(token);
                 token.clear();
