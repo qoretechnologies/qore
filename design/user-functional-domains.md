@@ -174,11 +174,14 @@ rest (class domain, builtins) is checked as before.
   container that a library module is loaded into (`Program::loadApplyToUserModule()`) can already run code, so the
   relief fails closed there.  The reliefs that are not decided on the domains read them when they are made: the
   module's code that runs with its own override (`qore_relieve_running_module_code_declared_domains()`) and a builtin
-  call reference that the module's Program created (#8553, `qore_relieve_program_declared_domains()`).  The rule is a second line behind #7202 for Qore code, which runs in the
-  Program that compiled it (a class's methods in its source Program, closures and call references in their compiling
-  Program), so that the code of another Program reaches the module's Program only with the marker, and the
-  restrictions of that code are refused by #7202 in any case.  Tests: `ut_module_trust_relieves_own_code_only()`
-  (`run_unit_tests()`; the states, as both captures take them, the options taken before a call enters another Program,
+  call reference that the module's Program created (#8553, `qore_relieve_program_declared_domains()`).  The rule is a
+  second line behind #7202 for Qore code, which runs in the Program that compiled it (a class's methods in its
+  source Program, closures and call references in their compiling Program), so that the code of another Program
+  reaches the module's Program only with the marker, and the restrictions of that code are refused by #7202 in any
+  case.  Tests: `ut_module_trust_relief_uses_decided_domains()` (`run_unit_tests()`; domains applied between the
+  decision and the relief by the DEBUG hook `qore_dbg_after_caller_code_decision`, for both captures, a variant fixed
+  by the caller and a call of the function), `ut_module_trust_relieves_own_code_only()` (`run_unit_tests()`; the
+  states, as both captures take them, the options taken before a call enters another Program,
   and the three checks that take the calling code's Program from the current Program, `runtimeGetCallVariants()`,
   `checkVariantDomain()` and `qore_check_fixed_call_variant_domains()`, with `is_file()`), and in
   `declared-domain-relief.qtest` the module code that uses the builtin code of the domain of a class that another

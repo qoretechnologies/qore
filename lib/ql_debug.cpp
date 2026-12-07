@@ -7079,10 +7079,11 @@ static void ut_module_trust_relief_uses_decided_domains(UnitTestCounters& c) {
         Take,
         Get,
         FixedVariant,
+        Call,
     };
-    for (Capture capture : {Take, Get, FixedVariant}) {
+    for (Capture capture : {Take, Get, FixedVariant, Call}) {
         const char* what = capture == Take ? "the take of a call" : (capture == Get ? "the read of an operation"
-            : "a variant fixed by the caller");
+            : (capture == FixedVariant ? "a variant fixed by the caller" : "a call of the function"));
         // a Program container that a library module is loaded into, restricted from the filesystem, whose module's
         // domains are not applied yet
         QoreProgram* cont = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_IN_MODULE)
@@ -7119,6 +7120,21 @@ static void ut_module_trust_relief_uses_decided_domains(UnitTestCounters& c) {
                         UT_ASSERT(c, rc && vxsink, (std::string("decided domains: the call is refused: ")
                             + what).c_str());
                         vxsink.clear();
+                    }
+                } else if (capture == Call) {
+                    // a call of is_file() that selects its variant at run time: CodeEvaluationHelper takes the
+                    // decision and checks the variant's domains with the relief of the code that it took
+                    if (is_file) {
+                        ExceptionSink cxsink;
+                        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &cxsink);
+                        args->push(new QoreStringNode("/"), &cxsink);
+                        ValueHolder rv(is_file->evalFunction(nullptr, *args, cont, rc_get_tls_ref(), &cxsink),
+                            &cxsink);
+                        const QoreValue err = cxsink ? cxsink.getExceptionErr() : QoreValue();
+                        UT_ASSERT(c, err.getType() == NT_STRING
+                            && *err.get<const QoreStringNode>() == "INVALID-FUNCTION-ACCESS",
+                            (std::string("decided domains: the call is refused: ") + what).c_str());
+                        cxsink.clear();
                     }
                 } else {
                     if (capture == Take) {
