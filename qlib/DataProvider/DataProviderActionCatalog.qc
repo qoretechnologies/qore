@@ -1670,8 +1670,9 @@ public class DataProviderActionCatalog {
 
         #! The retained failures of \c get_dynamic_options callbacks: app -> action -> the exception; set under
         #! @ref options_failure_lck
-        /** A failure holds only for the registration of the action whose callback failed: registering, replacing,
-            removing or completing the action drops it (see setOptionsGeneration()); see checkAppActionOptions()
+        /** A failure holds only for the registration of the action whose callback failed: registering the action
+            (an equal registration of an action that is still registered is ignored and drops nothing), replacing,
+            removing or completing it drops it (see setOptionsGeneration()); see checkAppActionOptions()
         */
         static hash<string, hash<string, hash<ExceptionInfo>>> options_failures = {};
 
@@ -5967,8 +5968,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         that may not publish what it builds gets the retained failure, and only a caller that may publish calls the
         callback again, as for a deferred output type (see @ref dataprovider_deferred_output_types).  Replacing the
         action, removing it, or registering it again after it was removed drops the failure, as does publishing the
-        completed action; a failure of a callback whose action was replaced, removed or registered again while it ran
-        is not retained.
+        completed action; a failure of a callback whose action was replaced, removed, registered again or completed while
+        it ran is not retained.
 
         A caller that may not publish what it builds (a caller that a sandbox governs, also a trusted (governed)
         sandbox, that may not change a process-wide registry, also when its sandbox cannot be determined, or that is
@@ -6090,12 +6091,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     }
 
     #! Starts a registration of an action: the failure retained for the one it replaces is dropped
-    /** Called when an action is registered, replaced or removed; the catalog lock is held
+    /** Called when an action is registered, replaced, removed or completed by its \c get_dynamic_options callback
+        (see publishDynamicOptions()); the catalog lock is held
 
         @param app the application name
         @param action the action name
         @param has_dynamic_options if the action registered has a \c get_dynamic_options callback; for an action
-        removed, \c False
+        removed or completed, \c False
     */
     private:internal static setOptionsGeneration(string app, string action, bool has_dynamic_options) {
         # released after the lock: the exception can hold the last reference to an object, whose destructor runs
@@ -6133,7 +6135,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Retains the failure of the \c get_dynamic_options callback of an action for the registration whose callback
     #! was called
-    /** Nothing is retained when the action was registered again, replaced or removed after \a generation was read
+    /** Nothing is retained when the action was registered again, replaced, removed or completed after
+        \a generation was read
     */
     private:internal static retainOptionsFailure(string app, string action, *int generation, hash<ExceptionInfo> ex) {
         # released after the lock (see setOptionsGeneration())
