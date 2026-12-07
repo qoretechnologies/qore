@@ -14,6 +14,14 @@
 
 %exec-class LinenoiseSandboxTest
 
+#! a key callback that the host created before any tenant runs
+our code host_key_cb;
+
+#! the host gives its caller its existing key callback
+code sub host_key_callback() {
+    return host_key_cb;
+}
+
 #! The line editor is process-wide: sandboxed code cannot use it (issues #6743, #6846)
 /** The line editor is shared by the whole process: its callbacks run for whatever code reads a line, its history
     holds the lines of all of it, and an editing session can be used by any code that knows its number; a call by
@@ -70,6 +78,7 @@ class LinenoiseSandboxTest inherits QUnit::Test {
         addTestCase("sandboxed code cannot use the line editor", \sandboxedTest());
         addTestCase("sandboxed code cannot read or change the history of the line editor", \historyTest());
         addTestCase("trusted code is not refused", \trustedTest());
+        addTestCase("a governed caller cannot register a callback of its own Program", \governedCallbackTest());
         set_return_value(main());
     }
 
@@ -111,12 +120,39 @@ class LinenoiseSandboxTest inherits QUnit::Test {
         assertTrue(True);
     }
 
+    #! qore#8801: a callback that code a trusted (governed) sandbox governs registers runs for every later caller of
+    #! the line editor: one of its own Program is refused, also for a key binding, one that the host created is not
+    governedCallbackTest() {
+        host_key_cb = hash<auto> sub (hash<auto> info) { return {}; };
+        on_exit {
+            Linenoise::unbind_key("ctrl-x");
+            remove host_key_cb;
+        }
+        # the tenant's own callbacks and history provider
+        foreach string func in (("set_callback", "set_hints_callback", "set_syntax_callback", "bind_key",
+            "set_history_provider")) {
+            Program tenant = LinenoiseSandboxTest::tenant(func, Calls{func}, True);
+            assertThrows("SANDBOX-REGISTRATION-ERROR", \tenant.callFunction(), ("t_" + func,), func);
+        }
+        # a callback that the host created: the tenant's call returns after binding the key
+        Program tenant = LinenoiseSandboxTest::tenant("bind_host_key",
+            "Linenoise::bind_key(\"ctrl-x\", host_key_callback()); return True;", True);
+        assertEq(True, tenant.callFunction("t_bind_host_key"));
+    }
+
     #! Returns a sandboxed Program with one function
-    private static Program tenant(string func, string body) {
+    private static Program tenant(string func, string body, *bool trusted) {
         Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.importFunction("host_key_callback");
         p.parse(sprintf("%%requires linenoise\n%sauto sub t_%s() { %s }\n", HistoryProviderSource, func, body),
             "tenant-" + func);
-        p.setSandboxManager(new SandboxManager());
+        SandboxManager sm();
+        if (trusted) {
+            # a trusted (governed) sandbox: it allows the uncontrolled APIs, and registers only values without its
+            # provenance
+            sm.setUncontrolledApiPolicy(True);
+        }
+        p.setSandboxManager(sm);
         return p;
     }
 }

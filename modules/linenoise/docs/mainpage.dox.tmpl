@@ -117,5 +117,13 @@ Linenoise::set_callback(\my_callback());
     of it.  For such code, every function of the module raises \c SANDBOX-REGISTRATION-ERROR, except
     @ref Qore::Linenoise::columns() "columns()", @ref Qore::Linenoise::rows() "rows()" and
     @ref Qore::Linenoise::history_get_max_len() "history_get_max_len()", which only read the size of the terminal
-    and of the history (qore#6743, qore#6846); trusted code is not affected.
+    and of the history (qore#6743, qore#6846); code that no sandbox governs is not affected.  A callback or object
+    that code a trusted (governed) sandbox governs registers
+    (@ref Qore::Linenoise::set_callback() "set_callback()",
+    @ref Qore::Linenoise::set_hints_callback() "set_hints_callback()",
+    @ref Qore::Linenoise::set_syntax_callback() "set_syntax_callback()",
+    @ref Qore::Linenoise::bind_key() "bind_key()",
+    @ref Qore::Linenoise::set_history_provider() "set_history_provider()") runs for every later caller of the line editor: it is refused when it records the
+    provenance of a sandbox or runs the code of a sandboxed %Program, as for any value registered process-wide (see
+    @ref sandbox_process_wide_registries).
 */
