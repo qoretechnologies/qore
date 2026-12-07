@@ -1869,6 +1869,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             is not valid for the new URL, the copy will refresh on the first
             request via the normal 401 retry path.
 
+            @note The copy of a @ref RestClientIo::RestClientIoPool "RestClientIoPool" is a pool of the same class with
+            the same pool options, which shares this pool's connection manager (qore#8876)
+
             @note When this client owns an internally created connection manager, the copy shares
                 its lifetime owner and can safely outlive this client.  Calling @ref close()
                 explicitly on this owning client still shuts down the manager immediately and
@@ -6614,6 +6617,9 @@ hash<RestResponseInfo> resp = pool.restGet("/api/data");
             @param opts the resolved constructor options, including the new URL and any inherited OAuth2 token state
 
             @return a new pool of this object's class
+
+            @throw RUNTIME-OVERLOAD-ERROR this object's class has no <tt>(client_opts, pool_opts, shared_mgr)</tt>
+            constructor; such a subclass must override this method
         */
         private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
             return cast<RestClient::AbstractRestClient>(Class::getClass(self).newObject(opts, saved_pool_opts, mgr));

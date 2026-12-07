@@ -4,7 +4,6 @@
 
 %modern
 %enable-all-warnings
-%no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
@@ -59,6 +58,24 @@ class MyPool inherits RestClientIoPool {
     }
 }
 
+#! A pool whose pool options can be changed after it was created, so that a copy is made with options that the
+#! pool's constructor refuses
+class OptionsPool inherits RestClientIoPool {
+    constructor(hash<auto> client_opts, *hash<Qore::Thread::ConnectionPoolOptions> pool_opts,
+            *HttpClientIo::HttpClientConnectionManager shared_mgr) : RestClientIoPool(client_opts, pool_opts,
+            shared_mgr) {
+    }
+
+    #! Sets the pool options that the copies are made with
+    /** the member is named at run time, so that the test is parsed without the member, which qore#8876 added, and
+        fails at run time without the fix
+    */
+    setPoolOptions(hash<Qore::Thread::ConnectionPoolOptions> pool_opts) {
+        string member = "saved_pool_opts";
+        self{member} = pool_opts;
+    }
+}
+
 #! RestClientIoPool::copyWithUrl() returns a pool for the new URL (issue #8876)
 /** The copy is a pool of the same class with the pool options of the original, and it shares the original's
     connection manager; before, copyWithUrl() raised RUNTIME-OVERLOAD-ERROR, as the inherited copySelf() called the
@@ -78,6 +95,7 @@ class RestClientIoPoolCopyWithUrlTest inherits QUnit::Test {
         addTestCase("a pool with a shared connection manager", \sharedManager());
         addTestCase("a pool without pool options", \noPoolOptions());
         addTestCase("a subclass of the pool", \subclass());
+        addTestCase("the pool options reach the constructor of the copy", \optionsReachConstructor());
         set_return_value(main());
     }
 
@@ -92,8 +110,9 @@ class RestClientIoPoolCopyWithUrlTest inherits QUnit::Test {
     #! Checks a copy made for /b of a pool of /a
     private RestClientIoPool checkCopy(RestClientIoPool pool, *hash<ConnectionPoolOptions> pool_opts,
             string cls = "RestClientIoPool") {
-        assertEq(pool_opts, pool.getPoolOptions());
+        # copyWithUrl() first: before qore#8876 it raised RUNTIME-OVERLOAD-ERROR
         RestClientIo copy = cast<RestClientIo>(pool.copyWithUrl(ep.url("/b")));
+        assertEq(pool_opts, pool.getPoolOptions());
         assertTrue(copy instanceof RestClientIoPool);
         RestClientIoPool copy_pool = cast<RestClientIoPool>(copy);
         assertEq(cls, copy_pool.className());
@@ -137,6 +156,22 @@ class RestClientIoPoolCopyWithUrlTest inherits QUnit::Test {
         RestClientIoPool pool({"url": ep.url("/a"), "data": "json"});
         on_exit pool.shutdown();
         checkCopy(pool, NOTHING);
+    }
+
+    #! The copy is created with the pool options of the original: options that the constructor of
+    #! AbstractConnectionPool refuses make the copy fail with its error
+    optionsReachConstructor() {
+        OptionsPool pool({"url": ep.url("/a"), "data": "json"}, PoolOpts);
+        on_exit pool.shutdown();
+        # the pool is copied with valid options
+        assertEq("OptionsPool", pool.copyWithUrl(ep.url("/b")).className());
+        pool.setPoolOptions(<ConnectionPoolOptions>{"min": 5, "max": 1});
+        assertThrows("CONNECTIONPOOL-ERROR", "min \\(5\\) cannot be greater than max \\(1\\)", \pool.copyWithUrl(),
+            ep.url("/b"));
+        pool.setPoolOptions(<ConnectionPoolOptions>{"min": -1});
+        assertThrows("CONNECTIONPOOL-ERROR", "min must be >= 0, got -1", \pool.copyWithUrl(), ep.url("/b"));
+        # the original is unchanged by the failed copies
+        assertEq("a/x", pool.restGet("/x").body.path);
     }
 
     subclass() {
