@@ -64,7 +64,7 @@ static int cmp_rest_token(const char*& p, const char* tok) {
             return -1;
     if (!*p || *p == ',' || *p == ']' || *p == '}')
         return 0;
-    if (isblank(static_cast<unsigned char>(*p)) || (*p) == '\r' || (*p) == '\n') {
+    if (qore_isblank(*p) || (*p) == '\r' || (*p) == '\n') {
         ++p;
         return 0;
     }
@@ -73,7 +73,7 @@ static int cmp_rest_token(const char*& p, const char* tok) {
 
 static void skip_whitespace(const char*& buf, int& line_number) {
     while (*buf) {
-        if (isblank(static_cast<unsigned char>(*buf)) || (*buf) == '\r') {
+        if (qore_isblank(*buf) || (*buf) == '\r') {
             ++buf;
             continue;
         }
@@ -134,8 +134,8 @@ static int get_json_string_token(QoreString& str, const char*& buf, int& line_nu
             } else if (*buf == 'u') { // expect a unicode character specification (possibly a surrogate pair)
                 ++buf;
                 // check for 4 hex digits
-                if (isxdigit(static_cast<unsigned char>(*buf)) && isxdigit(static_cast<unsigned char>(*(buf + 1)))
-                    && isxdigit(static_cast<unsigned char>(*(buf + 2))) && isxdigit(static_cast<unsigned char>(*(buf + 3)))) {
+                if (qore_isxdigit(*buf) && qore_isxdigit(*(buf + 1))
+                    && qore_isxdigit(*(buf + 2)) && qore_isxdigit(*(buf + 3))) {
                     char unicode[5];
                     strncpy(unicode, buf, 4);
                     unicode[4] = '\0';
@@ -149,8 +149,8 @@ static int get_json_string_token(QoreString& str, const char*& buf, int& line_nu
                         // characters, so at most the NUL terminator is read, never past it (same idiom
                         // as the 4-hex-digit check above for the first \u unit)
                         if (*(buf + 1) == '\\' && *(buf + 2) == 'u'
-                            && isxdigit(static_cast<unsigned char>(*(buf + 3))) && isxdigit(static_cast<unsigned char>(*(buf + 4)))
-                            && isxdigit(static_cast<unsigned char>(*(buf + 5))) && isxdigit(static_cast<unsigned char>(*(buf + 6)))) {
+                            && qore_isxdigit(*(buf + 3)) && qore_isxdigit(*(buf + 4))
+                            && qore_isxdigit(*(buf + 5)) && qore_isxdigit(*(buf + 6))) {
                             char low_unicode[5];
                             strncpy(low_unicode, buf + 3, 4);
                             low_unicode[4] = '\0';
@@ -409,31 +409,31 @@ static QoreValue get_json_number(const char*& buf, int line_number, ExceptionSin
     if (*p == '-') {
         ++p;
     }
-    if (!isdigit(static_cast<unsigned char>(*p))) {
+    if (!qore_isdigit(*p)) {
         xsink->raiseException("JSON-PARSE-ERROR", "expected a digit after '-' in a number on line %d", line_number);
         return QoreValue();
     }
     if (*p == '0') {
         ++p;
-        if (isdigit(static_cast<unsigned char>(*p))) {
+        if (qore_isdigit(*p)) {
             xsink->raiseException("JSON-PARSE-ERROR", "unexpected digit '%c' after a leading zero in a number on line "
                 "%d", *p, line_number);
             return QoreValue();
         }
     } else {
-        while (isdigit(static_cast<unsigned char>(*p))) {
+        while (qore_isdigit(*p)) {
             ++p;
         }
     }
     if (*p == '.') {
         is_float = true;
         ++p;
-        if (!isdigit(static_cast<unsigned char>(*p))) {
+        if (!qore_isdigit(*p)) {
             xsink->raiseException("JSON-PARSE-ERROR", "expected a digit after the decimal point in a number on line %d",
                 line_number);
             return QoreValue();
         }
-        while (isdigit(static_cast<unsigned char>(*p))) {
+        while (qore_isdigit(*p)) {
             ++p;
         }
     }
@@ -443,12 +443,12 @@ static QoreValue get_json_number(const char*& buf, int line_number, ExceptionSin
         if (*p == '+' || *p == '-') {
             ++p;
         }
-        if (!isdigit(static_cast<unsigned char>(*p))) {
+        if (!qore_isdigit(*p)) {
             xsink->raiseException("JSON-PARSE-ERROR", "expected a digit in the exponent of a number on line %d",
                 line_number);
             return QoreValue();
         }
-        while (isdigit(static_cast<unsigned char>(*p))) {
+        while (qore_isdigit(*p)) {
             ++p;
         }
     }
@@ -495,7 +495,7 @@ static QoreValue get_json_value(const char*& buf, int& line_number, const QoreEn
         return get_json_string_token(*(*str), buf, line_number, sm, xsink) ? 0 : str.release();
     }
 
-    if (isdigit(static_cast<unsigned char>(*buf)) || (*buf) == '-') {
+    if (qore_isdigit(*buf) || (*buf) == '-') {
         return get_json_number(buf, line_number, xsink);
     }
 

@@ -176,6 +176,9 @@ public:
         if (runtime_decl) {
             --qore_runtime_hashdecl_count;
         }
+        // the parent and the source that it held without a reference as a member of a group are referenced again, as
+        // they are released below (qore#8817)
+        qore_type_owner_destroying(&type_owner);
         releaseDependencies();
         // the next hashdecl allocated can reuse these addresses
         qore_purge_derived_types(thd, typeInfo, orNothingTypeInfo);

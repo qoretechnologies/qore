@@ -133,7 +133,7 @@ auto AbstractMember::getDefaultValue() {
     // hold the Program without entering it: the checks below read its declarations (the class and its member, the
     // namespace of a typed hash), which it frees when it is deleted, and decide as the calling code, in its context
     // (qore#8856)
-    QoreExternalProgramHold hold(xsink, m->pgm);
+    ReflectionProgramHold hold(xsink, m->pgm);
     if (*xsink) {
         return QoreValue();
     }

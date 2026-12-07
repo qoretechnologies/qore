@@ -21,20 +21,17 @@ CTYPE_FUNCS = (
     "tolower", "toupper",
 )
 _CTYPE_NAMES = "|".join(CTYPE_FUNCS)
-# Match both direct call forms (`tolower(...)`, `std::tolower(...)`, `::tolower(...)`)
-# and by-name / address forms (`::tolower`, `std::tolower`, `&isalpha`, `tolower)`, `tolower,`, `= tolower;`),
-# while ignoring member accesses (`.tolower(`, `->tolower(`) and `qore_*` wrappers.
+# Match any bare, `std::`, or `::` occurrence of a <cctype> name outside member accesses
+# (`.tolower`, `->tolower`) and `qore_*` wrappers. This covers direct calls, address-of,
+# C-style casts (`(fn_t)isdigit`), template arguments (`apply<isdigit>(c)`,
+# `Pred<int(int), isdigit>`), dereferences (`*isdigit`), brace initializers, macros,
+# ternaries, and end-of-line occurrences.
 CTYPE_RE = re.compile(
-    r"(?<!qore_)(?<![A-Za-z0-9_>.])(?:"
-    r"(?:std::|::)\s*(?:" + _CTYPE_NAMES + r")\b"
-    r"|&\s*(?:(?:std::|::)\s*)?(?:" + _CTYPE_NAMES + r")\b"
-    r"|(?:" + _CTYPE_NAMES + r")\s*\("
-    r"|(?<=[,(=\s])(?:" + _CTYPE_NAMES + r")(?=\s*[,);])"
-    r")"
+    r"(?<!qore_)(?<![A-Za-z0-9_>.])(?:(?:std::|::)\s*)?(?:" + _CTYPE_NAMES + r")\b"
 )
 
-# Only the qore_* inline wrapper definitions in QoreLib.h and qpp.cpp's standalone
-# build-tool wrappers may call std::is*/std::to* directly.
+# Only the qore_* inline wrapper definitions in QoreLib.h and standalone tool lib/qpp.cpp
+# may call std::is*/is*/std::to*/to* directly.
 ALLOWED_WRAPPER_RE = re.compile(
     r"^\s*static\s+inline\s+(?:bool|char)\s+qore_(?:" + "|".join(CTYPE_FUNCS) + r")\s*\(\s*unsigned\s+char\s+c\s*\)"
 )
@@ -42,6 +39,18 @@ ALLOWED_WRAPPER_FILES = {
     "include/qore/QoreLib.h",
     "lib/qpp.cpp",
 }
+
+# Files exempted from the scan with explicit reasons:
+EXEMPT_FILES = {
+    "qcc-main.cpp": "fingerprinted qcc-format source; sites verified UB-free; convert in an AOT batch",
+}
+
+SCANNED_EXTENSIONS = (".h", ".hpp", ".cpp", ".cc", ".c", ".mm", ".qpp", ".lpp", ".ypp")
+
+# Vendored third-party code and generated tree-sitter grammars under modules/ are excluded from the scan:
+# - modules/json/third-party: vendored upstream jsoncons library
+# - modules/astparser/grammars, node_modules: generated tree-sitter parser.c and JS deps
+EXCLUDED_MODULE_DIRS = {"third-party", "grammars", "node_modules"}
 
 # Qore builtin function declarations in .qpp files (not C++ ctype calls).
 QPP_DECL_RE = re.compile(r"^\s*(?:string|nothing)\s+(?:tolower|toupper)\s*\(")
@@ -114,25 +123,36 @@ def find_ctype_violations(text: str, rel: str) -> list[str]:
 class TestNoPlainCharCtype(unittest.TestCase):
     def test_no_raw_ctype_calls_in_lib_and_include(self) -> None:
         violations: list[str] = []
-        for sub in ("include", "lib"):
-            for dp, _, fns in os.walk(REPO_ROOT / sub):
+        # Top-level CLI sources (command-line.cpp, qore-main.cpp, etc.; qcc-main.cpp exempted above)
+        for path in sorted(REPO_ROOT.glob("*.cpp")) + sorted(REPO_ROOT.glob("*.h")):
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            if rel in EXEMPT_FILES:
+                continue
+            violations.extend(find_ctype_violations(path.read_text(encoding="utf-8", errors="replace"), rel))
+        # Core headers, libqore, and in-tree binary modules (excluding vendored third-party / generated grammars)
+        for sub in ("include", "lib", "modules"):
+            for dp, dns, fns in os.walk(REPO_ROOT / sub):
+                if sub == "modules":
+                    dns[:] = [d for d in dns if d not in EXCLUDED_MODULE_DIRS]
                 for fn in sorted(fns):
-                    if not fn.endswith((".h", ".hpp", ".cpp", ".cc", ".c", ".qpp", ".lpp", ".ypp")):
+                    if not fn.endswith(SCANNED_EXTENSIONS):
                         continue
                     path = pathlib.Path(dp) / fn
                     rel = path.relative_to(REPO_ROOT).as_posix()
+                    if rel in EXEMPT_FILES:
+                        continue
                     text = path.read_text(encoding="utf-8", errors="replace")
                     violations.extend(find_ctype_violations(text, rel))
         self.assertEqual(
             violations,
             [],
-            f"Found {len(violations)} raw ctype call(s) in include/ or lib/; "
+            f"Found {len(violations)} raw ctype call(s) in top-level/include/lib/modules; "
             f"use qore_is*/qore_to* helpers from <qore/QoreLib.h>:\n" + "\n".join(violations[:40]),
         )
 
     def test_scanner_catches_call_and_by_name_forms(self) -> None:
-        # Must flag every direct call and by-name / address form, including the old Http2Session.cpp:4398 line
-        bad_samples = [
+        # Must flag every direct call and by-name / cast / template / deref / macro / brace / ternary / EOL form
+        bad_single_line = [
             "int x = tolower(c);",
             "int x = std::isalpha(c);",
             "int x = ::isdigit(c);",
@@ -143,10 +163,26 @@ class TestNoPlainCharCtype(unittest.TestCase):
             "auto fn = &std::isalnum;",
             "std::all_of(s.begin(), s.end(), isdigit);",
             "apply(tolower, s);",
+            "int (*tbl[])(int) = {isdigit, isalpha};",
+            "#define MY_ISDIGIT isdigit",
+            "auto p = flag?isdigit:isalpha;",
+            "auto p = octal ? yaml_core_is_octal : isxdigit;",
+            "auto fn = (fn_t)isdigit;",
+            "apply<isdigit>(c);",
+            "Pred<int(int), isdigit> p;",
+            "auto fn = *isdigit;",
         ]
-        for sample in bad_samples:
+        for sample in bad_single_line:
             hits = find_ctype_violations(sample, "lib/sample.cpp")
             self.assertEqual(len(hits), 1, f"expected scanner to flag {sample!r}, got {hits!r}")
+
+        # Multi-line EOL form (both lines carry bare ctype names)
+        multiline = "auto p = flag ?\n    isdigit\n    : isalpha;"
+        self.assertEqual(len(find_ctype_violations(multiline, "lib/sample.cpp")), 2)
+
+        # Objective-C++ (.mm) files are in SCANNED_EXTENSIONS and scanned
+        self.assertIn(".mm", SCANNED_EXTENSIONS)
+        self.assertEqual(len(find_ctype_violations("int x = isdigit(c);", "modules/ml/src/Tensor_Metal.mm")), 1)
 
         # Must NOT flag safe qore_* helpers, member methods, comments, or string literals
         ok_samples = [

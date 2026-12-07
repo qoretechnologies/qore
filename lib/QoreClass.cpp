@@ -3083,6 +3083,10 @@ qore_class_private::~qore_class_private() {
         }
     }
 
+    // the base classes, the source and the injected class that the class held without a reference as a member of a
+    // group are referenced again, as they are released below (qore#8817)
+    qore_type_owner_destroying(&type_owner);
+
     // the base classes are kept by a retired class, as the type checks of its types read them (issue #5790)
     delete scl;
     scl = nullptr;
@@ -8482,16 +8486,23 @@ void QoreClass::finalizeBuiltinWithoutRegistration() {
     // the signature names the namespace path of the class, from the path that the class was created with, in the form
     // of qore_ns_private::getPath() that QoreNamespace::addSystemClass() uses (no leading "::")
     std::string nspath;
-    const std::string& path = priv->path;
-    size_t len = priv->name.size();
-    if (path.size() > len + 2 && !path.compare(path.size() - len, len, priv->name)
-            && !path.compare(path.size() - len - 2, 2, "::")) {
-        nspath = path.substr(0, path.size() - len - 2);
-        if (!nspath.compare(0, 2, "::")) {
-            nspath.erase(0, 2);
-        }
-    }
+    priv->getCreatedNamespacePath(nspath);
     priv->finalizeBuiltin(nspath.c_str());
+}
+
+bool qore_class_private::getCreatedNamespacePath(std::string& nspath) const {
+    nspath.clear();
+    size_t len = name.size();
+    if (path.size() < len + 2 || path.compare(path.size() - len, len, name)
+            || path.compare(path.size() - len - 2, 2, "::")) {
+        return false;
+    }
+    nspath = path.substr(0, path.size() - len - 2);
+    if (!nspath.compare(0, 2, "::")) {
+        nspath.erase(0, 2);
+    }
+    // a path without a namespace names no location
+    return !nspath.empty();
 }
 
 int QoreClass::runtimeCheckInstantiateClass(ExceptionSink* xsink) const {

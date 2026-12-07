@@ -460,6 +460,32 @@ if (CMAKE_HOST_APPLE)
     target_link_options(aotparentprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
+# --- the modules whose namespaces are created with short paths and added to other namespaces -------
+# (see aot-short-path-ns/aotspnprobe-module.cpp and aot-short-path-ns/*.qtest; qore#8665): one source built twice,
+# aotspnconflict with AOTSPN_CONFLICT, which adds copies of one of its namespaces to two locations
+
+foreach(_spn_module aotspnprobe aotspnconflict)
+    add_library(${_spn_module} MODULE aot-short-path-ns/aotspnprobe-module.cpp)
+    add_dependencies(${_spn_module} libqore)
+    target_include_directories(${_spn_module} PRIVATE
+        ${CMAKE_BINARY_DIR}
+        ${CMAKE_BINARY_DIR}/include
+        ${CMAKE_SOURCE_DIR}/include)
+    target_compile_definitions(${_spn_module} PRIVATE
+        BUILDING_DLL=1
+        HAVE_UNIX_CONFIG_H
+        PACKAGE_VERSION="${VERSION}"
+        $<$<STREQUAL:${_spn_module},aotspnconflict>:AOTSPN_CONFLICT=1>
+        $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+    set_target_properties(${_spn_module} PROPERTIES
+        PREFIX ""
+        SUFFIX "${_cppapi_test_module_suffix}"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/${_spn_module}")
+    if (CMAKE_HOST_APPLE)
+        target_link_options(${_spn_module} PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+    endif()
+endforeach()
+
 # --- the module that uses pending class types in the declarations of its classes -------------------
 # (see pending-class/pendingprobe-module.cpp and pending-class/*.qtest; qore#7703)
 

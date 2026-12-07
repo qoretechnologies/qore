@@ -141,8 +141,9 @@ class ConnectionBoolOptionStringsTest inherits QUnit::Test {
                 assertEq(i.value, v, sprintf("%s %y", attr, i.key));
             }
             foreach string str in (("", " ", "ture", "verify", " true", "true\n")) {
-                assertThrows("OPTION-ARG-ERROR", sprintf("^option %y was passed with string %s, which is not a boolean "
-                    "value", attr, regex_escape(sprintf("%y", str))), sub () {
+                # the error names the attribute but not the value (qore#8897)
+                assertThrows("OPTION-ARG-ERROR", sprintf("^option %y was passed with a string that is not a boolean "
+                    "value", attr), sub () {
                     new HttpConnection("http-8857", "test", "https://127.0.0.1:1", {"monitor": False} + {attr: str},
                         {});
                 }, NOTHING, sprintf("%s %y", attr, str));
@@ -152,6 +153,22 @@ class ConnectionBoolOptionStringsTest inherits QUnit::Test {
         HttpConnection conn("http-8857", "test", "https://127.0.0.1:1", {"monitor": False}, {});
         assertEq({"monitor": False, "enabled": True, "locked": False, "debug_data": False},
             conn.getInfo(){"monitor", "enabled", "locked", "debug_data"});
+
+        # OptionHelper::getBool(): an int raises, NULL is a missing value (qore#8897)
+        assertThrows("OPTION-ARG-ERROR", "option \"flag\" was passed as a integer", \OptionHelper::getBool(),
+            ({"flag": 1}, "flag"));
+        assertEq(True, OptionHelper::getBool({"flag": NULL}, "flag", False, True));
+        assertNothing(OptionHelper::getBool({"flag": NULL}, "flag"));
+        assertThrows("OPTION-ARG-ERROR", "missing required", \OptionHelper::getBool(), ({"flag": NULL}, "flag", True));
+        # the value of a string that is not a boolean value is not given
+        *hash<ExceptionInfo> ex;
+        try {
+            OptionHelper::getBool({"flag": "not-a-bool-secret"}, "flag");
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq("OPTION-ARG-ERROR", ex.err);
+        assertEq(-1, (ex.desc ?? "").find("secret"), ex.desc ?? "no error");
     }
 
     schemeValidation() {

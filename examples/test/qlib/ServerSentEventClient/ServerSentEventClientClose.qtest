@@ -1,0 +1,1046 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - SSE event and reconnect threads, HTTP streaming connections and their shutdown
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires DataProvider
+%requires ServerSentEventClient
+
+%exec-class ServerSentEventClientCloseTest
+
+#! a hang guard only, never a timing assertion: a broken close fails the case instead of hanging the test
+const HangGuard = 30s;
+
+#! the hang guard of the server's streams: longer than HangGuard, so that a stream that the test does not end is not
+#! ended by the server while the test waits for the client to stop
+const ServerHangGuard = 120s;
+
+#! A host of the close contract of producers: records registrations, requests and completions in its log
+class TestHost {
+    public {
+        #! the events, in order; the clients' events are pushed here too
+        Queue log();
+        #! refuses registrations once set
+        bool closing = False;
+        #! calls the request inside the registration, as a host that closes while the registration is made can
+        bool request_in_register = False;
+        #! optional hook called inside register() after "registered <id>" is logged
+        *code<nothing(int)> on_register;
+    }
+
+    private {
+        Mutex m();
+        int seq = 0;
+        hash<string, code> requests = {};
+        hash<string, int> completions = {};
+    }
+
+    #! the capability: registers a close request; returns the completion
+    code register(code<nothing()> request) {
+        int id;
+        {
+            AutoLock al(m);
+            if (closing) {
+                throw "LOCK-ERROR", "cannot register a producer for a service that is unloading";
+            }
+            id = ++seq;
+            requests{id} = request;
+        }
+        log.push("registered " + id);
+        if (request_in_register) {
+            request();
+            log.push("requested in registration " + id);
+        }
+        if (on_register) {
+            on_register(id);
+        }
+        TestHost host = self;
+        return sub () {
+            host.complete(id);
+        };
+    }
+
+    complete(int id) {
+        {
+            AutoLock al(m);
+            ++completions{id};
+        }
+        log.push("completed " + id);
+    }
+
+    #! closes: refuses new registrations and calls every request
+    closeAll() {
+        hash<string, code> reqs;
+        {
+            AutoLock al(m);
+            closing = True;
+            reqs = requests;
+        }
+        map $1(), reqs.iterator();
+        log.push("close returned");
+    }
+
+    #! calls the request of one registration
+    request(int id) {
+        code r;
+        {
+            AutoLock al(m);
+            r = requests{id};
+        }
+        r();
+    }
+
+    int completed(int id) {
+        AutoLock al(m);
+        return completions{id} ?? 0;
+    }
+
+    hash<auto> caps() {
+        return {"register_producer_close": \register()};
+    }
+}
+
+#! The body of one event stream: the test pushes the events to send, and NOTHING to end the stream
+class QueueInputStream inherits InputStream {
+    private {
+        Queue q();
+        binary buf = binary();
+        bool done = False;
+    }
+
+    #! sends an event with the given data
+    sendEvent(string data) {
+        q.push(binary("data: " + data + "\n\n"));
+    }
+
+    #! ends the stream
+    end() {
+        q.push();
+    }
+
+    int peek() {
+        if (!fill()) {
+            return -1;
+        }
+        return buf[0];
+    }
+
+    *binary read(int limit) {
+        if (!fill()) {
+            return;
+        }
+        binary rv = buf.substr(0, min(limit, buf.size()));
+        splice buf, 0, rv.size();
+        return rv;
+    }
+
+    #! returns False at the end of the stream
+    private bool fill() {
+        if (buf.size()) {
+            return True;
+        }
+        if (done) {
+            return False;
+        }
+        # bounded: a failed case cannot leave the server's thread waiting forever
+        *binary b = q.get(ServerHangGuard);
+        if (!b) {
+            done = True;
+            return False;
+        }
+        buf = b;
+        return True;
+    }
+}
+
+#! Answers each request with an event stream of its own, which it hands to the test
+class StreamHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the stream of each request, in order
+        Queue streams();
+        #! requests are refused with 503 while set; each refusal is pushed to \c refusals
+        bool refuse = False;
+        Queue refusals();
+        #! requests are held on this gate while set, then refused with 503; each held request is pushed to \c held
+        *Counter hold;
+        Queue held();
+    }
+
+    private {
+        Mutex m();
+        list<QueueInputStream> all = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *Counter h = hold;
+        if (h) {
+            held.push(True);
+            # bounded: a failed case cannot leave the server's thread waiting forever
+            h.waitForZero(ServerHangGuard);
+            return <HttpResponseInfo>{"code": 503, "body": "released"};
+        }
+        if (refuse) {
+            refusals.push(True);
+            return <HttpResponseInfo>{"code": 503, "body": "unavailable"};
+        }
+        QueueInputStream stream();
+        {
+            AutoLock al(m);
+            all += stream;
+        }
+        streams.push(stream);
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {
+                "Content-Type": "text/event-stream; charset=utf-8",
+                "Transfer-Encoding": "chunked",
+            },
+            "chunked_body": stream,
+        };
+    }
+
+    #! ends every stream, so that the server's threads end
+    endAll() {
+        AutoLock al(m);
+        map $1.end(), all;
+    }
+
+    #! returns the number of requests received
+    int requests() {
+        AutoLock al(m);
+        return all.size();
+    }
+}
+
+#! Logs the client's events in the host's log; a data event can be held and can call a hook
+class LogObserver inherits DataProvider::Observer {
+    public {
+        #! called for each event after it is logged, before a data event is held
+        *code<nothing(string, hash<auto>)> hook;
+    }
+
+    private {
+        TestHost host;
+        *Counter release;
+    }
+
+    constructor(TestHost host, *Counter release) {
+        self.host = host;
+        self.release = release;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        switch (event_id) {
+            case EVENT_SSE_CONNECTED:
+                host.log.push("connected");
+                break;
+            case EVENT_SSE_CLOSED:
+                host.log.push("closed");
+                break;
+            default:
+                host.log.push("event " + data_.data);
+                break;
+        }
+        if (hook) {
+            hook(event_id, data_);
+        }
+        if (event_id == EVENT_SSE_DATA && release) {
+            release.waitForZero(HangGuard);
+            host.log.push("returned " + data_.data);
+        }
+    }
+}
+
+#! Tests of the close contract of ServerSentEventClient (qore#8815)
+/** No sleeps and no polling: the cases hand off between threads with Queues and Counter gates
+*/
+class ServerSentEventClientCloseTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        StreamHandler handler();
+        int port;
+    }
+
+    constructor() : QUnit::Test("ServerSentEventClientClose", "1.0") {
+        addTestCase("a host's close request during a data event completes the run after it returns", \inFlightTest());
+        addTestCase("a host that is closing refuses the connect with its own error", \hostClosingTest());
+        addTestCase("a host's request during the registration stops the connect", \requestInRegistrationTest());
+        addTestCase("a disconnect from a data event stops the event thread and completes the run",
+            \disconnectFromEventTest());
+        addTestCase("a disconnect from the connected event of connect() does not wait for the caller's thread",
+            \disconnectFromConnectedTest());
+        addTestCase("a connect from a data event is refused", \connectFromEventTest());
+        addTestCase("a reconnect from a data event does not wait for its own thread", \reconnectFromEventTest());
+        addTestCase("each connect is a run: a late request of a run does not stop the next one", \restartTest());
+        addTestCase("a host's request during the reconnect delay ends the run without reconnecting",
+            \reconnectDelayTest());
+        addTestCase("a disconnect during the reconnect delay ends the reconnect", \disconnectInReconnectDelayTest());
+        addTestCase("a run spans the reconnects of the client", \reconnectRunTest());
+        addTestCase("a host's request during the HTTP request of connect() ends the connect at once",
+            \requestInConnectTest());
+        addTestCase("a disconnect during the HTTP request of connect() ends the connect at once",
+            \disconnectInConnectTest());
+        addTestCase("a host's request during the HTTP request of a reconnect ends the reconnect at once",
+            \requestInReconnectTest());
+        addTestCase("the reconnect thread of a run that a connect() replaced makes no connection",
+            \reconnectAfterNewRunTest());
+        addTestCase("a stale reconnect thread parked before connect_m does not close the next run",
+            \reconnectBeforeConnectLockTest());
+        addTestCase("a stale reconnect thread parked before reconnectPreamble does not close the next run",
+            \reconnectBeforePreambleTest());
+        addTestCase("an ending event thread of a replaced run does not start a reconnect in the next run",
+            \eventLoopShutdownBeforeReconnectTest());
+        addTestCase("a disconnect after run registration and before publication stops the connect",
+            \disconnectAfterRegisterTest());
+        addTestCase("a disconnect during run registration stops the connect",
+            \disconnectInRegisterTest());
+        addTestCase("an event read before a host's request is not delivered", \requestBeforeDeliveryTest());
+
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        server.setHandler("sse", "", NOTHING, handler);
+        server.setDefaultHandler("sse", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+
+        on_exit {
+            handler.endAll();
+            server.stop();
+        }
+        set_return_value(main());
+    }
+
+    private ServerSentEventClient makeClient(TestHost host, *hash<auto> opts) {
+        forgetStreams();
+        handler.refuse = False;
+        handler.refusals.clear();
+        remove handler.hold;
+        handler.held.clear();
+        ThreadCapabilityScope scope(host.caps());
+        return new ServerSentEventClient({"url": "sse://localhost:" + port, "data": "none"} + opts);
+    }
+
+    #! forgets the streams of the previous cases: each case gets the streams of its own requests; a request is in
+    #! the queue before its connect returns
+    private forgetStreams() {
+        handler.streams.clear();
+    }
+
+    #! the registration is made in connect(): it is in the log when it returns
+    private assertRegistered(TestHost host, int id) {
+        assertEq("registered " + id, host.log.get(HangGuard));
+    }
+
+    #! releases the data events held on a gate; once open, the gate holds no event
+    static openGate(Counter gate) {
+        if (gate.getCount() > 0) {
+            gate.dec();
+        }
+    }
+
+    inFlightTest() {
+        TestHost host();
+        Counter release(1);
+        ServerSentEventClient client = makeClient(host);
+        client.registerObserver(new LogObserver(host, release));
+        # a failed case releases the event in progress, so that the disconnect does not wait for it
+        on_exit client.disconnect();
+        on_exit ServerSentEventClientCloseTest::openGate(release);
+        client.connect();
+        assertRegistered(host, 1);
+        assertEq("connected", host.log.get(HangGuard));
+        QueueInputStream stream = handler.streams.get(HangGuard);
+        stream.sendEvent("one");
+        assertEq("event one", host.log.get(HangGuard));
+        # the host closes while the event runs: its request returns at once
+        host.closeAll();
+        assertEq("close returned", host.log.get(HangGuard));
+        assertEq(0, host.completed(1), "the data event in progress holds the run");
+        # an event received while the run is closing is not delivered
+        stream.sendEvent("two");
+        ServerSentEventClientCloseTest::openGate(release);
+        assertEq("returned one", host.log.get(HangGuard));
+        assertEq("closed", host.log.get(HangGuard), "the end of the stream is reported");
+        assertEq("completed 1", host.log.get(HangGuard), "the run completes when the event thread has ended");
+        assertEq(1, host.completed(1));
+        assertEq(0, host.log.size(), "no other event");
+    }
+
+    hostClosingTest() {
+        TestHost host();
+        ServerSentEventClient client = makeClient(host);
+        client.registerObserver(new LogObserver(host));
+        int requests = handler.requests();
+        host.closing = True;
+        assertThrows("LOCK-ERROR", "cannot register a producer for a service that is unloading", \client.connect());
+        assertEq(requests, handler.requests(), "no request was made");
+        assertEq(0, host.log.size(), "no event");
+        assertFalse(client.isOpen());
+        # the client is disconnected: disconnect() returns at once, and a later connect is refused the same way
+        client.disconnect();
+        assertThrows("LOCK-ERROR", \client.connect());
+        assertEq(requests, handler.requests());
+    }
+
+    #! the host's request can come before the registration returns: the connect is refused; the host is told of the
+    #! completion once
+    requestInRegistrationTest() {
+        TestHost host();
+        host.request_in_register = True;
+        ServerSentEventClient client = makeClient(host);
+        client.registerObserver(new LogObserver(host));
+        int requests = handler.requests();
+        assertThrows("SSE-ERROR", "closed while it was connecting", \client.connect());
+        assertRegistered(host, 1);
+        assertEq("requested in registration 1", host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard));
+        assertEq(1, host.completed(1));
+        assertEq(requests, handler.requests(), "no request was made");
+        assertEq(0, host.log.size(), "no event");
+    }
+
+    disconnectFromEventTest() {
+        TestHost host();
+        ServerSentEventClient client = makeClient(host);
+        LogObserver observer(host);
+        observer.hook = sub (string event_id, hash<auto> data_) {
+            if (event_id == EVENT_SSE_DATA) {
+                # returns at once: the event thread is only told to stop
+                client.disconnect();
+                host.log.push("disconnect returned");
+            }
+        };
+        client.registerObserver(observer);
+        on_exit {
+            remove observer.hook;
+            client.disconnect();
+        }
+        client.connect();
+        assertRegistered(host, 1);
+        assertEq("connected", host.log.get(HangGuard));
+        QueueInputStream stream = handler.streams.get(HangGuard);
+        stream.sendEvent("one");
+        assertEq("event one", host.log.get(HangGuard));
+        assertEq("disconnect returned", host.log.get(HangGuard));
+        # no other event is sent: the event thread stops on the disconnect itself, not on the next event
+        assertEq("closed", host.log.get(HangGuard), "the event thread ends after the event");
+        assertEq("completed 1", host.log.get(HangGuard));
+        assertEq(1, host.completed(1));
+        assertEq(0, host.log.size(), "no other event");
+    }
+
+    disconnectFromConnectedTest() {
+        TestHost host();
+        ServerSentEventClient client = makeClient(host);
+        LogObserver observer(host);
+        observer.hook = sub (string event_id, hash<auto> data_) {
+            if (event_id == EVENT_SSE_CONNECTED) {
+                # raised in the thread that calls connect(): returns at once
+                client.disconnect();
+                host.log.push("disconnect returned");
+            }
+        };
+        client.registerObserver(observer);
+        on_exit {
+            remove observer.hook;
+            client.disconnect();
+        }
+        # in a thread of its own, so that a connect that waits for itself fails the case instead of hanging the test
+        ServerSentEventClientCloseTest::inThread(host, "connect", \client.connect());
+        assertRegistered(host, 1);
+        assertEq("connected", host.log.get(HangGuard));
+        assertEq("disconnect returned", host.log.get(HangGuard));
+        assertEq(("closed", "completed 1", "connect returned"), logNext(host, 3),
+            "the event thread stops at once, and connect() returns");
+        assertEq(1, host.completed(1));
+        assertEq(0, host.log.size(), "no other event");
+    }
+
+    connectFromEventTest() {
+        TestHost host();
+        ServerSentEventClient client = makeClient(host);
+        LogObserver observer(host);
+        observer.hook = sub (string event_id, hash<auto> data_) {
+            if (event_id == EVENT_SSE_DATA) {
+                try {
+                    client.connect();
+                    host.log.push("connect returned");
+                } catch (hash<ExceptionInfo> ex) {
+                    host.log.push(sprintf("%s: %s", ex.err, ex.desc));
+                }
+            }
+        };
+        client.registerObserver(observer);
+        on_exit {
+            remove observer.hook;
+            client.disconnect();
+        }
+        client.connect();
+        assertRegistered(host, 1);
+        assertEq("connected", host.log.get(HangGuard));
+        QueueInputStream stream = handler.streams.get(HangGuard);
+        int requests = handler.requests();
+        stream.sendEvent("one");
+        assertEq("event one", host.log.get(HangGuard));
+        assertRegex("^SSE-ERROR: .*connect\\(\\) cannot be called from an event callback",
+            host.log.get(HangGuard));
+        assertEq(requests, handler.requests(), "no connection was made");
+        # the run goes on
+        stream.sendEvent("two");
+        assertEq("event two", host.log.get(HangGuard));
+        assertRegex("^SSE-ERROR: ", host.log.get(HangGuard));
+        remove observer.hook;
+        client.disconnect();
+        assertEq("closed", host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard));
+    }
+
+    reconnectFromEventTest() {
+        TestHost host();
+        ServerSentEventClient client = makeClient(host);
+        LogObserver observer(host);
+        Counter once(1);
+        observer.hook = sub (string event_id, hash<auto> data_) {
+            if (event_id == EVENT_SSE_DATA && once.getCount()) {
+                once.dec();
+                host.log.push(sprintf("reconnect: %y", client.reconnect()));
+            }
+        };
+        client.registerObserver(observer);
+        on_exit {
+            remove observer.hook;
+            client.disconnect();
+        }
+        client.connect();
+        assertRegistered(host, 1);
+        assertEq("connected", host.log.get(HangGuard));
+        QueueInputStream stream = handler.streams.get(HangGuard);
+        stream.sendEvent("one");
+        assertEq("event one", host.log.get(HangGuard));
+        assertEq("reconnect: True", host.log.get(HangGuard), "the reconnect is requested without waiting");
+        assertEq("closed", host.log.get(HangGuard));
+        assertEq("connected", host.log.get(HangGuard), "the client reconnected");
+        stream = handler.streams.get(HangGuard);
+        stream.sendEvent("two");
+        assertEq("event two", host.log.get(HangGuard), "the reconnect is part of the same run");
+        assertEq(0, host.completed(1));
+        client.disconnect();
+        assertEq("closed", host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard));
+        assertEq(0, host.log.size());
+    }
+
+    restartTest() {
+        TestHost host();
+        ServerSentEventClient client = makeClient(host);
+        client.registerObserver(new LogObserver(host));
+        on_exit client.disconnect();
+        client.connect();
+        assertRegistered(host, 1);
+        assertEq("connected", host.log.get(HangGuard));
+        handler.streams.get(HangGuard);
+        client.disconnect();
+        assertEq("closed", host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard));
+
+        client.connect();
+        assertRegistered(host, 2);
+        assertEq("connected", host.log.get(HangGuard));
+        QueueInputStream stream = handler.streams.get(HangGuard);
+        # the late request of the first run stops nothing
+        host.request(1);
+        stream.sendEvent("one");
+        assertEq("event one", host.log.get(HangGuard), "the second run is not stopped");
+        assertEq(1, host.completed(1), "the first run completed once");
+        assertEq(0, host.completed(2));
+        host.request(2);
+        assertEq("closed", host.log.get(HangGuard));
+        assertEq("completed 2", host.log.get(HangGuard));
+        assertEq(0, host.log.size());
+    }
+
+    #! the server refuses the reconnect: the reconnect thread waits for the reconnect delay, which the host's request
+    #! ends
+    reconnectDelayTest() {
+        TestHost host();
+        ServerSentEventClient client = makeClient(host, {"reconnect": True});
+        client.registerObserver(new LogObserver(host));
+        on_exit client.disconnect();
+        client.connect();
+        assertRegistered(host, 1);
+        assertEq("connected", host.log.get(HangGuard));
+        QueueInputStream stream = handler.streams.get(HangGuard);
+        handler.refuse = True;
+        # the server ends the stream: the client reconnects, and the server refuses it
+        stream.end();
+        assertEq("closed", host.log.get(HangGuard));
+        assertTrue(handler.refusals.get(HangGuard), "the reconnect was refused");
+        assertEq(0, host.completed(1), "the reconnect thread holds the run");
+        host.closeAll();
+        assertEq("close returned", host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard), "the request ends the reconnect");
+        assertEq(0, host.log.size(), "no reconnect was made");
+    }
+
+    #! the server refuses the reconnect; the client's disconnect ends the reconnect thread
+    disconnectInReconnectDelayTest() {
+        TestHost host();
+        ServerSentEventClient client = makeClient(host, {"reconnect": True});
+        client.registerObserver(new LogObserver(host));
+        on_exit client.disconnect();
+        client.connect();
+        assertRegistered(host, 1);
+        assertEq("connected", host.log.get(HangGuard));
+        QueueInputStream stream = handler.streams.get(HangGuard);
+        handler.refuse = True;
+        stream.end();
+        assertEq("closed", host.log.get(HangGuard));
+        assertTrue(handler.refusals.get(HangGuard), "the reconnect was refused");
+        client.disconnect();
+        assertEq("completed 1", host.log.get(HangGuard), "the disconnect ends the reconnect thread");
+        assertEq(0, handler.refusals.size(), "no other reconnect was made");
+        assertEq(0, host.log.size(), "no reconnect was made");
+    }
+
+    reconnectRunTest() {
+        TestHost host();
+        ServerSentEventClient client = makeClient(host, {"reconnect": True});
+        client.registerObserver(new LogObserver(host));
+        on_exit client.disconnect();
+        client.connect();
+        assertRegistered(host, 1);
+        assertEq("connected", host.log.get(HangGuard));
+        QueueInputStream stream = handler.streams.get(HangGuard);
+        # the server ends the stream: the client reconnects
+        stream.end();
+        assertEq("closed", host.log.get(HangGuard));
+        assertEq("connected", host.log.get(HangGuard), "the client reconnected");
+        stream = handler.streams.get(HangGuard);
+        stream.sendEvent("one");
+        assertEq("event one", host.log.get(HangGuard), "the reconnected stream is part of the same run");
+        assertEq(0, host.completed(1));
+        host.closeAll();
+        assertEq("close returned", host.log.get(HangGuard));
+        assertEq("closed", host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard));
+        assertEq(0, host.log.size(), "no other registration");
+    }
+
+    #! calls \a c in a thread of its own; pushes \a what + \c " returned" or its error to the host's log
+    /** a call that waits for what it must not fails the case instead of hanging the test
+    */
+    static inThread(TestHost host, string what, code c) {
+        background ServerSentEventClientCloseTest::callAndLog(host, what, c);
+    }
+
+    static callAndLog(TestHost host, string what, code c) {
+        try {
+            c();
+            host.log.push(what + " returned");
+        } catch (hash<ExceptionInfo> ex) {
+            host.log.push(sprintf("%s: %s: %s", what, ex.err, ex.desc));
+        }
+    }
+
+    #! returns the next \a n entries of the host's log, sorted: for entries pushed by different threads
+    private list<string> logNext(TestHost host, int n) {
+        list<string> rv = ();
+        while (n--) {
+            *string e = host.log.get(HangGuard);
+            if (!e) {
+                break;
+            }
+            rv += e;
+        }
+        return sort(rv);
+    }
+
+    #! sets the debug hooks by name: the methods exist only in a debug build of the library
+    private static setHook(string which, *code hook) {
+        call_static_method("ServerSentEventClient::ServerSentEventClient", which, hook);
+    }
+
+    #! a host's request while connect() waits for the server's answer: the request returns at once, and the connect
+    #! fails with the error of a closed client (qore#8815)
+    requestInConnectTest() {
+        TestHost host();
+        # the client's timeout is longer than the hang guard: only the close request ends the held request
+        ServerSentEventClient client = makeClient(host, {"timeout": 1h});
+        client.registerObserver(new LogObserver(host));
+        Counter hold(1);
+        handler.hold = hold;
+        on_exit {
+            ServerSentEventClientCloseTest::openGate(hold);
+            client.disconnect();
+        }
+        ServerSentEventClientCloseTest::inThread(host, "connect", \client.connect());
+        assertRegistered(host, 1);
+        assertTrue(handler.held.get(HangGuard), "the connect's request is held by the server");
+        ServerSentEventClientCloseTest::inThread(host, "request", sub () { host.request(1); });
+        # all before the server answers
+        list<string> l = logNext(host, 3);
+        assertEq("completed 1", l[0]);
+        assertRegex("^connect: SSE-ERROR: .*closed while it was connecting", l[1]);
+        assertEq("request returned", l[2]);
+        assertEq(1, host.completed(1));
+        assertFalse(client.isOpen());
+        assertEq(0, host.log.size(), "no other event");
+    }
+
+    #! a disconnect while connect() waits for the server's answer: the disconnect returns at once, and the connect
+    #! fails with the error of a closed client
+    disconnectInConnectTest() {
+        TestHost host();
+        # the client's timeout is longer than the hang guard: only the close request ends the held request
+        ServerSentEventClient client = makeClient(host, {"timeout": 1h});
+        client.registerObserver(new LogObserver(host));
+        Counter hold(1);
+        handler.hold = hold;
+        on_exit {
+            ServerSentEventClientCloseTest::openGate(hold);
+            client.disconnect();
+        }
+        ServerSentEventClientCloseTest::inThread(host, "connect", \client.connect());
+        assertRegistered(host, 1);
+        assertTrue(handler.held.get(HangGuard), "the connect's request is held by the server");
+        ServerSentEventClientCloseTest::inThread(host, "disconnect", \client.disconnect());
+        list<string> l = logNext(host, 3);
+        assertEq("completed 1", l[0]);
+        assertRegex("^connect: SSE-ERROR: .*closed while it was connecting", l[1]);
+        assertEq("disconnect returned", l[2]);
+        assertFalse(client.isOpen());
+        assertEq(0, host.log.size(), "no other event");
+    }
+
+    #! a host's request while a reconnect waits for the server's answer: the request returns at once, and the run
+    #! completes without a connection
+    requestInReconnectTest() {
+        TestHost host();
+        # the client's timeout is longer than the hang guard: only the close request ends the held request
+        ServerSentEventClient client = makeClient(host, {"reconnect": True, "timeout": 1h});
+        client.registerObserver(new LogObserver(host));
+        Counter hold(1);
+        on_exit {
+            ServerSentEventClientCloseTest::openGate(hold);
+            client.disconnect();
+        }
+        client.connect();
+        assertRegistered(host, 1);
+        assertEq("connected", host.log.get(HangGuard));
+        QueueInputStream stream = handler.streams.get(HangGuard);
+        handler.hold = hold;
+        # the server ends the stream: the client reconnects, and the server holds the reconnect's request
+        stream.end();
+        assertEq("closed", host.log.get(HangGuard));
+        assertTrue(handler.held.get(HangGuard), "the reconnect's request is held by the server");
+        ServerSentEventClientCloseTest::inThread(host, "close", \host.closeAll());
+        # all before the server answers
+        assertEq(("close returned", "close returned", "completed 1"), logNext(host, 3));
+        assertEq(1, host.completed(1));
+        int requests = handler.requests();
+        ServerSentEventClientCloseTest::openGate(hold);
+        assertFalse(client.isOpen());
+        assertEq(requests, handler.requests(), "no other request");
+        assertEq(0, host.log.size(), "no reconnect was made");
+    }
+
+    #! a reconnect thread of run 1 is held before its attempt while a connect() makes run 2: released, the thread
+    #! makes no connection, and run 1 completes; run 2 goes on
+    reconnectAfterNewRunTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for ServerSentEventClient::dbgSetReconnectHook()");
+        }
+        TestHost host();
+        ServerSentEventClient client = makeClient(host, {"reconnect": True});
+        client.registerObserver(new LogObserver(host));
+        Counter first(1);
+        Counter go(1);
+        Queue parked();
+        ServerSentEventClientCloseTest::setHook("dbgSetReconnectHook", sub () {
+            if (first.getCount()) {
+                first.dec();
+                parked.push(True);
+                go.waitForZero(HangGuard);
+            }
+        });
+        on_exit {
+            ServerSentEventClientCloseTest::setHook("dbgSetReconnectHook");
+            ServerSentEventClientCloseTest::openGate(go);
+            client.disconnect();
+        }
+        client.connect();
+        assertRegistered(host, 1);
+        assertEq("connected", host.log.get(HangGuard));
+        QueueInputStream stream = handler.streams.get(HangGuard);
+        # the server ends the stream: the reconnect thread of run 1 is held before its attempt
+        stream.end();
+        assertEq("closed", host.log.get(HangGuard));
+        assertTrue(parked.get(HangGuard), "the reconnect thread is held");
+        client.connect();
+        assertRegistered(host, 2);
+        assertEq("connected", host.log.get(HangGuard));
+        stream = handler.streams.get(HangGuard);
+        int requests = handler.requests();
+        assertEq(0, host.completed(1), "the held reconnect thread holds run 1");
+        ServerSentEventClientCloseTest::openGate(go);
+        assertEq("completed 1", host.log.get(HangGuard), "run 1 completes when its reconnect thread ends");
+        stream.sendEvent("one");
+        assertEq("event one", host.log.get(HangGuard), "run 2's connection is the client's connection");
+        assertEq(requests, handler.requests(), "the reconnect thread of run 1 made no request");
+        assertEq(0, host.completed(2));
+        host.request(2);
+        assertEq("closed", host.log.get(HangGuard));
+        assertEq("completed 2", host.log.get(HangGuard));
+        assertEq(0, host.log.size(), "no other event");
+    }
+
+    #! the host's request comes after the event thread read an event and before it delivers it: the event is not
+    #! delivered
+    requestBeforeDeliveryTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for ServerSentEventClient::dbgSetEventHook()");
+        }
+        TestHost host();
+        ServerSentEventClient client = makeClient(host);
+        client.registerObserver(new LogObserver(host));
+        Counter first(1);
+        ServerSentEventClientCloseTest::setHook("dbgSetEventHook", sub () {
+            if (first.getCount()) {
+                first.dec();
+                host.request(1);
+                host.log.push("requested");
+            }
+        });
+        on_exit {
+            ServerSentEventClientCloseTest::setHook("dbgSetEventHook");
+            client.disconnect();
+        }
+        client.connect();
+        assertRegistered(host, 1);
+        assertEq("connected", host.log.get(HangGuard));
+        QueueInputStream stream = handler.streams.get(HangGuard);
+        stream.sendEvent("one");
+        assertEq("requested", host.log.get(HangGuard));
+        assertEq("closed", host.log.get(HangGuard), "the event was not delivered");
+        assertEq("completed 1", host.log.get(HangGuard));
+        assertEq(0, host.log.size(), "no other event");
+    }
+
+    #! helper for stale reconnect/shutdown races against a new run (qore#8815 B5)
+    private runStaleStageAgainstNewRun(string target_stage) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for ServerSentEventClient::dbgSetConnectHook()");
+        }
+        TestHost host();
+        ServerSentEventClient client = makeClient(host, {"reconnect": True});
+        client.registerObserver(new LogObserver(host));
+        Counter first(1);
+        Counter go(1);
+        Queue parked();
+        ServerSentEventClientCloseTest::setHook("dbgSetConnectHook", sub (string stage) {
+            if (stage == target_stage && first.getCount()) {
+                first.dec();
+                parked.push(True);
+                go.waitForZero(HangGuard);
+            }
+        });
+        on_exit {
+            ServerSentEventClientCloseTest::setHook("dbgSetConnectHook");
+            ServerSentEventClientCloseTest::openGate(go);
+            client.disconnect();
+        }
+        client.connect();
+        assertRegistered(host, 1);
+        assertEq("connected", host.log.get(HangGuard));
+        QueueInputStream stream = handler.streams.get(HangGuard);
+        # server ends the stream: run 1's thread parks at target_stage
+        stream.end();
+        assertEq("closed", host.log.get(HangGuard));
+        assertTrue(parked.get(HangGuard), sprintf("run 1 thread is held at %y", target_stage));
+        # connect() starts run 2 while run 1's thread is parked
+        client.connect();
+        assertRegistered(host, 2);
+        assertEq("connected", host.log.get(HangGuard));
+        stream = handler.streams.get(HangGuard);
+        int requests = handler.requests();
+        assertEq(0, host.completed(1), "parked thread holds run 1");
+        ServerSentEventClientCloseTest::openGate(go);
+        assertEq("completed 1", host.log.get(HangGuard),
+            sprintf("run 1 completes without closing run 2 (stage %y)", target_stage));
+        assertEq(1, host.completed(1));
+        assertTrue(client.isOpen(), "run 2's connection stays open");
+        stream.sendEvent("one");
+        assertEq("event one", host.log.get(HangGuard), "run 2 still delivers events");
+        assertEq(requests, handler.requests(), "run 1 made no extra HTTP request");
+        assertEq(0, host.completed(2));
+        host.request(2);
+        assertEq("closed", host.log.get(HangGuard));
+        assertEq("completed 2", host.log.get(HangGuard));
+        assertEq(0, host.log.size(), "no other event");
+    }
+
+    #! B5: a reconnect thread of run 1 that already passed its first check and parks before connect_m must not tear
+    #! down run 2's connection (qore#8815)
+    reconnectBeforeConnectLockTest() {
+        runStaleStageAgainstNewRun("reconnect-before-lock");
+    }
+
+    #! B5: a reconnect thread of run 1 parked before reconnectPreamble() must not tear down run 2's connection
+    reconnectBeforePreambleTest() {
+        runStaleStageAgainstNewRun("reconnect-preamble");
+    }
+
+    #! B5 sibling: an ending event thread of run 1 parked between clearTid() and startReconnect() must not spawn a
+    #! reconnect thread in run 2
+    eventLoopShutdownBeforeReconnectTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for ServerSentEventClient::dbgSetConnectHook()");
+        }
+        TestHost host();
+        Mutex sm();
+        bool watch_spawns = False;
+        int extra_spawns = 0;
+        ServerSentEventClient client = makeClient(host, {
+            "reconnect": True,
+            "start_thread": int sub (code<nothing()> fn) {
+                {
+                    AutoLock al(sm);
+                    if (watch_spawns) {
+                        ++extra_spawns;
+                    }
+                }
+                return background fn();
+            },
+        });
+        client.registerObserver(new LogObserver(host));
+        Counter first(1);
+        Counter go(1);
+        Queue parked();
+        ServerSentEventClientCloseTest::setHook("dbgSetConnectHook", sub (string stage) {
+            if (stage == "before-start-reconnect" && first.getCount()) {
+                first.dec();
+                parked.push(True);
+                go.waitForZero(HangGuard);
+            }
+        });
+        on_exit {
+            ServerSentEventClientCloseTest::setHook("dbgSetConnectHook");
+            ServerSentEventClientCloseTest::openGate(go);
+            client.disconnect();
+        }
+        client.connect();
+        assertRegistered(host, 1);
+        assertEq("connected", host.log.get(HangGuard));
+        QueueInputStream stream = handler.streams.get(HangGuard);
+        stream.end();
+        assertEq("closed", host.log.get(HangGuard));
+        assertTrue(parked.get(HangGuard), "run 1 event thread is held before startReconnect()");
+        client.connect();
+        assertRegistered(host, 2);
+        assertEq("connected", host.log.get(HangGuard));
+        stream = handler.streams.get(HangGuard);
+        int requests = handler.requests();
+        assertEq(0, host.completed(1), "parked event thread holds run 1");
+        {
+            AutoLock al(sm);
+            watch_spawns = True;
+        }
+        ServerSentEventClientCloseTest::openGate(go);
+        assertEq("completed 1", host.log.get(HangGuard), "run 1 completes without spawning a reconnect in run 2");
+        {
+            AutoLock al(sm);
+            assertEq(0, extra_spawns, "run 1's ending event thread did not spawn a reconnect thread in run 2");
+        }
+        assertEq(1, host.completed(1));
+        assertTrue(client.isOpen(), "run 2's connection stays open");
+        stream.sendEvent("one");
+        assertEq("event one", host.log.get(HangGuard), "run 2 still delivers events");
+        assertEq(requests, handler.requests(), "run 1 made no extra HTTP request");
+        assertEq(0, host.completed(2));
+        host.request(2);
+        assertEq("closed", host.log.get(HangGuard));
+        assertEq("completed 2", host.log.get(HangGuard));
+        assertEq(0, host.log.size(), "no other event");
+    }
+
+    #! s6: a disconnect() landing after connect() registers its run and before it acquires connect_m / publishes
+    #! run_state must stop the connect instead of being lost (qore#8815)
+    disconnectAfterRegisterTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for ServerSentEventClient::dbgSetConnectHook()");
+        }
+        TestHost host();
+        ServerSentEventClient client = makeClient(host);
+        client.registerObserver(new LogObserver(host));
+        Counter first(1);
+        Counter go(1);
+        Queue parked();
+        ServerSentEventClientCloseTest::setHook("dbgSetConnectHook", sub (string stage) {
+            if (stage == "after-register" && first.getCount()) {
+                first.dec();
+                parked.push(True);
+                go.waitForZero(HangGuard);
+            }
+        });
+        on_exit {
+            ServerSentEventClientCloseTest::setHook("dbgSetConnectHook");
+            ServerSentEventClientCloseTest::openGate(go);
+            client.disconnect();
+        }
+        int requests = handler.requests();
+        ServerSentEventClientCloseTest::inThread(host, "connect", \client.connect());
+        assertRegistered(host, 1);
+        assertTrue(parked.get(HangGuard), "connect is held after registration and before publication");
+        ServerSentEventClientCloseTest::inThread(host, "disconnect", \client.disconnect());
+        assertEq("disconnect returned", host.log.get(HangGuard));
+        ServerSentEventClientCloseTest::openGate(go);
+        list<string> l = logNext(host, 2);
+        assertEq("completed 1", l[0]);
+        assertRegex("^connect: SSE-ERROR: .*closed while it was connecting", l[1]);
+        assertEq(1, host.completed(1));
+        assertFalse(client.isOpen(), "client stays closed after disconnect()");
+        assertEq(requests, handler.requests(), "no HTTP request was made");
+        assertEq(0, host.log.size(), "no other event");
+    }
+
+    #! s6 without debug hooks: a disconnect() landing during host registration stops the connect (qore#8815)
+    disconnectInRegisterTest() {
+        TestHost host();
+        Counter go(1);
+        Queue parked();
+        host.on_register = sub (int id) {
+            parked.push(id);
+            go.waitForZero(HangGuard);
+        };
+        ServerSentEventClient client = makeClient(host);
+        client.registerObserver(new LogObserver(host));
+        on_exit {
+            remove host.on_register;
+            ServerSentEventClientCloseTest::openGate(go);
+            client.disconnect();
+        }
+        int requests = handler.requests();
+        ServerSentEventClientCloseTest::inThread(host, "connect", \client.connect());
+        assertRegistered(host, 1);
+        assertEq(1, parked.get(HangGuard), "connect is held inside host registration");
+        ServerSentEventClientCloseTest::inThread(host, "disconnect", \client.disconnect());
+        assertEq("disconnect returned", host.log.get(HangGuard));
+        ServerSentEventClientCloseTest::openGate(go);
+        list<string> l = logNext(host, 2);
+        assertEq("completed 1", l[0]);
+        assertRegex("^connect: SSE-ERROR: .*closed while it was connecting", l[1]);
+        assertEq(1, host.completed(1));
+        assertFalse(client.isOpen(), "client stays closed after disconnect()");
+        assertEq(requests, handler.requests(), "no HTTP request was made");
+        assertEq(0, host.log.size(), "no other event");
+    }
+}
