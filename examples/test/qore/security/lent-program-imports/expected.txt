@@ -2,6 +2,7 @@ host, the host Program's own code: own True string
 host, the imported function: trusted True string
 host, the function imported from a module: module True string
 host, its own function imported by its own code: own True string
+host, a child Program made by its own code: pub True string
 borrower, the host Program's own code: own False INVALID-FUNCTION-ACCESS
 borrower, the imported function, called directly: trusted True string
 borrower, the imported function, called by the host Program's code: trusted True string
@@ -29,4 +30,12 @@ borrower, importClass() of the host's class by name in the call: CLASS-IMPORT-ER
 borrower, importGlobalVariable() of the host's global by name in the call: PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION
 borrower, importGlobalVariable() under another name by name in the call: PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION
 borrower, importHashDecl() of the host's hashdecl by name in the call: HASHDECL-IMPORT-ERROR
+borrower, create_object() of a child Program in the call: PROGRAM-ERROR
+borrower, create_object() of a child Program with ParseOptions in the call: PROGRAM-ERROR
+borrower, a child Program made by the host Program's own code in the call: PROGRAM-ERROR
+borrower, create_object() of a child Program with PO_NO_USER_API in the call: child NO-FUNCTION
+borrower, a child Program with PO_NO_USER_API made by the host Program's own code in the call: child NO-FUNCTION
+borrower, create_object() of an independent Program in the call: child NO-FUNCTION
+borrower, importFunction() by module code from its own Program in the call: module False string
+borrower, importFunction() by another host Program's code in a lent call of it in the call: FUNCTION-IMPORT-ERROR
 borrower, importFunction() of the borrower's own function: borrower own

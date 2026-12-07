@@ -1,0 +1,6 @@
+module code's import from its own Program, with the record: module False string
+module code's import from its own Program, without the record: FUNCTION-IMPORT-ERROR
+module code's import from its own Program, with the record again: module False string
+a child Program with PO_NO_USER_API, with the record: made
+a child Program, without the record: PROGRAM-ERROR
+a child Program with PO_NO_USER_API, without the record: made

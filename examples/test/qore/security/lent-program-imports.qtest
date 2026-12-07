@@ -28,8 +28,17 @@
     Program's own code answers as the borrower before and after the imported function, so the test fails if the rule
     breaks in either direction.
 
+    The borrower cannot make the host Program grant its own code or data in the call: an import from it
+    (importFunction(), importClass(), importGlobalVariable(), importHashDecl()) by a builtin that a method of its
+    Program object runs in it or by its own code, and a child Program of it that would inherit its public code, are
+    refused, also in a nested lent call of another host Program; a child with PO_NO_USER_API, an independent Program
+    and the import of module code from its module's Program are allowed.
+
     The worker (\c lent-program-imports/cases.q) prints each case for a sandboxed and for a restricted caller; every
     execution mode of the Programs, the IR tier and qcc executables must print \c lent-program-imports/expected.txt.
+    With a library that has debugging, \c lent-program-imports/fail-closed.q makes the record that a call reference
+    carries fail and must print \c lent-program-imports/fail-closed-expected.txt: without the record, no import and no
+    such child is made, also not by module code.
 */
 class LentProgramImportsTest inherits QUnit::Test {
     private {
@@ -44,6 +53,7 @@ class LentProgramImportsTest inherits QUnit::Test {
         addTestCase("every execution mode prints the expected output", \testModes());
         addTestCase("the IR tier prints the expected output", \testIrTier());
         addTestCase("qcc executables print the expected output", \testCompiled());
+        addTestCase("no import and no child without the record of the call", \testFailClosed());
         set_return_value(main());
     }
 
@@ -68,6 +78,25 @@ class LentProgramImportsTest inherits QUnit::Test {
                 string desc = sprintf("%s, %s", kind, mode);
                 assertEq(0, r.rc, sprintf("%s: exit status (stderr: %s)", desc, r.stderr));
                 assertEq(expected(), r.stdout, sprintf("%s (stderr: %s)", desc, r.stderr));
+                assertEq("", r.stderr, desc + ": stderr");
+            }
+        }
+    }
+
+    testFailClosed() {
+        # the worker fails the record with a debugging function of the library
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging functions");
+        }
+        string expected = ReadOnlyFile::readTextFile(dir + "/fail-closed-expected.txt");
+        foreach string kind in (Kinds) {
+            foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s -b --enable-debug "
+                    "%s %s %s %s", env(), quote(qore_bin), mode == "default" ? "" : "--exec-mode=" + mode,
+                    quote(dir + "/fail-closed.q"), kind, mode));
+                string desc = sprintf("fail-closed, %s, %s", kind, mode);
+                assertEq(0, r.rc, sprintf("%s: exit status (stderr: %s)", desc, r.stderr));
+                assertEq(expected, r.stdout, sprintf("%s (stderr: %s)", desc, r.stderr));
                 assertEq("", r.stderr, desc + ": stderr");
             }
         }

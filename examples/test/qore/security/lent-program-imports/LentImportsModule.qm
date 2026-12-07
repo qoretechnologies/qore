@@ -34,10 +34,19 @@ public namespace LentImportsModule {
         }
     }
 
-    #! imports moduleInfo() as \c module_info() and ModuleInfo as \c ImportedModuleInfo from this module's Program
-    #! into the given Program (which already has the module's own names, as every Program does)
+    #! imports moduleInfo() from this module's Program into the given Program as \c mi(), and calls it there:
+    #! module code acts for its caller, but the import is made from the module's Program (qore#8782)
+    public string sub importOwnInto(Program x) {
+        x.importFunction("LentImportsModule::moduleInfo", "mi");
+        return x.callFunction("mi");
+    }
+
+    #! imports moduleInfo() as \c module_info(), importOwnInto() as \c module_imports_into() and ModuleInfo as
+    #! \c ImportedModuleInfo from this module's Program into the given Program (which already has the module's own
+    #! names, as every Program does)
     public sub importInto(Program hp) {
         hp.importFunction("LentImportsModule::moduleInfo", "module_info");
+        hp.importFunction("LentImportsModule::importOwnInto", "module_imports_into");
         hp.importClass("LentImportsModule::ModuleInfo", "ImportedModuleInfo");
     }
 }

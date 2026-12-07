@@ -72,13 +72,30 @@ our hash<auto> host_global = {\"a\": 1};
 hashdecl HostHash { string a = \"x\"; }
 # its own code imports its own function into another Program and calls it there
 string sub own_imports_into(Program x) { x.importFunction(\"own\", \"own_h\"); return x.callFunction(\"own_h\"); }
+# a public function, which a child Program inherits
+public string sub pub_own() { return \"pub \" + probe(); }
+# its own code makes a child Program, which would inherit its public code, and one that inherits none of it
+string sub own_makes_child() { Program c(PO_NEW_STYLE); return c.callFunction(\"pub_own\"); }
+string sub own_makes_child_no_user_api() {
+    Program c(PO_NEW_STYLE | PO_NO_USER_API);
+    try { return c.callFunction(\"pub_own\"); } catch (hash<ExceptionInfo> ex) { return \"child \" + ex.err; }
+}
+# its own code calls another host Program, which imports its own function into a Program of the borrower: a lent call
+# of that Program in the call of this one
+string sub nested_import(Program h2, Program x) { return h2.callFunction(\"own_imports_into\", x); }
+";
+
+#! the code of a second host Program, which the first one calls in a lent call of it
+const Host2Code = "%new-style
+string sub own() { return \"host2 own\"; }
+string sub own_imports_into(Program x) { x.importFunction(\"own\", \"own_h2\"); return x.callFunction(\"own_h2\"); }
 ";
 
 #! the borrower's code: each case through a method of the host Program's object
 const CallerCode = "%new-style
 string sub t(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
 string sub borrower_own() { return \"borrower own\"; }
-hash<auto> sub run(Program hp) {
+hash<auto> sub run(Program hp, Program h2) {
     hash<auto> rv;
     rv.\"the host Program's own code\" = t(string sub () { return hp.callFunction(\"own\"); });
     rv.\"the imported function, called directly\" = t(string sub () { return hp.callFunction(\"trusted_info\"); });
@@ -178,6 +195,41 @@ hash<auto> sub run(Program hp) {
         hp.callFunction(\"call_object_method\", x10, \"importHashDecl\", \"HostHash\");
         return \"imported\";
     });
+    # a child Program of the host Program, made in the call (qore#8782): it would inherit the host Program's public
+    # code, which would answer for it outside of the call
+    rv.\"create_object() of a child Program in the call\" = t(string sub () {
+        Program c = hp.callFunction(\"create_object\", \"Program\", PO_NEW_STYLE);
+        return c.callFunction(\"pub_own\");
+    });
+    rv.\"create_object() of a child Program with ParseOptions in the call\" = t(string sub () {
+        Program c = hp.callFunction(\"create_object\", \"Program\", new ParseOptions(PO_NEW_STYLE));
+        return c.callFunction(\"pub_own\");
+    });
+    rv.\"a child Program made by the host Program's own code in the call\" = t(string sub () {
+        return hp.callFunction(\"own_makes_child\");
+    });
+    # a child that inherits none of the host Program's code, and an independent Program, are allowed
+    rv.\"create_object() of a child Program with PO_NO_USER_API in the call\" = t(string sub () {
+        Program c = hp.callFunction(\"create_object\", \"Program\", PO_NEW_STYLE | PO_NO_USER_API);
+        try { return c.callFunction(\"pub_own\"); } catch (hash<ExceptionInfo> ex) { return \"child \" + ex.err; }
+    });
+    rv.\"a child Program with PO_NO_USER_API made by the host Program's own code in the call\" = t(string sub () {
+        return hp.callFunction(\"own_makes_child_no_user_api\");
+    });
+    rv.\"create_object() of an independent Program in the call\" = t(string sub () {
+        Program c = hp.callFunction(\"create_object\", \"Program\", PO_NEW_STYLE, True);
+        try { return c.callFunction(\"pub_own\"); } catch (hash<ExceptionInfo> ex) { return \"child \" + ex.err; }
+    });
+    # module code imports from its module's Program, which is not the Program of the call
+    Program x12(PO_NEW_STYLE);
+    rv.\"importFunction() by module code from its own Program in the call\" = t(string sub () {
+        return hp.callFunction(\"module_imports_into\", x12);
+    });
+    # the host Program's code calls another host Program, which imports its own function in that nested lent call
+    Program x13(PO_NEW_STYLE);
+    rv.\"importFunction() by another host Program's code in a lent call of it in the call\" = t(string sub () {
+        return hp.callFunction(\"nested_import\", h2, x13);
+    });
     # the borrower's own import from its own Program is not a lent call
     Program x11(PO_NEW_STYLE);
     rv.\"importFunction() of the borrower's own function\" = t(string sub () {
@@ -213,7 +265,14 @@ printf("host, the function imported from a module: %s\n", hp.callFunction("modul
 # the host Program's own import into another Program, not in a lent call: a host grant
 Program hx(PO_NEW_STYLE);
 printf("host, its own function imported by its own code: %s\n", hp.callFunction("own_imports_into", hx));
-hash<auto> rv = p.callFunction("run", hp);
+# the host Program's own children, not in a lent call
+printf("host, a child Program made by its own code: %s\n", hp.callFunction("own_makes_child"));
+Program h2(PO_NEW_STYLE);
+if (Modes{mode}) {
+    h2.setExecMode(Modes{mode});
+}
+h2.parse(Host2Code, "h2");
+hash<auto> rv = p.callFunction("run", hp, h2);
 foreach hash<auto> i in (rv.pairIterator()) {
     printf("borrower, %s: %s\n", i.key, i.value);
 }
