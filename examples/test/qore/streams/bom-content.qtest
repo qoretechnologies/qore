@@ -1,14 +1,15 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - conversions of UTF-16 and UTF-32 streams and files by the platform's iconv (Apple's libiconv replaces characters that the target encoding cannot hold without reporting them)
+# test-platform: macos - conversions of UTF-16 and UTF-32 streams and files by the platform's iconv (Apple's libiconv replaces characters that the target encoding cannot hold without reporting them), reads of characters from pipes and FIFOs
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
 #! A U+FEFF or U+FFFE after the byte order mark at the start of a text is a character (qore#8779)
 /** Once a byte order mark at the start of a text has given its byte order, a U+FEFF after it is a zero width no-break
     space and a U+FFFE a noncharacter of the text: stream readers keep them, the byte order check takes the mark for the
-    start of the text, File::getchar() resolves the mark as the other reads of a file do, and a conversion stream checks
-    each block of its input in the byte order of the input, not as the start of a text.
+    start of the text, File::getchar() resolves the mark as the other reads of a file do, also on a pipe or a FIFO and
+    after a seek to the start, and a conversion stream checks each block of its input in the byte order of the input,
+    not as the start of a text.
 */
 
 %modern
@@ -55,7 +56,12 @@ class BomContentTest inherits QUnit::Test {
             ("UTF-16LE", <fffe>, "UTF-16LE"),
             ("UTF-32", <0000feff>, "UTF-32BE"),
             ("UTF-32", <fffe0000>, "UTF-32LE"),
+            ("UTF-32BE", <0000feff>, "UTF-32BE"),
+            ("UTF-32LE", <fffe0000>, "UTF-32LE"),
         );
+
+        #! the sizes of the blocks that the stream readers read the input in: 0 for one block
+        const BlockSizes = (0, 1, 3);
 
         #! the characters after the byte order mark
         const Chars = ("\ufeff", "\ufffe");
@@ -72,6 +78,9 @@ class BomContentTest inherits QUnit::Test {
         addTestCase("line iterators keep a U+FEFF after the mark", sub () { lineIterators("\ufeff"); });
         addTestCase("line iterators keep a U+FFFE after the mark", sub () { lineIterators("\ufffe"); });
         addTestCase("File::getchar() resolves the mark", \getchar());
+        addTestCase("File::getchar() resolves the mark after a seek to the start", \getcharSeek());
+        addTestCase("File::getchar() resolves the mark on a pipe", \getcharPipe());
+        addTestCase("File::getchar() resolves the mark on a FIFO", \getcharFifo());
         addTestCase("a conversion stream checks each block in the byte order", \conversionBlocks());
         set_return_value(main());
     }
@@ -91,11 +100,21 @@ class BomContentTest inherits QUnit::Test {
         return c[1] + binary(convert_encoding(text, c[2]));
     }
 
-    #! returns the reader of the case
-    private static StreamReader reader(bool buffered, list<auto> c, binary data) {
+    #! returns the reader of the case, which reads the data in blocks of the given size (0: in one block)
+    private static StreamReader reader(bool buffered, list<auto> c, binary data, int block = 0) {
+        InputStream is;
+        if (block) {
+            list<binary> blocks;
+            for (int i = 0; i < data.size(); i += block) {
+                blocks += data.substr(i, block);
+            }
+            is = new BlockInputStream(blocks);
+        } else {
+            is = new BinaryInputStream(data);
+        }
         return buffered
-            ? new BufferedStreamReader(new BinaryInputStream(data), c[0])
-            : new StreamReader(new BinaryInputStream(data), c[0]);
+            ? new BufferedStreamReader(is, c[0])
+            : new StreamReader(is, c[0]);
     }
 
     #! returns the given text in UTF-8, for comparisons
@@ -109,24 +128,26 @@ class BomContentTest inherits QUnit::Test {
                 binary data = caseData(c, ch + "a\nb\n");
                 string sch = ch == "\ufeff" ? "U+FEFF" : "U+FFFE";
                 foreach bool buffered in (False, True) {
-                    string label = sprintf("%s %s %s %s", buffered ? "BufferedStreamReader" : "StreamReader", c[0],
-                        c[1].toHex(), sch);
-                    StreamReader sr = reader(buffered, c, data);
-                    string l = sr.readLine();
-                    assertEq(c[2], l.encoding(), label + " readLine() encoding");
-                    assertEq(ch + "a", utf8(l), label + " readLine()");
-                    assertEq("b", utf8(sr.readLine()), label + " readLine() 2");
+                    foreach int block in (BlockSizes) {
+                        string label = sprintf("%s %s %s %s (blocks: %d)",
+                            buffered ? "BufferedStreamReader" : "StreamReader", c[0], c[1].toHex(), sch, block);
+                        StreamReader sr = reader(buffered, c, data, block);
+                        string l = sr.readLine();
+                        assertEq(c[2], l.encoding(), label + " readLine() encoding");
+                        assertEq(ch + "a", utf8(l), label + " readLine()");
+                        assertEq("b", utf8(sr.readLine()), label + " readLine() 2");
 
-                    sr = reader(buffered, c, data);
-                    assertEq(ch + "a\n", utf8(sr.readLine(convert_encoding("\n", c[2]), False)),
-                        label + " readLine(eol)");
+                        sr = reader(buffered, c, data, block);
+                        assertEq(ch + "a\n", utf8(sr.readLine(convert_encoding("\n", c[2]), False)),
+                            label + " readLine(eol)");
 
-                    sr = reader(buffered, c, data);
-                    assertEq(ch + "a\nb\n", utf8(sr.readString()), label + " readString()");
+                        sr = reader(buffered, c, data, block);
+                        assertEq(ch + "a\nb\n", utf8(sr.readString()), label + " readString()");
 
-                    sr = reader(buffered, c, data);
-                    assertEq(ch, utf8(sr.readString(1)), label + " readString(1)");
-                    assertEq("a", utf8(sr.readString(1)), label + " readString(1) 2");
+                        sr = reader(buffered, c, data, block);
+                        assertEq(ch, utf8(sr.readString(1)), label + " readString(1)");
+                        assertEq("a", utf8(sr.readString(1)), label + " readString(1) 2");
+                    }
                 }
             }
         }
@@ -201,6 +222,115 @@ class BomContentTest inherits QUnit::Test {
         }
     }
 
+    getcharSeek() {
+        foreach list<auto> c in (BomCases) {
+            string label = sprintf("%s %s", c[0], c[1].toHex());
+            string path = writeFile(caseData(c, "ab"));
+            File f(c[0]);
+            f.open2(path);
+            assertEq("a", utf8(f.getchar()), label);
+            assertEq("b", utf8(f.getchar()), label + " 2");
+            assertEq(NOTHING, f.getchar(), label + " end");
+
+            # the start of the file is the start of the text again: the mark is resolved, not returned
+            f.setPos(0);
+            assertEq("a", utf8(f.getchar()), label + " after setPos(0)");
+            # after the mark, the text is in the byte order of the mark
+            f.setPos(c[1].size());
+            string ch = f.getchar();
+            assertEq("a", utf8(ch), label + " after setPos(<mark length>)");
+            assertEq(c[2], ch.encoding(), label + " after setPos(<mark length>) encoding");
+            assertEq("b", utf8(f.getchar()), label + " after setPos(<mark length>) 2");
+
+            # the other reads of text after a seek to the start
+            f.setPos(0);
+            assertEq("ab", utf8(f.read(2)), label + " read() after setPos(0)");
+            f.setPos(0);
+            assertEq("ab", utf8(f.readLine()), label + " readLine() after setPos(0)");
+            f.setPos(0);
+            assertEq("a", utf8(f.getchar()), label + " getchar() after read() and setPos(0)");
+
+            # a file opened again
+            f.open2(writeFile(caseData(c, "cd")));
+            assertEq("c", utf8(f.getchar()), label + " after open2()");
+        }
+    }
+
+    #! reads the characters of the given file with File::getchar()
+    private static list<string> getchars(ReadOnlyFile f) {
+        list<string> chars;
+        while (*string ch = f.getchar()) {
+            chars += utf8(ch);
+        }
+        return chars;
+    }
+
+    getcharPipe() {
+        foreach list<auto> c in (BomCases) {
+            string label = sprintf("%s %s", c[0], c[1].toHex());
+            foreach string ch in (Chars) {
+                hash<PipeInfo> p = File::getPipe();
+                p.write.write(caseData(c, ch + "aé€"));
+                p.write.close();
+                ReadOnlyFile r = p.read;
+                r.setEncoding(c[0]);
+                string first = r.getchar();
+                assertEq(c[2], first.encoding(), label + " pipe encoding");
+                assertEq(ch, utf8(first), label + " pipe");
+                assertEq(("a", "é", "€"), getchars(r), label + " pipe 2");
+            }
+
+            # read() resolves the mark at the start of a pipe in the same way
+            hash<PipeInfo> p = File::getPipe();
+            p.write.write(caseData(c, "aé€"));
+            p.write.close();
+            ReadOnlyFile r = p.read;
+            r.setEncoding(c[0]);
+            assertEq("aé€", utf8(r.read(-1)), label + " pipe read()");
+
+            # a pipe with only the mark has no characters
+            p = File::getPipe();
+            p.write.write(c[1]);
+            p.write.close();
+            r = p.read;
+            r.setEncoding(c[0]);
+            assertEq(NOTHING, r.getchar(), label + " pipe with only the mark");
+        }
+        # without a mark, the text is big-endian
+        foreach string enc in ("UTF-16", "UTF-32") {
+            hash<PipeInfo> p = File::getPipe();
+            p.write.write(binary(convert_encoding("aé", enc + "BE")));
+            p.write.close();
+            ReadOnlyFile r = p.read;
+            r.setEncoding(enc);
+            assertEq(("a", "é"), getchars(r), enc + " pipe without a mark");
+        }
+    }
+
+    getcharFifo() {
+        foreach list<auto> c in (BomCases) {
+            string label = sprintf("%s %s FIFO", c[0], c[1].toHex());
+            string path = tmp.path + DirSep + sprintf("fifo%d", ++n);
+            if (mkfifo(path)) {
+                throw "MKFIFO-ERROR", sprintf("%s: %s", path, strerror());
+            }
+            binary data = caseData(c, "aé€");
+            # the writer opens the FIFO as the reader does, writes the text and closes it
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                File w();
+                w.open2(path, O_WRONLY);
+                w.write(data);
+                w.close();
+            }();
+            File r(c[0]);
+            r.open2(path, O_RDONLY);
+            assertEq(("a", "é", "€"), getchars(r), label);
+            done.waitForZero();
+        }
+    }
+
     conversionBlocks() {
         # the first block of the input, the second, and the offset of the first character that ISO-8859-1 cannot hold
         list<list<auto>> cases = (
@@ -226,7 +356,8 @@ class BomContentTest inherits QUnit::Test {
         # so only the check of the block finds it
         list<string> targets = ("ISO-8859-1",);
         try {
-            convert_encoding("a", "ARMSCII-8");
+            string armscii = convert_encoding("a", "ARMSCII-8");
+            assertEq("ARMSCII-8", armscii.encoding(), "ARMSCII-8 is supported");
             targets += "ARMSCII-8";
         } catch (hash<ExceptionInfo> ex) {
             # the platform's iconv does not support the encoding

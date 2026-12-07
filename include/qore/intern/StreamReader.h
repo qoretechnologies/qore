@@ -162,7 +162,7 @@ public:
         // the bytes read after the characters returned are given back to the reader for the next read
         std::string leftover;
         QoreStringNode* str = q_read_string(xsink, size, enc, getReadFunc(), encoding_errors, getName(),
-            "readString", &text_enc, !text_started, &leftover);
+            "readString", &text_enc, !text_started, &leftover, check_enc);
         if (!leftover.empty()) {
             unreadData(leftover.data(), leftover.size());
         }
@@ -335,7 +335,10 @@ private:
         if (!str || decoded) {
             return holder.release();
         }
-        if (q_check_read_text(*str, encoding_errors, cls ? cls : getName(), meth, what, xsink, line)) {
+        // text in a generic Unicode encoding without a byte order mark is named in the exception as declared, also
+        // after its start, where it is read in its explicit big-endian encoding (qore#8779)
+        if (q_check_read_text(*str, getMessageEncoding(str), encoding_errors, cls ? cls : getName(), meth, what,
+                xsink, line)) {
             return nullptr;
         }
         return holder.release();
@@ -838,6 +841,14 @@ protected:
     //! returns the encoding that the byte order of the text is checked against
     DLLLOCAL const QoreEncoding* getCheckEncoding() const {
         return check_enc ? check_enc : enc;
+    }
+
+    //! returns the encoding that an \c INVALID-ENCODING exception for \a str names, or nullptr for its own
+    /** Text in a generic Unicode encoding without a byte order mark (ex: \c "UTF-16") is named as declared, also
+        when it is read in its explicit big-endian encoding (see check_enc; qore#8779)
+    */
+    DLLLOCAL const QoreEncoding* getMessageEncoding(const QoreStringNode* str) const {
+        return check_enc && str->getEncoding() == enc ? check_enc : nullptr;
     }
 
     //! reads the text in the explicit big-endian encoding of a generic Unicode encoding (ex: \c "UTF-16BE")

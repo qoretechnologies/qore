@@ -278,6 +278,16 @@ struct qore_qf_private {
         accesses are relaxed.  Cleared with the lock held when the descriptor changes (open(), redirect())
     */
     mutable std::atomic<bool> data_read{false};
+    //! true once data has been read from the descriptor since it was set, its text reset or a seek of the File
+    //! (setPos(), the seeks that give bytes back): the position is known to be after the start of the text, which is
+    //! then not checked again with a system call (see atTextStart(); qore#8779)
+    /** Set by every read that returns data (noteReadResult()), also by the reads made without the lock, so it is
+        atomic; it guards no other data, so its accesses are relaxed.  Cleared with the lock held by resetText() and
+        by every seek of the File that can return to the start of the file (resetPosition()).  A change of the
+        position made outside the File (a seek of its descriptor by other code or of the open file description that
+        it shares with another descriptor) is seen at the next seek of the File
+    */
+    mutable std::atomic<bool> start_passed{false};
     //! true once a read of the descriptor, a named pipe on Darwin, has returned the end of the pipe
     /** select(2), the wait that reports the end of a named pipe on Darwin (see QorePollCompat.h), reports it only
         until a read has returned it, while read(2) returns the end again as long as the pipe has no writer; while
@@ -372,7 +382,42 @@ struct qore_qf_private {
         before the first byte was read from the descriptor, by any read (qore#8686)
     */
     DLLLOCAL bool atTextStart() const {
-        return isRegularFile() ? !lseek(fd, 0, SEEK_CUR) : !data_read.load(std::memory_order_relaxed);
+        bool regular;
+        return atTextStart(regular);
+    }
+
+    //! returns true if the current position of the file is the start of its text; the lock must be held
+    /** No system call is made once a read has returned data (see start_passed)
+
+        @param regular set to true if the file is a regular file when this returns true
+    */
+    DLLLOCAL bool atTextStart(bool& regular) const {
+        if (start_passed.load(std::memory_order_relaxed)) {
+            return false;
+        }
+        regular = isRegularFile();
+        return regular ? !lseek(fd, 0, SEEK_CUR) : !data_read.load(std::memory_order_relaxed);
+    }
+
+    //! returns true if text in the encoding of the file can start with a byte order mark; the lock must be held
+    /** The same as q_get_bom_max_len(charset) != 0, inline, as it is checked by every read of a character
+    */
+    DLLLOCAL bool canStartWithBom() const {
+        if (charset == QCS_UTF16 || charset == QCS_UTF16BE || charset == QCS_UTF16LE) {
+            return true;
+        }
+        const qore_encoding_private* ep = qore_encoding_private::get(*charset);
+        return !ep->bom.empty() || !ep->swapped_bom.empty();
+    }
+
+    //! the seek of the File to \a pos (whence \a whence); the lock must be held
+    /** The text at the new position is read from the initial shift state, and the position is no longer known to be
+        after the start of the text (see start_passed)
+    */
+    DLLLOCAL off_t seek(off_t pos, int whence) {
+        decoder.reset();
+        start_passed.store(false, std::memory_order_relaxed);
+        return lseek(fd, pos, whence);
     }
 
     //! returns the encoding of text read at the current position of the file; the lock must be held
@@ -390,6 +435,34 @@ struct qore_qf_private {
         }
         // the byte order given by a byte order mark at the start of the file (qore#8689)
         return line_bom_enc ? line_bom_enc : frag;
+    }
+
+    //! returns the encoding of text read at the current position of the file, given whether it is the start of the
+    //! text (see atTextStart()); the lock must be held
+    DLLLOCAL const QoreEncoding* getTextEncoding(bool at_start) const {
+        if (at_start) {
+            return charset;
+        }
+        const qore_encoding_private* ep = qore_encoding_private::get(*charset);
+        const QoreEncoding* frag = ep->getFragmentEncoding(charset);
+        if (frag == charset) {
+            return charset;
+        }
+        // the byte order given by a byte order mark at the start of the file (qore#8689)
+        return line_bom_enc ? line_bom_enc : frag;
+    }
+
+    //! returns the encoding that an \c INVALID-ENCODING exception for text read in \a enc names, or nullptr for
+    //! \a enc itself; the lock must be held
+    /** Text in a generic Unicode encoding (ex: \c "UTF-16") without a byte order mark at the start of the file is
+        named as declared, also when it is read after the start in the explicit big-endian encoding (ex:
+        \c "UTF-16BE"; see getTextEncoding(); qore#8779)
+    */
+    DLLLOCAL const QoreEncoding* getMessageEncoding(const QoreEncoding* enc) const {
+        if (enc == charset || line_bom_enc) {
+            return nullptr;
+        }
+        return qore_encoding_private::get(*charset)->getFragmentEncoding(charset) == enc ? charset : nullptr;
     }
 
     //! tags text read in its scope with the encoding of text at the position where the read started; the lock must
@@ -1279,8 +1352,10 @@ struct qore_qf_private {
     */
     DLLLOCAL void noteReadResult(ssize_t rc, size_t limit, uint64_t seq) const {
         if (rc > 0) {
-            // the start of the text of a file that is not a regular file is behind (see atTextStart())
+            // the start of the text of a file that is not a regular file is behind (see atTextStart()), and the
+            // position of a regular file is after its start until the File seeks (see start_passed)
             data_read.store(true, std::memory_order_relaxed);
+            start_passed.store(true, std::memory_order_relaxed);
         }
 #ifdef DARWIN
         if (rc > 0) {
@@ -1726,6 +1801,8 @@ struct qore_qf_private {
         };
         // the encoding and the option are read with the lock held, as they are set with it
         const QoreEncoding* enc;
+        // the encoding that an exception names (see getMessageEncoding())
+        const QoreEncoding* name_enc;
         qore_encoding_errors_t mode;
         bool regular;
         bool at_start;
@@ -1740,10 +1817,13 @@ struct qore_qf_private {
                     {"ReadOnlyFile", mname, "text read", 0}, xsink);
             }
             // text read after the start of the file is not the start of a text, which can start with a byte order
-            // mark (qore#8686)
-            enc = getTextEncoding();
-            // a byte order mark is removed only at the start of the text, in every encoding that has one
-            at_start = !q_get_bom_max_len(charset) || atTextStart();
+            // mark (qore#8686); a byte order mark is removed only at the start of the text, in every encoding that has
+            // one; the start is checked once
+            bool can_bom = canStartWithBom();
+            bool text_start = can_bom && atTextStart();
+            enc = getTextEncoding(text_start);
+            name_enc = getMessageEncoding(enc);
+            at_start = !can_bom || text_start;
             mode = encoding_errors;
             regular = isRegularFile();
         }
@@ -1751,7 +1831,7 @@ struct qore_qf_private {
         // they stay with the text returned
         std::string leftover;
         QoreStringNode* rv = q_read_string(xsink, size, enc, my_read, mode, "ReadOnlyFile", mname, &text_enc, at_start,
-            regular ? &leftover : nullptr);
+            regular ? &leftover : nullptr, name_enc);
         if (at_start && text_enc && text_enc != enc
                 && !qore_encoding_private::get(*enc)->iconv_source_code.empty()) {
             // a byte order mark at the start of the file gives the byte order of the text read after it, as with
@@ -1764,8 +1844,9 @@ struct qore_qf_private {
         if (!leftover.empty()) {
             // the lock is held, so that a concurrent close() cannot make it seek a descriptor reused by then
             AutoLocker al(m);
-            if (is_open) {
-                lseek(fd, -static_cast<off_t>(leftover.size()), SEEK_CUR);
+            if (is_open && lseek(fd, -static_cast<off_t>(leftover.size()), SEEK_CUR) <= 0) {
+                // the position is no longer known to be after the start of the text (see start_passed)
+                start_passed.store(false, std::memory_order_relaxed);
             }
         }
         return rv;
@@ -1818,18 +1899,14 @@ struct qore_qf_private {
         return 0;
     }
 
-    //! returns the decoder to the initial shift state; the lock must be held
-    DLLLOCAL void resetDecoder() {
-        decoder.reset();
-    }
-
     //! resets the state of the text read for a new descriptor or encoding; the lock must be held
-    /** The decoder returns to the initial shift state, and the byte order given by a byte order mark at the start of
-        the file is dropped
+    /** The decoder returns to the initial shift state, the byte order given by a byte order mark at the start of the
+        file is dropped, and the position is no longer known to be after the start of the text (see start_passed)
     */
     DLLLOCAL void resetText() {
         decoder.reset();
         line_bom_enc = nullptr;
+        start_passed.store(false, std::memory_order_relaxed);
     }
 
     //! returns the encoding that a line is read in; the lock must be held
@@ -1844,17 +1921,27 @@ struct qore_qf_private {
         @return the encoding, or nullptr if an exception was raised
     */
     DLLLOCAL const QoreEncoding* getLineEncoding(ExceptionSink* xsink) {
-        size_t max_bom = q_get_bom_max_len(charset);
-        if (!max_bom || lseek(fd, 0, SEEK_CUR) != 0) {
+        bool regular = false;
+        if (!canStartWithBom() || !atTextStart(regular) || !regular) {
             return line_bom_enc ? line_bom_enc : charset;
         }
-        struct stat sbuf;
-        if (fstat(fd, &sbuf) || !S_ISREG(sbuf.st_mode)) {
-            return line_bom_enc ? line_bom_enc : charset;
-        }
+        return getRegularStartEncoding(xsink);
+    }
+
+    //! reads a byte order mark at the start of a regular file and returns the encoding of the text after it; the lock
+    //! must be held
+    /** The file is at offset 0, and its encoding can start with a byte order mark (see canStartWithBom()); in an
+        encoding without a byte order, the mark gives the byte order of the text read after it (see line_bom_enc)
+
+        @param xsink for the exception raised when the read of the mark is cancelled; may be nullptr
+
+        @return the encoding, or nullptr if an exception was raised
+    */
+    DLLLOCAL const QoreEncoding* getRegularStartEncoding(ExceptionSink* xsink) {
         // the start of the file gives the byte order of the lines read in it
         line_bom_enc = nullptr;
-        assert(max_bom <= 4);
+        size_t max_bom = q_get_bom_max_len(charset);
+        assert(max_bom && max_bom <= 4);
         char buf[4];
         size_t len = peekStart(buf, max_bom);
         size_t bom_len = 0;
@@ -1873,10 +1960,53 @@ struct qore_qf_private {
                 }
                 // the file was truncated meanwhile: the bytes read are the line
                 lseek(fd, 0, SEEK_SET);
+                start_passed.store(false, std::memory_order_relaxed);
                 return charset;
             }
             read_len += rc;
         }
+        if (bom_enc != charset) {
+            line_bom_enc = bom_enc;
+        }
+        return bom_enc;
+    }
+
+    //! reads the first bytes of the text of a file that is not a regular file (ex: a pipe or a FIFO), where a byte
+    //! order mark gives the encoding of the text after it; the lock must be held
+    /** The file is at the start of its text (see atTextStart()), and its encoding can start with a byte order mark (see
+        canStartWithBom()).  As many bytes are read as the longest mark of the encoding has, which is not more than
+        the code unit of the encoding, so that no byte after the first character is read; in an encoding without a
+        byte order, the mark gives the byte order of the text read after it (see line_bom_enc), as with
+        ReadOnlyFile::read() (qore#8779)
+
+        @param first the bytes read that are not a byte order mark: the start of the first character
+        @param xsink for the exception raised when the read is cancelled or fails; may be nullptr
+
+        @return the encoding, or nullptr if an exception was raised
+    */
+    DLLLOCAL const QoreEncoding* readStreamStartEncoding(std::string& first, ExceptionSink* xsink) {
+        size_t max_bom = q_get_bom_max_len(charset);
+        assert(max_bom && max_bom <= 4 && max_bom <= static_cast<size_t>(charset->getMinCharWidth()));
+        char buf[4];
+        size_t len = 0;
+        while (len < max_bom) {
+            ssize_t rc = read(buf + len, max_bom - len, xsink);
+            if (rc <= 0) {
+                if (xsink && *xsink) {
+                    return nullptr;
+                }
+                // the end of the text
+                break;
+            }
+            len += rc;
+        }
+        size_t bom_len = 0;
+        const QoreEncoding* bom_enc = len ? q_get_start_bom(charset, buf, len, bom_len) : nullptr;
+        if (!bom_enc) {
+            first.assign(buf, len);
+            return charset;
+        }
+        first.assign(buf + bom_len, len - bom_len);
         if (bom_enc != charset) {
             line_bom_enc = bom_enc;
         }
@@ -2119,8 +2249,8 @@ struct qore_qf_private {
                     str->setEncoding(enc);
                 }
                 rc = readUntilMarker(enc, marker, **str, incl_eol, std::string(), xsink);
-                if (!rc && !*xsink && q_check_read_text(**str, encoding_errors, "ReadOnlyFile", "readLine",
-                        "line read", xsink)) {
+                if (!rc && !*xsink && q_check_read_text(**str, getMessageEncoding(str->getEncoding()),
+                        encoding_errors, "ReadOnlyFile", "readLine", "line read", xsink)) {
                     return nullptr;
                 }
             }
@@ -2144,7 +2274,8 @@ struct qore_qf_private {
         TextEncodingTag tag(*this, str);
         int rc = readLineIntern(str, incl_eol, xsink);
         if (xsink && !rc && !*xsink && !useDecoder(false)
-            && q_check_read_text(str, encoding_errors, "ReadOnlyFile", "readLine", "line read", xsink)) {
+            && q_check_read_text(str, getMessageEncoding(str.getEncoding()), encoding_errors, "ReadOnlyFile",
+                "readLine", "line read", xsink)) {
             return -1;
         }
         return rc;
@@ -2266,7 +2397,8 @@ struct qore_qf_private {
         }
 
         if (xsink && !rc && !*xsink
-            && q_check_read_text(str, encoding_errors, "ReadOnlyFile", "readUntil", "text read", xsink)) {
+            && q_check_read_text(str, getMessageEncoding(str.getEncoding()), encoding_errors, "ReadOnlyFile",
+                "readUntil", "text read", xsink)) {
             return -1;
         }
         return rc;
@@ -2353,7 +2485,8 @@ struct qore_qf_private {
         }
 
         if (xsink && !rc && !*xsink
-            && q_check_read_text(str, encoding_errors, "ReadOnlyFile", "readUntil", "text read", xsink)) {
+            && q_check_read_text(str, getMessageEncoding(str.getEncoding()), encoding_errors, "ReadOnlyFile",
+                "readUntil", "text read", xsink)) {
             return -1;
         }
         return rc;

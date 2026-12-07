@@ -89,7 +89,6 @@ public:
          qore_encoding_errors_t mode = qore_encoding_errors_t::RAISE, const char* cls = "EncodingConvertor",
          const char* what = "input")
          : srcEncoding(srcEncoding), dstEncoding(dstEncoding), curSrcEncoding(srcEncoding),
-         checkSrcEncoding(qore_encoding_private::get(*srcEncoding)->getFragmentEncoding(srcEncoding)),
          checkBom(srcEncoding == QCS_UTF16 || srcEncoding == QCS_UTF16LE || srcEncoding == QCS_UTF16BE
             || !qore_encoding_private::get(*srcEncoding)->bom.empty()),
          bomSize(qore_encoding_private::get(*srcEncoding)->bom.empty()
@@ -164,9 +163,10 @@ private:
    /** The explicit encoding of the byte order of the input: a block of the input is not the start of a text, as any
        byte order mark at the start of the input has been removed (see removeBom()), so a U+FEFF or U+FFFE at the start
        of a block is a character; checked in a generic Unicode encoding (ex: \c "UTF-16"), it would be taken for a
-       byte order mark (qore#8779)
+       byte order mark (qore#8779).  Looked up only when a block is checked (see getCheckSrcEncoding()); nullptr until
+       then
    */
-   const QoreEncoding *checkSrcEncoding;
+   const QoreEncoding *checkSrcEncoding = nullptr;
    //! true until the start of UTF-16 input has been checked for a byte order mark
    bool checkBom;
    //! the byte length of a byte order mark in the input encoding
@@ -581,6 +581,17 @@ private:
       IconvHelper::reportIllegalSequence(offset, curSrcEncoding, dstEncoding, xsink);
    }
 
+   //! returns the encoding that a block of the input converted is checked in (see checkSrcEncoding)
+   /** Looked up the first time that a block is checked, so that a stream whose blocks are not checked (with an iconv
+       implementation that rejects unrepresentable characters) does not look it up
+   */
+   DLLLOCAL const QoreEncoding* getCheckSrcEncoding() {
+      if (!checkSrcEncoding) {
+         checkSrcEncoding = qore_encoding_private::get(*srcEncoding)->getFragmentEncoding(srcEncoding);
+      }
+      return checkSrcEncoding;
+   }
+
    //! checks the input converted for a character that the target encoding cannot hold
    /** @param start the position in inBuf of the first byte converted
        @param used the number of bytes in inBuf from \a start that have been converted
@@ -594,14 +605,14 @@ private:
       size_t offset;
       if (rc != static_cast<size_t>(-1) && rc > 0) {
          // a character was replaced and counted (musl); its position is not given
-         offset = qore_string_private::find_unconvertible_char(p, used, checkSrcEncoding, dstEncoding, 0);
+         offset = qore_string_private::find_unconvertible_char(p, used, getCheckSrcEncoding(), dstEncoding, 0);
       } else if (!IconvHelper::rejectsUnrepresentable()
-            && qore_string_private::conversion_needs_roundtrip_check(checkSrcEncoding, dstEncoding, p, used)) {
+            && qore_string_private::conversion_needs_roundtrip_check(getCheckSrcEncoding(), dstEncoding, p, used)) {
          // a character can have been replaced without being reported (Apple's libiconv): the input converted is
          // converted on its own and back
          QoreString check(dstEncoding);
          offset = 0;
-         if (!qore_string_private::convert_encoding_intern(p, used, checkSrcEncoding, check, dstEncoding, nullptr,
+         if (!qore_string_private::convert_encoding_intern(p, used, getCheckSrcEncoding(), check, dstEncoding, nullptr,
                true, true, &offset)) {
             return 0;
          }

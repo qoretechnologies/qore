@@ -291,7 +291,9 @@ while (i.next()) {
     @ref Qore::StreamReader::readLine() "StreamReader::readLine()" or @ref Qore::ReadOnlyFile::readLine()
     "ReadOnlyFile::readLine()") is tagged with the encoding of the byte order of the text (\c "UTF-16BE" when the
     text has no BOM), so that a U+FEFF or U+FFFE at its start is a character and not a BOM; a U+FEFF or U+FFFE right
-    after the BOM at the start of the text is a character of the text as well.
+    after the BOM at the start of the text is a character of the text as well.  The \c INVALID-ENCODING exception
+    raised for text without a BOM that is not valid names the encoding requested (ex: \c "UTF-16"), also for text
+    read after the start.
 
     A string tagged with the byte-order-neutral \c "UTF-16" encoding that starts with a BOM all the same (ex: one
     made with @ref Qore::force_encoding() "force_encoding()" from bytes read without an encoding) is converted in the
