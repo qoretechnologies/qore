@@ -7987,6 +7987,12 @@ int q_sandbox_pinned_statvfs(QoreSandboxManager& sm, const char* name, struct st
 }
 #endif
 
+//! the access mode bits of open(2) flags: exactly O_RDONLY, O_WRONLY and O_RDWR
+/** O_ACCMODE is not used for this: musl defines it as (03 | O_SEARCH), and its O_SEARCH is O_PATH, so with it the
+    pinned-path code would accept O_PATH as part of the access mode (glibc defines O_ACCMODE as 03)
+*/
+static constexpr int QORE_OPEN_ACCESS_MODE = O_RDONLY | O_WRONLY | O_RDWR;
+
 int q_sandbox_pinned_access(QoreSandboxManager& sm, const char* name, int mode, int amode, ExceptionSink* xsink) {
 #ifdef _Q_WINDOWS
     errno = ENOSYS;
@@ -8002,7 +8008,7 @@ int q_sandbox_pinned_access(QoreSandboxManager& sm, const char* name, int mode, 
         if (acc < 0) {
             return -1;
         }
-        acc &= O_ACCMODE;
+        acc &= QORE_OPEN_ACCESS_MODE;
         if (((amode & R_OK) && acc == O_WRONLY) || ((amode & W_OK) && acc == O_RDONLY)) {
             errno = EACCES;
             return -1;
@@ -8236,7 +8242,7 @@ struct QorePinnedPath {
 };
 
 //! the flags that qore_pinned_path_open() accepts
-static constexpr int QORE_PINNED_OPEN_FLAGS = O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC | O_APPEND
+static constexpr int QORE_PINNED_OPEN_FLAGS = QORE_OPEN_ACCESS_MODE | O_CREAT | O_EXCL | O_TRUNC | O_APPEND
 #ifdef O_NONBLOCK
     | O_NONBLOCK
 #endif
@@ -8481,11 +8487,11 @@ public:
 
 int qore_pinned_path_open(const QorePinnedPath* pin, const char* name, int flags, int mode, ExceptionSink* xsink) {
     assert(pin);
-    if ((flags & ~QORE_PINNED_OPEN_FLAGS) || (flags & O_ACCMODE) == O_ACCMODE) {
+    if ((flags & ~QORE_PINNED_OPEN_FLAGS) || (flags & QORE_OPEN_ACCESS_MODE) == QORE_OPEN_ACCESS_MODE) {
         errno = EINVAL;
         return -1;
     }
-    int acc = flags & O_ACCMODE;
+    int acc = flags & QORE_OPEN_ACCESS_MODE;
     int need = 0;
     if (acc == O_RDONLY || acc == O_RDWR) {
         need |= QSEC_READ;
