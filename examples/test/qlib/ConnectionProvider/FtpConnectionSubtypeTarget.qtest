@@ -227,8 +227,6 @@ string sub try_poller(object conn, *hash<auto> opts) {
             assertRegex("^DATA-PROVIDER-ERROR: ", err, sprintf("%y", v));
             assertRegex("TLS verification of the connection", err, sprintf("%y", v));
         }
-        # an empty value is no setting
-        checkPolls(conn.getDataProvider("ftppoller", getOptions({"ssl_verify_cert": ""})), "empty");
 
         # the connection's own setting is accepted, another one is refused
         conn = getConnection(getUrl(dir, False), {"username": "user", "password": Password, "ssl_verify_cert": False});

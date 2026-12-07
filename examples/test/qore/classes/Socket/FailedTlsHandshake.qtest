@@ -536,7 +536,7 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
         }
         dbg_fail_allocation(0, -1);
         # an error that ended the operation without being raised would be recorded in the operation
-        bool recorded_error;
+        bool recorded_error = False;
         if (!err && !op.isReady()) {
             *hash<auto> recorded = op.getError();
             if (!exists recorded) {
